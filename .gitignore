@@ -1,0 +1,21 @@
+# macOS
+.DS_Store
+
+# Rust
+/core/target/
+**/*.rs.bk
+
+# Xcode
+build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+*.xcscmblueprint
+
+# Generated UniFFI bindings / frameworks
+/app/Generated/
+*.xcframework/
+
+# Secrets
+.env
+*.p12
