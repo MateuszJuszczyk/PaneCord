@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  core:
+    # Use the latest macOS runner until macos-26 is available.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+      - run: cargo fmt --check
+        working-directory: core
+      - run: cargo clippy --all-targets --all-features -- -D warnings
+        working-directory: core
+      - run: cargo test --all-features
+        working-directory: core
+      - run: ./scripts/build-core.sh
+      - run: ../../scripts/swiftw build
+        working-directory: app/PaneCordCore
+      - run: ../../scripts/swiftw test
+        working-directory: app/PaneCordCore
+
+  app:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/swiftw build --package-path app
+        if: hashFiles('app/Package.swift') != ''
+      - run: scripts/swiftw test --package-path app
+        if: hashFiles('app/Package.swift') != ''
