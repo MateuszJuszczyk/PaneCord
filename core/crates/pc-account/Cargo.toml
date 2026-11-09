@@ -1,0 +1,13 @@
+[package]
+name = "pc-account"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde_json = "1"
+prost = "0.13"
+base64 = "0.22"

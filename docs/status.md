@@ -1,32 +1,98 @@
 # Stan implementacji
 
-Prace prowadzone w Codex, 2026-11-09. Wersja rozwojowa z natywnym logowaniem QR; nie jest jeszcze kompletnym klientem Discorda.
+Aktualizacja: **2026-11-09**, stan po integracji projekcji konta, mediów i półprzezroczystego interfejsu. To wersja rozwojowa. PaneCord **nie jest** kompletnym klientem Discorda i nie dorównuje oficjalnej aplikacji pod względem funkcji.
 
-## Obecny przepływ aplikacji
+Dokument opisuje stan kodu. Plan długoterminowy jest w [`plan.md`](plan.md), a opis faktycznej architektury w [`architecture.md`](architecture.md) (EN).
 
-- Normalny start pokazuje logowanie QR, a nie konto demonstracyjne. Telefon z oficjalną aplikacją Discorda skanuje kod i zatwierdza sesję. Nie trzeba wklejać tokena ani przekazywać hasła aplikacji.
-- Rust realizuje RSA-2048 OAEP SHA-256, nonce proof, weryfikację fingerprintu, oczekiwanie na zatwierdzenie, wymianę biletu i odszyfrowanie tokena. Wygaśnięcie, anulowanie i dodatkowa CAPTCHA mają komunikaty i możliwość ponowienia.
-- Po uzyskaniu sesji aplikacja sprawdza konto przez REST i oczekuje na READY. Token zapisuje w macOS Keychain, z dostępnością WhenUnlockedThisDeviceOnly. Następny start przywraca sesję.
-- Adapter Swift korzysta z Rusta: rzeczywiste serwery, kanały pobierane przy otwieraniu serwera, DM-y, stronicowana historia tekstowa i wysyłanie wiadomości z nonce. Gateway dostarcza MESSAGE_CREATE dla aktywnego kanału do UI.
-- Przełączanie kanału aktywuje odbiór niezależnie od cache historii. Powrót do kanału odświeża najnowsze okno. Aktualizacje odebrane podczas ładowania nie znikają po odpowiedzi REST.
-- Wylogowanie usuwa token z Keychain, anuluje oczekujące żądania i próbuje odwołać sesję przez auth/logout z limitem 5 s. Przy braku sieci gwarantowane jest usunięcie lokalne.
-- Build: `./scripts/bundle-app.sh debug` buduje Rust, bindingi i lokalnie podpisany `build/PaneCord.app`.
+Oznaczenia: **potwierdzone na żywo** to sprawdzone ręcznie przez użytkownika na prawdziwym koncie; **testy** to pokrycie testami automatycznymi na sztucznych transportach, bez prawdziwego konta.
 
-## Weryfikacja
+---
 
-- Prawdziwe, niewymagające autoryzacji połączenia Swift URLSession → UniFFI → Rust → Discord: skompresowane HELLO i uzyskanie QR. Testy opt-in: `PANECORD_NETWORK_TESTS=1 ./scripts/swiftw test --package-path app/PaneCordCore`.
+## Działa
+
+### Logowanie i sesja
+- **Logowanie kodem QR** (potwierdzone na żywo). Normalny start pokazuje kod QR, a nie dane demonstracyjne. Kod skanuje się oficjalną aplikacją Discorda na telefonie i **zatwierdza logowanie na telefonie**. Aplikacja nie prosi o hasło ani o wklejenie tokena.
+- Rust realizuje remote auth: klucz RSA-2048, OAEP SHA-256, nonce proof, weryfikację fingerprintu przed pokazaniem kodu, oczekiwanie na zatwierdzenie, wymianę biletu i odszyfrowanie tokena (testy). Wygaśnięcie kodu, anulowanie i żądanie CAPTCHA kończą się komunikatem i możliwością ponowienia. CAPTCHA nigdy nie staje się tokenem.
+- Po zalogowaniu aplikacja sprawdza konto (`GET /users/@me`) i czeka do 40 s na READY. Dopiero wtedy zapisuje sesję w **pęku kluczy macOS** (dostępność `WhenUnlockedThisDeviceOnly`).
+- **Błąd zapisu w pęku kluczy nie przerywa sesji.** Aplikacja działa dalej i pokazuje ostrzeżenie, że sesja wygaśnie po zamknięciu aplikacji (testy).
+- **Przywracanie:** kolejny start używa zapisanej sesji bez kodu QR. Przy braku sieci zapisana sesja zostaje, a „Spróbuj ponownie” łączy się nią ponownie (testy).
+- **Cofnięcie autoryzacji:** zamknięcie gatewaya kodem 4004 albo odpowiedź REST 401 usuwa zapisaną sesję, anuluje oczekujące żądania i wraca do logowania z wyjaśnieniem (testy).
+- **Wylogowanie** (**Konto → Wyloguj się**): anuluje oczekujące żądania, zatrzymuje klienta, w tle *próbuje* wylogować sesję po stronie Discorda (`POST /auth/logout`, limit 5 s, wynik ignorowany) i niezależnie od sieci usuwa sesję z pęku kluczy. Zdalne wylogowanie nie jest gwarantowane, lokalne usunięcie tak, chyba że pęk kluczy zwróci błąd (wtedy aplikacja go pokazuje).
+- Ruch sieciowy idzie przez efemeryczne `URLSession` (bez cache, cookies i magazynu poświadczeń).
+
+### Konto i czat tekstowy
+- **Wczytywanie prawdziwych danych** (potwierdzone na żywo): serwery z READY, kanały pobierane przy otwarciu serwera, lista DM-ów i stronicowana historia wiadomości tekstowych (po 50).
+- **Nowe wiadomości na żywo:** `MESSAGE_CREATE` z gatewaya trafia do aktualnie otwartego kanału. Wiadomość, która przyjdzie w trakcie pobierania historii, nie znika po odpowiedzi REST. Powrót do kanału odświeża najnowsze okno (testy).
+- **Wysyłanie tekstu** z nonce i `enforce_nonce`: wiadomość optymistyczna, dopasowanie po nonce, oznaczenie błędu i ponowienie (testy na sztucznym serwerze; osobnego potwierdzenia na żywo nie odnotowano).
+- Gateway: zstd-stream, heartbeat z jitterem, resume z walidacją adresu, reconnect z backoffem, obsługa kodów zamknięcia 4004/4007/4009/4010–4014 (testy).
+- REST: rate limiting per trasa, bucket i globalny, zwracanie `RateLimited` zamiast długiego czekania, brak ponawiania nieudanych POST-ów na poziomie transportu (testy).
+
+### Interfejs
+- Natywny układ SwiftUI (`NavigationSplitView`: szyna serwerów, kanały, czat, inspektor listy członków), wygląd jasny/ciemny/systemowy, gęstość wiadomości, szybki przełącznik ⌘K po wczytanych kanałach.
+- Lista wiadomości na `NSTableView` z wierszami SwiftUI (`NSHostingView`), cache wysokości i zachowaniem pozycji przy doładowywaniu historii. Grupowanie po autorze i czasie, separatory dni.
+
+---
+
+## Zintegrowane w bieżącym buildzie; czeka na sprawdzenie na prawdziwym koncie
+
+Te elementy są podłączone do `pc-ffi`, `CoreDiscordClient` i aktualizacji UI. Testy sprawdzają projekcję i renderowanie modeli; porównanie z pełnym kontem użytkownika wymaga uruchomienia nowego buildu.
+
+- **`pc-account`** (Rust): projekcja konta z READY, READY_SUPPLEMENTAL i eventów: foldery serwerów (stare ustawienia i pole 14 ustawień proto), kolejność DM-ów, obecność i aktywności, ikony serwerów, częściowe aktualizacje użytkownika. Ma testy i eksport przez UniFFI (`account_projection`, `projected_user(s)`) oraz aktualizacje `AccountInvalidated`.
+- **`MediaPipeline`** (Swift): avatary i ikony z CDN Discorda, tylko w pamięci, z allowlistą hostów, limitem rozmiaru, downsamplingiem i limitem współbieżności. Prawdziwa sesja otrzymuje adresy CDN z Rusta; inicjały pozostają fallbackiem przy braku lub błędzie obrazu. Pobieranie ma limit rozmiaru sprawdzany podczas odbioru, a przekierowania są ograniczone do CDN.
+- **Półprzezroczysty interfejs Liquid Glass** (`Translucency.swift` i zmiany widoków), zintegrowany z głównym widokiem (sidebar bardziej przezroczysty niż czat).
+
+Użytkownik potwierdził, że brak avatarów, ikon, folderów, kolejności DM i obecności to obecny priorytet. Ta lista to dokładnie zakres powyższych prac.
+
+---
+
+## Elementy interfejsu bez działania w prawdziwej sesji
+
+Interfejs powstał najpierw na danych mock. Część kontrolek nadal nic nie robi albo działa tylko na danych demonstracyjnych (`MockDiscordClient`, używany w testach). **Ich obecność nie oznacza obsługi funkcji.**
+
+- **Puste przyciski:** w pasku narzędzi „Threads”, „Notifications” i „Pinned Messages”; w kompozytorze „Upload a file”, „Send a gift” i „Emoji”.
+- **Tylko stan lokalny:** przełączniki mikrofonu i wyciszenia dźwięku w panelu konta zmieniają wyłącznie ikonę. Nie ma żadnego voice.
+- **Tylko mock:** reakcje, załączniki (kolorowe placeholdery), lista członków z rolami i statusami, wskaźnik „pisze…” (symulowany wyłącznie dla mocka), foldery serwerów, liczniki nieprzeczytanych i wzmianek. W prawdziwej sesji lista członków jest pusta i domyślnie ukryta, a znaczniki nieprzeczytanych nie są wyliczane.
+- **Markdown:** minimalny renderer w Swifcie (tekst i bloki kodu). Crate `pc-markdown` jest pusty.
+
+---
+
+## Brakujące funkcje i niedokończone operacje API
+
+- **Logowanie:** brak logowania hasłem i MFA (`PaneClient.login` zwraca `NotImplemented`), brak CAPTCHA w aplikacji. QR wymaga zalogowanej aplikacji mobilnej.
+- **Wiadomości:** brak edycji, usuwania, reakcji, odpowiedzi z poziomu UI (API REST przyjmuje `reply_to`, ale interfejs go nie ustawia), załączników i uploadu, embedów, naklejek, ankiet, wątków, forów, wyszukiwania, ack i read states. `MESSAGE_UPDATE` i `MESSAGE_DELETE` są parsowane, ale nie trafiają do UI.
+- **Strumień zmian:** typy `Badges`, `Typing`, `TokenRefreshed`, `ChannelListInvalidated` oraz operacje `Remove`/`Pending*`/`WindowReplaced` istnieją w API, ale nic ich jeszcze nie emituje. Lista serwerów i prezentacja konta aktualizują się po eventach; lista kanałów gildii wymaga jeszcze pełnej synchronizacji.
+- **Stan i cache:** brak trwałego cache SQLite, uprawnień i widoczności kanałów (kanały są filtrowane tylko po typie), subskrypcji dużych gildii i listy członków (`GUILD_MEMBER_LIST_UPDATE`), pełnej synchronizacji kanałów po READY. Okno wiadomości trzyma Swift, a nie rdzeń, jak zakłada kontrakt v2.
+- **Cykl życia:** `system_event` (uśpienie, wybudzenie, zmiana sieci) tylko loguje. Aplikacja nie wywołuje `init_logging`, więc nie ma pliku logów.
+- **Poza zakresem obecnej wersji:** voice, video, screen share, powiadomienia macOS, znajomi i relacje, moderacja, multi-account, ustawienia konta.
+- **Dystrybucja:** aplikacja jest podpisana lokalnie ad hoc. Nie ma podpisu Developer ID, notaryzacji, DMG ani auto-update.
+
+---
+
+## Tożsamość klienta i bezpieczeństwo konta
+
+- Rdzeń **nie udaje Safari**. IDENTIFY wysyła jawne właściwości (`browser: "PaneCord"`), REST używa `User-Agent` PaneCord, bez `X-Super-Properties`. IDENTIFY nie wysyła capabilities, `client_state` ani presence.
+- Zgodności fingerprintu TLS `URLSession` z Safari **nie zmierzono**. Decyzja D4 w planie pozostaje hipotezą.
+- Brak twardego bezpiecznika liczby odpowiedzi 4xx z planu (sekcja „Bezpieczeństwo konta”).
+- Klienty firm trzecich naruszają warunki Discorda. Nic w kodzie nie gwarantuje, że konto nie zostanie oznaczone; używasz na własne ryzyko.
+
+---
+
+## Historia weryfikacji
+
+- Prawdziwe połączenia bez autoryzacji Swift `URLSession` → UniFFI → Rust → Discord: skompresowane HELLO i uzyskanie kodu QR. Testy opt-in: `PANECORD_NETWORK_TESTS=1 ./scripts/swiftw test --package-path app/PaneCordCore`.
 - Test protokołu QR z szyfrowanym wyzwaniem, biletem i tokenem; odrzucenie błędnego fingerprintu; CAPTCHA nie staje się tokenem; anulowanie.
-- Test sesji Swift z kontrolowanym serwerem: przywrócenie tokena → konto → serwer → kanał → historia → lokalne wylogowanie.
-- Testy regresji: powrót do kanału, równoległa nawigacja, wiadomość gateway podczas pobierania historii, anulowanie oczekujących POST i limitów po wylogowaniu.
-- Wstępny błąd nonce proof (odsyłanie skrótu zamiast surowych odszyfrowanych bajtów w base64URL) odtworzono przeciw serwerowi Discorda, zablokowano testem i naprawiono. Po poprawce prawdziwy handshake QR przechodzi.
+- Test sesji Swift z kontrolowanym serwerem: przywrócenie sesji → konto → serwer → kanał → historia → lokalne wylogowanie; błąd zapisu w pęku kluczy; cofnięcie autoryzacji; przywracanie bez sieci.
+- Projekcja konta: foldery z protobuf/legacy, kolejność DM, częściowe obecności, avatar/icon URL przez FFI. Publiczny obraz CDN pobrano, zdekodowano i sprawdzono cache w teście sieciowym.
+- Testy regresji: powrót do kanału, równoległa nawigacja, wiadomość z gatewaya podczas pobierania historii, anulowanie oczekujących POST-ów i limitów po wylogowaniu.
+- Wstępny błąd nonce proof (odsyłanie skrótu zamiast surowych odszyfrowanych bajtów w base64URL) odtworzono na serwerze Discorda, zablokowano testem i naprawiono. Po poprawce prawdziwy handshake QR przechodzi.
 - Ekran logowania uruchomiono i obejrzano w natywnym oknie macOS.
-- Council Sol wskazał cztery błędy w nawigacji/historii/anulowaniu; poprawiono je i dodano testy. Opus nie znalazł błędów w kryptografii QR. Wskazane problemy Keychain, cofnięcia tokena, ponawiania i błędów UI zostały poprawione.
+- Council: Sol wskazał cztery błędy w nawigacji, historii i anulowaniu; poprawiono je i dodano testy. Opus nie znalazł błędów w kryptografii QR. Zgłoszone problemy z pękiem kluczy, cofnięciem tokena, ponawianiem i błędami UI poprawiono.
+- Użytkownik potwierdził na prawdziwym koncie udane logowanie QR i wczytanie wiadomości.
 
-## Granice weryfikacji i brakujące funkcje
+Polecenia testów opisuje [`development.md`](development.md#tests-and-checks). Liczby testów celowo nie są tu podawane, bo szybko się dezaktualizują.
 
-- Użytkownik potwierdził udane logowanie QR na rzeczywistym koncie i wczytanie wiadomości. Potwierdził również braki avatarów, ikon, folderów, kolejności DM i obecności — to bieżący priorytet.
-- Logowanie QR wymaga już zalogowanej aplikacji mobilnej. Natywny login hasłem/MFA oraz obsługa CAPTCHA w aplikacji pozostają do implementacji.
-- Brak trwałego cache SQLite, pełnych uprawnień, read states, aktualizacji nawigacji po READY, kompletnej obsługi subskrypcji dużych gildii i READY_SUPPLEMENTAL.
-- Brak wysyłania załączników, pełnego renderowania mediów/markdown, edycji i usuwania, reakcji, wątków, wyszukiwania, voice/video, powiadomień i pełnej listy członków. Istniejące kontrolki demonstracyjne nie oznaczają obsługi tych funkcji.
-- Rdzeń nie udaje Safari: obecny IDENTIFY ma jawną nazwę PaneCord. Nie zmierzono zgodności fingerprintu TLS z Safari.
-- `system_event` nadal tylko loguje. Aplikacja nie jest notaryzowana ani podpisana Developer ID, tylko lokalnie ad hoc.
+---
+
+## Jak aktualizować ten dokument
+
+Po integracji `pc-account`, `MediaPipeline` albo nowego interfejsu przenieś odpowiednie punkty z „W toku” do „Działa”, usuń je z listy „bez działania” i zaktualizuj datę oraz commit na górze. To samo zrób w sekcji „Account and media integration” w [`architecture.md`](architecture.md#account-and-media-integration). Pisz „potwierdzone na żywo” tylko wtedy, gdy ktoś faktycznie sprawdził to na prawdziwym koncie.

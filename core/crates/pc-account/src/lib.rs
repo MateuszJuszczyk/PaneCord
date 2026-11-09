@@ -1,0 +1,613 @@
+use base64::{Engine, engine::general_purpose::STANDARD};
+use prost::Message;
+use serde_json::Value;
+use std::{collections::BTreeMap, sync::RwLock};
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Activity {
+    pub kind: Option<u64>,
+    pub name: Option<String>,
+    pub state: Option<String>,
+    pub details: Option<String>,
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct User {
+    pub id: String,
+    pub username: Option<String>,
+    pub display_name: Option<String>,
+    pub avatar: Option<String>,
+    pub bot: Option<bool>,
+    pub status: Option<String>,
+    pub activities: Vec<Activity>,
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Guild {
+    pub id: String,
+    pub name: Option<String>,
+    pub icon: Option<String>,
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PrivateChannel {
+    pub id: String,
+    pub name: Option<String>,
+    pub kind: Option<u64>,
+    pub recipient_ids: Vec<String>,
+    pub last_message_id: Option<String>,
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GuildFolder {
+    pub id: Option<String>,
+    pub name: Option<String>,
+    pub color: Option<u64>,
+    pub guild_ids: Vec<String>,
+}
+#[derive(Clone, Debug, Default)]
+pub struct AccountSnapshot {
+    pub current_user_id: Option<String>,
+    pub users: BTreeMap<String, User>,
+    pub guilds: BTreeMap<String, Guild>,
+    pub private_channels: Vec<PrivateChannel>,
+    pub guild_folders: Vec<GuildFolder>,
+    pub guild_positions: Vec<String>,
+    // Retained verbatim for forward compatibility; no settings write-back is performed.
+    pub settings_payloads: Vec<Vec<u8>>,
+}
+impl AccountSnapshot {
+    pub fn user(&self, id: &str) -> Option<&User> {
+        self.users.get(id)
+    }
+    pub fn current_user(&self) -> Option<&User> {
+        self.current_user_id.as_deref().and_then(|id| self.user(id))
+    }
+}
+#[derive(Default)]
+pub struct AccountState {
+    inner: RwLock<AccountSnapshot>,
+}
+#[derive(Clone, PartialEq, Message)]
+struct Settings {
+    #[prost(message, optional, tag = "11")]
+    status: Option<StatusSettings>,
+    #[prost(message, optional, tag = "14")]
+    folders: Option<Folders>,
+}
+#[derive(Clone, PartialEq, Message)]
+struct StatusSettings {
+    #[prost(message, optional, tag = "2")]
+    custom: Option<CustomStatus>,
+    #[prost(message, optional, tag = "1")]
+    status: Option<Str>,
+}
+#[derive(Clone, PartialEq, Message)]
+struct CustomStatus {
+    #[prost(string, tag = "1")]
+    text: String,
+}
+#[derive(Clone, PartialEq, Message)]
+struct Folders {
+    #[prost(fixed64, repeated, tag = "2")]
+    positions: Vec<u64>,
+    #[prost(message, repeated, tag = "1")]
+    folders: Vec<Folder>,
+}
+#[derive(Clone, PartialEq, Message)]
+struct Folder {
+    #[prost(fixed64, repeated, tag = "1")]
+    guild_ids: Vec<u64>,
+    #[prost(message, optional, tag = "2")]
+    id: Option<Int>,
+    #[prost(message, optional, tag = "3")]
+    name: Option<Str>,
+    #[prost(message, optional, tag = "4")]
+    color: Option<UInt>,
+}
+#[derive(Clone, PartialEq, Message)]
+struct Int {
+    #[prost(int64, tag = "1")]
+    value: i64,
+}
+#[derive(Clone, PartialEq, Message)]
+struct UInt {
+    #[prost(uint64, tag = "1")]
+    value: u64,
+}
+#[derive(Clone, PartialEq, Message)]
+struct Str {
+    #[prost(string, tag = "1")]
+    value: String,
+}
+fn string(v: &Value) -> Option<String> {
+    v.as_str()
+        .map(str::to_owned)
+        .or_else(|| v.as_u64().map(|x| x.to_string()))
+}
+fn field(v: &Value, key: &str) -> Option<String> {
+    v.get(key).and_then(string)
+}
+fn assign(dst: &mut Option<String>, v: &Value, key: &str) {
+    if v.get(key).is_some() {
+        *dst = field(v, key);
+    }
+}
+fn user(s: &mut AccountSnapshot, v: &Value) {
+    let Some(id) = field(v, "id") else { return };
+    let u = s.users.entry(id.clone()).or_insert_with(|| User {
+        id,
+        ..Default::default()
+    });
+    assign(&mut u.username, v, "username");
+    assign(&mut u.display_name, v, "global_name");
+    assign(&mut u.avatar, v, "avatar");
+    if let Some(x) = v.get("bot") {
+        u.bot = x.as_bool();
+    }
+}
+fn presence(s: &mut AccountSnapshot, v: &Value) {
+    if let Some(u) = v.get("user") {
+        user(s, u);
+    }
+    let Some(id) = v
+        .get("user")
+        .and_then(|u| field(u, "id"))
+        .or_else(|| field(v, "user_id"))
+    else {
+        return;
+    };
+    let u = s.users.entry(id.clone()).or_insert_with(|| User {
+        id,
+        ..Default::default()
+    });
+    assign(&mut u.status, v, "status");
+    if let Some(activities) = v.get("activities").and_then(Value::as_array) {
+        u.activities = activities
+            .iter()
+            .map(|a| Activity {
+                kind: a.get("type").and_then(Value::as_u64),
+                name: field(a, "name"),
+                state: field(a, "state"),
+                details: field(a, "details"),
+            })
+            .collect();
+    }
+}
+fn presences(s: &mut AccountSnapshot, v: &Value) {
+    if let Some(a) = v.as_array() {
+        for x in a {
+            if x.is_array() {
+                presences(s, x)
+            } else {
+                presence(s, x)
+            }
+        }
+    } else if v.get("user").is_some() || v.get("user_id").is_some() {
+        presence(s, v);
+    } else if let Some(o) = v.as_object() {
+        for x in o.values() {
+            presences(s, x);
+        }
+    }
+}
+fn channel(s: &mut AccountSnapshot, v: &Value) {
+    let Some(id) = field(v, "id") else { return };
+    let pos = s.private_channels.iter().position(|c| c.id == id);
+    let mut c = pos
+        .map(|i| s.private_channels.remove(i))
+        .unwrap_or_else(|| PrivateChannel {
+            id,
+            ..Default::default()
+        });
+    assign(&mut c.name, v, "name");
+    assign(&mut c.last_message_id, v, "last_message_id");
+    if let Some(k) = v.get("type").and_then(Value::as_u64) {
+        c.kind = Some(k);
+    }
+    if let Some(rs) = v.get("recipients").and_then(Value::as_array) {
+        c.recipient_ids = rs
+            .iter()
+            .filter_map(|r| {
+                user(s, r);
+                field(r, "id")
+            })
+            .collect();
+    }
+    if let Some(rs) = v.get("recipient_ids").and_then(Value::as_array) {
+        c.recipient_ids = rs.iter().filter_map(string).collect();
+    }
+    s.private_channels.push(c);
+}
+fn sort(s: &mut AccountSnapshot) {
+    s.private_channels.sort_by(|a, b| {
+        let key = |c: &PrivateChannel| {
+            c.last_message_id
+                .as_deref()
+                .and_then(|x| x.parse::<u64>().ok())
+                .or_else(|| c.id.parse().ok())
+                .unwrap_or(0)
+        };
+        key(b).cmp(&key(a)).then_with(|| a.id.cmp(&b.id))
+    });
+}
+fn own_sessions(s: &mut AccountSnapshot, v: &Value) {
+    let Some(sessions) = v.as_array() else {
+        return;
+    };
+    let Some(session) = sessions
+        .iter()
+        .find(|v| v.get("session_id").and_then(Value::as_str) == Some("all"))
+        .or_else(|| sessions.first())
+    else {
+        return;
+    };
+    if let Some(id) = s.current_user_id.clone() {
+        let mut presence = session.clone();
+        presence["user_id"] = Value::String(id);
+        presence_fn(s, &presence);
+    }
+}
+fn presence_fn(s: &mut AccountSnapshot, v: &Value) {
+    presence(s, v);
+}
+fn settings(s: &mut AccountSnapshot, v: &Value) -> Result<(), String> {
+    let p = if v.is_string() {
+        v.as_str()
+    } else {
+        v.get("proto")
+            .or_else(|| v.get("settings"))
+            .and_then(Value::as_str)
+    };
+    if let Some(p) = p {
+        let bytes = STANDARD.decode(p).map_err(|e| e.to_string())?;
+        let decoded = Settings::decode(bytes.as_slice()).map_err(|e| e.to_string())?;
+        s.settings_payloads.push(bytes);
+        if s.settings_payloads.len() > 32 {
+            s.settings_payloads.remove(0);
+        }
+        if let Some(settings) = decoded.status
+            && let Some(id) = s.current_user_id.clone()
+        {
+            let user = s.users.entry(id.clone()).or_insert_with(|| User {
+                id,
+                ..Default::default()
+            });
+            if let Some(status) = settings.status {
+                user.status = Some(status.value);
+            }
+            if let Some(custom) = settings.custom {
+                user.activities.retain(|a| a.kind != Some(4));
+                if !custom.text.is_empty() {
+                    user.activities.insert(
+                        0,
+                        Activity {
+                            kind: Some(4),
+                            state: Some(custom.text),
+                            ..Default::default()
+                        },
+                    );
+                }
+            }
+        }
+        if let Some(f) = decoded.folders {
+            s.guild_positions = f.positions.into_iter().map(|id| id.to_string()).collect();
+            s.guild_folders = f
+                .folders
+                .into_iter()
+                .map(|f| GuildFolder {
+                    id: f.id.map(|x| x.value.to_string()),
+                    name: f.name.map(|x| x.value),
+                    color: f.color.map(|x| x.value),
+                    guild_ids: f.guild_ids.into_iter().map(|x| x.to_string()).collect(),
+                })
+                .collect();
+        }
+    }
+    Ok(())
+}
+fn legacy(s: &mut AccountSnapshot, v: &Value) {
+    if let Some(positions) = v.get("guild_positions").and_then(Value::as_array) {
+        s.guild_positions = positions.iter().filter_map(string).collect();
+    }
+    if let Some(id) = s.current_user_id.clone() {
+        let user = s.users.entry(id.clone()).or_insert_with(|| User {
+            id,
+            ..Default::default()
+        });
+        assign(&mut user.status, v, "status");
+        if let Some(custom) = v.get("custom_status") {
+            user.activities.retain(|a| a.kind != Some(4));
+            if let Some(text) = field(custom, "text").filter(|s| !s.is_empty()) {
+                user.activities.insert(
+                    0,
+                    Activity {
+                        kind: Some(4),
+                        state: Some(text),
+                        ..Default::default()
+                    },
+                );
+            }
+        }
+    }
+    if let Some(a) = v.get("guild_folders").and_then(Value::as_array) {
+        s.guild_folders = a
+            .iter()
+            .map(|f| GuildFolder {
+                id: field(f, "id"),
+                name: field(f, "name"),
+                color: f.get("color").and_then(Value::as_u64),
+                guild_ids: f
+                    .get("guild_ids")
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().filter_map(string).collect())
+                    .unwrap_or_default(),
+            })
+            .collect();
+    }
+}
+impl AccountState {
+    pub fn apply_ready(&self, v: Value) -> Result<(), String> {
+        let mut s = AccountSnapshot::default();
+        if let Some(u) = v.get("user") {
+            user(&mut s, u);
+            s.current_user_id = field(u, "id");
+        }
+        if let Some(a) = v.get("users").and_then(Value::as_array) {
+            for u in a {
+                user(&mut s, u);
+            }
+        }
+        if let Some(a) = v.get("guilds").and_then(Value::as_array) {
+            for g in a {
+                let p = g.get("properties").unwrap_or(g);
+                if let Some(id) = field(g, "id").or_else(|| field(p, "id")) {
+                    s.guilds.insert(
+                        id.clone(),
+                        Guild {
+                            id,
+                            name: field(p, "name"),
+                            icon: field(p, "icon"),
+                        },
+                    );
+                }
+                if let Some(p) = g.get("presences") {
+                    presences(&mut s, p);
+                }
+            }
+        }
+        if let Some(a) = v.get("private_channels").and_then(Value::as_array) {
+            for c in a {
+                channel(&mut s, c);
+            }
+        }
+        if let Some(p) = v.get("presences") {
+            presences(&mut s, p);
+        }
+        if let Some(p) = v.get("merged_presences") {
+            presences(&mut s, p);
+        }
+        if let Some(relationships) = v.get("relationships").and_then(Value::as_array) {
+            for relationship in relationships {
+                if let Some(u) = relationship.get("user") {
+                    user(&mut s, u);
+                }
+            }
+        }
+        if let Some(x) = v.get("user_settings") {
+            legacy(&mut s, x);
+        }
+        if let Some(x) = v.get("user_settings_proto") {
+            let _ = settings(&mut s, x);
+        }
+        if let Some(sessions) = v.get("sessions") {
+            own_sessions(&mut s, sessions);
+        }
+        sort(&mut s);
+        *self.inner.write().map_err(|e| e.to_string())? = s;
+        Ok(())
+    }
+    pub fn apply_dispatch(&self, name: &str, v: Value) -> Result<(), String> {
+        let mut s = self.inner.write().map_err(|e| e.to_string())?;
+        match name {
+            "READY" => {
+                drop(s);
+                return self.apply_ready(v);
+            }
+            "READY_SUPPLEMENTAL" => {
+                if let Some(p) = v.get("merged_presences") {
+                    presences(&mut s, p);
+                }
+                if let Some(gs) = v.get("guilds").and_then(Value::as_array) {
+                    for g in gs {
+                        if let Some(p) = g.get("presences") {
+                            presences(&mut s, p);
+                        }
+                    }
+                }
+                if let Some(a) = v.get("lazy_private_channels").and_then(Value::as_array) {
+                    for c in a {
+                        channel(&mut s, c);
+                    }
+                }
+            }
+            "PRESENCE_UPDATE" => presence(&mut s, &v),
+            "SESSIONS_REPLACE" => own_sessions(&mut s, &v),
+            "MESSAGE_CREATE" => {
+                if let Some(author) = v.get("author") {
+                    user(&mut s, author);
+                }
+                if let Some(channel) = field(&v, "channel_id")
+                    && let Some(c) = s.private_channels.iter_mut().find(|c| c.id == channel)
+                {
+                    c.last_message_id = field(&v, "id");
+                }
+            }
+            "GUILD_CREATE" | "GUILD_UPDATE" => {
+                if let Some(id) = field(&v, "id") {
+                    let guild = s.guilds.entry(id.clone()).or_insert_with(|| Guild {
+                        id,
+                        ..Default::default()
+                    });
+                    let properties = v.get("properties").unwrap_or(&v);
+                    assign(&mut guild.name, properties, "name");
+                    assign(&mut guild.icon, properties, "icon");
+                }
+            }
+            "GUILD_DELETE" => {
+                if v.get("unavailable").and_then(Value::as_bool) != Some(true)
+                    && let Some(id) = field(&v, "id")
+                {
+                    s.guilds.remove(&id);
+                }
+            }
+
+            "USER_UPDATE" => user(&mut s, &v),
+            "USER_SETTINGS_UPDATE" => legacy(&mut s, &v),
+            "USER_SETTINGS_PROTO_UPDATE" => {
+                if let Some(x) = v.get("settings")
+                    && x.get("type").and_then(Value::as_u64).unwrap_or(1) == 1
+                {
+                    settings(&mut s, x)?;
+                }
+            }
+            "CHANNEL_CREATE" | "CHANNEL_UPDATE" => {
+                if v.get("guild_id").is_none_or(Value::is_null)
+                    && (s
+                        .private_channels
+                        .iter()
+                        .any(|c| Some(c.id.as_str()) == v.get("id").and_then(Value::as_str))
+                        || matches!(v.get("type").and_then(Value::as_u64), Some(1 | 3)))
+                {
+                    channel(&mut s, &v);
+                }
+            }
+            "CHANNEL_DELETE" => {
+                if let Some(id) = field(&v, "id") {
+                    s.private_channels.retain(|c| c.id != id);
+                }
+            }
+            _ => {}
+        }
+        sort(&mut s);
+        Ok(())
+    }
+    pub fn user(&self, id: &str) -> Option<User> {
+        self.inner.read().ok()?.users.get(id).cloned()
+    }
+    pub fn snapshot(&self) -> AccountSnapshot {
+        self.inner.read().expect("account lock poisoned").clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn legacy_folders_keep_order() {
+        let s = AccountState::default();
+        s.apply_ready(json!({"guilds":[{"id":"2"},{"id":"1"}],"user_settings":{"guild_folders":[{"guild_ids":["1"]},{"id":"8","guild_ids":["2"]}]}})).unwrap();
+        assert_eq!(s.snapshot().guild_folders[0].guild_ids, ["1"]);
+    }
+    #[test]
+    fn proto_folders() {
+        let p = Settings {
+            status: None,
+            folders: Some(Folders {
+                positions: vec![42],
+                folders: vec![Folder {
+                    guild_ids: vec![42],
+                    id: Some(Int { value: 7 }),
+                    name: None,
+                    color: None,
+                }],
+            }),
+        };
+        let s = AccountState::default();
+        s.apply_ready(json!({"user_settings_proto":STANDARD.encode(p.encode_to_vec())}))
+            .unwrap();
+        assert_eq!(s.snapshot().guild_folders[0].id.as_deref(), Some("7"));
+    }
+    #[test]
+    fn dm_order_and_fallback() {
+        let s = AccountState::default();
+        s.apply_ready(json!({"private_channels":[{"id":"10","type":1},{"id":"2","type":1,"last_message_id":"20"}]})).unwrap();
+        assert_eq!(s.snapshot().private_channels[0].id, "2");
+    }
+    #[test]
+    fn presence_merge() {
+        let s = AccountState::default();
+        s.apply_ready(json!({"users":[{"id":"1","username":"a","avatar":"x"}]}))
+            .unwrap();
+        s.apply_dispatch(
+            "PRESENCE_UPDATE",
+            json!({"user":{"id":"1"},"status":"idle"}),
+        )
+        .unwrap();
+        let v = s.snapshot();
+        let u = v.user("1").unwrap();
+        assert_eq!(u.avatar.as_deref(), Some("x"));
+        assert_eq!(u.status.as_deref(), Some("idle"));
+    }
+    #[test]
+    fn supplemental_and_partial_user() {
+        let s = AccountState::default();
+        s.apply_ready(json!({"user":{"id":"1","username":"a"}}))
+            .unwrap();
+        s.apply_dispatch("READY_SUPPLEMENTAL",json!({"merged_presences":{"friends":[{"user":{"id":"1"},"status":"dnd"}]},"lazy_private_channels":[{"id":"4","type":1}]})).unwrap();
+        s.apply_dispatch("USER_UPDATE", json!({"id":"1","global_name":"A"}))
+            .unwrap();
+        let x = s.snapshot();
+        assert_eq!(x.current_user().unwrap().username.as_deref(), Some("a"));
+        assert_eq!(x.current_user().unwrap().status.as_deref(), Some("dnd"));
+        assert_eq!(x.private_channels.len(), 1);
+    }
+}
+
+#[cfg(test)]
+mod fidelity_tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn legacy_and_deduplicated_presences_are_both_projected() {
+        let state = AccountState::default();
+        state.apply_ready(json!({"user":{"id":"1"},"users":[{"id":"2","username":"friend","avatar":"avatar"}],"presences":[{"user":{"id":"2"},"status":"idle","activities":[{"type":0,"name":"Game"}]}],"sessions":[{"session_id":"all","status":"dnd"}]})).unwrap();
+        assert_eq!(state.user("2").unwrap().status.as_deref(), Some("idle"));
+        assert_eq!(state.user("1").unwrap().status.as_deref(), Some("dnd"));
+        state
+            .apply_dispatch(
+                "READY_SUPPLEMENTAL",
+                json!({"merged_presences":{"friends":[{"user_id":"2","status":"online"}]}}),
+            )
+            .unwrap();
+        let user = state.user("2").unwrap();
+        assert_eq!(user.status.as_deref(), Some("online"));
+        assert_eq!(user.activities[0].name.as_deref(), Some("Game"));
+        assert_eq!(user.avatar.as_deref(), Some("avatar"));
+    }
+    #[test]
+    fn new_dm_message_changes_order_without_erasing_identity() {
+        let state = AccountState::default();
+        state.apply_ready(json!({"private_channels":[{"id":"10","type":1,"last_message_id":"100","recipients":[{"id":"2","username":"friend"}]},{"id":"11","type":1,"last_message_id":"200"}]})).unwrap();
+        assert_eq!(state.snapshot().private_channels[0].id, "11");
+        state
+            .apply_dispatch(
+                "MESSAGE_CREATE",
+                json!({"id":"300","channel_id":"10","author":{"id":"2","avatar":"new_avatar"}}),
+            )
+            .unwrap();
+        assert_eq!(state.snapshot().private_channels[0].id, "10");
+        assert_eq!(state.user("2").unwrap().username.as_deref(), Some("friend"));
+    }
+    #[test]
+    fn protobuf_wire_fixture_preserves_unknown_data() {
+        // Preloaded settings field14 -> folders field1 -> guild_ids packed fixed64.
+        let wire = vec![
+            0x72, 12, 0x0a, 10, 0x0a, 8, 42, 0, 0, 0, 0, 0, 0, 0, 0xf8, 0x07, 1,
+        ];
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({"user_settings_proto":STANDARD.encode(&wire)}))
+            .unwrap();
+        let snapshot = state.snapshot();
+        assert_eq!(snapshot.guild_folders[0].guild_ids, ["42"]);
+        assert_eq!(snapshot.settings_payloads[0], wire);
+    }
+}

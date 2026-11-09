@@ -17,7 +17,7 @@ public enum SnowflakeCodec {
 }
 
 public enum PresenceStatus: String, Sendable, CaseIterable, Codable {
-    case online, idle, dnd, offline
+    case online, idle, dnd, offline, unknown
 }
 
 public struct User: Identifiable, Hashable, Sendable {
@@ -28,10 +28,12 @@ public struct User: Identifiable, Hashable, Sendable {
     public var avatarHue: Double
     public var status: PresenceStatus
     public var isBot: Bool
+    public var avatarURL: URL?
+    public var activities: [String]
 
-    public init(id: Snowflake, username: String, displayName: String, avatarHue: Double, status: PresenceStatus = .online, isBot: Bool = false) {
+    public init(id: Snowflake, username: String, displayName: String, avatarHue: Double, status: PresenceStatus = .online, isBot: Bool = false, avatarURL: URL? = nil, activities: [String] = []) {
         self.id = id; self.username = username; self.displayName = displayName
-        self.avatarHue = avatarHue; self.status = status; self.isBot = isBot
+        self.avatarHue = avatarHue; self.status = status; self.isBot = isBot; self.avatarURL = avatarURL; self.activities = activities
     }
 
     public var initials: String {
@@ -71,10 +73,12 @@ public struct Guild: Identifiable, Hashable, Sendable {
     public let id: Snowflake
     public var name: String
     public var iconHue: Double
+    public var iconURL: URL?
     public var iconSymbol: String?
     public var hasUnread: Bool
     public var mentionCount: Int
-    public init(id: Snowflake, name: String, iconHue: Double, iconSymbol: String? = nil, hasUnread: Bool = false, mentionCount: Int = 0) {
+    public init(id: Snowflake, name: String, iconHue: Double, iconSymbol: String? = nil, hasUnread: Bool = false, mentionCount: Int = 0, iconURL: URL? = nil) {
+        self.iconURL = iconURL
         self.id = id; self.name = name; self.iconHue = iconHue; self.iconSymbol = iconSymbol
         self.hasUnread = hasUnread; self.mentionCount = mentionCount
     }
@@ -88,8 +92,10 @@ public struct GuildFolder: Identifiable, Hashable, Sendable {
     public let id: Snowflake
     public var name: String
     public var hue: Double
+    public var color: UInt32?
     public var guilds: [Guild]
-    public init(id: Snowflake, name: String, hue: Double, guilds: [Guild]) {
+    public init(id: Snowflake, name: String, hue: Double, guilds: [Guild], color: UInt32? = nil) {
+        self.color = color
         self.id = id; self.name = name; self.hue = hue; self.guilds = guilds
     }
     public var hasUnread: Bool { guilds.contains { $0.hasUnread } }

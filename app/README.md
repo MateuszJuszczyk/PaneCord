@@ -1,9 +1,33 @@
 # PaneCord app
 
-From the repository root, run `./scripts/bundle-app.sh debug` to build Rust, regenerate the UniFFI bridge and create `build/PaneCord.app`. Open that app to sign in with a QR code approved in Discord on your phone. A session is saved in macOS Keychain; **Konto → Wyloguj się** removes it locally.
+Swift side of PaneCord. Two SwiftPM packages, both requiring macOS 26 and Swift 6.2+:
 
-`Sources/PaneCord` contains the entry point; `Sources/PaneCordKit` contains the login/session controller, CoreDiscordClient adapter, state and views. MockDiscordClient remains available for deterministic UI tests, but the normal app starts with the real login flow.
+| Path | Contents |
+|---|---|
+| `Package.swift` | `PaneCordKit` (library) and `PaneCord` (executable) |
+| `Sources/PaneCord` | App entry point: window, **Konto** and **Go** menus, switch between `LoginView` and `RootView` |
+| `Sources/PaneCordKit/Stores` | `AppSession` (QR sign-in, restore, sign-out, change loop), `AppModel` (navigation state), `ChannelTimeline` (message window, optimistic sends) |
+| `Sources/PaneCordKit/Services` | `DiscordClientService` protocol, `CoreDiscordClient` (real, over Rust), `MockDiscordClient` (deterministic test data), `SessionKeychain`, `MediaPipeline` (memory-only CDN images) |
+| `Sources/PaneCordKit/Features` | Login, guild rail, channel sidebar, chat (`MessageListView` on `NSTableView`), member inspector, quick switcher, settings |
+| `Sources/PaneCordKit/DesignSystem` | Theme, appearance and translucency (the Liquid Glass frontend is in progress) |
+| `PaneCordCore/` | Generated UniFFI bindings, `PaneCordFFI` C module, `URLSessionHttpTransport` / `URLSessionWsTransport` and the static `libpc_ffi.a` |
 
-Run `./scripts/swiftw test --package-path app` after `./scripts/build-core.sh`. Optional auth-free network checks run with `PANECORD_NETWORK_TESTS=1 ./scripts/swiftw test --package-path app/PaneCordCore`. They verify gateway HELLO and QR creation, without approving an account login.
+Files under `PaneCordCore/lib`, `PaneCordCore/Sources/PaneCordFFI/include/*.h`, `module.modulemap` and `PaneCordCore/Sources/PaneCordCore/Generated` are produced by `scripts/build-core.sh` and are not committed.
 
-See [implementation status](../docs/status.md) for limits and verification coverage.
+## Build, run, test
+
+From the repository root:
+
+```sh
+./scripts/bundle-app.sh debug                            # build everything, create build/PaneCord.app
+open build/PaneCord.app
+
+./scripts/build-core.sh                                  # needed before any Swift build or test
+./scripts/swiftw test --package-path app/PaneCordCore
+./scripts/swiftw test --package-path app
+PANECORD_NETWORK_TESTS=1 ./scripts/swiftw test --package-path app/PaneCordCore   # opt-in, no account
+```
+
+Use `scripts/swiftw` instead of plain `swift` when only the Command Line Tools are installed; [`docs/development.md`](../docs/development.md) explains why.
+
+The normal app always starts with the real QR sign-in. `MockDiscordClient` is used by tests (and is `AppModel`'s default service); several controls that look functional only work with mock data. See [`docs/status.md`](../docs/status.md) for the list and [`docs/architecture.md`](../docs/architecture.md) for the session lifecycle.

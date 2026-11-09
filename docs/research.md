@@ -105,7 +105,7 @@ Dokumentacja wprost ostrzega: podejrzane sesje mogą zostać zablokowane. Abaddo
 - SwiftUI: `.glassEffect()`, `Glass.regular/.clear/.interactive()/.tint()`, `GlassEffectContainer`, `glassEffectID`/`glassEffectUnion` (morphing), `.buttonStyle(.glass/.glassProminent)`, `backgroundExtensionEffect()`, `scrollEdgeEffectStyle`. Dokładne sygnatury sprawdzamy w Xcode 27.
 - AppKit: `NSGlassEffectView` (z `contentView`), `NSGlassEffectContainerView`, `NSSplitViewController` (sidebar dostaje glass automatycznie), `NSBackgroundExtensionView`, `NSSplitViewItemAccessoryViewController`. Na macOS 27 dodatkowo `cornerConfiguration` / `.containerConcentric`.
 - **Nowości w macOS 27:** użytkownik ma suwak od „ultra clear” do „fully tinted”. Sidebary sięgają krawędzi okna. Efekt „bounce” na kliknięcie. Wszystkie okna mają jeden promień narożników. Przy kompilacji Xcode 27 nie da się wyłączyć Liquid Glass.
-- **macOS 27 działa tylko na Apple Silicon.** Tahoe 26 to ostatni system dla Intela.
+- **macOS 27 działa tylko na Apple Silicon.** Tahoe 26 to ostatni system dla Intela. **[?]** Informacja zależna od czasu, nie została tu zweryfikowana ze źródłem Apple; nie traktować jako faktu.
 - Dostępność: Reduce Transparency, Increase Contrast, Reduce Motion i „show borders” system obsługuje sam. Własne kontrolki muszą to respektować.
 
 **Lista wiadomości:** w SwiftUI `List` na macOS jest 6–16× szybsza niż wcześniej (WWDC25). `LazyVStack` szacuje jednak wysokości, co psuje kotwiczenie przewijania przy doładowywaniu historii od góry i przy wierszach zmieniających wysokość. W czacie zdarza się to stale. **Decyzja: `NSCollectionView` z diffable data source.** Prototypujemy i profilujemy.
@@ -149,7 +149,7 @@ Dokumentacja wprost ostrzega: podejrzane sesje mogą zostać zablokowane. Abaddo
 ## 7. Otwarte pytania do doczytania przed odpowiednimi fazami
 
 1. `GUILD_MEMBER_LIST_UPDATE` i op 37: lista członków (faza 3).
-2. Captcha (hCaptcha) i QR remote auth (faza 1).
+2. Captcha (hCaptcha) i QR remote auth (faza 1). *Aktualizacja 2026-11-09: QR remote auth zaimplementowane i działa na prawdziwym koncie; CAPTCHA nadal otwarta.*
 3. Cloud upload załączników (faza 4).
 4. `user_guild_settings` i powiadomienia (faza 4).
 5. Close codes gateway: które pozwalają na resume (faza 1).

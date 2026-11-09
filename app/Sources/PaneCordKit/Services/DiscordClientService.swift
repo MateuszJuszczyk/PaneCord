@@ -5,6 +5,8 @@ import Foundation
 /// which owns all state and hands Swift ready-made snapshots.
 public protocol DiscordClientService: Sendable {
     var loadsChannelsOnDemand: Bool { get }
+    func accountPresentation() async -> AccountPresentation?
+    func knownUsers(ids: [Snowflake]) async -> [User]
     func activate(channel: Snowflake?) async
     func currentUser() async throws -> User
     func guilds() async throws -> [GuildNode]
@@ -21,7 +23,14 @@ public enum DiscordServiceError: Error, Equatable, Sendable {
     case sendFailed(String)
 }
 
+public struct AccountPresentation: Sendable {
+    public let user: User?
+    public let guilds: [GuildNode]
+    public let privateChannels: [PrivateChannel]
+}
 public extension DiscordClientService {
+    func accountPresentation() async -> AccountPresentation? { nil }
+    func knownUsers(ids: [Snowflake]) async -> [User] { [] }
     var loadsChannelsOnDemand: Bool { false }
     func activate(channel: Snowflake?) async {}
 }

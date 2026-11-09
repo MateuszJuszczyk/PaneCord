@@ -81,7 +81,12 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         tableView.delegate = self
 
         scrollView.documentView = tableView
+        // Fully transparent AppKit stack so the SwiftUI reading veil and the behind-window
+        // material show through (no opaque clip view / table fill).
         scrollView.drawsBackground = false
+        scrollView.backgroundColor = .clear
+        scrollView.contentView.drawsBackground = false
+        scrollView.contentView.backgroundColor = .clear
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
         scrollView.automaticallyAdjustsContentInsets = false

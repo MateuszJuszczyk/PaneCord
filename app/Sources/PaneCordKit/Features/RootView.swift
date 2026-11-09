@@ -18,12 +18,9 @@ public struct RootView: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             if let error = model.loadError {
-                HStack {
-                    Text(error).font(.callout)
-                    Spacer()
-                    Button("Ponów") { Task { await model.retryNavigation() } }
-                        .disabled(model.isBootstrapping)
-                }.padding(12).background(.bar)
+                GlassStatusBanner(message: error, isRetryDisabled: model.isBootstrapping) {
+                    Task { await model.retryNavigation() }
+                }
             }
         }
         .navigationTitle(title)
@@ -49,6 +46,7 @@ public struct RootView: View {
                 .help("Show Member List")
             }
         }
+        // Behind-window material for the whole window (sidebar shows it through its glass).
         .background { WindowBackground(style: model.appearance.background) }
         .sheet(isPresented: $model.isQuickSwitcherPresented) { QuickSwitcher() }
         .tint(model.appearance.accent.color)

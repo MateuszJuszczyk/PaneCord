@@ -1,0 +1,144 @@
+# Architecture
+
+This document describes **what is implemented in the repository today**. The long-term target design lives in [`plan.md`](plan.md) (Polish); where the two differ, this file describes the code and `plan.md` describes the intent. Current feature coverage is in [`status.md`](status.md).
+
+Last reconciled with the code: 2026-11-09 (including the [Account and media integration](#account-and-media-integration)).
+
+## Overview
+
+```
+┌──────────────────────────── PaneCord.app (Swift) ────────────────────────────┐
+│ PaneCord (executable)       PaneCordApp: window, menus, LoginView ↔ RootView  │
+│ PaneCordKit (library)                                                         │
+│   Stores    AppSession (sign-in, Keychain, change loop) · AppModel (MainActor)│
+│             ChannelTimeline (message window, optimistic sends)                │
+│   Services  DiscordClientService ← CoreDiscordClient (real) | MockDiscordClient│
+│             SessionKeychain · MediaPipeline (memory-only CDN)             │
+│   Features  NavigationSplitView: GuildRail · ChannelSidebar · ChatView        │
+│             MessageListView = NSTableView + NSHostingView rows · inspector    │
+├────────────────────────────────── PaneCordCore (Swift package) ──────────────┤
+│   Generated UniFFI bindings (Swift 5 mode) · URLSessionHttpTransport          │
+│   URLSessionWsTransport · PaneCordFFI C module · lib/libpc_ffi.a              │
+├───────────────────────────────────── UniFFI 0.32 ────────────────────────────┤
+│ pc-ffi      PaneClient, QrLogin, records, global Tokio runtime                │
+│ pc-auth     QR remote auth        pc-gateway  user gateway session            │
+│ pc-http     REST + rate limits    pc-store    ChangeHub + NavigationStore     │
+│ pc-model    serde types           pc-transport traits, bounded socket pump    │
+│ pc-account  account projection (exported through UniFFI)                          │
+│ pc-markdown empty placeholder     pc-cli  debug probes (native transport)     │
+└───────────────────────────────────────────────────────────────────────────────┘
+```
+
+Swift owns all networking I/O (`URLSession`), the Keychain and the UI. Rust owns protocol logic: QR remote auth, the gateway session, REST requests with rate limiting, and a small navigation snapshot.
+
+## Rust workspace (`core/`)
+
+| Crate | Role | Used by the app today |
+|---|---|---|
+| `pc-transport` | `Http`, `WsConnector`, `WsConn` traits; `GatewaySocket` pump; optional `native` feature (reqwest + tokio-tungstenite) | yes (traits); `native` only in `pc-cli` |
+| `pc-auth` | Discord remote-auth (QR) handshake | yes |
+| `pc-gateway` | Gateway connection, zstd-stream decoding, heartbeat, resume, reconnect | yes |
+| `pc-http` | REST client: auth header, per-route/bucket/global rate limits, cancellation, logout | yes |
+| `pc-model` | serde models (snowflakes, users, channels, messages, partial updates, dispatch parsing) | yes |
+| `pc-store` | `ChangeHub` (coalescing change stream) and `NavigationStore` (READY snapshot) | yes |
+| `pc-ffi` | UniFFI surface: `PaneClient`, `QrLogin`, records, errors, global runtime | yes (static library) |
+| `pc-account` | Account projection from READY/READY_SUPPLEMENTAL/dispatches: users, presence, guild icons, folders (legacy + settings proto field 14), DM order | **yes** |
+| `pc-markdown` | Planned Discord-markdown parser | no — the crate is an empty placeholder |
+| `pc-cli` | Debug probes: `version`, `http-get`, `gateway-probe`, `auth-probe` | developer tool only |
+| `uniffi-bindgen` | Generates Swift bindings, header and modulemap | build tool |
+
+Workspace lints forbid `unsafe_code` and warn on all Clippy lints (CI runs Clippy with `-D warnings`).
+
+### Runtime
+
+`pc-ffi` creates one process-wide Tokio multi-thread runtime (`OnceLock`, 3 workers named `panecord-core`, `enable_all`) that is never torn down. Exported async functions spawn their work onto it and await the join handle, so Rust work does not run on Swift's executor threads. READY parsing and zstd decoding run in `spawn_blocking`.
+
+### Transport contract
+
+Swift implements three UniFFI foreign traits: `HttpTransport`, `WsTransport` and `WsConnection` (wrapped in `WsConnectionHandle`).
+
+- **HTTP:** `URLSessionHttpTransport` returns every status code (including 429) as a response. Retries and rate limiting are Rust's job. `HttpRequest.timeout_ms` maps to `URLRequest.timeoutInterval`.
+- **WebSocket is pull-based:** `receive()` mirrors `URLSessionWebSocketTask.receive()`. In Rust, `GatewaySocket` runs exactly one reader task that forwards frames into a **bounded queue of 256 frames** and one writer task that sends frames sequentially and reports each result. When the queue is full, the reader stops pulling, which applies backpressure to the socket.
+- **Message size limits:** the gateway connects with a 64 MiB maximum message size; the remote-auth socket uses 64 KiB.
+- **Close codes** from the server are surfaced as `TransportError::Closed { code, reason }`; `close()` is idempotent on the Swift side.
+- **Ephemeral sessions:** both transports use `URLSessionConfiguration.ephemeral` with no URL cache, no cookie storage and no credential storage.
+- **Errors** are structured: `TransportError { Network, Timeout, Cancelled, Closed, TooLarge }` and `CoreError { Http, RateLimited, CaptchaRequired, AuthInvalid, Network, Cancelled, InvalidState, NotImplemented }`.
+
+### Gateway session (`pc-gateway`)
+
+- Connects to `wss://gateway.discord.gg/?v=9&encoding=json&compress=zstd-stream` with one zstd context per connection.
+- Heartbeat: first beat after a random jitter, then every `heartbeat_interval`; a missing ACK forces a reconnect. Handles op 1 (heartbeat request), op 7 (reconnect), op 9 (invalid session), op 11 (ACK).
+- Resume (op 6) uses `resume_gateway_url` only after validating it is `wss://` on `discord.gg` or a subdomain, without credentials or a custom port.
+- Close codes: 4004 → `AuthInvalid` (terminal); 4007/4009 → drop resume state and re-identify; 4010–4014 → terminal configuration error. Other failures reconnect with exponential backoff (1 s doubling up to 32 s, plus up to 1 s jitter); invalid session waits 1–5 s. Backoff resets only after a connection stayed up for 60 s.
+- **IDENTIFY is minimal and honest:** `token`, `properties` `{"os":"Mac OS X","browser":"PaneCord","device":"PaneCord"}` and `compress: false`. It does **not** send capabilities, intents, presence or `client_state`. REST uses a `PaneCord (…)` `User-Agent` and no `X-Super-Properties`. The Safari web-client identity described in `plan.md` (D4/D5) is not implemented.
+
+### REST (`pc-http`)
+
+- Endpoints in use: `GET /users/@me`, `GET /users/@me/channels`, `GET /guilds/{id}/channels`, `GET /channels/{id}/messages` (limit 1–100, optional `before`, results sorted ascending), `POST /channels/{id}/messages` (content, `nonce`, `enforce_nonce`, optional reply reference), `POST /auth/logout`.
+- Rate limiting: requests for the same route are serialized; buckets from `X-RateLimit-Bucket` are shared per major resource; a global limit blocks all routes. 429s are retried up to 3 times; if the required wait exceeds 10 s the call returns `RateLimited` instead of sleeping. A failed non-idempotent POST at the transport level is not retried.
+- 401 maps to `AuthInvalid` and pushes `Change::AuthInvalid` to the change stream. Error messages are truncated and never include the token.
+- `cancel()` makes all in-flight and queued requests return `Cancelled`. `logout()` bypasses that flag, sends `POST /auth/logout` with a 5 s timeout and ignores the result.
+- Not implemented: the global "too many 4xx" circuit breaker described in `plan.md`.
+
+### Change stream (`pc-store::ChangeHub`)
+
+Swift pulls state changes with `PaneClient.next_changes() -> ChangeBatch?` (`{ epoch, seq, changes }`). While Swift is busy, the hub coalesces pending changes: one latest `Connection` state, de-duplicated invalidations, merged badges, appended message ops per channel. `Reset` clears everything pending. After `shutdown`, `next_changes` drains and then returns `nil`.
+
+What is actually emitted today:
+
+| Change | Source |
+|---|---|
+| `Connection { state }` | gateway connecting / resuming / ready / disconnected |
+| `Reset` | READY applied atomically to `NavigationStore` (new epoch) |
+| `AccountInvalidated` | Coalesced invalidation after settings, presence, profile, guild and DM updates. Swift refreshes metadata without rebuilding navigation selection. |
+| `GuildListInvalidated` | after READY |
+| `Messages { channel, ops: [Upsert] }` | `MESSAGE_CREATE` for channels currently opened with `open_channel` |
+| `AuthInvalid` | gateway close 4004 or REST 401 |
+| `SessionInvalid { reason }` | READY could not be decoded, or the gateway task stopped with an error |
+
+`ChannelListInvalidated`, `Badges`, `Typing`, `TokenRefreshed` and the `MessageOp` variants `Remove`, `PendingResolved`, `PendingFailed`, `WindowReplaced` exist in the API and are covered by hub tests, but **nothing emits them yet**. `MESSAGE_UPDATE` and `MESSAGE_DELETE` are parsed by `pc-model` but not forwarded.
+
+### Records and ownership
+
+All data crosses the bridge as UniFFI **records** (value types) with IDs as `u64`/`UInt64`; there are no per-message objects. Records in use: `NavigationSnapshot` (`GuildSummary`, `ChannelSummary`), `AccountUser`, `AccountChannel`, `ChatMessage`, `MessageView`, `ChangeBatch`.
+
+Current ownership differs from the "core owns the message window" contract in `plan.md`:
+
+- **Rust owns:** the gateway session, the REST client (and therefore the token in memory), and `NavigationStore` (current user id, guild names, READY channels).
+- **Rust passes through without storing:** guild channel lists, DM lists and message history are fetched over REST on demand and returned directly.
+- **Swift owns:** message windows per channel (`ChannelTimeline`), optimistic sends, nonce matching between the REST response and the gateway echo, retry of failed sends, selection and navigation state, and appearance settings.
+- There is no persistent cache (SQLite) and `ClientConfig.cache_dir` is passed empty. `init_logging` exists in `pc-ffi` but the app does not call it, so no log file is written.
+- `system_event(...)` only logs; sleep/wake/network changes do not influence the session yet.
+
+## QR sign-in and session lifecycle
+
+1. `PaneClient.begin_qr_login()` starts `pc-auth` on the remote-auth gateway. Rust generates an RSA-2048 key, answers the encrypted nonce challenge (OAEP SHA-256), checks that the server-reported fingerprint matches the local key, and only then emits `QrCode { url }`.
+2. Swift renders the QR locally with Core Image. The user scans it in the official Discord mobile app and approves the login **on the phone**. `PendingApproval { username }` is shown in the meantime.
+3. Rust exchanges the ticket over REST and decrypts the token. A CAPTCHA response is reported as a failure (no in-app CAPTCHA), never as a token. Timeout and cancellation have their own messages; the user can retry.
+4. `AppSession.connect` starts the client, checks the account with `GET /users/@me`, and waits up to 40 s for READY. Only then is the token saved to the macOS Keychain (generic password, `WhenUnlockedThisDeviceOnly` on creation).
+5. **Non-fatal Keychain save failure:** the session stays open and a banner says it lasts only until the app quits.
+6. **Restore:** on launch a stored token is used without showing a QR code. A network failure keeps the stored token so "Spróbuj ponownie" retries it; an authentication failure removes it and returns to QR sign-in.
+7. **Revocation:** `AuthInvalid` (gateway 4004 or REST 401) during a session cancels pending work, removes the stored credential and returns to the login screen with an explanation.
+8. **Sign-out** (**Konto → Wyloguj się**): cancels pending requests, shuts the client down, attempts `POST /auth/logout` in the background (best effort, 5 s timeout, result ignored) and removes the Keychain item locally regardless of the network. If removing the Keychain item fails, the error is shown.
+
+The token is passed to Swift once (in `QrLoginEvent.Completed`) so it can be stored; it is not logged by Rust.
+
+## Swift app
+
+- `AppSession` (`@MainActor @Observable`) runs sign-in, restore and sign-out, and a long-lived loop over `next_changes()`. It currently consumes `Connection`, `Messages` (upserts for the selected channel), `AuthInvalid` and `SessionInvalid`; other changes are ignored.
+- `AppModel` holds navigation state; `CoreDiscordClient` (an actor) adapts `PaneClient` to `DiscordClientService`. Guilds come from the READY snapshot, channels are loaded when a guild is opened, members return an empty list.
+- `ChannelTimeline` pages history 50 messages at a time, coalesces concurrent "load older" requests, refreshes the newest window when a cached channel is reopened, and keeps gateway messages that arrive while a REST page is loading.
+- **Message list:** `MessageListView` is an `NSViewRepresentable` over an **`NSTableView`** with explicit, cached row heights and scroll-anchor restoration when history is prepended. Rows are SwiftUI views in `NSHostingView`. (`plan.md` D8 originally planned `NSCollectionView`.)
+- Layout is a SwiftUI `NavigationSplitView` with an inspector for the member list (hidden by default for real sessions). The composer uses SwiftUI `glassEffect`.
+- `MockDiscordClient` provides a deterministic seeded corpus for tests and as `AppModel`'s default service; the shipped app always starts with the real sign-in flow.
+- Message text is rendered by a minimal Swift renderer (`MessageContent.swift`), not by `pc-markdown`.
+
+## Account and media integration
+
+The following are now wired into `pc-ffi` / `CoreDiscordClient`; live-account fidelity still needs comparison after reopening the new build:
+
+- `core/crates/pc-account` — account projection: folders (legacy settings and settings proto field 14), DM ordering, presence merge, READY_SUPPLEMENTAL, partial user updates. Exported through `account_projection` and user lookup records, with `AccountInvalidated` change batches.
+- `app/Sources/PaneCordKit/Services/MediaPipeline.swift` — memory-only avatar/icon loader: ephemeral `URLSession` without disk cache, HTTPS allowlist (`cdn.discordapp.com`, `media.discordapp.net`, also re-checked after redirects), 8 MiB response limit, ImageIO downsampling off the main actor (16–512 px), 4 concurrent decodes, `NSCache` capped at 32 MiB / 256 images. `CoreDiscordClient` receives avatar/icon CDN URLs from the projection. Missing and failed images show neutral initials. Redirects are checked before following them; the response size is bounded during streaming.
+- Translucent Liquid Glass frontend (`DesignSystem/Translucency.swift` and related view changes), integrated into the main view; see `DESIGN.md`.
+
+Known gaps: full member list/subscriptions, read states, permission filtering, animated image playback and explicit DM favorites.

@@ -59,6 +59,8 @@ pub struct User {
     #[serde(default)]
     pub global_name: Option<String>,
     #[serde(default)]
+    pub avatar: Option<String>,
+    #[serde(default)]
     pub bot: bool,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]

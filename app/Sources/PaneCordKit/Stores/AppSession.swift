@@ -164,10 +164,12 @@ public final class AppSession {
                 case .connecting, .resuming, .reconnecting: connectionStatus = "Ponowne łączenie z Discordem…"
                 case .disconnected: connectionStatus = "Połączenie z Discordem zostało zamknięte."
                 }
+            case .accountInvalidated, .guildListInvalidated:
+                Task { await model.refreshAccount() }
             case .messages(let channel, let ops):
                 guard channel == model.selectedChannelID else { continue }
                 for op in ops {
-                    if case .upsert(let message) = op { model.selectedTimeline?.receive(CoreDiscordClient.message(message)) }
+                    if case .upsert(let message) = op { model.selectedTimeline?.receive(CoreDiscordClient.message(message, author: client?.projectedUser(id: message.authorId))) }
                 }
             case .authInvalid:
                 _ = resetAttempt()

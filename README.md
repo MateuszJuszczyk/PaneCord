@@ -1,27 +1,57 @@
 # PaneCord
 
-A free, open-source, native Discord client for macOS with a Liquid Glass interface.
+A free, open-source, native Discord client for macOS, built with a Rust core and a SwiftUI/AppKit interface.
 
-- **Rust core**: gateway, REST, state, cache and (later) voice.
-- **SwiftUI + AppKit UI**: native Liquid Glass on macOS 26+.
-- **Free forever.** No paywall, no premium tier, no telemetry. Licensed under GPL-3.0 so every fork stays open.
+- **Rust core:** QR sign-in, gateway session, REST and rate limiting, exposed to Swift through UniFFI.
+- **Native UI:** SwiftUI and AppKit on macOS 26+, following the system's light/dark appearance.
+- **Free forever:** no paywall, no premium tier, no telemetry. GPL-3.0, so every fork stays open.
 
-> **Status:** early development. QR sign-in and authenticated text chat are under integration testing. This is not a complete Discord client. See [`docs/status.md`](docs/status.md).
+> **Status: early development.** PaneCord can sign in to a real account with a QR code and load your servers, channels, DMs and text messages. It is **not** a complete Discord client: voice, video, uploads, reactions, edits, notifications and much more are missing, and some visible controls are placeholders. See [`docs/status.md`](docs/status.md) for the exact state (in Polish).
 
-## Build and sign in
+## What works today
 
-Requires Apple Silicon, macOS 26+, Rust and Swift 6.2+ (Xcode or compatible Command Line Tools).
+- **QR sign-in** approved in the official Discord app on your phone. No password or token is entered into PaneCord.
+- The session is stored in the **macOS Keychain** and restored on the next launch.
+- Real servers, channels (loaded when you open a server), DMs and paginated text history; new messages arrive live in the open channel.
+- Sending plain-text messages (covered by automated tests; not separately confirmed on a live account).
+- **Konto → Wyloguj się** removes the local session and attempts to end it on Discord's side.
+
+**Integrated in the current build, awaiting live-account comparison:** server folders from account settings, DM ordering, presence/activity projections, CDN avatars and guild icons, plus native translucent Liquid Glass. Unknown presence stays unknown; missing images fall back to initials.
+
+## Requirements
+
+- Mac with Apple Silicon
+- macOS 26 or later
+- Swift 6.2 or later (Xcode, or the Command Line Tools)
+- Rust stable via [rustup](https://rustup.rs) (recent toolchain, 1.88+)
+
+## Build and run
 
 ```sh
 ./scripts/bundle-app.sh debug
 open build/PaneCord.app
 ```
 
-Scan the QR code with Discord on your phone and confirm the login there. The account session is stored in this Mac's Keychain. Use **Konto → Wyloguj się** to remove the local session.
+The script builds the Rust core, regenerates the Swift bindings, builds the app with `scripts/swiftw` and creates `build/PaneCord.app` with a **local ad-hoc signature**. Builds are not notarized or signed with a Developer ID; build from source on your own Mac.
 
-Voice, uploads, rich media, moderation and many other features remain unfinished. No account token needs to be pasted into the app or sent to an assistant.
+Scan the QR code with Discord on your phone and confirm the login there. Never paste a Discord token into PaneCord, an issue, a log or an assistant.
 
-> **Disclaimer:** PaneCord is not affiliated with or endorsed by Discord Inc. Third-party clients are against Discord's Terms of Service, and using one may put your account at risk. Use at your own risk.
+Step-by-step builds, tests, the Command Line Tools workaround and troubleshooting are in [`docs/development.md`](docs/development.md).
+
+## Documentation
+
+| Document | Contents |
+|---|---|
+| [`docs/development.md`](docs/development.md) | Prerequisites, build, tests, CI, troubleshooting |
+| [`docs/architecture.md`](docs/architecture.md) | How the code works today: crates, bridge, runtime, sign-in lifecycle |
+| [`docs/status.md`](docs/status.md) | What works, what is in progress, what is missing (PL) |
+| [`docs/plan.md`](docs/plan.md) | Long-term plan and design decisions (PL) |
+| [`docs/research.md`](docs/research.md) | Protocol and ecosystem research with sources (PL) |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | How to contribute |
+
+## Disclaimer
+
+PaneCord is not affiliated with or endorsed by Discord Inc. Third-party clients are against Discord's Terms of Service, and using one may put your account at risk. PaneCord currently identifies itself honestly as PaneCord rather than imitating the official client. Use it at your own risk.
 
 ## License
 

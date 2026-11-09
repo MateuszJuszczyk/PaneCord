@@ -44,7 +44,7 @@ struct ChannelList: View {
     var body: some View {
         let metrics = DensityMetrics(model.appearance.density)
         VStack(spacing: 0) {
-            SidebarHeader(title: model.guild(guildID)?.name ?? "", subtitle: "\(model.membersByGuild[guildID]?.filter { $0.user.status != .offline }.count ?? 0) online")
+            SidebarHeader(title: model.guild(guildID)?.name ?? "", subtitle: model.service.loadsChannelsOnDemand ? "" : "\(model.membersByGuild[guildID]?.filter { $0.user.status != .offline && $0.user.status != .unknown }.count ?? 0) online")
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 1) {
                     ForEach(model.sidebarSections(guild: guildID), id: \.category?.id) { section in
@@ -164,14 +164,14 @@ struct DirectMessageList: View {
                         Button { Task { await model.select(channel: dm.id) } } label: {
                             HStack(spacing: 10) {
                                 if dm.isGroup {
-                                    Circle().fill(Color(hue: 0.08).gradient).frame(width: 32, height: 32)
-                                        .overlay { Image(systemName: "person.3.fill").font(.system(size: 12)).foregroundStyle(.white) }
+                                    Circle().fill(.primary.opacity(0.1)).frame(width: 32, height: 32)
+                                        .overlay { Image(systemName: "person.3.fill").font(.system(size: 12)).foregroundStyle(.secondary) }
                                 } else if let user = dm.recipients.first {
                                     AvatarView(user: user, size: 32, showsStatus: true, statusRing: .clear)
                                 }
                                 VStack(alignment: .leading, spacing: 0) {
                                     Text(dm.displayName).font(.system(size: 13.5, weight: dm.hasUnread || selected ? .semibold : .regular)).lineLimit(1)
-                                    Text(dm.isGroup ? "\(dm.recipients.count + 1) members" : dm.recipients.first?.status.label ?? "")
+                                    Text(dm.isGroup ? "\(dm.recipients.count + 1) members" : dm.recipients.first?.activities.first ?? dm.recipients.first?.status.label ?? "")
                                         .font(.system(size: 11)).foregroundStyle(.secondary)
                                 }
                                 Spacer(minLength: 4)
@@ -200,7 +200,7 @@ struct UserPanel: View {
                 AvatarView(user: me, size: 32, showsStatus: true, statusRing: .clear)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(me.displayName).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                    Text(me.status.label).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                    Text(me.activities.first ?? me.status.label).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
             Spacer(minLength: 0)

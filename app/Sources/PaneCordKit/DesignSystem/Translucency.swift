@@ -1,0 +1,111 @@
+import AppKit
+import SwiftUI
+
+// MARK: - Surface levels
+
+/// How much of the desktop shows through a region of the window. The window itself is a
+/// behind-window material; each column adds (or doesn't add) a neutral veil on top of it.
+///
+/// - `sidebar`: no veil. Only the system sidebar glass over the window material, so it is the
+///   most translucent part of the window.
+/// - `panel`: a light veil (member list inspector).
+/// - `content`: the reading surface for chat. Mostly opaque so message text stays readable;
+///   the wallpaper only tints it.
+///
+/// Reduce Transparency makes every veil fully opaque; Increase Contrast thickens them.
+enum SurfaceLevel {
+    case sidebar, panel, content
+
+    func veilOpacity(reduceTransparency: Bool, contrast: ColorSchemeContrast, scheme: ColorScheme) -> Double {
+        if reduceTransparency { return self == .sidebar ? 0 : 1 }
+        let increased = contrast == .increased
+        switch self {
+        case .sidebar: return 0
+        case .panel: return increased ? 0.75 : (scheme == .dark ? 0.32 : 0.38)
+        case .content: return increased ? 0.92 : (scheme == .dark ? 0.66 : 0.72)
+        }
+    }
+}
+
+/// Neutral veil drawn over the window material for a column. Uses the system text
+/// background so it is white in light mode and near-black in dark mode, with no extra palette.
+struct SurfaceVeil: View {
+    var level: SurfaceLevel
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let opacity = level.veilOpacity(reduceTransparency: reduceTransparency, contrast: contrast, scheme: scheme)
+        Rectangle()
+            .fill(Color(nsColor: level == .content ? .textBackgroundColor : .windowBackgroundColor).opacity(opacity))
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+extension View {
+    /// Places a translucent neutral surface behind this view, extending under the toolbar.
+    func surface(_ level: SurfaceLevel) -> some View {
+        background { SurfaceVeil(level: level).ignoresSafeArea() }
+    }
+}
+
+// MARK: - Behind-window material
+
+/// Real behind-window translucency: an `NSVisualEffectView` blending with the desktop and
+/// windows behind PaneCord. The system makes it opaque when Reduce Transparency is on and
+/// dims it when the window is inactive, exactly like Finder's or Mail's window chrome.
+struct BehindWindowMaterial: NSViewRepresentable {
+    var material: NSVisualEffectView.Material = .underWindowBackground
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.blendingMode = .behindWindow
+        view.state = .followsWindowActiveState
+        view.material = material
+        view.isEmphasized = false
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {
+        if view.material != material { view.material = material }
+    }
+}
+
+// MARK: - Status banner
+
+/// Inline error with a retry action, floating as Liquid Glass under the toolbar.
+struct GlassStatusBanner: View {
+    var message: String
+    var retryTitle = "Ponów"
+    var isRetryDisabled = false
+    var selectable = false
+    var retry: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            messageText
+                .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            Button(retryTitle, action: retry)
+                .disabled(isRetryDisabled)
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, 8)
+        .padding(.vertical, 8)
+        .glassEffect(.regular, in: .rect(cornerRadius: 16))
+        .padding(.horizontal, 12)
+        .padding(.top, 6)
+        .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder private var messageText: some View {
+        if selectable { Text(message).textSelection(.enabled) } else { Text(message) }
+    }
+}

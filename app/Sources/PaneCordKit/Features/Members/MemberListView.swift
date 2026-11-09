@@ -22,6 +22,7 @@ struct MemberListView: View {
             .padding(.bottom, 12)
         }
         .scrollEdgeEffectStyle(.soft, for: .vertical)
+        .surface(.panel)
     }
 
     struct Section { let title: String; let members: [Member]; let isOffline: Bool }
@@ -48,7 +49,7 @@ private struct MemberRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            AvatarView(user: member.user, size: 32, showsStatus: !offline, statusRing: Color(nsColor: .windowBackgroundColor))
+            AvatarView(user: member.user, size: 32, showsStatus: !offline, statusRing: .clear)
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 4) {
                     Text(member.displayName)

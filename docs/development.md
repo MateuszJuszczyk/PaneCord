@@ -1,0 +1,139 @@
+# Development
+
+How to build, run and test PaneCord from a fresh checkout. For the code layout and data flow see [`architecture.md`](architecture.md); for contribution rules see [`../CONTRIBUTING.md`](../CONTRIBUTING.md).
+
+## Prerequisites
+
+| Requirement | Why |
+|---|---|
+| Mac with **Apple Silicon** | The core is built only for the host (`aarch64-apple-darwin`); Intel Macs are not a supported target. |
+| **macOS 26 or later** | Both Swift packages declare `.macOS(.v26)` and the app bundle sets `LSMinimumSystemVersion` 26.0. Liquid Glass APIs require it. |
+| **Swift 6.2 or later** | `swift-tools-version: 6.2` in `app/Package.swift` and `app/PaneCordCore/Package.swift`. Either full **Xcode** or the **Command Line Tools** (CLT) is enough; there is no Xcode project, everything builds with SwiftPM. |
+| **Rust (stable, via rustup)** with `rustfmt` and `clippy` | The workspace uses edition 2024 and let-chains, so use a recent stable toolchain (1.88 or newer). There is no `rust-toolchain` file; CI uses the latest stable. |
+
+No other dependencies are required: Rust crates and UniFFI are fetched by Cargo, and the Swift packages have no remote dependencies.
+
+## Build
+
+All commands below run from the repository root.
+
+### One step: app bundle
+
+```sh
+./scripts/bundle-app.sh debug      # or: release (default)
+open build/PaneCord.app
+```
+
+`bundle-app.sh` runs `build-core.sh`, builds the `app` package with `scripts/swiftw`, writes `build/PaneCord.app` (`Info.plist`, bundle id `app.panecord.PaneCord`) and signs it **ad hoc** (`codesign --force -s -`).
+
+### Step by step
+
+```sh
+./scripts/build-core.sh                          # Rust static lib + UniFFI bindings
+./scripts/swiftw build --package-path app        # Swift app (PaneCordKit + PaneCord)
+./scripts/swiftw run --package-path app PaneCord # optional: run the bare executable
+```
+
+`build-core.sh` sets `MACOSX_DEPLOYMENT_TARGET=26.0` (unless already set), runs `cargo build -p pc-ffi --release`, runs the `uniffi-bindgen` crate and copies its output into `app/PaneCordCore`:
+
+- `lib/libpc_ffi.a`
+- `Sources/PaneCordFFI/include/pc_ffiFFI.h` and `module.modulemap`
+- `Sources/PaneCordCore/Generated/pc_ffi.swift` (module renamed to `PaneCordFFI`)
+
+These files are generated and git-ignored. **Re-run `build-core.sh` after every change to Rust code that the app links**, especially to the `pc-ffi` API, or Swift will build against stale bindings. The `PaneCordCore` target compiles in Swift 5 language mode because generated UniFFI code is not Swift 6 clean yet; the rest of the app uses Swift 6.
+
+Running the bare executable through `swift run` can be handy for quick checks, but the bundle from `bundle-app.sh` (with its `Info.plist`, bundle identifier and signature) is the supported way to run the app.
+
+### Why `scripts/swiftw`
+
+`scripts/swiftw` is a thin wrapper around `swift build|test|run`. On a machine **with only the Command Line Tools** (no `/Applications/Xcode.app`) it:
+
+1. sets `SDKROOT` to `MacOSX26.sdk` if that SDK is installed and `SDKROOT` is not already set. With the macOS 27 SDK from CLT, the SwiftUI macro plugin needed for `@State` and similar macros was missing, so SwiftUI code failed to compile;
+2. for `test`, passes the Swift Testing macro plugin (`libTestingMacros.dylib`) to the compiler, because SwiftPM did not find it under CLT. `app/Package.swift` adds the same plugin path for its test target when the CLT directory exists.
+
+With Xcode installed, `swiftw` passes everything straight through to `swift`. If you use CLT without `MacOSX26.sdk`, the wrapper cannot help; install an SDK that works or use Xcode. These workarounds reflect the toolchains seen on the maintainer's machine; re-check them when CLT or Xcode is updated.
+
+### Signing and distribution
+
+- The bundle is signed **ad hoc** for local use only. It is **not** signed with a Developer ID and **not** notarized. A copy downloaded from elsewhere would be blocked by Gatekeeper; builds are meant to be produced locally from source.
+- The Keychain item is tied to the app's code signature. Because every ad-hoc build has a new signature, macOS may ask for permission to access the stored session after a rebuild. Allowing it, or signing out and in again, resolves it. (Exact behaviour depends on the macOS version and has not been systematically tested.)
+- Developer ID signing, notarization, DMG, Sparkle and Homebrew are planned (see `plan.md`, D12) but not set up.
+
+## Run and sign in
+
+1. Open `build/PaneCord.app`.
+2. Scan the QR code with the **official Discord mobile app** (already signed in) and approve the login on the phone.
+3. After READY, the session is saved in the macOS Keychain and restored on the next launch without a QR code.
+4. **Konto → Wyloguj się** signs out: it removes the local session and attempts a remote logout.
+
+The app never asks for a password or a pasted token. Do not paste tokens into the app, issues, logs or assistants. See [`architecture.md`](architecture.md#qr-sign-in-and-session-lifecycle) for the full lifecycle, including revocation and Keychain failures.
+
+## Tests and checks
+
+### Rust (same as CI)
+
+```sh
+cd core
+cargo fmt --check
+cargo clippy --all-targets --all-features -- -D warnings
+cargo test --all-features
+```
+
+Rust tests use fake transports and scripted gateway frames; they do not touch the network.
+
+### Swift
+
+Run `./scripts/build-core.sh` first, so the bindings and static library exist.
+
+```sh
+./scripts/swiftw test --package-path app/PaneCordCore   # bridge + URLSession transport tests
+./scripts/swiftw test --package-path app                # PaneCordKit: timeline, navigation races, session flow
+```
+
+The `app` tests use `MockDiscordClient`, and the session tests drive a real `PaneClient` over fake HTTP/WebSocket transports (restore → account → guild → channel → history → sign-out, Keychain save failure, revocation, offline restore). They use an in-memory credential store and **do not touch your Keychain**.
+
+### Opt-in network checks
+
+Two tests in `PaneCordCore` talk to Discord without any account or token. They are skipped unless explicitly enabled:
+
+```sh
+PANECORD_NETWORK_TESTS=1 ./scripts/swiftw test --package-path app/PaneCordCore
+```
+
+They check that a gateway HELLO arrives through URLSession → UniFFI → Rust (with zstd-stream) and that remote auth produces a QR URL. They never approve a login.
+
+The debug CLI offers similar probes using Rust's native transport (reqwest / tokio-tungstenite, not URLSession):
+
+```sh
+cd core
+cargo run -p pc-cli -- gateway-probe
+cargo run -p pc-cli -- auth-probe     # stops after the QR stage, nothing to scan
+cargo run -p pc-cli -- version
+```
+
+Live-account behaviour (QR approval, real servers and messages) is verified manually; there is no automated test against a real account, and none should be added that requires credentials.
+
+### CI
+
+`.github/workflows/ci.yml` runs on `macos-latest` for pushes to `main` and pull requests:
+
+- **core:** `cargo fmt --check`, Clippy with `-D warnings`, `cargo test --all-features`, `build-core.sh`, then `swiftw build` and `swiftw test` in `app/PaneCordCore`;
+- **app:** `build-core.sh`, then `swiftw build` and `swiftw test` with `--package-path app`.
+
+Network tests are not enabled in CI.
+
+## Logs and diagnostics
+
+- Rust exposes `init_logging(dir)` (daily rolling `panecord.log` via `tracing`), but the app does not call it yet, so no log file is produced.
+- `pc-gateway` and `pc-http` are written not to log tokens or full payloads. Keep it that way.
+- Never attach raw gateway captures, HAR files, Keychain exports or screenshots showing tokens or private messages to issues or PRs.
+
+## Troubleshooting
+
+| Symptom | Likely cause |
+|---|---|
+| `no such module 'PaneCordFFI'`, missing `pc_ffiFFI.h`, or linker cannot find `pc_ffi` | `build-core.sh` has not run, or failed. |
+| Swift errors about missing or changed `PaneClient` methods | Stale generated bindings: re-run `build-core.sh`. |
+| `@State` / SwiftUI macro plugin errors with CLT | Not using `scripts/swiftw`, or `MacOSX26.sdk` is not installed. |
+| `plugin for module 'TestingMacros' not found` | Run tests through `scripts/swiftw test`. |
+| QR expires or shows "Discord wymaga dodatkowej weryfikacji" | Codes expire after the server's timeout; CAPTCHA is not supported in-app. Retry, or open the official app first. |

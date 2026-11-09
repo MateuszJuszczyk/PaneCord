@@ -41,11 +41,11 @@ extension PresenceStatus {
         case .online: Color(red: 0.14, green: 0.65, blue: 0.35)
         case .idle: Color(red: 0.94, green: 0.70, blue: 0.20)
         case .dnd: Color(red: 0.95, green: 0.25, blue: 0.26)
-        case .offline: Color.gray
+        case .offline, .unknown: Color.gray
         }
     }
     var label: String {
-        switch self { case .online: "Online"; case .idle: "Idle"; case .dnd: "Do Not Disturb"; case .offline: "Offline" }
+        switch self { case .online: "Online"; case .idle: "Idle"; case .dnd: "Do Not Disturb"; case .offline: "Offline"; case .unknown: "" }
     }
 }
 
@@ -63,19 +63,21 @@ extension ChannelKind {
 
 // MARK: - Window background
 
-/// Neutral, system-like window background. Glass layers (sidebar, toolbar, composer)
-/// sample it, exactly like Apple's own apps.
+/// Window background: a real behind-window material, so the desktop lightly shows through.
+/// The sidebar glass samples it directly (most translucent); the chat column adds a mostly
+/// opaque reading veil on top (`SurfaceLevel.content`). See Translucency.swift.
 public struct WindowBackground: View {
     public var style: BackgroundStyle
     public init(style: BackgroundStyle) { self.style = style }
     public var body: some View {
         switch style {
-        case .system: Color(nsColor: .windowBackgroundColor).ignoresSafeArea()
+        case .system: BehindWindowMaterial(material: .underWindowBackground).ignoresSafeArea()
         }
     }
 }
 
-/// Reading surface for messages: the system text background. Never glass (HIG).
+/// Fully opaque reading surface (system text background). Chat uses the translucent
+/// `SurfaceLevel.content` veil instead; this stays for places that must not show through.
 extension Color {
     static var contentSurface: Color { Color(nsColor: .textBackgroundColor) }
 }
@@ -102,45 +104,61 @@ struct AvatarView: View {
     var user: User
     var size: CGFloat
     var showsStatus = false
-    var statusRing: Color = Color(nsColor: .textBackgroundColor)
+    /// Optional solid ring behind the status dot. `.clear` (the norm on translucent
+    /// surfaces) cuts the ring out of the avatar instead, so the background shows through.
+    var statusRing: Color = .clear
+
+    private var showsDot: Bool { showsStatus && user.status != .unknown }
+    private var dotSize: CGFloat { max(9, size * 0.3) }
+    private var dotOffset: CGFloat { size * 0.04 }
 
     var body: some View {
-        Circle()
-            .fill(LinearGradient(colors: [Color(hue: user.avatarHue), Color(hue: (user.avatarHue + 0.08).truncatingRemainder(dividingBy: 1), saturation: 0.7, brightness: 0.65)],
-                                 startPoint: .topLeading, endPoint: .bottomTrailing))
-            .overlay {
-                if user.isBot {
-                    Image(systemName: "sparkles").font(.system(size: size * 0.42, weight: .semibold)).foregroundStyle(.white)
-                } else {
-                    Text(user.initials).font(.system(size: size * 0.38, weight: .semibold, design: .rounded)).foregroundStyle(.white)
-                }
-            }
+        MediaImage(url: user.avatarURL, size: size, initials: user.initials)
+            .clipShape(Circle())
             .frame(width: size, height: size)
+            .mask {
+                ZStack(alignment: .bottomTrailing) {
+                    Rectangle()
+                    if showsDot {
+                        Circle()
+                            .frame(width: dotSize * 1.32, height: dotSize * 1.32)
+                            .offset(x: dotOffset, y: dotOffset)
+                            .blendMode(.destinationOut)
+                    }
+                }
+                .compositingGroup()
+            }
             .overlay(alignment: .bottomTrailing) {
-                if showsStatus {
-                    StatusDot(status: user.status, size: max(9, size * 0.3), ring: statusRing)
-                        .offset(x: size * 0.04, y: size * 0.04)
+                if showsDot {
+                    StatusDot(status: user.status, size: dotSize, ring: statusRing)
+                        .offset(x: dotOffset, y: dotOffset)
                 }
             }
             .accessibilityLabel(user.displayName)
     }
 }
 
+/// Presence dot. Idle / DND / offline glyphs are true cut-outs, so they read correctly on
+/// glass and translucent surfaces in both light and dark appearance.
 struct StatusDot: View {
     var status: PresenceStatus
     var size: CGFloat
-    var ring: Color
+    var ring: Color = .clear
 
     var body: some View {
         ZStack {
             Circle().fill(status.color)
-            switch status {
-            case .idle: Circle().fill(ring).frame(width: size * 0.5, height: size * 0.5).offset(x: -size * 0.18, y: -size * 0.18)
-            case .dnd: Capsule().fill(ring).frame(width: size * 0.55, height: size * 0.18)
-            case .offline: Circle().fill(ring).frame(width: size * 0.45, height: size * 0.45)
-            case .online: EmptyView()
+            Group {
+                switch status {
+                case .idle: Circle().frame(width: size * 0.5, height: size * 0.5).offset(x: -size * 0.18, y: -size * 0.18)
+                case .dnd: Capsule().frame(width: size * 0.55, height: size * 0.18)
+                case .offline: Circle().frame(width: size * 0.45, height: size * 0.45)
+                case .online, .unknown: EmptyView()
+                }
             }
+            .blendMode(.destinationOut)
         }
+        .compositingGroup()
         .frame(width: size, height: size)
         .padding(size * 0.16)
         .background(Circle().fill(ring))

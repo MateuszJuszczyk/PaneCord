@@ -75,6 +75,7 @@ pub enum Change {
     Reset,
     Connection { state: ConnectionState },
     GuildListInvalidated,
+    AccountInvalidated,
     ChannelListInvalidated { guild: Option<u64> },
     Badges { entries: Vec<Badge> },
     Messages { channel: u64, ops: Vec<MessageOp> },
@@ -288,6 +289,7 @@ pub struct PaneClient {
     http: Arc<dyn pc_transport::Http>,
     ws: Arc<dyn pc_transport::WsConnector>,
     navigation: Arc<pc_store::NavigationStore>,
+    account: Arc<pc_account::AccountState>,
     lifecycle: Mutex<Lifecycle>,
     rest: Mutex<Option<Arc<pc_http::HttpClient>>>,
     open_channels: Arc<Mutex<std::collections::HashSet<u64>>>,
@@ -346,6 +348,7 @@ impl PaneClient {
             http: Arc::new(ForeignHttp(http)),
             ws: Arc::new(ForeignWs(ws)),
             navigation: Arc::new(pc_store::NavigationStore::default()),
+            account: Arc::new(pc_account::AccountState::default()),
             lifecycle: Mutex::new(Lifecycle::default()),
             rest: Mutex::new(None),
             open_channels: Arc::new(Mutex::new(std::collections::HashSet::new())),
@@ -369,6 +372,7 @@ impl PaneClient {
         let ws = self.ws.clone();
         let hub = self.hub.clone();
         let navigation = self.navigation.clone();
+        let account = self.account.clone();
         let open_channels = self.open_channels.clone();
         let session_rest = self.rest.lock().unwrap().clone().unwrap();
         let task = rt().spawn(async move {
@@ -401,11 +405,28 @@ impl PaneClient {
                     Event::Dispatch(payload) if payload.t.as_deref() == Some("READY") => {
                         let store = navigation.clone();
                         let changes = hub.clone();
+                        let projection = account.clone();
                         match rt()
-                            .spawn_blocking(move || store.apply_ready(payload.d, &changes))
+                            .spawn_blocking(move || {
+                                projection.apply_ready(payload.d.clone())?;
+                                store
+                                    .apply_ready(payload.d, &changes)
+                                    .map_err(|_| "Invalid READY navigation".to_owned())
+                            })
                             .await
                         {
                             Ok(Ok(_)) => {
+                                let snapshot = account.snapshot();
+                                if snapshot.guild_folders.is_empty()
+                                    && !snapshot.guilds.is_empty()
+                                    && let Ok(settings) = session_rest.user_settings().await
+                                {
+                                    let _ = account.apply_dispatch(
+                                        "USER_SETTINGS_PROTO_UPDATE",
+                                        serde_json::json!({"settings":settings}),
+                                    );
+                                    hub.push(pc_store::Change::AccountInvalidated);
+                                }
                                 hub.push(pc_store::Change::Connection {
                                     state: pc_store::ConnectionState::Connected,
                                 });
@@ -417,6 +438,31 @@ impl PaneClient {
                         }
                     }
                     Event::Dispatch(payload) => {
+                        if let Some(kind) = payload.t.as_deref() {
+                            let _ = account.apply_dispatch(kind, payload.d.clone());
+                            if matches!(
+                                kind,
+                                "READY_SUPPLEMENTAL"
+                                    | "PRESENCE_UPDATE"
+                                    | "USER_UPDATE"
+                                    | "SESSIONS_REPLACE"
+                                    | "USER_SETTINGS_UPDATE"
+                                    | "USER_SETTINGS_PROTO_UPDATE"
+                                    | "CHANNEL_CREATE"
+                                    | "CHANNEL_UPDATE"
+                                    | "CHANNEL_DELETE"
+                                    | "GUILD_CREATE"
+                                    | "GUILD_UPDATE"
+                                    | "GUILD_DELETE"
+                            ) || (kind == "MESSAGE_CREATE"
+                                && payload
+                                    .d
+                                    .get("guild_id")
+                                    .is_none_or(serde_json::Value::is_null))
+                            {
+                                hub.push(pc_store::Change::AccountInvalidated);
+                            }
+                        }
                         if let Some(kind) = payload.t.as_deref()
                             && let Ok(pc_model::GatewayEvent::MessageCreate(message)) =
                                 pc_model::GatewayEvent::from_dispatch(kind, payload.d)
@@ -463,6 +509,25 @@ impl PaneClient {
         lifecycle.session = Some(SessionTask { stop, task });
         Ok(())
     }
+    pub fn account_projection(&self) -> AccountProjection {
+        project_account(&self.account.snapshot())
+    }
+    pub fn projected_user(&self, id: u64) -> Option<AccountUser> {
+        self.account
+            .user(&id.to_string())
+            .as_ref()
+            .and_then(project_user)
+    }
+    pub fn projected_users(&self, ids: Vec<u64>) -> Vec<AccountUser> {
+        ids.into_iter()
+            .filter_map(|id| {
+                self.account
+                    .user(&id.to_string())
+                    .as_ref()
+                    .and_then(project_user)
+            })
+            .collect()
+    }
     pub fn navigation_snapshot(&self) -> NavigationSnapshot {
         let snapshot = self.navigation.snapshot();
         NavigationSnapshot {
@@ -501,11 +566,22 @@ impl PaneClient {
     pub async fn account_user(&self) -> Result<AccountUser, CoreError> {
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
+        let account = self.account.clone();
         rt().spawn(async move {
-            rest.current_user()
+            let user = rest
+                .current_user()
                 .await
-                .map(Into::into)
-                .map_err(|error| rest_error(error, &changes))
+                .map_err(|error| rest_error(error, &changes))?;
+            let id = user.id.0;
+            if let Ok(value) = serde_json::to_value(&user) {
+                let _ = account.apply_dispatch("USER_UPDATE", value);
+                changes.push(pc_store::Change::AccountInvalidated);
+            }
+            Ok(account
+                .snapshot()
+                .user(&id.to_string())
+                .and_then(project_user)
+                .unwrap_or_else(|| user.into()))
         })
         .await
         .map_err(|_| CoreError::Cancelled)?
@@ -542,10 +618,26 @@ impl PaneClient {
     ) -> Result<Vec<ChatMessage>, CoreError> {
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
+        let account = self.account.clone();
         rt().spawn(async move {
             rest.messages(channel, before, limit)
                 .await
-                .map(|v| v.into_iter().map(Into::into).collect())
+                .map(|v| {
+                    let snapshot = account.snapshot();
+                    v.into_iter()
+                        .map(|v| {
+                            let mut message: ChatMessage = v.into();
+                            if let Some(user) = snapshot
+                                .user(&message.author.id.to_string())
+                                .and_then(project_user)
+                            {
+                                message.author.status = user.status;
+                                message.author.activities = user.activities;
+                            }
+                            message
+                        })
+                        .collect()
+                })
                 .map_err(|error| rest_error(error, &changes))
         })
         .await
@@ -763,6 +855,9 @@ pub struct AccountUser {
     pub username: String,
     pub display_name: String,
     pub bot: bool,
+    pub avatar_url: Option<String>,
+    pub status: Option<String>,
+    pub activities: Vec<String>,
 }
 impl From<pc_model::User> for AccountUser {
     fn from(v: pc_model::User) -> Self {
@@ -771,6 +866,9 @@ impl From<pc_model::User> for AccountUser {
             display_name: v.global_name.unwrap_or_else(|| v.username.clone()),
             username: v.username,
             bot: v.bot,
+            avatar_url: avatar_url(v.id.0, v.avatar.as_deref()),
+            status: None,
+            activities: vec![],
         }
     }
 }
@@ -831,6 +929,151 @@ impl From<pc_model::Message> for ChatMessage {
         }
     }
 }
+fn asset_hash(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && value
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'_')
+}
+fn avatar_url(id: u64, hash: Option<&str>) -> Option<String> {
+    Some(match hash.filter(|v| asset_hash(v)) {
+        Some(hash) => format!("https://cdn.discordapp.com/avatars/{id}/{hash}.webp?size=128"),
+        None => format!(
+            "https://cdn.discordapp.com/embed/avatars/{}.png",
+            (id >> 22) % 6
+        ),
+    })
+}
+fn project_user(user: &pc_account::User) -> Option<AccountUser> {
+    let id = user.id.parse().ok()?;
+    let username = user
+        .username
+        .clone()
+        .unwrap_or_else(|| "Unknown user".into());
+    Some(AccountUser {
+        id,
+        display_name: user
+            .display_name
+            .clone()
+            .unwrap_or_else(|| username.clone()),
+        username,
+        bot: user.bot.unwrap_or(false),
+        avatar_url: avatar_url(id, user.avatar.as_deref()),
+        status: user.status.clone(),
+        activities: user
+            .activities
+            .iter()
+            .filter_map(|a| {
+                let text = if a.kind == Some(4) {
+                    a.state.clone()
+                } else {
+                    a.name.as_ref().map(|name| match a.kind {
+                        Some(2) => format!("Listening to {name}"),
+                        Some(3) => format!("Watching {name}"),
+                        Some(0) => format!("Playing {name}"),
+                        _ => name.clone(),
+                    })
+                };
+                text.filter(|v| !v.is_empty())
+            })
+            .collect(),
+    })
+}
+#[derive(Clone, uniffi::Record)]
+pub struct AccountGuild {
+    pub id: u64,
+    pub name: String,
+    pub icon_url: Option<String>,
+}
+#[derive(Clone, uniffi::Record)]
+pub struct AccountFolder {
+    pub id: Option<u64>,
+    pub name: Option<String>,
+    pub color: Option<u32>,
+    pub guild_ids: Vec<u64>,
+}
+#[derive(Clone, uniffi::Record)]
+pub struct AccountProjection {
+    pub user: Option<AccountUser>,
+    pub guilds: Vec<AccountGuild>,
+    pub folders: Vec<AccountFolder>,
+    pub private_channels: Vec<AccountChannel>,
+}
+fn project_account(snapshot: &pc_account::AccountSnapshot) -> AccountProjection {
+    let guilds =
+        snapshot
+            .guilds
+            .values()
+            .filter_map(|g| {
+                let id = g.id.parse().ok()?;
+                Some(AccountGuild {
+                    id,
+                    name: g.name.clone().unwrap_or_default(),
+                    icon_url: g.icon.as_deref().filter(|h| asset_hash(h)).map(|h| {
+                        format!("https://cdn.discordapp.com/icons/{id}/{h}.webp?size=128")
+                    }),
+                })
+            })
+            .collect();
+    let mut folders: Vec<AccountFolder> = snapshot
+        .guild_folders
+        .iter()
+        .map(|f| AccountFolder {
+            id: f.id.as_deref().and_then(|id| id.parse().ok()),
+            name: f.name.clone(),
+            color: f.color.and_then(|v| u32::try_from(v).ok()),
+            guild_ids: f
+                .guild_ids
+                .iter()
+                .filter_map(|id| id.parse().ok())
+                .collect(),
+        })
+        .collect();
+    let seen: std::collections::HashSet<_> = folders
+        .iter()
+        .flat_map(|f| f.guild_ids.iter().copied())
+        .collect();
+    for id in &snapshot.guild_positions {
+        if let Ok(id) = id.parse()
+            && !seen.contains(&id)
+        {
+            folders.push(AccountFolder {
+                id: None,
+                name: None,
+                color: None,
+                guild_ids: vec![id],
+            });
+        }
+    }
+    let private_channels = snapshot
+        .private_channels
+        .iter()
+        .filter_map(|c| {
+            Some(AccountChannel {
+                id: c.id.parse().ok()?,
+                guild_id: None,
+                name: c.name.clone().unwrap_or_default(),
+                kind: c.kind.unwrap_or(1) as u8,
+                parent_id: None,
+                position: 0,
+                topic: None,
+                recipients: c
+                    .recipient_ids
+                    .iter()
+                    .filter_map(|id| snapshot.user(id).and_then(project_user))
+                    .collect(),
+            })
+        })
+        .collect();
+    AccountProjection {
+        user: snapshot.current_user().and_then(project_user),
+        guilds,
+        folders,
+        private_channels,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -988,6 +1231,37 @@ mod tests {
             Err(CoreError::InvalidState { .. })
         ));
     }
+    #[test]
+    fn account_projection_exports_identity_folders_and_dm_order() {
+        let state = pc_account::AccountState::default();
+        state.apply_ready(serde_json::json!({"user":{"id":"1","username":"me","avatar":"my_avatar"},"users":[{"id":"2","username":"friend","avatar":"friend_avatar"}],"guilds":[{"id":"3","properties":{"name":"Server","icon":"server_icon"}}],"user_settings":{"guild_folders":[{"id":"90","name":"Folder","guild_ids":["3"]}]},"private_channels":[{"id":"4","type":1,"recipient_ids":["2"],"last_message_id":"10"},{"id":"5","type":1,"recipient_ids":["2"],"last_message_id":"20"}],"merged_presences":{"friends":[{"user_id":"2","status":"idle","activities":[{"type":0,"name":"Game"}]}]}})).unwrap();
+        let snapshot = project_account(&state.snapshot());
+        assert!(
+            snapshot
+                .user
+                .unwrap()
+                .avatar_url
+                .unwrap()
+                .contains("/avatars/1/my_avatar.webp")
+        );
+        assert!(
+            snapshot.guilds[0]
+                .icon_url
+                .as_ref()
+                .unwrap()
+                .contains("/icons/3/server_icon.webp")
+        );
+        assert_eq!(snapshot.folders[0].guild_ids, vec![3]);
+        assert_eq!(snapshot.private_channels[0].id, 5);
+        assert_eq!(
+            snapshot.private_channels[0].recipients[0].status.as_deref(),
+            Some("idle")
+        );
+        assert_eq!(
+            snapshot.private_channels[0].recipients[0].activities,
+            vec!["Playing Game"]
+        );
+    }
     #[tokio::test]
     async fn client_status() {
         let client = PaneClient::new(
@@ -1103,6 +1377,7 @@ impl From<pc_store::Change> for Change {
                 state: state.into(),
             },
             pc_store::Change::GuildListInvalidated => Self::GuildListInvalidated,
+            pc_store::Change::AccountInvalidated => Self::AccountInvalidated,
             pc_store::Change::ChannelListInvalidated { guild } => {
                 Self::ChannelListInvalidated { guild }
             }

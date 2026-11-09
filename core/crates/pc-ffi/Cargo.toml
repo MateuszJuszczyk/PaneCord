@@ -8,6 +8,7 @@ license.workspace = true
 crate-type = ["staticlib", "lib"]
 
 [dependencies]
+pc-account = { path = "../pc-account" }
 pc-auth = { path = "../pc-auth" }
 pc-http = { path = "../pc-http" }
 time = { version = "0.3", features = ["parsing"] }

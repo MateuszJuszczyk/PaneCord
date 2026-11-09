@@ -122,6 +122,17 @@ public final class ChannelTimeline {
         }
     }
 
+    public func updateUsers(_ users: [Snowflake: User]) {
+        var updated = messages
+        var changed = false
+        for index in updated.indices {
+            if let user = users[updated[index].author.id], user != updated[index].author {
+                updated[index].author = user; changed = true
+            }
+        }
+        if changed { commit(updated, change: .update) }
+    }
+
     private func deliver(_ draft: MessageDraft) async -> Bool {
         do {
             let sent = try await service.sendMessage(channel: channelID, draft: draft)

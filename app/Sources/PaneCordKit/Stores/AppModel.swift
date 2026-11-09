@@ -36,6 +36,7 @@ public final class AppModel {
         }
     }
 
+    @ObservationIgnored private var accountRefreshGeneration: UInt64 = 0
     @ObservationIgnored private var selectionGeneration: UInt64 = 0
     @ObservationIgnored private var timelines: [Snowflake: ChannelTimeline] = [:]
     @ObservationIgnored private let persistsAppearance: Bool
@@ -79,6 +80,20 @@ public final class AppModel {
         } catch {
             loadError = ServiceErrorMessage.text(error)
         }
+    }
+
+    public func refreshAccount() async {
+        accountRefreshGeneration += 1
+        let generation = accountRefreshGeneration
+        guard let presentation = await service.accountPresentation(), accountRefreshGeneration == generation else { return }
+        if let user = presentation.user { currentUser = user }
+        guildNodes = presentation.guilds
+        privateChannels = presentation.privateChannels
+        let ids = Set(timelines.values.flatMap { $0.messages.map { $0.author.id } })
+        let users = await service.knownUsers(ids: Array(ids))
+        guard accountRefreshGeneration == generation else { return }
+        let byID = Dictionary(uniqueKeysWithValues: users.map { ($0.id, $0) })
+        for timeline in timelines.values { timeline.updateUsers(byID) }
     }
 
     // MARK: Lookups

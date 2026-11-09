@@ -82,6 +82,10 @@ impl HttpClient {
     pub async fn current_user(&self) -> Result<pc_model::User, Error> {
         self.request("GET", "/users/@me".into(), None).await
     }
+    pub async fn user_settings(&self) -> Result<serde_json::Value, Error> {
+        self.request("GET", "/users/@me/settings-proto/1".into(), None)
+            .await
+    }
     pub async fn private_channels(&self) -> Result<Vec<pc_model::Channel>, Error> {
         self.request("GET", "/users/@me/channels".into(), None)
             .await

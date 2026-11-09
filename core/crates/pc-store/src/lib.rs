@@ -39,6 +39,7 @@ pub enum Change {
     Reset,
     Connection { state: ConnectionState },
     GuildListInvalidated,
+    AccountInvalidated,
     ChannelListInvalidated { guild: Option<u64> },
     Badges { entries: Vec<Badge> },
     Messages { channel: u64, ops: Vec<MessageOp> },
@@ -81,7 +82,7 @@ impl ChangeHub {
                     .retain(|c| !matches!(c, Change::Connection { .. }));
                 s.pending.push(change);
             }
-            Change::GuildListInvalidated => {
+            Change::GuildListInvalidated | Change::AccountInvalidated => {
                 if !s.pending.contains(&change) {
                     s.pending.push(change);
                 }

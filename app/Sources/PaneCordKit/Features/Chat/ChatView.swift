@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Detail column: content surface with the AppKit message list and a floating glass composer.
+/// Detail column: translucent reading surface with the AppKit message list and a floating glass composer.
 struct ChatView: View {
     @Environment(AppModel.self) private var model
     @State private var overlayHeight: CGFloat = 96
@@ -34,11 +34,9 @@ struct ChatView: View {
                 }
                 .safeAreaInset(edge: .top, spacing: 0) {
                     if let error = timeline.lastError {
-                        HStack {
-                            Text(error).font(.callout).textSelection(.enabled)
-                            Spacer()
-                            Button("Ponów") { Task { await timeline.refreshLatest() } }
-                        }.padding(12).background(.bar)
+                        GlassStatusBanner(message: error, selectable: true) {
+                            Task { await timeline.refreshLatest() }
+                        }
                     }
                 }
                 .onAppear { actions.retry = { nonce in Task { await timeline.retry(nonce: nonce) } } }
@@ -49,7 +47,8 @@ struct ChatView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { topInset = $0 }
-        .background { Color.contentSurface.ignoresSafeArea() }
+        // Reading surface: translucent, but much less so than the sidebar.
+        .surface(.content)
     }
 
     private var placeholder: String {

@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Vertical server list. Lives inside the (glass) sidebar, so its items are plain fills, not glass.
+/// Vertical server list. Lives inside the most translucent part of the window (system sidebar
+/// glass over the behind-window material), so its items are plain neutral fills, not glass.
 struct GuildRail: View {
     @Environment(AppModel.self) private var model
 
@@ -31,7 +32,7 @@ struct GuildRail: View {
 
                 RailItem(isSelected: false, hasUnread: false, mentions: 0, help: "Add a Server") {} icon: { _ in
                     Circle().fill(.primary.opacity(0.07))
-                        .overlay { Image(systemName: "plus").font(.system(size: 17, weight: .semibold)).foregroundStyle(.green) }
+                        .overlay { Image(systemName: "plus").font(.system(size: 17, weight: .semibold)).foregroundStyle(.primary.opacity(0.75)) }
                 }
             }
             .padding(.vertical, 6)
@@ -62,16 +63,8 @@ struct GuildIcon: View {
     var size: CGFloat = 44
 
     var body: some View {
-        RoundedRectangle(cornerRadius: selected ? size * 0.32 : size / 2, style: .continuous)
-            .fill(LinearGradient(colors: [Color(hue: guild.iconHue), Color(hue: (guild.iconHue + 0.1).truncatingRemainder(dividingBy: 1), saturation: 0.75, brightness: 0.62)],
-                                 startPoint: .topLeading, endPoint: .bottomTrailing))
-            .overlay {
-                if let symbol = guild.iconSymbol {
-                    Image(systemName: symbol).font(.system(size: size * 0.42, weight: .semibold)).foregroundStyle(.white)
-                } else {
-                    Text(guild.initials).font(.system(size: size * 0.34, weight: .bold, design: .rounded)).foregroundStyle(.white)
-                }
-            }
+        MediaImage(url: guild.iconURL, size: size, initials: guild.initials)
+            .clipShape(RoundedRectangle(cornerRadius: selected ? size * 0.32 : size / 2, style: .continuous))
             .frame(width: size, height: size)
             .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
     }
@@ -120,7 +113,7 @@ private struct FolderView: View {
 
     var body: some View {
         let expanded = model.expandedFolders.contains(folder.id)
-        let tint = Color(hue: folder.hue)
+        let tint = folder.color.map { Color(rgb: $0) } ?? Color.secondary
         VStack(spacing: 8) {
             RailItem(isSelected: false, hasUnread: !expanded && folder.hasUnread, mentions: expanded ? 0 : folder.mentionCount, help: folder.name) {
                 withAnimation(.snappy) { model.toggleFolder(folder.id) }
