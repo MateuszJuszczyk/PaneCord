@@ -2,7 +2,7 @@
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// Discord snowflake, serialized as a decimal string.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Snowflake(pub u64);
 impl Snowflake {
     /// Creation time in milliseconds since the Unix epoch.
@@ -51,7 +51,7 @@ impl Default for MessageType {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct User {
     pub id: Snowflake,
     #[serde(default)]
@@ -62,6 +62,13 @@ pub struct User {
     pub avatar: Option<String>,
     #[serde(default)]
     pub bot: bool,
+    /// Present on mentions and authors in guild payloads.
+    #[serde(
+        default,
+        deserialize_with = "lenient::opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub member: Option<PartialMember>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Guild {
@@ -87,11 +94,78 @@ pub struct Channel {
     #[serde(default)]
     pub recipients: Vec<User>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Lists that skip elements which fail to parse, so one unknown shape never drops a whole message.
+pub mod lenient {
+    use serde::{Deserialize, Deserializer, de::DeserializeOwned};
+    fn parse<T: DeserializeOwned>(values: Vec<serde_json::Value>) -> Vec<T> {
+        values
+            .into_iter()
+            .filter_map(|v| serde_json::from_value(v).ok())
+            .collect()
+    }
+    pub fn vec<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+    where
+        D: Deserializer<'de>,
+        T: DeserializeOwned,
+    {
+        Ok(Option::<Vec<serde_json::Value>>::deserialize(deserializer)?
+            .map(parse)
+            .unwrap_or_default())
+    }
+    pub fn opt_vec<'de, D, T>(deserializer: D) -> Result<Option<Vec<T>>, D::Error>
+    where
+        D: Deserializer<'de>,
+        T: DeserializeOwned,
+    {
+        Ok(Option::<Vec<serde_json::Value>>::deserialize(deserializer)?.map(parse))
+    }
+    /// A single nested object that is dropped (instead of failing the parent) when malformed.
+    pub fn opt<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+    where
+        D: Deserializer<'de>,
+        T: DeserializeOwned,
+    {
+        Ok(Option::<serde_json::Value>::deserialize(deserializer)?
+            .and_then(|v| serde_json::from_value(v).ok()))
+    }
+}
+
+/// Message flag bits used by the renderer.
+pub mod message_flags {
+    pub const CROSSPOSTED: u64 = 1 << 0;
+    pub const SUPPRESS_EMBEDS: u64 = 1 << 2;
+    pub const EPHEMERAL: u64 = 1 << 6;
+    pub const LOADING: u64 = 1 << 7;
+    pub const IS_VOICE_MESSAGE: u64 = 1 << 13;
+    pub const HAS_SNAPSHOT: u64 = 1 << 14;
+    pub const IS_COMPONENTS_V2: u64 = 1 << 15;
+}
+/// Attachment flag bits.
+pub mod attachment_flags {
+    pub const IS_CLIP: u64 = 1 << 0;
+    pub const IS_THUMBNAIL: u64 = 1 << 1;
+    pub const IS_SPOILER: u64 = 1 << 3;
+    pub const CONTAINS_EXPLICIT_MEDIA: u64 = 1 << 4;
+    pub const IS_ANIMATED: u64 = 1 << 5;
+}
+
+/// Guild-specific member data attached to messages and mentions.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PartialMember {
+    #[serde(default)]
+    pub nick: Option<String>,
+    #[serde(default)]
+    pub avatar: Option<String>,
+}
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Attachment {
     pub id: Snowflake,
     #[serde(default)]
     pub filename: String,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
     #[serde(default)]
     pub size: u64,
     #[serde(default)]
@@ -104,8 +178,110 @@ pub struct Attachment {
     pub width: Option<u64>,
     #[serde(default)]
     pub height: Option<u64>,
+    #[serde(default)]
+    pub placeholder: Option<String>,
+    #[serde(default)]
+    pub placeholder_version: Option<u64>,
+    #[serde(default)]
+    pub duration_secs: Option<f64>,
+    #[serde(default)]
+    pub waveform: Option<String>,
+    #[serde(default)]
+    pub flags: Option<u64>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+impl Attachment {
+    pub fn has_flag(&self, flag: u64) -> bool {
+        self.flags.unwrap_or(0) & flag != 0
+    }
+    /// The flag is authoritative; the legacy `SPOILER_` filename prefix is also honoured.
+    pub fn is_spoiler(&self) -> bool {
+        self.has_flag(attachment_flags::IS_SPOILER) || self.filename.starts_with("SPOILER_")
+    }
+}
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EmbedMedia {
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub proxy_url: Option<String>,
+    #[serde(default)]
+    pub width: Option<u64>,
+    #[serde(default)]
+    pub height: Option<u64>,
+    #[serde(default)]
+    pub content_type: Option<String>,
+    #[serde(default)]
+    pub placeholder: Option<String>,
+    #[serde(default)]
+    pub flags: Option<u64>,
+}
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EmbedFooter {
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub icon_url: Option<String>,
+    #[serde(default)]
+    pub proxy_icon_url: Option<String>,
+}
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EmbedProvider {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub url: Option<String>,
+}
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EmbedAuthor {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub icon_url: Option<String>,
+    #[serde(default)]
+    pub proxy_icon_url: Option<String>,
+}
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EmbedField {
+    pub name: String,
+    pub value: String,
+    #[serde(default)]
+    pub inline: bool,
+}
+/// Embed. Rendering follows the fields that are present, not `type` (types are loosely defined).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Embed {
+    #[serde(rename = "type", default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub timestamp: Option<String>,
+    #[serde(default)]
+    pub color: Option<u64>,
+    #[serde(default, deserialize_with = "lenient::opt")]
+    pub footer: Option<EmbedFooter>,
+    #[serde(default, deserialize_with = "lenient::opt")]
+    pub image: Option<EmbedMedia>,
+    #[serde(default, deserialize_with = "lenient::opt")]
+    pub thumbnail: Option<EmbedMedia>,
+    #[serde(default, deserialize_with = "lenient::opt")]
+    pub video: Option<EmbedMedia>,
+    #[serde(default, deserialize_with = "lenient::opt")]
+    pub provider: Option<EmbedProvider>,
+    #[serde(default, deserialize_with = "lenient::opt")]
+    pub author: Option<EmbedAuthor>,
+    #[serde(default, deserialize_with = "lenient::vec")]
+    pub fields: Vec<EmbedField>,
+    #[serde(default)]
+    pub flags: Option<u64>,
+}
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Emoji {
     #[serde(default)]
     pub id: Option<Snowflake>,
@@ -114,16 +290,76 @@ pub struct Emoji {
     #[serde(default)]
     pub animated: bool,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+impl Emoji {
+    /// Custom emoji match by id, Unicode emoji by name.
+    pub fn same(&self, other: &Emoji) -> bool {
+        match (self.id, other.id) {
+            (Some(a), Some(b)) => a == b,
+            (None, None) => self.name == other.name,
+            _ => false,
+        }
+    }
+}
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReactionCountDetails {
+    #[serde(default)]
+    pub normal: u64,
+    #[serde(default)]
+    pub burst: u64,
+}
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Reaction {
     #[serde(default)]
     pub count: u64,
     #[serde(default)]
+    pub count_details: Option<ReactionCountDetails>,
+    #[serde(default)]
     pub me: bool,
+    #[serde(default)]
+    pub me_burst: bool,
     pub emoji: Emoji,
+    #[serde(default)]
+    pub burst_colors: Vec<String>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+impl Reaction {
+    /// Normal/burst split; payloads without `count_details` count everything as normal.
+    pub fn details(&self) -> ReactionCountDetails {
+        let mut details = self.count_details.unwrap_or(ReactionCountDetails {
+            normal: self.count,
+            burst: 0,
+        });
+        if details.normal + details.burst != self.count {
+            details.normal = self.count.saturating_sub(details.burst);
+        }
+        details
+    }
+}
+integer_enum!(StickerFormat {
+    Png = 1,
+    Apng = 2,
+    Lottie = 3,
+    Gif = 4
+});
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StickerItem {
+    pub id: Snowflake,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default = "default_sticker_format")]
+    pub format_type: StickerFormat,
+}
+fn default_sticker_format() -> StickerFormat {
+    StickerFormat::Png
+}
+/// `message_reference.type`: 0 = reply (default), 1 = forward.
+pub mod reference_kind {
+    pub const DEFAULT: u8 = 0;
+    pub const FORWARD: u8 = 1;
+}
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct MessageReference {
+    #[serde(rename = "type", default)]
+    pub kind: u8,
     #[serde(default)]
     pub message_id: Option<Snowflake>,
     #[serde(default)]
@@ -133,13 +369,109 @@ pub struct MessageReference {
     #[serde(default)]
     pub fail_if_not_exists: Option<bool>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct UnfurledMedia {
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub proxy_url: Option<String>,
+    #[serde(default)]
+    pub width: Option<u64>,
+    #[serde(default)]
+    pub height: Option<u64>,
+    #[serde(default)]
+    pub content_type: Option<String>,
+    #[serde(default)]
+    pub flags: Option<u64>,
+}
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct MediaGalleryItem {
+    #[serde(default)]
+    pub media: UnfurledMedia,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub spoiler: bool,
+}
+/// Message component (legacy action rows and Components v2) as a minimal typed tree.
+/// Unknown types parse fine and are skipped by the renderer.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Component {
+    #[serde(rename = "type", default)]
+    pub kind: u8,
+    #[serde(default)]
+    pub content: Option<String>,
+    #[serde(default)]
+    pub accent_color: Option<u64>,
+    #[serde(default)]
+    pub spoiler: bool,
+    #[serde(default, deserialize_with = "lenient::vec")]
+    pub components: Vec<Component>,
+    #[serde(default, deserialize_with = "lenient::opt")]
+    pub accessory: Option<Box<Component>>,
+    #[serde(default, deserialize_with = "lenient::opt")]
+    pub media: Option<UnfurledMedia>,
+    #[serde(default, deserialize_with = "lenient::vec")]
+    pub items: Vec<MediaGalleryItem>,
+    #[serde(default, deserialize_with = "lenient::opt")]
+    pub file: Option<UnfurledMedia>,
+    #[serde(default)]
+    pub divider: Option<bool>,
+    #[serde(default)]
+    pub spacing: Option<u8>,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub style: Option<u8>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default, deserialize_with = "lenient::opt")]
+    pub emoji: Option<Emoji>,
+    #[serde(default)]
+    pub disabled: bool,
+}
+/// The forwarded copy inside `message_snapshots[].message`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SnapshotMessage {
+    #[serde(default)]
+    pub content: String,
+    #[serde(default)]
+    pub timestamp: Option<String>,
+    #[serde(default)]
+    pub edited_timestamp: Option<String>,
+    #[serde(rename = "type", default)]
+    pub kind: MessageType,
+    #[serde(default)]
+    pub flags: u64,
+    #[serde(default, deserialize_with = "lenient::vec")]
+    pub mentions: Vec<User>,
+    #[serde(default)]
+    pub mention_roles: Vec<Snowflake>,
+    #[serde(default, deserialize_with = "lenient::vec")]
+    pub attachments: Vec<Attachment>,
+    #[serde(default, deserialize_with = "lenient::vec")]
+    pub embeds: Vec<Embed>,
+    #[serde(default, deserialize_with = "lenient::vec")]
+    pub sticker_items: Vec<StickerItem>,
+    #[serde(default, deserialize_with = "lenient::vec")]
+    pub components: Vec<Component>,
+}
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct MessageSnapshot {
+    #[serde(default)]
+    pub message: SnapshotMessage,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Message {
     pub id: Snowflake,
     pub channel_id: Snowflake,
     #[serde(default)]
     pub guild_id: Option<Snowflake>,
     pub author: User,
+    #[serde(default, deserialize_with = "lenient::opt")]
+    pub member: Option<PartialMember>,
     #[serde(default)]
     pub content: String,
     pub timestamp: String,
@@ -149,28 +481,37 @@ pub struct Message {
     pub kind: MessageType,
     #[serde(default)]
     pub flags: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient::vec")]
     pub mentions: Vec<User>,
     #[serde(default)]
     pub mention_roles: Vec<Snowflake>,
     #[serde(default)]
     pub mention_everyone: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient::vec")]
     pub attachments: Vec<Attachment>,
-    #[serde(default)]
-    pub embeds: Vec<serde_json::Value>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient::vec")]
+    pub embeds: Vec<Embed>,
+    #[serde(default, deserialize_with = "lenient::vec")]
     pub reactions: Vec<Reaction>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient::opt")]
     pub message_reference: Option<MessageReference>,
-    #[serde(default)]
-    pub referenced_message: Option<Box<Message>>,
+    /// Missing = unknown, `null` = the referenced message was deleted.
+    #[serde(
+        default,
+        with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub referenced_message: Option<Option<Box<Message>>>,
+    #[serde(default, deserialize_with = "lenient::vec")]
+    pub message_snapshots: Vec<MessageSnapshot>,
     #[serde(default)]
     pub nonce: Option<serde_json::Value>,
     #[serde(default)]
     pub pinned: bool,
-    #[serde(default)]
-    pub sticker_items: Vec<serde_json::Value>,
+    #[serde(default, deserialize_with = "lenient::vec")]
+    pub sticker_items: Vec<StickerItem>,
+    #[serde(default, deserialize_with = "lenient::vec")]
+    pub components: Vec<Component>,
 }
 /// Distinguishes a missing field from an explicitly null field.
 pub mod double_option {
@@ -196,8 +537,10 @@ pub struct MessageUpdate {
     pub channel_id: Snowflake,
     #[serde(default)]
     pub guild_id: Option<Snowflake>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient::opt")]
     pub author: Option<User>,
+    #[serde(default, deserialize_with = "lenient::opt")]
+    pub member: Option<PartialMember>,
     #[serde(default)]
     pub content: Option<String>,
     #[serde(default)]
@@ -212,17 +555,17 @@ pub struct MessageUpdate {
     pub kind: Option<MessageType>,
     #[serde(default)]
     pub flags: Option<u64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient::opt_vec")]
     pub mentions: Option<Vec<User>>,
     #[serde(default)]
     pub mention_roles: Option<Vec<Snowflake>>,
     #[serde(default)]
     pub mention_everyone: Option<bool>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient::opt_vec")]
     pub attachments: Option<Vec<Attachment>>,
-    #[serde(default)]
-    pub embeds: Option<Vec<serde_json::Value>>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient::opt_vec")]
+    pub embeds: Option<Vec<Embed>>,
+    #[serde(default, deserialize_with = "lenient::opt_vec")]
     pub reactions: Option<Vec<Reaction>>,
     #[serde(
         default,
@@ -236,6 +579,8 @@ pub struct MessageUpdate {
         skip_serializing_if = "Option::is_none"
     )]
     pub referenced_message: Option<Option<Box<Message>>>,
+    #[serde(default, deserialize_with = "lenient::opt_vec")]
+    pub message_snapshots: Option<Vec<MessageSnapshot>>,
     #[serde(
         default,
         with = "double_option",
@@ -244,8 +589,134 @@ pub struct MessageUpdate {
     pub nonce: Option<Option<serde_json::Value>>,
     #[serde(default)]
     pub pinned: Option<bool>,
-    #[serde(default)]
-    pub sticker_items: Option<Vec<serde_json::Value>>,
+    #[serde(default, deserialize_with = "lenient::opt_vec")]
+    pub sticker_items: Option<Vec<StickerItem>>,
+    #[serde(default, deserialize_with = "lenient::opt_vec")]
+    pub components: Option<Vec<Component>>,
+}
+impl Message {
+    /// Merges the fields present in a (possibly partial) MESSAGE_UPDATE.
+    pub fn apply_update(&mut self, u: MessageUpdate) {
+        macro_rules! set {
+            ($($field:ident),*) => { $(if let Some(v) = u.$field { self.$field = v; })* };
+        }
+        set!(
+            author,
+            content,
+            timestamp,
+            edited_timestamp,
+            kind,
+            flags,
+            mentions,
+            mention_roles,
+            mention_everyone,
+            attachments,
+            embeds,
+            reactions,
+            message_reference,
+            message_snapshots,
+            nonce,
+            pinned,
+            sticker_items,
+            components
+        );
+        if u.member.is_some() {
+            self.member = u.member;
+        }
+        if u.guild_id.is_some() {
+            self.guild_id = u.guild_id;
+        }
+        if let Some(referenced) = u.referenced_message {
+            self.referenced_message = Some(referenced);
+        }
+    }
+    pub fn has_flag(&self, flag: u64) -> bool {
+        self.flags & flag != 0
+    }
+    pub fn add_reaction(&mut self, emoji: &Emoji, burst: bool, me: bool) {
+        let index = match self.reactions.iter().position(|r| r.emoji.same(emoji)) {
+            Some(index) => index,
+            None => {
+                self.reactions.push(Reaction {
+                    emoji: emoji.clone(),
+                    count_details: Some(ReactionCountDetails::default()),
+                    ..Default::default()
+                });
+                self.reactions.len() - 1
+            }
+        };
+        let reaction = &mut self.reactions[index];
+        let mut details = reaction.details();
+        if burst {
+            details.burst += 1;
+            reaction.me_burst |= me;
+        } else {
+            details.normal += 1;
+            reaction.me |= me;
+        }
+        reaction.count = details.normal + details.burst;
+        reaction.count_details = Some(details);
+    }
+    pub fn remove_reaction(&mut self, emoji: &Emoji, burst: bool, me: bool) {
+        let Some(index) = self.reactions.iter().position(|r| r.emoji.same(emoji)) else {
+            return;
+        };
+        let reaction = &mut self.reactions[index];
+        let mut details = reaction.details();
+        if burst {
+            details.burst = details.burst.saturating_sub(1);
+            if me {
+                reaction.me_burst = false;
+            }
+        } else {
+            details.normal = details.normal.saturating_sub(1);
+            if me {
+                reaction.me = false;
+            }
+        }
+        reaction.count = details.normal + details.burst;
+        reaction.count_details = Some(details);
+        if reaction.count == 0 {
+            self.reactions.remove(index);
+        }
+    }
+    pub fn remove_reaction_emoji(&mut self, emoji: &Emoji) {
+        self.reactions.retain(|r| !r.emoji.same(emoji));
+    }
+}
+impl MessageUpdate {
+    /// A full message when the update carries everything a create would.
+    pub fn into_message(self) -> Option<Message> {
+        let author = self.author.clone()?;
+        let timestamp = self.timestamp.clone()?;
+        let mut message = Message {
+            id: self.id,
+            channel_id: self.channel_id,
+            guild_id: None,
+            author,
+            member: None,
+            content: String::new(),
+            timestamp,
+            edited_timestamp: None,
+            kind: MessageType::Default,
+            flags: 0,
+            mentions: vec![],
+            mention_roles: vec![],
+            mention_everyone: false,
+            attachments: vec![],
+            embeds: vec![],
+            reactions: vec![],
+            message_reference: None,
+            referenced_message: None,
+            message_snapshots: vec![],
+            nonce: None,
+            pinned: false,
+            sticker_items: vec![],
+            components: vec![],
+        };
+        message.apply_update(self);
+        Some(message)
+    }
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GatewayPayload {
@@ -257,14 +728,49 @@ pub struct GatewayPayload {
     #[serde(default)]
     pub t: Option<String>,
 }
+#[derive(Debug, Clone, Deserialize)]
+pub struct ReactionEvent {
+    #[serde(default)]
+    pub user_id: Option<Snowflake>,
+    pub channel_id: Snowflake,
+    pub message_id: Snowflake,
+    #[serde(default)]
+    pub guild_id: Option<Snowflake>,
+    #[serde(default)]
+    pub emoji: Emoji,
+    #[serde(default)]
+    pub burst: bool,
+    #[serde(rename = "type", default)]
+    pub kind: u8,
+}
+impl ReactionEvent {
+    pub fn is_burst(&self) -> bool {
+        self.burst || self.kind == 1
+    }
+}
 #[derive(Debug, Clone)]
 pub enum GatewayEvent {
-    MessageCreate(Message),
-    MessageUpdate(MessageUpdate),
+    MessageCreate(Box<Message>),
+    MessageUpdate(Box<MessageUpdate>),
     MessageDelete {
         id: Snowflake,
         channel_id: Snowflake,
         guild_id: Option<Snowflake>,
+    },
+    MessageDeleteBulk {
+        ids: Vec<Snowflake>,
+        channel_id: Snowflake,
+    },
+    ReactionAdd(ReactionEvent),
+    ReactionRemove(ReactionEvent),
+    ReactionRemoveAll {
+        channel_id: Snowflake,
+        message_id: Snowflake,
+    },
+    ReactionRemoveEmoji {
+        channel_id: Snowflake,
+        message_id: Snowflake,
+        emoji: Emoji,
     },
     Unknown {
         t: String,
@@ -272,9 +778,16 @@ pub enum GatewayEvent {
 }
 impl GatewayEvent {
     pub fn from_dispatch(t: &str, d: serde_json::Value) -> Result<Self, serde_json::Error> {
+        #[derive(Deserialize)]
+        struct Target {
+            channel_id: Snowflake,
+            message_id: Snowflake,
+            #[serde(default)]
+            emoji: Emoji,
+        }
         match t {
-            "MESSAGE_CREATE" => serde_json::from_value(d).map(Self::MessageCreate),
-            "MESSAGE_UPDATE" => serde_json::from_value(d).map(Self::MessageUpdate),
+            "MESSAGE_CREATE" => serde_json::from_value(d).map(|m| Self::MessageCreate(Box::new(m))),
+            "MESSAGE_UPDATE" => serde_json::from_value(d).map(|m| Self::MessageUpdate(Box::new(m))),
             "MESSAGE_DELETE" => {
                 #[derive(Deserialize)]
                 struct Delete {
@@ -289,8 +802,50 @@ impl GatewayEvent {
                     guild_id: v.guild_id,
                 })
             }
+            "MESSAGE_DELETE_BULK" => {
+                #[derive(Deserialize)]
+                struct Bulk {
+                    ids: Vec<Snowflake>,
+                    channel_id: Snowflake,
+                }
+                let v: Bulk = serde_json::from_value(d)?;
+                Ok(Self::MessageDeleteBulk {
+                    ids: v.ids,
+                    channel_id: v.channel_id,
+                })
+            }
+            "MESSAGE_REACTION_ADD" => serde_json::from_value(d).map(Self::ReactionAdd),
+            "MESSAGE_REACTION_REMOVE" => serde_json::from_value(d).map(Self::ReactionRemove),
+            "MESSAGE_REACTION_REMOVE_ALL" => {
+                let v: Target = serde_json::from_value(d)?;
+                Ok(Self::ReactionRemoveAll {
+                    channel_id: v.channel_id,
+                    message_id: v.message_id,
+                })
+            }
+            "MESSAGE_REACTION_REMOVE_EMOJI" => {
+                let v: Target = serde_json::from_value(d)?;
+                Ok(Self::ReactionRemoveEmoji {
+                    channel_id: v.channel_id,
+                    message_id: v.message_id,
+                    emoji: v.emoji,
+                })
+            }
             _ => Ok(Self::Unknown { t: t.to_owned() }),
         }
+    }
+    /// The channel a message event belongs to.
+    pub fn channel_id(&self) -> Option<Snowflake> {
+        Some(match self {
+            Self::MessageCreate(m) => m.channel_id,
+            Self::MessageUpdate(m) => m.channel_id,
+            Self::MessageDelete { channel_id, .. }
+            | Self::MessageDeleteBulk { channel_id, .. }
+            | Self::ReactionRemoveAll { channel_id, .. }
+            | Self::ReactionRemoveEmoji { channel_id, .. } => *channel_id,
+            Self::ReactionAdd(r) | Self::ReactionRemove(r) => r.channel_id,
+            Self::Unknown { .. } => return None,
+        })
     }
 }
 #[cfg(test)]
@@ -331,6 +886,196 @@ mod tests {
         assert_eq!(m.kind, MessageType::Reply);
         assert_eq!(m.attachments.len(), 1);
         assert_eq!(m.reactions.len(), 1);
-        assert!(m.referenced_message.is_some());
+        assert!(matches!(m.referenced_message, Some(Some(_))));
+    }
+
+    fn fixture(name: &str) -> serde_json::Value {
+        let text = match name {
+            "image" => include_str!("../tests/fixtures/image_attachment.json"),
+            "link_update" => include_str!("../tests/fixtures/link_embed_update.json"),
+            "tenor" => include_str!("../tests/fixtures/tenor_gifv.json"),
+            "youtube" => include_str!("../tests/fixtures/youtube_embed.json"),
+            "sticker" => include_str!("../tests/fixtures/sticker.json"),
+            "reply" => include_str!("../tests/fixtures/reply.json"),
+            "forward" => include_str!("../tests/fixtures/forward.json"),
+            "components" => include_str!("../tests/fixtures/components_v2.json"),
+            _ => unreachable!(),
+        };
+        serde_json::from_str(text).unwrap()
+    }
+    #[test]
+    fn image_attachment_fixture() {
+        let m: Message = serde_json::from_value(fixture("image")).unwrap();
+        // The malformed attachment is skipped, the rest survive.
+        assert_eq!(m.attachments.len(), 3);
+        let photo = &m.attachments[0];
+        assert_eq!((photo.width, photo.height), (Some(1600), Some(900)));
+        assert_eq!(photo.content_type.as_deref(), Some("image/png"));
+        assert!(!photo.is_spoiler());
+        let gif = &m.attachments[1];
+        assert!(gif.is_spoiler() && gif.has_flag(attachment_flags::IS_ANIMATED));
+        assert_eq!(m.attachments[2].duration_secs, Some(4.32));
+        assert_eq!(m.member.as_ref().unwrap().nick.as_deref(), Some("Ali"));
+        assert_eq!(
+            m.reactions[0].details(),
+            ReactionCountDetails {
+                normal: 2,
+                burst: 1
+            }
+        );
+        assert_eq!(m.reactions[1].details().normal, 1);
+        assert!(m.reactions[1].emoji.animated);
+        assert_eq!(m.referenced_message, None);
+    }
+    #[test]
+    fn link_embed_arrives_in_update() {
+        let mut m: Message = serde_json::from_value(fixture("image")).unwrap();
+        m.id = Snowflake(1300000000000000010);
+        m.content = "https://example.com/post".into();
+        let before = m.clone();
+        let GatewayEvent::MessageUpdate(update) =
+            GatewayEvent::from_dispatch("MESSAGE_UPDATE", fixture("link_update")).unwrap()
+        else {
+            panic!("expected update")
+        };
+        assert!(update.clone().into_message().is_none());
+        m.apply_update(*update);
+        assert_eq!(m.content, before.content);
+        assert_eq!(m.attachments, before.attachments);
+        let e = &m.embeds[0];
+        assert_eq!(e.kind.as_deref(), Some("article"));
+        assert_eq!(e.color, Some(5793266));
+        assert_eq!(e.fields.len(), 2);
+        assert!(e.fields[0].inline);
+        assert!(
+            e.thumbnail
+                .as_ref()
+                .unwrap()
+                .proxy_url
+                .as_ref()
+                .unwrap()
+                .contains("images-ext-1")
+        );
+        assert_eq!(e.footer.as_ref().unwrap().text, "example.com");
+    }
+    #[test]
+    fn gifv_youtube_and_stickers() {
+        let tenor: Message = serde_json::from_value(fixture("tenor")).unwrap();
+        let e = &tenor.embeds[0];
+        assert_eq!(e.kind.as_deref(), Some("gifv"));
+        assert!(e.video.as_ref().unwrap().url.ends_with(".mp4"));
+        let yt: Message = serde_json::from_value(fixture("youtube")).unwrap();
+        assert_eq!(
+            yt.embeds[0].provider.as_ref().unwrap().name.as_deref(),
+            Some("YouTube")
+        );
+        assert_eq!(yt.embeds[0].thumbnail.as_ref().unwrap().width, Some(1280));
+        let s: Message = serde_json::from_value(fixture("sticker")).unwrap();
+        let formats: Vec<_> = s.sticker_items.iter().map(|s| s.format_type).collect();
+        assert_eq!(
+            formats,
+            [
+                StickerFormat::Png,
+                StickerFormat::Gif,
+                StickerFormat::Lottie,
+                StickerFormat::Unknown(9)
+            ]
+        );
+    }
+    #[test]
+    fn reply_states_and_forward() {
+        let reply: Message = serde_json::from_value(fixture("reply")).unwrap();
+        assert_eq!(
+            reply.message_reference.as_ref().unwrap().kind,
+            reference_kind::DEFAULT
+        );
+        assert!(matches!(reply.referenced_message, Some(Some(_))));
+        assert_eq!(
+            reply.mentions[0].member.as_ref().unwrap().nick.as_deref(),
+            Some("Ali")
+        );
+        let mut deleted = fixture("reply");
+        deleted["referenced_message"] = serde_json::Value::Null;
+        let deleted: Message = serde_json::from_value(deleted).unwrap();
+        assert_eq!(deleted.referenced_message, Some(None));
+        let forward: Message = serde_json::from_value(fixture("forward")).unwrap();
+        assert_eq!(
+            forward.message_reference.as_ref().unwrap().kind,
+            reference_kind::FORWARD
+        );
+        assert!(forward.has_flag(message_flags::HAS_SNAPSHOT));
+        let snapshot = &forward.message_snapshots[0].message;
+        assert_eq!(snapshot.content, "forwarded text");
+        assert_eq!(snapshot.attachments[0].width, Some(800));
+    }
+    #[test]
+    fn components_v2_tree() {
+        let m: Message = serde_json::from_value(fixture("components")).unwrap();
+        assert!(m.has_flag(message_flags::IS_COMPONENTS_V2));
+        let container = &m.components[0];
+        assert_eq!(container.kind, 17);
+        assert_eq!(container.accent_color, Some(5793266));
+        let kinds: Vec<u8> = container.components.iter().map(|c| c.kind).collect();
+        assert_eq!(kinds, [10, 9, 14, 12, 13, 99, 1]);
+        assert_eq!(container.components[1].accessory.as_ref().unwrap().kind, 11);
+        assert!(container.components[3].items[1].spoiler);
+        assert_eq!(
+            container.components[4].file.as_ref().unwrap().url,
+            "attachment://report.pdf"
+        );
+    }
+    #[test]
+    fn reaction_events_update_counts() {
+        let mut m: Message = serde_json::from_value(fixture("image")).unwrap();
+        let thumbs = Emoji {
+            id: None,
+            name: Some("👍".into()),
+            animated: false,
+        };
+        let add = |burst: bool| {
+            GatewayEvent::from_dispatch(
+                "MESSAGE_REACTION_ADD",
+                serde_json::json!({"user_id":"9","channel_id":"1","message_id":"2","emoji":{"id":null,"name":"🔥"},"burst":burst,"type":u8::from(burst)}),
+            )
+            .unwrap()
+        };
+        let GatewayEvent::ReactionAdd(event) = add(false) else {
+            panic!()
+        };
+        assert!(!event.is_burst());
+        m.add_reaction(&event.emoji, false, true);
+        assert_eq!(m.reactions.len(), 3);
+        assert!(m.reactions[2].me);
+        m.add_reaction(&thumbs, true, false);
+        assert_eq!(m.reactions[0].count, 4);
+        assert_eq!(m.reactions[0].details().burst, 2);
+        m.remove_reaction(&event.emoji, false, true);
+        assert_eq!(m.reactions.len(), 2);
+        m.remove_reaction(&thumbs, false, true);
+        assert!(!m.reactions[0].me);
+        assert_eq!(m.reactions[0].count, 3);
+        let custom = Emoji {
+            id: Some(Snowflake(1400000000000000001)),
+            name: None,
+            animated: false,
+        };
+        m.remove_reaction_emoji(&custom);
+        assert_eq!(m.reactions.len(), 1);
+        assert!(matches!(
+            GatewayEvent::from_dispatch(
+                "MESSAGE_REACTION_REMOVE_ALL",
+                serde_json::json!({"channel_id":"1","message_id":"2"})
+            )
+            .unwrap(),
+            GatewayEvent::ReactionRemoveAll { .. }
+        ));
+        let GatewayEvent::MessageDeleteBulk { ids, .. } = GatewayEvent::from_dispatch(
+            "MESSAGE_DELETE_BULK",
+            serde_json::json!({"ids":["1","2"],"channel_id":"3"}),
+        )
+        .unwrap() else {
+            panic!()
+        };
+        assert_eq!(ids.len(), 2);
     }
 }

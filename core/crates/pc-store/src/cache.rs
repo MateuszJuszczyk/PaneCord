@@ -1,0 +1,261 @@
+//! Bounded per-channel message cache. It lets partial gateway updates (MESSAGE_UPDATE with
+//! only `embeds`, reaction events) be merged into the full message before the UI sees it.
+use crate::MessageOp;
+use pc_model::{GatewayEvent, Message};
+use std::collections::{BTreeMap, HashMap, VecDeque};
+
+pub struct MessageCache {
+    channels: HashMap<u64, BTreeMap<u64, Message>>,
+    /// Least recently used channel first.
+    order: VecDeque<u64>,
+    max_channels: usize,
+    max_per_channel: usize,
+}
+impl Default for MessageCache {
+    fn default() -> Self {
+        Self::new(16, 1_500)
+    }
+}
+impl MessageCache {
+    pub fn new(max_channels: usize, max_per_channel: usize) -> Self {
+        Self {
+            channels: HashMap::new(),
+            order: VecDeque::new(),
+            max_channels: max_channels.max(1),
+            max_per_channel: max_per_channel.max(1),
+        }
+    }
+    fn touch(&mut self, channel: u64) -> &mut BTreeMap<u64, Message> {
+        if let Some(index) = self.order.iter().position(|c| *c == channel) {
+            self.order.remove(index);
+        }
+        self.order.push_back(channel);
+        while self.order.len() > self.max_channels {
+            if let Some(old) = self.order.pop_front() {
+                self.channels.remove(&old);
+            }
+        }
+        self.channels.entry(channel).or_default()
+    }
+    pub fn insert(&mut self, message: Message) {
+        let max = self.max_per_channel;
+        let messages = self.touch(message.channel_id.0);
+        messages.insert(message.id.0, message);
+        while messages.len() > max {
+            messages.pop_first();
+        }
+    }
+    pub fn get(&self, channel: u64, id: u64) -> Option<&Message> {
+        self.channels.get(&channel)?.get(&id)
+    }
+    pub fn len(&self, channel: u64) -> usize {
+        self.channels.get(&channel).map_or(0, BTreeMap::len)
+    }
+    pub fn is_empty(&self) -> bool {
+        self.channels.values().all(BTreeMap::is_empty)
+    }
+    pub fn forget_channel(&mut self, channel: u64) {
+        self.channels.remove(&channel);
+        self.order.retain(|c| *c != channel);
+    }
+    fn upsert(&self, channel: u64, id: u64) -> Vec<MessageOp> {
+        self.get(channel, id)
+            .map(|m| {
+                vec![MessageOp::Upsert {
+                    message: Box::new(m.clone()),
+                }]
+            })
+            .unwrap_or_default()
+    }
+    fn modify(&mut self, channel: u64, id: u64, f: impl FnOnce(&mut Message)) -> Vec<MessageOp> {
+        match self.channels.get_mut(&channel).and_then(|m| m.get_mut(&id)) {
+            Some(message) => {
+                f(message);
+                self.upsert(channel, id)
+            }
+            None => vec![],
+        }
+    }
+    /// Applies a message event and returns the ops the UI needs. Partial updates and
+    /// reactions for messages that are not cached produce no ops.
+    pub fn apply(&mut self, event: GatewayEvent, self_id: Option<u64>) -> Vec<MessageOp> {
+        match event {
+            GatewayEvent::MessageCreate(message) => {
+                let (channel, id) = (message.channel_id.0, message.id.0);
+                self.insert(*message);
+                self.upsert(channel, id)
+            }
+            GatewayEvent::MessageUpdate(update) => {
+                let (channel, id) = (update.channel_id.0, update.id.0);
+                if self.get(channel, id).is_some() {
+                    self.modify(channel, id, |m| m.apply_update(*update))
+                } else if let Some(message) = update.into_message() {
+                    self.insert(message);
+                    self.upsert(channel, id)
+                } else {
+                    vec![]
+                }
+            }
+            GatewayEvent::MessageDelete { id, channel_id, .. } => {
+                if let Some(messages) = self.channels.get_mut(&channel_id.0) {
+                    messages.remove(&id.0);
+                }
+                vec![MessageOp::Remove { id: id.0 }]
+            }
+            GatewayEvent::MessageDeleteBulk { ids, channel_id } => {
+                let messages = self.channels.get_mut(&channel_id.0);
+                let mut messages = messages;
+                ids.into_iter()
+                    .map(|id| {
+                        if let Some(m) = messages.as_deref_mut() {
+                            m.remove(&id.0);
+                        }
+                        MessageOp::Remove { id: id.0 }
+                    })
+                    .collect()
+            }
+            GatewayEvent::ReactionAdd(r) => {
+                let me = r.user_id.map(|u| u.0) == self_id && self_id.is_some();
+                let burst = r.is_burst();
+                self.modify(r.channel_id.0, r.message_id.0, |m| {
+                    m.add_reaction(&r.emoji, burst, me)
+                })
+            }
+            GatewayEvent::ReactionRemove(r) => {
+                let me = r.user_id.map(|u| u.0) == self_id && self_id.is_some();
+                let burst = r.is_burst();
+                self.modify(r.channel_id.0, r.message_id.0, |m| {
+                    m.remove_reaction(&r.emoji, burst, me)
+                })
+            }
+            GatewayEvent::ReactionRemoveAll {
+                channel_id,
+                message_id,
+            } => self.modify(channel_id.0, message_id.0, |m| m.reactions.clear()),
+            GatewayEvent::ReactionRemoveEmoji {
+                channel_id,
+                message_id,
+                emoji,
+            } => self.modify(channel_id.0, message_id.0, |m| {
+                m.remove_reaction_emoji(&emoji)
+            }),
+            GatewayEvent::Unknown { .. } => vec![],
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    fn msg(id: u64, channel: u64) -> Message {
+        serde_json::from_value(json!({"id":id.to_string(),"channel_id":channel.to_string(),"author":{"id":"5","username":"a"},"content":"https://example.com","timestamp":"2026-11-09T10:00:00Z"})).unwrap()
+    }
+    fn event(t: &str, d: serde_json::Value) -> GatewayEvent {
+        GatewayEvent::from_dispatch(t, d).unwrap()
+    }
+    #[test]
+    fn partial_update_merges_embeds_into_cached_message() {
+        let mut cache = MessageCache::default();
+        let ops = cache.apply(
+            event("MESSAGE_CREATE", serde_json::to_value(msg(10, 1)).unwrap()),
+            Some(5),
+        );
+        assert_eq!(ops.len(), 1);
+        let ops = cache.apply(
+            event(
+                "MESSAGE_UPDATE",
+                json!({"id":"10","channel_id":"1","embeds":[{"type":"link","url":"https://example.com","title":"Example"}]}),
+            ),
+            Some(5),
+        );
+        let [MessageOp::Upsert { message }] = ops.as_slice() else {
+            panic!("expected one upsert")
+        };
+        assert_eq!(message.content, "https://example.com");
+        assert_eq!(message.embeds[0].title.as_deref(), Some("Example"));
+        // Partial update for an unknown message is dropped; a full one is inserted.
+        assert!(
+            cache
+                .apply(
+                    event(
+                        "MESSAGE_UPDATE",
+                        json!({"id":"11","channel_id":"1","embeds":[]})
+                    ),
+                    None
+                )
+                .is_empty()
+        );
+        assert_eq!(
+            cache
+                .apply(
+                    event("MESSAGE_UPDATE", serde_json::to_value(msg(12, 1)).unwrap()),
+                    None
+                )
+                .len(),
+            1
+        );
+    }
+    #[test]
+    fn reactions_and_deletes() {
+        let mut cache = MessageCache::default();
+        cache.insert(msg(10, 1));
+        let add = |user: &str| {
+            event(
+                "MESSAGE_REACTION_ADD",
+                json!({"user_id":user,"channel_id":"1","message_id":"10","emoji":{"id":null,"name":"🔥"}}),
+            )
+        };
+        cache.apply(add("5"), Some(5));
+        let ops = cache.apply(add("6"), Some(5));
+        let [MessageOp::Upsert { message }] = ops.as_slice() else {
+            panic!()
+        };
+        assert_eq!(message.reactions[0].count, 2);
+        assert!(message.reactions[0].me);
+        let ops = cache.apply(
+            event(
+                "MESSAGE_REACTION_REMOVE",
+                json!({"user_id":"5","channel_id":"1","message_id":"10","emoji":{"name":"🔥"}}),
+            ),
+            Some(5),
+        );
+        let [MessageOp::Upsert { message }] = ops.as_slice() else {
+            panic!()
+        };
+        assert!(!message.reactions[0].me);
+        assert_eq!(message.reactions[0].count, 1);
+        let ops = cache.apply(
+            event(
+                "MESSAGE_REACTION_REMOVE_ALL",
+                json!({"channel_id":"1","message_id":"10"}),
+            ),
+            Some(5),
+        );
+        let [MessageOp::Upsert { message }] = ops.as_slice() else {
+            panic!()
+        };
+        assert!(message.reactions.is_empty());
+        assert_eq!(
+            cache.apply(
+                event("MESSAGE_DELETE", json!({"id":"10","channel_id":"1"})),
+                None
+            ),
+            vec![MessageOp::Remove { id: 10 }]
+        );
+        assert!(cache.get(1, 10).is_none());
+    }
+    #[test]
+    fn bounded() {
+        let mut cache = MessageCache::new(2, 3);
+        for id in 1..=5 {
+            cache.insert(msg(id, 1));
+        }
+        assert_eq!(cache.len(1), 3);
+        assert!(cache.get(1, 1).is_none());
+        cache.insert(msg(1, 2));
+        cache.insert(msg(1, 3));
+        assert_eq!(cache.len(1), 0);
+        assert!(!cache.is_empty());
+    }
+}

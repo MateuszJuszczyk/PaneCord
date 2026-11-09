@@ -1,5 +1,9 @@
+use pc_model::Message;
 use std::sync::Mutex;
 use tokio::sync::Notify;
+
+mod cache;
+pub use cache::MessageCache;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConnectionState {
@@ -15,26 +19,26 @@ pub struct Badge {
     pub unread: bool,
     pub mentions: u32,
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MessageView {
-    pub id: u64,
-    pub channel_id: u64,
-    pub author_id: u64,
-    pub author_name: String,
-    pub content: String,
-    pub timestamp_ms: i64,
-    pub edited: bool,
-    pub nonce: Option<String>,
-}
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Message ops carry the merged wire model; `pc-ffi` projects it for the UI.
+#[derive(Clone, Debug, PartialEq)]
 pub enum MessageOp {
-    Upsert { message: MessageView },
-    Remove { id: u64 },
-    PendingResolved { nonce: String, message: MessageView },
-    PendingFailed { nonce: String, error: String },
+    Upsert {
+        message: Box<Message>,
+    },
+    Remove {
+        id: u64,
+    },
+    PendingResolved {
+        nonce: String,
+        message: Box<Message>,
+    },
+    PendingFailed {
+        nonce: String,
+        error: String,
+    },
     WindowReplaced,
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Change {
     Reset,
     Connection { state: ConnectionState },
@@ -48,7 +52,7 @@ pub enum Change {
     SessionInvalid { reason: String },
     AuthInvalid,
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ChangeBatch {
     pub epoch: u32,
     pub seq: u64,
@@ -290,6 +294,14 @@ pub struct NavigationSnapshot {
     pub user_id: Option<u64>,
     pub guilds: Vec<GuildSummary>,
     pub channels: Vec<ChannelSummary>,
+    /// Guild roles from READY (id → name/color), used to resolve `<@&id>` mentions.
+    pub roles: std::collections::BTreeMap<u64, RoleSummary>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoleSummary {
+    pub name: String,
+    /// 0xRRGGBB; 0 means "no color".
+    pub color: u32,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GuildSummary {
@@ -309,6 +321,21 @@ impl NavigationStore {
     pub fn snapshot(&self) -> NavigationSnapshot {
         self.0.read().unwrap().clone()
     }
+    pub fn user_id(&self) -> Option<u64> {
+        self.0.read().unwrap().user_id
+    }
+    pub fn channel_name(&self, id: u64) -> Option<String> {
+        let snapshot = self.0.read().unwrap();
+        snapshot
+            .channels
+            .iter()
+            .find(|c| c.id == id)
+            .map(|c| c.name.clone())
+            .filter(|n| !n.is_empty())
+    }
+    pub fn role(&self, id: u64) -> Option<RoleSummary> {
+        self.0.read().unwrap().roles.get(&id).cloned()
+    }
     pub fn apply_ready(
         &self,
         data: serde_json::Value,
@@ -322,6 +349,14 @@ impl NavigationStore {
             name: String,
         }
         #[derive(Deserialize)]
+        struct Role {
+            id: Snowflake,
+            #[serde(default)]
+            name: String,
+            #[serde(default)]
+            color: u32,
+        }
+        #[derive(Deserialize)]
         struct ReadyGuild {
             id: Snowflake,
             #[serde(default)]
@@ -329,6 +364,8 @@ impl NavigationStore {
             properties: Option<Properties>,
             #[serde(default)]
             channels: Vec<Channel>,
+            #[serde(default, deserialize_with = "pc_model::lenient::vec")]
+            roles: Vec<Role>,
         }
         #[derive(Deserialize)]
         struct Ready {
@@ -344,6 +381,15 @@ impl NavigationStore {
             ..Default::default()
         };
         for guild in ready.guilds {
+            for role in &guild.roles {
+                next.roles.insert(
+                    role.id.0,
+                    RoleSummary {
+                        name: role.name.clone(),
+                        color: role.color,
+                    },
+                );
+            }
             next.guilds.push(GuildSummary {
                 id: guild.id.0,
                 name: guild.properties.map(|p| p.name).unwrap_or(guild.name),

@@ -129,6 +129,41 @@ impl HttpClient {
         )
         .await
     }
+    /// `POST /attachments/refresh-urls`: re-signs expired attachment URLs, at most 50 per
+    /// request. Returns `(original, refreshed)` pairs in server order.
+    pub async fn refresh_attachment_urls(
+        &self,
+        urls: &[String],
+    ) -> Result<Vec<(String, String)>, Error> {
+        #[derive(serde::Deserialize)]
+        struct Pair {
+            original: String,
+            refreshed: String,
+        }
+        #[derive(serde::Deserialize)]
+        struct Response {
+            #[serde(default)]
+            refreshed_urls: Vec<Pair>,
+        }
+        let mut result = Vec::with_capacity(urls.len());
+        for chunk in urls.chunks(50) {
+            let body = serde_json::json!({ "attachment_urls": chunk });
+            let response: Response = self
+                .request(
+                    "POST",
+                    "/attachments/refresh-urls".into(),
+                    Some(body.to_string().into_bytes()),
+                )
+                .await?;
+            result.extend(
+                response
+                    .refreshed_urls
+                    .into_iter()
+                    .map(|p| (p.original, p.refreshed)),
+            );
+        }
+        Ok(result)
+    }
     async fn request<T: DeserializeOwned>(
         &self,
         method: &str,
@@ -464,6 +499,37 @@ mod tests {
         assert_eq!(body["nonce"], "123");
         assert_eq!(body["enforce_nonce"], true);
         assert_eq!(body["message_reference"]["message_id"], "4");
+    }
+    #[tokio::test]
+    async fn refresh_urls_batches_by_fifty() {
+        let urls: Vec<String> = (0..51)
+            .map(|i| format!("https://cdn.discordapp.com/attachments/1/{i}/a.png?ex=1&is=2&hm=3"))
+            .collect();
+        let pair = |i: usize| json!({"original":urls[i],"refreshed":format!("{}&fresh", urls[i])});
+        let (client, fake) = client(vec![
+            response(
+                200,
+                json!({"refreshed_urls":(0..50).map(pair).collect::<Vec<_>>()}),
+                &[],
+            ),
+            response(200, json!({"refreshed_urls":[pair(50)]}), &[]),
+        ]);
+        let refreshed = client.refresh_attachment_urls(&urls).await.unwrap();
+        assert_eq!(refreshed.len(), 51);
+        assert_eq!(refreshed[50].0, urls[50]);
+        assert!(refreshed[50].1.ends_with("&fresh"));
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0].1.method, "POST");
+        assert!(
+            requests[0]
+                .1
+                .url
+                .ends_with("/api/v9/attachments/refresh-urls")
+        );
+        let body: serde_json::Value =
+            serde_json::from_slice(requests[0].1.body.as_ref().unwrap()).unwrap();
+        assert_eq!(body["attachment_urls"].as_array().unwrap().len(), 50);
     }
     #[test]
     fn bucket_limits_share_only_within_major_resource_and_global_affects_all() {

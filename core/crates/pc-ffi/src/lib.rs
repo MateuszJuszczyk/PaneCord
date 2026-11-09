@@ -13,6 +13,10 @@ fn rt() -> &'static tokio::runtime::Runtime {
 
 uniffi::setup_scaffolding!();
 
+mod messages;
+pub use messages::*;
+use messages::{Projector, asset_hash, avatar_url};
+
 #[derive(Clone, uniffi::Record)]
 pub struct HttpHeader {
     pub name: String,
@@ -51,18 +55,7 @@ pub struct Badge {
     pub unread: bool,
     pub mentions: u32,
 }
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
-pub struct MessageView {
-    pub id: u64,
-    pub channel_id: u64,
-    pub author_id: u64,
-    pub author_name: String,
-    pub content: String,
-    pub timestamp_ms: i64,
-    pub edited: bool,
-    pub nonce: Option<String>,
-}
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+#[derive(Clone, Debug, PartialEq, uniffi::Enum)]
 pub enum MessageOp {
     Upsert { message: MessageView },
     Remove { id: u64 },
@@ -70,7 +63,7 @@ pub enum MessageOp {
     PendingFailed { nonce: String, error: String },
     WindowReplaced,
 }
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+#[derive(Clone, Debug, PartialEq, uniffi::Enum)]
 pub enum Change {
     Reset,
     Connection { state: ConnectionState },
@@ -84,7 +77,7 @@ pub enum Change {
     SessionInvalid { reason: String },
     AuthInvalid,
 }
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct ChangeBatch {
     pub epoch: u32,
     pub seq: u64,
@@ -293,6 +286,7 @@ pub struct PaneClient {
     lifecycle: Mutex<Lifecycle>,
     rest: Mutex<Option<Arc<pc_http::HttpClient>>>,
     open_channels: Arc<Mutex<std::collections::HashSet<u64>>>,
+    messages: Arc<Mutex<pc_store::MessageCache>>,
 }
 #[derive(Default)]
 struct Lifecycle {
@@ -352,6 +346,7 @@ impl PaneClient {
             lifecycle: Mutex::new(Lifecycle::default()),
             rest: Mutex::new(None),
             open_channels: Arc::new(Mutex::new(std::collections::HashSet::new())),
+            messages: Arc::new(Mutex::new(pc_store::MessageCache::default())),
         })
     }
     pub fn start(&self, token: String) -> Result<(), CoreError> {
@@ -374,6 +369,7 @@ impl PaneClient {
         let navigation = self.navigation.clone();
         let account = self.account.clone();
         let open_channels = self.open_channels.clone();
+        let message_cache = self.messages.clone();
         let session_rest = self.rest.lock().unwrap().clone().unwrap();
         let task = rt().spawn(async move {
             let (tx, mut rx) = tokio::sync::mpsc::channel(64);
@@ -463,30 +459,22 @@ impl PaneClient {
                                 hub.push(pc_store::Change::AccountInvalidated);
                             }
                         }
+                        // Message events for open channels go through the cache, so partial
+                        // updates (late embeds, reactions) reach the UI as full upserts.
                         if let Some(kind) = payload.t.as_deref()
-                            && let Ok(pc_model::GatewayEvent::MessageCreate(message)) =
+                            && kind.starts_with("MESSAGE_")
+                            && let Ok(event) =
                                 pc_model::GatewayEvent::from_dispatch(kind, payload.d)
-                            && open_channels
+                            && let Some(channel) = event.channel_id().map(|c| c.0)
+                            && open_channels.lock().unwrap().contains(&channel)
+                        {
+                            let ops = message_cache
                                 .lock()
                                 .unwrap()
-                                .contains(&message.channel_id.0)
-                        {
-                            let message: ChatMessage = message.into();
-                            hub.push(pc_store::Change::Messages {
-                                channel: message.channel_id,
-                                ops: vec![pc_store::MessageOp::Upsert {
-                                    message: pc_store::MessageView {
-                                        id: message.id,
-                                        channel_id: message.channel_id,
-                                        author_id: message.author.id,
-                                        author_name: message.author.display_name,
-                                        content: message.content,
-                                        timestamp_ms: message.timestamp_ms,
-                                        edited: message.edited_ms.is_some(),
-                                        nonce: message.nonce,
-                                    },
-                                }],
-                            });
+                                .apply(event, navigation.user_id());
+                            if !ops.is_empty() {
+                                hub.push(pc_store::Change::Messages { channel, ops });
+                            }
                         }
                     }
                 }
@@ -562,6 +550,8 @@ impl PaneClient {
     }
     pub fn close_channel(&self, channel: u64) {
         self.open_channels.lock().unwrap().remove(&channel);
+        // Closed channels miss events; a stale merge base would show wrong reactions.
+        self.messages.lock().unwrap().forget_channel(channel);
     }
     pub async fn account_user(&self) -> Result<AccountUser, CoreError> {
         let rest = self.rest_client()?;
@@ -615,30 +605,27 @@ impl PaneClient {
         channel: u64,
         before: Option<u64>,
         limit: u32,
-    ) -> Result<Vec<ChatMessage>, CoreError> {
+    ) -> Result<Vec<MessageView>, CoreError> {
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
+        let cache = self.messages.clone();
+        let navigation = self.navigation.clone();
         let account = self.account.clone();
         rt().spawn(async move {
-            rest.messages(channel, before, limit)
+            let page = rest
+                .messages(channel, before, limit)
                 .await
-                .map(|v| {
-                    let snapshot = account.snapshot();
-                    v.into_iter()
-                        .map(|v| {
-                            let mut message: ChatMessage = v.into();
-                            if let Some(user) = snapshot
-                                .user(&message.author.id.to_string())
-                                .and_then(project_user)
-                            {
-                                message.author.status = user.status;
-                                message.author.activities = user.activities;
-                            }
-                            message
-                        })
-                        .collect()
-                })
-                .map_err(|error| rest_error(error, &changes))
+                .map_err(|error| rest_error(error, &changes))?;
+            let projector = Projector {
+                navigation: &navigation,
+                account: &account,
+            };
+            let views = page.iter().map(|m| projector.project(m)).collect();
+            let mut cache = cache.lock().unwrap();
+            for message in page {
+                cache.insert(message);
+            }
+            Ok(views)
         })
         .await
         .map_err(|_| CoreError::Cancelled)?
@@ -649,13 +636,56 @@ impl PaneClient {
         content: String,
         nonce: String,
         reply_to: Option<u64>,
-    ) -> Result<ChatMessage, CoreError> {
+    ) -> Result<MessageView, CoreError> {
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
+        let navigation = self.navigation.clone();
+        let account = self.account.clone();
         rt().spawn(async move {
-            rest.send_message(channel, content, nonce, reply_to)
+            let message = rest
+                .send_message(channel, content, nonce, reply_to)
                 .await
-                .map(Into::into)
+                .map_err(|error| rest_error(error, &changes))?;
+            Ok(Projector {
+                navigation: &navigation,
+                account: &account,
+            }
+            .project(&message))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Re-signs expired Discord attachment URLs (`POST /attachments/refresh-urls`, batches of
+    /// 50). Only `https://cdn.discordapp.com/attachments/…` and `ephemeral-attachments` URLs
+    /// are sent; anything else is ignored.
+    pub async fn refresh_attachment_urls(
+        &self,
+        urls: Vec<String>,
+    ) -> Result<Vec<RefreshedUrl>, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        let mut accepted: Vec<String> = Vec::new();
+        for url in urls {
+            if is_attachment_url(&url) && !accepted.contains(&url) {
+                accepted.push(url);
+            }
+        }
+        if accepted.is_empty() {
+            return Ok(vec![]);
+        }
+        rt().spawn(async move {
+            rest.refresh_attachment_urls(&accepted)
+                .await
+                .map(|pairs| {
+                    pairs
+                        .into_iter()
+                        .filter(|(_, refreshed)| is_attachment_url(refreshed))
+                        .map(|(original, refreshed)| RefreshedUrl {
+                            original,
+                            refreshed,
+                        })
+                        .collect()
+                })
                 .map_err(|error| rest_error(error, &changes))
         })
         .await
@@ -663,10 +693,27 @@ impl PaneClient {
     }
     pub async fn next_changes(&self) -> Option<ChangeBatch> {
         let hub = self.hub.clone();
-        rt().spawn(async move { hub.next().await.map(Into::into) })
-            .await
-            .ok()
-            .flatten()
+        let navigation = self.navigation.clone();
+        let account = self.account.clone();
+        rt().spawn(async move {
+            let batch = hub.next().await?;
+            let projector = Projector {
+                navigation: &navigation,
+                account: &account,
+            };
+            Some(ChangeBatch {
+                epoch: batch.epoch,
+                seq: batch.seq,
+                changes: batch
+                    .changes
+                    .into_iter()
+                    .map(|c| convert_change(c, &projector))
+                    .collect(),
+            })
+        })
+        .await
+        .ok()
+        .flatten()
     }
     pub fn cancel_requests(&self) {
         if let Some(rest) = self.rest.lock().unwrap().as_ref() {
@@ -897,53 +944,19 @@ impl From<pc_model::Channel> for AccountChannel {
         }
     }
 }
-#[derive(Clone, uniffi::Record)]
-pub struct ChatMessage {
-    pub id: u64,
-    pub channel_id: u64,
-    pub author: AccountUser,
-    pub content: String,
-    pub timestamp_ms: i64,
-    pub edited_ms: Option<i64>,
-    pub nonce: Option<String>,
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct RefreshedUrl {
+    pub original: String,
+    pub refreshed: String,
 }
-fn timestamp_ms(value: &str) -> Option<i64> {
-    time::OffsetDateTime::parse(value, &time::format_description::well_known::Rfc3339)
-        .ok()
-        .and_then(|d| i64::try_from(d.unix_timestamp_nanos() / 1_000_000).ok())
-}
-impl From<pc_model::Message> for ChatMessage {
-    fn from(v: pc_model::Message) -> Self {
-        Self {
-            id: v.id.0,
-            channel_id: v.channel_id.0,
-            author: v.author.into(),
-            content: v.content,
-            timestamp_ms: timestamp_ms(&v.timestamp).unwrap_or(v.id.timestamp_ms() as i64),
-            edited_ms: v.edited_timestamp.as_deref().and_then(timestamp_ms),
-            nonce: v.nonce.and_then(|v| match v {
-                serde_json::Value::String(s) => Some(s),
-                serde_json::Value::Number(n) => Some(n.to_string()),
-                _ => None,
-            }),
-        }
-    }
-}
-fn asset_hash(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 128
-        && value
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || c == b'_')
-}
-fn avatar_url(id: u64, hash: Option<&str>) -> Option<String> {
-    Some(match hash.filter(|v| asset_hash(v)) {
-        Some(hash) => format!("https://cdn.discordapp.com/avatars/{id}/{hash}.webp?size=128"),
-        None => format!(
-            "https://cdn.discordapp.com/embed/avatars/{}.png",
-            (id >> 22) % 6
-        ),
-    })
+fn is_attachment_url(url: &str) -> bool {
+    [
+        "https://cdn.discordapp.com/attachments/",
+        "https://cdn.discordapp.com/ephemeral-attachments/",
+    ]
+    .iter()
+    .any(|prefix| url.starts_with(prefix))
+        && !url.contains('@')
 }
 fn project_user(user: &pc_account::User) -> Option<AccountUser> {
     let id = user.id.parse().ok()?;
@@ -1231,6 +1244,83 @@ mod tests {
             Err(CoreError::InvalidState { .. })
         ));
     }
+    struct MessageFlowTransport;
+    #[async_trait::async_trait]
+    impl WsTransport for MessageFlowTransport {
+        async fn connect(
+            &self,
+            _: String,
+            _: Vec<HttpHeader>,
+            _: u32,
+        ) -> Result<Arc<WsConnectionHandle>, TransportError> {
+            let message = serde_json::json!({"id":"10","channel_id":"3","guild_id":"2","author":{"id":"7","username":"bob"},"content":"https://example.com","timestamp":"2026-11-09T10:00:00Z"});
+            let frames = [
+                serde_json::json!({"op":10,"d":{"heartbeat_interval":41250}}),
+                serde_json::json!({"op":0,"s":1,"t":"READY","d":{"session_id":"test","user":{"id":"1"},"guilds":[{"id":"2","name":"Guild","channels":[{"id":"3","name":"general","type":0}]}]}}),
+                serde_json::json!({"op":0,"s":2,"t":"MESSAGE_CREATE","d":message}),
+                serde_json::json!({"op":0,"s":3,"t":"MESSAGE_CREATE","d":{"id":"11","channel_id":"99","author":{"id":"7"},"timestamp":"2026-11-09T10:00:00Z"}}),
+                serde_json::json!({"op":0,"s":4,"t":"MESSAGE_UPDATE","d":{"id":"10","channel_id":"3","embeds":[{"type":"link","url":"https://example.com","title":"Example"}]}}),
+                serde_json::json!({"op":0,"s":5,"t":"MESSAGE_REACTION_ADD","d":{"user_id":"1","channel_id":"3","message_id":"10","emoji":{"id":"55","name":"blob","animated":true}}}),
+                serde_json::json!({"op":0,"s":6,"t":"MESSAGE_DELETE","d":{"id":"10","channel_id":"3"}}),
+            ]
+            .into_iter()
+            .map(|v| WsFrame::Text {
+                text: v.to_string(),
+            })
+            .collect();
+            Ok(WsConnectionHandle::new(Arc::new(ReadyConnection(
+                Mutex::new(frames),
+            ))))
+        }
+    }
+    #[tokio::test]
+    async fn gateway_message_events_reach_open_channel_merged() {
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            Arc::new(Http),
+            Arc::new(MessageFlowTransport),
+        );
+        client.open_channel(3);
+        client.start("fixture-token".into()).unwrap();
+        let ops = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            let mut ops = vec![];
+            loop {
+                for change in client.next_changes().await.unwrap().changes {
+                    if let Change::Messages { channel, ops: new } = change {
+                        assert_eq!(channel, 3);
+                        ops.extend(new);
+                    }
+                }
+                if ops.iter().any(|op| matches!(op, MessageOp::Remove { .. })) {
+                    break ops;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        let upserts: Vec<&MessageView> = ops
+            .iter()
+            .filter_map(|op| match op {
+                MessageOp::Upsert { message } => Some(message),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(upserts.len(), 3);
+        assert!(upserts[0].embeds.is_empty());
+        assert_eq!(upserts[1].content, "https://example.com");
+        assert_eq!(upserts[1].embeds[0].title.as_deref(), Some("Example"));
+        assert_eq!(upserts[2].embeds.len(), 1);
+        assert!(upserts[2].reactions[0].me);
+        assert_eq!(
+            upserts[2].reactions[0].emoji.url.as_deref(),
+            Some("https://cdn.discordapp.com/emojis/55.webp?size=96&animated=true")
+        );
+        assert_eq!(ops.last(), Some(&MessageOp::Remove { id: 10 }));
+        client.shutdown(false).await;
+    }
     #[test]
     fn account_projection_exports_identity_folders_and_dm_order() {
         let state = pc_account::AccountState::default();
@@ -1317,29 +1407,6 @@ impl From<pc_store::Badge> for Badge {
         }
     }
 }
-impl From<pc_store::MessageView> for MessageView {
-    fn from(v: pc_store::MessageView) -> Self {
-        Self {
-            id: v.id,
-            channel_id: v.channel_id,
-            author_id: v.author_id,
-            author_name: v.author_name,
-            content: v.content,
-            timestamp_ms: v.timestamp_ms,
-            edited: v.edited,
-            nonce: v.nonce,
-        }
-    }
-}
-impl From<pc_store::ChangeBatch> for ChangeBatch {
-    fn from(v: pc_store::ChangeBatch) -> Self {
-        Self {
-            epoch: v.epoch,
-            seq: v.seq,
-            changes: v.changes.into_iter().map(Into::into).collect(),
-        }
-    }
-}
 impl From<pc_store::ConnectionState> for ConnectionState {
     fn from(v: pc_store::ConnectionState) -> Self {
         match v {
@@ -1351,47 +1418,43 @@ impl From<pc_store::ConnectionState> for ConnectionState {
         }
     }
 }
-impl From<pc_store::MessageOp> for MessageOp {
-    fn from(v: pc_store::MessageOp) -> Self {
-        match v {
-            pc_store::MessageOp::Upsert { message } => Self::Upsert {
-                message: message.into(),
-            },
-            pc_store::MessageOp::Remove { id } => Self::Remove { id },
-            pc_store::MessageOp::PendingResolved { nonce, message } => Self::PendingResolved {
-                nonce,
-                message: message.into(),
-            },
-            pc_store::MessageOp::PendingFailed { nonce, error } => {
-                Self::PendingFailed { nonce, error }
-            }
-            pc_store::MessageOp::WindowReplaced => Self::WindowReplaced,
+fn convert_op(v: pc_store::MessageOp, p: &Projector<'_>) -> MessageOp {
+    match v {
+        pc_store::MessageOp::Upsert { message } => MessageOp::Upsert {
+            message: p.project(&message),
+        },
+        pc_store::MessageOp::Remove { id } => MessageOp::Remove { id },
+        pc_store::MessageOp::PendingResolved { nonce, message } => MessageOp::PendingResolved {
+            nonce,
+            message: p.project(&message),
+        },
+        pc_store::MessageOp::PendingFailed { nonce, error } => {
+            MessageOp::PendingFailed { nonce, error }
         }
+        pc_store::MessageOp::WindowReplaced => MessageOp::WindowReplaced,
     }
 }
-impl From<pc_store::Change> for Change {
-    fn from(v: pc_store::Change) -> Self {
-        match v {
-            pc_store::Change::Reset => Self::Reset,
-            pc_store::Change::Connection { state } => Self::Connection {
-                state: state.into(),
-            },
-            pc_store::Change::GuildListInvalidated => Self::GuildListInvalidated,
-            pc_store::Change::AccountInvalidated => Self::AccountInvalidated,
-            pc_store::Change::ChannelListInvalidated { guild } => {
-                Self::ChannelListInvalidated { guild }
-            }
-            pc_store::Change::Badges { entries } => Self::Badges {
-                entries: entries.into_iter().map(Into::into).collect(),
-            },
-            pc_store::Change::Messages { channel, ops } => Self::Messages {
-                channel,
-                ops: ops.into_iter().map(Into::into).collect(),
-            },
-            pc_store::Change::Typing { channel, users } => Self::Typing { channel, users },
-            pc_store::Change::TokenRefreshed { token } => Self::TokenRefreshed { token },
-            pc_store::Change::SessionInvalid { reason } => Self::SessionInvalid { reason },
-            pc_store::Change::AuthInvalid => Self::AuthInvalid,
+fn convert_change(v: pc_store::Change, p: &Projector<'_>) -> Change {
+    match v {
+        pc_store::Change::Reset => Change::Reset,
+        pc_store::Change::Connection { state } => Change::Connection {
+            state: state.into(),
+        },
+        pc_store::Change::GuildListInvalidated => Change::GuildListInvalidated,
+        pc_store::Change::AccountInvalidated => Change::AccountInvalidated,
+        pc_store::Change::ChannelListInvalidated { guild } => {
+            Change::ChannelListInvalidated { guild }
         }
+        pc_store::Change::Badges { entries } => Change::Badges {
+            entries: entries.into_iter().map(Into::into).collect(),
+        },
+        pc_store::Change::Messages { channel, ops } => Change::Messages {
+            channel,
+            ops: ops.into_iter().map(|op| convert_op(op, p)).collect(),
+        },
+        pc_store::Change::Typing { channel, users } => Change::Typing { channel, users },
+        pc_store::Change::TokenRefreshed { token } => Change::TokenRefreshed { token },
+        pc_store::Change::SessionInvalid { reason } => Change::SessionInvalid { reason },
+        pc_store::Change::AuthInvalid => Change::AuthInvalid,
     }
 }
