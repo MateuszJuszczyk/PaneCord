@@ -9,7 +9,7 @@ struct GuildRail: View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(spacing: 8) {
                 RailItem(isSelected: model.scope == .home, hasUnread: model.privateChannels.contains { $0.hasUnread },
-                         mentions: model.privateChannels.reduce(0) { $0 + $1.mentionCount }, help: "Direct Messages") {
+                         mentions: model.privateChannels.reduce(0) { $0 + $1.mentionCount }, id: "home", help: "Direct Messages") {
                     Task { await model.select(scope: .home) }
                 } icon: { selected in
                     RoundedRectangle(cornerRadius: selected ? 14 : 22, style: .continuous)
@@ -30,7 +30,7 @@ struct GuildRail: View {
                     }
                 }
 
-                RailItem(isSelected: false, hasUnread: false, mentions: 0, help: "Add a Server") {} icon: { _ in
+                RailItem(isSelected: false, hasUnread: false, mentions: 0, id: "add", help: "Add a Server") {} icon: { _ in
                     Circle().fill(.primary.opacity(0.07))
                         .overlay { Image(systemName: "plus").font(.system(size: 17, weight: .semibold)).foregroundStyle(.primary.opacity(0.75)) }
                 }
@@ -49,7 +49,7 @@ private struct GuildButton: View {
 
     var body: some View {
         let selected = model.scope == .guild(guild.id)
-        RailItem(isSelected: selected, hasUnread: guild.hasUnread, mentions: guild.mentionCount, help: guild.name) {
+        RailItem(isSelected: selected, hasUnread: guild.hasUnread, mentions: guild.mentionCount, id: "guild-\(guild.id)", help: guild.name) {
             Task { await model.select(scope: .guild(guild.id)) }
         } icon: { selected in
             GuildIcon(guild: guild, selected: selected, size: size)
@@ -75,6 +75,8 @@ private struct RailItem<Icon: View>: View {
     var isSelected: Bool
     var hasUnread: Bool
     var mentions: Int
+    var id: String
+    /// Accessibility label and the text of the shared glass hover label.
     var help: String
     var action: () -> Void
     @ViewBuilder var icon: (Bool) -> Icon
@@ -84,6 +86,7 @@ private struct RailItem<Icon: View>: View {
         Button(action: action) {
             icon(isSelected || hovering)
                 .frame(width: LayoutMetrics.railIcon, height: LayoutMetrics.railIcon)
+                .railTooltip(id: id, help)
                 .overlay(alignment: .bottomTrailing) {
                     if mentions > 0 { MentionBadge(count: mentions).offset(x: 6, y: 4) }
                 }
@@ -101,7 +104,6 @@ private struct RailItem<Icon: View>: View {
         .animation(.snappy(duration: 0.18), value: hovering)
         .animation(.snappy(duration: 0.22), value: isSelected)
         .onHover { hovering = $0 }
-        .help(help)
         .accessibilityLabel(help + (mentions > 0 ? ", \(mentions) mentions" : hasUnread ? ", unread" : ""))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
@@ -115,7 +117,8 @@ private struct FolderView: View {
         let expanded = model.expandedFolders.contains(folder.id)
         let tint = Color.primary
         VStack(spacing: 8) {
-            RailItem(isSelected: false, hasUnread: !expanded && folder.hasUnread, mentions: expanded ? 0 : folder.mentionCount, help: folder.name) {
+            RailItem(isSelected: false, hasUnread: !expanded && folder.hasUnread, mentions: expanded ? 0 : folder.mentionCount,
+                     id: "folder-\(folder.id)", help: folder.name.isEmpty ? folder.guilds.map(\.name).joined(separator: ", ") : folder.name) {
                 withAnimation(.snappy) { model.toggleFolder(folder.id) }
             } icon: { _ in
                 RoundedRectangle(cornerRadius: 14, style: .continuous)

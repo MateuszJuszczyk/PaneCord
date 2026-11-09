@@ -25,6 +25,8 @@ public final class AppModel {
     public var expandedFolders: Set<Snowflake> = []
     public var isMemberListVisible = true
     public var isQuickSwitcherPresented = false
+    /// Toolbar message search and its results panel.
+    public let search: MessageSearchModel
     public var typingUsers: [Snowflake: [User]] = [:]
     public var micMuted = false
     public var deafened = false
@@ -45,6 +47,7 @@ public final class AppModel {
 
     public init(service: any DiscordClientService = MockDiscordClient(), persistsAppearance: Bool = true) {
         self.service = service
+        self.search = MessageSearchModel(service: service)
         self.persistsAppearance = persistsAppearance
         self.appearance = persistsAppearance ? .load() : AppearanceSettings()
     }
@@ -297,6 +300,51 @@ public final class AppModel {
     }
 
     // MARK: Typing simulation (mock only; the core will emit TYPING_START)
+
+    /// Clears local unread/mention markers for the current server or all DMs (sidebar menu).
+    /// TODO(read states): send acks once the core tracks read states.
+    public func markScopeRead() {
+        switch scope {
+        case .home:
+            for index in privateChannels.indices { privateChannels[index].hasUnread = false; privateChannels[index].mentionCount = 0 }
+        case .guild(let id):
+            for index in (channelsByGuild[id] ?? []).indices {
+                channelsByGuild[id]?[index].hasUnread = false
+                channelsByGuild[id]?[index].mentionCount = 0
+            }
+        }
+    }
+
+    // MARK: Message search
+
+    /// Search runs over the whole guild in a server, or the open DM / group DM at Home.
+    public var messageSearchScope: SearchScope? {
+        switch scope {
+        case .guild(let id): .guild(id)
+        case .home: selectedChannelID.map(SearchScope.channel)
+        }
+    }
+
+    public var messageSearchPrompt: String {
+        if let guild = selectedGuild { return "Search \(guild.name)" }
+        if let dm = selectedPrivateChannel { return "Search \(dm.isGroup ? dm.displayName : "@" + dm.displayName)" }
+        return "Search"
+    }
+
+    /// Guild channel name for a search result (nil for DMs).
+    public func channelName(_ id: Snowflake) -> String? {
+        for channels in channelsByGuild.values {
+            if let channel = channels.first(where: { $0.id == id }) { return channel.name }
+        }
+        return nil
+    }
+
+    /// Opens the result's channel. TODO(search): the timeline only loads the newest window and
+    /// has no message anchors yet; jumping should load around `message.id` and scroll/flash it.
+    public func openSearchResult(_ message: Message) async {
+        search.selectedResultID = message.id
+        if selectedChannelID != message.channelID { await open(channel: message.channelID) }
+    }
 
     private func startTypingSimulation(channel: Snowflake) {
         typingTask?.cancel()

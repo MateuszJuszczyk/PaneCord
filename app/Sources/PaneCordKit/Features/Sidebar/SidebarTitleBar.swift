@@ -1,0 +1,125 @@
+import AppKit
+import SwiftUI
+
+/// Server (or "Direct Messages") title in the sidebar's titlebar row, right after the traffic
+/// lights, with a glass "more options" menu just before the system sidebar toggle. Replaces
+/// the old in-list header row, so the finder field sits directly under the titlebar.
+///
+/// SwiftUI places toolbar items declared by the sidebar in the detail section on macOS, so
+/// this row is drawn by the sidebar itself inside the (transparent, full-size-content) titlebar
+/// band. Its slot is fixed: switching servers only crossfades the text.
+struct SidebarTitleBar: ViewModifier {
+    @State private var titlebarHeight: CGFloat = 52
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { titlebarHeight = $0 }
+            .overlay(alignment: .top) {
+                SidebarTitleRow()
+                    .frame(height: max(titlebarHeight, 38))
+                    // Clear the traffic lights on the left and the system sidebar toggle on the right.
+                    .padding(.leading, LayoutMetrics.trafficLightsInset)
+                    .padding(.trailing, LayoutMetrics.sidebarToggleInset)
+                    .ignoresSafeArea(.container, edges: .top)
+            }
+    }
+}
+
+private struct SidebarTitleRow: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(title)
+                .font(.system(size: 13.5, weight: .bold))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .contentTransition(.opacity)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .animation(.easeInOut(duration: 0.18), value: title)
+                .help(title)
+                .accessibilityAddTraits(.isHeader)
+                // The row sits above the titlebar in hit-testing, so keep the window draggable here.
+                .contentShape(Rectangle())
+                .gesture(WindowDragGesture())
+                .allowsWindowActivationEvents(true)
+            SidebarMoreMenu()
+        }
+    }
+
+    private var title: String {
+        switch model.scope {
+        case .home: "Direct Messages"
+        case .guild(let id): model.guild(id)?.name ?? ""
+        }
+    }
+}
+
+/// Server actions (or DM actions at Home). Actions the core cannot perform yet are disabled.
+private struct SidebarMoreMenu: View {
+    @Environment(AppModel.self) private var model
+    @State private var hovering = false
+
+    var body: some View {
+        Menu {
+            switch model.scope {
+            case .home:
+                Button("Mark All as Read", systemImage: "envelope.open") { model.markScopeRead() }
+                    .disabled(!model.privateChannels.contains { $0.hasUnread })
+            case .guild(let id):
+                if let online = onlineCount(id) {
+                    Text("\(online) online")
+                }
+                Button("Mark as Read", systemImage: "envelope.open") { model.markScopeRead() }
+                    .disabled(!(model.channelsByGuild[id] ?? []).contains { $0.hasUnread })
+                // TODO(guild actions): invites, notification settings and leaving need core endpoints.
+                Button("Invite People", systemImage: "person.badge.plus") {}
+                    .disabled(true)
+                Button("Notification Settings", systemImage: "bell") {}
+                    .disabled(true)
+                Divider()
+                Button("Copy Server ID", systemImage: "number") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(String(id), forType: .string)
+                }
+                Divider()
+                Button("Leave Server", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {}
+                    .disabled(true)
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 13, weight: .semibold))
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(.secondary)
+            }
+            .foregroundStyle(.primary.opacity(hovering ? 1 : 0.8))
+            .padding(.horizontal, 11)
+            .frame(height: LayoutMetrics.titlebarControl)
+            .contentShape(Capsule())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .onHover { hovering = $0 }
+        .help(model.scope == .home ? "Direct Message Options" : "Server Options")
+        .accessibilityLabel(model.scope == .home ? "Direct Message Options" : "Server Options")
+    }
+
+    private func onlineCount(_ guild: Snowflake) -> Int? {
+        guard !model.service.loadsChannelsOnDemand, let members = model.membersByGuild[guild] else { return nil }
+        return members.filter { $0.user.status != .offline && $0.user.status != .unknown }.count
+    }
+}
+
+extension LayoutMetrics {
+    /// Window edge → first content after the traffic lights.
+    static let trafficLightsInset: CGFloat = 84
+    /// Sidebar trailing edge → space kept free for the system sidebar toggle.
+    static let sidebarToggleInset: CGFloat = 52
+    /// Height of glass controls in the titlebar (matches the system toolbar buttons).
+    static let titlebarControl: CGFloat = 34
+}

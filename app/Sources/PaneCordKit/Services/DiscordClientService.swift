@@ -16,6 +16,8 @@ public protocol DiscordClientService: Sendable {
     func messages(channel: Snowflake, before: Snowflake?, limit: Int) async throws -> [Message]
     func members(guild: Snowflake) async throws -> [Member]
     func sendMessage(channel: Snowflake, draft: MessageDraft) async throws -> Message
+    /// Discord message search (`GET /guilds/{id}/messages/search` or `/channels/{id}/messages/search`), newest first.
+    func searchMessages(_ query: SearchQuery, scope: SearchScope) async throws -> SearchResultsPage
 }
 
 public enum DiscordServiceError: Error, Equatable, Sendable {
@@ -33,4 +35,10 @@ public extension DiscordClientService {
     func knownUsers(ids: [Snowflake]) async -> [User] { [] }
     var loadsChannelsOnDemand: Bool { false }
     func activate(channel: Snowflake?) async {}
+}
+
+public extension DiscordClientService {
+    func searchMessages(_ query: SearchQuery, scope: SearchScope) async throws -> SearchResultsPage {
+        throw MessageSearchError.notImplemented
+    }
 }

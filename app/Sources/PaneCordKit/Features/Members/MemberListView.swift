@@ -22,7 +22,8 @@ struct MemberListView: View {
             .padding(.bottom, 12)
         }
         .scrollEdgeEffectStyle(.soft, for: .vertical)
-        .surface(.panel)
+        // The inspector container (RootView) draws the `.panel` veil once for both this list and
+        // the search panel, so crossfading them never doubles or dips the veil.
     }
 
     struct Section { let title: String; let members: [Member]; let isOffline: Bool }

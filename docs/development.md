@@ -68,6 +68,14 @@ With Xcode installed, `swiftw` passes everything straight through to `swift`. If
 
 The app never asks for a password or a pasted token. Do not paste tokens into the app, issues, logs or assistants. See [`architecture.md`](architecture.md#qr-sign-in-and-session-lifecycle) for the full lifecycle, including revocation and Keychain failures.
 
+### Mock mode (no account)
+
+```sh
+build/PaneCord.app/Contents/MacOS/PaneCord -PaneCordMock YES -PaneCordAppearance dark
+```
+
+`-PaneCordMock YES` (or `PANECORD_MOCK=1`) runs the UI on `MockDiscordClient`: no Keychain access, no network, appearance changes are not saved. Useful for screenshots and UI work while a real session is open elsewhere. To run it next to a real PaneCord, copy the bundle and give the copy its own `CFBundleIdentifier` (then re-sign it ad hoc), so window state and preferences stay separate. Extra presets: `-PaneCordDebugSearch "query"` runs a message search after launch, `-PaneCordDebugTooltip home|folder|guild-` shows a guild rail label.
+
 ## Tests and checks
 
 ### Rust (same as CI)

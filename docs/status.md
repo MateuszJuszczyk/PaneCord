@@ -30,6 +30,9 @@ Oznaczenia: **potwierdzone na żywo** to sprawdzone ręcznie przez użytkownika 
 ### Interfejs
 - Natywny układ SwiftUI (`NavigationSplitView`: szyna serwerów, kanały, czat, inspektor listy członków), wygląd jasny/ciemny/systemowy, gęstość wiadomości, szybki przełącznik ⌘K po wczytanych kanałach.
 - Lista wiadomości na `NSTableView` z wierszami SwiftUI (`NSHostingView`), cache wysokości i zachowaniem pozycji przy doładowywaniu historii. Grupowanie po autorze i czasie, separatory dni.
+- Nagłówek sidebara w pasku tytułu: nazwa serwera (lub „Direct Messages”) obok przycisków okna i szklane menu „⋯” (Mark as Read, Copy Server ID; zaproszenia, powiadomienia i opuszczanie serwera są wyłączone do czasu obsługi w rdzeniu). Pod nim pole „Find or start a conversation”, które otwiera szybki przełącznik (⌘K).
+- Etykieta nazwy serwera/folderu przy najechaniu na szynę serwerów (jedna szklana etykieta przesuwana między ikonami).
+- **Tryb demonstracyjny:** `PaneCord -PaneCordMock YES` (albo `PANECORD_MOCK=1`) uruchamia interfejs na `MockDiscordClient`, bez pęku kluczy i sieci. Służy do zrzutów ekranu i sprawdzania UI.
 
 ---
 
@@ -52,6 +55,7 @@ Interfejs powstał najpierw na danych mock. Część kontrolek nadal nic nie rob
 - **Puste przyciski:** w pasku narzędzi „Threads”, „Notifications” i „Pinned Messages”; w kompozytorze „Upload a file”, „Send a gift” i „Emoji”.
 - **Tylko stan lokalny:** przełączniki mikrofonu i wyciszenia dźwięku w panelu konta zmieniają wyłącznie ikonę. Nie ma żadnego voice.
 - **Tylko mock:** reakcje, załączniki (kolorowe placeholdery), lista członków z rolami i statusami, wskaźnik „pisze…” (symulowany wyłącznie dla mocka), foldery serwerów, liczniki nieprzeczytanych i wzmianek. W prawdziwej sesji lista członków jest pusta i domyślnie ukryta, a znaczniki nieprzeczytanych nie są wyliczane.
+- **Wyszukiwanie wiadomości (tylko mock):** pole w prawym górnym rogu paska narzędzi (⌘F), filtry `from:`, `in:`, `has:`, `before:`/`after:` z chipami i panel wyników zamiast listy członków działają na danych mock. W prawdziwej sesji `CoreDiscordClient.searchMessages` zwraca `MessageSearchError.notImplemented`, a panel pokazuje stan „Search not available yet”. Do zrobienia: endpointy `GET /guilds/{id}/messages/search` i `GET /channels/{id}/messages/search` w `pc-http`/`pc-ffi` (z obsługą odpowiedzi 202 „indeks w budowie” i `retry_after`), zamiana nazw z `from:`/`in:` na `author_id`/`channel_id`, dni na `min_id`/`max_id`, oraz skok do wiadomości w osi czasu (dziś kliknięcie wyniku tylko otwiera kanał).
 - **Markdown:** minimalny renderer w Swifcie (tekst i bloki kodu). Crate `pc-markdown` jest pusty.
 
 ---

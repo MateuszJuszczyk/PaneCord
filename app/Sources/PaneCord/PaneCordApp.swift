@@ -14,10 +14,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 struct PaneCordApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var session = AppSession()
+    /// Demo/screenshot mode: `-PaneCordMock YES` or `PANECORD_MOCK=1` runs the UI on
+    /// `MockDiscordClient` and never touches the Keychain session or the network.
+    @State private var mockModel: AppModel? = {
+        let enabled = UserDefaults.standard.bool(forKey: "PaneCordMock") || ProcessInfo.processInfo.environment["PANECORD_MOCK"] == "1"
+        return enabled ? AppModel(service: MockDiscordClient(), persistsAppearance: false) : nil
+    }()
+    private var activeModel: AppModel? { mockModel ?? session.model }
     var body: some Scene {
         WindowGroup("PaneCord") {
             Group {
-                if let model = session.model {
+                if let model = activeModel {
                     RootView().environment(model)
                         .onAppear { model.applyAppearanceMode() }
                         .safeAreaInset(edge: .top, spacing: 0) {
@@ -32,24 +39,26 @@ struct PaneCordApp: App {
                     }
                 }
             }
-            .task { session.restore() }
+            .task { if mockModel == nil { session.restore() } }
         }
         .defaultSize(width: 1320, height: 820)
         .windowToolbarStyle(.unified)
         .commands {
             CommandMenu("Konto") {
                 Button("Wyloguj się") { session.signOut() }
-                    .disabled(session.model == nil)
+                    .disabled(session.model == nil || mockModel != nil)
             }
             CommandMenu("Go") {
-                Button("Quick Switcher…") { session.model?.isQuickSwitcherPresented = true }
-                    .keyboardShortcut("k", modifiers: .command).disabled(session.model == nil)
-                Button("Member List") { session.model?.isMemberListVisible.toggle() }
-                    .keyboardShortcut("m", modifiers: [.command, .shift]).disabled(session.model == nil)
+                Button("Quick Switcher…") { activeModel?.isQuickSwitcherPresented = true }
+                    .keyboardShortcut("k", modifiers: .command).disabled(activeModel == nil)
+                Button("Search Messages…") { activeModel?.search.requestFocus() }
+                    .keyboardShortcut("f", modifiers: .command).disabled(activeModel == nil)
+                Button("Member List") { activeModel?.isMemberListVisible.toggle() }
+                    .keyboardShortcut("m", modifiers: [.command, .shift]).disabled(activeModel == nil)
             }
         }
         Settings {
-            if let model = session.model { SettingsView().environment(model) }
+            if let model = activeModel { SettingsView().environment(model) }
             else { Text("Zaloguj się, aby otworzyć ustawienia.").padding(32) }
         }
     }

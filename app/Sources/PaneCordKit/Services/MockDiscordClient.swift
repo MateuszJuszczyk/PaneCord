@@ -273,3 +273,60 @@ extension MockDiscordClient {
         }
     }
 }
+
+// MARK: - Message search (mock)
+
+extension MockDiscordClient {
+    /// Searches generated history. Matches every term in the content (mentions as `@name`),
+    /// `from:` by username/display-name prefix, `in:` by channel name (guild scope only),
+    /// `has:` by attachments/links (no embeds in mock data, so `embed` means "has a link"),
+    /// `before:`/`after:` by local calendar day like Discord. Newest first, 25 per page.
+    public func searchMessages(_ query: SearchQuery, scope: SearchScope) async throws -> SearchResultsPage {
+        try await delay()
+        guard !query.isEmpty else { return SearchResultsPage(totalResults: 0, messages: []) }
+        let channelIDs: [Snowflake]
+        switch scope {
+        case .channel(let id):
+            guard world.messageableChannels.contains(id) else { throw DiscordServiceError.unknownChannel }
+            channelIDs = [id]
+        case .guild(let id):
+            let names = query.channels.map { $0.lowercased() }
+            channelIDs = (world.channels[id] ?? []).filter { channel in
+                channel.kind.isMessageable && (names.isEmpty || names.contains { channel.name.lowercased() == $0 || channel.name.lowercased().hasPrefix($0) })
+            }.map(\.id)
+        }
+        let calendar = Calendar.current
+        let before = query.before?.start(in: calendar)
+        let after = query.after?.start(in: calendar).flatMap { calendar.date(byAdding: .day, value: 1, to: $0) }
+        let terms = query.terms
+        let from = query.from.map { $0.lowercased() }
+        let has = query.has
+        var matches: [Message] = []
+        for channel in channelIDs {
+            for message in try history(channel) {
+                if let before, message.timestamp >= before { continue }
+                if let after, message.timestamp < after { continue }
+                if !from.isEmpty, !from.contains(where: { message.author.username.lowercased().hasPrefix($0) || message.author.displayName.lowercased().hasPrefix($0) }) { continue }
+                let hasLink = message.content.contains("http://") || message.content.contains("https://")
+                let hasOK = has.allSatisfy { kind in
+                    switch kind {
+                    case .link, .embed: hasLink
+                    case .image: message.attachments.contains { $0.isImage }
+                    case .file: !message.attachments.isEmpty
+                    }
+                }
+                guard hasOK else { continue }
+                if !terms.isEmpty {
+                    var plain = message.content
+                    for user in message.mentions { plain = plain.replacingOccurrences(of: "<@\(user.id)>", with: "@\(user.displayName)") }
+                    plain = plain.lowercased()
+                    guard terms.allSatisfy({ plain.contains($0) }) else { continue }
+                }
+                matches.append(message)
+            }
+        }
+        matches.sort { $0.id > $1.id }
+        let start = min(max(0, query.offset), matches.count)
+        return SearchResultsPage(totalResults: matches.count, messages: Array(matches[start..<min(start + SearchQuery.pageSize, matches.count)]))
+    }
+}

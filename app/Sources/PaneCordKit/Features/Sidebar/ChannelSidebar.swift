@@ -3,12 +3,18 @@ import SwiftUI
 /// Sidebar column: guild rail + channel/DM list + user panel.
 struct SidebarView: View {
     @Environment(AppModel.self) private var model
+    @State private var tooltip = RailTooltipModel()
 
     var body: some View {
         HStack(spacing: 0) {
             GuildRail()
             Rectangle().fill(.primary.opacity(0.08)).frame(width: 1).padding(.vertical, 8)
             VStack(spacing: 0) {
+                // Stays put across Home/server switches, so the column below never shifts it.
+                SidebarFinderField()
+                    .padding(.horizontal, 8)
+                    .padding(.top, 6)
+                    .padding(.bottom, 2)
                 switch model.scope {
                 case .home: DirectMessageList()
                 case .guild(let id): ChannelList(guildID: id)
@@ -16,24 +22,48 @@ struct SidebarView: View {
                 UserPanel().padding(8)
             }
         }
+        .modifier(SidebarTitleBar())
+        .coordinateSpace(.named(RailTooltipModel.coordinateSpace))
+        .overlay { RailTooltipOverlay(tooltip: tooltip) }
+        .environment(tooltip)
         .surface(.sidebar)
     }
 }
 
-private struct SidebarHeader: View {
-    var title: String
-    var subtitle: String?
+/// "Find or start a conversation": opens the quick switcher (⌘K). A button styled as a glass
+/// search capsule rather than a live text field, so focusing it can never shift the sidebar;
+/// typing happens in the switcher.
+struct SidebarFinderField: View {
+    @Environment(AppModel.self) private var model
+
     var body: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 15, weight: .bold)).lineLimit(1)
-                if let subtitle, !subtitle.isEmpty { Text(subtitle).font(.system(size: 11)).foregroundStyle(.secondary) }
+        Button {
+            model.isQuickSwitcherPresented = true
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 12, weight: .medium))
+                Text("Find or start a conversation")
+                    .font(.system(size: 12.5))
+                    .lineLimit(1)
+                    .layoutPriority(1)
+                Spacer(minLength: 4)
+                // The shortcut hint yields first when the column is narrow.
+                ViewThatFits(in: .horizontal) {
+                    Text("⌘K").font(.system(size: 11, weight: .medium)).foregroundStyle(.tertiary).fixedSize()
+                    Color.clear.frame(width: 0)
+                }
             }
-            Spacer()
-            Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold)).foregroundStyle(.secondary)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 12)
+            .frame(height: 30)
+            .contentShape(Capsule())
         }
-        .padding(.horizontal, LayoutMetrics.columnInset)
-        .frame(minHeight: 40)
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .help("Quick Switcher (⌘K)")
+        .accessibilityLabel("Find or start a conversation")
+        .accessibilityHint("Opens the quick switcher for people, conversations, servers and channels")
     }
 }
 
@@ -44,7 +74,6 @@ struct ChannelList: View {
     var body: some View {
         let metrics = DensityMetrics(model.appearance.density)
         VStack(spacing: 0) {
-            SidebarHeader(title: model.guild(guildID)?.name ?? "", subtitle: model.service.loadsChannelsOnDemand ? "" : "\(model.membersByGuild[guildID]?.filter { $0.user.status != .offline && $0.user.status != .unknown }.count ?? 0) online")
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 1) {
                     ForEach(model.sidebarSections(guild: guildID), id: \.category?.id) { section in
@@ -156,7 +185,6 @@ struct DirectMessageList: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            SidebarHeader(title: "Direct Messages", subtitle: nil)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
                     ForEach(model.privateChannels) { dm in

@@ -80,3 +80,12 @@ public actor CoreDiscordClient: DiscordClientService {
         Message(id: value.id, channelID: value.channelId, author: author.map(Self.user) ?? User(id: value.authorId, username: value.authorName, displayName: value.authorName, avatarHue: 0, status: .unknown), content: value.content, timestamp: Date(timeIntervalSince1970: Double(value.timestampMs) / 1000), nonce: value.nonce)
     }
 }
+
+extension CoreDiscordClient {
+    /// TODO(search): wire `pc-ffi` to Discord's `GET /guilds/{id}/messages/search` and
+    /// `GET /channels/{id}/messages/search` (resolve `from:` names to author ids, `in:` names to
+    /// channel ids, days to snowflake min/max ids). Until then the panel shows this error.
+    public func searchMessages(_ query: SearchQuery, scope: SearchScope) async throws -> SearchResultsPage {
+        throw MessageSearchError.notImplemented
+    }
+}
