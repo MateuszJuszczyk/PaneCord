@@ -16,6 +16,7 @@ struct SidebarView: View {
                 UserPanel().padding(8)
             }
         }
+        .surface(.sidebar)
     }
 }
 
@@ -24,16 +25,15 @@ private struct SidebarHeader: View {
     var subtitle: String?
     var body: some View {
         HStack {
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.system(size: 15, weight: .bold)).lineLimit(1)
-                if let subtitle { Text(subtitle).font(.system(size: 11)).foregroundStyle(.secondary) }
+                if let subtitle, !subtitle.isEmpty { Text(subtitle).font(.system(size: 11)).foregroundStyle(.secondary) }
             }
             Spacer()
             Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold)).foregroundStyle(.secondary)
         }
-        .padding(.horizontal, 14)
-        .padding(.top, 6)
-        .padding(.bottom, 8)
+        .padding(.horizontal, LayoutMetrics.columnInset)
+        .frame(minHeight: 40)
     }
 }
 
@@ -106,7 +106,7 @@ struct SidebarRowChrome: ViewModifier {
             .frame(height: height)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: LayoutMetrics.rowRadius, style: .continuous)
                     .fill(selected ? AnyShapeStyle(model.appearance.accent.color.opacity(0.22)) : AnyShapeStyle(.primary.opacity(hovering ? 0.07 : 0)))
             }
             .contentShape(Rectangle())
@@ -126,7 +126,7 @@ private struct ChannelRow: View {
             guard channel.kind.isMessageable else { return }
             Task { await model.select(channel: channel.id) }
         } label: {
-            HStack(spacing: 7) {
+            HStack(spacing: 8) {
                 Image(systemName: channel.kind.symbol)
                     .font(.system(size: 13, weight: .medium))
                     .frame(width: 18)
@@ -162,24 +162,29 @@ struct DirectMessageList: View {
                     ForEach(model.privateChannels) { dm in
                         let selected = model.selectedChannelID == dm.id
                         Button { Task { await model.select(channel: dm.id) } } label: {
-                            HStack(spacing: 10) {
+                            HStack(spacing: 8) {
                                 if dm.isGroup {
-                                    Circle().fill(.primary.opacity(0.1)).frame(width: 32, height: 32)
+                                    Circle().fill(.primary.opacity(0.1)).frame(width: LayoutMetrics.sidebarAvatar, height: LayoutMetrics.sidebarAvatar)
                                         .overlay { Image(systemName: "person.3.fill").font(.system(size: 12)).foregroundStyle(.secondary) }
                                 } else if let user = dm.recipients.first {
-                                    AvatarView(user: user, size: 32, showsStatus: true, statusRing: .clear)
+                                    AvatarView(user: user, size: LayoutMetrics.sidebarAvatar, showsStatus: true, statusRing: .clear)
                                 }
-                                VStack(alignment: .leading, spacing: 0) {
+                                VStack(alignment: .leading, spacing: 2) {
                                     Text(dm.displayName).font(.system(size: 13.5, weight: dm.hasUnread || selected ? .semibold : .regular)).lineLimit(1)
-                                    Text(dm.isGroup ? "\(dm.recipients.count + 1) members" : dm.recipients.first?.activities.first ?? dm.recipients.first?.status.label ?? "")
-                                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                                    let subtitle = dm.isGroup ? "\(dm.recipients.count + 1) members" : dm.recipients.first?.activities.first ?? dm.recipients.first?.status.label ?? ""
+                                    if !subtitle.isEmpty {
+                                        Text(subtitle)
+                                            .font(.system(size: 11)).foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
                                 }
                                 Spacer(minLength: 4)
                                 if dm.mentionCount > 0 { MentionBadge(count: dm.mentionCount) }
                             }
-                            .modifier(SidebarRowChrome(selected: selected, height: 44))
+                            .modifier(SidebarRowChrome(selected: selected, height: LayoutMetrics.sidebarRow))
                         }
                         .buttonStyle(.plain)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
                     }
                 }
                 .padding(.horizontal, 8)
@@ -197,14 +202,14 @@ struct UserPanel: View {
     var body: some View {
         HStack(spacing: 8) {
             if let me = model.currentUser {
-                AvatarView(user: me, size: 32, showsStatus: true, statusRing: .clear)
-                VStack(alignment: .leading, spacing: 0) {
+                AvatarView(user: me, size: LayoutMetrics.sidebarAvatar, showsStatus: true, statusRing: .clear)
+                VStack(alignment: .leading, spacing: 2) {
                     Text(me.displayName).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                     Text(me.activities.first ?? me.status.label).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
             Spacer(minLength: 0)
-            HStack(spacing: 2) {
+            HStack(spacing: 0) {
                 PanelButton(symbol: model.micMuted ? "mic.slash.fill" : "mic.fill", active: model.micMuted, help: model.micMuted ? "Unmute" : "Mute") { model.micMuted.toggle() }
                 PanelButton(symbol: model.deafened ? "headphones.slash" : "headphones", active: model.deafened, help: model.deafened ? "Undeafen" : "Deafen") { model.deafened.toggle() }
                 PanelButton(symbol: "gearshape.fill", active: false, help: "Settings") { openSettings() }
@@ -212,7 +217,7 @@ struct UserPanel: View {
         }
         .padding(.leading, 8)
         .padding(.trailing, 4)
-        .padding(.vertical, 6)
+        .padding(.vertical, 8)
         .background(Capsule(style: .continuous).fill(.primary.opacity(0.07)))
         .overlay(Capsule(style: .continuous).strokeBorder(.primary.opacity(0.06), lineWidth: 0.5))
     }
@@ -230,7 +235,7 @@ private struct PanelButton: View {
             Image(systemName: symbol)
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(active ? Color.red : Color.primary.opacity(0.8))
-                .frame(width: 28, height: 28)
+                .frame(width: LayoutMetrics.control, height: LayoutMetrics.control)
                 .background(Circle().fill(.primary.opacity(hovering ? 0.1 : 0)))
                 .contentTransition(.symbolEffect(.replace))
         }

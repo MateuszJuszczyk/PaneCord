@@ -13,7 +13,7 @@ struct GuildRail: View {
                     Task { await model.select(scope: .home) }
                 } icon: { selected in
                     RoundedRectangle(cornerRadius: selected ? 14 : 22, style: .continuous)
-                        .fill(selected ? AnyShapeStyle(model.appearance.accent.color.gradient) : AnyShapeStyle(.primary.opacity(0.09)))
+                        .fill(selected ? AnyShapeStyle(model.appearance.accent.color) : AnyShapeStyle(.primary.opacity(0.09)))
                         .overlay {
                             Image(systemName: "bubble.left.and.bubble.right.fill")
                                 .font(.system(size: 17, weight: .semibold))
@@ -35,10 +35,10 @@ struct GuildRail: View {
                         .overlay { Image(systemName: "plus").font(.system(size: 17, weight: .semibold)).foregroundStyle(.primary.opacity(0.75)) }
                 }
             }
-            .padding(.vertical, 6)
+            .padding(.vertical, 8)
             .frame(maxWidth: .infinity)
         }
-        .frame(width: 68)
+        .frame(width: LayoutMetrics.railWidth)
     }
 }
 
@@ -83,7 +83,7 @@ private struct RailItem<Icon: View>: View {
     var body: some View {
         Button(action: action) {
             icon(isSelected || hovering)
-                .frame(width: 44, height: 44)
+                .frame(width: LayoutMetrics.railIcon, height: LayoutMetrics.railIcon)
                 .overlay(alignment: .bottomTrailing) {
                     if mentions > 0 { MentionBadge(count: mentions).offset(x: 6, y: 4) }
                 }
@@ -113,18 +113,18 @@ private struct FolderView: View {
 
     var body: some View {
         let expanded = model.expandedFolders.contains(folder.id)
-        let tint = folder.color.map { Color(rgb: $0) } ?? Color.secondary
+        let tint = Color.primary
         VStack(spacing: 8) {
             RailItem(isSelected: false, hasUnread: !expanded && folder.hasUnread, mentions: expanded ? 0 : folder.mentionCount, help: folder.name) {
                 withAnimation(.snappy) { model.toggleFolder(folder.id) }
             } icon: { _ in
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(tint.opacity(0.28))
+                    .fill(tint.opacity(0.08))
                     .overlay {
                         if expanded {
-                            Image(systemName: "folder.fill").font(.system(size: 18)).foregroundStyle(tint)
+                            Image(systemName: "folder.fill").font(.system(size: 18)).foregroundStyle(.secondary)
                         } else {
-                            LazyVGrid(columns: [GridItem(.fixed(16), spacing: 3), GridItem(.fixed(16), spacing: 3)], spacing: 3) {
+                            LazyVGrid(columns: [GridItem(.fixed(16), spacing: 4), GridItem(.fixed(16), spacing: 4)], spacing: 4) {
                                 ForEach(folder.guilds.prefix(4)) { GuildIcon(guild: $0, selected: false, size: 16) }
                             }
                         }
@@ -134,9 +134,9 @@ private struct FolderView: View {
                 ForEach(folder.guilds) { guild in GuildButton(guild: guild) }
             }
         }
-        .padding(.vertical, expanded ? 6 : 0)
+        .padding(.vertical, expanded ? 8 : 0)
         .background {
-            if expanded { RoundedRectangle(cornerRadius: 16, style: .continuous).fill(tint.opacity(0.14)).frame(width: 52) }
+            if expanded { RoundedRectangle(cornerRadius: 16, style: .continuous).fill(tint.opacity(0.04)).frame(width: 52) }
         }
     }
 }

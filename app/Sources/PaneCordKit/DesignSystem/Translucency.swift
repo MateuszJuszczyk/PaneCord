@@ -6,23 +6,23 @@ import SwiftUI
 /// How much of the desktop shows through a region of the window. The window itself is a
 /// behind-window material; each column adds (or doesn't add) a neutral veil on top of it.
 ///
-/// - `sidebar`: no veil. Only the system sidebar glass over the window material, so it is the
+/// - `sidebar`: no veil. Only the window material, so it is the
 ///   most translucent part of the window.
 /// - `panel`: a light veil (member list inspector).
-/// - `content`: the reading surface for chat. Mostly opaque so message text stays readable;
-///   the wallpaper only tints it.
+/// - `content`: the reading surface for chat. A light neutral veil preserves legibility
+///   while letting the desktop tint the entire column.
 ///
 /// Reduce Transparency makes every veil fully opaque; Increase Contrast thickens them.
 enum SurfaceLevel {
     case sidebar, panel, content
 
     func veilOpacity(reduceTransparency: Bool, contrast: ColorSchemeContrast, scheme: ColorScheme) -> Double {
-        if reduceTransparency { return self == .sidebar ? 0 : 1 }
+        if reduceTransparency { return 1 }
         let increased = contrast == .increased
         switch self {
-        case .sidebar: return 0
-        case .panel: return increased ? 0.75 : (scheme == .dark ? 0.32 : 0.38)
-        case .content: return increased ? 0.92 : (scheme == .dark ? 0.66 : 0.72)
+        case .sidebar: return increased ? 0.50 : 0
+        case .panel: return increased ? 0.80 : (scheme == .dark ? 0.18 : 0.26)
+        case .content: return increased ? 0.92 : (scheme == .dark ? 0.30 : 0.42)
         }
     }
 }
@@ -57,10 +57,10 @@ extension View {
 /// windows behind PaneCord. The system makes it opaque when Reduce Transparency is on and
 /// dims it when the window is inactive, exactly like Finder's or Mail's window chrome.
 struct BehindWindowMaterial: NSViewRepresentable {
-    var material: NSVisualEffectView.Material = .underWindowBackground
+    var material: NSVisualEffectView.Material = .sidebar
 
     func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
+        let view = TransparentWindowEffectView()
         view.blendingMode = .behindWindow
         view.state = .followsWindowActiveState
         view.material = material
@@ -107,5 +107,18 @@ struct GlassStatusBanner: View {
 
     @ViewBuilder private var messageText: some View {
         if selectable { Text(message).textSelection(.enabled) } else { Text(message) }
+    }
+}
+
+/// SwiftUI may attach the representable after window creation. Configure the actual owning
+/// window here instead of relying on the appearance of a transparent SwiftUI background.
+private final class TransparentWindowEffectView: NSVisualEffectView {
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let window else { return }
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.titlebarAppearsTransparent = true
+        window.styleMask.insert(.fullSizeContentView)
     }
 }

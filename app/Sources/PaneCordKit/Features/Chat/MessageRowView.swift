@@ -40,9 +40,9 @@ private struct DaySeparator: View {
             Text(label).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.secondary).fixedSize()
             line
         }
-        .padding(.horizontal, 18)
-        .padding(.top, 22)
-        .padding(.bottom, 6)
+        .padding(.horizontal, LayoutMetrics.columnInset)
+        .padding(.top, 24)
+        .padding(.bottom, 8)
         .accessibilityElement(children: .combine)
     }
     private var line: some View { Rectangle().fill(.primary.opacity(0.1)).frame(height: 1) }
@@ -69,18 +69,18 @@ private struct MessageRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             if groupStart, let reply = message.reply { ReplyLine(reply: reply, context: context, avatar: metrics.avatar) }
-            HStack(alignment: .top, spacing: 14) {
+            HStack(alignment: .top, spacing: 12) {
                 gutter
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 4) {
                     if groupStart { header }
                     MessageBody(message: message, context: context, actions: actions)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .padding(.leading, 18)
+        .padding(.leading, LayoutMetrics.columnInset)
         .padding(.trailing, 24)
-        .padding(.top, groupStart ? metrics.groupSpacing * 0.55 : metrics.rowVertical)
+        .padding(.top, groupStart ? metrics.groupSpacing / 2 : metrics.rowVertical)
         .padding(.bottom, metrics.rowVertical)
         .background {
             if message.mentionsMe {
@@ -90,7 +90,7 @@ private struct MessageRow: View {
                 Rectangle().fill(.primary.opacity(0.035))
             }
         }
-        .padding(.top, groupStart ? metrics.groupSpacing * 0.45 : 0)
+        .padding(.top, groupStart ? metrics.groupSpacing / 2 : 0)
         .onHover { hovering = $0 }
         .accessibilityElement(children: .combine)
     }
@@ -110,7 +110,7 @@ private struct MessageRow: View {
     }
 
     private var header: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(context.displayNames[message.author.id] ?? message.author.displayName)
                 .font(.system(size: 14.5, weight: .semibold))
                 .foregroundStyle(nameColor)
@@ -122,6 +122,8 @@ private struct MessageRow: View {
             Text(timestampLabel)
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .fixedSize()
         }
     }
 
@@ -183,7 +185,7 @@ private struct MessageBody: View {
                 case .text(let text):
                     Text("\(Text(text))\(editedSuffix)")
                         .font(.system(size: 14.5))
-                        .lineSpacing(DensityMetrics(context.density).lineSpacing + 1)
+                        .lineSpacing(DensityMetrics(context.density).lineSpacing)
                         .foregroundStyle(message.delivery == .sending ? .secondary : .primary)
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)

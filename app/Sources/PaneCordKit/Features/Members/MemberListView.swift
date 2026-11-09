@@ -48,9 +48,9 @@ private struct MemberRow: View {
     @State private var hovering = false
 
     var body: some View {
-        HStack(spacing: 10) {
-            AvatarView(user: member.user, size: 32, showsStatus: !offline, statusRing: .clear)
-            VStack(alignment: .leading, spacing: 0) {
+        HStack(spacing: 8) {
+            AvatarView(user: member.user, size: LayoutMetrics.sidebarAvatar, showsStatus: !offline, statusRing: .clear)
+            VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
                     Text(member.displayName)
                         .font(.system(size: 13.5, weight: .medium))
@@ -63,15 +63,15 @@ private struct MemberRow: View {
                     }
                 }
                 if member.user.status == .dnd {
-                    Text("Focusing 🎧").font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                    Text(member.user.status.label).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
             Spacer(minLength: 0)
         }
-        .opacity(offline && !hovering ? 0.45 : 1)
+        .opacity(offline && !hovering ? 0.7 : 1)
         .padding(.horizontal, 8)
-        .frame(height: 42)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.primary.opacity(hovering ? 0.06 : 0)))
+        .frame(height: LayoutMetrics.sidebarRow)
+        .background(RoundedRectangle(cornerRadius: LayoutMetrics.rowRadius, style: .continuous).fill(.primary.opacity(hovering ? 0.06 : 0)))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .accessibilityElement(children: .combine)

@@ -2,6 +2,18 @@ import SwiftUI
 
 // MARK: - Tokens
 
+/// Shared geometry for navigation and reading surfaces (points).
+enum LayoutMetrics {
+    static let railWidth: CGFloat = 68
+    static let railIcon: CGFloat = 44
+    static let sidebarAvatar: CGFloat = 32
+    static let sidebarRow: CGFloat = 44
+    static let rowRadius: CGFloat = 8
+    static let columnInset: CGFloat = 16
+    static let control: CGFloat = 32
+}
+
+
 public extension AccentChoice {
     /// The user's system accent color.
     var color: Color { .accentColor }
@@ -16,9 +28,9 @@ public struct DensityMetrics: Sendable {
 
     public init(_ density: Density) {
         switch density {
-        case .compact: self = .init(avatar: 32, groupSpacing: 10, lineSpacing: 1, rowVertical: 1, sidebarRow: 26)
-        case .cozy: self = .init(avatar: 40, groupSpacing: 16, lineSpacing: 2, rowVertical: 2, sidebarRow: 30)
-        case .roomy: self = .init(avatar: 44, groupSpacing: 22, lineSpacing: 4, rowVertical: 4, sidebarRow: 34)
+        case .compact: self = .init(avatar: 32, groupSpacing: 12, lineSpacing: 1, rowVertical: 1, sidebarRow: 28)
+        case .cozy: self = .init(avatar: 40, groupSpacing: 16, lineSpacing: 2, rowVertical: 2, sidebarRow: 32)
+        case .roomy: self = .init(avatar: 44, groupSpacing: 24, lineSpacing: 4, rowVertical: 4, sidebarRow: 36)
         }
     }
     private init(avatar: CGFloat, groupSpacing: CGFloat, lineSpacing: CGFloat, rowVertical: CGFloat, sidebarRow: CGFloat) {
@@ -65,13 +77,13 @@ extension ChannelKind {
 
 /// Window background: a real behind-window material, so the desktop lightly shows through.
 /// The sidebar glass samples it directly (most translucent); the chat column adds a mostly
-/// opaque reading veil on top (`SurfaceLevel.content`). See Translucency.swift.
+/// neutral reading veil on top (`SurfaceLevel.content`). See Translucency.swift.
 public struct WindowBackground: View {
     public var style: BackgroundStyle
     public init(style: BackgroundStyle) { self.style = style }
     public var body: some View {
         switch style {
-        case .system: BehindWindowMaterial(material: .underWindowBackground).ignoresSafeArea()
+        case .system: BehindWindowMaterial(material: .sidebar).ignoresSafeArea()
         }
     }
 }

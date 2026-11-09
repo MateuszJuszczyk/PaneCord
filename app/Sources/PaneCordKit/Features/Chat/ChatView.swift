@@ -26,10 +26,10 @@ struct ChatView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Composer(channelID: channelID, placeholder: placeholder)
                         TypingIndicator(users: model.typingUsers[channelID] ?? [])
-                            .padding(.leading, 18)
+                            .padding(.leading, 16)
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 6)
+                    .padding(.horizontal, LayoutMetrics.columnInset)
+                    .padding(.bottom, 8)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { overlayHeight = $0 + 8 }
                 }
                 .safeAreaInset(edge: .top, spacing: 0) {
@@ -82,16 +82,16 @@ struct Composer: View {
     private var canSend: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
-        GlassEffectContainer(spacing: 10) {
-            HStack(alignment: .bottom, spacing: 10) {
-                HStack(alignment: .bottom, spacing: 6) {
+        GlassEffectContainer(spacing: 8) {
+            HStack(alignment: .bottom, spacing: 8) {
+                HStack(alignment: .bottom, spacing: 8) {
                     ComposerIcon(symbol: "plus.circle.fill", help: "Upload a file")
                     TextField(placeholder, text: $draft, axis: .vertical)
                         .textFieldStyle(.plain)
                         .font(.system(size: 14.5))
                         .lineLimit(1...6)
                         .focused($focused)
-                        .padding(.vertical, 7)
+                        .padding(.vertical, 8)
                         .onKeyPress(.return, phases: .down) { press in
                             if press.modifiers.contains(.shift) || press.modifiers.contains(.option) {
                                 draft.append("\n")
@@ -104,8 +104,8 @@ struct Composer: View {
                     ComposerIcon(symbol: "gift", help: "Send a gift")
                     ComposerIcon(symbol: "face.smiling", help: "Emoji")
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
                 .frame(minHeight: 44)
                 .glassEffect(.regular, in: .rect(cornerRadius: 22))
                 .glassEffectID("field", in: glass)
@@ -148,7 +148,7 @@ private struct ComposerIcon: View {
             Image(systemName: symbol)
                 .font(.system(size: 17, weight: .regular))
                 .foregroundStyle(hovering ? .primary : .secondary)
-                .frame(width: 30, height: 30)
+                .frame(width: LayoutMetrics.control, height: LayoutMetrics.control)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
