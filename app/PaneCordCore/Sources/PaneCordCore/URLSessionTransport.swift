@@ -4,7 +4,7 @@ import Foundation
 public final class URLSessionHttpTransport: HttpTransport, @unchecked Sendable {
     private let session: URLSession
 
-    public init(session: URLSession = .shared) { self.session = session }
+    public init(session: URLSession? = nil) { self.session = session ?? privateSession() }
 
     public func send(request: HttpRequest) async throws -> HttpResponse {
         guard let url = URL(string: request.url) else {
@@ -30,7 +30,7 @@ public final class URLSessionHttpTransport: HttpTransport, @unchecked Sendable {
 public final class URLSessionWsTransport: WsTransport, @unchecked Sendable {
     private let session: URLSession
 
-    public init(session: URLSession = .shared) { self.session = session }
+    public init(session: URLSession? = nil) { self.session = session ?? privateSession() }
 
     public func connect(url: String, headers: [HttpHeader], maxMessageBytes: UInt32) async throws -> WsConnectionHandle {
         guard let url = URL(string: url), ["ws", "wss"].contains(url.scheme?.lowercased() ?? "") else {
@@ -102,4 +102,13 @@ private func transportError(_ error: Error) -> TransportError {
         }
     }
     return .Network(message: error.localizedDescription)
+}
+
+private func privateSession() -> URLSession {
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.urlCache = nil
+    configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+    configuration.httpCookieStorage = nil
+    configuration.urlCredentialStorage = nil
+    return URLSession(configuration: configuration)
 }

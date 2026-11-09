@@ -1,0 +1,136 @@
+import Foundation
+import PaneCordCore
+import Testing
+@testable import PaneCordKit
+
+private final class MemoryCredentials: SessionCredentialStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var token: String? = "fixture-session"
+    var failsSave = false
+    func load() throws -> String? { lock.withLock { token } }
+    func save(_ token: String) throws { if failsSave { throw KeychainFailure(status: -25308) }; lock.withLock { self.token = token } }
+    func remove() throws { lock.withLock { token = nil } }
+}
+private final class AccountHttp: HttpTransport, @unchecked Sendable {
+    func send(request: HttpRequest) async throws -> HttpResponse {
+        let body: String
+        if request.url.hasSuffix("/users/@me") { body = #"{"id":"1","username":"fixture","global_name":"Fixture User"}"# }
+        else if request.url.contains("/guilds/2/channels") { body = #"[{"id":"3","guild_id":"2","name":"general","type":0}]"# }
+        else { body = "[]" }
+        return HttpResponse(status: 200, headers: [], body: Data(body.utf8))
+    }
+}
+private final class AccountWs: WsTransport, @unchecked Sendable {
+    let connection: AccountConnection
+    init(connection: AccountConnection = AccountConnection()) { self.connection = connection }
+    func connect(url: String, headers: [HttpHeader], maxMessageBytes: UInt32) async throws -> WsConnectionHandle {
+        WsConnectionHandle(connection: connection)
+    }
+}
+private final class AccountConnection: WsConnection, @unchecked Sendable {
+    private let lock = NSLock()
+    private var frames = [
+        #"{"op":10,"d":{"heartbeat_interval":41250}}"#,
+        #"{"op":0,"s":1,"t":"READY","d":{"session_id":"fixture","user":{"id":"1"},"guilds":[{"id":"2","name":"Fixture Guild"}]}}"#
+    ]
+    private var pending: CheckedContinuation<WsFrame, any Error>?
+    private var closed = false
+    private var closeError: TransportError = .Cancelled
+    func receive() async throws -> WsFrame {
+        try await withCheckedThrowingContinuation { continuation in
+            lock.withLock {
+                if closed { continuation.resume(throwing: closeError) }
+                else if !frames.isEmpty { continuation.resume(returning: .text(text: frames.removeFirst())) }
+                else { pending = continuation }
+            }
+        }
+    }
+    func send(frame: WsFrame) async throws {}
+    func revoke() {
+        lock.withLock {
+            closed = true; closeError = .Closed(code: 4004, reason: "fixture revocation")
+            pending?.resume(throwing: closeError); pending = nil
+        }
+    }
+    func close(code: UInt16, reason: String) {
+        lock.withLock { closed = true; pending?.resume(throwing: TransportError.Cancelled); pending = nil }
+    }
+}
+
+@MainActor @Test func savedSessionLoadsAccountThenSignsOutLocally() async throws {
+    let credentials = MemoryCredentials()
+    let session = AppSession(credentials: credentials, clientFactory: {
+        PaneClient(config: ClientConfig(locale: "en", cacheDir: ""), http: AccountHttp(), ws: AccountWs())
+    })
+    session.restore()
+    let deadline = Date().addingTimeInterval(5)
+    while session.model == nil && session.error == nil && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+    let model = try #require(session.model)
+    await model.bootstrap()
+    #expect(model.currentUser?.displayName == "Fixture User")
+    #expect(model.selectedGuild?.name == "Fixture Guild")
+    #expect(model.selectedChannel?.name == "general")
+    #expect(model.selectedTimeline?.isLoaded == true)
+    session.signOut()
+    #expect(session.model == nil)
+    #expect(try credentials.load() == nil)
+}
+
+@MainActor @Test func keychainSaveFailureKeepsValidSessionOpen() async throws {
+    let credentials = MemoryCredentials()
+    credentials.failsSave = true
+    let session = AppSession(credentials: credentials, clientFactory: {
+        PaneClient(config: ClientConfig(locale: "en", cacheDir: ""), http: AccountHttp(), ws: AccountWs())
+    })
+    session.restore()
+    let deadline = Date().addingTimeInterval(5)
+    while session.model == nil && session.error == nil && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(session.model != nil)
+    #expect(session.error == nil)
+    #expect(session.sessionWarning != nil)
+    session.signOut()
+}
+@MainActor @Test func revokedTokenReturnsToLoginAndRemovesCredential() async throws {
+    let credentials = MemoryCredentials()
+    let connection = AccountConnection()
+    let session = AppSession(credentials: credentials, clientFactory: {
+        PaneClient(config: ClientConfig(locale: "en", cacheDir: ""), http: AccountHttp(), ws: AccountWs(connection: connection))
+    })
+    session.restore()
+    var deadline = Date().addingTimeInterval(5)
+    while session.model == nil && session.error == nil && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(session.model != nil)
+    connection.revoke()
+    deadline = Date().addingTimeInterval(5)
+    while session.model != nil && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(session.model == nil)
+    #expect(session.error != nil)
+    #expect(try credentials.load() == nil)
+}
+private final class OfflineOnce: HttpTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var offline = true
+    func send(request: HttpRequest) async throws -> HttpResponse {
+        let fails = lock.withLock { let value = offline; offline = false; return value }
+        if fails { throw TransportError.Network(message: "offline fixture") }
+        return try await AccountHttp().send(request: request)
+    }
+}
+@MainActor @Test func offlineRestoreRetriesStoredTokenWithoutQr() async throws {
+    let credentials = MemoryCredentials()
+    let http = OfflineOnce()
+    let session = AppSession(credentials: credentials, clientFactory: {
+        PaneClient(config: ClientConfig(locale: "en", cacheDir: ""), http: http, ws: AccountWs())
+    })
+    session.restore()
+    var deadline = Date().addingTimeInterval(5)
+    while session.error == nil && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(session.error != nil)
+    #expect(try credentials.load() != nil)
+    session.retry()
+    deadline = Date().addingTimeInterval(5)
+    while session.model == nil && session.error == nil && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(session.model != nil)
+    #expect(session.qrCode == nil)
+    session.signOut()
+}

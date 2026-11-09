@@ -81,6 +81,7 @@ pub enum Change {
     Typing { channel: u64, users: Vec<u64> },
     TokenRefreshed { token: String },
     SessionInvalid { reason: String },
+    AuthInvalid,
 }
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct ChangeBatch {
@@ -288,6 +289,8 @@ pub struct PaneClient {
     ws: Arc<dyn pc_transport::WsConnector>,
     navigation: Arc<pc_store::NavigationStore>,
     lifecycle: Mutex<Lifecycle>,
+    rest: Mutex<Option<Arc<pc_http::HttpClient>>>,
+    open_channels: Arc<Mutex<std::collections::HashSet<u64>>>,
 }
 #[derive(Default)]
 struct Lifecycle {
@@ -300,6 +303,9 @@ struct SessionTask {
 }
 impl Drop for PaneClient {
     fn drop(&mut self) {
+        if let Some(rest) = self.rest.get_mut().unwrap().take() {
+            rest.cancel();
+        }
         if let Some(session) = self.lifecycle.get_mut().unwrap().session.take() {
             let _ = session.stop.send(true);
         }
@@ -341,6 +347,8 @@ impl PaneClient {
             ws: Arc::new(ForeignWs(ws)),
             navigation: Arc::new(pc_store::NavigationStore::default()),
             lifecycle: Mutex::new(Lifecycle::default()),
+            rest: Mutex::new(None),
+            open_channels: Arc::new(Mutex::new(std::collections::HashSet::new())),
         })
     }
     pub fn start(&self, token: String) -> Result<(), CoreError> {
@@ -353,10 +361,16 @@ impl PaneClient {
         if token.trim().is_empty() {
             return Err(CoreError::AuthInvalid);
         }
+        *self.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            self.http.clone(),
+            token.clone(),
+        )));
         let (stop, receiver) = tokio::sync::watch::channel(false);
         let ws = self.ws.clone();
         let hub = self.hub.clone();
         let navigation = self.navigation.clone();
+        let open_channels = self.open_channels.clone();
+        let session_rest = self.rest.lock().unwrap().clone().unwrap();
         let task = rt().spawn(async move {
             let (tx, mut rx) = tokio::sync::mpsc::channel(64);
             // Honest client identity until browser properties are configured by the platform.
@@ -402,15 +416,40 @@ impl PaneClient {
                             }),
                         }
                     }
-                    Event::Dispatch(_) => {}
+                    Event::Dispatch(payload) => {
+                        if let Some(kind) = payload.t.as_deref()
+                            && let Ok(pc_model::GatewayEvent::MessageCreate(message)) =
+                                pc_model::GatewayEvent::from_dispatch(kind, payload.d)
+                            && open_channels
+                                .lock()
+                                .unwrap()
+                                .contains(&message.channel_id.0)
+                        {
+                            let message: ChatMessage = message.into();
+                            hub.push(pc_store::Change::Messages {
+                                channel: message.channel_id,
+                                ops: vec![pc_store::MessageOp::Upsert {
+                                    message: pc_store::MessageView {
+                                        id: message.id,
+                                        channel_id: message.channel_id,
+                                        author_id: message.author.id,
+                                        author_name: message.author.display_name,
+                                        content: message.content,
+                                        timestamp_ms: message.timestamp_ms,
+                                        edited: message.edited_ms.is_some(),
+                                        nonce: message.nonce,
+                                    },
+                                }],
+                            });
+                        }
+                    }
                 }
             }
             match gateway.await {
                 Ok(Err(pc_gateway::Error::Cancelled)) => {}
                 Ok(Err(pc_gateway::Error::AuthInvalid)) => {
-                    hub.push(pc_store::Change::SessionInvalid {
-                        reason: "Authentication rejected".into(),
-                    })
+                    session_rest.cancel();
+                    hub.push(pc_store::Change::AuthInvalid)
                 }
                 Ok(Err(_)) | Err(_) => hub.push(pc_store::Change::SessionInvalid {
                     reason: "Gateway session stopped".into(),
@@ -450,6 +489,86 @@ impl PaneClient {
                 .collect(),
         }
     }
+    pub fn begin_qr_login(&self) -> Arc<QrLogin> {
+        QrLogin::start(self.ws.clone(), self.http.clone())
+    }
+    pub fn open_channel(&self, channel: u64) {
+        self.open_channels.lock().unwrap().insert(channel);
+    }
+    pub fn close_channel(&self, channel: u64) {
+        self.open_channels.lock().unwrap().remove(&channel);
+    }
+    pub async fn account_user(&self) -> Result<AccountUser, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.current_user()
+                .await
+                .map(Into::into)
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    pub async fn private_channels(&self) -> Result<Vec<AccountChannel>, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.private_channels()
+                .await
+                .map(|v| v.into_iter().map(Into::into).collect())
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    pub async fn guild_channels(&self, guild: u64) -> Result<Vec<AccountChannel>, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.guild_channels(guild)
+                .await
+                .map(|v| v.into_iter().map(Into::into).collect())
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    pub async fn channel_messages(
+        &self,
+        channel: u64,
+        before: Option<u64>,
+        limit: u32,
+    ) -> Result<Vec<ChatMessage>, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.messages(channel, before, limit)
+                .await
+                .map(|v| v.into_iter().map(Into::into).collect())
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    pub async fn send_chat_message(
+        &self,
+        channel: u64,
+        content: String,
+        nonce: String,
+        reply_to: Option<u64>,
+    ) -> Result<ChatMessage, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.send_message(channel, content, nonce, reply_to)
+                .await
+                .map(Into::into)
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     pub async fn next_changes(&self) -> Option<ChangeBatch> {
         let hub = self.hub.clone();
         rt().spawn(async move { hub.next().await.map(Into::into) })
@@ -457,11 +576,20 @@ impl PaneClient {
             .ok()
             .flatten()
     }
-    pub async fn shutdown(&self, _logout: bool) {
-        let session = {
+    pub fn cancel_requests(&self) {
+        if let Some(rest) = self.rest.lock().unwrap().as_ref() {
+            rest.cancel();
+        }
+    }
+    pub async fn shutdown(&self, logout: bool) {
+        let (session, rest) = {
             let mut lifecycle = self.lifecycle.lock().unwrap();
             lifecycle.closed = true;
-            lifecycle.session.take()
+            let rest = self.rest.lock().unwrap().take();
+            if let Some(rest) = &rest {
+                rest.cancel();
+            }
+            (lifecycle.session.take(), rest)
         };
         let hub = self.hub.clone();
         let _ = rt()
@@ -469,6 +597,9 @@ impl PaneClient {
                 if let Some(session) = session {
                     let _ = session.stop.send(true);
                     let _ = session.task.await;
+                }
+                if logout && let Some(rest) = rest {
+                    rest.logout().await;
                 }
                 hub.shutdown();
             })
@@ -518,6 +649,186 @@ impl PaneClient {
     }
     pub async fn connect(&self, token: String) -> Result<(), CoreError> {
         self.start(token)
+    }
+}
+#[derive(uniffi::Enum)]
+pub enum QrLoginEvent {
+    QrCode { url: String },
+    PendingApproval { username: String },
+    Completed { token: String },
+    Failed { message: String },
+}
+#[derive(uniffi::Object)]
+pub struct QrLogin {
+    events: Arc<tokio::sync::Mutex<tokio::sync::mpsc::Receiver<QrLoginEvent>>>,
+    stop: tokio::sync::watch::Sender<bool>,
+}
+impl QrLogin {
+    fn start(
+        ws: Arc<dyn pc_transport::WsConnector>,
+        http: Arc<dyn pc_transport::Http>,
+    ) -> Arc<Self> {
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        let (stop, receiver) = tokio::sync::watch::channel(false);
+        let login = Arc::new(Self {
+            events: Arc::new(tokio::sync::Mutex::new(rx)),
+            stop,
+        });
+        rt().spawn(async move {
+            let (events,mut received)=tokio::sync::mpsc::channel(4);
+            let task=rt().spawn(pc_auth::run(ws,http,events,receiver));
+            while let Some(event)=received.recv().await {
+                let event=match event {
+                    pc_auth::AuthEvent::QrCode { url }=>QrLoginEvent::QrCode { url },
+                    pc_auth::AuthEvent::PendingApproval { username }=>QrLoginEvent::PendingApproval { username },
+                };
+                if tx.send(event).await.is_err() { break; }
+            }
+            let event=match task.await {
+                Ok(Ok(token))=>QrLoginEvent::Completed { token },
+                Ok(Err(pc_auth::AuthError::Timeout))=>QrLoginEvent::Failed { message:"Kod QR wygasł. Wygeneruj nowy kod.".into() },
+                Ok(Err(pc_auth::AuthError::Cancelled))=>QrLoginEvent::Failed { message:"Logowanie zostało anulowane.".into() },
+                Ok(Err(pc_auth::AuthError::CaptchaRequired))=>QrLoginEvent::Failed { message:"Discord wymaga dodatkowej weryfikacji. Otwórz oficjalną aplikację, a potem spróbuj ponownie.".into() },
+                _=>QrLoginEvent::Failed { message:"Nie udało się połączyć z Discordem. Spróbuj ponownie.".into() },
+            };
+            let _=tx.send(event).await;
+        });
+        login
+    }
+}
+impl Drop for QrLogin {
+    fn drop(&mut self) {
+        let _ = self.stop.send(true);
+    }
+}
+#[uniffi::export(async_runtime = "tokio")]
+impl QrLogin {
+    pub fn cancel(&self) {
+        let _ = self.stop.send(true);
+    }
+    pub async fn next_event(&self) -> Option<QrLoginEvent> {
+        let events = self.events.clone();
+        rt().spawn(async move { events.lock().await.recv().await })
+            .await
+            .ok()
+            .flatten()
+    }
+}
+impl PaneClient {
+    fn rest_client(&self) -> Result<Arc<pc_http::HttpClient>, CoreError> {
+        self.rest
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or(CoreError::InvalidState {
+                message: "Not signed in".into(),
+            })
+    }
+}
+fn rest_error(error: pc_http::Error, changes: &pc_store::ChangeHub) -> CoreError {
+    match error {
+        pc_http::Error::AuthInvalid { .. } => {
+            changes.push(pc_store::Change::AuthInvalid);
+            CoreError::AuthInvalid
+        }
+        pc_http::Error::Cancelled => CoreError::Cancelled,
+        pc_http::Error::RateLimited {
+            retry_after_ms,
+            global,
+            ..
+        } => CoreError::RateLimited {
+            retry_after_ms,
+            global,
+        },
+        pc_http::Error::Http {
+            status,
+            code,
+            message,
+        } => CoreError::Http {
+            status,
+            code: code.and_then(|v| u32::try_from(v).ok()),
+            message,
+        },
+        pc_http::Error::Transport => CoreError::Network {
+            message: "Request could not be completed".into(),
+        },
+        other => CoreError::InvalidState {
+            message: other.to_string(),
+        },
+    }
+}
+#[derive(Clone, uniffi::Record)]
+pub struct AccountUser {
+    pub id: u64,
+    pub username: String,
+    pub display_name: String,
+    pub bot: bool,
+}
+impl From<pc_model::User> for AccountUser {
+    fn from(v: pc_model::User) -> Self {
+        Self {
+            id: v.id.0,
+            display_name: v.global_name.unwrap_or_else(|| v.username.clone()),
+            username: v.username,
+            bot: v.bot,
+        }
+    }
+}
+#[derive(Clone, uniffi::Record)]
+pub struct AccountChannel {
+    pub id: u64,
+    pub guild_id: Option<u64>,
+    pub name: String,
+    pub kind: u8,
+    pub parent_id: Option<u64>,
+    pub position: i32,
+    pub topic: Option<String>,
+    pub recipients: Vec<AccountUser>,
+}
+impl From<pc_model::Channel> for AccountChannel {
+    fn from(v: pc_model::Channel) -> Self {
+        Self {
+            id: v.id.0,
+            guild_id: v.guild_id.map(|v| v.0),
+            name: v.name.unwrap_or_default(),
+            kind: v.kind.into(),
+            parent_id: v.parent_id.map(|v| v.0),
+            position: v.position,
+            topic: v.topic,
+            recipients: v.recipients.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+#[derive(Clone, uniffi::Record)]
+pub struct ChatMessage {
+    pub id: u64,
+    pub channel_id: u64,
+    pub author: AccountUser,
+    pub content: String,
+    pub timestamp_ms: i64,
+    pub edited_ms: Option<i64>,
+    pub nonce: Option<String>,
+}
+fn timestamp_ms(value: &str) -> Option<i64> {
+    time::OffsetDateTime::parse(value, &time::format_description::well_known::Rfc3339)
+        .ok()
+        .and_then(|d| i64::try_from(d.unix_timestamp_nanos() / 1_000_000).ok())
+}
+impl From<pc_model::Message> for ChatMessage {
+    fn from(v: pc_model::Message) -> Self {
+        Self {
+            id: v.id.0,
+            channel_id: v.channel_id.0,
+            author: v.author.into(),
+            content: v.content,
+            timestamp_ms: timestamp_ms(&v.timestamp).unwrap_or(v.id.timestamp_ms() as i64),
+            edited_ms: v.edited_timestamp.as_deref().and_then(timestamp_ms),
+            nonce: v.nonce.and_then(|v| match v {
+                serde_json::Value::String(s) => Some(s),
+                serde_json::Value::Number(n) => Some(n.to_string()),
+                _ => None,
+            }),
+        }
     }
 }
 #[cfg(test)]
@@ -805,6 +1116,7 @@ impl From<pc_store::Change> for Change {
             pc_store::Change::Typing { channel, users } => Self::Typing { channel, users },
             pc_store::Change::TokenRefreshed { token } => Self::TokenRefreshed { token },
             pc_store::Change::SessionInvalid { reason } => Self::SessionInvalid { reason },
+            pc_store::Change::AuthInvalid => Self::AuthInvalid,
         }
     }
 }

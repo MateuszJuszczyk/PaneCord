@@ -1,1 +1,554 @@
-//! pc-http crate; implementation is forthcoming.
+//! Authenticated Discord REST client over an injected transport.
+use pc_transport::{Http, HttpHeader, HttpRequest, HttpResponse};
+use serde::de::DeserializeOwned;
+use std::{collections::HashMap, sync::Arc, time::Duration};
+use tokio::sync::Mutex;
+use tokio::time::Instant;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("authentication rejected (HTTP {status}, code {code:?}): {message}")]
+    AuthInvalid {
+        status: u16,
+        code: Option<i64>,
+        message: String,
+    },
+    #[error("rate limited (HTTP {status}, code {code:?}): {message}")]
+    RateLimited {
+        status: u16,
+        code: Option<i64>,
+        message: String,
+        retry_after_ms: u64,
+        global: bool,
+    },
+    #[error("HTTP {status}, code {code:?}: {message}")]
+    Http {
+        status: u16,
+        code: Option<i64>,
+        message: String,
+    },
+    #[error("transport failed")]
+    Transport,
+    #[error("invalid response")]
+    InvalidResponse,
+    #[error("limit must be between 1 and 100")]
+    InvalidLimit,
+    #[error("request cancelled")]
+    Cancelled,
+}
+
+pub struct HttpClient {
+    transport: Arc<dyn Http>,
+    token: String,
+    rates: Mutex<Rates>,
+    route_gates: std::sync::Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    cancelled: tokio::sync::watch::Sender<bool>,
+}
+impl HttpClient {
+    pub fn new(transport: Arc<dyn Http>, token: String) -> Self {
+        Self {
+            transport,
+            token,
+            rates: Mutex::new(Rates::default()),
+            route_gates: std::sync::Mutex::new(HashMap::new()),
+            cancelled: tokio::sync::watch::channel(false).0,
+        }
+    }
+    pub fn cancel(&self) {
+        self.cancelled.send_replace(true);
+    }
+    pub async fn logout(&self) {
+        let _ = tokio::time::timeout(
+            Duration::from_secs(5),
+            self.transport.send(HttpRequest {
+                method: "POST".into(),
+                url: "https://discord.com/api/v9/auth/logout".into(),
+                headers: vec![
+                    HttpHeader {
+                        name: "Authorization".into(),
+                        value: self.token.clone(),
+                    },
+                    HttpHeader {
+                        name: "Content-Type".into(),
+                        value: "application/json".into(),
+                    },
+                ],
+                body: Some(b"{}".to_vec()),
+                timeout_ms: Some(5000),
+            }),
+        )
+        .await;
+    }
+    pub async fn current_user(&self) -> Result<pc_model::User, Error> {
+        self.request("GET", "/users/@me".into(), None).await
+    }
+    pub async fn private_channels(&self) -> Result<Vec<pc_model::Channel>, Error> {
+        self.request("GET", "/users/@me/channels".into(), None)
+            .await
+    }
+    pub async fn guild_channels(&self, id: u64) -> Result<Vec<pc_model::Channel>, Error> {
+        self.request("GET", format!("/guilds/{id}/channels"), None)
+            .await
+    }
+    pub async fn messages(
+        &self,
+        channel: u64,
+        before: Option<u64>,
+        limit: u32,
+    ) -> Result<Vec<pc_model::Message>, Error> {
+        if !(1..=100).contains(&limit) {
+            return Err(Error::InvalidLimit);
+        }
+        let mut path = format!("/channels/{channel}/messages?limit={limit}");
+        if let Some(before) = before {
+            path.push_str(&format!("&before={before}"));
+        }
+        let mut messages: Vec<pc_model::Message> = self.request("GET", path, None).await?;
+        messages.sort_by_key(|m| m.id.0);
+        Ok(messages)
+    }
+    pub async fn send_message(
+        &self,
+        channel: u64,
+        content: String,
+        nonce: String,
+        reply_to: Option<u64>,
+    ) -> Result<pc_model::Message, Error> {
+        let mut body = serde_json::json!({"content":content,"nonce":nonce,"enforce_nonce":true});
+        if let Some(id) = reply_to {
+            body["message_reference"] = serde_json::json!({"message_id":id.to_string()});
+        }
+        self.request(
+            "POST",
+            format!("/channels/{channel}/messages"),
+            Some(body.to_string().into_bytes()),
+        )
+        .await
+    }
+    async fn request<T: DeserializeOwned>(
+        &self,
+        method: &str,
+        path: String,
+        body: Option<Vec<u8>>,
+    ) -> Result<T, Error> {
+        let mut cancelled = self.cancelled.subscribe();
+        if *cancelled.borrow() {
+            return Err(Error::Cancelled);
+        }
+        tokio::select! {
+            biased;
+            _ = cancelled.wait_for(|cancelled| *cancelled) => Err(Error::Cancelled),
+            result = self.request_active(method,path,body) => result,
+        }
+    }
+    async fn request_active<T: DeserializeOwned>(
+        &self,
+        method: &str,
+        path: String,
+        body: Option<Vec<u8>>,
+    ) -> Result<T, Error> {
+        let route = format!("{method} {}", path.split('?').next().unwrap_or(&path));
+        let major = path
+            .split('?')
+            .next()
+            .unwrap_or(&path)
+            .split('/')
+            .take(3)
+            .collect::<Vec<_>>()
+            .join("/");
+        let route_gate = self
+            .route_gates
+            .lock()
+            .unwrap()
+            .entry(route.clone())
+            .or_insert_with(|| Arc::new(Mutex::new(())))
+            .clone();
+        for attempt in 0..=3 {
+            // Only requests for the same route queue behind one another.
+            let _gate = loop {
+                let gate = route_gate.lock().await;
+                let rates = self.rates.lock().await;
+                let deadline = rates.deadline(&route);
+                let global = rates.global.is_some_and(|time| time > Instant::now());
+                drop(rates);
+                match deadline.filter(|t| *t > Instant::now()) {
+                    Some(deadline) => {
+                        let delay = deadline.saturating_duration_since(Instant::now());
+                        if delay > Duration::from_secs(10) {
+                            return Err(rate_error(delay, global));
+                        }
+                        drop(gate);
+                        tokio::time::sleep_until(deadline).await;
+                    }
+                    None => break gate,
+                }
+            };
+            let req = HttpRequest {
+                method: method.into(),
+                url: format!("https://discord.com/api/v9{path}"),
+                headers: vec![
+                    HttpHeader {
+                        name: "Authorization".into(),
+                        value: self.token.clone(),
+                    },
+                    HttpHeader {
+                        name: "Content-Type".into(),
+                        value: "application/json".into(),
+                    },
+                    HttpHeader {
+                        name: "User-Agent".into(),
+                        value: "PaneCord (https://github.com/MateuszJuszczyk/PaneCord, 0.1)".into(),
+                    },
+                ],
+                body: body.clone(),
+                timeout_ms: Some(30_000),
+            };
+            let response = self
+                .transport
+                .send(req)
+                .await
+                .map_err(|_| Error::Transport)?;
+            self.rates.lock().await.observe(&route, &major, &response);
+            if response.status == 429 && attempt < 3 {
+                let delay = retry_delay(&response).unwrap_or(Duration::from_secs(1));
+                if delay <= Duration::from_secs(10) {
+                    continue;
+                }
+            }
+            if !(200..300).contains(&response.status) {
+                let v: serde_json::Value =
+                    serde_json::from_slice(&response.body).unwrap_or_default();
+                let code = v.get("code").and_then(serde_json::Value::as_i64);
+                let message = v
+                    .get("message")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("Request rejected")
+                    .replace(&self.token, "<redacted>")
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(512)
+                    .collect();
+                return Err(match response.status {
+                    401 => Error::AuthInvalid {
+                        status: response.status,
+                        code,
+                        message,
+                    },
+                    429 => Error::RateLimited {
+                        status: response.status,
+                        code,
+                        message,
+                        retry_after_ms: retry_delay(&response)
+                            .unwrap_or(Duration::from_secs(1))
+                            .as_millis() as u64,
+                        global: serde_json::from_slice::<serde_json::Value>(&response.body)
+                            .ok()
+                            .and_then(|v| v.get("global").and_then(serde_json::Value::as_bool))
+                            == Some(true)
+                            || header(&response, "x-ratelimit-global") == Some("true"),
+                    },
+                    status => Error::Http {
+                        status,
+                        code,
+                        message,
+                    },
+                });
+            }
+            return serde_json::from_slice(&response.body).map_err(|_| Error::InvalidResponse);
+        }
+        unreachable!()
+    }
+}
+fn rate_error(delay: Duration, global: bool) -> Error {
+    Error::RateLimited {
+        status: 429,
+        code: None,
+        message: "Rate limit cooldown".into(),
+        retry_after_ms: delay.as_millis().min(u128::from(u64::MAX)) as u64,
+        global,
+    }
+}
+#[derive(Default)]
+struct Rates {
+    global: Option<Instant>,
+    buckets: HashMap<String, String>,
+    deadlines: HashMap<String, Instant>,
+}
+impl Rates {
+    fn deadline(&self, route: &str) -> Option<Instant> {
+        let key = self.buckets.get(route).map(String::as_str).unwrap_or(route);
+        self.global
+            .into_iter()
+            .chain(self.deadlines.get(key).copied())
+            .max()
+    }
+    fn observe(&mut self, route: &str, major: &str, response: &HttpResponse) {
+        let now = Instant::now();
+        self.deadlines.retain(|_, time| *time > now);
+        if let Some(bucket) = header(response, "x-ratelimit-bucket") {
+            self.buckets
+                .insert(route.to_owned(), format!("{bucket}:{major}"));
+        }
+        let json: serde_json::Value = serde_json::from_slice(&response.body).unwrap_or_default();
+        let global = json.get("global").and_then(serde_json::Value::as_bool) == Some(true)
+            || header(response, "x-ratelimit-global") == Some("true")
+            || header(response, "x-ratelimit-scope") == Some("global");
+        if response.status == 429 || header(response, "x-ratelimit-remaining") == Some("0") {
+            let delay = retry_delay(response).unwrap_or(Duration::from_secs(1));
+            let until = now + delay.max(Duration::from_millis(1));
+            if global {
+                self.global = Some(self.global.map_or(until, |old| old.max(until)));
+            } else {
+                let key = self
+                    .buckets
+                    .get(route)
+                    .cloned()
+                    .unwrap_or_else(|| route.to_owned());
+                self.deadlines
+                    .entry(key)
+                    .and_modify(|old| *old = (*old).max(until))
+                    .or_insert(until);
+            }
+        }
+    }
+}
+fn header<'a>(r: &'a HttpResponse, name: &str) -> Option<&'a str> {
+    r.headers
+        .iter()
+        .find(|h| h.name.eq_ignore_ascii_case(name))
+        .map(|h| h.value.as_str())
+}
+fn retry_delay(r: &HttpResponse) -> Option<Duration> {
+    let json: serde_json::Value = serde_json::from_slice(&r.body).unwrap_or_default();
+    let secs = json
+        .get("retry_after")
+        .and_then(serde_json::Value::as_f64)
+        .or_else(|| header(r, "retry-after").and_then(|s| s.parse().ok()))
+        .or_else(|| header(r, "x-ratelimit-reset-after").and_then(|s| s.parse().ok()))?;
+    if secs.is_finite() && (0.0..=86400.0).contains(&secs) {
+        Some(Duration::from_secs_f64(secs))
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pc_transport::TransportError;
+    use serde_json::json;
+    use std::{collections::VecDeque, sync::Mutex as StdMutex};
+    pub(super) struct Fake {
+        responses: StdMutex<VecDeque<Result<HttpResponse, TransportError>>>,
+        pub(super) requests: StdMutex<Vec<(Instant, HttpRequest)>>,
+    }
+    #[async_trait::async_trait]
+    impl Http for Fake {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            self.requests
+                .lock()
+                .unwrap()
+                .push((Instant::now(), request));
+            self.responses
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("unexpected retry")
+        }
+    }
+    pub(super) fn response(
+        status: u16,
+        body: serde_json::Value,
+        headers: &[(&str, &str)],
+    ) -> Result<HttpResponse, TransportError> {
+        Ok(HttpResponse {
+            status,
+            body: serde_json::to_vec(&body).unwrap(),
+            headers: headers
+                .iter()
+                .map(|(k, v)| HttpHeader {
+                    name: (*k).into(),
+                    value: (*v).into(),
+                })
+                .collect(),
+        })
+    }
+    pub(super) fn client(
+        responses: Vec<Result<HttpResponse, TransportError>>,
+    ) -> (HttpClient, Arc<Fake>) {
+        let fake = Arc::new(Fake {
+            responses: StdMutex::new(responses.into()),
+            requests: StdMutex::new(vec![]),
+        });
+        (HttpClient::new(fake.clone(), "secret-token".into()), fake)
+    }
+    #[tokio::test(start_paused = true)]
+    async fn rate_limit_is_retried_after_deadline() {
+        let (client, fake) = client(vec![
+            response(429, json!({"retry_after":2.0,"global":true}), &[]),
+            response(200, json!({"id":"1"}), &[]),
+        ]);
+        client.current_user().await.unwrap();
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert!(requests[1].0.duration_since(requests[0].0) >= Duration::from_secs(2));
+    }
+    #[tokio::test]
+    async fn long_rate_limit_returns_without_waiting() {
+        let (client, fake) = client(vec![response(
+            429,
+            json!({"retry_after":3600,"global":true}),
+            &[],
+        )]);
+        let error = client.current_user().await.unwrap_err();
+        assert!(matches!(
+            error,
+            Error::RateLimited {
+                retry_after_ms: 3_600_000,
+                global: true,
+                ..
+            }
+        ));
+        assert_eq!(fake.requests.lock().unwrap().len(), 1);
+    }
+    #[tokio::test]
+    async fn post_transport_failure_is_never_retried() {
+        let (client, fake) = client(vec![Err(TransportError::Timeout)]);
+        assert!(matches!(
+            client
+                .send_message(1, "hi".into(), "123".into(), None)
+                .await,
+            Err(Error::Transport)
+        ));
+        assert_eq!(fake.requests.lock().unwrap().len(), 1);
+    }
+    #[tokio::test]
+    async fn unauthorized_is_distinct_from_missing_permissions_and_redacts_token() {
+        let (client, _) = client(vec![
+            response(401, json!({"code":40001,"message":"bad secret-token"}), &[]),
+            response(
+                403,
+                json!({"code":50013,"message":"Missing Permissions"}),
+                &[],
+            ),
+        ]);
+        let error = client.current_user().await.unwrap_err();
+        assert!(matches!(error, Error::AuthInvalid { .. }));
+        assert!(!error.to_string().contains("secret-token"));
+        assert!(matches!(
+            client.current_user().await,
+            Err(Error::Http { status: 403, .. })
+        ));
+    }
+    #[tokio::test]
+    async fn messages_are_sorted_and_send_has_idempotency_nonce() {
+        let message = |id| json!({"id":id,"channel_id":"10","author":{"id":"2"},"timestamp":"2026-01-01T00:00:00Z"});
+        let (client, fake) = client(vec![
+            response(200, json!([message("4"), message("3")]), &[]),
+            response(200, message("5"), &[]),
+        ]);
+        let messages = client.messages(10, Some(6), 2).await.unwrap();
+        assert_eq!(messages.iter().map(|m| m.id.0).collect::<Vec<_>>(), [3, 4]);
+        client
+            .send_message(10, "hi".into(), "123".into(), Some(4))
+            .await
+            .unwrap();
+        let requests = fake.requests.lock().unwrap();
+        assert!(requests[0].1.url.ends_with("limit=2&before=6"));
+        let body: serde_json::Value =
+            serde_json::from_slice(requests[1].1.body.as_ref().unwrap()).unwrap();
+        assert_eq!(body["nonce"], "123");
+        assert_eq!(body["enforce_nonce"], true);
+        assert_eq!(body["message_reference"]["message_id"], "4");
+    }
+    #[test]
+    fn bucket_limits_share_only_within_major_resource_and_global_affects_all() {
+        let mut rates = Rates::default();
+        let limited = response(
+            200,
+            json!({}),
+            &[
+                ("X-RateLimit-Bucket", "same"),
+                ("X-RateLimit-Remaining", "0"),
+                ("X-RateLimit-Reset-After", "5"),
+            ],
+        )
+        .unwrap();
+        rates.observe("GET /channels/1/messages", "/channels/1", &limited);
+        let shared = response(200, json!({}), &[("X-RateLimit-Bucket", "same")]).unwrap();
+        rates.observe("POST /channels/1/messages", "/channels/1", &shared);
+        rates.observe("GET /channels/2/messages", "/channels/2", &shared);
+        assert!(rates.deadline("POST /channels/1/messages").is_some());
+        assert!(rates.deadline("GET /channels/2/messages").is_none());
+        rates.observe(
+            "anything",
+            "/",
+            &response(429, json!({"retry_after":7,"global":true}), &[]).unwrap(),
+        );
+        assert!(rates.deadline("GET /channels/2/messages").is_some());
+    }
+}
+
+#[cfg(test)]
+mod cancellation_tests {
+    use super::*;
+    struct Blocking {
+        started: tokio::sync::Notify,
+        count: std::sync::atomic::AtomicUsize,
+    }
+    #[async_trait::async_trait]
+    impl Http for Blocking {
+        async fn send(&self, _: HttpRequest) -> Result<HttpResponse, pc_transport::TransportError> {
+            self.count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.started.notify_one();
+            std::future::pending().await
+        }
+    }
+    #[tokio::test]
+    async fn logout_cancels_inflight_and_queued_posts() {
+        let transport = Arc::new(Blocking {
+            started: tokio::sync::Notify::new(),
+            count: 0.into(),
+        });
+        let client = Arc::new(HttpClient::new(transport.clone(), "fixture".into()));
+        let first = client.clone();
+        let one = tokio::spawn(async move {
+            first
+                .send_message(1, "first".into(), "1".into(), None)
+                .await
+        });
+        transport.started.notified().await;
+        let second = client.clone();
+        let two = tokio::spawn(async move {
+            second
+                .send_message(1, "second".into(), "2".into(), None)
+                .await
+        });
+        tokio::task::yield_now().await;
+        client.cancel();
+        assert!(matches!(one.await.unwrap(), Err(Error::Cancelled)));
+        assert!(matches!(two.await.unwrap(), Err(Error::Cancelled)));
+        assert!(matches!(
+            client
+                .send_message(3, "after".into(), "3".into(), None)
+                .await,
+            Err(Error::Cancelled)
+        ));
+        assert_eq!(transport.count.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+    #[tokio::test(start_paused = true)]
+    async fn logout_cancels_rate_limit_wait_without_retry() {
+        let (client, fake) = super::tests::client(vec![super::tests::response(
+            429,
+            serde_json::json!({"retry_after":5}),
+            &[],
+        )]);
+        let client = Arc::new(client);
+        let request = client.clone();
+        let task = tokio::spawn(async move { request.current_user().await });
+        tokio::task::yield_now().await;
+        client.cancel();
+        assert!(matches!(task.await.unwrap(), Err(Error::Cancelled)));
+        assert_eq!(fake.requests.lock().unwrap().len(), 1);
+    }
+}

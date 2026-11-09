@@ -18,6 +18,7 @@ public final class ChannelTimeline {
 
     @ObservationIgnored private let service: any DiscordClientService
     @ObservationIgnored private let calendar: Calendar
+    @ObservationIgnored private var isLoadingInitial = false
     @ObservationIgnored private var localSequence: UInt64 = 0
 
     public init(channelID: Snowflake, service: any DiscordClientService, pageSize: Int = 50, calendar: Calendar = .current) {
@@ -28,15 +29,44 @@ public final class ChannelTimeline {
     }
 
     public func loadInitial() async {
-        guard !isLoaded else { return }
+        guard !isLoaded, !isLoadingInitial else { return }
+        lastError = nil
+        isLoadingInitial = true
+        defer { isLoadingInitial = false }
+        let baseline = Dictionary(uniqueKeysWithValues: messages.map { ($0.id, $0) })
         do {
             let page = try await service.messages(channel: channelID, before: nil, limit: pageSize)
             isLoaded = true
             hasMoreOlder = page.count == pageSize
-            commit(page, change: .reload)
+            commit(merge(page: page, baseline: baseline), change: .reload)
         } catch {
-            lastError = "\(error)"
+            lastError = ServiceErrorMessage.text(error)
         }
+    }
+
+    /// Reconcile the newest page whenever a cached live channel becomes active again.
+    public func refreshLatest() async {
+        guard isLoaded else { await loadInitial(); return }
+        lastError = nil
+        let baseline = Dictionary(uniqueKeysWithValues: messages.map { ($0.id, $0) })
+        do {
+            let page = try await service.messages(channel: channelID, before: nil, limit: pageSize)
+            // Start a contiguous newest window so absence never leaves an unpageable gap.
+            let changed = messages.filter { $0.delivery != .sent || baseline[$0.id] != $0 }
+            messages = changed
+            hasMoreOlder = page.count == pageSize
+            commit(merge(page: page, baseline: baseline), change: .reload)
+        } catch { lastError = ServiceErrorMessage.text(error) }
+    }
+    private func merge(page: [Message], baseline: [Snowflake: Message]) -> [Message] {
+        // Newer gateway data wins over an overlapping REST snapshot.
+        var result = messages
+        for message in page {
+            if let index = result.firstIndex(where: { $0.id == message.id || (message.nonce != nil && $0.nonce == message.nonce) }) {
+                if result[index].delivery != .sent || baseline[result[index].id] == result[index] { result[index] = message }
+            } else { result.append(message) }
+        }
+        return result.sorted { $0.id < $1.id }
     }
 
     /// Fetches the page before the oldest loaded message. Concurrent calls are coalesced.
@@ -52,7 +82,7 @@ public final class ChannelTimeline {
             guard !fresh.isEmpty else { return }
             commit(fresh + messages, change: .prepend(count: fresh.count))
         } catch {
-            lastError = "\(error)"
+            lastError = ServiceErrorMessage.text(error)
         }
     }
 
@@ -64,7 +94,7 @@ public final class ChannelTimeline {
         guard !content.isEmpty else { return false }
         localSequence += 1
         let now = Date()
-        let nonce = "\(channelID)-\(Int(now.timeIntervalSince1970 * 1000))-\(localSequence)"
+        let nonce = String(SnowflakeCodec.make(date: now, sequence: localSequence))
         let localID = SnowflakeCodec.make(date: max(now, (messages.last?.timestamp ?? now).addingTimeInterval(0.001)), sequence: 0x3F_0000 + localSequence)
         let pending = Message(id: localID, channelID: channelID, author: author, content: content, timestamp: now, nonce: nonce, delivery: .sending)
         commit(messages + [pending], change: .append(fromMe: true))
@@ -83,8 +113,13 @@ public final class ChannelTimeline {
 
     /// Inserts a message that arrived from elsewhere (gateway MESSAGE_CREATE).
     public func receive(_ message: Message) {
-        guard !messages.contains(where: { $0.id == message.id }) else { return }
-        commit(messages + [message], change: .append(fromMe: false))
+        var updated = messages
+        if let index = updated.firstIndex(where: { $0.id == message.id || (message.nonce != nil && $0.nonce == message.nonce) }) {
+            updated[index] = message
+            commit(updated.sorted { $0.id < $1.id }, change: .update)
+        } else {
+            commit((updated + [message]).sorted { $0.id < $1.id }, change: .append(fromMe: false))
+        }
     }
 
     private func deliver(_ draft: MessageDraft) async -> Bool {
@@ -96,14 +131,16 @@ public final class ChannelTimeline {
             }
             // Keep ordering by id; the server copy belongs at the end in practice.
             let insertAt = updated.lastIndex(where: { $0.id <= sent.id && $0.delivery == .sent }).map { $0 + 1 } ?? updated.count
-            updated.insert(sent, at: min(insertAt, updated.count))
+            if !updated.contains(where: { $0.id == sent.id }) {
+                updated.insert(sent, at: min(insertAt, updated.count))
+            }
             commit(updated, change: .update)
             return true
         } catch {
             var updated = messages
             if let index = updated.firstIndex(where: { $0.nonce == draft.nonce }) { updated[index].delivery = .failed }
             commit(updated, change: .update)
-            lastError = "\(error)"
+            lastError = ServiceErrorMessage.text(error)
             return false
         }
     }

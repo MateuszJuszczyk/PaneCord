@@ -12,6 +12,8 @@ public enum SidebarScope: Hashable, Sendable {
 @MainActor @Observable
 public final class AppModel {
     public let service: any DiscordClientService
+    public private(set) var loadError: String?
+    public private(set) var isBootstrapping = false
     public private(set) var currentUser: User?
     public private(set) var guildNodes: [GuildNode] = []
     public private(set) var privateChannels: [PrivateChannel] = []
@@ -34,6 +36,7 @@ public final class AppModel {
         }
     }
 
+    @ObservationIgnored private var selectionGeneration: UInt64 = 0
     @ObservationIgnored private var timelines: [Snowflake: ChannelTimeline] = [:]
     @ObservationIgnored private let persistsAppearance: Bool
     @ObservationIgnored private var lastChannelByScope: [SidebarScope: Snowflake] = [:]
@@ -59,18 +62,22 @@ public final class AppModel {
     // MARK: Loading
 
     public func bootstrap() async {
+        guard !isBootstrapping else { return }
+        isBootstrapping = true
+        loadError = nil
+        defer { isBootstrapping = false }
         do {
             currentUser = try await service.currentUser()
             guildNodes = try await service.guilds()
             privateChannels = try await service.privateChannels()
-            for guild in guildNodes.flatMap(\.allGuilds) {
+            for guild in guildNodes.flatMap(\.allGuilds) where !service.loadsChannelsOnDemand {
                 channelsByGuild[guild.id] = try await service.channels(guild: guild.id)
             }
             if let first = guildNodes.first?.allGuilds.first {
                 await select(scope: .guild(first.id))
             }
         } catch {
-            print("PaneCord bootstrap failed: \(error)")
+            loadError = ServiceErrorMessage.text(error)
         }
     }
 
@@ -129,9 +136,28 @@ public final class AppModel {
     // MARK: Actions
 
     public func select(scope newScope: SidebarScope) async {
+        selectionGeneration += 1
+        let generation = selectionGeneration
         scope = newScope
+        selectedChannelID = nil
+        await service.activate(channel: nil)
+        guard selectionGeneration == generation else { return }
+        if case .guild(let id) = newScope, channelsByGuild[id] == nil {
+            do {
+                let channels = try await service.channels(guild: id)
+                guard selectionGeneration == generation else { return }
+                channelsByGuild[id] = channels
+                loadError = nil
+            } catch {
+                guard selectionGeneration == generation else { return }
+                loadError = ServiceErrorMessage.text(error)
+                return
+            }
+        }
         if case .guild(let id) = newScope, membersByGuild[id] == nil {
-            membersByGuild[id] = try? await service.members(guild: id)
+            let members = try? await service.members(guild: id)
+            guard selectionGeneration == generation else { return }
+            membersByGuild[id] = members
         }
         if let remembered = lastChannelByScope[newScope] {
             await select(channel: remembered)
@@ -148,22 +174,41 @@ public final class AppModel {
     }
 
     public func select(channel id: Snowflake) async {
+        selectionGeneration += 1
+        let generation = selectionGeneration
         selectedChannelID = id
+        await service.activate(channel: id)
+        guard selectionGeneration == generation else { return }
         lastChannelByScope[scope] = id
         markRead(id)
         startTypingSimulation(channel: id)
-        await timeline(for: id).loadInitial()
+        let timeline = timeline(for: id)
+        if timeline.isLoaded && service.loadsChannelsOnDemand { await timeline.refreshLatest() }
+        else { await timeline.loadInitial() }
     }
 
     /// Jumps to any channel (used by the quick switcher).
     public func open(channel id: Snowflake) async {
+        selectionGeneration += 1
+        let generation = selectionGeneration
         if privateChannels.contains(where: { $0.id == id }) {
             scope = .home
         } else if let gid = channelsByGuild.first(where: { $0.value.contains { $0.id == id } })?.key {
             scope = .guild(gid)
-            if membersByGuild[gid] == nil { membersByGuild[gid] = try? await service.members(guild: gid) }
-        }
+            selectedChannelID = nil
+            if membersByGuild[gid] == nil {
+                let members = try? await service.members(guild: gid)
+                guard selectionGeneration == generation else { return }
+                membersByGuild[gid] = members
+            }
+        } else { return }
+        guard selectionGeneration == generation else { return }
         await select(channel: id)
+    }
+
+    public func retryNavigation() async {
+        if currentUser == nil || guildNodes.isEmpty { await bootstrap() }
+        else { await select(scope: scope) }
     }
 
     public func toggleCategory(_ id: Snowflake) {

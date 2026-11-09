@@ -6,6 +6,7 @@ case "$configuration" in
   debug|release) ;;
   *) echo "Usage: $0 [debug|release]" >&2; exit 2 ;;
 esac
+scripts/build-core.sh
 scripts/swiftw build -c "$configuration" --package-path app
 bin_dir="$(scripts/swiftw build -c "$configuration" --package-path app --show-bin-path)"
 mkdir -p build/PaneCord.app/Contents/{MacOS,Resources}

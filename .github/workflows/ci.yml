@@ -33,6 +33,11 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+      - run: ./scripts/build-core.sh
       - run: scripts/swiftw build --package-path app
         if: hashFiles('app/Package.swift') != ''
       - run: scripts/swiftw test --package-path app

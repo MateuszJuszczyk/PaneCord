@@ -17,8 +17,9 @@ let package = Package(
         .library(name: "PaneCordKit", targets: ["PaneCordKit"]),
         .executable(name: "PaneCord", targets: ["PaneCord"]),
     ],
+    dependencies: [.package(path: "PaneCordCore")],
     targets: [
-        .target(name: "PaneCordKit"),
+        .target(name: "PaneCordKit", dependencies: [.product(name: "PaneCordCore", package: "PaneCordCore")]),
         .executableTarget(name: "PaneCord", dependencies: ["PaneCordKit"]),
         .testTarget(name: "PaneCordKitTests", dependencies: ["PaneCordKit"], swiftSettings: testSettings),
     ],

@@ -13,29 +13,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @main
 struct PaneCordApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @State private var model = AppModel()
-
+    @State private var session = AppSession()
     var body: some Scene {
         WindowGroup("PaneCord") {
-            RootView().environment(model)
-                .onAppear { model.applyAppearanceMode() }
+            Group {
+                if let model = session.model {
+                    RootView().environment(model)
+                        .onAppear { model.applyAppearanceMode() }
+                        .safeAreaInset(edge: .top, spacing: 0) {
+                            if let status = session.connectionStatus ?? session.sessionWarning {
+                                Text(status).font(.callout).frame(maxWidth: .infinity)
+                                    .padding(8).background(.bar)
+                            }
+                        }
+                } else {
+                    LoginView(qrCode: session.qrCode, status: session.status, error: session.error, isBusy: session.isBusy) {
+                        session.retry()
+                    }
+                }
+            }
+            .task { session.restore() }
         }
         .defaultSize(width: 1320, height: 820)
         .windowToolbarStyle(.unified)
         .commands {
+            CommandMenu("Konto") {
+                Button("Wyloguj się") { session.signOut() }
+                    .disabled(session.model == nil)
+            }
             CommandMenu("Go") {
-                Button("Quick Switcher…") { model.isQuickSwitcherPresented = true }
-                    .keyboardShortcut("k", modifiers: .command)
-                Button(model.isMemberListVisible ? "Hide Member List" : "Show Member List") { model.isMemberListVisible.toggle() }
-                    .keyboardShortcut("m", modifiers: [.command, .shift])
-                Divider()
-                Button("Direct Messages") { Task { await model.select(scope: .home) } }
-                    .keyboardShortcut("1", modifiers: [.command, .option])
+                Button("Quick Switcher…") { session.model?.isQuickSwitcherPresented = true }
+                    .keyboardShortcut("k", modifiers: .command).disabled(session.model == nil)
+                Button("Member List") { session.model?.isMemberListVisible.toggle() }
+                    .keyboardShortcut("m", modifiers: [.command, .shift]).disabled(session.model == nil)
             }
         }
-
         Settings {
-            SettingsView().environment(model)
+            if let model = session.model { SettingsView().environment(model) }
+            else { Text("Zaloguj się, aby otworzyć ustawienia.").padding(32) }
         }
     }
 }

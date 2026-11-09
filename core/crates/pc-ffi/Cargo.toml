@@ -8,6 +8,9 @@ license.workspace = true
 crate-type = ["staticlib", "lib"]
 
 [dependencies]
+pc-auth = { path = "../pc-auth" }
+pc-http = { path = "../pc-http" }
+time = { version = "0.3", features = ["parsing"] }
 pc-gateway = { path = "../pc-gateway" }
 serde_json = "1"
 uniffi = { version = "0.32", features = ["tokio"] }

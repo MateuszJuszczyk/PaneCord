@@ -8,6 +8,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+pc-auth = { path = "../pc-auth" }
 pc-transport = { path = "../pc-transport", features = ["native"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 clap = { version = "4", features = ["derive"] }

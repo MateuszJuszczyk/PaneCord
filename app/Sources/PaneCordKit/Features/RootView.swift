@@ -16,6 +16,16 @@ public struct RootView: View {
                         .inspectorColumnWidth(min: 210, ideal: 250, max: 340)
                 }
         }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if let error = model.loadError {
+                HStack {
+                    Text(error).font(.callout)
+                    Spacer()
+                    Button("Ponów") { Task { await model.retryNavigation() } }
+                        .disabled(model.isBootstrapping)
+                }.padding(12).background(.bar)
+            }
+        }
         .navigationTitle(title)
         .navigationSubtitle(subtitle)
         .toolbar {

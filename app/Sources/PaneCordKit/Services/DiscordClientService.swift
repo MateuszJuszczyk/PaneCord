@@ -4,6 +4,8 @@ import Foundation
 /// later by an adapter over the Rust `PaneClient` (UniFFI, see docs/plan.md D1/D3),
 /// which owns all state and hands Swift ready-made snapshots.
 public protocol DiscordClientService: Sendable {
+    var loadsChannelsOnDemand: Bool { get }
+    func activate(channel: Snowflake?) async
     func currentUser() async throws -> User
     func guilds() async throws -> [GuildNode]
     func channels(guild: Snowflake) async throws -> [Channel]
@@ -17,4 +19,9 @@ public protocol DiscordClientService: Sendable {
 public enum DiscordServiceError: Error, Equatable, Sendable {
     case unknownChannel
     case sendFailed(String)
+}
+
+public extension DiscordClientService {
+    var loadsChannelsOnDemand: Bool { false }
+    func activate(channel: Snowflake?) async {}
 }

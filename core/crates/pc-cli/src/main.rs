@@ -10,6 +10,7 @@ enum Command {
     Version,
     HttpGet { url: String },
     GatewayProbe,
+    AuthProbe,
 }
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -30,6 +31,28 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 response.status,
                 String::from_utf8_lossy(&response.body[..response.body.len().min(200)])
             );
+        }
+        Command::AuthProbe => {
+            let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+            let (stop, receiver) = tokio::sync::watch::channel(false);
+            let task = tokio::spawn(pc_auth::run(
+                std::sync::Arc::new(NativeWs),
+                std::sync::Arc::new(NativeHttp::default()),
+                tx,
+                receiver,
+            ));
+            match rx.recv().await {
+                Some(pc_auth::AuthEvent::QrCode { .. }) => {
+                    println!("Remote authentication QR handshake succeeded")
+                }
+                _ => println!("Remote authentication ended before QR"),
+            }
+            let _ = stop.send(true);
+            match task.await? {
+                Err(pc_auth::AuthError::Cancelled) => {}
+                Err(error) => return Err(Box::new(error) as Box<dyn std::error::Error>),
+                Ok(_) => {}
+            }
         }
         Command::GatewayProbe => {
             let conn = NativeWs

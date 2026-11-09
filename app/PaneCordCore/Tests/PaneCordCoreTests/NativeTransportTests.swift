@@ -49,3 +49,19 @@ func nativeWebSocketHelloThroughRust() async throws {
     #expect(interval > 0)
     await client.shutdown(logout: false)
 }
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["PANECORD_NETWORK_TESTS"] == "1"))
+func nativeRemoteAuthProducesQrCode() async throws {
+    let client = PaneClient(config: ClientConfig(locale: "pl", cacheDir: ""), http: URLSessionHttpTransport(), ws: URLSessionWsTransport())
+    let login = client.beginQrLogin()
+    defer { login.cancel() }
+    guard let event = await login.nextEvent() else { Issue.record("Remote auth ended before a QR code"); return }
+    switch event {
+    case .qrCode(let url):
+        #expect(url.hasPrefix("https://discord.com/ra/"))
+        #expect(url.count > 30)
+    case .failed(let message): Issue.record("\(message)")
+    default: Issue.record("Unexpected remote auth state")
+    }
+    await client.shutdown(logout: false)
+}

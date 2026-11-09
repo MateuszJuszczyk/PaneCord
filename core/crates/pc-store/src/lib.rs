@@ -45,6 +45,7 @@ pub enum Change {
     Typing { channel: u64, users: Vec<u64> },
     TokenRefreshed { token: String },
     SessionInvalid { reason: String },
+    AuthInvalid,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChangeBatch {
@@ -148,7 +149,7 @@ impl ChangeHub {
                     .retain(|c| !matches!(c, Change::TokenRefreshed { .. }));
                 s.pending.push(change);
             }
-            Change::SessionInvalid { .. } => s.pending.push(change),
+            Change::SessionInvalid { .. } | Change::AuthInvalid => s.pending.push(change),
         }
         s.seq += 1;
         drop(s);

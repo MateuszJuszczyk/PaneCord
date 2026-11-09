@@ -56,6 +56,10 @@ pub struct User {
     pub id: Snowflake,
     #[serde(default)]
     pub username: String,
+    #[serde(default)]
+    pub global_name: Option<String>,
+    #[serde(default)]
+    pub bot: bool,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Guild {
@@ -70,6 +74,16 @@ pub struct Channel {
     pub kind: ChannelType,
     #[serde(default)]
     pub name: Option<String>,
+    #[serde(default)]
+    pub guild_id: Option<Snowflake>,
+    #[serde(default)]
+    pub parent_id: Option<Snowflake>,
+    #[serde(default)]
+    pub position: i32,
+    #[serde(default)]
+    pub topic: Option<String>,
+    #[serde(default)]
+    pub recipients: Vec<User>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Attachment {

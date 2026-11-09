@@ -32,6 +32,15 @@ struct ChatView: View {
                     .padding(.bottom, 6)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { overlayHeight = $0 + 8 }
                 }
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    if let error = timeline.lastError {
+                        HStack {
+                            Text(error).font(.callout).textSelection(.enabled)
+                            Spacer()
+                            Button("Ponów") { Task { await timeline.refreshLatest() } }
+                        }.padding(12).background(.bar)
+                    }
+                }
                 .onAppear { actions.retry = { nonce in Task { await timeline.retry(nonce: nonce) } } }
                 .onChange(of: channelID) { actions.retry = { nonce in Task { await timeline.retry(nonce: nonce) } } }
             } else {

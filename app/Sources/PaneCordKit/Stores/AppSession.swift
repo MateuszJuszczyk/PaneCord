@@ -1,0 +1,210 @@
+import AppKit
+import CoreImage.CIFilterBuiltins
+import Foundation
+import Observation
+import PaneCordCore
+
+@MainActor @Observable
+public final class AppSession {
+    public private(set) var model: AppModel?
+    public private(set) var qrCode: NSImage?
+    public private(set) var status = "Łączenie z Discordem…"
+    public private(set) var error: String?
+    public private(set) var isBusy = false
+    public private(set) var sessionWarning: String?
+    public private(set) var connectionStatus: String?
+    @ObservationIgnored private let credentials: any SessionCredentialStore
+    @ObservationIgnored private var client: PaneClient?
+    @ObservationIgnored private var qrLogin: QrLogin?
+    @ObservationIgnored private var loginTask: Task<Void, Never>?
+    @ObservationIgnored private var changesTask: Task<Void, Never>?
+    @ObservationIgnored private var attempt = UUID()
+    @ObservationIgnored private var restored = false
+    @ObservationIgnored private let clientFactory: (@Sendable () -> PaneClient)?
+
+    public init(credentials: any SessionCredentialStore = SessionKeychain(), clientFactory: (@Sendable () -> PaneClient)? = nil) { self.credentials = credentials; self.clientFactory = clientFactory }
+
+    public func restore() {
+        guard !restored else { return }
+        restored = true
+        do {
+            if let token = try credentials.load() {
+                let generation = resetAttempt()
+                status = "Przywracanie sesji…"
+                loginTask = Task { [weak self] in await self?.connect(token: token, generation: generation) }
+            } else { signIn() }
+        } catch {
+            self.error = error.localizedDescription
+            status = "Sesja jest niedostępna"
+        }
+    }
+
+    public func retry() {
+        do {
+            if let token = try credentials.load() {
+                let generation = resetAttempt()
+                status = "Ponowne łączenie…"
+                loginTask = Task { [weak self] in await self?.connect(token: token, generation: generation) }
+            } else { signIn() }
+        } catch { signIn() }
+    }
+    public func signIn() {
+        let generation = resetAttempt()
+        let core = clientFactory?() ?? Self.makeClient()
+        client = core
+        let login = core.beginQrLogin()
+        qrLogin = login
+        status = "Przygotowywanie kodu QR…"
+        loginTask = Task { [weak self] in
+            while let event = await login.nextEvent() {
+                guard let self, self.attempt == generation, !Task.isCancelled else { return }
+                switch event {
+                case .qrCode(let url):
+                    self.qrCode = Self.qrImage(url)
+                    self.status = "Zeskanuj kod w aplikacji Discord"
+                    if self.qrCode == nil { self.fail("Nie udało się narysować kodu QR.") }
+                case .pendingApproval(let username):
+                    self.qrCode = nil
+                    self.status = "Zatwierdź logowanie jako \(username)"
+                case .completed(let token):
+                    self.qrCode = nil
+                    self.qrLogin = nil
+                    await self.connect(token: token, generation: generation)
+                    return
+                case .failed(let message):
+                    self.fail(message)
+                    return
+                }
+            }
+        }
+    }
+
+    public func signOut() {
+        _ = resetAttempt(logout: true)
+        model = nil
+        connectionStatus = nil
+        do { try credentials.remove() }
+        catch { fail(error.localizedDescription); return }
+        isBusy = false
+        status = "Zaloguj się ponownie"
+    }
+
+    @discardableResult private func resetAttempt(logout: Bool = false) -> UUID {
+        attempt = UUID()
+        loginTask?.cancel()
+        changesTask?.cancel()
+        qrLogin?.cancel()
+        qrLogin = nil
+        if let client {
+            client.cancelRequests()
+            Task { await client.shutdown(logout: logout) }
+        }
+        client = nil
+        qrCode = nil
+        error = nil
+        sessionWarning = nil
+        isBusy = true
+        return attempt
+    }
+
+    private func connect(token: String, generation: UUID) async {
+        guard attempt == generation, !Task.isCancelled else { return }
+        status = "Wczytywanie konta…"
+        let core = clientFactory?() ?? Self.makeClient()
+        client = core
+        // Shutdown also wakes a blocked nextChanges call; no detached long-poll is left behind.
+        let timeout = Task {
+            do { try await Task.sleep(for: .seconds(40)) }
+            catch { return }
+            await core.shutdown(logout: false)
+        }
+        defer { timeout.cancel() }
+        do {
+            try core.start(token: token)
+            _ = try await core.accountUser()
+            var ready = false
+            while let batch = await core.nextChanges() {
+                guard attempt == generation, !Task.isCancelled else { await core.shutdown(logout: false); return }
+                for change in batch.changes {
+                    if case .authInvalid = change { throw CoreError.AuthInvalid }
+                    if case .sessionInvalid(let reason) = change { throw SessionFailure.gateway(reason) }
+                }
+                if core.navigationSnapshot().userId != nil { ready = true; break }
+            }
+            guard ready else { throw SessionFailure.unavailable }
+            guard attempt == generation, !Task.isCancelled else { await core.shutdown(logout: false); return }
+            do { try credentials.save(token) }
+            catch { sessionWarning = "Sesja działa tylko do zamknięcia aplikacji: nie udało się zapisać jej w pęku kluczy." }
+            let model = AppModel(service: CoreDiscordClient(client: core))
+            model.isMemberListVisible = false
+            self.model = model
+            isBusy = false
+            qrCode = nil
+            connectionStatus = nil
+            changesTask = Task { [weak self] in
+                while let batch = await core.nextChanges() {
+                    guard let self, self.attempt == generation, !Task.isCancelled else { return }
+                    self.consume(batch, model: model)
+                }
+            }
+        } catch {
+            await core.shutdown(logout: false)
+            guard attempt == generation, !Task.isCancelled else { return }
+            if case CoreError.AuthInvalid = error { try? credentials.remove() }
+            fail(Self.message(for: error))
+        }
+    }
+
+    private func consume(_ batch: ChangeBatch, model: AppModel) {
+        for change in batch.changes {
+            switch change {
+            case .connection(let state):
+                switch state {
+                case .connected: connectionStatus = nil
+                case .connecting, .resuming, .reconnecting: connectionStatus = "Ponowne łączenie z Discordem…"
+                case .disconnected: connectionStatus = "Połączenie z Discordem zostało zamknięte."
+                }
+            case .messages(let channel, let ops):
+                guard channel == model.selectedChannelID else { continue }
+                for op in ops {
+                    if case .upsert(let message) = op { model.selectedTimeline?.receive(CoreDiscordClient.message(message)) }
+                }
+            case .authInvalid:
+                _ = resetAttempt()
+                self.model = nil
+                try? credentials.remove()
+                fail("Discord cofnął autoryzację sesji. Zaloguj się ponownie.")
+                return
+            case .sessionInvalid:
+                connectionStatus = "Połączenie nie mogło zostać uruchomione. Spróbuj ponownie połączyć konto."
+            default: break
+            }
+        }
+    }
+
+    private func fail(_ message: String) {
+        error = message
+        isBusy = false
+        qrCode = nil
+        status = "Nie udało się zalogować"
+    }
+    private static func makeClient() -> PaneClient {
+        PaneClient(config: ClientConfig(locale: Locale.current.identifier, cacheDir: ""), http: URLSessionHttpTransport(), ws: URLSessionWsTransport())
+    }
+    private static func qrImage(_ url: String) -> NSImage? {
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(url.utf8)
+        filter.correctionLevel = "M"
+        guard let output = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 8, y: 8)),
+              let image = CIContext().createCGImage(output, from: output.extent) else { return nil }
+        return NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+    }
+    private static func message(for error: Error) -> String {
+        if error is KeychainFailure { return error.localizedDescription }
+        if case CoreError.RateLimited(let milliseconds, _) = error { return "Discord ograniczył żądania. Spróbuj ponownie za \(max(1, milliseconds / 1000)) s." }
+        if case SessionFailure.gateway = error { return "Nie udało się odczytać danych sesji Discorda. Spróbuj ponownie." }
+        if case CoreError.AuthInvalid = error { return "Discord odrzucił zapisaną sesję. Zeskanuj nowy kod QR." }
+        return "Nie udało się wczytać konta. Sprawdź połączenie i spróbuj ponownie."
+    }
+}
+private enum SessionFailure: Error { case unavailable, gateway(String) }
