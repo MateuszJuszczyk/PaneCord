@@ -150,11 +150,23 @@ impl ChangeHub {
             }
             Change::SessionInvalid { .. } => s.pending.push(change),
         }
+        s.seq += 1;
         drop(s);
         self.notify.notify_one();
     }
-    pub fn set_epoch(&self, n: u32) {
-        self.state.lock().unwrap().epoch = n;
+    /// Publish a new epoch and its snapshot under the same change-stream barrier.
+    pub fn reset_epoch(&self, apply: impl FnOnce(u32, u64)) {
+        let mut state = self.state.lock().unwrap();
+        if state.closed {
+            return;
+        }
+        state.epoch += 1;
+        state.seq += 1;
+        state.pending.clear();
+        state.pending.push(Change::Reset);
+        apply(state.epoch, state.seq);
+        drop(state);
+        self.notify.notify_one();
     }
     pub fn shutdown(&self) {
         self.state.lock().unwrap().closed = true;
@@ -168,7 +180,6 @@ impl ChangeHub {
             {
                 let mut s = self.state.lock().unwrap();
                 if !s.pending.is_empty() {
-                    s.seq += 1;
                     return Some(ChangeBatch {
                         epoch: s.epoch,
                         seq: s.seq,
@@ -225,9 +236,10 @@ mod tests {
             });
         }
         h.push(Change::SessionInvalid { reason: "x".into() });
-        h.set_epoch(4);
         let b = h.next().await.unwrap();
-        assert_eq!((b.epoch, b.seq), (4, 1));
+        assert_eq!(b.epoch, 0);
+        assert!(b.seq > 1);
+        let seq = b.seq;
         assert_eq!(b.changes.len(), 9);
         assert!(matches!(b.changes[0], Change::Reset));
         assert!(b.changes.contains(&Change::Connection {
@@ -253,7 +265,7 @@ mod tests {
                 .contains(&Change::TokenRefreshed { token: "2".into() })
         );
         h.push(Change::Reset);
-        assert_eq!(h.next().await.unwrap().seq, 2);
+        assert_eq!(h.next().await.unwrap().seq, seq + 1);
         h.shutdown();
         assert!(h.next().await.is_none());
     }
@@ -265,5 +277,117 @@ mod tests {
         tokio::task::yield_now().await;
         h.push(Change::Reset);
         assert!(task.await.unwrap().is_some());
+    }
+}
+
+/// Atomic navigation projection. It is replaced only after the whole READY is validated.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NavigationSnapshot {
+    pub epoch: u32,
+    pub seq: u64,
+    pub user_id: Option<u64>,
+    pub guilds: Vec<GuildSummary>,
+    pub channels: Vec<ChannelSummary>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GuildSummary {
+    pub id: u64,
+    pub name: String,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChannelSummary {
+    pub id: u64,
+    pub guild_id: Option<u64>,
+    pub name: String,
+    pub kind: u8,
+}
+#[derive(Default)]
+pub struct NavigationStore(std::sync::RwLock<NavigationSnapshot>);
+impl NavigationStore {
+    pub fn snapshot(&self) -> NavigationSnapshot {
+        self.0.read().unwrap().clone()
+    }
+    pub fn apply_ready(
+        &self,
+        data: serde_json::Value,
+        hub: &ChangeHub,
+    ) -> Result<NavigationSnapshot, serde_json::Error> {
+        use pc_model::{Channel, Snowflake, User};
+        use serde::Deserialize;
+        #[derive(Deserialize)]
+        struct Properties {
+            #[serde(default)]
+            name: String,
+        }
+        #[derive(Deserialize)]
+        struct ReadyGuild {
+            id: Snowflake,
+            #[serde(default)]
+            name: String,
+            properties: Option<Properties>,
+            #[serde(default)]
+            channels: Vec<Channel>,
+        }
+        #[derive(Deserialize)]
+        struct Ready {
+            user: User,
+            #[serde(default)]
+            guilds: Vec<ReadyGuild>,
+            #[serde(default)]
+            private_channels: Vec<Channel>,
+        }
+        let ready: Ready = serde_json::from_value(data)?;
+        let mut next = NavigationSnapshot {
+            user_id: Some(ready.user.id.0),
+            ..Default::default()
+        };
+        for guild in ready.guilds {
+            next.guilds.push(GuildSummary {
+                id: guild.id.0,
+                name: guild.properties.map(|p| p.name).unwrap_or(guild.name),
+            });
+            next.channels
+                .extend(guild.channels.into_iter().map(|c| ChannelSummary {
+                    id: c.id.0,
+                    guild_id: Some(guild.id.0),
+                    name: c.name.unwrap_or_default(),
+                    kind: c.kind.into(),
+                }));
+        }
+        next.channels
+            .extend(ready.private_channels.into_iter().map(|c| ChannelSummary {
+                id: c.id.0,
+                guild_id: None,
+                name: c.name.unwrap_or_default(),
+                kind: c.kind.into(),
+            }));
+        hub.reset_epoch(|epoch, seq| {
+            next.epoch = epoch;
+            next.seq = seq;
+            *self.0.write().unwrap() = next.clone();
+        });
+        Ok(next)
+    }
+}
+
+#[cfg(test)]
+mod navigation_tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn ready_is_atomic_and_replaces_previous_account() {
+        let store = NavigationStore::default();
+        let hub = ChangeHub::default();
+        let first = store.apply_ready(json!({"user":{"id":"1"},"guilds":[{"id":"2","properties":{"name":"Guild"},"channels":[{"id":"3","type":99,"name":"future"}]}],"private_channels":[{"id":"4","type":1}]}), &hub).unwrap();
+        assert_eq!(first.epoch, 1);
+        assert_eq!(first.guilds[0].name, "Guild");
+        assert_eq!(first.channels[0].kind, 99);
+        assert_eq!(first.channels[1].guild_id, None);
+        assert!(store.apply_ready(json!({"user":{}}), &hub).is_err());
+        assert_eq!(store.snapshot(), first);
+        let second = store.apply_ready(json!({"user":{"id":"5"}}), &hub).unwrap();
+        assert_eq!(second.epoch, 2);
+        assert_eq!(second.user_id, Some(5));
+        assert!(second.channels.is_empty());
     }
 }

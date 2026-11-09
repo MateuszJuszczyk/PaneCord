@@ -8,6 +8,18 @@ use tokio::{
     task::JoinHandle,
 };
 type Outbound = (WsFrame, oneshot::Sender<Result<(), TransportError>>);
+#[derive(Clone)]
+pub struct GatewaySender(mpsc::Sender<Outbound>);
+impl GatewaySender {
+    pub async fn send(&self, frame: WsFrame) -> Result<(), TransportError> {
+        let (tx, rx) = oneshot::channel();
+        self.0
+            .send((frame, tx))
+            .await
+            .map_err(|_| TransportError::Cancelled)?;
+        rx.await.unwrap_or(Err(TransportError::Cancelled))
+    }
+}
 pub struct GatewaySocket {
     inbound: mpsc::Receiver<Result<WsFrame, TransportError>>,
     outbound: mpsc::Sender<Outbound>,
@@ -57,12 +69,10 @@ impl GatewaySocket {
         self.inbound.recv().await
     }
     pub async fn send(&self, frame: WsFrame) -> Result<(), TransportError> {
-        let (tx, rx) = oneshot::channel();
-        self.outbound
-            .send((frame, tx))
-            .await
-            .map_err(|_| TransportError::Cancelled)?;
-        rx.await.unwrap_or(Err(TransportError::Cancelled))
+        self.sender().send(frame).await
+    }
+    pub fn sender(&self) -> GatewaySender {
+        GatewaySender(self.outbound.clone())
     }
     pub fn close(&self, code: u16, reason: &str) {
         if !self.closed.swap(true, Ordering::SeqCst) {
@@ -74,8 +84,7 @@ impl GatewaySocket {
 }
 impl Drop for GatewaySocket {
     fn drop(&mut self) {
-        self.reader.abort();
-        self.writer.abort();
+        self.close(4000, "socket dropped");
     }
 }
 

@@ -40,3 +40,12 @@ private final class StubProtocol: URLProtocol, @unchecked Sendable {
         Issue.record("Expected timeout")
     } catch TransportError.Timeout {} catch { Issue.record("Unexpected error: \(error)") }
 }
+
+// Explicit opt-in: public gateway HELLO only, no token or account authentication.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["PANECORD_NETWORK_TESTS"] == "1"))
+func nativeWebSocketHelloThroughRust() async throws {
+    let client = PaneClient(config: ClientConfig(locale: "en", cacheDir: ""), http: URLSessionHttpTransport(), ws: URLSessionWsTransport())
+    let interval = try await client.debugGatewayHello()
+    #expect(interval > 0)
+    await client.shutdown(logout: false)
+}

@@ -57,7 +57,7 @@ pub trait WsConn: Send + Sync {
     fn close(&self, code: u16, reason: &str);
 }
 mod socket;
-pub use socket::GatewaySocket;
+pub use socket::{GatewaySender, GatewaySocket};
 #[cfg(feature = "native")]
 mod native;
 #[cfg(feature = "native")]

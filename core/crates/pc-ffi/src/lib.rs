@@ -1,4 +1,4 @@
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 static RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
 fn rt() -> &'static tokio::runtime::Runtime {
     RT.get_or_init(|| {
@@ -285,7 +285,46 @@ pub struct PaneClient {
     _config: ClientConfig,
     hub: Arc<pc_store::ChangeHub>,
     http: Arc<dyn pc_transport::Http>,
-    _ws: Arc<dyn pc_transport::WsConnector>,
+    ws: Arc<dyn pc_transport::WsConnector>,
+    navigation: Arc<pc_store::NavigationStore>,
+    lifecycle: Mutex<Lifecycle>,
+}
+#[derive(Default)]
+struct Lifecycle {
+    closed: bool,
+    session: Option<SessionTask>,
+}
+struct SessionTask {
+    stop: tokio::sync::watch::Sender<bool>,
+    task: tokio::task::JoinHandle<()>,
+}
+impl Drop for PaneClient {
+    fn drop(&mut self) {
+        if let Some(session) = self.lifecycle.get_mut().unwrap().session.take() {
+            let _ = session.stop.send(true);
+        }
+        self.hub.shutdown();
+    }
+}
+#[derive(Clone, uniffi::Record)]
+pub struct GuildSummary {
+    pub id: u64,
+    pub name: String,
+}
+#[derive(Clone, uniffi::Record)]
+pub struct ChannelSummary {
+    pub id: u64,
+    pub guild_id: Option<u64>,
+    pub name: String,
+    pub kind: u8,
+}
+#[derive(Clone, uniffi::Record)]
+pub struct NavigationSnapshot {
+    pub epoch: u32,
+    pub seq: u64,
+    pub user_id: Option<u64>,
+    pub guilds: Vec<GuildSummary>,
+    pub channels: Vec<ChannelSummary>,
 }
 #[uniffi::export(async_runtime = "tokio")]
 impl PaneClient {
@@ -299,17 +338,117 @@ impl PaneClient {
             _config: config,
             hub: Arc::new(pc_store::ChangeHub::default()),
             http: Arc::new(ForeignHttp(http)),
-            _ws: Arc::new(ForeignWs(ws)),
+            ws: Arc::new(ForeignWs(ws)),
+            navigation: Arc::new(pc_store::NavigationStore::default()),
+            lifecycle: Mutex::new(Lifecycle::default()),
         })
     }
-    pub fn start(&self, _token: String) {
-        // TODO: start the gateway.
-        self.hub.push(pc_store::Change::Connection {
-            state: pc_store::ConnectionState::Connecting,
+    pub fn start(&self, token: String) -> Result<(), CoreError> {
+        let mut lifecycle = self.lifecycle.lock().unwrap();
+        if lifecycle.closed || lifecycle.session.is_some() {
+            return Err(CoreError::InvalidState {
+                message: "Client already started or shut down".into(),
+            });
+        }
+        if token.trim().is_empty() {
+            return Err(CoreError::AuthInvalid);
+        }
+        let (stop, receiver) = tokio::sync::watch::channel(false);
+        let ws = self.ws.clone();
+        let hub = self.hub.clone();
+        let navigation = self.navigation.clone();
+        let task = rt().spawn(async move {
+            let (tx, mut rx) = tokio::sync::mpsc::channel(64);
+            // Honest client identity until browser properties are configured by the platform.
+            let gateway = rt().spawn(pc_gateway::run(
+                ws,
+                token,
+                serde_json::json!({"os":"Mac OS X","browser":"PaneCord","device":"PaneCord"}),
+                tx,
+                receiver,
+            ));
+            while let Some(event) = rx.recv().await {
+                use pc_gateway::Event;
+                match event {
+                    Event::Connecting { resuming } => hub.push(pc_store::Change::Connection {
+                        state: if resuming {
+                            pc_store::ConnectionState::Resuming
+                        } else {
+                            pc_store::ConnectionState::Connecting
+                        },
+                    }),
+                    Event::Ready => hub.push(pc_store::Change::Connection {
+                        state: pc_store::ConnectionState::Connected,
+                    }),
+                    Event::Disconnected => hub.push(pc_store::Change::Connection {
+                        state: pc_store::ConnectionState::Reconnecting,
+                    }),
+                    Event::SessionInvalid => {}
+                    Event::Dispatch(payload) if payload.t.as_deref() == Some("READY") => {
+                        let store = navigation.clone();
+                        let changes = hub.clone();
+                        match rt()
+                            .spawn_blocking(move || store.apply_ready(payload.d, &changes))
+                            .await
+                        {
+                            Ok(Ok(_)) => {
+                                hub.push(pc_store::Change::Connection {
+                                    state: pc_store::ConnectionState::Connected,
+                                });
+                                hub.push(pc_store::Change::GuildListInvalidated);
+                            }
+                            _ => hub.push(pc_store::Change::SessionInvalid {
+                                reason: "Could not decode READY".into(),
+                            }),
+                        }
+                    }
+                    Event::Dispatch(_) => {}
+                }
+            }
+            match gateway.await {
+                Ok(Err(pc_gateway::Error::Cancelled)) => {}
+                Ok(Err(pc_gateway::Error::AuthInvalid)) => {
+                    hub.push(pc_store::Change::SessionInvalid {
+                        reason: "Authentication rejected".into(),
+                    })
+                }
+                Ok(Err(_)) | Err(_) => hub.push(pc_store::Change::SessionInvalid {
+                    reason: "Gateway session stopped".into(),
+                }),
+                _ => {}
+            }
+            hub.push(pc_store::Change::Connection {
+                state: pc_store::ConnectionState::Disconnected,
+            });
         });
-        self.hub.push(pc_store::Change::Connection {
-            state: pc_store::ConnectionState::Disconnected,
-        });
+        lifecycle.session = Some(SessionTask { stop, task });
+        Ok(())
+    }
+    pub fn navigation_snapshot(&self) -> NavigationSnapshot {
+        let snapshot = self.navigation.snapshot();
+        NavigationSnapshot {
+            epoch: snapshot.epoch,
+            seq: snapshot.seq,
+            user_id: snapshot.user_id,
+            guilds: snapshot
+                .guilds
+                .into_iter()
+                .map(|g| GuildSummary {
+                    id: g.id,
+                    name: g.name,
+                })
+                .collect(),
+            channels: snapshot
+                .channels
+                .into_iter()
+                .map(|c| ChannelSummary {
+                    id: c.id,
+                    guild_id: c.guild_id,
+                    name: c.name,
+                    kind: c.kind,
+                })
+                .collect(),
+        }
     }
     pub async fn next_changes(&self) -> Option<ChangeBatch> {
         let hub = self.hub.clone();
@@ -319,14 +458,39 @@ impl PaneClient {
             .flatten()
     }
     pub async fn shutdown(&self, _logout: bool) {
+        let session = {
+            let mut lifecycle = self.lifecycle.lock().unwrap();
+            lifecycle.closed = true;
+            lifecycle.session.take()
+        };
         let hub = self.hub.clone();
-        let _ = rt().spawn(async move { hub.shutdown() }).await;
+        let _ = rt()
+            .spawn(async move {
+                if let Some(session) = session {
+                    let _ = session.stop.send(true);
+                    let _ = session.task.await;
+                }
+                hub.shutdown();
+            })
+            .await;
     }
     pub fn system_event(&self, event: SystemEvent) {
         tracing::info!(?event, "system event");
     }
     pub fn version(&self) -> String {
         env!("CARGO_PKG_VERSION").to_owned()
+    }
+    pub async fn debug_gateway_hello(&self) -> Result<u64, CoreError> {
+        let ws = self.ws.clone();
+        rt().spawn(async move {
+            pc_gateway::probe(&*ws)
+                .await
+                .map_err(|_| CoreError::Network {
+                    message: "Gateway HELLO probe failed".into(),
+                })
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
     }
     pub async fn debug_http_status(&self, url: String) -> Result<u16, CoreError> {
         let http = self.http.clone();
@@ -352,10 +516,8 @@ impl PaneClient {
             .await
             .map_err(|_| CoreError::Cancelled)?
     }
-    pub async fn connect(&self, _token: String) -> Result<(), CoreError> {
-        rt().spawn(async move { Err(CoreError::NotImplemented) })
-            .await
-            .map_err(|_| CoreError::Cancelled)?
+    pub async fn connect(&self, token: String) -> Result<(), CoreError> {
+        self.start(token)
     }
 }
 #[cfg(test)]
@@ -440,6 +602,81 @@ mod tests {
             pc_transport::WsFrame::Binary(vec![2])
         );
     }
+    struct ReadyTransport;
+    struct ReadyConnection(std::sync::Mutex<std::collections::VecDeque<WsFrame>>);
+    #[async_trait::async_trait]
+    impl WsConnection for ReadyConnection {
+        async fn receive(&self) -> Result<WsFrame, TransportError> {
+            let next = self.0.lock().unwrap().pop_front();
+            match next {
+                Some(frame) => Ok(frame),
+                None => std::future::pending().await,
+            }
+        }
+        async fn send(&self, _: WsFrame) -> Result<(), TransportError> {
+            Ok(())
+        }
+        fn close(&self, _: u16, _: String) {}
+    }
+    #[async_trait::async_trait]
+    impl WsTransport for ReadyTransport {
+        async fn connect(
+            &self,
+            _: String,
+            _: Vec<HttpHeader>,
+            _: u32,
+        ) -> Result<Arc<WsConnectionHandle>, TransportError> {
+            let frames = [
+                serde_json::json!({"op":10,"d":{"heartbeat_interval":41250}}),
+                serde_json::json!({"op":0,"s":1,"t":"READY","d":{"session_id":"test","user":{"id":"1"},"guilds":[{"id":"2","name":"Guild","channels":[{"id":"3","name":"general","type":0}]}]}}),
+            ].into_iter().map(|v| WsFrame::Text { text:v.to_string() }).collect();
+            Ok(WsConnectionHandle::new(Arc::new(ReadyConnection(
+                Mutex::new(frames),
+            ))))
+        }
+    }
+    #[tokio::test]
+    async fn ready_reaches_snapshot_and_shutdown_is_terminal() {
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            Arc::new(Http),
+            Arc::new(ReadyTransport),
+        );
+        assert!(matches!(
+            client.start("".into()),
+            Err(CoreError::AuthInvalid)
+        ));
+        client.start("fixture-token".into()).unwrap();
+        assert!(matches!(
+            client.start("again".into()),
+            Err(CoreError::InvalidState { .. })
+        ));
+        let batch = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            loop {
+                let batch = client.next_changes().await.unwrap();
+                if batch.changes.contains(&Change::Reset) {
+                    break batch;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        let snapshot = client.navigation_snapshot();
+        assert_eq!(snapshot.user_id, Some(1));
+        assert_eq!(snapshot.epoch, batch.epoch);
+        assert!(snapshot.seq <= batch.seq);
+        assert_eq!(snapshot.guilds[0].name, "Guild");
+        assert_eq!(snapshot.channels[0].guild_id, Some(2));
+        client.shutdown(false).await;
+        while client.next_changes().await.is_some() {}
+        assert!(matches!(
+            client.start("again".into()),
+            Err(CoreError::InvalidState { .. })
+        ));
+    }
     #[tokio::test]
     async fn client_status() {
         let client = PaneClient::new(
@@ -458,13 +695,13 @@ mod tests {
                 .unwrap(),
             204
         );
-        client.start("token".into());
+        client.start("token".into()).unwrap();
         assert!(matches!(
             client.next_changes().await.unwrap().changes[0],
             Change::Connection { .. }
         ));
         client.shutdown(false).await;
-        assert!(client.next_changes().await.is_none());
+        while client.next_changes().await.is_some() {}
     }
 }
 
