@@ -12,7 +12,7 @@ final class FakeHttp: HttpTransport, @unchecked Sendable {
     func send(request: HttpRequest) async throws -> HttpResponse { HttpResponse(status: 204, headers: [], body: Data()) }
 }
 final class FakeWs: WsTransport, @unchecked Sendable {
-    func connect(url: String, headers: [HttpHeader], listener: WsListener) async throws -> WsConnectionHandle { throw TransportError.Closed }
+    func connect(url: String, headers: [HttpHeader], maxMessageBytes: UInt32) async throws -> WsConnectionHandle { throw TransportError.Closed(code: 1006, reason: "fake") }
 }
 @Test func clientBridgeRoundTrip() async throws {
     let sink = FakeSink()

@@ -1,5 +1,15 @@
-use std::sync::Arc;
-use tokio::sync::mpsc;
+use std::sync::{Arc, OnceLock};
+static RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+fn rt() -> &'static tokio::runtime::Runtime {
+    RT.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(3)
+            .thread_name("panecord-core")
+            .enable_all()
+            .build()
+            .unwrap()
+    })
+}
 
 uniffi::setup_scaffolding!();
 
@@ -14,6 +24,7 @@ pub struct HttpRequest {
     pub url: String,
     pub headers: Vec<HttpHeader>,
     pub body: Option<Vec<u8>>,
+    pub timeout_ms: Option<u32>,
 }
 #[derive(uniffi::Record)]
 pub struct HttpResponse {
@@ -49,30 +60,79 @@ pub enum StoreChange {
     MessagesChanged { channel_id: u64 },
     Log { level: LogLevel, message: String },
 }
+#[derive(uniffi::Enum)]
+pub enum WsFrame {
+    Text { text: String },
+    Binary { data: Vec<u8> },
+}
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum TransportError {
     #[error("network: {message}")]
     Network { message: String },
-    #[error("closed")]
-    Closed,
-    #[error("unexpected: {message}")]
-    Unexpected { message: String },
+    #[error("timeout")]
+    Timeout,
+    #[error("cancelled")]
+    Cancelled,
+    #[error("closed {code}: {reason}")]
+    Closed { code: u16, reason: String },
+    #[error("too large")]
+    TooLarge,
 }
 impl From<uniffi::UnexpectedUniFFICallbackError> for TransportError {
-    fn from(error: uniffi::UnexpectedUniFFICallbackError) -> Self {
-        Self::Unexpected {
-            message: error.to_string(),
+    fn from(e: uniffi::UnexpectedUniFFICallbackError) -> Self {
+        Self::Network {
+            message: e.to_string(),
+        }
+    }
+}
+impl From<TransportError> for pc_transport::TransportError {
+    fn from(e: TransportError) -> Self {
+        match e {
+            TransportError::Network { message } => Self::Network { message },
+            TransportError::Timeout => Self::Timeout,
+            TransportError::Cancelled => Self::Cancelled,
+            TransportError::Closed { code, reason } => Self::Closed { code, reason },
+            TransportError::TooLarge => Self::TooLarge,
+        }
+    }
+}
+impl From<pc_transport::TransportError> for TransportError {
+    fn from(e: pc_transport::TransportError) -> Self {
+        match e {
+            pc_transport::TransportError::Network { message } => Self::Network { message },
+            pc_transport::TransportError::Timeout => Self::Timeout,
+            pc_transport::TransportError::Cancelled => Self::Cancelled,
+            pc_transport::TransportError::Closed { code, reason } => Self::Closed { code, reason },
+            pc_transport::TransportError::TooLarge => Self::TooLarge,
         }
     }
 }
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum CoreError {
-    #[error("not implemented")]
-    NotImplemented,
-    #[error("transport: {message}")]
-    Transport { message: String },
+    #[error("http {status}: {message}")]
+    Http {
+        status: u16,
+        code: Option<u32>,
+        message: String,
+    },
+    #[error("rate limited")]
+    RateLimited { retry_after_ms: u64, global: bool },
+    #[error("captcha required")]
+    CaptchaRequired {
+        sitekey: String,
+        rqdata: Option<String>,
+        rqtoken: Option<String>,
+    },
+    #[error("auth invalid")]
+    AuthInvalid,
+    #[error("network: {message}")]
+    Network { message: String },
+    #[error("cancelled")]
+    Cancelled,
     #[error("invalid state: {message}")]
     InvalidState { message: String },
+    #[error("not implemented")]
+    NotImplemented,
 }
 #[uniffi::export(foreign)]
 pub trait EventSink: Send + Sync {
@@ -86,8 +146,8 @@ pub trait HttpTransport: Send + Sync {
 #[uniffi::export(foreign)]
 #[async_trait::async_trait]
 pub trait WsConnection: Send + Sync {
-    async fn send_text(&self, text: String) -> Result<(), TransportError>;
-    async fn send_binary(&self, data: Vec<u8>) -> Result<(), TransportError>;
+    async fn receive(&self) -> Result<WsFrame, TransportError>;
+    async fn send(&self, frame: WsFrame) -> Result<(), TransportError>;
     fn close(&self, code: u16, reason: String);
 }
 #[derive(uniffi::Object)]
@@ -108,44 +168,13 @@ pub trait WsTransport: Send + Sync {
         &self,
         url: String,
         headers: Vec<HttpHeader>,
-        listener: Arc<WsListener>,
+        max_message_bytes: u32,
     ) -> Result<Arc<WsConnectionHandle>, TransportError>;
 }
 
-pub enum WsEvent {
-    Text(String),
-    Binary(Vec<u8>),
-    Close(u16, String),
-    Error(String),
-}
-#[derive(uniffi::Object)]
-pub struct WsListener {
-    sender: mpsc::UnboundedSender<WsEvent>,
-}
-impl WsListener {
-    pub fn channel() -> (Arc<Self>, mpsc::UnboundedReceiver<WsEvent>) {
-        let (sender, receiver) = mpsc::unbounded_channel();
-        (Arc::new(Self { sender }), receiver)
-    }
-}
-#[uniffi::export]
-impl WsListener {
-    pub fn on_text(&self, text: String) {
-        let _ = self.sender.send(WsEvent::Text(text));
-    }
-    pub fn on_binary(&self, data: Vec<u8>) {
-        let _ = self.sender.send(WsEvent::Binary(data));
-    }
-    pub fn on_close(&self, code: u16, reason: String) {
-        let _ = self.sender.send(WsEvent::Close(code, reason));
-    }
-    pub fn on_error(&self, message: String) {
-        let _ = self.sender.send(WsEvent::Error(message));
-    }
-}
 pub struct ForeignHttp(pub Arc<dyn HttpTransport>);
 pub struct ForeignWs(pub Arc<dyn WsTransport>);
-struct ForeignSink(Arc<WsConnectionHandle>);
+struct ForeignConn(Arc<dyn WsConnection>);
 impl From<pc_transport::HttpHeader> for HttpHeader {
     fn from(h: pc_transport::HttpHeader) -> Self {
         Self {
@@ -175,9 +204,10 @@ impl pc_transport::Http for ForeignHttp {
                 url: req.url,
                 headers: req.headers.into_iter().map(Into::into).collect(),
                 body: req.body,
+                timeout_ms: req.timeout_ms,
             })
             .await
-            .map_err(|e| pc_transport::TransportError(e.to_string()))?;
+            .map_err(pc_transport::TransportError::from)?;
         Ok(pc_transport::HttpResponse {
             status: r.status,
             headers: r.headers.into_iter().map(Into::into).collect(),
@@ -186,16 +216,24 @@ impl pc_transport::Http for ForeignHttp {
     }
 }
 #[async_trait::async_trait]
-impl pc_transport::WsSink for ForeignSink {
-    async fn send(&self, msg: pc_transport::WsMessage) -> Result<(), pc_transport::TransportError> {
-        match msg {
-            pc_transport::WsMessage::Text(s) => self.0.connection.send_text(s).await,
-            pc_transport::WsMessage::Binary(b) => self.0.connection.send_binary(b).await,
-        }
-        .map_err(|e| pc_transport::TransportError(e.to_string()))
+impl pc_transport::WsConn for ForeignConn {
+    async fn receive(&self) -> Result<pc_transport::WsFrame, pc_transport::TransportError> {
+        Ok(match self.0.receive().await? {
+            WsFrame::Text { text } => pc_transport::WsFrame::Text(text),
+            WsFrame::Binary { data } => pc_transport::WsFrame::Binary(data),
+        })
+    }
+    async fn send(&self, frame: pc_transport::WsFrame) -> Result<(), pc_transport::TransportError> {
+        self.0
+            .send(match frame {
+                pc_transport::WsFrame::Text(text) => WsFrame::Text { text },
+                pc_transport::WsFrame::Binary(data) => WsFrame::Binary { data },
+            })
+            .await
+            .map_err(Into::into)
     }
     fn close(&self, code: u16, reason: &str) {
-        self.0.connection.close(code, reason.to_owned());
+        self.0.close(code, reason.to_owned());
     }
 }
 #[async_trait::async_trait]
@@ -204,42 +242,17 @@ impl pc_transport::WsConnector for ForeignWs {
         &self,
         url: &str,
         headers: &[pc_transport::HttpHeader],
-    ) -> Result<
-        (
-            Arc<dyn pc_transport::WsSink>,
-            mpsc::UnboundedReceiver<pc_transport::WsEvent>,
-        ),
-        pc_transport::TransportError,
-    > {
-        let (listener, mut rx) = WsListener::channel();
-        let handle = self
+        max_message_bytes: u32,
+    ) -> Result<Arc<dyn pc_transport::WsConn>, pc_transport::TransportError> {
+        let h = self
             .0
             .connect(
                 url.to_owned(),
                 headers.iter().cloned().map(Into::into).collect(),
-                listener,
+                max_message_bytes,
             )
-            .await
-            .map_err(|e| pc_transport::TransportError(e.to_string()))?;
-        let (tx, out) = mpsc::unbounded_channel();
-        tokio::spawn(async move {
-            while let Some(event) = rx.recv().await {
-                let event = match event {
-                    WsEvent::Text(s) => {
-                        pc_transport::WsEvent::Message(pc_transport::WsMessage::Text(s))
-                    }
-                    WsEvent::Binary(b) => {
-                        pc_transport::WsEvent::Message(pc_transport::WsMessage::Binary(b))
-                    }
-                    WsEvent::Close(code, reason) => pc_transport::WsEvent::Closed { code, reason },
-                    WsEvent::Error(e) => pc_transport::WsEvent::Error(e),
-                };
-                if tx.send(event).is_err() {
-                    break;
-                }
-            }
-        });
-        Ok((Arc::new(ForeignSink(handle)), out))
+            .await?;
+        Ok(Arc::new(ForeignConn(h.connection.clone())))
     }
 }
 #[derive(uniffi::Object)]
@@ -269,28 +282,38 @@ impl PaneClient {
         env!("CARGO_PKG_VERSION").to_owned()
     }
     pub async fn debug_http_status(&self, url: String) -> Result<u16, CoreError> {
-        self.sink.on_change(StoreChange::Log {
-            level: LogLevel::Debug,
-            message: format!("GET {url}"),
-        });
-        self.http
-            .send(pc_transport::HttpRequest {
+        let sink = self.sink.clone();
+        let http = self.http.clone();
+        rt().spawn(async move {
+            sink.on_change(StoreChange::Log {
+                level: LogLevel::Debug,
+                message: format!("GET {url}"),
+            });
+            http.send(pc_transport::HttpRequest {
                 method: "GET".into(),
                 url,
                 headers: vec![],
                 body: None,
+                timeout_ms: None,
             })
             .await
-            .map(|response| response.status)
-            .map_err(|error| CoreError::Transport {
-                message: error.to_string(),
+            .map(|r| r.status)
+            .map_err(|e| CoreError::Network {
+                message: e.to_string(),
             })
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
     }
     pub async fn login(&self, _login: String, _password: String) -> Result<(), CoreError> {
-        Err(CoreError::NotImplemented)
+        rt().spawn(async move { Err(CoreError::NotImplemented) })
+            .await
+            .map_err(|_| CoreError::Cancelled)?
     }
     pub async fn connect(&self, _token: String) -> Result<(), CoreError> {
-        Err(CoreError::NotImplemented)
+        rt().spawn(async move { Err(CoreError::NotImplemented) })
+            .await
+            .map_err(|_| CoreError::Cancelled)?
     }
 }
 #[cfg(test)]
@@ -322,10 +345,66 @@ mod tests {
             &self,
             _: String,
             _: Vec<HttpHeader>,
-            _: Arc<WsListener>,
+            _: u32,
         ) -> Result<Arc<WsConnectionHandle>, TransportError> {
-            Err(TransportError::Closed)
+            Err(TransportError::Closed {
+                code: 1006,
+                reason: "fake".into(),
+            })
         }
+    }
+    struct Script(std::sync::Mutex<std::collections::VecDeque<WsFrame>>);
+    #[async_trait::async_trait]
+    impl WsConnection for Script {
+        async fn receive(&self) -> Result<WsFrame, TransportError> {
+            self.0
+                .lock()
+                .unwrap()
+                .pop_front()
+                .ok_or(TransportError::Cancelled)
+        }
+        async fn send(&self, _: WsFrame) -> Result<(), TransportError> {
+            Ok(())
+        }
+        fn close(&self, _: u16, _: String) {}
+    }
+    struct ScriptTransport;
+    #[async_trait::async_trait]
+    impl WsTransport for ScriptTransport {
+        async fn connect(
+            &self,
+            _: String,
+            _: Vec<HttpHeader>,
+            _: u32,
+        ) -> Result<Arc<WsConnectionHandle>, TransportError> {
+            Ok(WsConnectionHandle::new(Arc::new(Script(
+                std::sync::Mutex::new(
+                    [
+                        WsFrame::Text { text: "one".into() },
+                        WsFrame::Binary { data: vec![2] },
+                    ]
+                    .into(),
+                ),
+            ))))
+        }
+    }
+    #[tokio::test]
+    async fn foreign_socket_order() {
+        use pc_transport::WsConnector;
+        let conn = ForeignWs(Arc::new(ScriptTransport))
+            .connect("ws://test", &[], 1024)
+            .await
+            .unwrap();
+        let mut socket =
+            pc_transport::GatewaySocket::spawn(conn, &tokio::runtime::Handle::current());
+        assert_eq!(
+            socket.recv().await.unwrap().unwrap(),
+            pc_transport::WsFrame::Text("one".into())
+        );
+        assert_eq!(
+            socket.recv().await.unwrap().unwrap(),
+            pc_transport::WsFrame::Binary(vec![2])
+        );
     }
     #[tokio::test]
     async fn client_status() {

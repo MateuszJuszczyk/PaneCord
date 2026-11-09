@@ -1,5 +1,5 @@
 use clap::{Parser, Subcommand};
-use pc_transport::{Http, HttpRequest, NativeHttp, NativeWs, WsConnector, WsEvent, WsMessage};
+use pc_transport::{GatewaySocket, Http, HttpRequest, NativeHttp, NativeWs, WsConnector, WsFrame};
 #[derive(Parser)]
 struct Cli {
     #[command(subcommand)]
@@ -22,6 +22,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     url,
                     headers: vec![],
                     body: None,
+                    timeout_ms: None,
                 })
                 .await?;
             println!(
@@ -31,24 +32,80 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
         }
         Command::GatewayProbe => {
-            let (sink, mut events) = NativeWs
-                .connect("wss://gateway.discord.gg/?v=9&encoding=json", &[])
+            let conn = NativeWs
+                .connect(
+                    "wss://gateway.discord.gg/?v=9&encoding=json&compress=zstd-stream",
+                    &[],
+                    64 * 1024 * 1024,
+                )
                 .await?;
-            while let Some(event) = events.recv().await {
-                match event {
-                    WsEvent::Message(WsMessage::Text(s)) => {
-                        let json: serde_json::Value = serde_json::from_str(&s)?;
-                        println!("{}", serde_json::to_string_pretty(&json)?);
-                        sink.close(4000, "");
-                        return Ok(());
-                    }
-                    WsEvent::Error(e) => return Err(e.into()),
-                    WsEvent::Closed { .. } => return Err("connection closed before HELLO".into()),
-                    _ => {}
-                }
-            }
-            return Err("connection ended before HELLO".into());
+            let mut socket = GatewaySocket::spawn(conn, &tokio::runtime::Handle::current());
+            let mut decoder = ZstdStream::new()?;
+            let frame = socket.recv().await.ok_or("connection ended")??;
+            let WsFrame::Binary(data) = frame else {
+                return Err("expected binary frame".into());
+            };
+            let json: serde_json::Value = serde_json::from_slice(&decoder.decode(&data)?)?;
+            println!("{}", serde_json::to_string_pretty(&json)?);
+            socket.close(4000, "probe");
         }
     }
     Ok(())
+}
+
+struct ZstdStream {
+    decoder: zstd::stream::raw::Decoder<'static>,
+}
+impl ZstdStream {
+    fn new() -> std::io::Result<Self> {
+        Ok(Self {
+            decoder: zstd::stream::raw::Decoder::new()?,
+        })
+    }
+    fn decode(&mut self, data: &[u8]) -> std::io::Result<Vec<u8>> {
+        use zstd::stream::raw::{InBuffer, Operation, OutBuffer};
+        let mut input = InBuffer::around(data);
+        let mut result = Vec::new();
+        while input.pos() < data.len() {
+            let mut buf = [0u8; 65536];
+            let mut output = OutBuffer::around(&mut buf);
+            self.decoder.run(&mut input, &mut output)?;
+            let n = output.pos();
+            result.extend_from_slice(&buf[..n]);
+        }
+        Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zstd::stream::raw::{Encoder, InBuffer, Operation, OutBuffer};
+    #[test]
+    fn streaming_frames() {
+        let mut encoder = Encoder::new(0).unwrap();
+        let mut decoder = ZstdStream::new().unwrap();
+        for data in [b"first frame".as_slice(), b"second frame".as_slice()] {
+            let mut compressed = Vec::new();
+            let mut input = InBuffer::around(data);
+            while input.pos() < data.len() {
+                let mut buf = [0; 1024];
+                let mut output = OutBuffer::around(&mut buf);
+                encoder.run(&mut input, &mut output).unwrap();
+                let n = output.pos();
+                compressed.extend_from_slice(&buf[..n]);
+            }
+            loop {
+                let mut buf = [0; 1024];
+                let mut output = OutBuffer::around(&mut buf);
+                let remaining = encoder.flush(&mut output).unwrap();
+                let n = output.pos();
+                compressed.extend_from_slice(&buf[..n]);
+                if remaining == 0 {
+                    break;
+                }
+            }
+            assert_eq!(decoder.decode(&compressed).unwrap(), data);
+        }
+    }
 }
