@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Swift wrapper for Command Line Tools-only machines (no full Xcode).
+# - Builds against the macOS 26 SDK: the macOS 27 SDK's SwiftUI macro plugin (@State) is missing from CLT.
+# - `test` explicitly loads the Swift Testing macro plugin, which the default build system doesn't find in CLT.
+# Usage: scripts/swiftw <build|test|run> [args...]   (run inside a package dir, or pass --package-path)
+set -euo pipefail
+CLT=/Library/Developer/CommandLineTools
+if [[ -z "${SDKROOT:-}" && -d "$CLT/SDKs/MacOSX26.sdk" && ! -d /Applications/Xcode.app ]]; then
+  export SDKROOT="$CLT/SDKs/MacOSX26.sdk"
+fi
+cmd="${1:?usage: swiftw <build|test|run> [args]}"; shift
+extra=()
+plugin="$CLT/usr/lib/swift/host/plugins/testing/libTestingMacros.dylib"
+if [[ "$cmd" == "test" && -f "$plugin" && ! -d /Applications/Xcode.app ]]; then
+  extra=(-Xswiftc -load-plugin-library -Xswiftc "$plugin")
+fi
+exec swift "$cmd" "${extra[@]+"${extra[@]}"}" "$@"

@@ -19,3 +19,9 @@ xcuserdata/
 # Secrets
 .env
 *.p12
+
+/app/PaneCordCore/lib/
+/app/PaneCordCore/Sources/PaneCordFFI/include/*.h
+/app/PaneCordCore/Sources/PaneCordFFI/include/module.modulemap
+/app/PaneCordCore/Sources/PaneCordCore/Generated/
+**/.build/

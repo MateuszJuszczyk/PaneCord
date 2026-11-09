@@ -1,0 +1,18 @@
+[package]
+name = "pc-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["staticlib", "lib"]
+
+[dependencies]
+uniffi = { version = "0.32", features = ["tokio"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros"] }
+thiserror = "2"
+pc-model = { path = "../pc-model" }
+async-trait = "0.1"
+
+[lints]
+workspace = true
