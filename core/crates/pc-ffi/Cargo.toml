@@ -13,6 +13,10 @@ tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros"] }
 thiserror = "2"
 pc-model = { path = "../pc-model" }
 async-trait = "0.1"
+pc-store = { path = "../pc-store" }
+tracing = "0.1"
+tracing-appender = "0.2"
+tracing-subscriber = "0.3"
 pc-transport = { path = "../pc-transport" }
 
 

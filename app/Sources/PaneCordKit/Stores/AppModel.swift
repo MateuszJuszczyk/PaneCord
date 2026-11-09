@@ -1,0 +1,260 @@
+import AppKit
+import Foundation
+import Observation
+
+/// What the sidebar is showing: Home (DMs) or a guild.
+public enum SidebarScope: Hashable, Sendable {
+    case home
+    case guild(Snowflake)
+}
+
+/// Root UI state. Owns selection and per-channel timelines; all data comes from `service`.
+@MainActor @Observable
+public final class AppModel {
+    public let service: any DiscordClientService
+    public private(set) var currentUser: User?
+    public private(set) var guildNodes: [GuildNode] = []
+    public private(set) var privateChannels: [PrivateChannel] = []
+    public private(set) var channelsByGuild: [Snowflake: [Channel]] = [:]
+    public private(set) var membersByGuild: [Snowflake: [Member]] = [:]
+    public var scope: SidebarScope = .home
+    public private(set) var selectedChannelID: Snowflake?
+    public var collapsedCategories: Set<Snowflake> = []
+    public var expandedFolders: Set<Snowflake> = []
+    public var isMemberListVisible = true
+    public var isQuickSwitcherPresented = false
+    public var typingUsers: [Snowflake: [User]] = [:]
+    public var micMuted = false
+    public var deafened = false
+    public var appearance: AppearanceSettings {
+        didSet {
+            guard persistsAppearance else { return }
+            appearance.save()
+            if appearance.mode != oldValue.mode { applyAppearanceMode() }
+        }
+    }
+
+    @ObservationIgnored private var timelines: [Snowflake: ChannelTimeline] = [:]
+    @ObservationIgnored private let persistsAppearance: Bool
+    @ObservationIgnored private var lastChannelByScope: [SidebarScope: Snowflake] = [:]
+    @ObservationIgnored private var typingTask: Task<Void, Never>?
+
+    public init(service: any DiscordClientService = MockDiscordClient(), persistsAppearance: Bool = true) {
+        self.service = service
+        self.persistsAppearance = persistsAppearance
+        self.appearance = persistsAppearance ? .load() : AppearanceSettings()
+    }
+
+    /// Applies the Light/Dark/System override app-wide. The `-PaneCordAppearance light|dark`
+    /// launch argument wins (used for screenshots).
+    public func applyAppearanceMode() {
+        let mode = UserDefaults.standard.string(forKey: "PaneCordAppearance").flatMap(AppearanceMode.init(rawValue:)) ?? appearance.mode
+        switch mode {
+        case .system: NSApp.appearance = nil
+        case .light: NSApp.appearance = NSAppearance(named: .aqua)
+        case .dark: NSApp.appearance = NSAppearance(named: .darkAqua)
+        }
+    }
+
+    // MARK: Loading
+
+    public func bootstrap() async {
+        do {
+            currentUser = try await service.currentUser()
+            guildNodes = try await service.guilds()
+            privateChannels = try await service.privateChannels()
+            for guild in guildNodes.flatMap(\.allGuilds) {
+                channelsByGuild[guild.id] = try await service.channels(guild: guild.id)
+            }
+            if let first = guildNodes.first?.allGuilds.first {
+                await select(scope: .guild(first.id))
+            }
+        } catch {
+            print("PaneCord bootstrap failed: \(error)")
+        }
+    }
+
+    // MARK: Lookups
+
+    public var allGuilds: [Guild] { guildNodes.flatMap(\.allGuilds) }
+
+    public func guild(_ id: Snowflake) -> Guild? { allGuilds.first { $0.id == id } }
+
+    public var selectedGuild: Guild? {
+        if case .guild(let id) = scope { guild(id) } else { nil }
+    }
+
+    public var selectedChannel: Channel? {
+        guard case .guild(let gid) = scope, let id = selectedChannelID else { return nil }
+        return channelsByGuild[gid]?.first { $0.id == id }
+    }
+
+    public var selectedPrivateChannel: PrivateChannel? {
+        guard case .home = scope, let id = selectedChannelID else { return nil }
+        return privateChannels.first { $0.id == id }
+    }
+
+    public var currentMembers: [Member] {
+        switch scope {
+        case .guild(let id): return membersByGuild[id] ?? []
+        case .home:
+            guard let dm = selectedPrivateChannel else { return [] }
+            return (dm.recipients + [currentUser].compactMap { $0 }).map { Member(user: $0, roles: []) }
+        }
+    }
+
+    public func member(_ userID: Snowflake) -> Member? {
+        currentMembers.first { $0.user.id == userID }
+    }
+
+    /// Categories in order, each with its visible children. Uncategorized channels use a nil category.
+    public func sidebarSections(guild: Snowflake) -> [(category: Channel?, channels: [Channel])] {
+        let all = (channelsByGuild[guild] ?? []).sorted { $0.position < $1.position }
+        var sections: [(Channel?, [Channel])] = [(nil, all.filter { $0.kind != .category && $0.parentID == nil })]
+        for category in all where category.kind == .category {
+            sections.append((category, all.filter { $0.parentID == category.id }))
+        }
+        return sections.filter { $0.0 != nil || !$0.1.isEmpty }
+    }
+
+    public func timeline(for channel: Snowflake) -> ChannelTimeline {
+        if let existing = timelines[channel] { return existing }
+        let timeline = ChannelTimeline(channelID: channel, service: service)
+        timelines[channel] = timeline
+        return timeline
+    }
+
+    public var selectedTimeline: ChannelTimeline? { selectedChannelID.map { timeline(for: $0) } }
+
+    // MARK: Actions
+
+    public func select(scope newScope: SidebarScope) async {
+        scope = newScope
+        if case .guild(let id) = newScope, membersByGuild[id] == nil {
+            membersByGuild[id] = try? await service.members(guild: id)
+        }
+        if let remembered = lastChannelByScope[newScope] {
+            await select(channel: remembered)
+            return
+        }
+        switch newScope {
+        case .home:
+            if let dm = privateChannels.first { await select(channel: dm.id) }
+        case .guild(let id):
+            let sections = sidebarSections(guild: id)
+            let preferred = sections.flatMap(\.channels).first { $0.name == "general" } ?? sections.flatMap(\.channels).first { $0.kind.isMessageable }
+            if let preferred { await select(channel: preferred.id) }
+        }
+    }
+
+    public func select(channel id: Snowflake) async {
+        selectedChannelID = id
+        lastChannelByScope[scope] = id
+        markRead(id)
+        startTypingSimulation(channel: id)
+        await timeline(for: id).loadInitial()
+    }
+
+    /// Jumps to any channel (used by the quick switcher).
+    public func open(channel id: Snowflake) async {
+        if privateChannels.contains(where: { $0.id == id }) {
+            scope = .home
+        } else if let gid = channelsByGuild.first(where: { $0.value.contains { $0.id == id } })?.key {
+            scope = .guild(gid)
+            if membersByGuild[gid] == nil { membersByGuild[gid] = try? await service.members(guild: gid) }
+        }
+        await select(channel: id)
+    }
+
+    public func toggleCategory(_ id: Snowflake) {
+        if collapsedCategories.contains(id) { collapsedCategories.remove(id) } else { collapsedCategories.insert(id) }
+    }
+
+    public func toggleFolder(_ id: Snowflake) {
+        if expandedFolders.contains(id) { expandedFolders.remove(id) } else { expandedFolders.insert(id) }
+    }
+
+    public func send(_ text: String) async {
+        guard let timeline = selectedTimeline, let me = currentUser else { return }
+        await timeline.send(text, author: me)
+    }
+
+    private func markRead(_ channel: Snowflake) {
+        for (gid, list) in channelsByGuild {
+            if let index = list.firstIndex(where: { $0.id == channel }) {
+                channelsByGuild[gid]?[index].hasUnread = false
+                channelsByGuild[gid]?[index].mentionCount = 0
+            }
+        }
+        if let index = privateChannels.firstIndex(where: { $0.id == channel }) {
+            privateChannels[index].hasUnread = false
+            privateChannels[index].mentionCount = 0
+        }
+    }
+
+    // MARK: Quick switcher
+
+    public struct SwitcherEntry: Identifiable, Hashable, Sendable {
+        public let id: Snowflake
+        public let title: String
+        public let subtitle: String
+        public let kind: ChannelKind?
+        public let isDM: Bool
+        public let hasUnread: Bool
+    }
+
+    public func switcherEntries(matching query: String) -> [SwitcherEntry] {
+        var entries = privateChannels.map {
+            SwitcherEntry(id: $0.id, title: $0.displayName, subtitle: "Direct Messages", kind: nil, isDM: true, hasUnread: $0.hasUnread)
+        }
+        for guild in allGuilds {
+            for channel in channelsByGuild[guild.id] ?? [] where channel.kind.isMessageable {
+                entries.append(SwitcherEntry(id: channel.id, title: channel.name, subtitle: guild.name, kind: channel.kind, isDM: false, hasUnread: channel.hasUnread))
+            }
+        }
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !q.isEmpty else { return Array(entries.filter(\.hasUnread).prefix(8) + entries.filter { !$0.hasUnread }.prefix(12)) }
+        return entries
+            .compactMap { entry -> (SwitcherEntry, Int)? in
+                guard let score = Self.fuzzyScore(q, entry.title.lowercased()) else { return nil }
+                return (entry, score)
+            }
+            .sorted { $0.1 > $1.1 }
+            .prefix(30)
+            .map(\.0)
+    }
+
+    /// Subsequence match; prefix and contiguous matches score higher.
+    nonisolated static func fuzzyScore(_ query: String, _ text: String) -> Int? {
+        if text.hasPrefix(query) { return 1000 - text.count }
+        if text.contains(query) { return 500 - text.count }
+        var index = text.startIndex
+        for char in query {
+            guard let found = text[index...].firstIndex(of: char) else { return nil }
+            index = text.index(after: found)
+        }
+        return 100 - text.count
+    }
+
+    // MARK: Typing simulation (mock only; the core will emit TYPING_START)
+
+    private func startTypingSimulation(channel: Snowflake) {
+        typingTask?.cancel()
+        guard service is MockDiscordClient else { return }
+        typingTask = Task { [weak self] in
+            var rng = SeededRandom(seed: channel)
+            try? await Task.sleep(for: .seconds(1.5))
+            while !Task.isCancelled {
+                guard let self else { return }
+                let candidates = self.currentMembers.map(\.user).filter { $0.id != self.currentUser?.id && $0.status != .offline && !$0.isBot }
+                if !candidates.isEmpty {
+                    let count = rng.chance(0.25) ? 2 : 1
+                    self.typingUsers[channel] = (0..<count).map { _ in rng.pick(candidates) }.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
+                }
+                try? await Task.sleep(for: .seconds(Double(rng.int(4...8))))
+                self.typingUsers[channel] = []
+                try? await Task.sleep(for: .seconds(Double(rng.int(3...9))))
+            }
+        }
+    }
+}

@@ -1,0 +1,42 @@
+import Foundation
+import Testing
+@testable import PaneCordCore
+
+private final class StubProtocol: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        if request.url!.path == "/timeout" {
+            client?.urlProtocol(self, didFailWithError: URLError(.timedOut))
+            return
+        }
+        let response = HTTPURLResponse(url: request.url!, statusCode: 429, httpVersion: "HTTP/1.1", headerFields: ["Retry-After": "2"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data("rate limited".utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
+@Test func nativeHttpPreservesRateLimitResponse() async throws {
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [StubProtocol.self]
+    let session = URLSession(configuration: configuration)
+    defer { session.invalidateAndCancel() }
+    let transport = URLSessionHttpTransport(session: session)
+    let response = try await transport.send(request: HttpRequest(method: "POST", url: "https://test.invalid/limited", headers: [], body: Data([1]), timeoutMs: 1000))
+    #expect(response.status == 429)
+    #expect(response.body == Data("rate limited".utf8))
+    #expect(response.headers.contains { $0.name.lowercased() == "retry-after" && $0.value == "2" })
+}
+
+@Test func nativeHttpMapsTimeout() async throws {
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [StubProtocol.self]
+    let session = URLSession(configuration: configuration)
+    defer { session.invalidateAndCancel() }
+    do {
+        _ = try await URLSessionHttpTransport(session: session).send(request: HttpRequest(method: "GET", url: "https://test.invalid/timeout", headers: [], body: nil, timeoutMs: 1000))
+        Issue.record("Expected timeout")
+    } catch TransportError.Timeout {} catch { Issue.record("Unexpected error: \(error)") }
+}

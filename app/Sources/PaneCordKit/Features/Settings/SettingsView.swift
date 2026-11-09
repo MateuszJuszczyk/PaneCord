@@ -1,0 +1,50 @@
+import SwiftUI
+
+public struct SettingsView: View {
+    public init() {}
+    public var body: some View {
+        TabView {
+            Tab("Appearance", systemImage: "paintpalette") { AppearancePane() }
+            Tab("About", systemImage: "info.circle") { AboutPane() }
+        }
+        .frame(width: 560)
+    }
+}
+
+private struct AppearancePane: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        Form {
+            Section("Appearance") {
+                Picker("Appearance", selection: $model.appearance.mode) {
+                    ForEach(AppearanceMode.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                Text("PaneCord uses your system accent color and follows Reduce Transparency and Increase Contrast.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Layout") {
+                Picker("Message density", selection: $model.appearance.density) {
+                    ForEach(Density.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+            }
+        }
+        .formStyle(.grouped)
+        .frame(height: 260)
+    }
+}
+
+private struct AboutPane: View {
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "square.stack.3d.up.fill").font(.system(size: 44)).foregroundStyle(.tint)
+            Text("PaneCord").font(.title.bold())
+            Text("A free, open-source, native macOS Discord client.\nGPL-3.0 · no telemetry").multilineTextAlignment(.center).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 260)
+    }
+}

@@ -1,0 +1,275 @@
+import Foundation
+
+/// Deterministic in-memory Discord. Same `seed` + `now` ⇒ identical data.
+public actor MockDiscordClient: DiscordClientService {
+    public nonisolated let seed: UInt64
+    public nonisolated let now: Date
+    public nonisolated let messagesPerChannel: Int
+    /// Simulated network latency for every call.
+    public var latency: Duration
+    /// When true, `sendMessage` throws (used by tests and to demo the failed state).
+    public var failSends = false
+
+    private let world: World
+    private var messageCache: [Snowflake: [Message]] = [:]
+    private var sendSequence: UInt64 = 0
+
+    public init(seed: UInt64 = 0x5EED_CAFE, now: Date = Date(), messagesPerChannel: Int = 300, latency: Duration = .zero) {
+        self.seed = seed
+        self.now = now
+        self.messagesPerChannel = messagesPerChannel
+        self.latency = latency
+        self.world = World(seed: seed)
+    }
+
+    public func setFailSends(_ value: Bool) { failSends = value }
+    public func setLatency(_ value: Duration) { latency = value }
+
+    // MARK: DiscordClientService
+
+    public func currentUser() async throws -> User { try await delay(); return world.me }
+    public func guilds() async throws -> [GuildNode] { try await delay(); return world.nodes }
+
+    public func channels(guild: Snowflake) async throws -> [Channel] {
+        try await delay()
+        return world.channels[guild] ?? []
+    }
+
+    public func privateChannels() async throws -> [PrivateChannel] { try await delay(); return world.dms }
+
+    public func members(guild: Snowflake) async throws -> [Member] {
+        try await delay()
+        return world.members[guild] ?? []
+    }
+
+    public func messages(channel: Snowflake, before: Snowflake?, limit: Int) async throws -> [Message] {
+        try await delay()
+        let all = try history(channel)
+        let end: Int
+        if let before {
+            // First index whose id >= before (ids are ascending).
+            var lo = 0, hi = all.count
+            while lo < hi { let mid = (lo + hi) / 2; if all[mid].id < before { lo = mid + 1 } else { hi = mid } }
+            end = lo
+        } else {
+            end = all.count
+        }
+        return Array(all[max(0, end - limit)..<end])
+    }
+
+    public func sendMessage(channel: Snowflake, draft: MessageDraft) async throws -> Message {
+        try await delay()
+        if failSends { throw DiscordServiceError.sendFailed("Mock send failure") }
+        var all = try history(channel)
+        sendSequence += 1
+        let date = max(Date(), (all.last?.timestamp ?? now).addingTimeInterval(1))
+        let reply = draft.replyTo.flatMap { id in all.first { $0.id == id } }.map {
+            ReplyPreview(messageID: $0.id, author: $0.author, excerpt: String($0.content.prefix(90)))
+        }
+        let mentioned = world.users.filter { draft.content.contains("<@\($0.id)>") }
+        let message = Message(id: SnowflakeCodec.make(date: date, sequence: sendSequence), channelID: channel, author: world.me,
+                              content: draft.content, timestamp: date, reply: reply, mentions: mentioned, nonce: draft.nonce)
+        all.append(message)
+        messageCache[channel] = all
+        return message
+    }
+
+    // MARK: Private
+
+    private func delay() async throws {
+        if latency > .zero { try await Task.sleep(for: latency) }
+    }
+
+    private func history(_ channel: Snowflake) throws -> [Message] {
+        if let cached = messageCache[channel] { return cached }
+        guard world.messageableChannels.contains(channel) else { throw DiscordServiceError.unknownChannel }
+        let generated = world.generateMessages(channel: channel, count: messagesPerChannel, now: now, seed: seed)
+        messageCache[channel] = generated
+        return generated
+    }
+}
+
+// MARK: - World generation
+
+extension MockDiscordClient {
+    struct World: Sendable {
+        let me: User
+        let users: [User]
+        let nodes: [GuildNode]
+        let channels: [Snowflake: [Channel]]
+        let members: [Snowflake: [Member]]
+        let dms: [PrivateChannel]
+        let messageableChannels: Set<Snowflake>
+        /// Who talks in a channel (guild members or DM recipients + me).
+        let participants: [Snowflake: [User]]
+
+        init(seed: UInt64) {
+            var rng = SeededRandom(seed: seed)
+            var nextID: Snowflake = 1_000_000_000_000
+            func id() -> Snowflake { nextID += 1_000 + 7; return nextID }
+
+            let me = User(id: id(), username: "jordan", displayName: "Jordan Lee", avatarHue: 0.62, status: .online)
+            let statuses: [PresenceStatus] = [.online, .online, .online, .idle, .dnd, .offline, .offline]
+            let users = MockCorpus.people.map { handle, name in
+                User(id: id(), username: handle, displayName: name, avatarHue: Double(rng.int(0...359)) / 360,
+                     status: handle == "glassbot" ? .online : rng.pick(statuses), isBot: handle == "glassbot")
+            }
+            self.me = me
+            self.users = users
+
+            let specs: [(String, String?, Bool, Int)] = [ // name, symbol, unread, mentions
+                ("PaneCord", "square.stack.3d.up.fill", true, 3),
+                ("Rustaceans", nil, true, 0),
+                ("WebGPU Lab", nil, false, 1),
+                ("Swift Lounge", "swift", false, 0),
+                ("Design Club", "paintpalette.fill", true, 0),
+                ("Synthwave Café", nil, false, 0),
+                ("Photography Club", "camera.aperture", true, 0),
+                ("Game Night", "gamecontroller.fill", true, 12),
+            ]
+            let guilds = specs.enumerated().map { index, spec in
+                Guild(id: id(), name: spec.0, iconHue: Double((index * 47 + 200) % 360) / 360, iconSymbol: spec.1, hasUnread: spec.2, mentionCount: spec.3)
+            }
+            nodes = [
+                .guild(guilds[0]),
+                .folder(GuildFolder(id: id(), name: "Work", hue: 0.58, guilds: [guilds[1], guilds[2]])),
+            ] + guilds[3...].map { GuildNode.guild($0) }
+
+            var channels: [Snowflake: [Channel]] = [:]
+            var members: [Snowflake: [Member]] = [:]
+            var participants: [Snowflake: [User]] = [:]
+            var messageable = Set<Snowflake>()
+            let layout: [(String, [(String, ChannelKind)])] = [
+                ("", [("welcome", .text)]),
+                ("Information", [("announcements", .announcement), ("rules", .text)]),
+                ("Text Channels", [("general", .text), ("random", .text), ("help", .forum), ("showcase", .text), ("off-topic", .text)]),
+                ("Development", [("dev-chat", .text), ("code-review", .text), ("releases", .announcement)]),
+                ("Voice", [("Lounge", .voice), ("Pairing Room", .voice)]),
+            ]
+            for guild in guilds {
+                var list: [Channel] = []
+                var position = 0
+                for (categoryName, entries) in layout {
+                    var parent: Snowflake?
+                    if !categoryName.isEmpty {
+                        let category = Channel(id: id(), guildID: guild.id, name: categoryName, kind: .category, position: position)
+                        list.append(category); parent = category.id; position += 1
+                    }
+                    for (name, kind) in entries {
+                        let unread = guild.hasUnread && kind.isMessageable && rng.chance(0.35)
+                        let mentions = unread && guild.mentionCount > 0 && name == "general" ? guild.mentionCount : 0
+                        let channel = Channel(id: id(), guildID: guild.id, name: name, kind: kind, parentID: parent, position: position,
+                                              topic: MockCorpus.topics[name], hasUnread: unread || mentions > 0, mentionCount: mentions)
+                        list.append(channel); position += 1
+                        if kind.isMessageable { messageable.insert(channel.id) }
+                    }
+                }
+                channels[guild.id] = list
+
+                let roles = [
+                    Role(id: id(), name: "Admin", color: 0xF2_3F43, position: 5, isHoisted: true),
+                    Role(id: id(), name: "Moderator", color: 0x23_A55A, position: 4, isHoisted: true),
+                    Role(id: id(), name: "Core Team", color: 0x58_65F2, position: 3, isHoisted: true),
+                    Role(id: id(), name: "Contributor", color: 0xEB_459E, position: 2, isHoisted: false),
+                    Role(id: id(), name: "Bots", color: 0xF0_B232, position: 1, isHoisted: true),
+                ]
+                var guildMembers = [Member(user: me, roles: [roles[2], roles[3]])]
+                for (index, user) in users.enumerated() {
+                    var assigned: [Role] = []
+                    if user.isBot { assigned = [roles[4]] }
+                    else if index % 13 == 0 { assigned = [roles[0]] }
+                    else if index % 7 == 1 { assigned = [roles[1]] }
+                    else if index % 5 == 2 { assigned = [roles[2], roles[3]] }
+                    else if rng.chance(0.3) { assigned = [roles[3]] }
+                    guildMembers.append(Member(user: user, roles: assigned))
+                }
+                members[guild.id] = guildMembers
+                let humans = users.filter { !$0.isBot }
+                var talkers = [me] + (0..<12).map { _ in rng.pick(humans) }
+                talkers = talkers.reduce(into: [User]()) { if !$0.contains($1) { $0.append($1) } }
+                for channel in list where channel.kind.isMessageable {
+                    participants[channel.id] = channel.name == "releases" ? [users.last!] + talkers.prefix(2) : talkers
+                }
+            }
+
+            var dms: [PrivateChannel] = []
+            for (index, userIndex) in [0, 3, 6, 11, 17].enumerated() {
+                let dm = PrivateChannel(id: id(), recipients: [users[userIndex]], hasUnread: index < 2, mentionCount: index == 0 ? 2 : 0)
+                dms.append(dm); messageable.insert(dm.id); participants[dm.id] = [me, users[userIndex]]
+            }
+            let group = PrivateChannel(id: id(), recipients: [users[1], users[4], users[9]], name: "Weekend Ride 🚵")
+            dms.append(group); messageable.insert(group.id); participants[group.id] = [me] + group.recipients
+
+            self.channels = channels
+            self.members = members
+            self.dms = dms
+            self.messageableChannels = messageable
+            self.participants = participants
+        }
+
+        func generateMessages(channel: Snowflake, count: Int, now: Date, seed: UInt64) -> [Message] {
+            var rng = SeededRandom(seed: seed ^ (channel &* 0x2545_F491_4F6C_DD1D))
+            let people = participants[channel] ?? users
+            // Walk backwards from `now` to get timestamps that span several days.
+            var times: [Date] = []
+            var cursor = now.addingTimeInterval(-Double(rng.int(60...900)))
+            for _ in 0..<count {
+                times.append(cursor)
+                let gap: Double = rng.chance(0.04) ? Double(rng.int(3_600...30_000)) : rng.chance(0.25) ? Double(rng.int(400...2_400)) : Double(rng.int(8...240))
+                cursor = cursor.addingTimeInterval(-gap)
+            }
+            times.reverse()
+
+            var result: [Message] = []
+            result.reserveCapacity(count)
+            var author = rng.pick(people)
+            for (index, time) in times.enumerated() {
+                if !rng.chance(0.45) { author = rng.pick(people) }
+                let messageID = SnowflakeCodec.make(date: time, sequence: UInt64(index))
+                var content: String
+                var reply: ReplyPreview?
+                var attachments: [Attachment] = []
+                var mentions: [User] = []
+                var mentionsMe = false
+                let roll = Double.random(in: 0..<1, using: &rng)
+                switch roll {
+                case ..<0.50: content = rng.pick(MockCorpus.short)
+                case ..<0.62: content = rng.pick(MockCorpus.long)
+                case ..<0.69:
+                    let (lang, code) = rng.pick(MockCorpus.code)
+                    content = "here's the snippet:\n```\(lang)\n\(code)\n```"
+                case ..<0.74: content = rng.pick(MockCorpus.links)
+                case ..<0.82:
+                    let target = rng.chance(0.4) ? me : rng.pick(people.filter { $0 != author } + [me])
+                    content = rng.pick(MockCorpus.mentionLines).replacingOccurrences(of: "%@", with: "<@\(target.id)>")
+                    mentions = [target]; mentionsMe = target == me && author != me
+                case ..<0.88:
+                    content = rng.chance(0.5) ? "" : rng.pick(["check this out", "new wallpaper candidate", "what do you think?"])
+                    attachments = [Attachment(id: messageID &+ 1, filename: rng.pick(MockCorpus.images), width: rng.pick([1600, 1200, 900, 2048]),
+                                              height: rng.pick([900, 1200, 1350, 1024]), placeholderHue: Double(rng.int(0...359)) / 360)]
+                default:
+                    content = rng.pick(MockCorpus.replies)
+                    if let target = result.suffix(12).randomElement(using: &rng) {
+                        var plain = target.content
+                        for user in target.mentions { plain = plain.replacingOccurrences(of: "<@\(user.id)>", with: "@\(user.displayName)") }
+                        let excerpt = plain.isEmpty ? "Click to see attachment" : String(plain.prefix(90))
+                        reply = ReplyPreview(messageID: target.id, author: target.author, excerpt: excerpt)
+                        mentionsMe = target.author == me && author != me
+                    }
+                }
+                var reactions: [Reaction] = []
+                if rng.chance(0.16) {
+                    var used = Set<String>()
+                    for _ in 0..<rng.int(1...3) {
+                        let e = rng.pick(MockCorpus.emoji)
+                        if used.insert(e).inserted { reactions.append(Reaction(emoji: e, count: rng.int(1...14), me: rng.chance(0.3))) }
+                    }
+                }
+                let edited = rng.chance(0.04) ? time.addingTimeInterval(120) : nil
+                result.append(Message(id: messageID, channelID: channel, author: author, content: content, timestamp: time, editedAt: edited,
+                                      reply: reply, reactions: reactions, attachments: attachments, mentions: mentions, mentionsMe: mentionsMe))
+            }
+            return result
+        }
+    }
+}

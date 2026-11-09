@@ -1,0 +1,79 @@
+import SwiftUI
+
+struct MemberListView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let sections = Self.sections(model.currentMembers)
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 1, pinnedViews: []) {
+                ForEach(sections, id: \.title) { section in
+                    Text("\(section.title.uppercased()) — \(section.members.count)")
+                        .font(.system(size: 11, weight: .semibold))
+                        .tracking(0.4)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 10)
+                        .padding(.top, 16)
+                        .padding(.bottom, 4)
+                    ForEach(section.members) { member in MemberRow(member: member, offline: section.isOffline) }
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.bottom, 12)
+        }
+        .scrollEdgeEffectStyle(.soft, for: .vertical)
+    }
+
+    struct Section { let title: String; let members: [Member]; let isOffline: Bool }
+
+    static func sections(_ members: [Member]) -> [Section] {
+        let online = members.filter { $0.user.status != .offline }
+        let offline = members.filter { $0.user.status == .offline }
+        var result: [Section] = []
+        let hoisted = Dictionary(grouping: online.filter { $0.hoistRole != nil }) { $0.hoistRole! }
+        for role in hoisted.keys.sorted(by: { $0.position > $1.position }) {
+            result.append(Section(title: role.name, members: hoisted[role]!.sorted { $0.displayName < $1.displayName }, isOffline: false))
+        }
+        let rest = online.filter { $0.hoistRole == nil }.sorted { $0.displayName < $1.displayName }
+        if !rest.isEmpty { result.append(Section(title: "Online", members: rest, isOffline: false)) }
+        if !offline.isEmpty { result.append(Section(title: "Offline", members: offline.sorted { $0.displayName < $1.displayName }, isOffline: true)) }
+        return result
+    }
+}
+
+private struct MemberRow: View {
+    var member: Member
+    var offline: Bool
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            AvatarView(user: member.user, size: 32, showsStatus: !offline, statusRing: Color(nsColor: .windowBackgroundColor))
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 4) {
+                    Text(member.displayName)
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(member.colorRole?.color.map { Color(rgb: $0) } ?? .primary)
+                        .lineLimit(1)
+                    if member.user.isBot {
+                        Text("APP").font(.system(size: 8.5, weight: .bold)).foregroundStyle(.white)
+                            .padding(.horizontal, 3).padding(.vertical, 1)
+                            .background(RoundedRectangle(cornerRadius: 3).fill(Color.accentColor))
+                    }
+                }
+                if member.user.status == .dnd {
+                    Text("Focusing 🎧").font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .opacity(offline && !hovering ? 0.45 : 1)
+        .padding(.horizontal, 8)
+        .frame(height: 42)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.primary.opacity(hovering ? 0.06 : 0)))
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(member.displayName), \(member.user.status.label)")
+    }
+}

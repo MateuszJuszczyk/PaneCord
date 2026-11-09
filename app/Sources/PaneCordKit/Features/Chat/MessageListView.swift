@@ -1,0 +1,341 @@
+import AppKit
+import SwiftUI
+
+/// Message list backed by AppKit (D8): NSTableView with explicit, cached row heights so the
+/// scroll position can be anchored exactly when history is prepended or rows change height.
+/// Rows are SwiftUI views hosted in `NSHostingView`.
+struct MessageListView: NSViewRepresentable {
+    var channelID: Snowflake
+    var items: [TimelineItem]
+    var revision: Int
+    var change: TimelineChange
+    var context: RowContext
+    var topInset: CGFloat
+    var bottomInset: CGFloat
+    var actions: RowActions
+    var onNearTop: () -> Void
+
+    func makeCoordinator() -> MessageListController { MessageListController() }
+
+    func makeNSView(context: Context) -> NSScrollView { context.coordinator.scrollView }
+
+    func updateNSView(_ view: NSScrollView, context: Context) {
+        let controller = context.coordinator
+        controller.onNearTop = onNearTop
+        controller.actions = actions
+        controller.update(channelID: channelID, items: items, revision: revision, change: change, rowContext: self.context, topInset: topInset, bottomInset: bottomInset)
+    }
+}
+
+final class AnchoredScrollView: NSScrollView {
+    var onEndLiveResize: (() -> Void)?
+    override func viewDidEndLiveResize() {
+        super.viewDidEndLiveResize()
+        onEndLiveResize?()
+    }
+}
+
+@MainActor
+final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+    let scrollView = AnchoredScrollView()
+    let tableView = NSTableView()
+    var onNearTop: () -> Void = {}
+    var actions = RowActions()
+
+    private(set) var items: [TimelineItem] = []
+    private var channelID: Snowflake?
+    private var revision = -1
+    private var rowContext: RowContext?
+    private var bottomInset: CGFloat = 0
+    private var topPadding: CGFloat = 0
+    private var topInset: CGFloat = 0
+    private var minOriginY: CGFloat { -(topInset + topPadding) }
+    /// True while the user is parked at the newest message; kept across programmatic changes.
+    private var pinnedToBottom = true
+    private var isAdjusting = false
+    private var isAnimatingToBottom = false
+
+    private struct HeightKey: Hashable { let item: TimelineItem; let layout: Density }
+    private var heights: [HeightKey: CGFloat] = [:]
+    private var staleHeights: [HeightKey: CGFloat] = [:]
+    private var measuredWidth: CGFloat = 0
+    private let sizer = NSHostingController(rootView: AnyView(EmptyView()))
+    private static let cellID = NSUserInterfaceItemIdentifier("MessageCell")
+
+    override init() {
+        super.init()
+        let column = NSTableColumn(identifier: .init("main"))
+        column.resizingMask = .autoresizingMask
+        tableView.addTableColumn(column)
+        tableView.headerView = nil
+        tableView.style = .plain
+        tableView.backgroundColor = .clear
+        tableView.selectionHighlightStyle = .none
+        tableView.intercellSpacing = .zero
+        tableView.gridStyleMask = []
+        tableView.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        tableView.usesAutomaticRowHeights = false
+        tableView.allowsColumnReordering = false
+        tableView.focusRingType = .none
+        tableView.dataSource = self
+        tableView.delegate = self
+
+        scrollView.documentView = tableView
+        scrollView.drawsBackground = false
+        scrollView.hasVerticalScroller = true
+        scrollView.autohidesScrollers = true
+        scrollView.automaticallyAdjustsContentInsets = false
+        scrollView.verticalScrollElasticity = .allowed
+        scrollView.contentView.postsBoundsChangedNotifications = true
+        scrollView.contentView.postsFrameChangedNotifications = true
+        scrollView.onEndLiveResize = { [weak self] in self?.relayout(full: true) }
+
+        NotificationCenter.default.addObserver(self, selector: #selector(boundsChanged), name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
+        NotificationCenter.default.addObserver(self, selector: #selector(frameChanged), name: NSView.frameDidChangeNotification, object: scrollView.contentView)
+    }
+
+    // MARK: Updates
+
+    func update(channelID newChannel: Snowflake, items newItems: [TimelineItem], revision newRevision: Int, change: TimelineChange, rowContext newContext: RowContext, topInset newTop: CGFloat, bottomInset newInset: CGFloat) {
+        let contextChanged = rowContext != newContext
+        let layoutChanged = rowContext?.layoutKey != newContext.layoutKey
+        rowContext = newContext
+        if newInset != bottomInset || newTop != topInset {
+            bottomInset = newInset
+            topInset = newTop
+            applyInsets()
+            if pinnedToBottom { scrollToBottom(animated: false) }
+        }
+
+        if channelID != newChannel {
+            channelID = newChannel
+            revision = newRevision
+            items = newItems
+            tableView.reloadData()
+            applyInsets()
+            scrollToBottom(animated: false)
+            return
+        }
+        defer { debugScrollToTopIfRequested() }
+
+        if newRevision == revision {
+            if layoutChanged {
+                let anchor = captureAnchor()
+                heights.removeAll()
+                tableView.reloadData()
+                applyInsets()
+                restore(anchor)
+            } else if contextChanged {
+                reloadVisibleCells()
+            }
+            return
+        }
+
+        let wasAtBottom = pinnedToBottom
+        let anchor = captureAnchor()
+        let wasEmpty = items.isEmpty
+        revision = newRevision
+        items = newItems
+        tableView.reloadData()
+        applyInsets()
+
+        switch change {
+        case .reload:
+            scrollToBottom(animated: false)
+        case .append(let fromMe):
+            if fromMe || wasAtBottom { scrollToBottom(animated: !wasEmpty) } else { restore(anchor) }
+        case .update:
+            if wasAtBottom { scrollToBottom(animated: false) } else { restore(anchor) }
+        case .prepend:
+            restore(anchor)
+        }
+    }
+
+    private func reloadVisibleCells() {
+        let range = tableView.rows(in: scrollView.contentView.bounds)
+        guard range.length > 0 else { return }
+        tableView.reloadData(forRowIndexes: IndexSet(integersIn: range.location..<NSMaxRange(range)), columnIndexes: IndexSet(integer: 0))
+    }
+
+    // MARK: Scroll geometry
+
+    private var clip: NSClipView { scrollView.contentView }
+    private var documentHeight: CGFloat { tableView.frame.height }
+
+    var isAtBottom: Bool {
+        clip.bounds.maxY >= documentHeight + bottomInset - 32
+    }
+
+    /// Pads the top so a short conversation sits at the bottom, like every chat app.
+    private func applyInsets() {
+        let wasAdjusting = isAdjusting
+        isAdjusting = true
+        defer { isAdjusting = wasAdjusting }
+        tableView.layoutSubtreeIfNeeded()
+        let visible = clip.frame.height
+        topPadding = max(0, visible - topInset - documentHeight - bottomInset)
+        scrollView.contentInsets = NSEdgeInsets(top: topInset + topPadding, left: 0, bottom: bottomInset, right: 0)
+        scrollView.scrollerInsets = NSEdgeInsets(top: -topPadding, left: 0, bottom: bottomInset, right: 0)
+    }
+
+    func scrollToBottom(animated: Bool) {
+        pinnedToBottom = true
+        isAnimatingToBottom = false
+        tableView.layoutSubtreeIfNeeded()
+        let y = max(minOriginY, documentHeight + bottomInset - clip.bounds.height)
+        if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            isAnimatingToBottom = true
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.22
+                ctx.allowsImplicitAnimation = true
+                clip.animator().setBoundsOrigin(NSPoint(x: 0, y: y))
+            } completionHandler: { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.isAnimatingToBottom = false
+                    self.scrollView.reflectScrolledClipView(self.clip)
+                }
+            }
+        } else {
+            isAdjusting = true
+            clip.scroll(to: NSPoint(x: 0, y: y))
+            scrollView.reflectScrolledClipView(clip)
+            isAdjusting = false
+        }
+    }
+
+    func captureAnchor() -> ScrollAnchor? {
+        var visible = clip.bounds
+        visible.origin.y += topInset
+        visible.size.height = max(1, visible.height - topInset)
+        let range = tableView.rows(in: visible)
+        guard range.length > 0 else { return nil }
+        // Prefer the first message row that starts inside the viewport.
+        var row = range.location
+        for candidate in range.location..<NSMaxRange(range) where tableView.rect(ofRow: candidate).minY >= visible.minY {
+            row = candidate; break
+        }
+        guard row < items.count else { return nil }
+        return ScrollAnchor(itemID: items[row].id, offset: Double(tableView.rect(ofRow: row).minY - visible.minY))
+    }
+
+    private func restore(_ anchor: ScrollAnchor?) {
+        guard let anchor else { return }
+        isAdjusting = true
+        defer { isAdjusting = false; pinnedToBottom = isAtBottom }
+        tableView.layoutSubtreeIfNeeded()
+        guard let restored = anchor.restoredOrigin(items: items, rowTop: { Double(self.tableView.rect(ofRow: $0).minY) }) else { return }
+        let y = restored - Double(topInset)
+        let maxY = documentHeight + bottomInset - clip.bounds.height
+        clip.scroll(to: NSPoint(x: 0, y: min(max(CGFloat(y), minOriginY), max(maxY, minOriginY))))
+        scrollView.reflectScrolledClipView(clip)
+    }
+
+    @objc private func boundsChanged() {
+        if !isAdjusting && !isAnimatingToBottom { pinnedToBottom = isAtBottom }
+        if clip.bounds.minY + topInset < 1_400, !items.isEmpty { onNearTop() }
+    }
+
+    @objc private func frameChanged() {
+        let width = clip.bounds.width
+        guard abs(width - measuredWidth) > 0.5 else {
+            applyInsets()
+            if pinnedToBottom { scrollToBottom(animated: false) }
+            return
+        }
+        relayout(full: !scrollView.inLiveResize)
+    }
+
+    /// Re-measures rows after a width change. During live resize only visible rows are
+    /// re-measured; the rest keep their stale height until the resize ends.
+    private func relayout(full: Bool) {
+        let atBottom = pinnedToBottom
+        let anchor = captureAnchor()
+        if abs(clip.bounds.width - measuredWidth) > 0.5 {
+            staleHeights.merge(heights) { new, _ in new }
+            heights.removeAll(keepingCapacity: true)
+            measuredWidth = clip.bounds.width
+        }
+        if full {
+            staleHeights.removeAll()
+            tableView.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<items.count))
+        } else {
+            let range = tableView.rows(in: clip.bounds)
+            if range.length > 0 {
+                tableView.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: range.location..<NSMaxRange(range)))
+            }
+        }
+        applyInsets()
+        if atBottom { scrollToBottom(animated: false) } else { restore(anchor) }
+    }
+
+    /// `-PaneCordDebugScrollTop YES`: repeatedly jumps to the top to exercise paging and
+    /// logs the anchor before/after each prepend (manual verification aid).
+    private var debugTicks = 0
+    private func debugScrollToTopIfRequested() {
+        guard UserDefaults.standard.bool(forKey: "PaneCordDebugScrollTop"), debugTicks < 8, !items.isEmpty else { return }
+        debugTicks += 1
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            guard let self else { return }
+            let before = self.captureAnchor()
+            FileHandle.standardError.write(Data("rows=\(self.items.count) anchor=\(String(describing: before))\n".utf8))
+            self.clip.scroll(to: NSPoint(x: 0, y: self.minOriginY))
+            self.scrollView.reflectScrolledClipView(self.clip)
+        }
+    }
+
+    // MARK: Data source & delegate
+
+    func numberOfRows(in tableView: NSTableView) -> Int { items.count }
+
+    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+        guard row < items.count, let rowContext else { return 44 }
+        let width = clip.bounds.width > 10 ? clip.bounds.width : 700
+        if abs(width - measuredWidth) > 0.5 && !scrollView.inLiveResize {
+            heights.removeAll(keepingCapacity: true)
+            measuredWidth = width
+        }
+        let key = HeightKey(item: items[row], layout: rowContext.layoutKey)
+        if let cached = heights[key] { return cached }
+        if scrollView.inLiveResize, let stale = staleHeights[key], !tableView.rows(in: clip.bounds).contains(row) { return stale }
+        sizer.rootView = AnyView(MessageRowView(item: items[row], context: rowContext, actions: nil))
+        let height = ceil(sizer.sizeThatFits(in: NSSize(width: width, height: .greatestFiniteMagnitude)).height)
+        heights[key] = max(height, 1)
+        return heights[key]!
+    }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        guard row < items.count, let rowContext else { return nil }
+        let root = MessageRowView(item: items[row], context: rowContext, actions: actions)
+        if let cell = tableView.makeView(withIdentifier: Self.cellID, owner: nil) as? HostingCell {
+            cell.host.rootView = root
+            return cell
+        }
+        let cell = HostingCell(root: root)
+        cell.identifier = Self.cellID
+        return cell
+    }
+
+    func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
+}
+
+final class HostingCell: NSTableCellView {
+    let host: NSHostingView<MessageRowView>
+
+    init(root: MessageRowView) {
+        host = NSHostingView(rootView: root)
+        super.init(frame: .zero)
+        host.sizingOptions = []
+        host.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(host)
+        NSLayoutConstraint.activate([
+            host.leadingAnchor.constraint(equalTo: leadingAnchor),
+            host.trailingAnchor.constraint(equalTo: trailingAnchor),
+            host.topAnchor.constraint(equalTo: topAnchor),
+            host.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+}

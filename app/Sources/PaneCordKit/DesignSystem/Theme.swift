@@ -1,0 +1,163 @@
+import SwiftUI
+
+// MARK: - Tokens
+
+public extension AccentChoice {
+    /// The user's system accent color.
+    var color: Color { .accentColor }
+}
+
+public struct DensityMetrics: Sendable {
+    public var avatar: CGFloat
+    public var groupSpacing: CGFloat
+    public var lineSpacing: CGFloat
+    public var rowVertical: CGFloat
+    public var sidebarRow: CGFloat
+
+    public init(_ density: Density) {
+        switch density {
+        case .compact: self = .init(avatar: 32, groupSpacing: 10, lineSpacing: 1, rowVertical: 1, sidebarRow: 26)
+        case .cozy: self = .init(avatar: 40, groupSpacing: 16, lineSpacing: 2, rowVertical: 2, sidebarRow: 30)
+        case .roomy: self = .init(avatar: 44, groupSpacing: 22, lineSpacing: 4, rowVertical: 4, sidebarRow: 34)
+        }
+    }
+    private init(avatar: CGFloat, groupSpacing: CGFloat, lineSpacing: CGFloat, rowVertical: CGFloat, sidebarRow: CGFloat) {
+        self.avatar = avatar; self.groupSpacing = groupSpacing; self.lineSpacing = lineSpacing; self.rowVertical = rowVertical; self.sidebarRow = sidebarRow
+    }
+}
+
+extension Color {
+    init(hue: Double, vivid: Bool = true) {
+        self.init(hue: hue, saturation: vivid ? 0.62 : 0.4, brightness: vivid ? 0.86 : 0.7)
+    }
+    init(rgb: UInt32) {
+        self.init(red: Double((rgb >> 16) & 0xFF) / 255, green: Double((rgb >> 8) & 0xFF) / 255, blue: Double(rgb & 0xFF) / 255)
+    }
+}
+
+extension PresenceStatus {
+    var color: Color {
+        switch self {
+        case .online: Color(red: 0.14, green: 0.65, blue: 0.35)
+        case .idle: Color(red: 0.94, green: 0.70, blue: 0.20)
+        case .dnd: Color(red: 0.95, green: 0.25, blue: 0.26)
+        case .offline: Color.gray
+        }
+    }
+    var label: String {
+        switch self { case .online: "Online"; case .idle: "Idle"; case .dnd: "Do Not Disturb"; case .offline: "Offline" }
+    }
+}
+
+extension ChannelKind {
+    var symbol: String {
+        switch self {
+        case .category: "chevron.down"
+        case .text: "number"
+        case .announcement: "megaphone"
+        case .forum: "bubble.left.and.text.bubble.right"
+        case .voice: "speaker.wave.2"
+        }
+    }
+}
+
+// MARK: - Window background
+
+/// Neutral, system-like window background. Glass layers (sidebar, toolbar, composer)
+/// sample it, exactly like Apple's own apps.
+public struct WindowBackground: View {
+    public var style: BackgroundStyle
+    public init(style: BackgroundStyle) { self.style = style }
+    public var body: some View {
+        switch style {
+        case .system: Color(nsColor: .windowBackgroundColor).ignoresSafeArea()
+        }
+    }
+}
+
+/// Reading surface for messages: the system text background. Never glass (HIG).
+extension Color {
+    static var contentSurface: Color { Color(nsColor: .textBackgroundColor) }
+}
+
+/// Hairline that respects Increase Contrast.
+struct Hairline: ViewModifier {
+    var cornerRadius: CGFloat
+    @Environment(\.colorSchemeContrast) private var contrast
+    func body(content: Content) -> some View {
+        content.overlay {
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .strokeBorder(.primary.opacity(contrast == .increased ? 0.45 : 0.08), lineWidth: contrast == .increased ? 1 : 0.5)
+        }
+    }
+}
+
+extension View {
+    func hairline(cornerRadius: CGFloat) -> some View { modifier(Hairline(cornerRadius: cornerRadius)) }
+}
+
+// MARK: - Avatars & badges
+
+struct AvatarView: View {
+    var user: User
+    var size: CGFloat
+    var showsStatus = false
+    var statusRing: Color = Color(nsColor: .textBackgroundColor)
+
+    var body: some View {
+        Circle()
+            .fill(LinearGradient(colors: [Color(hue: user.avatarHue), Color(hue: (user.avatarHue + 0.08).truncatingRemainder(dividingBy: 1), saturation: 0.7, brightness: 0.65)],
+                                 startPoint: .topLeading, endPoint: .bottomTrailing))
+            .overlay {
+                if user.isBot {
+                    Image(systemName: "sparkles").font(.system(size: size * 0.42, weight: .semibold)).foregroundStyle(.white)
+                } else {
+                    Text(user.initials).font(.system(size: size * 0.38, weight: .semibold, design: .rounded)).foregroundStyle(.white)
+                }
+            }
+            .frame(width: size, height: size)
+            .overlay(alignment: .bottomTrailing) {
+                if showsStatus {
+                    StatusDot(status: user.status, size: max(9, size * 0.3), ring: statusRing)
+                        .offset(x: size * 0.04, y: size * 0.04)
+                }
+            }
+            .accessibilityLabel(user.displayName)
+    }
+}
+
+struct StatusDot: View {
+    var status: PresenceStatus
+    var size: CGFloat
+    var ring: Color
+
+    var body: some View {
+        ZStack {
+            Circle().fill(status.color)
+            switch status {
+            case .idle: Circle().fill(ring).frame(width: size * 0.5, height: size * 0.5).offset(x: -size * 0.18, y: -size * 0.18)
+            case .dnd: Capsule().fill(ring).frame(width: size * 0.55, height: size * 0.18)
+            case .offline: Circle().fill(ring).frame(width: size * 0.45, height: size * 0.45)
+            case .online: EmptyView()
+            }
+        }
+        .frame(width: size, height: size)
+        .padding(size * 0.16)
+        .background(Circle().fill(ring))
+        .accessibilityLabel(status.label)
+    }
+}
+
+struct MentionBadge: View {
+    var count: Int
+    var body: some View {
+        Text(count > 99 ? "99+" : "\(count)")
+            .font(.system(size: 11, weight: .bold, design: .rounded))
+            .monospacedDigit()
+            .foregroundStyle(.white)
+            .padding(.horizontal, 5)
+            .frame(minWidth: 18, minHeight: 18)
+            .background(Capsule().fill(Color(red: 0.93, green: 0.26, blue: 0.27)))
+            .accessibilityLabel("\(count) mentions")
+    }
+}

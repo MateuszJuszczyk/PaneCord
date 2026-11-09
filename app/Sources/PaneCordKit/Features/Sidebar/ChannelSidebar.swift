@@ -1,0 +1,242 @@
+import SwiftUI
+
+/// Sidebar column: guild rail + channel/DM list + user panel.
+struct SidebarView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        HStack(spacing: 0) {
+            GuildRail()
+            Rectangle().fill(.primary.opacity(0.08)).frame(width: 1).padding(.vertical, 8)
+            VStack(spacing: 0) {
+                switch model.scope {
+                case .home: DirectMessageList()
+                case .guild(let id): ChannelList(guildID: id)
+                }
+                UserPanel().padding(8)
+            }
+        }
+    }
+}
+
+private struct SidebarHeader: View {
+    var title: String
+    var subtitle: String?
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.system(size: 15, weight: .bold)).lineLimit(1)
+                if let subtitle { Text(subtitle).font(.system(size: 11)).foregroundStyle(.secondary) }
+            }
+            Spacer()
+            Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold)).foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 6)
+        .padding(.bottom, 8)
+    }
+}
+
+struct ChannelList: View {
+    @Environment(AppModel.self) private var model
+    var guildID: Snowflake
+
+    var body: some View {
+        let metrics = DensityMetrics(model.appearance.density)
+        VStack(spacing: 0) {
+            SidebarHeader(title: model.guild(guildID)?.name ?? "", subtitle: "\(model.membersByGuild[guildID]?.filter { $0.user.status != .offline }.count ?? 0) online")
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 1) {
+                    ForEach(model.sidebarSections(guild: guildID), id: \.category?.id) { section in
+                        if let category = section.category {
+                            CategoryHeader(category: category, collapsed: model.collapsedCategories.contains(category.id))
+                        }
+                        let collapsed = section.category.map { model.collapsedCategories.contains($0.id) } ?? false
+                        ForEach(section.channels.filter { !collapsed || $0.id == model.selectedChannelID || $0.hasUnread }) { channel in
+                            ChannelRow(channel: channel, height: metrics.sidebarRow)
+                        }
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.bottom, 8)
+            }
+            .scrollEdgeEffectStyle(.soft, for: .vertical)
+        }
+    }
+}
+
+private struct CategoryHeader: View {
+    @Environment(AppModel.self) private var model
+    var category: Channel
+    var collapsed: Bool
+
+    var body: some View {
+        Button {
+            withAnimation(.snappy(duration: 0.2)) { model.toggleCategory(category.id) }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .heavy))
+                    .rotationEffect(.degrees(collapsed ? -90 : 0))
+                Text(category.name.uppercased())
+                    .font(.system(size: 11, weight: .semibold))
+                    .tracking(0.4)
+                Spacer()
+            }
+            .foregroundStyle(.secondary)
+            .padding(.leading, 4)
+            .padding(.top, 16)
+            .padding(.bottom, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(category.name), \(collapsed ? "collapsed" : "expanded")")
+    }
+}
+
+struct SidebarRowChrome: ViewModifier {
+    var selected: Bool
+    var height: CGFloat
+    @State private var hovering = false
+    @Environment(AppModel.self) private var model
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, 8)
+            .frame(height: height)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(selected ? AnyShapeStyle(model.appearance.accent.color.opacity(0.22)) : AnyShapeStyle(.primary.opacity(hovering ? 0.07 : 0)))
+            }
+            .contentShape(Rectangle())
+            .onHover { hovering = $0 }
+    }
+}
+
+private struct ChannelRow: View {
+    @Environment(AppModel.self) private var model
+    var channel: Channel
+    var height: CGFloat
+
+    var body: some View {
+        let selected = model.selectedChannelID == channel.id
+        let emphasized = selected || channel.hasUnread
+        Button {
+            guard channel.kind.isMessageable else { return }
+            Task { await model.select(channel: channel.id) }
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: channel.kind.symbol)
+                    .font(.system(size: 13, weight: .medium))
+                    .frame(width: 18)
+                    .foregroundStyle(emphasized ? .primary : .secondary)
+                Text(channel.name)
+                    .font(.system(size: 13.5, weight: emphasized ? .semibold : .regular))
+                    .foregroundStyle(emphasized ? .primary : .secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if channel.mentionCount > 0 { MentionBadge(count: channel.mentionCount) }
+            }
+            .modifier(SidebarRowChrome(selected: selected, height: height))
+            .overlay(alignment: .leading) {
+                if channel.hasUnread && !selected {
+                    Capsule().fill(.primary).frame(width: 4, height: 8).offset(x: -10)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(channel.name) \(channel.kind.rawValue) channel" + (channel.mentionCount > 0 ? ", \(channel.mentionCount) mentions" : channel.hasUnread ? ", unread" : ""))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+struct DirectMessageList: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        VStack(spacing: 0) {
+            SidebarHeader(title: "Direct Messages", subtitle: nil)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    ForEach(model.privateChannels) { dm in
+                        let selected = model.selectedChannelID == dm.id
+                        Button { Task { await model.select(channel: dm.id) } } label: {
+                            HStack(spacing: 10) {
+                                if dm.isGroup {
+                                    Circle().fill(Color(hue: 0.08).gradient).frame(width: 32, height: 32)
+                                        .overlay { Image(systemName: "person.3.fill").font(.system(size: 12)).foregroundStyle(.white) }
+                                } else if let user = dm.recipients.first {
+                                    AvatarView(user: user, size: 32, showsStatus: true, statusRing: .clear)
+                                }
+                                VStack(alignment: .leading, spacing: 0) {
+                                    Text(dm.displayName).font(.system(size: 13.5, weight: dm.hasUnread || selected ? .semibold : .regular)).lineLimit(1)
+                                    Text(dm.isGroup ? "\(dm.recipients.count + 1) members" : dm.recipients.first?.status.label ?? "")
+                                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                                }
+                                Spacer(minLength: 4)
+                                if dm.mentionCount > 0 { MentionBadge(count: dm.mentionCount) }
+                            }
+                            .modifier(SidebarRowChrome(selected: selected, height: 44))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 8)
+            }
+        }
+    }
+}
+
+/// Current user + voice toggles + settings. Sits inside the glass sidebar, so it uses a
+/// subtle fill instead of a second glass layer (HIG: no glass on glass).
+struct UserPanel: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openSettings) private var openSettings
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if let me = model.currentUser {
+                AvatarView(user: me, size: 32, showsStatus: true, statusRing: .clear)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(me.displayName).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                    Text(me.status.label).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+            HStack(spacing: 2) {
+                PanelButton(symbol: model.micMuted ? "mic.slash.fill" : "mic.fill", active: model.micMuted, help: model.micMuted ? "Unmute" : "Mute") { model.micMuted.toggle() }
+                PanelButton(symbol: model.deafened ? "headphones.slash" : "headphones", active: model.deafened, help: model.deafened ? "Undeafen" : "Deafen") { model.deafened.toggle() }
+                PanelButton(symbol: "gearshape.fill", active: false, help: "Settings") { openSettings() }
+            }
+        }
+        .padding(.leading, 8)
+        .padding(.trailing, 4)
+        .padding(.vertical, 6)
+        .background(Capsule(style: .continuous).fill(.primary.opacity(0.07)))
+        .overlay(Capsule(style: .continuous).strokeBorder(.primary.opacity(0.06), lineWidth: 0.5))
+    }
+}
+
+private struct PanelButton: View {
+    var symbol: String
+    var active: Bool
+    var help: String
+    var action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(active ? Color.red : Color.primary.opacity(0.8))
+                .frame(width: 28, height: 28)
+                .background(Circle().fill(.primary.opacity(hovering ? 0.1 : 0)))
+                .contentTransition(.symbolEffect(.replace))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(help)
+        .accessibilityLabel(help)
+    }
+}
