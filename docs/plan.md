@@ -185,7 +185,7 @@ Klienty firm trzecich łamią ToS Discorda. Celem jest wyglądać jak zwykły kl
 **Gotowe, gdy:** zwykły użytkownik może używać PaneCord jako jedynego klienta, nie licząc voice.
 
 ### Faza 5: motywy, dopracowanie, wydanie MVP
-- **Silnik motywów:** akcent, tło okna (kolory, gradienty, tapety), gęstość, czcionki, intensywność glassa (w zgodzie z systemowym suwakiem w macOS 27), import i eksport motywów (JSON).
+- **Motywy:** na start tylko czysty jasny i ciemny motyw Liquid Glass (zgodnie z systemem, z opcjonalnym wyborem Jasny/Ciemny/Systemowy). Bez kolorowych tapet i gradientów. Rozszerzony silnik motywów (akcent, tła, gęstość, import i eksport) przychodzi później.
 - Dostępność: VoiceOver, Reduce Transparency/Motion, Increase Contrast, „show borders”, Dynamic Type tam, gdzie to możliwe.
 - Lokalizacja (EN, PL na start).
 - Crash reporting **lokalnie** (opt-in, bez telemetrii), log diagnostyczny do eksportu.
