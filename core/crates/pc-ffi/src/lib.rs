@@ -143,12 +143,111 @@ impl WsListener {
         let _ = self.sender.send(WsEvent::Error(message));
     }
 }
+pub struct ForeignHttp(pub Arc<dyn HttpTransport>);
+pub struct ForeignWs(pub Arc<dyn WsTransport>);
+struct ForeignSink(Arc<WsConnectionHandle>);
+impl From<pc_transport::HttpHeader> for HttpHeader {
+    fn from(h: pc_transport::HttpHeader) -> Self {
+        Self {
+            name: h.name,
+            value: h.value,
+        }
+    }
+}
+impl From<HttpHeader> for pc_transport::HttpHeader {
+    fn from(h: HttpHeader) -> Self {
+        Self {
+            name: h.name,
+            value: h.value,
+        }
+    }
+}
+#[async_trait::async_trait]
+impl pc_transport::Http for ForeignHttp {
+    async fn send(
+        &self,
+        req: pc_transport::HttpRequest,
+    ) -> Result<pc_transport::HttpResponse, pc_transport::TransportError> {
+        let r = self
+            .0
+            .send(HttpRequest {
+                method: req.method,
+                url: req.url,
+                headers: req.headers.into_iter().map(Into::into).collect(),
+                body: req.body,
+            })
+            .await
+            .map_err(|e| pc_transport::TransportError(e.to_string()))?;
+        Ok(pc_transport::HttpResponse {
+            status: r.status,
+            headers: r.headers.into_iter().map(Into::into).collect(),
+            body: r.body,
+        })
+    }
+}
+#[async_trait::async_trait]
+impl pc_transport::WsSink for ForeignSink {
+    async fn send(&self, msg: pc_transport::WsMessage) -> Result<(), pc_transport::TransportError> {
+        match msg {
+            pc_transport::WsMessage::Text(s) => self.0.connection.send_text(s).await,
+            pc_transport::WsMessage::Binary(b) => self.0.connection.send_binary(b).await,
+        }
+        .map_err(|e| pc_transport::TransportError(e.to_string()))
+    }
+    fn close(&self, code: u16, reason: &str) {
+        self.0.connection.close(code, reason.to_owned());
+    }
+}
+#[async_trait::async_trait]
+impl pc_transport::WsConnector for ForeignWs {
+    async fn connect(
+        &self,
+        url: &str,
+        headers: &[pc_transport::HttpHeader],
+    ) -> Result<
+        (
+            Arc<dyn pc_transport::WsSink>,
+            mpsc::UnboundedReceiver<pc_transport::WsEvent>,
+        ),
+        pc_transport::TransportError,
+    > {
+        let (listener, mut rx) = WsListener::channel();
+        let handle = self
+            .0
+            .connect(
+                url.to_owned(),
+                headers.iter().cloned().map(Into::into).collect(),
+                listener,
+            )
+            .await
+            .map_err(|e| pc_transport::TransportError(e.to_string()))?;
+        let (tx, out) = mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            while let Some(event) = rx.recv().await {
+                let event = match event {
+                    WsEvent::Text(s) => {
+                        pc_transport::WsEvent::Message(pc_transport::WsMessage::Text(s))
+                    }
+                    WsEvent::Binary(b) => {
+                        pc_transport::WsEvent::Message(pc_transport::WsMessage::Binary(b))
+                    }
+                    WsEvent::Close(code, reason) => pc_transport::WsEvent::Closed { code, reason },
+                    WsEvent::Error(e) => pc_transport::WsEvent::Error(e),
+                };
+                if tx.send(event).is_err() {
+                    break;
+                }
+            }
+        });
+        Ok((Arc::new(ForeignSink(handle)), out))
+    }
+}
 #[derive(uniffi::Object)]
 pub struct PaneClient {
     _config: ClientConfig,
     sink: Arc<dyn EventSink>,
-    http: Arc<dyn HttpTransport>,
-    _ws: Arc<dyn WsTransport>,
+    http: Arc<dyn pc_transport::Http>,
+    _ws: Arc<dyn pc_transport::WsConnector>,
 }
 #[uniffi::export(async_runtime = "tokio")]
 impl PaneClient {
@@ -162,8 +261,8 @@ impl PaneClient {
         Arc::new(Self {
             _config: config,
             sink,
-            http,
-            _ws: ws,
+            http: Arc::new(ForeignHttp(http)),
+            _ws: Arc::new(ForeignWs(ws)),
         })
     }
     pub fn version(&self) -> String {
@@ -175,7 +274,7 @@ impl PaneClient {
             message: format!("GET {url}"),
         });
         self.http
-            .send(HttpRequest {
+            .send(pc_transport::HttpRequest {
                 method: "GET".into(),
                 url,
                 headers: vec![],
