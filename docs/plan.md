@@ -220,3 +220,39 @@ Pluginy (API + sandbox), rozszerzone motywy, fake emoji, iOS i iPadOS (ten sam r
 - **Testy:** unit testy w Rust (parser, store, rate limiter), testy replay na nagranych fixturach gateway, snapshot testy markdown, testy UI dla krytycznych ścieżek (logowanie, wysyłanie).
 - **Profilowanie** w każdej fazie od 3: Instruments (SwiftUI, Allocations, Time Profiler).
 - **Code review** każdego PR, CI musi być zielone.
+
+---
+
+## Kontrakt rdzenia v2 (po council, 2026-11-09)
+
+Council (Opus 5.5 high: 6/10, GPT-6.1 Sol high: 6/10) zgodnie wskazał, że kontrakt z fazy 0 nie wytrzyma prawdziwego gatewaya. Przed fazą 1 obowiązują poniższe zasady. Mają pierwszeństwo przed szkicem API wyżej.
+
+**Transport (pull, w kolejności, z limitami):**
+- `WsConnection::receive() -> Result<WsFrame, TransportError>` jest pull-based i odzwierciedla `URLSessionWebSocketTask.receive()`. Woła go **wyłącznie** jedno dedykowane zadanie czytające w Rust, które przekazuje ramki do **ograniczonej** kolejki (ok. 256 wpisów). `receive()` nigdy nie trafia bezpośrednio do `select!`.
+- `send()` wywołuje jedno zadanie piszące, sekwencyjnie. Wywołanie kończy się po faktycznym wysłaniu, a błędy są propagowane.
+- `connect(url, headers, max_message_bytes)` przyjmuje limit rozmiaru wiadomości. W URLSession ustawiamy `maximumMessageSize` na ok. 64 MiB, bo domyślny 1 MiB nie wystarcza na duży READY.
+- Kod zamknięcia z serwera (np. 4004) zwracamy jako `TransportError::Closed { code, reason }`. `close(code)` jest idempotentne. Nigdy nie zamykamy kodem 1000/1001, chyba że przy wylogowaniu.
+- `WsListener` (push do nieograniczonego kanału) usuwamy. Ten sam kształt dostają wewnętrzne traity w `pc-transport` i natywny fallback.
+- Błędy są strukturalne: `TransportError { Network, Timeout, Cancelled, Closed{code,reason}, TooLarge }`. `CoreError { Http{status,code,message}, RateLimited{retry_after_ms,global}, CaptchaRequired{...}, AuthInvalid, Network, Cancelled, InvalidState, NotImplemented }`. Anulowania i timeouty nie liczą się do progu banów 4xx.
+- `HttpRequest` ma `timeout_ms`. Statusy HTTP, także 429, wracają jako odpowiedzi; retry i rate limiting robi Rust. Transport nie ponawia operacji nieidempotentnych.
+
+**Runtime:**
+- Jeden proces ma jeden `static RT: OnceLock<tokio::runtime::Runtime>` (multi-thread, 2–4 nazwane workery, `enable_all`), który nigdy nie jest zwalniany. Każda eksportowana funkcja async wykonuje `RT.spawn(praca).await` i poza tym jest cienka. Wszędzie `RT.handle().spawn`, nigdy otoczeniowy `tokio::spawn`. Praca CPU nie może się wykonywać na wątkach Swifta.
+
+**Zmiany stanu (Swift pobiera je pull):**
+- `async fn next_changes() -> Option<ChangeBatch>` zwraca `ChangeBatch { epoch, seq, changes }`. Rust akumuluje i scala zmiany: unieważnienia jako zbiory, badge według zasady „ostatni wygrywa”, operacje na otwartych kanałach w kolejności. Gdy UI jest zajęty, paczki po prostu rosną, więc mamy backpressure za darmo i bez cykli referencji. Po `shutdown` zwraca `None`.
+- `Change`: `Reset` (READY, ponowny IDENTIFY, zmiana konta), `Connection{state}`, `GuildListInvalidated`, `ChannelListInvalidated{guild}`, `Badges{entries}`, `Messages{channel, ops: Vec<MessageOp>}` (tylko otwarte kanały), `Typing`, `MemberList`, `TokenRefreshed{token}`, `SessionInvalid{reason}`.
+- `MessageOp`: `Upsert`, `Remove`, `PendingResolved{nonce, message}`, `PendingFailed{nonce, error}`, `WindowReplaced{snapshot}`.
+- Szybkie ścieżki (wiadomości, badge, typing, członkowie) niosą dane w paczce. Rzadko zmieniane struktury (lista gildii i kanałów) przychodzą jako unieważnienie, po którym Swift odpytuje synchroniczne zapytania w pamięci. Każda migawka niesie `seq`, a Swift ignoruje deltę z `seq <= snapshot.seq`.
+- Logi nie idą kanałem stanu. Używamy `tracing` z zapisem do pliku w `cache_dir`.
+
+**Własność stanu:**
+- Rdzeń jest właścicielem okna wiadomości kanału, łącznie z wiadomościami oczekującymi i dopasowaniem po `nonce` (`send_message` zwraca nonce, a wynik przychodzi jako `MessageOp`). Swift tylko wyświetla projekcję. Otwarcie i zamknięcie kanału (`open_channel`/`close_channel`) steruje subskrypcjami gildii.
+- Store ma jedno zadanie piszące (jedyny autorytet mutacji). Odczyty idą przez `RwLock` z krótkimi blokadami. READY parsujemy w `spawn_blocking`, a nowy stan podmieniamy atomowo i emitujemy `Reset`. Heartbeat działa w osobnym zadaniu.
+- SQLite: osobny wątek zapisu (WAL, transakcje wsadowe). **Wersje `client_state` są zapisywane w tej samej transakcji co dane, które opisują.** Cache jest kluczowany po user id, a `PRAGMA user_version` steruje migracjami.
+- Modele tolerują nieznane wartości: nieznane typy kanałów i wiadomości to `Unknown(n)`, nieznane eventy są ignorowane, a aktualizacje częściowe mają osobne modele, np. `MESSAGE_UPDATE` nie jest pełnym `Message`.
+- ID to `u64` przez `uniffi::custom_type!(Snowflake, u64)`, czyli `UInt64` w Swifcie. Dane przekazujemy jako Recordy, nigdy jako obiekty per wiadomość.
+
+**Cykl życia:** `start(token)`, `shutdown(logout)`, `system_event(DidWake | WillSleep | NetworkChanged | AppActive)`. Obiekty Swift przekazane do Rusta nigdy nie trzymają silnej referencji do właściciela `PaneClient`.
+
+**D4 to hipoteza, nie gwarancja:** URLSession zostaje transportem na macOS, ale zgodności fingerprintu z Safari jeszcze nie zmierzyliśmy. Wymagany jest test integracyjny z prawdziwym HELLO przez `compress=zstd-stream`.
