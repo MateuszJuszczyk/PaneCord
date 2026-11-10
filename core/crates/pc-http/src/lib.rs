@@ -111,6 +111,47 @@ impl HttpClient {
         messages.sort_by_key(|m| m.id.0);
         Ok(messages)
     }
+    pub async fn pins(&self, channel: u64) -> Result<Vec<pc_model::Message>, Error> {
+        #[derive(serde::Deserialize)]
+        struct Pin {
+            pinned_at: String,
+            message: pc_model::Message,
+        }
+        #[derive(serde::Deserialize)]
+        struct Page {
+            items: Vec<Pin>,
+            has_more: bool,
+        }
+        let mut result = Vec::new();
+        let mut before: Option<String> = None;
+        loop {
+            let mut path = format!("/channels/{channel}/messages/pins?limit=50");
+            if let Some(ref timestamp) = before {
+                let encoded: String = timestamp
+                    .bytes()
+                    .map(|b| {
+                        if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+                            (b as char).to_string()
+                        } else {
+                            format!("%{b:02X}")
+                        }
+                    })
+                    .collect();
+                path.push_str(&format!("&before={encoded}"));
+            }
+            let page: Page = self.request("GET", path, None).await?;
+            let next = page.items.last().map(|pin| pin.pinned_at.clone());
+            result.extend(page.items.into_iter().map(|pin| pin.message));
+            if !page.has_more {
+                break;
+            }
+            if next.is_none() || next == before {
+                return Err(Error::InvalidResponse);
+            }
+            before = next;
+        }
+        Ok(result)
+    }
     pub async fn send_message(
         &self,
         channel: u64,
@@ -478,6 +519,44 @@ mod tests {
             client.current_user().await,
             Err(Error::Http { status: 403, .. })
         ));
+    }
+    #[tokio::test]
+    async fn pins_follow_cursor_and_project_messages_in_pin_order() {
+        let message = |id| json!({"id":id,"channel_id":"10","author":{"id":"2"},"timestamp":"2026-01-01T00:00:00Z"});
+        let (client, fake) = client(vec![
+            response(
+                200,
+                json!({"items":[{"pinned_at":"2026-01-02T10:00:00+00:00","message":message("4")}],"has_more":true}),
+                &[],
+            ),
+            response(
+                200,
+                json!({"items":[{"pinned_at":"2026-01-01T00:00:00Z","message":message("3")}],"has_more":false}),
+                &[],
+            ),
+        ]);
+        let pins = client.pins(10).await.unwrap();
+        assert_eq!(pins.iter().map(|m| m.id.0).collect::<Vec<_>>(), vec![4, 3]);
+        let requests = fake.requests.lock().unwrap();
+        assert!(
+            requests[0]
+                .1
+                .url
+                .ends_with("/channels/10/messages/pins?limit=50")
+        );
+        assert!(
+            requests[1]
+                .1
+                .url
+                .ends_with("&before=2026-01-02T10%3A00%3A00%2B00%3A00")
+        );
+        assert!(
+            requests[0]
+                .1
+                .headers
+                .iter()
+                .any(|h| h.name == "Authorization" && h.value == "secret-token")
+        );
     }
     #[tokio::test]
     async fn messages_are_sorted_and_send_has_idempotency_nonce() {

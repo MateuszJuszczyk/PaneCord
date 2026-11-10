@@ -61,6 +61,10 @@ public actor CoreDiscordClient: DiscordClientService {
         }
     }
     public func privateChannels() async throws -> [PrivateChannel] { Self.privateChannels(client.accountProjection()) }
+    public func pins(channel: Snowflake) async throws -> [Message] {
+        try await client.channelPins(channel: channel).map(Self.message)
+    }
+
     public func messages(channel: Snowflake, before: Snowflake?, limit: Int) async throws -> [Message] {
         return try await client.channelMessages(channel: channel, before: before, limit: UInt32(clamping: limit)).map(Self.message)
     }

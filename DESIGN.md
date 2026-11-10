@@ -39,3 +39,7 @@ Hovering a server, folder, the Home button or "Add a Server" shows its name in a
 ## Sign-in
 
 Sign-in extends this world: centered app name and sign-in title, a high-contrast QR code on a white quiet zone, clear status, mobile instructions, retry action and inline errors. No wallpaper, marketing layout, decorative gradients or additional palette. Keep QR codes sharp and unfiltered. Native keyboard navigation and accessibility labels remain available.
+
+## Pinned messages
+
+The pin toolbar button opens a channel-scoped popover with loading, retry and empty states. Pins are read-only; jumping to a message and pin management are not yet available.

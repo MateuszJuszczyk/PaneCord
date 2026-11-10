@@ -630,6 +630,28 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    pub async fn channel_pins(&self, channel: u64) -> Result<Vec<MessageView>, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        let navigation = self.navigation.clone();
+        let account = self.account.clone();
+        rt().spawn(async move {
+            let messages = rest
+                .pins(channel)
+                .await
+                .map_err(|error| rest_error(error, &changes))?;
+            let projector = Projector {
+                navigation: &navigation,
+                account: &account,
+            };
+            Ok(messages
+                .iter()
+                .map(|message| projector.project(message))
+                .collect())
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     pub async fn send_chat_message(
         &self,
         channel: u64,

@@ -43,6 +43,11 @@ public actor MockDiscordClient: DiscordClientService {
         return world.members[guild] ?? []
     }
 
+    public func pins(channel: Snowflake) async throws -> [Message] {
+        try await delay()
+        return Array(try history(channel).suffix(3).reversed())
+    }
+
     public func messages(channel: Snowflake, before: Snowflake?, limit: Int) async throws -> [Message] {
         try await delay()
         let all = try history(channel)

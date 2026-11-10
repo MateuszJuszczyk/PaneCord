@@ -4,6 +4,7 @@ public struct RootView: View {
     @Environment(AppModel.self) private var model
     @FocusState private var isSearchFocused: Bool
     @State private var isSearchExpanded = false
+    @State private var showingPins = false
     public init() {}
 
     public var body: some View {
@@ -50,11 +51,19 @@ public struct RootView: View {
             ToolbarSpacer(.flexible, placement: .primaryAction)
             ToolbarItemGroup(placement: .primaryAction) {
                 Button("Threads", systemImage: "number.square") {}
-                    .help("Threads")
+                    .disabled(true)
+                    .help("Threads are not available yet")
                 Button("Notifications", systemImage: "bell") {}
-                    .help("Notification Settings")
-                Button("Pinned Messages", systemImage: "pin") {}
-                    .help("Pinned Messages")
+                    .disabled(true)
+                    .help("Notification settings are not available yet")
+                Button("Pinned Messages", systemImage: "pin") { showingPins = true }
+                    .disabled(model.selectedChannelID == nil)
+                    .popover(isPresented: $showingPins, arrowEdge: .bottom) {
+                        if let channel = model.selectedChannelID {
+                            PinnedMessagesView(channel: channel, service: model.service)
+                                .id(channel)
+                        }
+                    }
             }
             ToolbarItem(placement: .primaryAction) {
                 Button("Member List", systemImage: "person.2") {
