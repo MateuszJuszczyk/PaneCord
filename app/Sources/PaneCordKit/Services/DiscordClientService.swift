@@ -15,6 +15,8 @@ public protocol DiscordClientService: Sendable {
     /// Messages older than `before` (or newest when nil), ascending by id, at most `limit`.
     func messages(channel: Snowflake, before: Snowflake?, limit: Int) async throws -> [Message]
     func activeThreads(guild: Snowflake, parent: Snowflake) async throws -> [Channel]
+    func readChannelNotifications(guild: Snowflake, channel: Snowflake) async throws -> ChannelNotificationSettings
+    func updateChannelNotifications(guild: Snowflake, channel: Snowflake, messageNotifications: UInt64?, muted: Bool?) async throws -> ChannelNotificationSettings
     func pins(channel: Snowflake) async throws -> [Message]
     func members(guild: Snowflake) async throws -> [Member]
     func sendMessage(channel: Snowflake, draft: MessageDraft) async throws -> Message
@@ -45,4 +47,17 @@ public extension DiscordClientService {
     func searchMessages(_ query: SearchQuery, scope: SearchScope) async throws -> SearchResultsPage {
         throw MessageSearchError.notImplemented
     }
+}
+
+public struct ChannelNotificationSettings: Equatable, Sendable {
+    public var known: Bool
+    public var messageNotifications: UInt64?
+    public var muted: Bool?
+    public var guildMessageNotifications: UInt64?
+    public var guildMuted: Bool?
+}
+
+public extension DiscordClientService {
+    func readChannelNotifications(guild: Snowflake, channel: Snowflake) async throws -> ChannelNotificationSettings { throw MessageSearchError.notImplemented }
+    func updateChannelNotifications(guild: Snowflake, channel: Snowflake, messageNotifications: UInt64?, muted: Bool?) async throws -> ChannelNotificationSettings { throw MessageSearchError.notImplemented }
 }

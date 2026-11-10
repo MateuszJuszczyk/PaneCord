@@ -66,6 +66,15 @@ public actor CoreDiscordClient: DiscordClientService {
         }
     }
     public func privateChannels() async throws -> [PrivateChannel] { Self.privateChannels(client.accountProjection()) }
+    private func notificationSettings(_ value: ChannelNotificationSettingsView) -> ChannelNotificationSettings {
+        ChannelNotificationSettings(known: value.known, messageNotifications: value.messageNotifications, muted: value.muted, guildMessageNotifications: value.guildMessageNotifications, guildMuted: value.guildMuted)
+    }
+    public func readChannelNotifications(guild: Snowflake, channel: Snowflake) async throws -> ChannelNotificationSettings {
+        notificationSettings(try await client.readChannelNotifications(guild: guild, channel: channel))
+    }
+    public func updateChannelNotifications(guild: Snowflake, channel: Snowflake, messageNotifications: UInt64?, muted: Bool?) async throws -> ChannelNotificationSettings {
+        notificationSettings(try await client.updateChannelNotifications(guild: guild, channel: channel, messageNotifications: messageNotifications, muted: muted))
+    }
     public func pins(channel: Snowflake) async throws -> [Message] {
         try await client.channelPins(channel: channel).map(Self.message)
     }

@@ -10,6 +10,7 @@ public actor MockDiscordClient: DiscordClientService {
     /// When true, `sendMessage` throws (used by tests and to demo the failed state).
     public var failSends = false
 
+    private var notificationSettings: [Snowflake: [Snowflake: ChannelNotificationSettings]] = [:]
     private let world: World
     private var messageCache: [Snowflake: [Message]] = [:]
     private var sendSequence: UInt64 = 0
@@ -49,6 +50,17 @@ public actor MockDiscordClient: DiscordClientService {
         return world.members[guild] ?? []
     }
 
+    public func readChannelNotifications(guild: Snowflake, channel: Snowflake) async throws -> ChannelNotificationSettings {
+        try await delay()
+        return notificationSettings[guild]?[channel] ?? ChannelNotificationSettings(known: true, messageNotifications: nil, muted: nil, guildMessageNotifications: 1, guildMuted: false)
+    }
+    public func updateChannelNotifications(guild: Snowflake, channel: Snowflake, messageNotifications: UInt64?, muted: Bool?) async throws -> ChannelNotificationSettings {
+        var settings = try await readChannelNotifications(guild: guild, channel: channel)
+        if let messageNotifications { settings.messageNotifications = messageNotifications }
+        if let muted { settings.muted = muted }
+        notificationSettings[guild, default: [:]][channel] = settings
+        return settings
+    }
     public func pins(channel: Snowflake) async throws -> [Message] {
         try await delay()
         return Array(try history(channel).suffix(3).reversed())

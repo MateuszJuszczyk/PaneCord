@@ -4,6 +4,7 @@ public struct RootView: View {
     @Environment(AppModel.self) private var model
     @FocusState private var isSearchFocused: Bool
     @State private var isSearchExpanded = false
+    @State private var showingNotifications = false
     @State private var showingPins = false
     @State private var showingThreads = false
     public init() {}
@@ -58,9 +59,15 @@ public struct RootView: View {
                             ThreadsView(guild: channel.guildID, parent: channel.id, service: model.service, isPresented: $showingThreads).id(channel.id)
                         }
                     }
-                Button("Notifications", systemImage: "bell") {}
-                    .disabled(true)
-                    .help("Notification settings are not available yet")
+                Button("Notifications", systemImage: "bell") { showingNotifications = true }
+                    .disabled(model.selectedChannel == nil)
+                    .help(model.selectedChannel == nil ? "Notifications are available for server channels only" : "Channel notification settings")
+                    .popover(isPresented: $showingNotifications, arrowEdge: .bottom) {
+                        if let channel = model.selectedChannel {
+                            ChannelNotificationsView(guild: channel.guildID, channel: channel.id, service: model.service)
+                                .id(channel.id)
+                        }
+                    }
                 Button("Pinned Messages", systemImage: "pin") { showingPins = true }
                     .disabled(model.selectedChannelID == nil)
                     .popover(isPresented: $showingPins, arrowEdge: .bottom) {

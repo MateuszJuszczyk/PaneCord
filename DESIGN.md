@@ -43,3 +43,7 @@ Sign-in extends this world: centered app name and sign-in title, a high-contrast
 ## Pinned messages
 
 The pin toolbar button opens a channel-scoped popover with loading, retry and empty states. Pins are read-only; jumping to a message and pin management are not yet available.
+
+## Channel notification settings
+
+The toolbar bell opens a server-channel popover. It reads the projected settings before allowing changes, presents unknown and error states with retry, and saves message level and mute changes independently. Direct messages are unsupported.
