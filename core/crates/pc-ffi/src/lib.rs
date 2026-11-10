@@ -55,6 +55,33 @@ pub struct Badge {
     pub unread: bool,
     pub mentions: u32,
 }
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ChannelNotificationSettingsView {
+    pub known: bool,
+    pub message_notifications: Option<u64>,
+    pub muted: Option<bool>,
+    pub guild_message_notifications: Option<u64>,
+    pub guild_muted: Option<bool>,
+}
+
+fn project_channel_notifications(
+    snapshot: &pc_account::AccountSnapshot,
+    guild: u64,
+    channel: u64,
+) -> ChannelNotificationSettingsView {
+    let settings = snapshot.guild_notifications.get(&guild.to_string());
+    let channel_settings = settings.and_then(|g| g.channel_overrides.get(&channel.to_string()));
+    ChannelNotificationSettingsView {
+        known: settings.is_some(),
+        message_notifications: channel_settings
+            .and_then(|c| c.message_notifications.map(|v| v.raw())),
+        muted: channel_settings.and_then(|c| c.muted),
+        guild_message_notifications: settings
+            .and_then(|g| g.message_notifications.map(|v| v.raw())),
+        guild_muted: settings.and_then(|g| g.muted),
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, uniffi::Enum)]
 pub enum MessageOp {
     Upsert { message: MessageView },
@@ -443,6 +470,7 @@ impl PaneClient {
                                     | "USER_UPDATE"
                                     | "SESSIONS_REPLACE"
                                     | "USER_SETTINGS_UPDATE"
+                                    | "USER_GUILD_SETTINGS_UPDATE"
                                     | "USER_SETTINGS_PROTO_UPDATE"
                                     | "CHANNEL_CREATE"
                                     | "CHANNEL_UPDATE"
@@ -572,6 +600,73 @@ impl PaneClient {
                 .user(&id.to_string())
                 .and_then(project_user)
                 .unwrap_or_else(|| user.into()))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    pub async fn read_channel_notifications(
+        &self,
+        guild: u64,
+        channel: u64,
+    ) -> Result<ChannelNotificationSettingsView, CoreError> {
+        let _rest = self.rest_client()?;
+        let account = self.account.clone();
+        rt().spawn(async move {
+            Ok(project_channel_notifications(
+                &account.snapshot(),
+                guild,
+                channel,
+            ))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    pub async fn update_channel_notifications(
+        &self,
+        guild: u64,
+        channel: u64,
+        message_notifications: Option<u64>,
+        muted: Option<bool>,
+    ) -> Result<ChannelNotificationSettingsView, CoreError> {
+        if message_notifications.is_some_and(|level| level > 3) {
+            return Err(CoreError::InvalidState {
+                message: "notification level must be between 0 and 3".into(),
+            });
+        }
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        let account = self.account.clone();
+        rt().spawn(async move {
+            let value = rest
+                .update_channel_notifications(
+                    guild,
+                    channel,
+                    message_notifications.map(pc_account::NotificationLevel::from_raw),
+                    muted,
+                )
+                .await
+                .map_err(|error| rest_error(error, &changes))?;
+            let id = value.get("guild_id").and_then(|v| {
+                v.as_str()
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .or_else(|| v.as_u64())
+            });
+            if id != Some(guild) {
+                return Err(CoreError::InvalidState {
+                    message: "invalid guild settings response".into(),
+                });
+            }
+            account
+                .apply_dispatch("USER_GUILD_SETTINGS_UPDATE", value)
+                .map_err(|_| CoreError::InvalidState {
+                    message: "invalid guild settings response".into(),
+                })?;
+            changes.push(pc_store::Change::AccountInvalidated);
+            Ok(project_channel_notifications(
+                &account.snapshot(),
+                guild,
+                channel,
+            ))
         })
         .await
         .map_err(|_| CoreError::Cancelled)?
@@ -1494,5 +1589,27 @@ fn convert_change(v: pc_store::Change, p: &Projector<'_>) -> Change {
         pc_store::Change::TokenRefreshed { token } => Change::TokenRefreshed { token },
         pc_store::Change::SessionInvalid { reason } => Change::SessionInvalid { reason },
         pc_store::Change::AuthInvalid => Change::AuthInvalid,
+    }
+}
+
+#[cfg(test)]
+mod notification_projection_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn projects_missing_inherited_and_updated_settings() {
+        let account = pc_account::AccountState::default();
+        assert!(!project_channel_notifications(&account.snapshot(), 1, 2).known);
+        account.apply_dispatch("USER_GUILD_SETTINGS_UPDATE", json!({"guild_id":"1","message_notifications":1,"muted":false,"channel_overrides":[]})).unwrap();
+        let inherited = project_channel_notifications(&account.snapshot(), 1, 2);
+        assert!(inherited.known);
+        assert_eq!(inherited.message_notifications, None);
+        assert_eq!(inherited.guild_message_notifications, Some(1));
+        account.apply_dispatch("USER_GUILD_SETTINGS_UPDATE", json!({"guild_id":"1","channel_overrides":[{"channel_id":"2","message_notifications":99,"muted":true}]})).unwrap();
+        let updated = project_channel_notifications(&account.snapshot(), 1, 2);
+        assert_eq!(updated.message_notifications, Some(99));
+        assert_eq!(updated.muted, Some(true));
+        assert_eq!(updated.guild_muted, Some(false));
     }
 }
