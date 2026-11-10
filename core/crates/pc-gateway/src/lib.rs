@@ -39,6 +39,7 @@ pub enum Event {
     Dispatch(GatewayPayload),
     Disconnected,
     SessionInvalid,
+    ProjectionReady(tokio::sync::oneshot::Sender<()>),
 }
 #[derive(Default)]
 struct HeartbeatState {
@@ -60,9 +61,14 @@ pub async fn run(
     properties: Value,
     output: mpsc::Sender<Event>,
     mut stop: watch::Receiver<bool>,
+    selection: watch::Receiver<Option<(u64, u64)>>,
 ) -> Result<(), Error> {
     let mut resume = Resume::default();
     let mut failures = 0u32;
+    let mut subscription = Subscription {
+        selection,
+        sent: None,
+    };
     loop {
         emit(
             &output,
@@ -77,7 +83,7 @@ pub async fn run(
         let result = tokio::select! {
             biased;
             _ = cancelled(&mut stop) => return Ok(()),
-            result = connection(&*connector, &token, &properties, &mut resume, &output, &mut connection_stop) => result,
+            result = connection(&*connector, &token, &properties, &mut resume, &output, &mut connection_stop, &mut subscription) => result,
         };
         match result {
             Err(Error::AuthInvalid) => return Err(Error::AuthInvalid),
@@ -109,6 +115,11 @@ pub async fn run(
     }
 }
 
+struct Subscription {
+    selection: watch::Receiver<Option<(u64, u64)>>,
+    sent: Option<(u64, u64)>,
+}
+
 async fn connection(
     connector: &dyn WsConnector,
     token: &str,
@@ -116,6 +127,7 @@ async fn connection(
     resume: &mut Resume,
     output: &mpsc::Sender<Event>,
     stop: &mut watch::Receiver<bool>,
+    subscription: &mut Subscription,
 ) -> Result<(), Error> {
     let conn = timeout(
         Duration::from_secs(30),
@@ -155,10 +167,17 @@ async fn connection(
         _ => json!({"op":2,"d":{"token":token,"properties":properties,"compress":false}}),
     };
     send(&socket.sender(), identify).await?;
+    let mut ready = false;
     loop {
         let payload = tokio::select! {
             biased;
             result = &mut heartbeat.0 => return result.map_err(|_| Error::Cancelled)?,
+            changed = subscription.selection.changed(), if ready => {
+                if changed.is_err() { return Err(Error::Cancelled); }
+                let desired = *subscription.selection.borrow_and_update();
+                update_selection(&socket.sender(), &mut subscription.sent, desired, false).await?;
+                continue;
+            },
             result = receive(&mut socket, &mut decoder) => result?,
         };
         match payload.op {
@@ -187,7 +206,17 @@ async fn connection(
                     Some("RESUMED") => emit(output, Event::Ready, stop).await?,
                     _ => {}
                 }
+                let became_ready = matches!(payload.t.as_deref(), Some("READY" | "RESUMED"));
                 emit(output, Event::Dispatch(payload), stop).await?;
+                if became_ready {
+                    let (ack, wait) = tokio::sync::oneshot::channel();
+                    emit(output, Event::ProjectionReady(ack), stop).await?;
+                    wait.await.map_err(|_| Error::Cancelled)?;
+                    ready = true;
+                    let desired = *subscription.selection.borrow_and_update();
+                    update_selection(&socket.sender(), &mut subscription.sent, desired, true)
+                        .await?;
+                }
             }
             1 => {
                 let seq = {
@@ -208,6 +237,34 @@ async fn connection(
             _ => {}
         }
     }
+}
+
+async fn update_selection(
+    sender: &GatewaySender,
+    sent: &mut Option<(u64, u64)>,
+    desired: Option<(u64, u64)>,
+    replay: bool,
+) -> Result<(), Error> {
+    if !replay && *sent == desired {
+        return Ok(());
+    }
+    let mut subscriptions = serde_json::Map::new();
+    if let Some((guild, _)) = *sent
+        && desired.is_none_or(|(new_guild, _)| new_guild != guild)
+    {
+        subscriptions.insert(guild.to_string(), json!({"channels":{}}));
+    }
+    if let Some((guild, channel)) = desired {
+        subscriptions.insert(
+            guild.to_string(),
+            json!({"typing":true,"activities":true,"threads":true,"channels":{channel.to_string(): [[0,99]]}}),
+        );
+    }
+    if !subscriptions.is_empty() {
+        send(sender, json!({"op":37,"d":{"subscriptions":subscriptions}})).await?;
+    }
+    *sent = desired;
+    Ok(())
 }
 
 fn resume_url(value: &str) -> Result<String, Error> {
@@ -442,12 +499,14 @@ mod tests {
         let (conn, tx, mut sent) = fake();
         let (events, mut received) = mpsc::channel(32);
         let (stop, receiver) = watch::channel(false);
+        let (_selection, selection_rx) = watch::channel(None);
         let task = tokio::spawn(run(
             Arc::new(Connector(conn.clone())),
             "test-token".into(),
             json!({}),
             events,
             receiver,
+            selection_rx,
         ));
         input(&tx, json!({"op":10,"d":{"heartbeat_interval":10000}})).await;
         let identify = loop {
@@ -468,6 +527,11 @@ mod tests {
         ));
         assert!(matches!(received.recv().await, Some(Event::Ready)));
         assert!(matches!(received.recv().await, Some(Event::Dispatch(_))));
+        if let Some(Event::ProjectionReady(ack)) = received.recv().await {
+            ack.send(()).unwrap();
+        } else {
+            panic!("expected projection acknowledgement");
+        }
         input(&tx, json!({"op":7})).await;
         assert!(matches!(received.recv().await, Some(Event::Disconnected)));
         assert!(matches!(
@@ -492,6 +556,116 @@ mod tests {
         assert!(matches!(task.await.unwrap(), Err(Error::AuthInvalid)));
         assert!(conn.closes.lock().unwrap().iter().all(|code| *code == 4000));
         drop(stop);
+    }
+    #[tokio::test]
+    async fn member_subscription_tracks_selection_and_replays_after_resume() {
+        let (conn, tx, mut sent) = fake();
+        let (events, mut received) = mpsc::channel(32);
+        let (stop, receiver) = watch::channel(false);
+        let (select, selection) = watch::channel(Some((1, 2)));
+        let task = tokio::spawn(run(
+            Arc::new(Connector(conn)),
+            "token".into(),
+            json!({}),
+            events,
+            receiver,
+            selection,
+        ));
+        input(&tx, json!({"op":10,"d":{"heartbeat_interval":300000}})).await;
+        loop {
+            if sent.recv().await.unwrap()["op"] == 2 {
+                break;
+            }
+        }
+        input(
+            &tx,
+            json!({"op":0,"t":"READY","s":1,"d":{"session_id":"session"}}),
+        )
+        .await;
+        assert!(matches!(
+            received.recv().await,
+            Some(Event::Connecting { .. })
+        ));
+        assert!(matches!(received.recv().await, Some(Event::Ready)));
+        assert!(matches!(received.recv().await, Some(Event::Dispatch(_))));
+        if let Some(Event::ProjectionReady(ack)) = received.recv().await {
+            ack.send(()).unwrap();
+        } else {
+            panic!("expected projection acknowledgement");
+        }
+        let expected = json!({"op":37,"d":{"subscriptions":{"1":{"typing":true,"activities":true,"threads":true,"channels":{"2":[[0,99]]}}}}});
+        loop {
+            let value = sent.recv().await.unwrap();
+            if value["op"] == 37 {
+                assert_eq!(value, expected);
+                break;
+            }
+        }
+        select.send_replace(Some((1, 5)));
+        loop {
+            let value = sent.recv().await.unwrap();
+            if value["op"] == 37 {
+                assert_eq!(
+                    value["d"]["subscriptions"]["1"]["channels"],
+                    json!({"5":[[0,99]]})
+                );
+                break;
+            }
+        }
+        select.send_replace(Some((3, 4)));
+        loop {
+            let value = sent.recv().await.unwrap();
+            if value["op"] == 37 {
+                assert_eq!(
+                    value,
+                    json!({"op":37,"d":{"subscriptions":{"1":{"channels":{}},"3":{"typing":true,"activities":true,"threads":true,"channels":{"4":[[0,99]]}}}}})
+                );
+                break;
+            }
+        }
+        input(&tx, json!({"op":7})).await;
+        assert!(matches!(received.recv().await, Some(Event::Disconnected)));
+        assert!(matches!(
+            received.recv().await,
+            Some(Event::Connecting { resuming: true })
+        ));
+        input(&tx, json!({"op":10,"d":{"heartbeat_interval":300000}})).await;
+        loop {
+            if sent.recv().await.unwrap()["op"] == 6 {
+                break;
+            }
+        }
+        input(&tx, json!({"op":0,"t":"RESUMED","s":2,"d":{}})).await;
+        assert!(matches!(received.recv().await, Some(Event::Ready)));
+        assert!(matches!(received.recv().await, Some(Event::Dispatch(_))));
+        if let Some(Event::ProjectionReady(ack)) = received.recv().await {
+            ack.send(()).unwrap();
+        } else {
+            panic!("expected projection acknowledgement");
+        }
+        loop {
+            let value = sent.recv().await.unwrap();
+            if value["op"] == 37 {
+                assert_eq!(
+                    value["d"]["subscriptions"]["3"]["channels"]["4"],
+                    json!([[0, 99]])
+                );
+                break;
+            }
+        }
+        select.send_replace(None);
+        loop {
+            let value = sent.recv().await.unwrap();
+            if value["op"] == 37 {
+                assert_eq!(
+                    value,
+                    json!({"op":37,"d":{"subscriptions":{"3":{"channels":{}}}}})
+                );
+                break;
+            }
+        }
+        stop.send(true).unwrap();
+        task.await.unwrap().unwrap();
     }
     #[tokio::test(start_paused = true)]
     async fn heartbeat_requires_ack_and_carries_latest_sequence() {
@@ -519,12 +693,14 @@ mod tests {
         let (conn, _tx, _sent) = fake();
         let (events, mut rx) = mpsc::channel(1);
         let (stop, receiver) = watch::channel(false);
+        let (_selection, selection_rx) = watch::channel(None);
         let task = tokio::spawn(run(
             Arc::new(Connector(conn.clone())),
             "token".into(),
             json!({}),
             events,
             receiver,
+            selection_rx,
         ));
         rx.recv().await.unwrap();
         tokio::task::yield_now().await;

@@ -609,10 +609,15 @@ fn legacy(s: &mut AccountSnapshot, v: &Value) {
 }
 impl AccountState {
     pub fn select_member_list(&self, guild_id: &str, channel_id: &str) {
-        self.inner
-            .write()
-            .expect("account lock poisoned")
-            .selected_member_list = Some(MemberList {
+        let mut state = self.inner.write().expect("account lock poisoned");
+        if state
+            .selected_member_list
+            .as_ref()
+            .is_some_and(|list| list.guild_id == guild_id && list.channel_id == channel_id)
+        {
+            return;
+        }
+        state.selected_member_list = Some(MemberList {
             guild_id: guild_id.into(),
             channel_id: channel_id.into(),
             ..Default::default()
@@ -691,7 +696,13 @@ impl AccountState {
             own_sessions(&mut s, sessions);
         }
         sort(&mut s);
-        *self.inner.write().map_err(|e| e.to_string())? = s;
+        let mut current = self.inner.write().map_err(|e| e.to_string())?;
+        s.selected_member_list = current.selected_member_list.take().map(|list| MemberList {
+            guild_id: list.guild_id,
+            channel_id: list.channel_id,
+            ..Default::default()
+        });
+        *current = s;
         Ok(())
     }
     pub fn apply_dispatch(&self, name: &str, v: Value) -> Result<(), String> {
@@ -974,6 +985,30 @@ mod member_tests {
         assert_eq!(list.items[&0], MemberListItem::Member("new".into()));
         assert!(!list.items.contains_key(&100));
         assert!(!snapshot.users.contains_key("100"));
+    }
+    #[test]
+    fn selection_survives_ready_but_resets_list_and_same_selection_is_stable() {
+        let s = AccountState::default();
+        s.select_member_list("g", "c");
+        s.apply_dispatch("GUILD_MEMBER_LIST_UPDATE", json!({"guild_id":"g","id":"old","member_count":1,"ops":[{"op":"SYNC","range":[0,0],"items":[{"member":{"user":{"id":"u"}}}]}]})).unwrap();
+        s.select_member_list("g", "c");
+        assert_eq!(
+            s.snapshot()
+                .selected_member_list
+                .unwrap()
+                .list_id
+                .as_deref(),
+            Some("old")
+        );
+        s.apply_ready(json!({})).unwrap();
+        let list = s.snapshot().selected_member_list.unwrap();
+        assert_eq!(
+            (list.guild_id.as_str(), list.channel_id.as_str()),
+            ("g", "c")
+        );
+        assert!(list.list_id.is_none());
+        assert!(list.member_count.is_none());
+        assert!(list.items.is_empty());
     }
     #[test]
     fn sparse_list_operations_and_member_updates() {

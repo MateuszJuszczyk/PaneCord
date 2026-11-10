@@ -7,6 +7,20 @@ struct MemberListView: View {
         let sections = Self.sections(model.currentMembers)
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 1, pinnedViews: []) {
+                if let error = model.memberLoadError {
+                    Text(error).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                    Button("Retry") { Task { await model.refreshMembers() } }
+                } else if model.memberPresentation?.isLoading == true {
+                    HStack { ProgressView().controlSize(.small); Text("Loading members…").font(.caption) }
+                        .padding(10)
+                }
+                if model.memberPresentation?.isPartial == true {
+                    Text("Partial member list · first 100 positions")
+                        .font(.caption).foregroundStyle(.secondary).padding(10)
+                }
+                if sections.isEmpty && model.memberPresentation?.isLoading == false && model.memberLoadError == nil {
+                    Text("No members loaded").font(.caption).foregroundStyle(.secondary).padding(10)
+                }
                 ForEach(sections, id: \.title) { section in
                     Text("\(section.title.uppercased()) — \(section.members.count)")
                         .font(.system(size: 11, weight: .semibold))
@@ -29,7 +43,8 @@ struct MemberListView: View {
     struct Section { let title: String; let members: [Member]; let isOffline: Bool }
 
     static func sections(_ members: [Member]) -> [Section] {
-        let online = members.filter { $0.user.status != .offline }
+        let online = members.filter { $0.user.status != .offline && $0.user.status != .unknown }
+        let unknown = members.filter { $0.user.status == .unknown }
         let offline = members.filter { $0.user.status == .offline }
         var result: [Section] = []
         let hoisted = Dictionary(grouping: online.filter { $0.hoistRole != nil }) { $0.hoistRole! }
@@ -39,6 +54,7 @@ struct MemberListView: View {
         let rest = online.filter { $0.hoistRole == nil }.sorted { $0.displayName < $1.displayName }
         if !rest.isEmpty { result.append(Section(title: "Online", members: rest, isOffline: false)) }
         if !offline.isEmpty { result.append(Section(title: "Offline", members: offline.sorted { $0.displayName < $1.displayName }, isOffline: true)) }
+        if !unknown.isEmpty { result.append(Section(title: "Presence unknown", members: unknown.sorted { $0.displayName < $1.displayName }, isOffline: false)) }
         return result
     }
 }

@@ -19,6 +19,8 @@ public protocol DiscordClientService: Sendable {
     func updateChannelNotifications(guild: Snowflake, channel: Snowflake, messageNotifications: UInt64?, muted: Bool?) async throws -> ChannelNotificationSettings
     func pins(channel: Snowflake) async throws -> [Message]
     func members(guild: Snowflake) async throws -> [Member]
+    func selectMembers(guild: Snowflake?, channel: Snowflake?) async
+    func memberPresentation(guild: Snowflake, channel: Snowflake) async throws -> MemberPresentation
     func sendMessage(channel: Snowflake, draft: MessageDraft) async throws -> Message
     /// Discord message search (`GET /guilds/{id}/messages/search` or `/channels/{id}/messages/search`), newest first.
     func searchMessages(_ query: SearchQuery, scope: SearchScope) async throws -> SearchResultsPage
@@ -60,4 +62,20 @@ public struct ChannelNotificationSettings: Equatable, Sendable {
 public extension DiscordClientService {
     func readChannelNotifications(guild: Snowflake, channel: Snowflake) async throws -> ChannelNotificationSettings { throw MessageSearchError.notImplemented }
     func updateChannelNotifications(guild: Snowflake, channel: Snowflake, messageNotifications: UInt64?, muted: Bool?) async throws -> ChannelNotificationSettings { throw MessageSearchError.notImplemented }
+}
+
+/// A channel-scoped window, not an assertion that the whole guild is loaded.
+public struct MemberPresentation: Sendable {
+    public var members: [Member]
+    public var isLoading: Bool
+    public var isPartial: Bool
+    public init(members: [Member], isLoading: Bool = false, isPartial: Bool = false) {
+        self.members = members; self.isLoading = isLoading; self.isPartial = isPartial
+    }
+}
+public extension DiscordClientService {
+    func selectMembers(guild: Snowflake?, channel: Snowflake?) async {}
+    func memberPresentation(guild: Snowflake, channel: Snowflake) async throws -> MemberPresentation {
+        MemberPresentation(members: try await members(guild: guild))
+    }
 }

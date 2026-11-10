@@ -82,7 +82,36 @@ public actor CoreDiscordClient: DiscordClientService {
     public func messages(channel: Snowflake, before: Snowflake?, limit: Int) async throws -> [Message] {
         return try await client.channelMessages(channel: channel, before: before, limit: UInt32(clamping: limit)).map(Self.message)
     }
-    public func members(guild: Snowflake) async throws -> [Member] { [] }
+    public func selectMembers(guild: Snowflake?, channel: Snowflake?) async {
+        if let guild, let channel { client.selectMemberList(guildId: guild, channelId: channel) }
+        else { client.clearMemberList() }
+    }
+    public func members(guild: Snowflake) async throws -> [Member] {
+        let snapshot = client.guildMembers(guildId: guild)
+        return snapshot.knownMembers.compactMap { Self.member($0, roles: snapshot.roles ?? []) }
+    }
+    public func memberPresentation(guild: Snowflake, channel: Snowflake) async throws -> MemberPresentation {
+        guard let list = client.memberList(), list.guildId == guild, list.channelId == channel else {
+            return MemberPresentation(members: [], isLoading: true, isPartial: true)
+        }
+        let roles = client.guildMembers(guildId: guild).roles ?? []
+        var seen: Set<Snowflake> = []
+        let members = list.slots.compactMap { slot -> Member? in
+            guard case .member(let value) = slot.item, seen.insert(value.userId).inserted else { return nil }
+            return Self.member(value, roles: roles)
+        }
+        return MemberPresentation(members: members, isLoading: list.loading, isPartial: list.partial)
+    }
+    nonisolated static func member(_ value: MemberView, roles: [MemberRole]) -> Member? {
+        guard let accountUser = value.user else { return nil }
+        var user = Self.user(accountUser)
+        if let avatar = value.guildAvatarUrl.flatMap(URL.init(string:)) { user.avatarURL = avatar }
+        let ids = Set(value.roleIds)
+        let projectedRoles = roles.filter { ids.contains($0.id) }.map {
+            Role(id: $0.id, name: $0.name ?? "Role", color: $0.color.flatMap { UInt32(exactly: $0) }.flatMap { $0 == 0 ? nil : $0 }, position: Int(clamping: $0.position ?? 0), isHoisted: false)
+        }
+        return Member(user: user, nickname: value.nick, roles: projectedRoles)
+    }
     public func sendMessage(channel: Snowflake, draft: MessageDraft) async throws -> Message {
         Self.message(try await client.sendChatMessage(channel: channel, content: draft.content, nonce: draft.nonce, replyTo: draft.replyTo))
     }

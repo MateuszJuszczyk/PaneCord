@@ -328,6 +328,8 @@ pub struct PaneClient {
     navigation: Arc<pc_store::NavigationStore>,
     account: Arc<pc_account::AccountState>,
     lifecycle: Mutex<Lifecycle>,
+    selection: tokio::sync::watch::Sender<Option<(u64, u64)>>,
+    selection_lock: Mutex<()>,
     rest: Mutex<Option<Arc<pc_http::HttpClient>>>,
     open_channels: Arc<Mutex<std::collections::HashSet<u64>>>,
     messages: Arc<Mutex<pc_store::MessageCache>>,
@@ -472,6 +474,8 @@ impl PaneClient {
             navigation: Arc::new(pc_store::NavigationStore::default()),
             account: Arc::new(pc_account::AccountState::default()),
             lifecycle: Mutex::new(Lifecycle::default()),
+            selection: tokio::sync::watch::channel(None).0,
+            selection_lock: Mutex::new(()),
             rest: Mutex::new(None),
             open_channels: Arc::new(Mutex::new(std::collections::HashSet::new())),
             messages: Arc::new(Mutex::new(pc_store::MessageCache::default())),
@@ -492,6 +496,7 @@ impl PaneClient {
             token.clone(),
         )));
         let (stop, receiver) = tokio::sync::watch::channel(false);
+        let selection = self.selection.subscribe();
         let ws = self.ws.clone();
         let hub = self.hub.clone();
         let navigation = self.navigation.clone();
@@ -508,6 +513,7 @@ impl PaneClient {
                 serde_json::json!({"os":"Mac OS X","browser":"PaneCord","device":"PaneCord"}),
                 tx,
                 receiver,
+                selection,
             ));
             while let Some(event) = rx.recv().await {
                 use pc_gateway::Event;
@@ -526,6 +532,9 @@ impl PaneClient {
                         state: pc_store::ConnectionState::Reconnecting,
                     }),
                     Event::SessionInvalid => {}
+                    Event::ProjectionReady(ack) => {
+                        let _ = ack.send(());
+                    }
                     Event::Dispatch(payload) if payload.t.as_deref() == Some("READY") => {
                         let store = navigation.clone();
                         let changes = hub.clone();
@@ -631,12 +640,16 @@ impl PaneClient {
         Ok(())
     }
     pub fn select_member_list(&self, guild_id: u64, channel_id: u64) {
+        let _guard = self.selection_lock.lock().unwrap();
         self.account
             .select_member_list(&guild_id.to_string(), &channel_id.to_string());
+        self.selection.send_replace(Some((guild_id, channel_id)));
         self.hub.push(pc_store::Change::AccountInvalidated);
     }
     pub fn clear_member_list(&self) {
+        let _guard = self.selection_lock.lock().unwrap();
         self.account.clear_member_list();
+        self.selection.send_replace(None);
         self.hub.push(pc_store::Change::AccountInvalidated);
     }
     pub fn member_list(&self) -> Option<MemberListSnapshot> {

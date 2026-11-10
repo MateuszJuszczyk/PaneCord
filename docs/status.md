@@ -54,7 +54,7 @@ Interfejs powstał najpierw na danych mock. Część kontrolek nadal nic nie rob
 
 - **Puste przyciski:** w kompozytorze „Upload a file”, „Send a gift” i „Emoji”.
 - **Tylko stan lokalny:** przełączniki mikrofonu i wyciszenia dźwięku w panelu konta zmieniają wyłącznie ikonę. Nie ma żadnego voice.
-- **Tylko mock:** interakcje reakcji, lista członków z rolami i statusami, wskaźnik „pisze…” (symulowany wyłącznie dla mocka), liczniki nieprzeczytanych i wzmianek. W prawdziwej sesji lista członków jest pusta i domyślnie ukryta, a znaczniki nieprzeczytanych nie są wyliczane.
+- **Tylko mock:** interakcje reakcji, wskaźnik „pisze…” (symulowany wyłącznie dla mocka), liczniki nieprzeczytanych i wzmianek. Znaczniki nieprzeczytanych nie są jeszcze wyliczane. Lista członków jest podłączona jako częściowe okno pierwszych 100 pozycji; nie oznacza pełnej synchronizacji całej gildii.
 - **Wyszukiwanie wiadomości:** prawdziwy klient jest podłączony do HTTP i FFI. Wyniki zawierają wyłącznie trafienia, paginacja liczy grupy odpowiedzi serwera, a oczekiwanie na indeksowanie jest ograniczone i anulowalne. Filtry przyjmują ID; nazwy użytkowników są rozwiązywane tylko z bieżącego użytkownika i odbiorców DM. Niejednoznaczna lub nieznana nazwa powoduje komunikat. Kliknięcie wyniku otwiera kanał, ale nie ładuje jeszcze okna wokół znalezionej wiadomości. Endpointy nie zostały zweryfikowane na żywym koncie. Lupa rozwija pole; utrata fokusu je zwija, zachowując zapytanie i wyniki. Układ po prawej i zwijanie po utracie fokusu kompilują się, ale wymagają jeszcze sprawdzenia wizualnego.
 
 - **Markdown:** minimalny renderer w Swifcie (tekst i bloki kodu). Crate `pc-markdown` jest pusty.
@@ -66,7 +66,7 @@ Interfejs powstał najpierw na danych mock. Część kontrolek nadal nic nie rob
 - **Logowanie:** brak logowania hasłem i MFA (`PaneClient.login` zwraca `NotImplemented`), brak CAPTCHA w aplikacji. QR wymaga zalogowanej aplikacji mobilnej.
 - **Wiadomości:** brak edycji, usuwania i dodawania reakcji z UI, uploadu załączników, ankiet, forów, ack i read states. Odpowiedź z menu wiadomości ma podgląd, anulowanie i przekazuje `reply_to`; nie sprawdzono jej na żywym koncie. Obrazy, embedy, naklejki i reakcje są renderowane; aktualizacje i usunięcia z gatewaya są przekazywane do osi czasu. Aktywne wątki można otwierać, archiwalne nie są obsługiwane.
 - **Strumień zmian:** typy `Badges`, `Typing`, `TokenRefreshed`, `ChannelListInvalidated` oraz operacje `Remove`/`Pending*`/`WindowReplaced` istnieją w API, ale nic ich jeszcze nie emituje. Lista serwerów i prezentacja konta aktualizują się po eventach; lista kanałów gildii wymaga jeszcze pełnej synchronizacji.
-- **Stan i cache:** brak trwałego cache SQLite, uprawnień i widoczności kanałów (kanały są filtrowane tylko po typie), subskrypcji dużych gildii i listy członków (`GUILD_MEMBER_LIST_UPDATE`), pełnej synchronizacji kanałów po READY. Okno wiadomości trzyma Swift, a nie rdzeń, jak zakłada kontrakt v2.
+- **Stan i cache:** brak trwałego cache SQLite, uprawnień i widoczności kanałów (kanały są filtrowane tylko po typie), pełnej listy członków i subskrypcji wszystkich zakresów dużych gildii, pełnej synchronizacji kanałów po READY. Okno wiadomości trzyma Swift, a nie rdzeń, jak zakłada kontrakt v2.
 - **Cykl życia:** `system_event` (uśpienie, wybudzenie, zmiana sieci) tylko loguje. Aplikacja nie wywołuje `init_logging`, więc nie ma pliku logów.
 - **Poza zakresem obecnej wersji:** voice, video, screen share, powiadomienia macOS, znajomi i relacje, moderacja, multi-account, ustawienia konta.
 - **Dystrybucja:** aplikacja jest podpisana lokalnie ad hoc. Nie ma podpisu Developer ID, notaryzacji, DMG ani auto-update.
@@ -111,4 +111,4 @@ Active guild threads can be opened from the channel toolbar. The list is scoped 
 
 ## Najnowsza partia lokalna
 
-Odpowiedzi i wyszukiwanie mają testy deterministyczne. Projekcja listy członków w `pc-account` obsługuje sparse SYNC/INSERT/UPDATE/DELETE, nicki, avatary i role, ale nie jest jeszcze podłączona do subskrypcji gatewaya, FFI i prawdziwej listy Swift. Nie należy uznawać jej za działającą listę członków w aplikacji.
+Odpowiedzi i wyszukiwanie mają testy deterministyczne. Projekcja listy członków w `pc-account` obsługuje sparse SYNC/INSERT/UPDATE/DELETE, nicki, avatary i role. Swift odczytuje pasujący do kanału snapshot przez FFI i odświeża go po unieważnieniu danych konta. Panel oznacza ładowanie i częściowe dane; nieznana obecność nie jest klasyfikowana jako online. Subskrypcja opcode 37 obejmuje pierwsze 100 pozycji wybranego kanału. Nie sprawdzono jej na żywym koncie; protokół użytkownika jest niestabilny, a spóźnione pierwsze zdarzenie poprzedniego kanału w tej samej gildii nie ma jednoznacznego identyfikatora korelacji.

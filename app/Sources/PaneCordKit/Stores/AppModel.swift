@@ -19,6 +19,8 @@ public final class AppModel {
     public private(set) var privateChannels: [PrivateChannel] = []
     public private(set) var channelsByGuild: [Snowflake: [Channel]] = [:]
     public private(set) var membersByGuild: [Snowflake: [Member]] = [:]
+    public private(set) var memberPresentation: MemberPresentation?
+    public private(set) var memberLoadError: String?
     public var scope: SidebarScope = .home
     public private(set) var selectedChannelID: Snowflake?
     public var collapsedCategories: Set<Snowflake> = []
@@ -98,6 +100,25 @@ public final class AppModel {
         guard accountRefreshGeneration == generation else { return }
         let byID = Dictionary(uniqueKeysWithValues: users.map { ($0.id, $0) })
         for timeline in timelines.values { timeline.updateUsers(byID) }
+        await refreshMembers()
+    }
+
+    public func refreshMembers() async {
+        guard case .guild(let guild) = scope, let channel = selectedChannelID else {
+            memberPresentation = nil; memberLoadError = nil
+            return
+        }
+        let generation = selectionGeneration
+        do {
+            let presentation = try await service.memberPresentation(guild: guild, channel: channel)
+            guard selectionGeneration == generation, selectedChannelID == channel else { return }
+            memberPresentation = presentation
+            membersByGuild[guild] = presentation.members
+            memberLoadError = nil
+        } catch {
+            guard selectionGeneration == generation else { return }
+            memberLoadError = ServiceErrorMessage.text(error)
+        }
     }
 
     // MARK: Lookups
@@ -159,6 +180,9 @@ public final class AppModel {
         let generation = selectionGeneration
         scope = newScope
         selectedChannelID = nil
+        memberPresentation = nil
+        await service.selectMembers(guild: nil, channel: nil)
+        guard selectionGeneration == generation else { return }
         await service.activate(channel: nil)
         guard selectionGeneration == generation else { return }
         if case .guild(let id) = newScope, channelsByGuild[id] == nil {
@@ -199,6 +223,17 @@ public final class AppModel {
         let generation = selectionGeneration
         selectedChannelID = id
         await service.activate(channel: id)
+        guard selectionGeneration == generation else { return }
+        memberLoadError = nil
+        memberPresentation = nil
+        switch scope {
+        case .guild(let guild):
+            membersByGuild[guild] = []
+            await service.selectMembers(guild: guild, channel: id)
+        case .home: await service.selectMembers(guild: nil, channel: nil)
+        }
+        guard selectionGeneration == generation else { return }
+        await refreshMembers()
         guard selectionGeneration == generation else { return }
         lastChannelByScope[scope] = id
         markRead(id)
