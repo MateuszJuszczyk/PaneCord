@@ -29,7 +29,7 @@ Hovering a server, folder, the Home button or "Add a Server" shows its name in a
 
 ## Message search
 
-- The toolbar search field (`.searchable`, toolbar placement, top right) searches messages in the current context: the whole server in a guild, or the open DM / group DM at Home. Its prompt says so ("Search PaneCord", "Search @Name"). ⌘F focuses it; ⌘K stays with the quick switcher.
+- The toolbar search control (top right, initially an icon that expands into a field) searches messages in the current context: the whole server in a guild, or the open DM / group DM at Home. Its prompt says so ("Search PaneCord", "Search @Name"). ⌘F expands and focuses it; Escape collapses it and clears the query. ⌘K stays with the quick switcher.
 - Typed filters (`from:`, `in:`, `has:link|image|file|embed`, `before:`/`after:` with `yyyy-mm-dd`) are parsed into `SearchQuery`. Search suggestions complete keys and values (people, channels, kinds).
 - Submitting opens the results panel in the inspector column, in place of the member list. Both share one column width and one `.panel` veil, so switching between them crossfades the content without moving the chat column or doubling the veil.
 - The panel shows the result count, the filters as removable glass chips (they morph when one is removed), then the results: avatar, name, timestamp, a plain-text excerpt with matches highlighted, and a `#channel` heading for server-wide results. While a new query loads, the previous results stay visible and dimmed, without a spinner flash.

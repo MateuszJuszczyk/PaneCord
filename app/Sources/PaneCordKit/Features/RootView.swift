@@ -3,6 +3,7 @@ import SwiftUI
 public struct RootView: View {
     @Environment(AppModel.self) private var model
     @FocusState private var isSearchFocused: Bool
+    @State private var isSearchExpanded = false
     public init() {}
 
     public var body: some View {
@@ -28,19 +29,6 @@ public struct RootView: View {
                     .inspectorColumnWidth(min: 230, ideal: 300, max: 440)
                 }
         }
-        .searchable(text: $search.text, placement: .toolbar, prompt: Text(model.messageSearchPrompt))
-        .searchSuggestions {
-            ForEach(searchSuggestions) { suggestion in
-                Label {
-                    Text("\(suggestion.title)  \(Text(suggestion.detail).foregroundStyle(.secondary))")
-                } icon: {
-                    Image(systemName: suggestion.symbol)
-                }
-                .searchCompletion(suggestion.completion)
-            }
-        }
-        .searchFocused($isSearchFocused)
-        .onSubmit(of: .search) { runSearch() }
         .onChange(of: search.text) { _, text in
             // Clearing the field (its ⓧ or Esc) closes the results, like Discord.
             if text.isEmpty && search.isPanelVisible { withAnimation(panelAnimation) { search.close() } }
@@ -48,7 +36,7 @@ public struct RootView: View {
         .onChange(of: model.messageSearchScope) { _, _ in
             if search.isPanelVisible { withAnimation(panelAnimation) { search.close() } }
         }
-        .onChange(of: search.focusRequest) { isSearchFocused = true }
+        .onChange(of: search.focusRequest) { expandSearch() }
         .safeAreaInset(edge: .top, spacing: 0) {
             if let error = model.loadError {
                 GlassStatusBanner(message: error, isRetryDisabled: model.isBootstrapping) {
@@ -59,6 +47,7 @@ public struct RootView: View {
         .navigationTitle(title)
         .navigationSubtitle(subtitle)
         .toolbar {
+            ToolbarSpacer(.flexible, placement: .primaryAction)
             ToolbarItemGroup(placement: .primaryAction) {
                 Button("Threads", systemImage: "number.square") {}
                     .help("Threads")
@@ -80,6 +69,48 @@ public struct RootView: View {
                 }
                 .help("Show Member List")
             }
+            ToolbarItem(placement: .primaryAction) {
+                if isSearchExpanded {
+                    HStack(spacing: 6) {
+                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                        TextField(model.messageSearchPrompt, text: $search.text)
+                            .textFieldStyle(.plain)
+                            .focused($isSearchFocused)
+                            .onAppear { isSearchFocused = true }
+                            .onSubmit { runSearch() }
+                            .onKeyPress(.escape) {
+                                collapseSearch()
+                                return .handled
+                            }
+                    }
+                    .frame(width: 220)
+                    .popover(isPresented: Binding(
+                        get: { isSearchFocused && !searchSuggestions.isEmpty },
+                        set: { _ in }
+                    ), arrowEdge: .bottom) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(searchSuggestions) { suggestion in
+                                Button {
+                                    search.text = suggestion.completion
+                                    isSearchFocused = true
+                                } label: {
+                                    Label {
+                                        Text("\(suggestion.title)  \(Text(suggestion.detail).foregroundStyle(.secondary))")
+                                    } icon: { Image(systemName: suggestion.symbol) }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                                .buttonStyle(.plain)
+                                .padding(6)
+                            }
+                        }
+                        .padding(6)
+                        .frame(width: 240)
+                    }
+                } else {
+                    Button("Search", systemImage: "magnifyingglass") { expandSearch() }
+                        .help("Search messages (⌘F)")
+                }
+            }
         }
         // Behind-window material for the whole window (sidebar shows it through its glass).
         .background { WindowBackground(style: model.appearance.background) }
@@ -95,6 +126,18 @@ public struct RootView: View {
             }
         }
         .frame(minWidth: 940, minHeight: 600)
+    }
+
+    private func expandSearch() {
+        isSearchExpanded = true
+        isSearchFocused = true
+    }
+
+    private func collapseSearch() {
+        isSearchFocused = false
+        isSearchExpanded = false
+        model.search.text = ""
+        withAnimation(panelAnimation) { model.search.close() }
     }
 
     private var panelAnimation: Animation { .smooth(duration: 0.3) }
