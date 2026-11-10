@@ -21,10 +21,18 @@ pub struct User {
     pub activities: Vec<Activity>,
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Role {
+    pub id: String,
+    pub name: Option<String>,
+    pub color: Option<u64>,
+    pub position: Option<i64>,
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Guild {
     pub id: String,
     pub name: Option<String>,
     pub icon: Option<String>,
+    pub roles: Option<Vec<Role>>,
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PrivateChannel {
@@ -120,7 +128,9 @@ pub enum MemberListItem {
     Member(String),
     Group { id: String, count: u64 },
 }
-/// Sparse indices: missing entries are unloaded, not empty.
+const MEMBER_LIST_LIMIT: usize = 100;
+
+/// Sparse indices in the first 100 slots; missing entries are unloaded, not empty.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MemberList {
     pub guild_id: String,
@@ -220,6 +230,20 @@ fn assign(dst: &mut Option<String>, v: &Value, key: &str) {
     if v.get(key).is_some() {
         *dst = field(v, key);
     }
+}
+fn roles(v: &Value) -> Option<Vec<Role>> {
+    v.get("roles")?.as_array().map(|a| {
+        a.iter()
+            .filter_map(|r| {
+                Some(Role {
+                    id: field(r, "id")?,
+                    name: field(r, "name"),
+                    color: r.get("color").and_then(Value::as_u64),
+                    position: r.get("position").and_then(Value::as_i64),
+                })
+            })
+            .collect()
+    })
 }
 fn user(s: &mut AccountSnapshot, v: &Value) {
     let Some(id) = field(v, "id") else { return };
@@ -357,7 +381,11 @@ fn member_list_update(s: &mut AccountSnapshot, v: &Value) {
                     if b < a || items.len() != b - a + 1 {
                         continue;
                     }
-                    for (i, item) in items.iter().enumerate() {
+                    for (i, item) in items
+                        .iter()
+                        .enumerate()
+                        .take(MEMBER_LIST_LIMIT.saturating_sub(a))
+                    {
                         if let Some(item) = list_item(s, &guild, item) {
                             list.items.insert(a + i, item);
                         } else {
@@ -369,6 +397,9 @@ fn member_list_update(s: &mut AccountSnapshot, v: &Value) {
                     let Some(i) = op.get("index").and_then(index) else {
                         continue;
                     };
+                    if i >= MEMBER_LIST_LIMIT {
+                        continue;
+                    }
                     let Some(item) = op.get("item").and_then(|v| list_item(s, &guild, v)) else {
                         continue;
                     };
@@ -377,7 +408,9 @@ fn member_list_update(s: &mut AccountSnapshot, v: &Value) {
                         .into_iter()
                         .filter_map(|(k, v)| {
                             if k >= i {
-                                k.checked_add(1).filter(|n| *n <= 100_000).map(|n| (n, v))
+                                k.checked_add(1)
+                                    .filter(|n| *n < MEMBER_LIST_LIMIT)
+                                    .map(|n| (n, v))
                             } else {
                                 Some((k, v))
                             }
@@ -612,6 +645,7 @@ impl AccountState {
                             id,
                             name: field(p, "name"),
                             icon: field(p, "icon"),
+                            roles: roles(g).or_else(|| roles(p)),
                         },
                     );
                 }
@@ -720,6 +754,9 @@ impl AccountState {
                     let properties = v.get("properties").unwrap_or(&v);
                     assign(&mut guild.name, properties, "name");
                     assign(&mut guild.icon, properties, "icon");
+                    if let Some(r) = roles(&v).or_else(|| roles(properties)) {
+                        guild.roles = Some(r);
+                    }
                 }
             }
             "GUILD_DELETE" => {
@@ -923,6 +960,21 @@ mod fidelity_tests {
 mod member_tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn list_projection_stays_within_first_hundred_slots() {
+        let s = AccountState::default();
+        s.select_member_list("g", "c");
+        let items: Vec<_> = (0..101)
+            .map(|i| json!({"member":{"user":{"id":i.to_string()}}}))
+            .collect();
+        s.apply_dispatch("GUILD_MEMBER_LIST_UPDATE", json!({"guild_id":"g","id":"list","ops":[{"op":"SYNC","range":[0,100],"items":items},{"op":"INSERT","index":0,"item":{"member":{"user":{"id":"new"}}}}]})).unwrap();
+        let snapshot = s.snapshot();
+        let list = snapshot.selected_member_list.unwrap();
+        assert_eq!(list.items.len(), 100);
+        assert_eq!(list.items[&0], MemberListItem::Member("new".into()));
+        assert!(!list.items.contains_key(&100));
+        assert!(!snapshot.users.contains_key("100"));
+    }
     #[test]
     fn sparse_list_operations_and_member_updates() {
         let s = AccountState::default();

@@ -372,6 +372,90 @@ pub struct NavigationSnapshot {
     pub guilds: Vec<GuildSummary>,
     pub channels: Vec<ChannelSummary>,
 }
+#[derive(Clone, uniffi::Record)]
+pub struct MemberView {
+    pub user_id: u64,
+    pub user: Option<AccountUser>,
+    pub nick: Option<String>,
+    pub guild_avatar_url: Option<String>,
+    pub role_ids: Vec<u64>,
+}
+#[derive(Clone, uniffi::Record)]
+pub struct MemberRole {
+    pub id: u64,
+    pub name: Option<String>,
+    pub color: Option<u64>,
+    pub position: Option<i64>,
+}
+#[derive(Clone, uniffi::Enum)]
+pub enum MemberSlotItem {
+    Member { member: MemberView },
+    Group { id: String, count: u64 },
+}
+#[derive(Clone, uniffi::Record)]
+pub struct MemberSlot {
+    pub index: u32,
+    pub item: MemberSlotItem,
+}
+#[derive(Clone, uniffi::Record)]
+pub struct MemberListSnapshot {
+    pub guild_id: u64,
+    pub channel_id: u64,
+    pub list_id: Option<String>,
+    pub loading: bool,
+    pub partial: bool,
+    pub slot_limit: u32,
+    pub member_count: Option<u64>,
+    pub online_count: Option<u64>,
+    pub slots: Vec<MemberSlot>,
+}
+#[derive(Clone, uniffi::Record)]
+pub struct GuildMembersSnapshot {
+    pub guild_id: u64,
+    pub known_members: Vec<MemberView>,
+    pub roles: Option<Vec<MemberRole>>,
+    pub partial: bool,
+}
+fn project_member(s: &pc_account::AccountSnapshot, guild: u64, id: &str) -> Option<MemberView> {
+    let user_id = id.parse().ok()?;
+    let m = s.members.get(&guild.to_string()).and_then(|m| m.get(id));
+    Some(MemberView { user_id, user: s.users.get(id).and_then(project_user),
+        nick: m.and_then(|m| m.nick.clone()),
+        guild_avatar_url: m.and_then(|m| m.avatar.as_deref()).filter(|h| asset_hash(h)).map(|h| format!("https://cdn.discordapp.com/guilds/{guild}/users/{user_id}/avatars/{h}.webp?size=128")),
+        role_ids: m.map(|m| m.roles.iter().filter_map(|r| r.parse().ok()).collect()).unwrap_or_default() })
+}
+fn project_member_list(s: &pc_account::AccountSnapshot) -> Option<MemberListSnapshot> {
+    let list = s.selected_member_list.as_ref()?;
+    let guild_id = list.guild_id.parse().ok()?;
+    Some(MemberListSnapshot {
+        guild_id,
+        channel_id: list.channel_id.parse().ok()?,
+        list_id: list.list_id.clone(),
+        loading: list.list_id.is_none(),
+        partial: true,
+        slot_limit: 100,
+        member_count: list.member_count,
+        online_count: list.online_count,
+        slots: list
+            .items
+            .iter()
+            .filter_map(|(index, item)| {
+                Some(MemberSlot {
+                    index: u32::try_from(*index).ok()?,
+                    item: match item {
+                        pc_account::MemberListItem::Member(id) => MemberSlotItem::Member {
+                            member: project_member(s, guild_id, id)?,
+                        },
+                        pc_account::MemberListItem::Group { id, count } => MemberSlotItem::Group {
+                            id: id.clone(),
+                            count: *count,
+                        },
+                    },
+                })
+            })
+            .collect(),
+    })
+}
 #[uniffi::export(async_runtime = "tokio")]
 impl PaneClient {
     #[uniffi::constructor]
@@ -482,7 +566,11 @@ impl PaneClient {
                             let _ = account.apply_dispatch(kind, payload.d.clone());
                             if matches!(
                                 kind,
-                                "READY_SUPPLEMENTAL"
+                                "GUILD_MEMBER_LIST_UPDATE"
+                                    | "GUILD_MEMBER_ADD"
+                                    | "GUILD_MEMBER_UPDATE"
+                                    | "GUILD_MEMBER_REMOVE"
+                                    | "READY_SUPPLEMENTAL"
                                     | "PRESENCE_UPDATE"
                                     | "USER_UPDATE"
                                     | "SESSIONS_REPLACE"
@@ -541,6 +629,48 @@ impl PaneClient {
         });
         lifecycle.session = Some(SessionTask { stop, task });
         Ok(())
+    }
+    pub fn select_member_list(&self, guild_id: u64, channel_id: u64) {
+        self.account
+            .select_member_list(&guild_id.to_string(), &channel_id.to_string());
+        self.hub.push(pc_store::Change::AccountInvalidated);
+    }
+    pub fn clear_member_list(&self) {
+        self.account.clear_member_list();
+        self.hub.push(pc_store::Change::AccountInvalidated);
+    }
+    pub fn member_list(&self) -> Option<MemberListSnapshot> {
+        project_member_list(&self.account.snapshot())
+    }
+    pub fn guild_members(&self, guild_id: u64) -> GuildMembersSnapshot {
+        let s = self.account.snapshot();
+        GuildMembersSnapshot {
+            guild_id,
+            partial: true,
+            known_members: s
+                .members
+                .get(&guild_id.to_string())
+                .into_iter()
+                .flat_map(|m| m.keys())
+                .filter_map(|id| project_member(&s, guild_id, id))
+                .collect(),
+            roles: s
+                .guilds
+                .get(&guild_id.to_string())
+                .and_then(|g| g.roles.as_ref())
+                .map(|rs| {
+                    rs.iter()
+                        .filter_map(|r| {
+                            Some(MemberRole {
+                                id: r.id.parse().ok()?,
+                                name: r.name.clone(),
+                                color: r.color,
+                                position: r.position,
+                            })
+                        })
+                        .collect()
+                }),
+        }
     }
     pub fn account_projection(&self) -> AccountProjection {
         project_account(&self.account.snapshot())
@@ -1515,6 +1645,55 @@ mod tests {
         );
         assert_eq!(ops.last(), Some(&MessageOp::Remove { id: 10 }));
         client.shutdown(false).await;
+    }
+    #[test]
+    fn member_projection_preserves_sparse_slots_and_presentation() {
+        let state = pc_account::AccountState::default();
+        state.apply_ready(serde_json::json!({"user":{"id":"1"},"guilds":[{"id":"2","roles":[{"id":"8","name":"Role","color":42}]}]})).unwrap();
+        state.select_member_list("2", "3");
+        assert!(project_member_list(&state.snapshot()).unwrap().loading);
+        state.apply_dispatch("GUILD_MEMBER_LIST_UPDATE", serde_json::json!({"guild_id":"2","id":"x","member_count":10,"ops":[{"op":"SYNC","range":[1,2],"items":[{"group":{"id":"online","count":1}},{"member":{"user":{"id":"4","username":"Name","avatar":"userhash"},"nick":"Nick","avatar":"guildhash","roles":["8"],"presence":{"user":{"id":"4"},"status":"idle"}}}]}]})).unwrap();
+        let mut snapshot = state.snapshot();
+        snapshot
+            .selected_member_list
+            .as_mut()
+            .unwrap()
+            .items
+            .insert(5, pc_account::MemberListItem::Member("9".into()));
+        let view = project_member_list(&snapshot).unwrap();
+        assert!(!view.loading && view.partial);
+        assert_eq!(
+            view.slots.iter().map(|s| s.index).collect::<Vec<_>>(),
+            vec![1, 2, 5]
+        );
+        if let MemberSlotItem::Member { member } = &view.slots[1].item {
+            assert_eq!(member.nick.as_deref(), Some("Nick"));
+            assert!(
+                member
+                    .guild_avatar_url
+                    .as_ref()
+                    .unwrap()
+                    .contains("guildhash")
+            );
+            assert_eq!(
+                member.user.as_ref().unwrap().status.as_deref(),
+                Some("idle")
+            );
+            assert_eq!(member.role_ids, vec![8]);
+        } else {
+            panic!("expected member");
+        }
+        if let MemberSlotItem::Member { member } = &view.slots[2].item {
+            assert!(member.user.is_none());
+        } else {
+            panic!("expected member");
+        }
+        assert_eq!(
+            snapshot.guilds["2"].roles.as_ref().unwrap()[0]
+                .name
+                .as_deref(),
+            Some("Role")
+        );
     }
     #[test]
     fn account_projection_exports_identity_folders_and_dm_order() {
