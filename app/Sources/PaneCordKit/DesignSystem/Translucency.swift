@@ -21,8 +21,8 @@ enum SurfaceLevel {
         let increased = contrast == .increased
         switch self {
         case .sidebar: return increased ? 0.50 : 0
-        case .panel: return increased ? 0.80 : (scheme == .dark ? 0.18 : 0.26)
-        case .content: return increased ? 0.92 : (scheme == .dark ? 0.30 : 0.42)
+        case .panel: return increased ? 0.80 : (scheme == .dark ? 0.18 : 0.12)
+        case .content: return increased ? 0.92 : (scheme == .dark ? 0.30 : 0.28)
         }
     }
 }
@@ -58,6 +58,14 @@ extension View {
 /// dims it when the window is inactive, exactly like Finder's or Mail's window chrome.
 struct BehindWindowMaterial: NSViewRepresentable {
     var material: NSVisualEffectView.Material = .sidebar
+
+    /// The window material for an appearance. Measured over a vivid backdrop (saturation that
+    /// survives, 0 = opaque): light `.sidebar` 0.05 (practically opaque), `.popover` 0.21,
+    /// `.hudWindow` 0.29; dark `.sidebar` 0.40. Light mode therefore uses `.hudWindow` so the
+    /// desktop tints the window as much as `.sidebar` does in dark mode.
+    static func window(for scheme: ColorScheme) -> NSVisualEffectView.Material {
+        scheme == .dark ? .sidebar : .hudWindow
+    }
 
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = TransparentWindowEffectView()

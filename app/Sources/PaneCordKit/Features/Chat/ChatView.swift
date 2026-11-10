@@ -4,7 +4,7 @@ import SwiftUI
 struct ChatView: View {
     @Environment(AppModel.self) private var model
     @State private var overlayHeight: CGFloat = 96
-    @State private var topInset: CGFloat = 52
+    @State private var topInset: CGFloat = 0
     @State private var actions = RowActions()
 
     var body: some View {
@@ -16,21 +16,25 @@ struct ChatView: View {
                                     context: rowContext, topInset: topInset, bottomInset: overlayHeight, actions: actions) {
                         Task { await timeline.loadOlder() }
                     }
-                    .ignoresSafeArea(.container, edges: .top)
                     .overlay(alignment: .top) {
                         if timeline.isLoadingOlder {
                             ProgressView().controlSize(.small).padding(8)
                         }
                     }
 
-                    VStack(alignment: .leading, spacing: 4) {
-                        Composer(channelID: channelID, placeholder: placeholder)
-                        TypingIndicator(users: model.typingUsers[channelID] ?? [])
-                            .padding(.leading, 16)
-                    }
-                    .padding(.horizontal, LayoutMetrics.columnInset)
-                    .padding(.bottom, 8)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { overlayHeight = $0 + 8 }
+                    // The typing indicator floats just above the composer in constant reserved
+                    // space, so it never changes the composer position or the list insets.
+                    Composer(channelID: channelID, placeholder: placeholder)
+                        .overlay(alignment: .topLeading) {
+                            TypingIndicator(users: model.typingUsers[channelID] ?? [])
+                                .padding(.leading, 12)
+                                .offset(y: -LayoutMetrics.typingIndicatorHeight - 4)
+                        }
+                        .padding(.horizontal, LayoutMetrics.columnInset)
+                        .padding(.bottom, LayoutMetrics.bottomBarInset)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                            overlayHeight = $0 + LayoutMetrics.typingIndicatorHeight
+                        }
                 }
                 .safeAreaInset(edge: .top, spacing: 0) {
                     if let error = timeline.lastError {
@@ -46,7 +50,12 @@ struct ChatView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { topInset = $0 }
+        // Channel name and topic live in a glass pill in the toolbar (same style and height as
+        // the action group on the right) instead of bare title text over the messages.
+        .toolbar {
+            ToolbarItem(placement: .navigation) { ChannelHeaderPill() }
+        }
+        .toolbar(removing: .title)
         // Reading surface: translucent, but much less so than the sidebar.
         .surface(.content)
     }
@@ -91,7 +100,7 @@ struct Composer: View {
                         .font(.system(size: 14.5))
                         .lineLimit(1...6)
                         .focused($focused)
-                        .padding(.vertical, 8)
+                        .padding(.vertical, 10)
                         .onKeyPress(.return, phases: .down) { press in
                             if press.modifiers.contains(.shift) || press.modifiers.contains(.option) {
                                 draft.append("\n")
@@ -106,8 +115,8 @@ struct Composer: View {
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
-                .frame(minHeight: 44)
-                .glassEffect(.regular, in: .rect(cornerRadius: 22))
+                .frame(minHeight: LayoutMetrics.bottomBarHeight)
+                .glassEffect(.regular, in: .rect(cornerRadius: LayoutMetrics.bottomBarHeight / 2))
                 .glassEffectID("field", in: glass)
 
                 if canSend {
@@ -115,7 +124,7 @@ struct Composer: View {
                         Image(systemName: "arrow.up")
                             .font(.system(size: 16, weight: .bold))
                             .foregroundStyle(.white)
-                            .frame(width: 44, height: 44)
+                            .frame(width: LayoutMetrics.bottomBarHeight, height: LayoutMetrics.bottomBarHeight)
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
@@ -160,25 +169,35 @@ private struct ComposerIcon: View {
 
 struct TypingIndicator: View {
     var users: [User]
+    /// Last non-empty list, so the text stays put while the indicator fades out.
+    @State private var shown: [User] = []
     var body: some View {
+        // Always laid out at the same size; only opacity animates.
         HStack(spacing: 6) {
-            if !users.isEmpty {
-                TypingDots()
-                Text(label).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
-                    .transition(.opacity)
-            }
+            TypingDots()
+            Text(label).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
         }
+        .onAppear { if !users.isEmpty { shown = users } }
+        .onChange(of: users) { if !users.isEmpty { shown = users } }
         .frame(height: 16)
-        .animation(.easeInOut(duration: 0.2), value: users)
-        .accessibilityLabel(users.isEmpty ? Text("") : Text(label))
+        .padding(.horizontal, 8)
+        .padding(.vertical, 1)
+        // Floats over scrolled content above the composer, so it gets a small glass pill.
+        .glassEffect(.regular, in: .capsule)
+        .opacity(users.isEmpty ? 0 : 1)
+        .animation(.easeInOut(duration: 0.2), value: users.isEmpty)
+        .allowsHitTesting(false)
+        .accessibilityHidden(users.isEmpty)
+        .accessibilityLabel(Text(label))
     }
     private var label: AttributedString {
-        let names = users.map(\.displayName)
+        let names = shown.map(\.displayName)
         var result = AttributedString()
         func bold(_ s: String) -> AttributedString { var a = AttributedString(s); a.font = .system(size: 11.5, weight: .semibold); return a }
         switch names.count {
         case 1: result = bold(names[0]) + AttributedString(" is typing…")
         case 2: result = bold(names[0]) + AttributedString(" and ") + bold(names[1]) + AttributedString(" are typing…")
+        case 0: result = AttributedString(" ")
         default: result = AttributedString("Several people are typing…")
         }
         return result
@@ -197,6 +216,72 @@ private struct TypingDots: View {
                 }
             }
             .foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// Toolbar pill: channel icon + name + one-line topic, or DM avatar + name + status.
+/// Text cross-fades on channel switch; the pill width animates instead of jumping.
+struct ChannelHeaderPill: View {
+    @Environment(AppModel.self) private var model
+    @State private var showsTopic = false
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            content
+                .id(model.selectedChannelID)
+                .transition(.opacity)
+        }
+        .animation(.smooth(duration: 0.22), value: model.selectedChannelID)
+        .padding(.horizontal, 10)
+        .frame(height: 36)
+        .glassEffect(.regular, in: .capsule)
+        .frame(maxWidth: 420, alignment: .leading)
+        .fixedSize(horizontal: true, vertical: false)
+        .contentShape(Rectangle())
+        .onTapGesture { if topic != nil { showsTopic = true } }
+        .popover(isPresented: $showsTopic, arrowEdge: .bottom) {
+            if let topic {
+                Text(topic).font(.callout).textSelection(.enabled).padding(14).frame(maxWidth: 360, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .help(topic ?? "")
+        .accessibilityElement(children: .combine)
+    }
+
+    private var topic: String? {
+        model.selectedChannel?.topic.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    @ViewBuilder private var content: some View {
+        if let channel = model.selectedChannel {
+            HStack(spacing: 8) {
+                Image(systemName: channel.kind.symbol)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(channel.name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                    if let topic {
+                        Text(topic).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+                    }
+                }
+            }
+        } else if let dm = model.selectedPrivateChannel {
+            HStack(spacing: 8) {
+                if let user = dm.recipients.first, !dm.isGroup {
+                    AvatarView(user: user, size: 22, showsStatus: true)
+                } else {
+                    Image(systemName: "person.2.fill").font(.system(size: 13)).foregroundStyle(.secondary)
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(dm.displayName).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                    Text(dm.isGroup ? "\(dm.recipients.count + 1) members" : (dm.recipients.first?.status.label ?? ""))
+                        .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+        } else {
+            Text("PaneCord").font(.system(size: 13, weight: .semibold))
         }
     }
 }

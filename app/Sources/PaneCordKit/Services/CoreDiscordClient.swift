@@ -73,11 +73,66 @@ public actor CoreDiscordClient: DiscordClientService {
              status: value.status.flatMap(PresenceStatus.init(rawValue:)) ?? (value.status == "invisible" ? .offline : .unknown),
              isBot: value.bot, avatarURL: value.avatarUrl.flatMap(URL.init(string:)), activities: value.activities)
     }
-    nonisolated public static func message(_ value: ChatMessage) -> Message {
-        Message(id: value.id, channelID: value.channelId, author: user(value.author), content: value.content, timestamp: Date(timeIntervalSince1970: Double(value.timestampMs) / 1000), editedAt: value.editedMs.map { Date(timeIntervalSince1970: Double($0) / 1000) }, nonce: value.nonce)
+    nonisolated public static func message(_ value: MessageView) -> Message {
+        let author = User(id: value.author.id, username: value.author.username, displayName: value.author.displayName, avatarHue: 0,
+                          status: .unknown, isBot: value.author.bot, avatarURL: value.author.avatarUrl.flatMap(URL.init(string:)))
+        let reply = value.reply.map { r -> ReplyPreview in
+            let state: ReplyPreview.State = switch r.state { case .present: .present; case .deleted: .deleted; case .unknown: .unknown }
+            let replyAuthor = User(id: r.authorId ?? 0, username: r.authorName ?? "", displayName: r.authorName ?? "", avatarHue: 0, status: .unknown,
+                                   avatarURL: r.authorAvatarUrl.flatMap(URL.init(string:)))
+            return ReplyPreview(messageID: r.messageId ?? 0, author: replyAuthor, excerpt: r.excerpt, state: state, hasMedia: r.hasMedia)
+        }
+        return Message(
+            id: value.id, channelID: value.channelId, author: author, content: value.content, timestamp: date(value.timestampMs),
+            editedAt: value.editedMs.map(date), reply: reply,
+            reactions: value.reactions.map { r in
+                Reaction(emoji: r.emoji.name, count: Int(r.count), me: r.me || r.meBurst,
+                         custom: r.emoji.id.map { CustomEmoji(id: $0, name: r.emoji.name, animated: r.emoji.animated, url: r.emoji.url.flatMap(URL.init(string:))) },
+                         burstCount: Int(r.burstCount), meBurst: r.meBurst)
+            },
+            attachments: value.attachments.map(attachment),
+            mentionsMe: value.mentionsMe, nonce: value.nonce,
+            kind: Int(value.kind), flags: value.flags, systemText: value.systemText, hideContent: value.hideContent,
+            embeds: value.embeds.map(embed), stickers: value.stickers.map(sticker),
+            forward: value.forward.map { f in
+                ForwardedMessage(content: f.content, timestamp: f.timestampMs.map(date), attachments: f.attachments.map(attachment),
+                                 embeds: f.embeds.map(embed), stickers: f.stickers.map(sticker))
+            },
+            mentionRefs: value.mentions.map { m in
+                let kind: MentionRef.Kind = switch m.kind { case .user: .user; case .role: .role; case .channel: .channel }
+                return MentionRef(kind: kind, id: m.id, name: m.name, color: m.color)
+            },
+            customEmoji: value.customEmoji.compactMap { e in e.id.map { CustomEmoji(id: $0, name: e.name, animated: e.animated, url: e.url.flatMap(URL.init(string:))) } },
+            components: value.components.map { c in
+                MessageComponent(parent: c.parent.map(Int.init), kind: Int(c.kind), isAccessory: c.accessory, content: c.content, accentColor: c.accentColor,
+                                 spoiler: c.spoiler, media: c.media.map { m in
+                                     ComponentMedia(media: EmbedMedia(url: URL(string: m.url), proxyURL: m.proxyUrl.flatMap(URL.init(string:)),
+                                                                      width: m.width.map(Int.init), height: m.height.map(Int.init)),
+                                                    altText: m.description, spoiler: m.spoiler)
+                                 },
+                                 divider: c.divider, spacing: Int(c.spacing), label: c.label, url: c.url.flatMap(URL.init(string:)), style: Int(c.style),
+                                 attachmentIndex: c.attachmentIndex.map(Int.init))
+            })
     }
-    nonisolated public static func message(_ value: MessageView, author: AccountUser? = nil) -> Message {
-        Message(id: value.id, channelID: value.channelId, author: author.map(Self.user) ?? User(id: value.authorId, username: value.authorName, displayName: value.authorName, avatarHue: 0, status: .unknown), content: value.content, timestamp: Date(timeIntervalSince1970: Double(value.timestampMs) / 1000), nonce: value.nonce)
+    nonisolated private static func date(_ ms: Int64) -> Date { Date(timeIntervalSince1970: Double(ms) / 1000) }
+    nonisolated static func attachment(_ a: AttachmentView) -> Attachment {
+        Attachment(id: a.id, filename: a.filename, width: a.width.map(Int.init), height: a.height.map(Int.init), placeholderHue: 0,
+                   url: URL(string: a.url), proxyURL: URL(string: a.proxyUrl), contentType: a.contentType, size: Int(clamping: a.size),
+                   altText: a.description, isSpoiler: a.isSpoiler, isAnimated: a.isAnimated, durationSecs: a.durationSecs, waveform: Array(a.waveform))
+    }
+    nonisolated static func media(_ m: EmbedMediaView?) -> EmbedMedia? {
+        m.map { EmbedMedia(url: URL(string: $0.url), proxyURL: $0.proxyUrl.flatMap(URL.init(string:)), width: $0.width.map(Int.init), height: $0.height.map(Int.init)) }
+    }
+    nonisolated static func embed(_ e: EmbedView) -> Embed {
+        Embed(kind: e.kind, url: e.url.flatMap(URL.init(string:)), title: e.title, description: e.description, color: e.color,
+              timestamp: e.timestampMs.map(date), providerName: e.providerName, authorName: e.author?.name,
+              authorURL: e.author?.url.flatMap(URL.init(string:)), authorIconURL: e.author?.iconUrl.flatMap(URL.init(string:)),
+              footerText: e.footer?.text, footerIconURL: e.footer?.iconUrl.flatMap(URL.init(string:)),
+              fields: e.fields.map { EmbedField(name: $0.name, value: $0.value, inline: $0.inline) },
+              thumbnail: media(e.thumbnail), image: media(e.image), video: media(e.video), images: e.images.compactMap { media($0) })
+    }
+    nonisolated static func sticker(_ s: StickerView) -> Sticker {
+        Sticker(id: s.id, name: s.name, format: Sticker.Format(rawValue: Int(s.format)) ?? .unknown, url: s.url.flatMap(URL.init(string:)))
     }
 }
 

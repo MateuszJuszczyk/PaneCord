@@ -245,7 +245,8 @@ struct UserPanel: View {
         }
         .padding(.leading, 8)
         .padding(.trailing, 4)
-        .padding(.vertical, 8)
+        // Same single-line height as the chat composer (LayoutMetrics.bottomBarHeight).
+        .frame(height: LayoutMetrics.bottomBarHeight)
         .background(Capsule(style: .continuous).fill(.primary.opacity(0.07)))
         .overlay(Capsule(style: .continuous).strokeBorder(.primary.opacity(0.06), lineWidth: 0.5))
     }

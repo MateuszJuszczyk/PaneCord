@@ -150,33 +150,193 @@ public struct PrivateChannel: Identifiable, Hashable, Sendable {
     public var displayName: String { name ?? recipients.map(\.displayName).joined(separator: ", ") }
 }
 
+public struct CustomEmoji: Hashable, Sendable {
+    public var id: Snowflake
+    public var name: String
+    public var animated: Bool
+    public var url: URL?
+    public init(id: Snowflake, name: String, animated: Bool, url: URL?) { self.id = id; self.name = name; self.animated = animated; self.url = url }
+}
+
 public struct Reaction: Hashable, Sendable {
+    /// Unicode emoji, or the custom emoji's name.
     public var emoji: String
     public var count: Int
     public var me: Bool
-    public init(emoji: String, count: Int, me: Bool) { self.emoji = emoji; self.count = count; self.me = me }
+    /// Set for custom emoji.
+    public var custom: CustomEmoji?
+    public var burstCount: Int
+    public var meBurst: Bool
+    public init(emoji: String, count: Int, me: Bool, custom: CustomEmoji? = nil, burstCount: Int = 0, meBurst: Bool = false) {
+        self.emoji = emoji; self.count = count; self.me = me; self.custom = custom; self.burstCount = burstCount; self.meBurst = meBurst
+    }
+    public var key: String { custom.map { "c\($0.id)" } ?? emoji }
 }
 
 public struct Attachment: Identifiable, Hashable, Sendable {
+    public enum Kind: Hashable, Sendable { case image, video, audio, voice, file }
     public let id: Snowflake
     public var filename: String
     public var width: Int?
     public var height: Int?
     public var placeholderHue: Double
-    public init(id: Snowflake, filename: String, width: Int?, height: Int?, placeholderHue: Double) {
+    public var url: URL?
+    public var proxyURL: URL?
+    public var contentType: String?
+    public var size: Int
+    public var altText: String?
+    public var isSpoiler: Bool
+    public var isAnimated: Bool
+    public var durationSecs: Double?
+    public var waveform: [UInt8]
+    public init(id: Snowflake, filename: String, width: Int?, height: Int?, placeholderHue: Double, url: URL? = nil, proxyURL: URL? = nil,
+                contentType: String? = nil, size: Int = 0, altText: String? = nil, isSpoiler: Bool = false, isAnimated: Bool = false,
+                durationSecs: Double? = nil, waveform: [UInt8] = []) {
         self.id = id; self.filename = filename; self.width = width; self.height = height; self.placeholderHue = placeholderHue
+        self.url = url; self.proxyURL = proxyURL; self.contentType = contentType; self.size = size; self.altText = altText
+        self.isSpoiler = isSpoiler; self.isAnimated = isAnimated; self.durationSecs = durationSecs; self.waveform = waveform
     }
-    public var isImage: Bool { width != nil && height != nil }
+    public var kind: Kind {
+        let type = contentType?.lowercased() ?? ""
+        let ext = (filename as NSString).pathExtension.lowercased()
+        if durationSecs != nil && !waveform.isEmpty { return .voice }
+        if type.hasPrefix("image/") || (type.isEmpty && ["png", "jpg", "jpeg", "gif", "webp", "heic", "avif"].contains(ext)) {
+            return width != nil && height != nil ? .image : .file
+        }
+        if type.hasPrefix("video/") || (type.isEmpty && ["mp4", "mov", "webm", "m4v"].contains(ext)) { return width != nil && height != nil ? .video : .file }
+        if type.hasPrefix("audio/") { return .audio }
+        return .file
+    }
+    public var isImage: Bool { kind == .image }
+}
+
+/// Image, thumbnail or video of an embed.
+public struct EmbedMedia: Hashable, Sendable {
+    public var url: URL?
+    public var proxyURL: URL?
+    public var width: Int?
+    public var height: Int?
+    public init(url: URL?, proxyURL: URL? = nil, width: Int? = nil, height: Int? = nil) { self.url = url; self.proxyURL = proxyURL; self.width = width; self.height = height }
+    /// Discord-proxied URL when available (no third-party requests from the client).
+    public var loadURL: URL? { proxyURL ?? url }
+}
+
+public struct EmbedField: Hashable, Sendable {
+    public var name: String
+    public var value: String
+    public var inline: Bool
+    public init(name: String, value: String, inline: Bool) { self.name = name; self.value = value; self.inline = inline }
+}
+
+public struct Embed: Hashable, Sendable {
+    public var kind: String
+    public var url: URL?
+    public var title: String?
+    public var description: String?
+    public var color: UInt32?
+    public var timestamp: Date?
+    public var providerName: String?
+    public var authorName: String?
+    public var authorURL: URL?
+    public var authorIconURL: URL?
+    public var footerText: String?
+    public var footerIconURL: URL?
+    public var fields: [EmbedField]
+    public var thumbnail: EmbedMedia?
+    public var image: EmbedMedia?
+    public var video: EmbedMedia?
+    /// Images of embeds sharing this URL; two or more render as a grid.
+    public var images: [EmbedMedia]
+    public init(kind: String = "rich", url: URL? = nil, title: String? = nil, description: String? = nil, color: UInt32? = nil, timestamp: Date? = nil,
+                providerName: String? = nil, authorName: String? = nil, authorURL: URL? = nil, authorIconURL: URL? = nil, footerText: String? = nil,
+                footerIconURL: URL? = nil, fields: [EmbedField] = [], thumbnail: EmbedMedia? = nil, image: EmbedMedia? = nil, video: EmbedMedia? = nil, images: [EmbedMedia]? = nil) {
+        self.kind = kind; self.url = url; self.title = title; self.description = description; self.color = color; self.timestamp = timestamp
+        self.providerName = providerName; self.authorName = authorName; self.authorURL = authorURL; self.authorIconURL = authorIconURL
+        self.footerText = footerText; self.footerIconURL = footerIconURL; self.fields = fields; self.thumbnail = thumbnail; self.image = image
+        self.video = video; self.images = images ?? (image.map { [$0] } ?? [])
+    }
+}
+
+public struct Sticker: Hashable, Sendable, Identifiable {
+    public enum Format: Int, Sendable { case png = 1, apng = 2, lottie = 3, gif = 4, unknown = 0 }
+    public var id: Snowflake
+    public var name: String
+    public var format: Format
+    public var url: URL?
+    public init(id: Snowflake, name: String, format: Format, url: URL?) { self.id = id; self.name = name; self.format = format; self.url = url }
 }
 
 public struct ReplyPreview: Hashable, Sendable {
+    public enum State: Hashable, Sendable { case present, deleted, unknown }
     public var messageID: Snowflake
     public var author: User
     public var excerpt: String
-    public init(messageID: Snowflake, author: User, excerpt: String) { self.messageID = messageID; self.author = author; self.excerpt = excerpt }
+    public var state: State
+    public var hasMedia: Bool
+    public init(messageID: Snowflake, author: User, excerpt: String, state: State = .present, hasMedia: Bool = false) {
+        self.messageID = messageID; self.author = author; self.excerpt = excerpt; self.state = state; self.hasMedia = hasMedia
+    }
+}
+
+/// Forwarded copy (`message_snapshots[0]`).
+public struct ForwardedMessage: Hashable, Sendable {
+    public var content: String
+    public var timestamp: Date?
+    public var attachments: [Attachment]
+    public var embeds: [Embed]
+    public var stickers: [Sticker]
+    public init(content: String, timestamp: Date?, attachments: [Attachment] = [], embeds: [Embed] = [], stickers: [Sticker] = []) {
+        self.content = content; self.timestamp = timestamp; self.attachments = attachments; self.embeds = embeds; self.stickers = stickers
+    }
+}
+
+/// Resolved `<@id>` / `<@&id>` / `<#id>` token.
+public struct MentionRef: Hashable, Sendable {
+    public enum Kind: Hashable, Sendable { case user, role, channel }
+    public var kind: Kind
+    public var id: Snowflake
+    public var name: String
+    public var color: UInt32?
+    public init(kind: Kind, id: Snowflake, name: String, color: UInt32? = nil) { self.kind = kind; self.id = id; self.name = name; self.color = color }
+}
+
+public struct ComponentMedia: Hashable, Sendable {
+    public var media: EmbedMedia
+    public var altText: String?
+    public var spoiler: Bool
+    public init(media: EmbedMedia, altText: String? = nil, spoiler: Bool = false) { self.media = media; self.altText = altText; self.spoiler = spoiler }
+}
+
+/// One node of the Components v2 tree (pre-order, `parent` indexes the message's list).
+public struct MessageComponent: Hashable, Sendable {
+    public var parent: Int?
+    public var kind: Int
+    public var isAccessory: Bool
+    public var content: String?
+    public var accentColor: UInt32?
+    public var spoiler: Bool
+    public var media: [ComponentMedia]
+    public var divider: Bool
+    public var spacing: Int
+    public var label: String?
+    public var url: URL?
+    public var style: Int
+    public var attachmentIndex: Int?
+    public init(parent: Int?, kind: Int, isAccessory: Bool = false, content: String? = nil, accentColor: UInt32? = nil, spoiler: Bool = false,
+                media: [ComponentMedia] = [], divider: Bool = true, spacing: Int = 1, label: String? = nil, url: URL? = nil, style: Int = 0, attachmentIndex: Int? = nil) {
+        self.parent = parent; self.kind = kind; self.isAccessory = isAccessory; self.content = content; self.accentColor = accentColor
+        self.spoiler = spoiler; self.media = media; self.divider = divider; self.spacing = spacing; self.label = label; self.url = url
+        self.style = style; self.attachmentIndex = attachmentIndex
+    }
 }
 
 public enum DeliveryState: Hashable, Sendable { case sent, sending, failed }
+
+public enum MessageFlags {
+    public static let suppressEmbeds: UInt64 = 1 << 2
+    public static let voiceMessage: UInt64 = 1 << 13
+    public static let componentsV2: UInt64 = 1 << 15
+}
 
 public struct Message: Identifiable, Hashable, Sendable {
     public let id: Snowflake
@@ -193,12 +353,30 @@ public struct Message: Identifiable, Hashable, Sendable {
     public var mentionsMe: Bool
     public var nonce: String?
     public var delivery: DeliveryState
+    /// Discord message type (0 default, 7 join, 19 reply, …).
+    public var kind: Int
+    public var flags: UInt64
+    /// Templated text for system messages; when set the row renders as a system line.
+    public var systemText: String?
+    /// The content is only the URL of its image/gifv embed.
+    public var hideContent: Bool
+    public var embeds: [Embed]
+    public var stickers: [Sticker]
+    public var forward: ForwardedMessage?
+    public var mentionRefs: [MentionRef]
+    public var customEmoji: [CustomEmoji]
+    public var components: [MessageComponent]
 
-    public init(id: Snowflake, channelID: Snowflake, author: User, content: String, timestamp: Date, editedAt: Date? = nil, reply: ReplyPreview? = nil, reactions: [Reaction] = [], attachments: [Attachment] = [], mentions: [User] = [], mentionsMe: Bool = false, nonce: String? = nil, delivery: DeliveryState = .sent) {
+    public init(id: Snowflake, channelID: Snowflake, author: User, content: String, timestamp: Date, editedAt: Date? = nil, reply: ReplyPreview? = nil, reactions: [Reaction] = [], attachments: [Attachment] = [], mentions: [User] = [], mentionsMe: Bool = false, nonce: String? = nil, delivery: DeliveryState = .sent,
+                kind: Int = 0, flags: UInt64 = 0, systemText: String? = nil, hideContent: Bool = false, embeds: [Embed] = [], stickers: [Sticker] = [], forward: ForwardedMessage? = nil,
+                mentionRefs: [MentionRef] = [], customEmoji: [CustomEmoji] = [], components: [MessageComponent] = []) {
         self.id = id; self.channelID = channelID; self.author = author; self.content = content; self.timestamp = timestamp
         self.editedAt = editedAt; self.reply = reply; self.reactions = reactions; self.attachments = attachments
         self.mentions = mentions; self.mentionsMe = mentionsMe; self.nonce = nonce; self.delivery = delivery
+        self.kind = kind; self.flags = flags; self.systemText = systemText; self.hideContent = hideContent; self.embeds = embeds
+        self.stickers = stickers; self.forward = forward; self.mentionRefs = mentionRefs; self.customEmoji = customEmoji; self.components = components
     }
+    public var usesComponentsV2: Bool { flags & MessageFlags.componentsV2 != 0 }
 }
 
 public struct MessageDraft: Hashable, Sendable {

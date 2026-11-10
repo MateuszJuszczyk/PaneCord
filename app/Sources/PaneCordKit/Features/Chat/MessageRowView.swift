@@ -27,7 +27,11 @@ struct MessageRowView: View {
         switch item {
         case .day(let date): DaySeparator(date: date)
         case .message(let message, let groupStart):
-            MessageRow(message: message, groupStart: groupStart, context: context, actions: actions)
+            if let text = message.systemText {
+                SystemMessageRow(message: message, text: text, context: context)
+            } else {
+                MessageRow(message: message, groupStart: groupStart, context: context, actions: actions)
+            }
         }
     }
 }
@@ -149,15 +153,33 @@ private struct ReplyLine: View {
                 .frame(width: avatar / 2 + 4, height: 12)
                 .padding(.leading, avatar / 2)
                 .offset(y: 4)
-            AvatarView(user: reply.author, size: 16)
-            Text("@" + (context.displayNames[reply.author.id] ?? reply.author.displayName))
-                .font(.system(size: 12.5, weight: .semibold))
-                .foregroundStyle(context.roleColors[reply.author.id].map { Color(rgb: $0) } ?? .primary)
-            Text(reply.excerpt.replacingOccurrences(of: "\n", with: " "))
-                .font(.system(size: 12.5))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            switch reply.state {
+            case .present:
+                AvatarView(user: reply.author, size: 16)
+                Text("@" + (context.displayNames[reply.author.id] ?? reply.author.displayName))
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(context.roleColors[reply.author.id].map { Color(rgb: $0) } ?? .primary)
+                    .lineLimit(1)
+                    .fixedSize()
+                if reply.excerpt.isEmpty && reply.hasMedia {
+                    Text("Click to see attachment").font(.system(size: 12.5).italic()).foregroundStyle(.secondary).lineLimit(1)
+                    Image(systemName: "photo").font(.system(size: 11)).foregroundStyle(.secondary)
+                } else {
+                    Text(reply.excerpt.replacingOccurrences(of: "\n", with: " "))
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            case .deleted, .unknown:
+                Image(systemName: "arrowshape.turn.up.left").font(.system(size: 10)).foregroundStyle(.tertiary)
+                    .frame(width: 16, height: 16)
+                Text(reply.state == .deleted ? "Original message was deleted" : "Original message could not be loaded")
+                    .font(.system(size: 12.5).italic())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
         }
+        .frame(height: 18)
         .padding(.top, 2)
     }
 }
@@ -179,23 +201,27 @@ private struct MessageBody: View {
     var actions: RowActions?
 
     var body: some View {
+        let mentions = MessageContentRenderer.mentionTable(message)
+        let accent = context.accent
         VStack(alignment: .leading, spacing: 6) {
-            ForEach(Array(MessageContentRenderer.segments(for: message, accent: context.accent).enumerated()), id: \.offset) { _, segment in
-                switch segment {
-                case .text(let text):
-                    Text("\(Text(text))\(editedSuffix)")
-                        .font(.system(size: 14.5))
-                        .lineSpacing(DensityMetrics(context.density).lineSpacing)
-                        .foregroundStyle(message.delivery == .sending ? .secondary : .primary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                        .tint(context.accent.color)
-                case .code(let language, let body):
-                    CodeBlock(language: language, code: body)
+            if message.usesComponentsV2 {
+                ComponentsView(message: message, accent: accent)
+            } else {
+                if !message.hideContent && !message.content.isEmpty {
+                    if let jumbo = MessageContentRenderer.jumbo(message.content, emoji: message.customEmoji) {
+                        JumboEmoji(items: jumbo)
+                    } else {
+                        MarkdownBlocks(blocks: MessageContentRenderer.blocks(message.content, mentions: mentions, emoji: message.customEmoji, accent: accent),
+                                       lineSpacing: DensityMetrics(context.density).lineSpacing, suffix: editedSuffix, dimmed: message.delivery == .sending)
+                            .tint(accent.color)
+                    }
                 }
+                if !message.attachments.isEmpty { AttachmentsView(attachments: message.attachments) }
+                if !message.stickers.isEmpty { StickersView(stickers: message.stickers) }
+                if !message.embeds.isEmpty { EmbedsView(embeds: message.embeds, mentions: mentions, emoji: message.customEmoji, accent: accent) }
             }
-            ForEach(message.attachments) { ImagePlaceholder(attachment: $0) }
-            if !message.reactions.isEmpty { ReactionsRow(reactions: message.reactions, accent: context.accent.color) }
+            if let forward = message.forward { ForwardedView(forward: forward, mentions: mentions, emoji: message.customEmoji, accent: accent) }
+            if !message.reactions.isEmpty { ReactionsRow(reactions: message.reactions, accent: accent.color) }
             if message.delivery == .failed, let nonce = message.nonce {
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.circle.fill")
@@ -208,85 +234,72 @@ private struct MessageBody: View {
         }
     }
 
-    private var editedSuffix: Text {
-        message.editedAt == nil ? Text("") : Text(" (edited)").font(.system(size: 10.5)).foregroundStyle(.tertiary)
+    private var editedSuffix: Text? {
+        message.editedAt == nil ? nil : Text(" (edited)").font(.system(size: 10.5)).foregroundStyle(.tertiary)
     }
 }
 
-private struct CodeBlock: View {
-    var language: String
-    var code: String
+/// Emoji-only message: 48 pt custom emoji (animated ones play) and large Unicode emoji.
+private struct JumboEmoji: View {
+    var items: [MessageContentRenderer.JumboItem]
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if !language.isEmpty {
-                Text(language.uppercased())
-                    .font(.system(size: 9.5, weight: .bold))
-                    .tracking(0.6)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 12).padding(.top, 8)
-            }
-            Text(code)
-                .font(.system(size: 12.5, design: .monospaced))
-                .lineSpacing(2)
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9)
-        }
-        .frame(maxWidth: 620, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.primary.opacity(0.05)))
-        .hairline(cornerRadius: 10)
-    }
-}
-
-private struct ImagePlaceholder: View {
-    var attachment: Attachment
-    var body: some View {
-        let size = fittedSize
-        ZStack(alignment: .bottomLeading) {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(LinearGradient(colors: [Color(hue: attachment.placeholderHue, saturation: 0.45, brightness: 0.95),
-                                              Color(hue: (attachment.placeholderHue + 0.12).truncatingRemainder(dividingBy: 1), saturation: 0.6, brightness: 0.7)],
-                                     startPoint: .topLeading, endPoint: .bottomTrailing))
-            Image(systemName: "photo")
-                .font(.system(size: 28, weight: .light))
-                .foregroundStyle(.white.opacity(0.85))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            Text(attachment.filename)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 8).padding(.vertical, 4)
-                .background(Capsule().fill(.black.opacity(0.28)))
-                .padding(8)
-        }
-        .frame(width: size.width, height: size.height)
-        .accessibilityLabel("Image \(attachment.filename)")
-    }
-    private var fittedSize: CGSize {
-        let w = CGFloat(attachment.width ?? 400), h = CGFloat(attachment.height ?? 300)
-        let scale = min(380 / w, 260 / h, 1)
-        return CGSize(width: (w * scale).rounded(), height: (h * scale).rounded())
-    }
-}
-
-private struct ReactionsRow: View {
-    var reactions: [Reaction]
-    var accent: Color
-    var body: some View {
-        HStack(spacing: 4) {
-            ForEach(reactions, id: \.emoji) { reaction in
-                HStack(spacing: 4) {
-                    Text(reaction.emoji).font(.system(size: 13))
-                    Text("\(reaction.count)").font(.system(size: 12, weight: .semibold)).monospacedDigit()
-                        .foregroundStyle(reaction.me ? accent : .secondary)
+        WrapLayout(spacing: 4, lineSpacing: 4) {
+            ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                switch item {
+                case .custom(let emoji):
+                    RemoteImage(request: emoji.url.map { MediaRequest(url: $0, maxPixel: 96, animated: emoji.animated) }, fill: false, placeholder: .clear)
+                        .frame(width: 48, height: 48)
+                        .help(":\(emoji.name):")
+                        .accessibilityLabel(emoji.name)
+                case .unicode(let text):
+                    Text(text).font(.system(size: 40)).frame(height: 48)
                 }
-                .padding(.horizontal, 7)
-                .frame(height: 24)
-                .background(Capsule().fill(reaction.me ? accent.opacity(0.16) : Color.primary.opacity(0.06)))
-                .overlay(Capsule().strokeBorder(reaction.me ? accent.opacity(0.7) : .clear, lineWidth: 1))
-                .accessibilityLabel("\(reaction.emoji) \(reaction.count)")
             }
         }
-        .padding(.top, 2)
+    }
+}
+
+/// Join, pin, boost and similar system messages: icon, templated text and time.
+private struct SystemMessageRow: View {
+    var message: Message
+    var text: String
+    var context: RowContext
+    private var metrics: DensityMetrics { DensityMetrics(context.density) }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: metrics.avatar)
+            Text(text).font(.system(size: 14)).foregroundStyle(.secondary)
+                + Text("  " + message.timestamp.formatted(date: .omitted, time: .shortened)).font(.system(size: 11)).foregroundStyle(.tertiary)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.leading, LayoutMetrics.columnInset)
+        .padding(.trailing, 24)
+        .padding(.vertical, metrics.rowVertical + 4)
+        .accessibilityElement(children: .combine)
+    }
+    private var symbol: String {
+        switch message.kind {
+        case 7: "arrow.right"
+        case 6: "pin.fill"
+        case 8, 9, 10, 11: "sparkles"
+        case 1: "person.badge.plus"
+        case 2: "person.badge.minus"
+        case 3: "phone.fill"
+        case 18: "number"
+        default: "info.circle"
+        }
+    }
+    private var tint: Color {
+        switch message.kind {
+        case 7, 1: .green
+        case 2: .red
+        case 8, 9, 10, 11: .pink
+        default: .secondary
+        }
     }
 }

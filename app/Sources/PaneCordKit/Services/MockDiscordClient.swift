@@ -20,6 +20,7 @@ public actor MockDiscordClient: DiscordClientService {
         self.messagesPerChannel = messagesPerChannel
         self.latency = latency
         self.world = World(seed: seed)
+        MediaPipeline.mockSchemeEnabled = true
     }
 
     public func setFailSends(_ value: Bool) { failSends = value }
@@ -245,8 +246,10 @@ extension MockDiscordClient {
                     mentions = [target]; mentionsMe = target == me && author != me
                 case ..<0.88:
                     content = rng.chance(0.5) ? "" : rng.pick(["check this out", "new wallpaper candidate", "what do you think?"])
-                    attachments = [Attachment(id: messageID &+ 1, filename: rng.pick(MockCorpus.images), width: rng.pick([1600, 1200, 900, 2048]),
-                                              height: rng.pick([900, 1200, 1350, 1024]), placeholderHue: Double(rng.int(0...359)) / 360)]
+                    let (w, h, hue) = (rng.pick([1600, 1200, 900, 2048]), rng.pick([900, 1200, 1350, 1024]), Double(rng.int(0...359)) / 360)
+                    let image = MockMedia.url("image", "\(messageID)", ["w": "\(w)", "h": "\(h)", "hue": "\(hue)", "style": rng.pick(["landscape", "abstract", "grid"])])
+                    attachments = [Attachment(id: messageID &+ 1, filename: rng.pick(MockCorpus.images), width: w, height: h, placeholderHue: hue,
+                                              url: image, proxyURL: image, contentType: "image/jpeg", size: 1_200_000)]
                 default:
                     content = rng.pick(MockCorpus.replies)
                     if let target = result.suffix(12).randomElement(using: &rng) {
@@ -269,7 +272,7 @@ extension MockDiscordClient {
                 result.append(Message(id: messageID, channelID: channel, author: author, content: content, timestamp: time, editedAt: edited,
                                       reply: reply, reactions: reactions, attachments: attachments, mentions: mentions, mentionsMe: mentionsMe))
             }
-            return result
+            return result + showcase(channel: channel, after: result, now: now)
         }
     }
 }

@@ -186,7 +186,9 @@ public final class AppModel {
             if let dm = privateChannels.first { await select(channel: dm.id) }
         case .guild(let id):
             let sections = sidebarSections(guild: id)
-            let preferred = sections.flatMap(\.channels).first { $0.name == "general" } ?? sections.flatMap(\.channels).first { $0.kind.isMessageable }
+            // `-PaneCordInitialChannel <name>` picks another first channel (screenshots, demos).
+            let name = UserDefaults.standard.string(forKey: "PaneCordInitialChannel") ?? "general"
+            let preferred = sections.flatMap(\.channels).first { $0.name == name } ?? sections.flatMap(\.channels).first { $0.kind.isMessageable }
             if let preferred { await select(channel: preferred.id) }
         }
     }
@@ -299,8 +301,6 @@ public final class AppModel {
         return 100 - text.count
     }
 
-    // MARK: Typing simulation (mock only; the core will emit TYPING_START)
-
     /// Clears local unread/mention markers for the current server or all DMs (sidebar menu).
     /// TODO(read states): send acks once the core tracks read states.
     public func markScopeRead() {
@@ -345,6 +345,8 @@ public final class AppModel {
         search.selectedResultID = message.id
         if selectedChannelID != message.channelID { await open(channel: message.channelID) }
     }
+
+    // MARK: Typing simulation (mock only; the core will emit TYPING_START)
 
     private func startTypingSimulation(channel: Snowflake) {
         typingTask?.cancel()

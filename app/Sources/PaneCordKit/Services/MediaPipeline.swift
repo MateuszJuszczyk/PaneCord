@@ -1,60 +1,359 @@
-import SwiftUI
+import AppKit
+import CryptoKit
 import ImageIO
 
-/// Memory-only Discord media loader. Image decoding runs away from the UI executor.
+/// A decoded, display-ready image: one frame (static) or several with per-frame delays.
+/// Frames are already downsampled and decoded, so the main thread only hands them to a layer.
+final class DecodedImage: @unchecked Sendable {
+    let frames: [CGImage]
+    let delays: [Double]
+    var isAnimated: Bool { frames.count > 1 }
+    var first: CGImage { frames[0] }
+    var duration: Double { delays.reduce(0, +) }
+    var pixelSize: CGSize { CGSize(width: first.width, height: first.height) }
+    var cost: Int { frames.reduce(0) { $0 + $1.bytesPerRow * $1.height } }
+    init(frames: [CGImage], delays: [Double]) { self.frames = frames; self.delays = delays }
+}
+
+/// What to load: URL, longest-edge pixel budget, and whether animation should be kept.
+struct MediaRequest: Hashable, Sendable {
+    var url: URL
+    var maxPixel: Int
+    var animated: Bool
+    var key: String { "\(MediaPipeline.cacheIdentity(url))|\(maxPixel)|\(animated ? 1 : 0)" }
+}
+
+/// Discord media loader: HTTPS allowlist (also re-checked on redirects), media-proxy resizing,
+/// coalesced loads, ImageIO downsampling off the main thread, memory + small disk cache and
+/// transparent re-signing of expired attachment URLs.
 final class MediaPipeline: @unchecked Sendable {
     static let shared = MediaPipeline()
-    private let cache = NSCache<NSString, NSImage>()
+    /// Set while the app runs on mock data: `panecord-mock://` URLs are rendered locally.
+    nonisolated(unsafe) static var mockSchemeEnabled = false
+    static let mockScheme = "panecord-mock"
+
+    private let memory = NSCache<NSString, DecodedImage>()
     private let session: URLSession
-    private let queue: OperationQueue = {
+    private let decodeQueue: OperationQueue = {
         let queue = OperationQueue()
         queue.maxConcurrentOperationCount = 4
+        queue.qualityOfService = .userInitiated
         return queue
     }()
+    private let lock = NSLock()
+    private var inFlight: [String: Task<DecodedImage?, Never>] = [:]
+    private var refresher: (@Sendable ([URL]) async -> [URL: URL])?
+    /// Fresh signatures by attachment path, learned from refresh-urls.
+    private var signatures: [String: [URLQueryItem]] = [:]
+    private let batcher = RefreshBatcher()
+    private let disk: DiskCache?
 
-    init(session injectedSession: URLSession? = nil) {
+    /// Wired by the session to `PaneClient.refreshAttachmentUrls`.
+    var urlRefresher: (@Sendable ([URL]) async -> [URL: URL])? {
+        get { lock.withLock { refresher } }
+        set { lock.withLock { refresher = newValue } }
+    }
+
+    init(session injectedSession: URLSession? = nil, diskCache: Bool = true) {
         let config = URLSessionConfiguration.ephemeral
-        config.httpMaximumConnectionsPerHost = 4
+        config.httpMaximumConnectionsPerHost = 6
         config.timeoutIntervalForRequest = 20
-        config.timeoutIntervalForResource = 30
+        config.timeoutIntervalForResource = 60
         config.urlCache = nil
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         session = injectedSession ?? URLSession(configuration: config, delegate: MediaRedirectPolicy(), delegateQueue: nil)
-        cache.totalCostLimit = 32 * 1024 * 1024
-        cache.countLimit = 256
+        memory.totalCostLimit = 192 * 1024 * 1024
+        memory.countLimit = 600
+        disk = diskCache ? DiskCache(limit: 256 * 1024 * 1024) : nil
     }
+
+    // MARK: URL policy
 
     static func allowed(_ url: URL) -> Bool {
-        url.scheme?.lowercased() == "https" && ["cdn.discordapp.com", "media.discordapp.net"].contains(url.host?.lowercased() ?? "") && url.user == nil && url.password == nil && (url.port == nil || url.port == 443)
+        if url.scheme == mockScheme { return mockSchemeEnabled }
+        guard url.scheme?.lowercased() == "https", url.user == nil, url.password == nil, url.port == nil || url.port == 443,
+              let host = url.host?.lowercased() else { return false }
+        return host == "cdn.discordapp.com" || host == "media.discordapp.net" || isExternalProxy(host)
+    }
+    private static func isExternalProxy(_ host: String) -> Bool {
+        guard host.hasPrefix("images-ext-"), host.hasSuffix(".discordapp.net") else { return false }
+        let middle = host.dropFirst("images-ext-".count).dropLast(".discordapp.net".count)
+        return !middle.isEmpty && middle.allSatisfy(\.isNumber)
+    }
+    static func isAttachment(_ url: URL) -> Bool {
+        guard allowed(url), url.scheme == "https", ["cdn.discordapp.com", "media.discordapp.net"].contains(url.host?.lowercased() ?? "") else { return false }
+        return url.path.hasPrefix("/attachments/") || url.path.hasPrefix("/ephemeral-attachments/")
+    }
+    /// Attachment signature expiry (`ex`, hex seconds).
+    static func expiry(_ url: URL) -> Date? {
+        guard let ex = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "ex" })?.value,
+              let seconds = UInt64(ex, radix: 16) else { return nil }
+        return Date(timeIntervalSince1970: TimeInterval(seconds))
+    }
+    /// Cache identity without the volatile signature, so re-signed URLs hit the cache.
+    static func cacheIdentity(_ url: URL) -> String {
+        guard var c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url.absoluteString }
+        c.queryItems = c.queryItems?.filter { !["ex", "is", "hm"].contains($0.name) }.sorted { $0.name < $1.name }
+        if c.queryItems?.isEmpty == true { c.queryItems = nil }
+        return c.string ?? url.absoluteString
+    }
+    /// Media-proxy variant sized for a box of `width`×`height` pixels. Only Discord proxies
+    /// understand these parameters; anything else is returned unchanged.
+    static func resized(_ url: URL, width: Int, height: Int, format: String? = "webp", animated: Bool = false) -> URL {
+        guard var c = URLComponents(url: url, resolvingAgainstBaseURL: false), let host = c.host?.lowercased() else { return url }
+        if host == "cdn.discordapp.com", url.path.hasPrefix("/attachments/") { c.host = "media.discordapp.net" }
+        else if host != "media.discordapp.net" && !isExternalProxy(host) { return url }
+        var items = (c.queryItems ?? []).filter { !["width", "height", "format", "quality", "animated"].contains($0.name) }
+        items.append(URLQueryItem(name: "width", value: String(max(1, width))))
+        items.append(URLQueryItem(name: "height", value: String(max(1, height))))
+        if let format { items.append(URLQueryItem(name: "format", value: format)) }
+        if animated { items.append(URLQueryItem(name: "animated", value: "true")) }
+        c.queryItems = items
+        return c.url ?? url
     }
 
+    // MARK: Images
+
+    func cached(_ request: MediaRequest) -> DecodedImage? { memory.object(forKey: request.key as NSString) }
+
+    /// Loads, decodes and caches; concurrent requests for the same key share one load.
+    func image(_ request: MediaRequest) async -> DecodedImage? {
+        if let hit = cached(request) { return hit }
+        guard Self.allowed(request.url) else { return nil }
+        let key = request.key
+        let task: Task<DecodedImage?, Never> = lock.withLock {
+            if let running = inFlight[key] { return running }
+            let task = Task.detached(priority: .userInitiated) { [weak self] () -> DecodedImage? in
+                guard let self else { return nil }
+                defer { self.lock.withLock { _ = self.inFlight.removeValue(forKey: key) } }
+                guard let data = await self.data(for: request.url, limit: request.animated ? 24 << 20 : 12 << 20) else { return nil }
+                let decoded = await self.decode(data, maxPixel: request.maxPixel, animated: request.animated)
+                if let decoded { self.memory.setObject(decoded, forKey: key as NSString, cost: decoded.cost) }
+                return decoded
+            }
+            inFlight[key] = task
+            return task
+        }
+        return await task.value
+    }
+
+    /// Avatar/icon convenience used by `MediaImage`.
     func image(for url: URL, pixels: Int) async -> NSImage? {
-        guard Self.allowed(url), !Task.isCancelled else { return nil }
-        let pixels = min(512, max(16, pixels))
-        let key = "\(url.absoluteString)|\(pixels)" as NSString
-        if let image = cache.object(forKey: key) { return image }
+        guard let decoded = await image(MediaRequest(url: url, maxPixel: min(512, max(16, pixels)), animated: false)) else { return nil }
+        return NSImage(cgImage: decoded.first, size: decoded.pixelSize)
+    }
+
+    private func decode(_ data: Data, maxPixel: Int, animated: Bool) async -> DecodedImage? {
+        await withCheckedContinuation { continuation in
+            decodeQueue.addOperation { continuation.resume(returning: Self.decode(data, maxPixel: maxPixel, animated: animated)) }
+        }
+    }
+
+    static func decode(_ data: Data, maxPixel: Int, animated: Bool) -> DecodedImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(16, min(4096, maxPixel)),
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+        ]
+        let count = CGImageSourceGetCount(source)
+        guard count > 0 else { return nil }
+        if !animated || count == 1 {
+            guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+            return DecodedImage(frames: [image], delays: [0])
+        }
+        // Keep decoded animation memory bounded: drop frames evenly beyond the budget.
+        guard let first = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        let frameBytes = max(1, first.bytesPerRow * first.height)
+        let budget = 48 << 20
+        let maxFrames = max(2, min(240, budget / frameBytes))
+        let stride = max(1, Int((Double(count) / Double(maxFrames)).rounded(.up)))
+        var frames: [CGImage] = []
+        var delays: [Double] = []
+        var index = 0
+        while index < count {
+            var delay = 0.0
+            for i in index..<min(count, index + stride) { delay += frameDelay(source, i) }
+            if let frame = index == 0 ? first : CGImageSourceCreateThumbnailAtIndex(source, index, options as CFDictionary) {
+                frames.append(frame); delays.append(delay)
+            }
+            index += stride
+        }
+        return frames.isEmpty ? nil : DecodedImage(frames: frames, delays: delays)
+    }
+
+    private static func frameDelay(_ source: CGImageSource, _ index: Int) -> Double {
+        guard let props = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any] else { return 0.1 }
+        let dictionaries: [CFString] = [kCGImagePropertyGIFDictionary, kCGImagePropertyPNGDictionary, kCGImagePropertyWebPDictionary, kCGImagePropertyHEICSDictionary]
+        for key in dictionaries {
+            guard let dict = props[key] as? [CFString: Any] else { continue }
+            let unclamped = (dict[kCGImagePropertyGIFUnclampedDelayTime] ?? dict[kCGImagePropertyAPNGUnclampedDelayTime] ?? dict[kCGImagePropertyWebPUnclampedDelayTime] ?? dict[kCGImagePropertyHEICSUnclampedDelayTime]) as? Double
+            let clamped = (dict[kCGImagePropertyGIFDelayTime] ?? dict[kCGImagePropertyAPNGDelayTime] ?? dict[kCGImagePropertyWebPDelayTime] ?? dict[kCGImagePropertyHEICSDelayTime]) as? Double
+            let delay = unclamped ?? clamped ?? 0.1
+            // Browsers treat very small delays as 100 ms; so do we.
+            return delay < 0.011 ? 0.1 : delay
+        }
+        return 0.1
+    }
+
+    // MARK: Bytes
+
+    /// Playable URL for AVPlayer: re-signed if the attachment signature expired; local file for mock media.
+    func playableURL(for url: URL) async -> URL? {
+        if url.scheme == Self.mockScheme { return Self.mockSchemeEnabled ? await MockMedia.videoFile(for: url) : nil }
+        // Remote playback is disabled until downloaded files have a player-owned lifetime.
+        return nil
+    }
+
+    /// Raw bytes for "Save…", bounded.
+    func originalData(for url: URL) async -> Data? { await data(for: url, limit: 100 << 20) }
+
+    private func data(for url: URL, limit: Int) async -> Data? {
+        if url.scheme == Self.mockScheme { return Self.mockSchemeEnabled ? MockMedia.data(for: url) : nil }
+        let identity = Self.cacheIdentity(url)
+        if let disk, let hit = await disk.read(identity), hit.count <= limit { return hit }
+        var target = await signed(url)
+        var result = await download(target, limit: limit)
+        if case .expired = result, Self.isAttachment(target), let fresh = await refresh(target, force: true) {
+            target = fresh
+            result = await download(target, limit: limit)
+        }
+        guard case .data(let data) = result else { return nil }
+        if let disk { Task.detached(priority: .utility) { await disk.write(identity, data) } }
+        return data
+    }
+
+    private enum Download { case data(Data), expired, failed }
+
+    private func download(_ url: URL, limit: Int) async -> Download {
+        guard Self.allowed(url), !Task.isCancelled else { return .failed }
         do {
             let (bytes, response) = try await session.bytes(from: url)
-            guard !Task.isCancelled, let http = response as? HTTPURLResponse,
-                  (200..<300).contains(http.statusCode), let finalURL = http.url, Self.allowed(finalURL),
-                  response.expectedContentLength <= 8 * 1024 * 1024 else { return nil }
+            guard let http = response as? HTTPURLResponse, let final = http.url, Self.allowed(final) else { return .failed }
+            if http.statusCode == 403 || http.statusCode == 404 { return .expired }
+            guard (200..<300).contains(http.statusCode), response.expectedContentLength <= Int64(limit) else { return .failed }
             var data = Data()
             for try await byte in bytes {
-                guard !Task.isCancelled, data.count < 8 * 1024 * 1024 else { return nil }
+                guard data.count < limit, !Task.isCancelled else { return .failed }
                 data.append(byte)
             }
-            let imageData = data
-            let image: NSImage? = await withCheckedContinuation { continuation in
-                queue.addOperation {
-                    let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: pixels, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceShouldCacheImmediately: true]
-                    guard let source = CGImageSourceCreateWithData(imageData as CFData, nil), let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { continuation.resume(returning: nil); return }
-                    continuation.resume(returning: NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height)))
-                }
+            return .data(data)
+        } catch { return .failed }
+    }
+
+    /// Applies known fresh signatures and pre-emptively refreshes expired attachment URLs.
+    private func signed(_ url: URL) async -> URL {
+        guard Self.isAttachment(url) else { return url }
+        if let known = lock.withLock({ signatures[url.path] }) { return Self.applying(known, to: url) }
+        if let expiry = Self.expiry(url), expiry < Date().addingTimeInterval(60), let fresh = await refresh(url, force: false) { return fresh }
+        return url
+    }
+
+    private func refresh(_ url: URL, force: Bool) async -> URL? {
+        guard let refresher = urlRefresher, var c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        c.host = "cdn.discordapp.com"
+        c.queryItems = c.queryItems?.filter { ["ex", "is", "hm"].contains($0.name) }
+        guard let original = c.url, let refreshed = await batcher.refresh(original, using: refresher),
+              let items = URLComponents(url: refreshed, resolvingAgainstBaseURL: false)?.queryItems?.filter({ ["ex", "is", "hm"].contains($0.name) }),
+              !items.isEmpty else { return nil }
+        lock.withLock { signatures[url.path] = items }
+        return Self.applying(items, to: url)
+    }
+
+    private static func applying(_ signature: [URLQueryItem], to url: URL) -> URL {
+        guard var c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        c.queryItems = signature + (c.queryItems ?? []).filter { !["ex", "is", "hm"].contains($0.name) }
+        return c.url ?? url
+    }
+}
+
+/// Coalesces refresh requests for ~80 ms and sends them in batches of at most 50.
+private actor RefreshBatcher {
+    private var waiting: [URL: [CheckedContinuation<URL?, Never>]] = [:]
+    private var scheduled = false
+
+    func refresh(_ url: URL, using refresher: @escaping @Sendable ([URL]) async -> [URL: URL]) async -> URL? {
+        await withCheckedContinuation { continuation in
+            waiting[url, default: []].append(continuation)
+            guard !scheduled else { return }
+            scheduled = true
+            Task {
+                try? await Task.sleep(for: .milliseconds(80))
+                await self.flush(refresher)
             }
-            guard !Task.isCancelled, let image else { return nil }
-            cache.setObject(image, forKey: key, cost: pixels * pixels * 4)
-            return image
+        }
+    }
+
+    private func flush(_ refresher: @Sendable ([URL]) async -> [URL: URL]) async {
+        let batch = waiting
+        waiting = [:]
+        scheduled = false
+        let urls = Array(batch.keys)
+        var results: [URL: URL] = [:]
+        for start in stride(from: 0, to: urls.count, by: 50) {
+            results.merge(await refresher(Array(urls[start..<min(urls.count, start + 50)]))) { a, _ in a }
+        }
+        for (url, continuations) in batch {
+            for continuation in continuations { continuation.resume(returning: results[url]) }
+        }
+    }
+}
+
+/// Small LRU-ish disk cache in Caches/app.panecord.PaneCord/Media, trimmed by modification date.
+private actor DiskCache {
+    private let directory: URL
+    private let limit: Int
+    private var writes = 0
+
+    init?(limit: Int) {
+        guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
+        directory = caches.appendingPathComponent("app.panecord.PaneCord/Media", isDirectory: true)
+        self.limit = limit
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }
+
+    private func file(_ key: String) -> URL {
+        let digest = SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
+        return directory.appendingPathComponent(digest)
+    }
+
+    func read(_ key: String) -> Data? {
+        let url = file(key)
+        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
+        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
+        return data
+    }
+
+    func playableFile(_ key: String, _ data: Data) -> URL? {
+        let url = file(key)
+        do {
+            try data.write(to: url, options: .atomic)
+            trim()
+            return FileManager.default.fileExists(atPath: url.path) ? url : nil
         } catch { return nil }
+    }
+
+    func write(_ key: String, _ data: Data) {
+        try? data.write(to: file(key), options: .atomic)
+        writes += 1
+        if writes % 64 == 1 { trim() }
+    }
+
+    private func trim() {
+        let keys: [URLResourceKey] = [.fileSizeKey, .contentModificationDateKey]
+        guard let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: keys) else { return }
+        var entries = files.compactMap { url -> (URL, Int, Date)? in
+            guard let values = try? url.resourceValues(forKeys: Set(keys)) else { return nil }
+            return (url, values.fileSize ?? 0, values.contentModificationDate ?? .distantPast)
+        }
+        var total = entries.reduce(0) { $0 + $1.1 }
+        guard total > limit else { return }
+        entries.sort { $0.2 < $1.2 }
+        for (url, size, _) in entries where total > limit * 3 / 4 {
+            try? FileManager.default.removeItem(at: url)
+            total -= size
+        }
     }
 }
 
@@ -62,31 +361,5 @@ private final class MediaRedirectPolicy: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(request.url.map { MediaPipeline.allowed($0) } == true ? request : nil)
-    }
-}
-
-struct MediaImage: View {
-    let url: URL?
-    let size: CGFloat
-    let initials: String
-    @Environment(\.displayScale) private var scale
-    @State private var image: NSImage?
-
-    var body: some View {
-        ZStack {
-            Color.gray.opacity(0.7)
-            if let image {
-                Image(nsImage: image).resizable().scaledToFill()
-            } else {
-                Text(initials).font(.system(size: size * 0.36, weight: .semibold, design: .rounded)).foregroundStyle(.white)
-            }
-        }
-        .frame(width: size, height: size)
-        .clipped()
-        .task(id: "\(url?.absoluteString ?? "")|\(size)|\(scale)") {
-            image = nil
-            guard let url else { return }
-            image = await MediaPipeline.shared.image(for: url, pixels: Int(size * scale))
-        }
     }
 }

@@ -11,6 +11,13 @@ enum LayoutMetrics {
     static let rowRadius: CGFloat = 8
     static let columnInset: CGFloat = 16
     static let control: CGFloat = 32
+    /// The sidebar user panel and the chat composer form one line across the window:
+    /// same single-line height, same distance from the window's bottom edge.
+    static let bottomBarHeight: CGFloat = 48
+    static let bottomBarInset: CGFloat = 8
+    /// Constant space kept above the composer for the typing indicator, so it can fade in
+    /// and out without moving the message list.
+    static let typingIndicatorHeight: CGFloat = 24
 }
 
 
@@ -80,10 +87,11 @@ extension ChannelKind {
 /// neutral reading veil on top (`SurfaceLevel.content`). See Translucency.swift.
 public struct WindowBackground: View {
     public var style: BackgroundStyle
+    @Environment(\.colorScheme) private var scheme
     public init(style: BackgroundStyle) { self.style = style }
     public var body: some View {
         switch style {
-        case .system: BehindWindowMaterial(material: .sidebar).ignoresSafeArea()
+        case .system: BehindWindowMaterial(material: BehindWindowMaterial.window(for: scheme)).ignoresSafeArea()
         }
     }
 }

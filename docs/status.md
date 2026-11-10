@@ -54,7 +54,7 @@ Interfejs powstał najpierw na danych mock. Część kontrolek nadal nic nie rob
 
 - **Puste przyciski:** w pasku narzędzi „Threads”, „Notifications” i „Pinned Messages”; w kompozytorze „Upload a file”, „Send a gift” i „Emoji”.
 - **Tylko stan lokalny:** przełączniki mikrofonu i wyciszenia dźwięku w panelu konta zmieniają wyłącznie ikonę. Nie ma żadnego voice.
-- **Tylko mock:** reakcje, załączniki (kolorowe placeholdery), lista członków z rolami i statusami, wskaźnik „pisze…” (symulowany wyłącznie dla mocka), foldery serwerów, liczniki nieprzeczytanych i wzmianek. W prawdziwej sesji lista członków jest pusta i domyślnie ukryta, a znaczniki nieprzeczytanych nie są wyliczane.
+- **Tylko mock:** reakcje, lista członków z rolami i statusami, wskaźnik „pisze…” (symulowany wyłącznie dla mocka), foldery serwerów, liczniki nieprzeczytanych i wzmianek. W prawdziwej sesji lista członków jest pusta i domyślnie ukryta, a znaczniki nieprzeczytanych nie są wyliczane.
 - **Wyszukiwanie wiadomości (tylko mock):** pole w prawym górnym rogu paska narzędzi (⌘F), filtry `from:`, `in:`, `has:`, `before:`/`after:` z chipami i panel wyników zamiast listy członków działają na danych mock. W prawdziwej sesji `CoreDiscordClient.searchMessages` zwraca `MessageSearchError.notImplemented`, a panel pokazuje stan „Search not available yet”. Do zrobienia: endpointy `GET /guilds/{id}/messages/search` i `GET /channels/{id}/messages/search` w `pc-http`/`pc-ffi` (z obsługą odpowiedzi 202 „indeks w budowie” i `retry_after`), zamiana nazw z `from:`/`in:` na `author_id`/`channel_id`, dni na `min_id`/`max_id`, oraz skok do wiadomości w osi czasu (dziś kliknięcie wyniku tylko otwiera kanał).
 - **Markdown:** minimalny renderer w Swifcie (tekst i bloki kodu). Crate `pc-markdown` jest pusty.
 
@@ -100,3 +100,6 @@ Polecenia testów opisuje [`development.md`](development.md#tests-and-checks). L
 ## Jak aktualizować ten dokument
 
 Po integracji `pc-account`, `MediaPipeline` albo nowego interfejsu przenieś odpowiednie punkty z „W toku” do „Działa”, usuń je z listy „bez działania” i zaktualizuj datę oraz commit na górze. To samo zrób w sekcji „Account and media integration” w [`architecture.md`](architecture.md#account-and-media-integration). Pisz „potwierdzone na żywo” tylko wtedy, gdy ktoś faktycznie sprawdził to na prawdziwym koncie.
+
+
+Media wiadomości obejmują obrazy, animacje, załączniki i podglądy embedów. Zdalne odtwarzanie wideo w aplikacji jest obecnie wyłączone; niektóre linki wideo można otworzyć zewnętrznie. Mock zawiera lokalne demonstracyjne wideo. Pobieranie mediów ma ograniczenia rozmiaru i listę dozwolonych hostów Discord; nie zweryfikowano odtwarzania ani wydajności na żywym koncie.

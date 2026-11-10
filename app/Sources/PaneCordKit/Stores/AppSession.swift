@@ -135,6 +135,10 @@ public final class AppSession {
             guard attempt == generation, !Task.isCancelled else { await core.shutdown(logout: false); return }
             do { try credentials.save(token) }
             catch { sessionWarning = "Sesja działa tylko do zamknięcia aplikacji: nie udało się zapisać jej w pęku kluczy." }
+            MediaPipeline.shared.urlRefresher = { [weak core] urls in
+                guard let core, let pairs = try? await core.refreshAttachmentUrls(urls: urls.map(\.absoluteString)) else { return [:] }
+                return Dictionary(pairs.compactMap { p in URL(string: p.original).flatMap { o in URL(string: p.refreshed).map { (o, $0) } } }, uniquingKeysWith: { a, _ in a })
+            }
             let model = AppModel(service: CoreDiscordClient(client: core))
             model.isMemberListVisible = false
             self.model = model
@@ -169,7 +173,11 @@ public final class AppSession {
             case .messages(let channel, let ops):
                 guard channel == model.selectedChannelID else { continue }
                 for op in ops {
-                    if case .upsert(let message) = op { model.selectedTimeline?.receive(CoreDiscordClient.message(message, author: client?.projectedUser(id: message.authorId))) }
+                    switch op {
+                    case .upsert(let message): model.selectedTimeline?.receive(CoreDiscordClient.message(message))
+                    case .remove(let id): model.selectedTimeline?.remove(id: id)
+                    default: break
+                    }
                 }
             case .authInvalid:
                 _ = resetAttempt()

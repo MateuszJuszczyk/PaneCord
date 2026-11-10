@@ -121,7 +121,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
             scrollToBottom(animated: false)
             return
         }
-        defer { debugScrollToTopIfRequested() }
+        defer { debugScrollToTopIfRequested(); debugScrollUpIfRequested() }
 
         if newRevision == revision {
             if layoutChanged {
@@ -277,6 +277,20 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     /// `-PaneCordDebugScrollTop YES`: repeatedly jumps to the top to exercise paging and
     /// logs the anchor before/after each prepend (manual verification aid).
     private var debugTicks = 0
+    private var debugOffsetApplied = false
+    /// `-PaneCordDebugScrollUp <points>`: once after the first load, scrolls that far up from
+    /// the newest message (screenshot aid for mock mode).
+    private func debugScrollUpIfRequested() {
+        let points = UserDefaults.standard.double(forKey: "PaneCordDebugScrollUp")
+        guard points > 0, !debugOffsetApplied, items.count > 20 else { return }
+        debugOffsetApplied = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            guard let self else { return }
+            let y = max(self.minOriginY, self.documentHeight + self.bottomInset - self.clip.bounds.height - CGFloat(points))
+            self.clip.scroll(to: NSPoint(x: 0, y: y))
+            self.scrollView.reflectScrolledClipView(self.clip)
+        }
+    }
     private func debugScrollToTopIfRequested() {
         guard UserDefaults.standard.bool(forKey: "PaneCordDebugScrollTop"), debugTicks < 8, !items.isEmpty else { return }
         debugTicks += 1

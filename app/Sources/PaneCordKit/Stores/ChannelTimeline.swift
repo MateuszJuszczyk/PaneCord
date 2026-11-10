@@ -122,13 +122,23 @@ public final class ChannelTimeline {
         }
     }
 
+    /// Removes a deleted message (gateway MESSAGE_DELETE).
+    public func remove(id: Snowflake) {
+        guard messages.contains(where: { $0.id == id }) else { return }
+        commit(messages.filter { $0.id != id }, change: .update)
+    }
+
+    /// Refreshes presence and profile data. The per-message name and avatar (guild nick,
+    /// guild avatar) from the payload are kept.
     public func updateUsers(_ users: [Snowflake: User]) {
         var updated = messages
         var changed = false
         for index in updated.indices {
-            if let user = users[updated[index].author.id], user != updated[index].author {
-                updated[index].author = user; changed = true
-            }
+            guard var user = users[updated[index].author.id] else { continue }
+            let current = updated[index].author
+            if !current.displayName.isEmpty { user.displayName = current.displayName }
+            if let avatar = current.avatarURL { user.avatarURL = avatar }
+            if user != current { updated[index].author = user; changed = true }
         }
         if changed { commit(updated, change: .update) }
     }
