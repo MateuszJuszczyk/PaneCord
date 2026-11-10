@@ -32,10 +32,12 @@ public final class MessageSearchModel {
 
     @ObservationIgnored private let service: any DiscordClientService
     @ObservationIgnored private var generation: UInt64 = 0
+    @ObservationIgnored private var nextOffset = 0
+    @ObservationIgnored private var exhausted = false
 
     public init(service: any DiscordClientService) { self.service = service }
 
-    public var hasMore: Bool { phase == .loaded && results.count < totalResults }
+    public var hasMore: Bool { phase == .loaded && !exhausted && nextOffset < totalResults && nextOffset <= 9975 }
 
     public func requestFocus() { focusRequest += 1 }
 
@@ -46,6 +48,8 @@ public final class MessageSearchModel {
         guard !parsed.isEmpty else { return false }
         generation += 1
         query = parsed
+        nextOffset = 0
+        exhausted = false
         if self.scope != scope || !isPanelVisible { results = []; totalResults = 0 }
         self.scope = scope
         selectedResultID = nil
@@ -63,7 +67,10 @@ public final class MessageSearchModel {
         do {
             let page = try await service.searchMessages(query, scope: scope)
             guard generation == self.generation else { return }
-            results = page.messages
+            var seen: Set<Snowflake> = []
+            results = page.messages.filter { seen.insert($0.id).inserted }
+            nextOffset = max(0, page.consumedCount)
+            exhausted = page.consumedCount <= 0
             totalResults = page.totalResults
             phase = .loaded
         } catch {
@@ -84,12 +91,14 @@ public final class MessageSearchModel {
         isLoadingMore = true
         let generation = generation
         var next = query
-        next.offset = results.count
+        next.offset = nextOffset
         do {
             let page = try await service.searchMessages(next, scope: scope)
             guard generation == self.generation else { return }
-            let known = Set(results.map(\.id))
-            results += page.messages.filter { !known.contains($0.id) }
+            var known = Set(results.map(\.id))
+            results += page.messages.filter { known.insert($0.id).inserted }
+            nextOffset += max(0, page.consumedCount)
+            exhausted = page.consumedCount <= 0
             totalResults = page.totalResults
         } catch {
             guard generation == self.generation else { return }
@@ -117,7 +126,7 @@ public final class MessageSearchModel {
 
     static func failure(_ error: Error) -> Phase {
         if let error = error as? MessageSearchError {
-            return .failed(message: error.errorDescription ?? "", unavailable: true)
+            return .failed(message: error.errorDescription ?? "", unavailable: error == .notImplemented)
         }
         return .failed(message: ServiceErrorMessage.text(error), unavailable: false)
     }

@@ -6,6 +6,7 @@ struct ChatView: View {
     @State private var overlayHeight: CGFloat = 96
     @State private var topInset: CGFloat = 0
     @State private var actions = RowActions()
+    @State private var replyState = ReplyComposerState()
 
     var body: some View {
         Group {
@@ -24,7 +25,7 @@ struct ChatView: View {
 
                     // The typing indicator floats just above the composer in constant reserved
                     // space, so it never changes the composer position or the list insets.
-                    Composer(channelID: channelID, placeholder: placeholder)
+                    Composer(channelID: channelID, placeholder: placeholder, replyState: replyState)
                         .overlay(alignment: .topLeading) {
                             TypingIndicator(users: model.typingUsers[channelID] ?? [])
                                 .padding(.leading, 12)
@@ -43,8 +44,16 @@ struct ChatView: View {
                         }
                     }
                 }
-                .onAppear { actions.retry = { nonce in Task { await timeline.retry(nonce: nonce) } } }
-                .onChange(of: channelID) { actions.retry = { nonce in Task { await timeline.retry(nonce: nonce) } } }
+                .onAppear {
+                    replyState.switchChannel(channelID)
+                    actions.retry = { nonce in Task { await timeline.retry(nonce: nonce) } }
+                    actions.reply = { message in replyState.select(message, channelID: channelID) }
+                }
+                .onChange(of: channelID) {
+                    replyState.switchChannel(channelID)
+                    actions.retry = { nonce in Task { await timeline.retry(nonce: nonce) } }
+                    actions.reply = { message in replyState.select(message, channelID: channelID) }
+                }
             } else {
                 ContentUnavailableView("No channel selected", systemImage: "bubble.left.and.bubble.right", description: Text("Pick a channel from the sidebar."))
             }
@@ -84,6 +93,7 @@ struct Composer: View {
     @Environment(AppModel.self) private var model
     var channelID: Snowflake
     var placeholder: String
+    var replyState: ReplyComposerState
     @State private var draft = ""
     @FocusState private var focused: Bool
     @Namespace private var glass
@@ -91,6 +101,19 @@ struct Composer: View {
     private var canSend: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let reply = replyState.reply {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Replying to \(reply.author.displayName)").font(.caption.weight(.semibold))
+                        Text(reply.excerpt.isEmpty && reply.hasMedia ? "Attachment" : reply.excerpt.replacingOccurrences(of: "\n", with: " "))
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer()
+                    Button { replyState.cancel() } label: { Image(systemName: "xmark") }
+                        .buttonStyle(.plain).help("Cancel reply").accessibilityLabel("Cancel reply")
+                }.padding(.horizontal, 14)
+            }
         GlassEffectContainer(spacing: 8) {
             HStack(alignment: .bottom, spacing: 8) {
                 HStack(alignment: .bottom, spacing: 8) {
@@ -136,6 +159,13 @@ struct Composer: View {
             }
             .animation(.smooth(duration: 0.25), value: canSend)
         }
+        }
+        .onChange(of: replyState.generation) { if replyState.reply != nil { focused = true } }
+        .onKeyPress(.escape) {
+            guard replyState.reply != nil else { return .ignored }
+            replyState.cancel()
+            return .handled
+        }
         .onAppear { focused = true }
         .onChange(of: channelID) { draft = ""; focused = true }
     }
@@ -143,8 +173,16 @@ struct Composer: View {
     private func send() {
         let text = draft
         guard canSend else { return }
+        let timeline = model.timeline(for: channelID)
+        guard let author = model.currentUser else { return }
         draft = ""
-        Task { await model.send(text) }
+        let token = replyState.generation
+        let replyID = replyState.reply?.messageID
+        Task {
+            if await timeline.send(text, author: author, replyTo: replyID) {
+                replyState.complete(generation: token, channelID: channelID)
+            }
+        }
     }
 }
 
@@ -283,5 +321,28 @@ struct ChannelHeaderPill: View {
         } else {
             Text("PaneCord").font(.system(size: 13, weight: .semibold))
         }
+    }
+}
+
+@MainActor @Observable
+final class ReplyComposerState {
+    private(set) var channelID: Snowflake?
+    private(set) var reply: ReplyPreview?
+    private(set) var generation = 0
+
+    func switchChannel(_ channelID: Snowflake) {
+        guard self.channelID != channelID else { return }
+        self.channelID = channelID
+        cancel()
+    }
+    func select(_ message: Message, channelID: Snowflake) {
+        guard self.channelID == channelID, message.channelID == channelID, message.delivery == .sent else { return }
+        reply = ReplyPreview(messageID: message.id, author: message.author, excerpt: message.content, hasMedia: !message.attachments.isEmpty || !message.embeds.isEmpty || !message.stickers.isEmpty)
+        generation += 1
+    }
+    func cancel() { reply = nil; generation += 1 }
+    func complete(generation: Int, channelID: Snowflake) {
+        guard self.channelID == channelID, self.generation == generation else { return }
+        cancel()
     }
 }

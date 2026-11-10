@@ -40,6 +40,10 @@ public struct RootView: View {
             if search.isPanelVisible { withAnimation(panelAnimation) { search.close() } }
         }
         .onChange(of: search.focusRequest) { expandSearch() }
+        .onChange(of: isSearchFocused) { _, focused in
+            // Keep the query and results when focus moves to the conversation.
+            if !focused { isSearchExpanded = false }
+        }
         .safeAreaInset(edge: .top, spacing: 0) {
             if let error = model.loadError {
                 GlassStatusBanner(message: error, isRetryDisabled: model.isBootstrapping) {
@@ -50,8 +54,8 @@ public struct RootView: View {
         .navigationTitle(title)
         .navigationSubtitle(subtitle)
         .toolbar {
-            ToolbarSpacer(.flexible, placement: .primaryAction)
-            ToolbarItemGroup(placement: .primaryAction) {
+            ToolbarSpacer(.flexible, placement: .confirmationAction)
+            ToolbarItemGroup(placement: .confirmationAction) {
                 Button("Threads", systemImage: "number.square") { showingThreads = true }
                     .disabled(model.selectedChannel == nil || model.selectedChannel?.parentID.flatMap { parent in model.channelsByGuild[model.selectedChannel!.guildID]?.first { $0.id == parent && $0.kind != .category } } != nil)
                     .popover(isPresented: $showingThreads, arrowEdge: .bottom) {
@@ -76,8 +80,6 @@ public struct RootView: View {
                                 .id(channel)
                         }
                     }
-            }
-            ToolbarItem(placement: .primaryAction) {
                 Button("Member List", systemImage: "person.2") {
                     withAnimation(panelAnimation) {
                         if search.isPanelVisible {
@@ -89,8 +91,6 @@ public struct RootView: View {
                     }
                 }
                 .help("Show Member List")
-            }
-            ToolbarItem(placement: .primaryAction) {
                 if isSearchExpanded {
                     HStack(spacing: 6) {
                         Image(systemName: "magnifyingglass").foregroundStyle(.secondary)

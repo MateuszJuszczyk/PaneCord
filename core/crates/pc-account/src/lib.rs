@@ -108,11 +108,35 @@ fn guild_notification(s: &mut AccountSnapshot, v: &Value) {
         g.channel_overrides = channels;
     }
 }
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Member {
+    pub user_id: String,
+    pub nick: Option<String>,
+    pub avatar: Option<String>,
+    pub roles: Vec<String>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MemberListItem {
+    Member(String),
+    Group { id: String, count: u64 },
+}
+/// Sparse indices: missing entries are unloaded, not empty.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MemberList {
+    pub guild_id: String,
+    pub channel_id: String,
+    pub list_id: Option<String>,
+    pub items: BTreeMap<usize, MemberListItem>,
+    pub member_count: Option<u64>,
+    pub online_count: Option<u64>,
+}
 #[derive(Clone, Debug, Default)]
 pub struct AccountSnapshot {
     pub current_user_id: Option<String>,
     pub users: BTreeMap<String, User>,
     pub guilds: BTreeMap<String, Guild>,
+    pub members: BTreeMap<String, BTreeMap<String, Member>>,
+    pub selected_member_list: Option<MemberList>,
     pub guild_notifications: BTreeMap<String, GuildNotificationSettings>,
     pub private_channels: Vec<PrivateChannel>,
     pub guild_folders: Vec<GuildFolder>,
@@ -254,6 +278,146 @@ fn presences(s: &mut AccountSnapshot, v: &Value) {
             presences(s, x);
         }
     }
+}
+fn member(s: &mut AccountSnapshot, guild: &str, v: &Value) -> Option<String> {
+    let u = v.get("user")?;
+    let id = field(u, "id")?;
+    user(s, u);
+    let m = s
+        .members
+        .entry(guild.to_owned())
+        .or_default()
+        .entry(id.clone())
+        .or_insert_with(|| Member {
+            user_id: id.clone(),
+            ..Default::default()
+        });
+    assign(&mut m.nick, v, "nick");
+    assign(&mut m.avatar, v, "avatar");
+    if let Some(a) = v.get("roles").and_then(Value::as_array) {
+        m.roles = a.iter().filter_map(string).collect();
+    }
+    if let Some(p) = v.get("presence") {
+        presence(s, p);
+    }
+    Some(id)
+}
+fn list_item(s: &mut AccountSnapshot, guild: &str, v: &Value) -> Option<MemberListItem> {
+    if let Some(m) = v.get("member") {
+        return member(s, guild, m).map(MemberListItem::Member);
+    }
+    let g = v.get("group")?;
+    Some(MemberListItem::Group {
+        id: field(g, "id")?,
+        count: g.get("count")?.as_u64()?,
+    })
+}
+fn member_list_update(s: &mut AccountSnapshot, v: &Value) {
+    let Some(guild) = field(v, "guild_id") else {
+        return;
+    };
+    let Some(mut list) = s.selected_member_list.take() else {
+        return;
+    };
+    if list.guild_id != guild || (list.list_id.is_some() && field(v, "id") != list.list_id) {
+        s.selected_member_list = Some(list);
+        return;
+    }
+    if list.list_id.is_none() {
+        list.list_id = field(v, "id");
+    }
+    if let Some(n) = v.get("member_count").and_then(Value::as_u64) {
+        list.member_count = Some(n);
+    }
+    if let Some(n) = v.get("online_count").and_then(Value::as_u64) {
+        list.online_count = Some(n);
+    }
+    let index = |v: &Value| {
+        v.as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            .filter(|n| *n <= 100_000)
+    };
+    if let Some(ops) = v.get("ops").and_then(Value::as_array) {
+        for op in ops {
+            match op.get("op").and_then(Value::as_str) {
+                Some("SYNC") => {
+                    let Some(r) = op
+                        .get("range")
+                        .and_then(Value::as_array)
+                        .filter(|r| r.len() == 2)
+                    else {
+                        continue;
+                    };
+                    let (Some(a), Some(b)) = (index(&r[0]), index(&r[1])) else {
+                        continue;
+                    };
+                    let Some(items) = op.get("items").and_then(Value::as_array) else {
+                        continue;
+                    };
+                    if b < a || items.len() != b - a + 1 {
+                        continue;
+                    }
+                    for (i, item) in items.iter().enumerate() {
+                        if let Some(item) = list_item(s, &guild, item) {
+                            list.items.insert(a + i, item);
+                        } else {
+                            list.items.remove(&(a + i));
+                        }
+                    }
+                }
+                Some("INSERT") => {
+                    let Some(i) = op.get("index").and_then(index) else {
+                        continue;
+                    };
+                    let Some(item) = op.get("item").and_then(|v| list_item(s, &guild, v)) else {
+                        continue;
+                    };
+                    list.items = list
+                        .items
+                        .into_iter()
+                        .filter_map(|(k, v)| {
+                            if k >= i {
+                                k.checked_add(1).filter(|n| *n <= 100_000).map(|n| (n, v))
+                            } else {
+                                Some((k, v))
+                            }
+                        })
+                        .collect();
+                    list.items.insert(i, item);
+                }
+                Some("UPDATE") => {
+                    let Some(i) = op.get("index").and_then(index) else {
+                        continue;
+                    };
+                    if list.items.contains_key(&i)
+                        && let Some(item) = op.get("item").and_then(|v| list_item(s, &guild, v))
+                    {
+                        list.items.insert(i, item);
+                    }
+                }
+                Some("DELETE") => {
+                    let Some(i) = op.get("index").and_then(index) else {
+                        continue;
+                    };
+                    list.items = list
+                        .items
+                        .into_iter()
+                        .filter_map(|(k, v)| {
+                            if k == i {
+                                None
+                            } else if k > i {
+                                Some((k - 1, v))
+                            } else {
+                                Some((k, v))
+                            }
+                        })
+                        .collect();
+                }
+                _ => {}
+            }
+        }
+    }
+    s.selected_member_list = Some(list);
 }
 fn channel(s: &mut AccountSnapshot, v: &Value) {
     let Some(id) = field(v, "id") else { return };
@@ -411,6 +575,22 @@ fn legacy(s: &mut AccountSnapshot, v: &Value) {
     }
 }
 impl AccountState {
+    pub fn select_member_list(&self, guild_id: &str, channel_id: &str) {
+        self.inner
+            .write()
+            .expect("account lock poisoned")
+            .selected_member_list = Some(MemberList {
+            guild_id: guild_id.into(),
+            channel_id: channel_id.into(),
+            ..Default::default()
+        });
+    }
+    pub fn clear_member_list(&self) {
+        self.inner
+            .write()
+            .expect("account lock poisoned")
+            .selected_member_list = None;
+    }
     pub fn apply_ready(&self, v: Value) -> Result<(), String> {
         let mut s = AccountSnapshot::default();
         if let Some(u) = v.get("user") {
@@ -505,6 +685,21 @@ impl AccountState {
                 }
             }
             "PRESENCE_UPDATE" => presence(&mut s, &v),
+            "GUILD_MEMBER_LIST_UPDATE" => member_list_update(&mut s, &v),
+            "GUILD_MEMBER_ADD" | "GUILD_MEMBER_UPDATE" => {
+                if let Some(guild) = field(&v, "guild_id") {
+                    member(&mut s, &guild, &v);
+                }
+            }
+            "GUILD_MEMBER_REMOVE" => {
+                if let (Some(g), Some(id)) = (
+                    field(&v, "guild_id"),
+                    v.get("user").and_then(|u| field(u, "id")),
+                ) && let Some(m) = s.members.get_mut(&g)
+                {
+                    m.remove(&id);
+                }
+            }
             "SESSIONS_REPLACE" => own_sessions(&mut s, &v),
             "MESSAGE_CREATE" => {
                 if let Some(author) = v.get("author") {
@@ -721,5 +916,33 @@ mod fidelity_tests {
         let snapshot = state.snapshot();
         assert_eq!(snapshot.guild_folders[0].guild_ids, ["42"]);
         assert_eq!(snapshot.settings_payloads[0], wire);
+    }
+}
+
+#[cfg(test)]
+mod member_tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn sparse_list_operations_and_member_updates() {
+        let s = AccountState::default();
+        s.select_member_list("g", "c");
+        s.apply_dispatch("GUILD_MEMBER_LIST_UPDATE", json!({"guild_id":"g","id":"list","member_count":2,"ops":[{"op":"SYNC","range":[1,2],"items":[{"group":{"id":"online","count":2}},{"member":{"user":{"id":"u","username":"Name"},"nick":"N","roles":["r"],"presence":{"user":{"id":"u"},"status":"online"}}}]}]})).unwrap();
+        s.apply_dispatch("GUILD_MEMBER_LIST_UPDATE", json!({"guild_id":"g","id":"list","ops":[{"op":"INSERT","index":2,"item":{"member":{"user":{"id":"v"}}}},{"op":"DELETE","index":1},{"op":"UPDATE","index":1,"item":{"member":{"user":{"id":"v"},"nick":"V"}}},{"op":"DELETE","index":999999999}]})).unwrap();
+        s.apply_dispatch(
+            "GUILD_MEMBER_UPDATE",
+            json!({"guild_id":"g","user":{"id":"u"},"nick":null,"avatar":"a","roles":[]}),
+        )
+        .unwrap();
+        let x = s.snapshot();
+        let l = x.selected_member_list.unwrap();
+        assert!(!l.items.contains_key(&0));
+        assert_eq!(l.items[&1], MemberListItem::Member("v".into()));
+        assert_eq!(l.items[&2], MemberListItem::Member("u".into()));
+        assert_eq!(x.members["g"]["u"].nick, None);
+        assert_eq!(x.members["g"]["u"].avatar.as_deref(), Some("a"));
+        assert_eq!(x.users["u"].status.as_deref(), Some("online"));
+        s.select_member_list("g", "other");
+        assert!(s.snapshot().selected_member_list.unwrap().items.is_empty());
     }
 }

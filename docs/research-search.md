@@ -1,0 +1,3 @@
+# Discord message search
+
+Discord's [message search documentation](https://docs.discord.com/developers/resources/message#search-guild-messages) specifies guild search filters, repeated array parameters, 25-result pages, offsets up to 9975, nested message arrays and a 202 indexing response with `retry_after` in seconds. Page length can be smaller than the requested limit; `total_results` can change as messages change. The channel endpoint is used by Discord clients for private channels but is not documented on that official page, so its availability and response shape should be treated as an integration assumption. Search permissions and message-content restrictions apply.

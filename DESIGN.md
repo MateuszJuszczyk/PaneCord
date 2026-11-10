@@ -47,3 +47,7 @@ The pin toolbar button opens a channel-scoped popover with loading, retry and em
 ## Channel notification settings
 
 The toolbar bell opens a server-channel popover. It reads the projected settings before allowing changes, presents unknown and error states with retry, and saves message level and mute changes independently. Direct messages are unsupported.
+
+## Search focus and trailing controls
+
+The four channel actions and search share one trailing toolbar group. Search collapses when its field loses focus, retaining query and results. Escape additionally clears the query and closes results. The current focus-loss and alignment change has passed compilation; visual verification remains pending.

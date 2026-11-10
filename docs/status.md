@@ -1,6 +1,6 @@
 # Stan implementacji
 
-Aktualizacja: **2026-11-09**, stan po integracji projekcji konta, mediów i półprzezroczystego interfejsu. To wersja rozwojowa. PaneCord **nie jest** kompletnym klientem Discorda i nie dorównuje oficjalnej aplikacji pod względem funkcji.
+Aktualizacja: **2026-11-10**, stan po integracji projekcji konta, mediów i półprzezroczystego interfejsu. To wersja rozwojowa. PaneCord **nie jest** kompletnym klientem Discorda i nie dorównuje oficjalnej aplikacji pod względem funkcji.
 
 Dokument opisuje stan kodu. Plan długoterminowy jest w [`plan.md`](plan.md), a opis faktycznej architektury w [`architecture.md`](architecture.md) (EN).
 
@@ -54,8 +54,9 @@ Interfejs powstał najpierw na danych mock. Część kontrolek nadal nic nie rob
 
 - **Puste przyciski:** w kompozytorze „Upload a file”, „Send a gift” i „Emoji”.
 - **Tylko stan lokalny:** przełączniki mikrofonu i wyciszenia dźwięku w panelu konta zmieniają wyłącznie ikonę. Nie ma żadnego voice.
-- **Tylko mock:** reakcje, lista członków z rolami i statusami, wskaźnik „pisze…” (symulowany wyłącznie dla mocka), foldery serwerów, liczniki nieprzeczytanych i wzmianek. W prawdziwej sesji lista członków jest pusta i domyślnie ukryta, a znaczniki nieprzeczytanych nie są wyliczane.
-- **Wyszukiwanie wiadomości (tylko mock):** pole w prawym górnym rogu paska narzędzi (⌘F), filtry `from:`, `in:`, `has:`, `before:`/`after:` z chipami i panel wyników zamiast listy członków działają na danych mock. W prawdziwej sesji `CoreDiscordClient.searchMessages` zwraca `MessageSearchError.notImplemented`, a panel pokazuje stan „Search not available yet”. Do zrobienia: endpointy `GET /guilds/{id}/messages/search` i `GET /channels/{id}/messages/search` w `pc-http`/`pc-ffi` (z obsługą odpowiedzi 202 „indeks w budowie” i `retry_after`), zamiana nazw z `from:`/`in:` na `author_id`/`channel_id`, dni na `min_id`/`max_id`, oraz skok do wiadomości w osi czasu (dziś kliknięcie wyniku tylko otwiera kanał).
+- **Tylko mock:** interakcje reakcji, lista członków z rolami i statusami, wskaźnik „pisze…” (symulowany wyłącznie dla mocka), liczniki nieprzeczytanych i wzmianek. W prawdziwej sesji lista członków jest pusta i domyślnie ukryta, a znaczniki nieprzeczytanych nie są wyliczane.
+- **Wyszukiwanie wiadomości:** prawdziwy klient jest podłączony do HTTP i FFI. Wyniki zawierają wyłącznie trafienia, paginacja liczy grupy odpowiedzi serwera, a oczekiwanie na indeksowanie jest ograniczone i anulowalne. Filtry przyjmują ID; nazwy użytkowników są rozwiązywane tylko z bieżącego użytkownika i odbiorców DM. Niejednoznaczna lub nieznana nazwa powoduje komunikat. Kliknięcie wyniku otwiera kanał, ale nie ładuje jeszcze okna wokół znalezionej wiadomości. Endpointy nie zostały zweryfikowane na żywym koncie. Lupa rozwija pole; utrata fokusu je zwija, zachowując zapytanie i wyniki. Układ po prawej i zwijanie po utracie fokusu kompilują się, ale wymagają jeszcze sprawdzenia wizualnego.
+
 - **Markdown:** minimalny renderer w Swifcie (tekst i bloki kodu). Crate `pc-markdown` jest pusty.
 
 ---
@@ -63,7 +64,7 @@ Interfejs powstał najpierw na danych mock. Część kontrolek nadal nic nie rob
 ## Brakujące funkcje i niedokończone operacje API
 
 - **Logowanie:** brak logowania hasłem i MFA (`PaneClient.login` zwraca `NotImplemented`), brak CAPTCHA w aplikacji. QR wymaga zalogowanej aplikacji mobilnej.
-- **Wiadomości:** brak edycji, usuwania, reakcji, odpowiedzi z poziomu UI (API REST przyjmuje `reply_to`, ale interfejs go nie ustawia), załączników i uploadu, embedów, naklejek, ankiet, wątków, forów, wyszukiwania, ack i read states. `MESSAGE_UPDATE` i `MESSAGE_DELETE` są parsowane, ale nie trafiają do UI.
+- **Wiadomości:** brak edycji, usuwania i dodawania reakcji z UI, uploadu załączników, ankiet, forów, ack i read states. Odpowiedź z menu wiadomości ma podgląd, anulowanie i przekazuje `reply_to`; nie sprawdzono jej na żywym koncie. Obrazy, embedy, naklejki i reakcje są renderowane; aktualizacje i usunięcia z gatewaya są przekazywane do osi czasu. Aktywne wątki można otwierać, archiwalne nie są obsługiwane.
 - **Strumień zmian:** typy `Badges`, `Typing`, `TokenRefreshed`, `ChannelListInvalidated` oraz operacje `Remove`/`Pending*`/`WindowReplaced` istnieją w API, ale nic ich jeszcze nie emituje. Lista serwerów i prezentacja konta aktualizują się po eventach; lista kanałów gildii wymaga jeszcze pełnej synchronizacji.
 - **Stan i cache:** brak trwałego cache SQLite, uprawnień i widoczności kanałów (kanały są filtrowane tylko po typie), subskrypcji dużych gildii i listy członków (`GUILD_MEMBER_LIST_UPDATE`), pełnej synchronizacji kanałów po READY. Okno wiadomości trzyma Swift, a nie rdzeń, jak zakłada kontrakt v2.
 - **Cykl życia:** `system_event` (uśpienie, wybudzenie, zmiana sieci) tylko loguje. Aplikacja nie wywołuje `init_logging`, więc nie ma pliku logów.
@@ -107,3 +108,7 @@ Media wiadomości obejmują obrazy, animacje, załączniki i podglądy embedów.
 Active guild threads can be opened from the channel toolbar. The list is scoped to the current parent channel and loads on demand; archived threads and pagination remain future work.
 
 - **Ustawienia kanału:** przycisk powiadomień odczytuje i zmienia poziom oraz wyciszenie dla kanałów serwera; DM nie są obsługiwane. Nie oznacza to obsługi systemowych powiadomień macOS.
+
+## Najnowsza partia lokalna
+
+Odpowiedzi i wyszukiwanie mają testy deterministyczne. Projekcja listy członków w `pc-account` obsługuje sparse SYNC/INSERT/UPDATE/DELETE, nicki, avatary i role, ale nie jest jeszcze podłączona do subskrypcji gatewaya, FFI i prawdziwej listy Swift. Nie należy uznawać jej za działającą listę członków w aplikacji.

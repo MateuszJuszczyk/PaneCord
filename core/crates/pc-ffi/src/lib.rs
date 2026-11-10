@@ -82,6 +82,23 @@ fn project_channel_notifications(
     }
 }
 
+#[derive(uniffi::Record)]
+pub struct SearchRequest {
+    pub content: Option<String>,
+    pub author_ids: Vec<u64>,
+    pub channel_ids: Vec<u64>,
+    pub has: Vec<String>,
+    pub min_id: Option<u64>,
+    pub max_id: Option<u64>,
+    pub offset: u32,
+}
+#[derive(uniffi::Record)]
+pub struct SearchPage {
+    pub total_results: u64,
+    pub consumed_count: u32,
+    pub messages: Vec<MessageView>,
+}
+
 #[derive(Clone, Debug, PartialEq, uniffi::Enum)]
 pub enum MessageOp {
     Upsert { message: MessageView },
@@ -737,6 +754,51 @@ impl PaneClient {
                 cache.insert(message);
             }
             Ok(views)
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    pub async fn search_messages(
+        &self,
+        id: u64,
+        guild: bool,
+        query: SearchRequest,
+    ) -> Result<SearchPage, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        let navigation = self.navigation.clone();
+        let account = self.account.clone();
+        rt().spawn(async move {
+            let query = pc_http::SearchQuery {
+                content: query.content,
+                author_ids: query.author_ids,
+                channel_ids: query.channel_ids,
+                has: query.has,
+                min_id: query.min_id,
+                max_id: query.max_id,
+                offset: query.offset,
+            };
+            let page = if guild {
+                rest.search_guild(id, &query).await
+            } else {
+                rest.search_channel(id, &query).await
+            }
+            .map_err(|e| rest_error(e, &changes))?;
+            let projector = Projector {
+                navigation: &navigation,
+                account: &account,
+            };
+            Ok(SearchPage {
+                total_results: page.total_results,
+                consumed_count: page.messages.len() as u32,
+                messages: page
+                    .messages
+                    .iter()
+                    .flatten()
+                    .filter(|m| m.hit)
+                    .map(|m| projector.project(&m.message))
+                    .collect(),
+            })
         })
         .await
         .map_err(|_| CoreError::Cancelled)?

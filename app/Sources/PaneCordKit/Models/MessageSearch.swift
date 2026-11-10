@@ -175,15 +175,22 @@ public struct SearchResultsPage: Hashable, Sendable {
     /// Total matches across all pages (Discord's `total_results`).
     public var totalResults: Int
     public var messages: [Message]
-    public init(totalResults: Int, messages: [Message]) { self.totalResults = totalResults; self.messages = messages }
+    /// Number of server result groups consumed, before deduplication.
+    public var consumedCount: Int
+    public init(totalResults: Int, messages: [Message], consumedCount: Int? = nil) {
+        self.totalResults = totalResults; self.messages = messages; self.consumedCount = consumedCount ?? messages.count
+    }
 }
 
 public enum MessageSearchError: Error, Equatable, Sendable, LocalizedError {
     /// The backing client cannot search yet (the real core endpoint is not wired).
     case notImplemented
+    case invalidFilter(String)
 
     public var errorDescription: String? {
         switch self {
+        case .invalidFilter(let message):
+            message
         case .notImplemented:
             "Wyszukiwanie wiadomości nie jest jeszcze podłączone do prawdziwej sesji. Pojawi się, gdy rdzeń udostępni wyszukiwarkę Discorda."
         }

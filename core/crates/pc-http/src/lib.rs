@@ -33,8 +33,51 @@ pub enum Error {
     InvalidResponse,
     #[error("limit must be between 1 and 100")]
     InvalidLimit,
+    #[error("search index unavailable; retry after {retry_after_ms} ms")]
+    SearchIndexing { retry_after_ms: u64 },
+    #[error("invalid search offset")]
+    InvalidSearchOffset,
     #[error("request cancelled")]
     Cancelled,
+}
+
+/// Search filters use resolved Discord IDs; name and date resolution belongs to the caller.
+#[derive(Debug, Default, Clone)]
+pub struct SearchQuery {
+    pub content: Option<String>,
+    pub author_ids: Vec<u64>,
+    pub channel_ids: Vec<u64>,
+    pub has: Vec<String>,
+    pub min_id: Option<u64>,
+    pub max_id: Option<u64>,
+    pub offset: u32,
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct SearchResultsPage {
+    pub total_results: u64,
+    pub messages: Vec<Vec<SearchMessage>>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct SearchMessage {
+    #[serde(flatten)]
+    pub message: pc_model::Message,
+    #[serde(default)]
+    pub hit: bool,
+}
+
+fn encode_query(value: &str) -> String {
+    value
+        .bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
 }
 
 pub struct HttpClient {
@@ -152,6 +195,68 @@ impl HttpClient {
         let mut messages: Vec<pc_model::Message> = self.request("GET", path, None).await?;
         messages.sort_by_key(|m| m.id.0);
         Ok(messages)
+    }
+    /// Fetch one 25-result search page. Retry indexing at most three times, with
+    /// a maximum individual wait of ten seconds; cancellation interrupts waits.
+    pub async fn search_guild(
+        &self,
+        guild: u64,
+        query: &SearchQuery,
+    ) -> Result<SearchResultsPage, Error> {
+        self.search(format!("/guilds/{guild}/messages/search"), query)
+            .await
+    }
+    pub async fn search_channel(
+        &self,
+        channel: u64,
+        query: &SearchQuery,
+    ) -> Result<SearchResultsPage, Error> {
+        self.search(format!("/channels/{channel}/messages/search"), query)
+            .await
+    }
+    async fn search(
+        &self,
+        mut path: String,
+        query: &SearchQuery,
+    ) -> Result<SearchResultsPage, Error> {
+        if query.offset > 9975 {
+            return Err(Error::InvalidSearchOffset);
+        }
+        path.push_str(&format!("?limit=25&offset={}", query.offset));
+        if let Some(content) = &query.content {
+            path.push_str(&format!("&content={}", encode_query(content)));
+        }
+        for id in &query.author_ids {
+            path.push_str(&format!("&author_id={id}"));
+        }
+        for id in &query.channel_ids {
+            path.push_str(&format!("&channel_id={id}"));
+        }
+        for value in &query.has {
+            path.push_str(&format!("&has={}", encode_query(value)));
+        }
+        if let Some(id) = query.min_id {
+            path.push_str(&format!("&min_id={id}"));
+        }
+        if let Some(id) = query.max_id {
+            path.push_str(&format!("&max_id={id}"));
+        }
+        let mut cancelled = self.cancelled.subscribe();
+        for attempt in 0..=3 {
+            match self.request("GET", path.clone(), None).await {
+                Err(Error::SearchIndexing { retry_after_ms })
+                    if attempt < 3 && retry_after_ms <= 10_000 =>
+                {
+                    tokio::select! {
+                        biased;
+                        _ = cancelled.wait_for(|value| *value) => return Err(Error::Cancelled),
+                        _ = tokio::time::sleep(Duration::from_millis(retry_after_ms.max(100))) => {}
+                    }
+                }
+                result => return result,
+            }
+        }
+        unreachable!()
     }
     pub async fn pins(&self, channel: u64) -> Result<Vec<pc_model::Message>, Error> {
         #[derive(serde::Deserialize)]
@@ -337,6 +442,18 @@ impl HttpClient {
                     continue;
                 }
             }
+            if response.status == 202
+                && path
+                    .split('?')
+                    .next()
+                    .unwrap_or(&path)
+                    .ends_with("/messages/search")
+            {
+                let delay = retry_delay(&response).unwrap_or(Duration::from_secs(1));
+                return Err(Error::SearchIndexing {
+                    retry_after_ms: delay.as_millis().min(u128::from(u64::MAX)) as u64,
+                });
+            }
             if !(200..300).contains(&response.status) {
                 let v: serde_json::Value =
                     serde_json::from_slice(&response.body).unwrap_or_default();
@@ -504,6 +621,105 @@ mod tests {
         });
         (HttpClient::new(fake.clone(), "secret-token".into()), fake)
     }
+    #[tokio::test]
+    async fn search_distinguishes_hits_from_context() {
+        let message = |id: &str, hit: Option<bool>| {
+            let mut value = json!({"id":id,"channel_id":"10","author":{"id":"2"},"timestamp":"2026-01-01T00:00:00Z"});
+            if let Some(hit) = hit {
+                value["hit"] = json!(hit);
+            }
+            value
+        };
+        let (client, _) = client(vec![response(
+            200,
+            json!({"total_results":1,"messages":[[message("1",None),message("2",Some(true)),message("3",Some(false))]]}),
+            &[],
+        )]);
+        let page = client
+            .search_guild(9, &SearchQuery::default())
+            .await
+            .unwrap();
+        assert_eq!(page.messages[0].iter().filter(|m| m.hit).count(), 1);
+        assert_eq!(page.messages[0][1].message.id.0, 2);
+    }
+
+    #[tokio::test]
+    async fn search_encodes_filters_and_preserves_pagination() {
+        let (client, fake) = client(vec![response(
+            200,
+            json!({"total_results": 42, "messages": []}),
+            &[],
+        )]);
+        let query = SearchQuery {
+            content: Some("hello & ż".into()),
+            author_ids: vec![1, 2],
+            channel_ids: vec![3],
+            has: vec!["image".into()],
+            min_id: Some(4),
+            max_id: Some(5),
+            offset: 25,
+        };
+        let page = client.search_guild(9, &query).await.unwrap();
+        assert_eq!(page.total_results, 42);
+        assert!(page.messages.is_empty());
+        assert_eq!(
+            fake.requests.lock().unwrap()[0].1.url,
+            "https://discord.com/api/v9/guilds/9/messages/search?limit=25&offset=25&content=hello%20%26%20%C5%BC&author_id=1&author_id=2&channel_id=3&has=image&min_id=4&max_id=5"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn search_retries_indexing_and_channel_errors_propagate() {
+        let (client, fake) = client(vec![
+            response(202, json!({"retry_after": 0}), &[]),
+            response(200, json!({"total_results": 0, "messages": []}), &[]),
+            response(403, json!({"message":"Forbidden"}), &[]),
+        ]);
+        client
+            .search_channel(7, &SearchQuery::default())
+            .await
+            .unwrap();
+        assert!(matches!(
+            client.search_channel(7, &SearchQuery::default()).await,
+            Err(Error::Http { status: 403, .. })
+        ));
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 3);
+        assert!(requests[0].1.url.contains("/channels/7/messages/search"));
+        assert!(requests[1].0.duration_since(requests[0].0) >= Duration::from_millis(100));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn search_indexing_is_bounded_and_cancelled() {
+        let (first_client, _) = client(vec![response(202, json!({"retry_after": 30}), &[])]);
+        assert!(matches!(
+            first_client.search_guild(1, &SearchQuery::default()).await,
+            Err(Error::SearchIndexing {
+                retry_after_ms: 30000
+            })
+        ));
+        let (client, _) = client(vec![response(202, json!({"retry_after": 5}), &[])]);
+        let task = async {
+            tokio::task::yield_now().await;
+            client.cancel();
+        };
+        let query = SearchQuery::default();
+        let (result, ()) = tokio::join!(client.search_guild(1, &query), task);
+        assert!(matches!(result, Err(Error::Cancelled)));
+        assert!(matches!(
+            client
+                .search_guild(
+                    1,
+                    &SearchQuery {
+                        offset: 9976,
+                        ..Default::default()
+                    }
+                )
+                .await,
+            Err(Error::InvalidSearchOffset)
+        ));
+    }
+
     #[tokio::test]
     async fn channel_notification_patch_is_partial_and_authenticated() {
         let result = json!({"guild_id":"5","channel_overrides":[{"channel_id":"9","muted":true}]});

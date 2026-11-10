@@ -96,7 +96,11 @@ public final class ChannelTimeline {
         let now = Date()
         let nonce = String(SnowflakeCodec.make(date: now, sequence: localSequence))
         let localID = SnowflakeCodec.make(date: max(now, (messages.last?.timestamp ?? now).addingTimeInterval(0.001)), sequence: 0x3F_0000 + localSequence)
-        let pending = Message(id: localID, channelID: channelID, author: author, content: content, timestamp: now, nonce: nonce, delivery: .sending)
+        let reply = replyTo.map { id in
+            messages.first(where: { $0.id == id }).map { ReplyPreview(messageID: id, author: $0.author, excerpt: $0.content, hasMedia: !$0.attachments.isEmpty) }
+                ?? ReplyPreview(messageID: id, author: author, excerpt: "", state: .unknown)
+        }
+        let pending = Message(id: localID, channelID: channelID, author: author, content: content, timestamp: now, reply: reply, nonce: nonce, delivery: .sending)
         commit(messages + [pending], change: .append(fromMe: true))
         return await deliver(MessageDraft(content: content, nonce: nonce, replyTo: replyTo))
     }

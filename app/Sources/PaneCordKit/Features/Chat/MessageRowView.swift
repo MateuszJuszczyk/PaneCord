@@ -96,6 +96,11 @@ private struct MessageRow: View {
         }
         .padding(.top, groupStart ? metrics.groupSpacing / 2 : 0)
         .onHover { hovering = $0 }
+        .contextMenu {
+            if message.delivery == .sent {
+                Button("Reply", systemImage: "arrowshape.turn.up.left") { actions?.reply(message) }
+            }
+        }
         .accessibilityElement(children: .combine)
     }
 

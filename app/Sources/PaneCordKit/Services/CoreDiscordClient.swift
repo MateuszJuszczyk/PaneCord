@@ -155,10 +155,39 @@ public actor CoreDiscordClient: DiscordClientService {
 }
 
 extension CoreDiscordClient {
-    /// TODO(search): wire `pc-ffi` to Discord's `GET /guilds/{id}/messages/search` and
-    /// `GET /channels/{id}/messages/search` (resolve `from:` names to author ids, `in:` names to
-    /// channel ids, days to snowflake min/max ids). Until then the panel shows this error.
     public func searchMessages(_ query: SearchQuery, scope: SearchScope) async throws -> SearchResultsPage {
-        throw MessageSearchError.notImplemented
+        guard !query.isEmpty else { return SearchResultsPage(totalResults: 0, messages: []) }
+        guard (0...9975).contains(query.offset) else { throw MessageSearchError.invalidFilter("Invalid search offset") }
+        let snapshot = client.accountProjection()
+        let users = [snapshot.user].compactMap { $0 } + snapshot.privateChannels.flatMap(\.recipients)
+        func resolveUser(_ name: String) throws -> UInt64 {
+            if let id = UInt64(name) { return id }
+            let matches = Set(users.filter { $0.username.lowercased() == name.lowercased() || $0.displayName.lowercased() == name.lowercased() }.map(\.id))
+            guard matches.count == 1, let id = matches.first else { throw MessageSearchError.invalidFilter("Cannot uniquely resolve user: \(name)") }
+            return id
+        }
+        let id: UInt64
+        let isGuild: Bool
+        switch scope { case .guild(let value): id = value; isGuild = true; case .channel(let value): id = value; isGuild = false }
+        let availableChannels = isGuild && !query.channels.isEmpty ? try await channels(guild: id) : []
+        let channelIDs = try query.channels.map { name -> UInt64 in
+            if let value = UInt64(name) { return value }
+            let matches = availableChannels.filter { $0.name.lowercased() == name.lowercased() }
+            guard matches.count == 1, let match = matches.first else { throw MessageSearchError.invalidFilter("Cannot uniquely resolve channel: \(name)") }
+            return match.id
+        }
+        func snowflake(_ day: SearchDay?, nextDay: Bool = false) throws -> UInt64? {
+            guard let day else { return nil }
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = TimeZone(identifier: "UTC")!
+            guard let date = day.start(in: calendar) else { throw MessageSearchError.invalidFilter("Invalid date") }
+            let boundary = nextDay ? calendar.date(byAdding: .day, value: 1, to: date)! : date
+            let ms = Int64(boundary.timeIntervalSince1970 * 1000) - 1_420_070_400_000
+            guard ms >= 0, ms <= Int64(UInt64.max >> 22) else { throw MessageSearchError.invalidFilter("Date is outside Discord's range") }
+            return UInt64(ms) << 22
+        }
+        let request = SearchRequest(content: query.text.isEmpty ? nil : query.text, authorIds: try query.from.map(resolveUser), channelIds: channelIDs, has: query.has.map(\.rawValue), minId: try snowflake(query.after, nextDay: true), maxId: try snowflake(query.before), offset: UInt32(query.offset))
+        let page = try await client.searchMessages(id: id, guild: isGuild, query: request)
+        return SearchResultsPage(totalResults: Int(clamping: page.totalResults), messages: page.messages.map(Self.message), consumedCount: Int(page.consumedCount))
     }
 }
