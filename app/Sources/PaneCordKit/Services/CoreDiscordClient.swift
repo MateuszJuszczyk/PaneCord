@@ -60,6 +60,11 @@ public actor CoreDiscordClient: DiscordClientService {
             return Channel(id: c.id, guildID: guild, name: c.name, kind: kind, parentID: c.parentId, position: Int(c.position), topic: c.topic)
         }
     }
+    public func activeThreads(guild: Snowflake, parent: Snowflake) async throws -> [Channel] {
+        try await client.activeThreads(guild: guild, parent: parent).map { c in
+            Channel(id: c.id, guildID: guild, name: c.name, kind: .text, parentID: c.parentId, position: Int(c.position), topic: c.topic)
+        }
+    }
     public func privateChannels() async throws -> [PrivateChannel] { Self.privateChannels(client.accountProjection()) }
     public func pins(channel: Snowflake) async throws -> [Message] {
         try await client.channelPins(channel: channel).map(Self.message)

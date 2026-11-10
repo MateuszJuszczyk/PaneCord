@@ -94,6 +94,25 @@ impl HttpClient {
         self.request("GET", format!("/guilds/{id}/channels"), None)
             .await
     }
+    /// Active threads visible to the current account in one parent channel.
+    pub async fn active_threads(
+        &self,
+        guild: u64,
+        parent: u64,
+    ) -> Result<Vec<pc_model::Channel>, Error> {
+        #[derive(serde::Deserialize)]
+        struct Response {
+            threads: Vec<pc_model::Channel>,
+        }
+        let response: Response = self
+            .request("GET", format!("/guilds/{guild}/threads/active"), None)
+            .await?;
+        Ok(response
+            .threads
+            .into_iter()
+            .filter(|thread| thread.parent_id.map(|id| id.0) == Some(parent))
+            .collect())
+    }
     pub async fn messages(
         &self,
         channel: u64,
@@ -519,6 +538,26 @@ mod tests {
             client.current_user().await,
             Err(Error::Http { status: 403, .. })
         ));
+    }
+    #[tokio::test]
+    async fn active_threads_are_filtered_by_parent() {
+        let (client, fake) = client(vec![response(
+            200,
+            json!({"threads":[
+            {"id":"1","type":11,"parent_id":"10","name":"First"},
+            {"id":"2","type":11,"parent_id":"11","name":"Other"}
+        ],"members":[]}),
+            &[],
+        )]);
+        let threads = client.active_threads(5, 10).await.unwrap();
+        assert_eq!(threads.len(), 1);
+        assert_eq!(threads[0].id.0, 1);
+        assert!(
+            fake.requests.lock().unwrap()[0]
+                .1
+                .url
+                .ends_with("/guilds/5/threads/active")
+        );
     }
     #[tokio::test]
     async fn pins_follow_cursor_and_project_messages_in_pin_order() {

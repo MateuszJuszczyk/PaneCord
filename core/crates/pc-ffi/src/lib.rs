@@ -600,6 +600,22 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    pub async fn active_threads(
+        &self,
+        guild: u64,
+        parent: u64,
+    ) -> Result<Vec<AccountChannel>, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.active_threads(guild, parent)
+                .await
+                .map(|v| v.into_iter().map(Into::into).collect())
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     pub async fn channel_messages(
         &self,
         channel: u64,

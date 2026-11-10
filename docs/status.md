@@ -103,3 +103,5 @@ Po integracji `pc-account`, `MediaPipeline` albo nowego interfejsu przenieś odp
 
 
 Media wiadomości obejmują obrazy, animacje, załączniki i podglądy embedów. Zdalne odtwarzanie wideo w aplikacji jest obecnie wyłączone; niektóre linki wideo można otworzyć zewnętrznie. Mock zawiera lokalne demonstracyjne wideo. Pobieranie mediów ma ograniczenia rozmiaru i listę dozwolonych hostów Discord; nie zweryfikowano odtwarzania ani wydajności na żywym koncie.
+
+Active guild threads can be opened from the channel toolbar. The list is scoped to the current parent channel and loads on demand; archived threads and pagination remain future work.

@@ -36,6 +36,12 @@ public actor MockDiscordClient: DiscordClientService {
         return world.channels[guild] ?? []
     }
 
+    public func activeThreads(guild: Snowflake, parent: Snowflake) async throws -> [Channel] {
+        try await delay()
+        guard (world.channels[guild] ?? []).contains(where: { $0.id == parent && $0.kind.isMessageable }) else { return [] }
+        return [Channel(id: parent ^ 0x8000000000000000, guildID: guild, name: "example-thread", kind: .text, parentID: parent, position: 0)]
+    }
+
     public func privateChannels() async throws -> [PrivateChannel] { try await delay(); return world.dms }
 
     public func members(guild: Snowflake) async throws -> [Member] {
@@ -88,7 +94,7 @@ public actor MockDiscordClient: DiscordClientService {
 
     private func history(_ channel: Snowflake) throws -> [Message] {
         if let cached = messageCache[channel] { return cached }
-        guard world.messageableChannels.contains(channel) else { throw DiscordServiceError.unknownChannel }
+        guard world.messageableChannels.contains(channel) || world.messageableChannels.contains(channel ^ 0x8000000000000000) else { throw DiscordServiceError.unknownChannel }
         let generated = world.generateMessages(channel: channel, count: messagesPerChannel, now: now, seed: seed)
         messageCache[channel] = generated
         return generated

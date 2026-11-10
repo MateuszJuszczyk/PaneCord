@@ -14,6 +14,7 @@ public protocol DiscordClientService: Sendable {
     func privateChannels() async throws -> [PrivateChannel]
     /// Messages older than `before` (or newest when nil), ascending by id, at most `limit`.
     func messages(channel: Snowflake, before: Snowflake?, limit: Int) async throws -> [Message]
+    func activeThreads(guild: Snowflake, parent: Snowflake) async throws -> [Channel]
     func pins(channel: Snowflake) async throws -> [Message]
     func members(guild: Snowflake) async throws -> [Member]
     func sendMessage(channel: Snowflake, draft: MessageDraft) async throws -> Message
@@ -32,6 +33,7 @@ public struct AccountPresentation: Sendable {
     public let privateChannels: [PrivateChannel]
 }
 public extension DiscordClientService {
+    func activeThreads(guild: Snowflake, parent: Snowflake) async throws -> [Channel] { [] }
     func pins(channel: Snowflake) async throws -> [Message] { throw MessageSearchError.notImplemented }
     func accountPresentation() async -> AccountPresentation? { nil }
     func knownUsers(ids: [Snowflake]) async -> [User] { [] }

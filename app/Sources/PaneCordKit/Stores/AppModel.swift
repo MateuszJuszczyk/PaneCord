@@ -40,6 +40,7 @@ public final class AppModel {
 
     @ObservationIgnored private var accountRefreshGeneration: UInt64 = 0
     @ObservationIgnored private var selectionGeneration: UInt64 = 0
+    private var threads: [Snowflake: Channel] = [:]
     @ObservationIgnored private var timelines: [Snowflake: ChannelTimeline] = [:]
     @ObservationIgnored private let persistsAppearance: Bool
     @ObservationIgnored private var lastChannelByScope: [SidebarScope: Snowflake] = [:]
@@ -111,7 +112,7 @@ public final class AppModel {
 
     public var selectedChannel: Channel? {
         guard case .guild(let gid) = scope, let id = selectedChannelID else { return nil }
-        return channelsByGuild[gid]?.first { $0.id == id }
+        return channelsByGuild[gid]?.first { $0.id == id } ?? threads[id].flatMap { $0.guildID == gid ? $0 : nil }
     }
 
     public var selectedPrivateChannel: PrivateChannel? {
@@ -205,6 +206,12 @@ public final class AppModel {
         let timeline = timeline(for: id)
         if timeline.isLoaded && service.loadsChannelsOnDemand { await timeline.refreshLatest() }
         else { await timeline.loadInitial() }
+    }
+
+    public func openThread(_ thread: Channel, parent: Snowflake, guild: Snowflake) async {
+        guard scope == .guild(guild), selectedChannelID == parent, thread.parentID == parent, thread.guildID == guild else { return }
+        threads[thread.id] = thread
+        await select(channel: thread.id)
     }
 
     /// Jumps to any channel (used by the quick switcher).

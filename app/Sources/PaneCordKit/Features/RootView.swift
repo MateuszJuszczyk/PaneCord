@@ -5,6 +5,7 @@ public struct RootView: View {
     @FocusState private var isSearchFocused: Bool
     @State private var isSearchExpanded = false
     @State private var showingPins = false
+    @State private var showingThreads = false
     public init() {}
 
     public var body: some View {
@@ -50,9 +51,13 @@ public struct RootView: View {
         .toolbar {
             ToolbarSpacer(.flexible, placement: .primaryAction)
             ToolbarItemGroup(placement: .primaryAction) {
-                Button("Threads", systemImage: "number.square") {}
-                    .disabled(true)
-                    .help("Threads are not available yet")
+                Button("Threads", systemImage: "number.square") { showingThreads = true }
+                    .disabled(model.selectedChannel == nil || model.selectedChannel?.parentID.flatMap { parent in model.channelsByGuild[model.selectedChannel!.guildID]?.first { $0.id == parent && $0.kind != .category } } != nil)
+                    .popover(isPresented: $showingThreads, arrowEdge: .bottom) {
+                        if let channel = model.selectedChannel {
+                            ThreadsView(guild: channel.guildID, parent: channel.id, service: model.service, isPresented: $showingThreads).id(channel.id)
+                        }
+                    }
                 Button("Notifications", systemImage: "bell") {}
                     .disabled(true)
                     .help("Notification settings are not available yet")
