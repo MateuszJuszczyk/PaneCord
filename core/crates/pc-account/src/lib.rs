@@ -41,11 +41,79 @@ pub struct GuildFolder {
     pub color: Option<u64>,
     pub guild_ids: Vec<String>,
 }
+/// Discord notification level. Unknown numeric values are retained for forward compatibility.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotificationLevel {
+    All,
+    Mentions,
+    Nothing,
+    Inherit,
+    Unknown(u64),
+}
+impl NotificationLevel {
+    pub fn from_raw(value: u64) -> Self {
+        match value {
+            0 => Self::All,
+            1 => Self::Mentions,
+            2 => Self::Nothing,
+            3 => Self::Inherit,
+            n => Self::Unknown(n),
+        }
+    }
+    pub fn raw(self) -> u64 {
+        match self {
+            Self::All => 0,
+            Self::Mentions => 1,
+            Self::Nothing => 2,
+            Self::Inherit => 3,
+            Self::Unknown(n) => n,
+        }
+    }
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ChannelNotificationSettings {
+    pub message_notifications: Option<NotificationLevel>,
+    pub muted: Option<bool>,
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GuildNotificationSettings {
+    pub message_notifications: Option<NotificationLevel>,
+    pub muted: Option<bool>,
+    pub channel_overrides: BTreeMap<String, ChannelNotificationSettings>,
+}
+fn notification_fields(level: &mut Option<NotificationLevel>, muted: &mut Option<bool>, v: &Value) {
+    if let Some(n) = v.get("message_notifications").and_then(Value::as_u64) {
+        *level = Some(NotificationLevel::from_raw(n));
+    }
+    if let Some(b) = v.get("muted").and_then(Value::as_bool) {
+        *muted = Some(b);
+    }
+}
+fn guild_notification(s: &mut AccountSnapshot, v: &Value) {
+    let Some(id) = field(v, "guild_id") else {
+        return;
+    };
+    let g = s.guild_notifications.entry(id).or_default();
+    notification_fields(&mut g.message_notifications, &mut g.muted, v);
+    // A supplied array is the complete override list; an omitted one leaves it unchanged.
+    if let Some(overrides) = v.get("channel_overrides").and_then(Value::as_array) {
+        let mut channels = BTreeMap::new();
+        for c in overrides {
+            if let Some(id) = field(c, "channel_id") {
+                let mut entry = g.channel_overrides.get(&id).cloned().unwrap_or_default();
+                notification_fields(&mut entry.message_notifications, &mut entry.muted, c);
+                channels.insert(id, entry);
+            }
+        }
+        g.channel_overrides = channels;
+    }
+}
 #[derive(Clone, Debug, Default)]
 pub struct AccountSnapshot {
     pub current_user_id: Option<String>,
     pub users: BTreeMap<String, User>,
     pub guilds: BTreeMap<String, Guild>,
+    pub guild_notifications: BTreeMap<String, GuildNotificationSettings>,
     pub private_channels: Vec<PrivateChannel>,
     pub guild_folders: Vec<GuildFolder>,
     pub guild_positions: Vec<String>,
@@ -390,6 +458,15 @@ impl AccountState {
                 }
             }
         }
+        if let Some(a) = v
+            .get("user_guild_settings")
+            .and_then(|x| x.get("entries"))
+            .and_then(Value::as_array)
+        {
+            for entry in a {
+                guild_notification(&mut s, entry);
+            }
+        }
         if let Some(x) = v.get("user_settings") {
             legacy(&mut s, x);
         }
@@ -458,6 +535,7 @@ impl AccountState {
                 }
             }
 
+            "USER_GUILD_SETTINGS_UPDATE" => guild_notification(&mut s, &v),
             "USER_UPDATE" => user(&mut s, &v),
             "USER_SETTINGS_UPDATE" => legacy(&mut s, &v),
             "USER_SETTINGS_PROTO_UPDATE" => {
@@ -500,6 +578,40 @@ impl AccountState {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn guild_notification_ready_and_updates() {
+        let state = AccountState::default();
+        state.apply_ready(json!({"user_guild_settings":{"entries":[{"guild_id":"1","message_notifications":1,"muted":false,"channel_overrides":[{"channel_id":"2","message_notifications":3,"muted":true},{"channel_id":"3","message_notifications":99}]}]}})).unwrap();
+        state
+            .apply_dispatch(
+                "USER_GUILD_SETTINGS_UPDATE",
+                json!({"guild_id":"1","muted":true}),
+            )
+            .unwrap();
+        let snapshot = state.snapshot();
+        let guild = &snapshot.guild_notifications["1"];
+        assert_eq!(
+            guild.message_notifications,
+            Some(NotificationLevel::Mentions)
+        );
+        assert_eq!(guild.muted, Some(true));
+        assert_eq!(
+            guild.channel_overrides["3"].message_notifications,
+            Some(NotificationLevel::Unknown(99))
+        );
+        state.apply_dispatch("USER_GUILD_SETTINGS_UPDATE", json!({"guild_id":"1","channel_overrides":[{"channel_id":"2","muted":false}],"message_notifications":"bad"})).unwrap();
+        let snapshot = state.snapshot();
+        let guild = &snapshot.guild_notifications["1"];
+        assert_eq!(guild.channel_overrides.len(), 1);
+        assert_eq!(
+            guild.channel_overrides["2"].message_notifications,
+            Some(NotificationLevel::Inherit)
+        );
+        assert_eq!(guild.channel_overrides["2"].muted, Some(false));
+        state
+            .apply_dispatch("USER_GUILD_SETTINGS_UPDATE", json!({"guild_id":null}))
+            .unwrap();
+    }
     #[test]
     fn legacy_folders_keep_order() {
         let s = AccountState::default();

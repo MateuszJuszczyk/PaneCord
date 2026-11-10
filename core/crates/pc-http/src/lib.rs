@@ -86,6 +86,29 @@ impl HttpClient {
         self.request("GET", "/users/@me/settings-proto/1".into(), None)
             .await
     }
+    /// Modify only the supplied fields of one channel override. Returns the updated guild settings JSON.
+    pub async fn update_channel_notifications(
+        &self,
+        guild: u64,
+        channel: u64,
+        message_notifications: Option<pc_account::NotificationLevel>,
+        muted: Option<bool>,
+    ) -> Result<serde_json::Value, Error> {
+        let mut fields = serde_json::Map::new();
+        if let Some(level) = message_notifications {
+            fields.insert("message_notifications".into(), level.raw().into());
+        }
+        if let Some(value) = muted {
+            fields.insert("muted".into(), value.into());
+        }
+        let body = serde_json::json!({"channel_overrides": {channel.to_string(): fields}});
+        self.request(
+            "PATCH",
+            format!("/users/@me/guilds/{guild}/settings"),
+            Some(body.to_string().into_bytes()),
+        )
+        .await
+    }
     pub async fn private_channels(&self) -> Result<Vec<pc_model::Channel>, Error> {
         self.request("GET", "/users/@me/channels".into(), None)
             .await
@@ -480,6 +503,39 @@ mod tests {
             requests: StdMutex::new(vec![]),
         });
         (HttpClient::new(fake.clone(), "secret-token".into()), fake)
+    }
+    #[tokio::test]
+    async fn channel_notification_patch_is_partial_and_authenticated() {
+        let result = json!({"guild_id":"5","channel_overrides":[{"channel_id":"9","muted":true}]});
+        let (client, fake) = client(vec![response(200, result.clone(), &[])]);
+        assert_eq!(
+            client
+                .update_channel_notifications(
+                    5,
+                    9,
+                    Some(pc_account::NotificationLevel::Mentions),
+                    Some(true)
+                )
+                .await
+                .unwrap(),
+            result
+        );
+        let requests = fake.requests.lock().unwrap();
+        let req = &requests[0].1;
+        assert_eq!(req.method, "PATCH");
+        assert_eq!(
+            req.url,
+            "https://discord.com/api/v9/users/@me/guilds/5/settings"
+        );
+        assert!(
+            req.headers
+                .iter()
+                .any(|h| h.name == "Authorization" && h.value == "secret-token")
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(req.body.as_ref().unwrap()).unwrap(),
+            json!({"channel_overrides":{"9":{"message_notifications":1,"muted":true}}})
+        );
     }
     #[tokio::test(start_paused = true)]
     async fn rate_limit_is_retried_after_deadline() {

@@ -1115,6 +1115,7 @@ name = "pc-http"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "pc-account",
  "pc-model",
  "pc-transport",
  "serde",

@@ -8,6 +8,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+pc-account = { path = "../pc-account" }
 pc-model = { path = "../pc-model" }
 pc-transport = { path = "../pc-transport" }
 serde = { version = "1", features = ["derive"] }
