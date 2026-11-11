@@ -16,6 +16,8 @@ struct RowContext: Equatable {
 final class RowActions {
     var retry: (String) -> Void = { _ in }
     var reply: (Message) -> Void = { _ in }
+    var edit: (Message) -> Void = { _ in }
+    var delete: (Message) -> Void = { _ in }
 }
 
 struct MessageRowView: View {
@@ -99,6 +101,14 @@ private struct MessageRow: View {
         .contextMenu {
             if message.delivery == .sent {
                 Button("Reply", systemImage: "arrowshape.turn.up.left") { actions?.reply(message) }
+            }
+            if message.author.id == context.meID {
+                if message.delivery == .sent && !message.content.isEmpty {
+                    Button("Edit Message", systemImage: "pencil") { actions?.edit(message) }
+                }
+                if message.delivery == .sent || message.delivery == .failed {
+                    Button("Delete Message", systemImage: "trash", role: .destructive) { actions?.delete(message) }
+                }
             }
         }
         .accessibilityElement(children: .combine)

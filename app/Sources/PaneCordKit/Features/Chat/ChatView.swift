@@ -7,6 +7,8 @@ struct ChatView: View {
     @State private var topInset: CGFloat = 0
     @State private var actions = RowActions()
     @State private var replyState = ReplyComposerState()
+    @State private var editState = EditComposerState()
+    @State private var deleting: Message?
 
     var body: some View {
         Group {
@@ -25,7 +27,7 @@ struct ChatView: View {
 
                     // The typing indicator floats just above the composer in constant reserved
                     // space, so it never changes the composer position or the list insets.
-                    Composer(channelID: channelID, placeholder: placeholder, replyState: replyState)
+                    Composer(channelID: channelID, placeholder: placeholder, replyState: replyState, editState: editState)
                         .overlay(alignment: .topLeading) {
                             TypingIndicator(users: model.typingUsers[channelID] ?? [])
                                 .padding(.leading, 12)
@@ -37,6 +39,14 @@ struct ChatView: View {
                             overlayHeight = $0 + LayoutMetrics.typingIndicatorHeight
                         }
                 }
+                .confirmationDialog("Delete this message?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
+                    Button("Delete Message", role: .destructive) {
+                        guard let message = deleting, model.selectedChannelID == channelID, let user = model.currentUser else { return }
+                        deleting = nil
+                        Task { await timeline.delete(id: message.id, authorID: user.id) }
+                    }
+                    Button("Cancel", role: .cancel) { deleting = nil }
+                } message: { Text("This cannot be undone.") }
                 .safeAreaInset(edge: .top, spacing: 0) {
                     if let error = timeline.lastError {
                         GlassStatusBanner(message: error, selectable: true) {
@@ -46,13 +56,33 @@ struct ChatView: View {
                 }
                 .onAppear {
                     replyState.switchChannel(channelID)
+                    editState.switchChannel(channelID)
+                    deleting = nil
                     actions.retry = { nonce in Task { await timeline.retry(nonce: nonce) } }
                     actions.reply = { message in replyState.select(message, channelID: channelID) }
+                    actions.edit = { message in
+                        guard model.selectedChannelID == channelID, message.author.id == model.currentUser?.id else { return }
+                        editState.select(message, channelID: channelID)
+                    }
+                    actions.delete = { message in
+                        guard model.selectedChannelID == channelID, message.channelID == channelID, message.author.id == model.currentUser?.id else { return }
+                        deleting = message
+                    }
                 }
                 .onChange(of: channelID) {
                     replyState.switchChannel(channelID)
+                    editState.switchChannel(channelID)
+                    deleting = nil
                     actions.retry = { nonce in Task { await timeline.retry(nonce: nonce) } }
                     actions.reply = { message in replyState.select(message, channelID: channelID) }
+                    actions.edit = { message in
+                        guard model.selectedChannelID == channelID, message.author.id == model.currentUser?.id else { return }
+                        editState.select(message, channelID: channelID)
+                    }
+                    actions.delete = { message in
+                        guard model.selectedChannelID == channelID, message.channelID == channelID, message.author.id == model.currentUser?.id else { return }
+                        deleting = message
+                    }
                 }
             } else {
                 ContentUnavailableView("No channel selected", systemImage: "bubble.left.and.bubble.right", description: Text("Pick a channel from the sidebar."))
@@ -94,15 +124,22 @@ struct Composer: View {
     var channelID: Snowflake
     var placeholder: String
     var replyState: ReplyComposerState
+    var editState: EditComposerState
     @State private var draft = ""
     @FocusState private var focused: Bool
     @Namespace private var glass
 
-    private var canSend: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var canSend: Bool { !(editState.message == nil ? draft : editState.draft).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !editState.saving }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let reply = replyState.reply {
+            if editState.message != nil {
+                HStack {
+                    Text("Editing message").font(.caption.weight(.semibold))
+                    Spacer()
+                    Button("Cancel") { editState.cancel() }.controlSize(.small)
+                }.padding(.horizontal, 14)
+            } else if let reply = replyState.reply {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Replying to \(reply.author.displayName)").font(.caption.weight(.semibold))
@@ -118,11 +155,12 @@ struct Composer: View {
             HStack(alignment: .bottom, spacing: 8) {
                 HStack(alignment: .bottom, spacing: 8) {
                     ComposerIcon(symbol: "plus.circle.fill", help: "Upload a file")
-                    TextField(placeholder, text: $draft, axis: .vertical)
+                    TextField(placeholder, text: editState.message == nil ? $draft : Binding(get: { editState.draft }, set: { editState.draft = $0 }), axis: .vertical)
                         .textFieldStyle(.plain)
                         .font(.system(size: 14.5))
                         .lineLimit(1...6)
                         .focused($focused)
+                        .disabled(editState.saving)
                         .padding(.vertical, 10)
                         .onKeyPress(.return, phases: .down) { press in
                             if press.modifiers.contains(.shift) || press.modifiers.contains(.option) {
@@ -160,8 +198,10 @@ struct Composer: View {
             .animation(.smooth(duration: 0.25), value: canSend)
         }
         }
+        .onChange(of: editState.generation) { if editState.message != nil { focused = true } }
         .onChange(of: replyState.generation) { if replyState.reply != nil { focused = true } }
         .onKeyPress(.escape) {
+            if editState.message != nil { editState.cancel(); return .handled }
             guard replyState.reply != nil else { return .ignored }
             replyState.cancel()
             return .handled
@@ -171,8 +211,21 @@ struct Composer: View {
     }
 
     private func send() {
-        let text = draft
         guard canSend else { return }
+        if let message = editState.message, let user = model.currentUser, model.selectedChannelID == channelID {
+            let text = editState.draft
+            let generation = editState.generation
+            editState.saving = true
+            Task {
+                let success = await model.timeline(for: channelID).edit(id: message.id, content: text, authorID: user.id)
+                if editState.generation == generation {
+                    editState.saving = false
+                    if success { editState.cancel() }
+                }
+            }
+            return
+        }
+        let text = draft
         let timeline = model.timeline(for: channelID)
         guard let author = model.currentUser else { return }
         draft = ""
@@ -345,4 +398,26 @@ final class ReplyComposerState {
         guard self.channelID == channelID, self.generation == generation else { return }
         cancel()
     }
+}
+
+@MainActor @Observable
+final class EditComposerState {
+    private(set) var channelID: Snowflake?
+    private(set) var message: Message?
+    var draft = ""
+    var saving = false
+    private(set) var generation = 0
+    func switchChannel(_ channelID: Snowflake) {
+        guard self.channelID != channelID else { return }
+        self.channelID = channelID
+        cancel()
+    }
+    func select(_ message: Message, channelID: Snowflake) {
+        guard self.channelID == channelID, message.channelID == channelID, message.delivery == .sent else { return }
+        self.message = message
+        draft = message.content
+        saving = false
+        generation += 1
+    }
+    func cancel() { message = nil; draft = ""; saving = false; generation += 1 }
 }

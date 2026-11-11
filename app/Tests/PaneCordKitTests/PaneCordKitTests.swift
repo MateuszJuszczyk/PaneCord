@@ -158,6 +158,82 @@ private func firstTextChannel(_ client: MockDiscordClient) async throws -> Snowf
     }
 }
 
+@MainActor @Suite struct MessageMutationTests {
+    @Test func editsAndDeletesOnlyOwnMessages() async throws {
+        let client = MockDiscordClient(now: fixedNow)
+        let channel = try await firstTextChannel(client)
+        let me = try await client.currentUser()
+        let timeline = ChannelTimeline(channelID: channel, service: client)
+        await timeline.loadInitial()
+        #expect(await timeline.send("original", author: me))
+        let message = try #require(timeline.messages.last)
+        #expect(!(await timeline.edit(id: message.id, content: "bad", authorID: me.id + 1)))
+        #expect(await timeline.edit(id: message.id, content: "changed", authorID: me.id))
+        #expect(timeline.messages.last?.content == "changed")
+        #expect(timeline.messages.last?.nonce == message.nonce)
+        #expect(!(await timeline.delete(id: message.id, authorID: me.id + 1)))
+        #expect(await timeline.delete(id: message.id, authorID: me.id))
+        #expect(!timeline.messages.contains { $0.id == message.id })
+    }
+    @Test func failedOptimisticMessageCanBeDiscarded() async throws {
+        let client = MockDiscordClient(now: fixedNow)
+        let channel = try await firstTextChannel(client)
+        let me = try await client.currentUser()
+        let timeline = ChannelTimeline(channelID: channel, service: client)
+        await timeline.loadInitial()
+        await client.setFailSends(true)
+        #expect(!(await timeline.send("failed", author: me)))
+        let message = try #require(timeline.messages.last)
+        #expect(await timeline.delete(id: message.id, authorID: me.id))
+        #expect(!timeline.messages.contains { $0.id == message.id })
+    }
+    @Test func lateEditPreservesUnrelatedGatewayChanges() async throws {
+        let client = MockDiscordClient(now: fixedNow)
+        let channel = try await firstTextChannel(client)
+        let me = try await client.currentUser()
+        let timeline = ChannelTimeline(channelID: channel, service: client)
+        await timeline.loadInitial()
+        #expect(await timeline.send("original", author: me))
+        var message = try #require(timeline.messages.last)
+        await client.setLatency(.milliseconds(50))
+        let task = Task { await timeline.edit(id: message.id, content: "changed", authorID: me.id) }
+        await Task.yield()
+        message.author.displayName = "New display name"
+        timeline.receive(message)
+        #expect(await task.value)
+        #expect(timeline.messages.last?.content == "changed")
+        #expect(timeline.messages.last?.author.displayName == "New display name")
+    }
+    @Test func deletionDuringHistoryLoadDoesNotResurrectMessage() async throws {
+        let client = MockDiscordClient(now: fixedNow)
+        let channel = try await firstTextChannel(client)
+        let message = try #require(try await client.messages(channel: channel, before: nil, limit: 1).first)
+        let timeline = ChannelTimeline(channelID: channel, service: client)
+        timeline.receive(message)
+        await client.setLatency(.milliseconds(50))
+        let task = Task { await timeline.loadInitial() }
+        await Task.yield()
+        timeline.remove(id: message.id)
+        await task.value
+        #expect(!timeline.messages.contains { $0.id == message.id })
+    }
+    @Test func lateEditDoesNotRestoreDeletedMessage() async throws {
+        let client = MockDiscordClient(now: fixedNow)
+        let channel = try await firstTextChannel(client)
+        let me = try await client.currentUser()
+        let timeline = ChannelTimeline(channelID: channel, service: client)
+        await timeline.loadInitial()
+        #expect(await timeline.send("original", author: me))
+        let message = try #require(timeline.messages.last)
+        await client.setLatency(.milliseconds(50))
+        let task = Task { await timeline.edit(id: message.id, content: "changed", authorID: me.id) }
+        await Task.yield()
+        timeline.remove(id: message.id)
+        #expect(await task.value)
+        #expect(!timeline.messages.contains { $0.id == message.id })
+    }
+}
+
 // MARK: Mock data
 
 @Suite struct MockTests {

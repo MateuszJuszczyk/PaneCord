@@ -98,6 +98,23 @@ public actor MockDiscordClient: DiscordClientService {
         return message
     }
 
+    public func editMessage(channel: Snowflake, message: Snowflake, content: String) async throws -> Message {
+        try await delay()
+        var all = try history(channel)
+        guard let index = all.firstIndex(where: { $0.id == message && $0.author.id == world.me.id }) else { throw DiscordServiceError.unknownChannel }
+        all[index].content = content
+        all[index].editedAt = Date()
+        messageCache[channel] = all
+        return all[index]
+    }
+    public func deleteMessage(channel: Snowflake, message: Snowflake) async throws {
+        try await delay()
+        var all = try history(channel)
+        guard let index = all.firstIndex(where: { $0.id == message && $0.author.id == world.me.id }) else { throw DiscordServiceError.unknownChannel }
+        all.remove(at: index)
+        messageCache[channel] = all
+    }
+
     // MARK: Private
 
     private func delay() async throws {

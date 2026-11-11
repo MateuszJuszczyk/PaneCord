@@ -22,6 +22,8 @@ public protocol DiscordClientService: Sendable {
     func selectMembers(guild: Snowflake?, channel: Snowflake?) async
     func memberPresentation(guild: Snowflake, channel: Snowflake) async throws -> MemberPresentation
     func sendMessage(channel: Snowflake, draft: MessageDraft) async throws -> Message
+    func editMessage(channel: Snowflake, message: Snowflake, content: String) async throws -> Message
+    func deleteMessage(channel: Snowflake, message: Snowflake) async throws
     /// Discord message search (`GET /guilds/{id}/messages/search` or `/channels/{id}/messages/search`), newest first.
     func searchMessages(_ query: SearchQuery, scope: SearchScope) async throws -> SearchResultsPage
 }
@@ -37,6 +39,8 @@ public struct AccountPresentation: Sendable {
     public let privateChannels: [PrivateChannel]
 }
 public extension DiscordClientService {
+    func editMessage(channel: Snowflake, message: Snowflake, content: String) async throws -> Message { throw MessageSearchError.notImplemented }
+    func deleteMessage(channel: Snowflake, message: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func activeThreads(guild: Snowflake, parent: Snowflake) async throws -> [Channel] { [] }
     func pins(channel: Snowflake) async throws -> [Message] { throw MessageSearchError.notImplemented }
     func accountPresentation() async -> AccountPresentation? { nil }

@@ -6,14 +6,14 @@ A free, open-source, native Discord client for macOS, built with a Rust core and
 - **Native UI:** SwiftUI and AppKit on macOS 26+, following the system's light/dark appearance.
 - **Free forever:** no paywall, no premium tier, no telemetry. GPL-3.0, so every fork stays open.
 
-> **Status: early development.** PaneCord can sign in to a real account with a QR code and load your servers, channels, DMs and text messages. It is **not** a complete Discord client: voice, video, uploads, reactions, edits, notifications and much more are missing, and some visible controls are placeholders. See [`docs/status.md`](docs/status.md) for the exact state (in Polish).
+> **Status: early development.** PaneCord can sign in to a real account with a QR code and load your servers, channels, DMs and text messages. It is **not** a complete Discord client: voice, video, uploads, reactions, notifications and much more are missing, and some visible controls are placeholders. See [`docs/status.md`](docs/status.md) for the exact state (in Polish).
 
 ## What works today
 
 - **QR sign-in** approved in the official Discord app on your phone. No password or token is entered into PaneCord.
 - The session is stored in the **macOS Keychain** and restored on the next launch.
 - Real servers, channels (loaded when you open a server), DMs and paginated text history; new messages arrive live in the open channel.
-- Sending plain-text messages (covered by automated tests; not separately confirmed on a live account).
+- Sending, replying to, editing and deleting your own messages (covered by automated tests; not separately confirmed on a live account).
 - **Konto → Wyloguj się** removes the local session and attempts to end it on Discord's side.
 
 **Integrated in the current build, awaiting live-account comparison:** server folders from account settings, DM ordering, presence/activity projections, CDN avatars and guild icons, plus native translucent Liquid Glass. Unknown presence stays unknown; missing images fall back to initials.

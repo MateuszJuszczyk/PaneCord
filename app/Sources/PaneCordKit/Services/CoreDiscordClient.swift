@@ -115,6 +115,12 @@ public actor CoreDiscordClient: DiscordClientService {
     public func sendMessage(channel: Snowflake, draft: MessageDraft) async throws -> Message {
         Self.message(try await client.sendChatMessage(channel: channel, content: draft.content, nonce: draft.nonce, replyTo: draft.replyTo))
     }
+    public func editMessage(channel: Snowflake, message: Snowflake, content: String) async throws -> Message {
+        Self.message(try await client.editChatMessage(channel: channel, message: message, content: content))
+    }
+    public func deleteMessage(channel: Snowflake, message: Snowflake) async throws {
+        try await client.deleteChatMessage(channel: channel, message: message)
+    }
     nonisolated public static func user(_ value: AccountUser) -> User {
         User(id: value.id, username: value.username, displayName: value.displayName, avatarHue: 0,
              status: value.status.flatMap(PresenceStatus.init(rawValue:)) ?? (value.status == "invisible" ? .offline : .unknown),
