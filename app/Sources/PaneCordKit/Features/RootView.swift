@@ -2,7 +2,8 @@ import SwiftUI
 
 public struct RootView: View {
     @Environment(AppModel.self) private var model
-    @FocusState private var isSearchFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isSearchFocused = false
     @State private var isSearchExpanded = false
     @State private var showingNotifications = false
     @State private var showingPins = false
@@ -33,16 +34,26 @@ public struct RootView: View {
                 }
         }
         .onChange(of: search.text) { _, text in
-            // Clearing the field (its ⓧ or Esc) closes the results, like Discord.
-            if text.isEmpty && search.isPanelVisible { withAnimation(panelAnimation) { search.close() } }
+            if text.isEmpty {
+                if search.isPanelVisible { withAnimation(panelAnimation) { search.close() } }
+                if isSearchExpanded { collapseSearch() }
+            }
+        }
+        .onChange(of: search.isPanelVisible) { _, visible in
+            if !visible && !isSearchFocused { withAnimation(searchAnimation) { isSearchExpanded = false } }
         }
         .onChange(of: model.messageSearchScope) { _, _ in
             if search.isPanelVisible { withAnimation(panelAnimation) { search.close() } }
         }
+        .onExitCommand {
+            if isSearchExpanded || search.isPanelVisible { collapseSearch() }
+        }
         .onChange(of: search.focusRequest) { expandSearch() }
         .onChange(of: isSearchFocused) { _, focused in
             // Keep the query and results when focus moves to the conversation.
-            if !focused { isSearchExpanded = false }
+            if !focused && !(search.isPanelVisible && !search.text.isEmpty) {
+                withAnimation(searchAnimation) { isSearchExpanded = false }
+            }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             if let error = model.loadError {
@@ -54,83 +65,86 @@ public struct RootView: View {
         .navigationTitle(title)
         .navigationSubtitle(subtitle)
         .toolbar {
-            ToolbarSpacer(.flexible, placement: .confirmationAction)
-            ToolbarItemGroup(placement: .confirmationAction) {
-                Button("Threads", systemImage: "number.square") { showingThreads = true }
-                    .disabled(model.selectedChannel == nil || model.selectedChannel?.parentID.flatMap { parent in model.channelsByGuild[model.selectedChannel!.guildID]?.first { $0.id == parent && $0.kind != .category } } != nil)
-                    .popover(isPresented: $showingThreads, arrowEdge: .bottom) {
-                        if let channel = model.selectedChannel {
-                            ThreadsView(guild: channel.guildID, parent: channel.id, service: model.service, isPresented: $showingThreads).id(channel.id)
-                        }
-                    }
-                Button("Notifications", systemImage: "bell") { showingNotifications = true }
-                    .disabled(model.selectedChannel == nil)
-                    .help(model.selectedChannel == nil ? "Notifications are available for server channels only" : "Channel notification settings")
-                    .popover(isPresented: $showingNotifications, arrowEdge: .bottom) {
-                        if let channel = model.selectedChannel {
-                            ChannelNotificationsView(guild: channel.guildID, channel: channel.id, service: model.service)
-                                .id(channel.id)
-                        }
-                    }
-                Button("Pinned Messages", systemImage: "pin") { showingPins = true }
-                    .disabled(model.selectedChannelID == nil)
-                    .popover(isPresented: $showingPins, arrowEdge: .bottom) {
-                        if let channel = model.selectedChannelID {
-                            PinnedMessagesView(channel: channel, service: model.service)
-                                .id(channel)
-                        }
-                    }
-                Button("Member List", systemImage: "person.2") {
-                    withAnimation(panelAnimation) {
-                        if search.isPanelVisible {
-                            search.close()
-                            model.isMemberListVisible = true
-                        } else {
-                            model.isMemberListVisible.toggle()
-                        }
-                    }
-                }
-                .help("Show Member List")
-                if isSearchExpanded {
-                    HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                        TextField(model.messageSearchPrompt, text: $search.text)
-                            .textFieldStyle(.plain)
-                            .focused($isSearchFocused)
-                            .onAppear { isSearchFocused = true }
-                            .onSubmit { runSearch() }
-                            .onKeyPress(.escape) {
-                                collapseSearch()
-                                return .handled
+            ToolbarItem(id: "channelActions", placement: .primaryAction) {
+                HStack(spacing: 12) {
+                    Button("Threads", systemImage: "number.square") { showingThreads = true }
+                        .disabled(model.selectedChannel == nil || model.selectedChannel?.parentID.flatMap { parent in model.channelsByGuild[model.selectedChannel!.guildID]?.first { $0.id == parent && $0.kind != .category } } != nil)
+                        .popover(isPresented: $showingThreads, arrowEdge: .bottom) {
+                            if let channel = model.selectedChannel {
+                                ThreadsView(guild: channel.guildID, parent: channel.id, service: model.service, isPresented: $showingThreads).id(channel.id)
                             }
+                        }
+                    Button("Notifications", systemImage: "bell") { showingNotifications = true }
+                        .disabled(model.selectedChannel == nil)
+                        .help(model.selectedChannel == nil ? "Notifications are available for server channels only" : "Channel notification settings")
+                        .popover(isPresented: $showingNotifications, arrowEdge: .bottom) {
+                            if let channel = model.selectedChannel {
+                                ChannelNotificationsView(guild: channel.guildID, channel: channel.id, service: model.service)
+                                    .id(channel.id)
+                            }
+                        }
+                    Button("Pinned Messages", systemImage: "pin") { showingPins = true }
+                        .disabled(model.selectedChannelID == nil)
+                        .popover(isPresented: $showingPins, arrowEdge: .bottom) {
+                            if let channel = model.selectedChannelID {
+                                PinnedMessagesView(channel: channel, service: model.service)
+                                    .id(channel)
+                            }
+                        }
+                    Button("Member List", systemImage: "person.2") {
+                        withAnimation(panelAnimation) {
+                            if search.isPanelVisible {
+                                search.close()
+                                model.isMemberListVisible = true
+                            } else {
+                                model.isMemberListVisible.toggle()
+                            }
+                        }
                     }
-                    .frame(width: 220)
-                    .popover(isPresented: Binding(
-                        get: { isSearchFocused && !searchSuggestions.isEmpty },
-                        set: { _ in }
-                    ), arrowEdge: .bottom) {
-                        VStack(alignment: .leading, spacing: 0) {
-                            ForEach(searchSuggestions) { suggestion in
-                                Button {
-                                    search.text = suggestion.completion
-                                    isSearchFocused = true
-                                } label: {
-                                    Label {
-                                        Text("\(suggestion.title)  \(Text(suggestion.detail).foregroundStyle(.secondary))")
-                                    } icon: { Image(systemName: suggestion.symbol) }
-                                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .help("Show Member List")
+                }
+                .background { ToolbarAlignment() }
+            }
+            ToolbarItem(id: "messageSearch", placement: .primaryAction) {
+                HStack(spacing: 0) {
+                    if isSearchExpanded {
+                        HStack(spacing: 6) {
+                            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                            ToolbarSearchField(text: $search.text, focused: $isSearchFocused,
+                                               prompt: model.messageSearchPrompt,
+                                               submit: runSearch, escape: collapseSearch)
+                        }
+                        .frame(width: 220)
+                        .transition(.opacity)
+                        .popover(isPresented: Binding(
+                            get: { isSearchFocused && !searchSuggestions.isEmpty },
+                            set: { _ in }
+                        ), arrowEdge: .bottom) {
+                            VStack(alignment: .leading, spacing: 0) {
+                                ForEach(searchSuggestions) { suggestion in
+                                    Button {
+                                        search.text = suggestion.completion
+                                        isSearchFocused = true
+                                    } label: {
+                                        Label {
+                                            Text("\(suggestion.title)  \(Text(suggestion.detail).foregroundStyle(.secondary))")
+                                        } icon: { Image(systemName: suggestion.symbol) }
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .padding(6)
                                 }
-                                .buttonStyle(.plain)
-                                .padding(6)
                             }
+                            .padding(6)
+                            .frame(width: 240)
                         }
-                        .padding(6)
-                        .frame(width: 240)
+                    } else {
+                        Button("Search", systemImage: "magnifyingglass") { expandSearch() }
+                            .help("Search messages (⌘F)")
+                            .transition(.opacity)
                     }
-                } else {
-                    Button("Search", systemImage: "magnifyingglass") { expandSearch() }
-                        .help("Search messages (⌘F)")
                 }
+                .animation(searchAnimation, value: isSearchExpanded)
             }
         }
         // Behind-window material for the whole window (sidebar shows it through its glass).
@@ -150,16 +164,18 @@ public struct RootView: View {
     }
 
     private func expandSearch() {
-        isSearchExpanded = true
+        withAnimation(searchAnimation) { isSearchExpanded = true }
         isSearchFocused = true
     }
 
     private func collapseSearch() {
         isSearchFocused = false
-        isSearchExpanded = false
+        withAnimation(searchAnimation) { isSearchExpanded = false }
         model.search.text = ""
         withAnimation(panelAnimation) { model.search.close() }
     }
+
+    private var searchAnimation: Animation? { reduceMotion ? nil : .smooth(duration: 0.22) }
 
     private var panelAnimation: Animation { .smooth(duration: 0.3) }
 

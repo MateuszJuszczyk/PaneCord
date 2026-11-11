@@ -1,6 +1,6 @@
 # Stan implementacji
 
-Aktualizacja: **2026-11-10**, stan po integracji projekcji konta, mediów i półprzezroczystego interfejsu. To wersja rozwojowa. PaneCord **nie jest** kompletnym klientem Discorda i nie dorównuje oficjalnej aplikacji pod względem funkcji.
+Aktualizacja: **2026-11-11**, stan po integracji projekcji konta, mediów i półprzezroczystego interfejsu. To wersja rozwojowa. PaneCord **nie jest** kompletnym klientem Discorda i nie dorównuje oficjalnej aplikacji pod względem funkcji.
 
 Dokument opisuje stan kodu. Plan długoterminowy jest w [`plan.md`](plan.md), a opis faktycznej architektury w [`architecture.md`](architecture.md) (EN).
 
@@ -64,7 +64,7 @@ Interfejs powstał najpierw na danych mock. Część kontrolek nadal nic nie rob
 ## Brakujące funkcje i niedokończone operacje API
 
 - **Logowanie:** brak logowania hasłem i MFA (`PaneClient.login` zwraca `NotImplemented`), brak CAPTCHA w aplikacji. QR wymaga zalogowanej aplikacji mobilnej.
-- **Wiadomości:** brak edycji, usuwania i dodawania reakcji z UI, uploadu załączników, ankiet, forów, ack i read states. Odpowiedź z menu wiadomości ma podgląd, anulowanie i przekazuje `reply_to`; nie sprawdzono jej na żywym koncie. Obrazy, embedy, naklejki i reakcje są renderowane; aktualizacje i usunięcia z gatewaya są przekazywane do osi czasu. Aktywne wątki można otwierać, archiwalne nie są obsługiwane.
+- **Wiadomości:** brak dodawania reakcji z UI, uploadu załączników, ankiet, forów, ack i read states. Własne wiadomości można edytować i usuwać z menu; operacje mają testy deterministyczne, ale nie sprawdzono ich na żywym koncie. Odpowiedź z menu wiadomości ma podgląd, anulowanie i przekazuje `reply_to`; nie sprawdzono jej na żywym koncie. Obrazy, embedy, naklejki i reakcje są renderowane; aktualizacje i usunięcia z gatewaya są przekazywane do osi czasu. Aktywne wątki można otwierać, archiwalne nie są obsługiwane.
 - **Strumień zmian:** typy `Badges`, `Typing`, `TokenRefreshed`, `ChannelListInvalidated` oraz operacje `Remove`/`Pending*`/`WindowReplaced` istnieją w API, ale nic ich jeszcze nie emituje. Lista serwerów i prezentacja konta aktualizują się po eventach; lista kanałów gildii wymaga jeszcze pełnej synchronizacji.
 - **Stan i cache:** brak trwałego cache SQLite, uprawnień i widoczności kanałów (kanały są filtrowane tylko po typie), pełnej listy członków i subskrypcji wszystkich zakresów dużych gildii, pełnej synchronizacji kanałów po READY. Okno wiadomości trzyma Swift, a nie rdzeń, jak zakłada kontrakt v2.
 - **Cykl życia:** `system_event` (uśpienie, wybudzenie, zmiana sieci) tylko loguje. Aplikacja nie wywołuje `init_logging`, więc nie ma pliku logów.
@@ -112,3 +112,6 @@ Active guild threads can be opened from the channel toolbar. The list is scoped 
 ## Najnowsza partia lokalna
 
 Odpowiedzi i wyszukiwanie mają testy deterministyczne. Projekcja listy członków w `pc-account` obsługuje sparse SYNC/INSERT/UPDATE/DELETE, nicki, avatary i role. Swift odczytuje pasujący do kanału snapshot przez FFI i odświeża go po unieważnieniu danych konta. Panel oznacza ładowanie i częściowe dane; nieznana obecność nie jest klasyfikowana jako online. Subskrypcja opcode 37 obejmuje pierwsze 100 pozycji wybranego kanału. Nie sprawdzono jej na żywym koncie; protokół użytkownika jest niestabilny, a spóźnione pierwsze zdarzenie poprzedniego kanału w tej samej gildii nie ma jednoznacznego identyfikatora korelacji.
+
+### Toolbar i wyszukiwanie
+Przyciski kanału i lupa są przy prawej krawędzi okna. Pole po rozwinięciu przejmuje fokus; utrata fokusu zwija je, chyba że zawiera zapytanie z otwartymi wynikami. Escape lub wyczyszczenie zapytania zamyka wyniki i zwija pole. Sprawdzone wizualnie w osobnym bundle mock (jasny/ciemny wygląd, sidebar, inspektor, zmiana rozmiaru); bez testowania na prawdziwym koncie.

@@ -50,4 +50,4 @@ The toolbar bell opens a server-channel popover. It reads the projected settings
 
 ## Search focus and trailing controls
 
-The four channel actions and search share one trailing toolbar group. Search collapses when its field loses focus, retaining query and results. Escape additionally clears the query and closes results. The current focus-loss and alignment change has passed compilation; visual verification remains pending.
+The four channel actions and search sit at the right window edge. A native flexible spacer is anchored to the actions’ hosting item by view ancestry, with a marked spacer reused across relayouts; no visible label is inspected. Search expands with a short smooth transition (disabled with Reduce Motion) and takes focus once attached to the window. Losing focus collapses it unless a nonempty query has an open results panel. Escape or clearing the query collapses it and closes results. Verified in a separate mock bundle in light and dark appearance, including sidebar and inspector toggles and window resize.
