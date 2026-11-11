@@ -993,6 +993,41 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    pub async fn edit_chat_message(
+        &self,
+        channel: u64,
+        message: u64,
+        content: String,
+    ) -> Result<MessageView, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        let navigation = self.navigation.clone();
+        let account = self.account.clone();
+        rt().spawn(async move {
+            let message = rest
+                .edit_message(channel, message, content)
+                .await
+                .map_err(|error| rest_error(error, &changes))?;
+            Ok(Projector {
+                navigation: &navigation,
+                account: &account,
+            }
+            .project(&message))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    pub async fn delete_chat_message(&self, channel: u64, message: u64) -> Result<(), CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.delete_message(channel, message)
+                .await
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     /// Re-signs expired Discord attachment URLs (`POST /attachments/refresh-urls`, batches of
     /// 50). Only `https://cdn.discordapp.com/attachments/…` and `ephemeral-attachments` URLs
     /// are sent; anything else is ignored.

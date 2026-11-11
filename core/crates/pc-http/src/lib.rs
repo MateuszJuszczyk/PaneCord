@@ -317,6 +317,31 @@ impl HttpClient {
         )
         .await
     }
+    pub async fn edit_message(
+        &self,
+        channel: u64,
+        message: u64,
+        content: String,
+    ) -> Result<pc_model::Message, Error> {
+        self.request(
+            "PATCH",
+            format!("/channels/{channel}/messages/{message}"),
+            Some(
+                serde_json::json!({"content": content})
+                    .to_string()
+                    .into_bytes(),
+            ),
+        )
+        .await
+    }
+    pub async fn delete_message(&self, channel: u64, message: u64) -> Result<(), Error> {
+        self.request(
+            "DELETE",
+            format!("/channels/{channel}/messages/{message}"),
+            None,
+        )
+        .await
+    }
     /// `POST /attachments/refresh-urls`: re-signs expired attachment URLs, at most 50 per
     /// request. Returns `(original, refreshed)` pairs in server order.
     pub async fn refresh_attachment_urls(
@@ -493,7 +518,12 @@ impl HttpClient {
                     },
                 });
             }
-            return serde_json::from_slice(&response.body).map_err(|_| Error::InvalidResponse);
+            return serde_json::from_slice(if response.body.is_empty() {
+                b"null"
+            } else {
+                &response.body
+            })
+            .map_err(|_| Error::InvalidResponse);
         }
         unreachable!()
     }
@@ -868,6 +898,51 @@ mod tests {
                 .iter()
                 .any(|h| h.name == "Authorization" && h.value == "secret-token")
         );
+    }
+    #[tokio::test]
+    async fn edit_and_delete_use_authenticated_message_routes() {
+        let message = json!({"id":"12","channel_id":"10","author":{"id":"2"},"timestamp":"2026-01-01T00:00:00Z","content":"changed"});
+        let mut empty = response(204, json!(null), &[]).unwrap();
+        empty.body.clear();
+        let (client, fake) = client(vec![response(200, message, &[]), Ok(empty)]);
+        client.edit_message(10, 12, "changed".into()).await.unwrap();
+        client.delete_message(10, 12).await.unwrap();
+        let requests = fake.requests.lock().unwrap();
+        for (_, req) in requests.iter() {
+            assert_eq!(
+                req.url,
+                "https://discord.com/api/v9/channels/10/messages/12"
+            );
+            assert!(
+                req.headers
+                    .iter()
+                    .any(|h| h.name == "Authorization" && h.value == "secret-token")
+            );
+        }
+        assert_eq!(requests[0].1.method, "PATCH");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].1.body.as_ref().unwrap())
+                .unwrap(),
+            json!({"content":"changed"})
+        );
+        assert_eq!(requests[1].1.method, "DELETE");
+        assert!(requests[1].1.body.is_none());
+    }
+    #[tokio::test]
+    async fn message_mutations_do_not_retry_transport_failures() {
+        let (client, fake) = client(vec![
+            Err(TransportError::Timeout),
+            Err(TransportError::Timeout),
+        ]);
+        assert!(matches!(
+            client.edit_message(1, 2, "x".into()).await,
+            Err(Error::Transport)
+        ));
+        assert!(matches!(
+            client.delete_message(1, 2).await,
+            Err(Error::Transport)
+        ));
+        assert_eq!(fake.requests.lock().unwrap().len(), 2);
     }
     #[tokio::test]
     async fn messages_are_sorted_and_send_has_idempotency_nonce() {
