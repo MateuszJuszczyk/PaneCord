@@ -504,7 +504,10 @@ impl PaneClient {
         let open_channels = self.open_channels.clone();
         let message_cache = self.messages.clone();
         let session_rest = self.rest.lock().unwrap().clone().unwrap();
+        let mut settings_stop = receiver.clone();
         let task = rt().spawn(async move {
+            let (settings_tx, mut settings_rx) = tokio::sync::mpsc::channel(1);
+            let mut settings_task: Option<tokio::task::JoinHandle<()>> = None;
             let (tx, mut rx) = tokio::sync::mpsc::channel(64);
             // Honest client identity until browser properties are configured by the platform.
             let gateway = rt().spawn(pc_gateway::run(
@@ -515,7 +518,25 @@ impl PaneClient {
                 receiver,
                 selection,
             ));
-            while let Some(event) = rx.recv().await {
+            loop {
+                let event = tokio::select! {
+                    biased;
+                    _ = async {
+                        loop {
+                            if *settings_stop.borrow() { break; }
+                            if settings_stop.changed().await.is_err() { break; }
+                        }
+                    } => break,
+                    event = rx.recv() => match event { Some(event) => event, None => break },
+                    Some((epoch, settings)) = settings_rx.recv() => {
+                        // Apply on the projection owner, serially with READY and dispatches.
+                        if navigation.snapshot().epoch == epoch {
+                            let _ = account.apply_dispatch("USER_SETTINGS_PROTO_UPDATE", serde_json::json!({"settings":settings}));
+                            hub.push(pc_store::Change::AccountInvalidated);
+                        }
+                        continue;
+                    }
+                };
                 use pc_gateway::Event;
                 match event {
                     Event::Connecting { resuming } => hub.push(pc_store::Change::Connection {
@@ -549,16 +570,17 @@ impl PaneClient {
                             .await
                         {
                             Ok(Ok(_)) => {
+                                if let Some(task) = settings_task.take() { task.abort(); }
                                 let snapshot = account.snapshot();
-                                if snapshot.guild_folders.is_empty()
-                                    && !snapshot.guilds.is_empty()
-                                    && let Ok(settings) = session_rest.user_settings().await
-                                {
-                                    let _ = account.apply_dispatch(
-                                        "USER_SETTINGS_PROTO_UPDATE",
-                                        serde_json::json!({"settings":settings}),
-                                    );
-                                    hub.push(pc_store::Change::AccountInvalidated);
+                                if snapshot.guild_folders.is_empty() && !snapshot.guilds.is_empty() {
+                                    let rest = session_rest.clone();
+                                    let results = settings_tx.clone();
+                                    let epoch = navigation.snapshot().epoch;
+                                    settings_task = Some(rt().spawn(async move {
+                                        if let Ok(settings) = rest.user_settings().await {
+                                            let _ = results.send((epoch, settings)).await;
+                                        }
+                                    }));
                                 }
                                 hub.push(pc_store::Change::Connection {
                                     state: pc_store::ConnectionState::Connected,
@@ -620,6 +642,10 @@ impl PaneClient {
                         }
                     }
                 }
+            }
+            if let Some(task) = settings_task {
+                task.abort();
+                let _ = task.await;
             }
             match gateway.await {
                 Ok(Err(pc_gateway::Error::Cancelled)) => {}
@@ -1575,6 +1601,68 @@ mod tests {
             ))))
         }
     }
+    struct PendingSettings {
+        entered: tokio::sync::Notify,
+        dropped: Arc<tokio::sync::Notify>,
+    }
+    struct NotifyOnDrop(Arc<tokio::sync::Notify>);
+    impl Drop for NotifyOnDrop {
+        fn drop(&mut self) {
+            self.0.notify_one();
+        }
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for PendingSettings {
+        async fn send(&self, _: HttpRequest) -> Result<HttpResponse, TransportError> {
+            let _guard = NotifyOnDrop(self.dropped.clone());
+            self.entered.notify_one();
+            std::future::pending().await
+        }
+    }
+    #[tokio::test]
+    async fn pending_settings_does_not_block_ready_or_shutdown() {
+        let http = Arc::new(PendingSettings {
+            entered: tokio::sync::Notify::new(),
+            dropped: Arc::new(tokio::sync::Notify::new()),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(MessageFlowTransport),
+        );
+        client.open_channel(3);
+        client.start("fixture-token".into()).unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(2), http.entered.notified())
+            .await
+            .unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            let mut guilds = false;
+            let mut message = false;
+            loop {
+                let batch = client.next_changes().await.unwrap();
+                guilds |= batch.changes.contains(&Change::GuildListInvalidated);
+                message |= batch
+                    .changes
+                    .iter()
+                    .any(|change| matches!(change, Change::Messages { channel: 3, .. }));
+                if guilds && message {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("settings HTTP blocked READY projection");
+        tokio::time::timeout(std::time::Duration::from_secs(2), client.shutdown(false))
+            .await
+            .unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(2), http.dropped.notified())
+            .await
+            .unwrap();
+    }
+
     #[tokio::test]
     async fn ready_reaches_snapshot_and_shutdown_is_terminal() {
         let client = PaneClient::new(

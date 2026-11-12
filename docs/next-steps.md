@@ -4,6 +4,13 @@ Stan wyjściowy: czysty `main` na `c70ecf0`. Po `91b8963` doszły tylko dokument
 
 Ten plik zastępuje plan z 2026-11-11. Hipotezy P01–P24 zweryfikowano w review. Poniżej są partie do wdrożenia w podanej kolejności. Priorytety: najpierw poprawność, bezpieczeństwo i zielone CI, potem pamięć i wydajność, na końcu kompletność funkcji.
 
+## Postęp wdrożenia
+
+- **B0 częściowo:** uproszczone wyrażenie waveform, czysty lokalny build i 68 testów Swift przechodzą (`500796e`). Zdalny wynik CI oraz dodatkowa diagnostyka długich wyrażeń wymagają sprawdzenia.
+- **B1 częściowo:** domyślny DR codesign i opcjonalna istniejąca tożsamość (`87eb8f4`); migracja starego wpisu Keychain nie jest zaimplementowana. Sam nowy podpis nie zmienia istniejącej ACL.
+- **B2 zaimplementowane:** zachowanie dekodera podczas anulowania, obsługa ACK podczas bariery projekcji, pobieranie ustawień poza pętlą eventów z kontrolą epoki i anulowaniem. Regresje oraz pełne lokalne kontrole Rust/Swift przeszły; bez sprawdzenia na żywym koncie.
+- **B3 następne:** spójność odpowiedzi REST, aktualizacji gatewaya i resetu sesji.
+
 ## Zasady dla każdej partii
 
 - **Jedna partia to jeden temat i jeden PR** (może mieć kilka commitów). Nie przenosić nic z partii późniejszych.

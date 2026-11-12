@@ -115,3 +115,7 @@ Odpowiedzi i wyszukiwanie mają testy deterministyczne. Projekcja listy członk�
 
 ### Toolbar i wyszukiwanie
 Przyciski kanału i lupa są przy prawej krawędzi okna. Pole po rozwinięciu przejmuje fokus; utrata fokusu zwija je, chyba że zawiera zapytanie z otwartymi wynikami. Escape lub wyczyszczenie zapytania zamyka wyniki i zwija pole. Sprawdzone wizualnie w osobnym bundle mock (jasny/ciemny wygląd, sidebar, inspektor, zmiana rozmiaru); bez testowania na prawdziwym koncie.
+
+### B2 — gateway lifecycle (local verification)
+
+The gateway retains an in-flight zstd decode across selection changes. READY account/navigation projection stays ordered with dispatches; fallback settings HTTP runs separately, is cancelled and joined with the session, and applies only in its originating navigation epoch. The projection acknowledgement gates member subscription replay while socket control frames and heartbeat supervision continue. Server-requested heartbeats do not start the periodic ACK deadline. Synthetic regression tests cover decoder cancellation, pending settings/shutdown and heartbeat timing; no live-account verification was performed. B1 credential migration remains pending.

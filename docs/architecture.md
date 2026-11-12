@@ -142,3 +142,9 @@ The following are now wired into `pc-ffi` / `CoreDiscordClient`; live-account fi
 - Translucent Liquid Glass frontend (`DesignSystem/Translucency.swift` and related view changes), integrated into the main view; see `DESIGN.md`.
 
 Known gaps: full member list/subscriptions, read states, permission filtering, animated image playback and explicit DM favorites.
+
+### Gateway cancellation and READY ordering
+
+`Inbound` owns the socket, persistent zstd decoder and optional blocking decode handle. Cancelling a read future (for example on a member selection change) leaves the consumed frame and decoder in that handle; the next read awaits the same work. There is at most one decode in flight, preserving socket backpressure. On connection teardown already-running blocking decode work may finish, but cannot publish events.
+
+READY account/navigation projection and later dispatches share the FIFO bounded event queue. Its acknowledgement enables subscription replay; the gateway continues reading ACK/control frames and supervising heartbeat while it is pending. A full event queue still applies backpressure. Fallback user settings are fetched in a session-owned task and returned through a bounded result queue to the projection owner. The owner checks the navigation epoch before applying settings serially with gateway events; a new READY aborts the previous fetch, and session exit aborts and joins it. Only periodic heartbeats set/check the outstanding-ACK flag; a server request sends the latest sequence without advancing that deadline.

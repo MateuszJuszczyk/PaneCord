@@ -139,9 +139,11 @@ async fn connection(
     )
     .await
     .map_err(|_| TransportError::Timeout)??;
-    let mut socket = GatewaySocket::spawn(conn, &tokio::runtime::Handle::current());
-    let mut decoder = Decoder::new()?;
-    let hello = timeout(Duration::from_secs(30), receive(&mut socket, &mut decoder))
+    let mut inbound = Inbound::new(GatewaySocket::spawn(
+        conn,
+        &tokio::runtime::Handle::current(),
+    ))?;
+    let hello = timeout(Duration::from_secs(30), inbound.next())
         .await
         .map_err(|_| TransportError::Timeout)??;
     let interval = hello
@@ -157,7 +159,7 @@ async fn connection(
         seq: resume.seq,
         awaiting_ack: false,
     }));
-    let sender = socket.sender();
+    let sender = inbound.socket.sender();
     let heartbeat_state = state.clone();
     let mut heartbeat = AbortOnDrop(tokio::runtime::Handle::current().spawn(async move {
         heartbeat(sender, heartbeat_state, Duration::from_millis(interval)).await
@@ -166,19 +168,29 @@ async fn connection(
         (Some(id), Some(seq)) => json!({"op":6,"d":{"token":token,"session_id":id,"seq":seq}}),
         _ => json!({"op":2,"d":{"token":token,"properties":properties,"compress":false}}),
     };
-    send(&socket.sender(), identify).await?;
+    send(&inbound.socket.sender(), identify).await?;
     let mut ready = false;
+    let mut projection: Option<tokio::sync::oneshot::Receiver<()>> = None;
     loop {
         let payload = tokio::select! {
             biased;
+            _ = cancelled(stop) => return Err(Error::Cancelled),
             result = &mut heartbeat.0 => return result.map_err(|_| Error::Cancelled)?,
+            result = async { projection.as_mut().unwrap().await }, if projection.is_some() => {
+                result.map_err(|_| Error::Cancelled)?;
+                projection = None;
+                ready = true;
+                let desired = *subscription.selection.borrow_and_update();
+                update_selection(&inbound.socket.sender(), &mut subscription.sent, desired, true).await?;
+                continue;
+            },
             changed = subscription.selection.changed(), if ready => {
                 if changed.is_err() { return Err(Error::Cancelled); }
                 let desired = *subscription.selection.borrow_and_update();
-                update_selection(&socket.sender(), &mut subscription.sent, desired, false).await?;
+                update_selection(&inbound.socket.sender(), &mut subscription.sent, desired, false).await?;
                 continue;
             },
-            result = receive(&mut socket, &mut decoder) => result?,
+            result = inbound.next() => result?,
         };
         match payload.op {
             0 => {
@@ -211,20 +223,16 @@ async fn connection(
                 if became_ready {
                     let (ack, wait) = tokio::sync::oneshot::channel();
                     emit(output, Event::ProjectionReady(ack), stop).await?;
-                    wait.await.map_err(|_| Error::Cancelled)?;
-                    ready = true;
-                    let desired = *subscription.selection.borrow_and_update();
-                    update_selection(&socket.sender(), &mut subscription.sent, desired, true)
-                        .await?;
+                    // FIFO output keeps later dispatches behind READY's projection.
+                    // Keep reading control frames while the consumer applies READY;
+                    // the existing bounded output queue still provides backpressure.
+                    ready = false;
+                    projection = Some(wait);
                 }
             }
             1 => {
-                let seq = {
-                    let mut s = state.lock().unwrap();
-                    s.awaiting_ack = true;
-                    s.seq
-                };
-                send(&socket.sender(), json!({"op":1,"d":seq})).await?;
+                // A requested beat must not start the periodic ACK deadline.
+                requested_heartbeat(&inbound.socket.sender(), &state).await?;
             }
             7 => return Err(Error::Reconnect),
             9 => {
@@ -289,6 +297,14 @@ impl<T> Drop for AbortOnDrop<T> {
     }
 }
 
+async fn requested_heartbeat(
+    sender: &GatewaySender,
+    state: &Mutex<HeartbeatState>,
+) -> Result<(), Error> {
+    let seq = state.lock().unwrap().seq;
+    send(sender, json!({"op":1,"d":seq})).await
+}
+
 async fn heartbeat(
     sender: GatewaySender,
     state: Arc<Mutex<HeartbeatState>>,
@@ -339,44 +355,77 @@ async fn emit(
         result = output.send(event) => result.map_err(|_| Error::Cancelled),
     }
 }
-async fn receive(
-    socket: &mut GatewaySocket,
-    decoder: &mut Option<Decoder>,
-) -> Result<GatewayPayload, Error> {
-    let frame = socket.recv().await.ok_or(Error::Reconnect)?;
-    let frame = match frame {
-        Err(TransportError::Closed {
-            code: 4007 | 4009, ..
-        }) => return Err(Error::SessionExpired),
-        Err(TransportError::Closed { code: 4004, .. }) => return Err(Error::AuthInvalid),
-        Err(TransportError::Closed { code, .. })
-            if [4010, 4011, 4012, 4013, 4014].contains(&code) =>
-        {
-            return Err(Error::Configuration(code));
+struct Inbound {
+    socket: GatewaySocket,
+    decoder: Option<Decoder>,
+    in_flight: Option<tokio::task::JoinHandle<(Decoder, Result<GatewayPayload, Error>)>>,
+}
+impl Inbound {
+    fn new(socket: GatewaySocket) -> Result<Self, Error> {
+        Ok(Self {
+            socket,
+            decoder: Decoder::new()?,
+            in_flight: None,
+        })
+    }
+    async fn next(&mut self) -> Result<GatewayPayload, Error> {
+        if self.in_flight.is_none() {
+            let frame = self.socket.recv().await.ok_or(Error::Reconnect)?;
+            let frame = match frame {
+                Err(TransportError::Closed {
+                    code: 4007 | 4009, ..
+                }) => return Err(Error::SessionExpired),
+                Err(TransportError::Closed { code: 4004, .. }) => return Err(Error::AuthInvalid),
+                Err(TransportError::Closed { code, .. })
+                    if [4010, 4011, 4012, 4013, 4014].contains(&code) =>
+                {
+                    return Err(Error::Configuration(code));
+                }
+                other => other?,
+            };
+
+            let mut owned = self.decoder.take().ok_or(Error::Protocol)?;
+            self.in_flight = Some(tokio::task::spawn_blocking(move || {
+                let result = owned.decode(frame);
+                (owned, result)
+            }));
         }
-        other => other?,
-    };
-    // Parsing and decompression run off the session/heartbeat executor threads.
-    let mut owned = decoder.take().ok_or(Error::Protocol)?;
-    let (returned, result) = tokio::task::spawn_blocking(move || {
-        let result = owned.decode(frame);
-        (owned, result)
-    })
-    .await
-    .map_err(|_| Error::Cancelled)?;
-    *decoder = Some(returned);
-    result
+        // The handle belongs to Inbound, not this future. Cancelling next() on a
+        // selection change preserves both the consumed frame and the zstd stream.
+        // Only one decode runs at a time; the bounded socket retains backpressure.
+        let (decoder, result) = self
+            .in_flight
+            .as_mut()
+            .unwrap()
+            .await
+            .map_err(|_| Error::Cancelled)?;
+        self.in_flight = None;
+        self.decoder = Some(decoder);
+        result
+    }
 }
 struct Decoder {
     zstd: zstd::stream::raw::Decoder<'static>,
+    #[cfg(test)]
+    gate: Option<(
+        tokio::sync::oneshot::Sender<()>,
+        std::sync::mpsc::Receiver<()>,
+    )>,
 }
 impl Decoder {
     fn new() -> Result<Option<Self>, Error> {
         Ok(Some(Self {
             zstd: zstd::stream::raw::Decoder::new().map_err(|_| Error::Protocol)?,
+            #[cfg(test)]
+            gate: None,
         }))
     }
     fn decode(&mut self, frame: WsFrame) -> Result<GatewayPayload, Error> {
+        #[cfg(test)]
+        if let Some((entered, release)) = self.gate.take() {
+            let _ = entered.send(());
+            release.recv().unwrap();
+        }
         use zstd::stream::raw::{InBuffer, Operation, OutBuffer};
         let bytes = match frame {
             WsFrame::Text(text) => text.into_bytes(),
@@ -416,8 +465,11 @@ impl Decoder {
 pub async fn probe(connector: &dyn WsConnector) -> Result<u64, Error> {
     timeout(Duration::from_secs(30), async {
         let conn = connector.connect(GATEWAY, &[], MAX_PAYLOAD as u32).await?;
-        let mut socket = GatewaySocket::spawn(conn, &tokio::runtime::Handle::current());
-        let hello = receive(&mut socket, &mut Decoder::new()?).await?;
+        let mut inbound = Inbound::new(GatewaySocket::spawn(
+            conn,
+            &tokio::runtime::Handle::current(),
+        ))?;
+        let hello = inbound.next().await?;
         if hello.op != 10 {
             return Err(Error::Protocol);
         }
@@ -494,6 +546,40 @@ mod tests {
     async fn input(tx: &Input, value: Value) {
         tx.send(Ok(WsFrame::Text(value.to_string()))).await.unwrap();
     }
+    #[tokio::test]
+    async fn cancelled_decode_retains_frame_and_stream() {
+        use std::io::Write;
+        let (conn, tx, _sent) = fake();
+        let mut inbound = Inbound::new(GatewaySocket::spawn(
+            conn,
+            &tokio::runtime::Handle::current(),
+        ))
+        .unwrap();
+        let (entered, wait) = tokio::sync::oneshot::channel();
+        let (release, gate) = std::sync::mpsc::channel();
+        inbound.decoder.as_mut().unwrap().gate = Some((entered, gate));
+        let mut encoder = zstd::stream::write::Encoder::new(Vec::new(), 0).unwrap();
+        encoder
+            .write_all(br#"{"op":0,"s":1,"t":"FIRST","d":{}}"#)
+            .unwrap();
+        encoder.flush().unwrap();
+        let first = std::mem::take(encoder.get_mut());
+        encoder
+            .write_all(br#"{"op":0,"s":2,"t":"SECOND","d":{}}"#)
+            .unwrap();
+        encoder.flush().unwrap();
+        let second = std::mem::take(encoder.get_mut());
+        tx.send(Ok(WsFrame::Binary(first))).await.unwrap();
+        tokio::select! {
+            result = inbound.next() => panic!("decode escaped gate: {result:?}"),
+            _ = wait => {}
+        }
+        release.send(()).unwrap();
+        tx.send(Ok(WsFrame::Binary(second))).await.unwrap();
+        assert_eq!(inbound.next().await.unwrap().t.as_deref(), Some("FIRST"));
+        assert_eq!(inbound.next().await.unwrap().t.as_deref(), Some("SECOND"));
+    }
+
     #[tokio::test]
     async fn identify_ready_resume_and_auth_failure() {
         let (conn, tx, mut sent) = fake();
@@ -667,6 +753,81 @@ mod tests {
         stop.send(true).unwrap();
         task.await.unwrap().unwrap();
     }
+    #[tokio::test]
+    async fn projection_barrier_keeps_reading_acks_and_supervising_heartbeat() {
+        let (conn, tx, mut sent) = fake();
+        let (events, mut received) = mpsc::channel(32);
+        let (stop, receiver) = watch::channel(false);
+        let (_selection, selection) = watch::channel(None);
+        let task = tokio::spawn(run(
+            Arc::new(Connector(conn)),
+            "fixture".into(),
+            json!({}),
+            events,
+            receiver,
+            selection,
+        ));
+        input(&tx, json!({"op":10,"d":{"heartbeat_interval":100}})).await;
+        while sent.recv().await.unwrap()["op"] != 2 {}
+        input(
+            &tx,
+            json!({"op":0,"s":1,"t":"READY","d":{"session_id":"test"}}),
+        )
+        .await;
+        let ack = loop {
+            if let Some(Event::ProjectionReady(ack)) = received.recv().await {
+                break ack;
+            }
+        };
+        timeout(Duration::from_secs(2), async {
+            for _ in 0..3 {
+                while sent.recv().await.unwrap()["op"] != 1 {}
+                input(&tx, json!({"op":11})).await;
+            }
+            // FIFO dispatch after the third ACK proves the ACK was actually read.
+            input(&tx, json!({"op":0,"s":2,"t":"MARKER","d":{}})).await;
+            loop {
+                match received.recv().await.unwrap() {
+                    Event::Dispatch(payload) if payload.t.as_deref() == Some("MARKER") => break,
+                    Event::Disconnected => panic!("heartbeat timed out behind projection"),
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .unwrap();
+        ack.send(()).unwrap();
+        stop.send(true).unwrap();
+        task.await.unwrap().unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn requested_heartbeat_does_not_start_periodic_deadline() {
+        let (conn, _tx, mut sent) = fake();
+        let socket = GatewaySocket::spawn(conn, &tokio::runtime::Handle::current());
+        let state = Arc::new(Mutex::new(HeartbeatState {
+            seq: Some(7),
+            awaiting_ack: false,
+        }));
+        requested_heartbeat(&socket.sender(), &state).await.unwrap();
+        assert_eq!(sent.recv().await.unwrap(), json!({"op":1,"d":7}));
+        let task = tokio::spawn(heartbeat(
+            socket.sender(),
+            state.clone(),
+            Duration::from_secs(1),
+        ));
+        // The next periodic tick is allowed even though the requested beat has no ACK.
+        assert_eq!(
+            timeout(Duration::from_secs(2), sent.recv())
+                .await
+                .unwrap()
+                .unwrap(),
+            json!({"op":1,"d":7})
+        );
+        assert!(state.lock().unwrap().awaiting_ack);
+        assert!(matches!(task.await.unwrap(), Err(Error::Heartbeat)));
+    }
+
     #[tokio::test(start_paused = true)]
     async fn heartbeat_requires_ack_and_carries_latest_sequence() {
         let (conn, _tx, mut sent) = fake();
