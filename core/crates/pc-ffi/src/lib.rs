@@ -560,9 +560,12 @@ impl PaneClient {
                         let store = navigation.clone();
                         let changes = hub.clone();
                         let projection = account.clone();
+                        let ready_messages = message_cache.clone();
                         match rt()
                             .spawn_blocking(move || {
                                 projection.apply_ready(payload.d.clone())?;
+                                let mut messages = ready_messages.lock().unwrap();
+                                messages.reset();
                                 store
                                     .apply_ready(payload.d, &changes)
                                     .map_err(|_| "Invalid READY navigation".to_owned())
@@ -763,7 +766,8 @@ impl PaneClient {
         self.open_channels.lock().unwrap().insert(channel);
     }
     pub fn close_channel(&self, channel: u64) {
-        self.open_channels.lock().unwrap().remove(&channel);
+        let mut open = self.open_channels.lock().unwrap();
+        open.remove(&channel);
         // Closed channels miss events; a stale merge base would show wrong reactions.
         self.messages.lock().unwrap().forget_channel(channel);
     }
@@ -908,6 +912,8 @@ impl PaneClient {
         let cache = self.messages.clone();
         let navigation = self.navigation.clone();
         let account = self.account.clone();
+        let open_channels = self.open_channels.clone();
+        let ticket = cache.lock().unwrap().begin_snapshot(channel);
         rt().spawn(async move {
             let page = rest
                 .messages(channel, before, limit)
@@ -917,12 +923,13 @@ impl PaneClient {
                 navigation: &navigation,
                 account: &account,
             };
-            let views = page.iter().map(|m| projector.project(m)).collect();
-            let mut cache = cache.lock().unwrap();
-            for message in page {
-                cache.insert(message);
-            }
-            Ok(views)
+            // Match close_channel lock order; keep membership stable through merge.
+            let open = open_channels.lock().unwrap();
+            let page = cache
+                .lock()
+                .unwrap()
+                .merge_snapshot(ticket, page, open.contains(&channel));
+            Ok(page.iter().map(|m| projector.project(m)).collect())
         })
         .await
         .map_err(|_| CoreError::Cancelled)?
@@ -1489,6 +1496,113 @@ fn project_account(snapshot: &pc_account::AccountSnapshot) -> AccountProjection 
 #[cfg(test)]
 mod tests {
     use super::*;
+    struct ControlledSocket(tokio::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<WsFrame>>);
+    #[async_trait::async_trait]
+    impl WsConnection for ControlledSocket {
+        async fn receive(&self) -> Result<WsFrame, TransportError> {
+            Ok(self.0.lock().await.recv().await.unwrap())
+        }
+        async fn send(&self, _: WsFrame) -> Result<(), TransportError> {
+            Ok(())
+        }
+        fn close(&self, _: u16, _: String) {}
+    }
+    struct ControlledTransport(Arc<ControlledSocket>);
+    #[async_trait::async_trait]
+    impl WsTransport for ControlledTransport {
+        async fn connect(
+            &self,
+            _: String,
+            _: Vec<HttpHeader>,
+            _: u32,
+        ) -> Result<Arc<WsConnectionHandle>, TransportError> {
+            Ok(WsConnectionHandle::new(self.0.clone()))
+        }
+    }
+    struct HistoryGate {
+        entered: tokio::sync::Notify,
+        response: tokio::sync::Mutex<Option<tokio::sync::oneshot::Receiver<Vec<u8>>>>,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for HistoryGate {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            if !request.url.contains("/messages") {
+                return Ok(HttpResponse {
+                    status: 200,
+                    headers: vec![],
+                    body: b"{}".to_vec(),
+                });
+            }
+            let response = self.response.lock().await.take().unwrap();
+            self.entered.notify_one();
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: response.await.unwrap(),
+            })
+        }
+    }
+    #[tokio::test]
+    async fn history_response_after_gateway_delete_stays_deleted() {
+        let (frames, receiver) = tokio::sync::mpsc::unbounded_channel();
+        let (release, response) = tokio::sync::oneshot::channel();
+        let http = Arc::new(HistoryGate {
+            entered: tokio::sync::Notify::new(),
+            response: tokio::sync::Mutex::new(Some(response)),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(ControlledTransport(Arc::new(ControlledSocket(
+                tokio::sync::Mutex::new(receiver),
+            )))),
+        );
+        let emit = |value: serde_json::Value| {
+            frames
+                .send(WsFrame::Text {
+                    text: value.to_string(),
+                })
+                .unwrap()
+        };
+        emit(serde_json::json!({"op":10,"d":{"heartbeat_interval":41250}}));
+        emit(
+            serde_json::json!({"op":0,"s":1,"t":"READY","d":{"session_id":"test","user":{"id":"1"},"guilds":[]}}),
+        );
+        client.open_channel(3);
+        client.start("fixture-token".into()).unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            loop {
+                if client
+                    .next_changes()
+                    .await
+                    .unwrap()
+                    .changes
+                    .contains(&Change::GuildListInvalidated)
+                {
+                    break;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        let request_client = client.clone();
+        let request =
+            tokio::spawn(async move { request_client.channel_messages(3, None, 50).await });
+        http.entered.notified().await;
+        emit(
+            serde_json::json!({"op":0,"s":2,"t":"MESSAGE_DELETE","d":{"id":"10","channel_id":"3"}}),
+        );
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            loop { if client.next_changes().await.unwrap().changes.iter().any(|c| matches!(c, Change::Messages { ops, .. } if ops.contains(&MessageOp::Remove { id: 10 }))) { break; } }
+        }).await.unwrap();
+        release.send(serde_json::to_vec(&serde_json::json!([{"id":"10","channel_id":"3","author":{"id":"1","username":"fixture"},"content":"stale","timestamp":"2026-11-09T10:00:00Z"}])).unwrap()).unwrap();
+        assert!(request.await.unwrap().unwrap().is_empty());
+        assert!(client.messages.lock().unwrap().get(3, 10).is_none());
+        client.shutdown(false).await;
+    }
     struct Http;
     #[async_trait::async_trait]
     impl HttpTransport for Http {
@@ -1677,6 +1791,9 @@ mod tests {
             client.start("".into()),
             Err(CoreError::AuthInvalid)
         ));
+        let stale: pc_model::Message = serde_json::from_value(serde_json::json!({"id":"10","channel_id":"3","author":{"id":"1","username":"fixture"},"content":"stale","timestamp":"2026-11-09T10:00:00Z"})).unwrap();
+        client.messages.lock().unwrap().insert(stale);
+        let ticket = client.messages.lock().unwrap().begin_snapshot(3);
         client.start("fixture-token".into()).unwrap();
         assert!(matches!(
             client.start("again".into()),
@@ -1693,6 +1810,11 @@ mod tests {
         .await
         .unwrap();
         let snapshot = client.navigation_snapshot();
+        {
+            let mut messages = client.messages.lock().unwrap();
+            assert!(messages.is_empty());
+            assert!(messages.merge_snapshot(ticket, vec![], true).is_empty());
+        }
         assert_eq!(snapshot.user_id, Some(1));
         assert_eq!(snapshot.epoch, batch.epoch);
         assert!(snapshot.seq <= batch.seq);

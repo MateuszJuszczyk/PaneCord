@@ -1,6 +1,6 @@
 # Stan implementacji
 
-Aktualizacja: **2026-11-11**, stan po integracji projekcji konta, mediów i półprzezroczystego interfejsu. To wersja rozwojowa. PaneCord **nie jest** kompletnym klientem Discorda i nie dorównuje oficjalnej aplikacji pod względem funkcji.
+Aktualizacja: **2026-11-12**, stan po integracji projekcji konta, mediów i półprzezroczystego interfejsu. To wersja rozwojowa. PaneCord **nie jest** kompletnym klientem Discorda i nie dorównuje oficjalnej aplikacji pod względem funkcji.
 
 Dokument opisuje stan kodu. Plan długoterminowy jest w [`plan.md`](plan.md), a opis faktycznej architektury w [`architecture.md`](architecture.md) (EN).
 
@@ -65,7 +65,7 @@ Interfejs powstał najpierw na danych mock. Część kontrolek nadal nic nie rob
 
 - **Logowanie:** brak logowania hasłem i MFA (`PaneClient.login` zwraca `NotImplemented`), brak CAPTCHA w aplikacji. QR wymaga zalogowanej aplikacji mobilnej.
 - **Wiadomości:** brak dodawania reakcji z UI, uploadu załączników, ankiet, forów, ack i read states. Własne wiadomości można edytować i usuwać z menu; operacje mają testy deterministyczne, ale nie sprawdzono ich na żywym koncie. Odpowiedź z menu wiadomości ma podgląd, anulowanie i przekazuje `reply_to`; nie sprawdzono jej na żywym koncie. Obrazy, embedy, naklejki i reakcje są renderowane; aktualizacje i usunięcia z gatewaya są przekazywane do osi czasu. Aktywne wątki można otwierać, archiwalne nie są obsługiwane.
-- **Strumień zmian:** typy `Badges`, `Typing`, `TokenRefreshed`, `ChannelListInvalidated` oraz operacje `Remove`/`Pending*`/`WindowReplaced` istnieją w API, ale nic ich jeszcze nie emituje. Lista serwerów i prezentacja konta aktualizują się po eventach; lista kanałów gildii wymaga jeszcze pełnej synchronizacji.
+- **Strumień zmian:** typy `Badges`, `Typing`, `TokenRefreshed`, `ChannelListInvalidated` oraz operacje `Pending*`/`WindowReplaced` istnieją w API, ale nic ich jeszcze nie emituje. `Remove` jest emitowane po usunięciach gatewaya. Lista serwerów i prezentacja konta aktualizują się po eventach; lista kanałów gildii wymaga jeszcze pełnej synchronizacji.
 - **Stan i cache:** brak trwałego cache SQLite, uprawnień i widoczności kanałów (kanały są filtrowane tylko po typie), pełnej listy członków i subskrypcji wszystkich zakresów dużych gildii, pełnej synchronizacji kanałów po READY. Okno wiadomości trzyma Swift, a nie rdzeń, jak zakłada kontrakt v2.
 - **Cykl życia:** `system_event` (uśpienie, wybudzenie, zmiana sieci) tylko loguje. Aplikacja nie wywołuje `init_logging`, więc nie ma pliku logów.
 - **Poza zakresem obecnej wersji:** voice, video, screen share, powiadomienia macOS, znajomi i relacje, moderacja, multi-account, ustawienia konta.
@@ -119,3 +119,10 @@ Przyciski kanału i lupa są przy prawej krawędzi okna. Pole po rozwinięciu pr
 ### B2 — gateway lifecycle (local verification)
 
 The gateway retains an in-flight zstd decode across selection changes. READY account/navigation projection stays ordered with dispatches; fallback settings HTTP runs separately, is cancelled and joined with the session, and applies only in its originating navigation epoch. The projection acknowledgement gates member subscription replay while socket control frames and heartbeat supervision continue. Server-requested heartbeats do not start the periodic ACK deadline. Synthetic regression tests cover decoder cancellation, pending settings/shutdown and heartbeat timing; no live-account verification was performed. B1 credential migration remains pending.
+
+### B3 — spójność historii i resetu (testy syntetyczne)
+
+- Historia REST używa biletu epoki, generacji cache kanału i znacznika mutacji. Zmiany gatewaya po rozpoczęciu żądania wygrywają; ostatnie 1024 usunięte ID na kanał są tombstones. Zamknięcie, ewikcja kanału i świeże READY unieważniają stare bilety. READY czyści cache wiadomości; RESUMED go zachowuje.
+- Swift obsługuje Reset/zmianę epoki: usuwa nieaktywne timeline'y, unieważnia starszą paginację i ponownie pobiera najnowszą stronę wybranego kanału. Rozłączone okno historii zastępuje nową stroną; nakładające się okna scala. Aktualizacja zachowuje kotwicę przewijania, jeśli widok nie był na dole.
+- Echo wysłanej wiadomości kończy pending: późny sukces/błąd REST nie usuwa nowszej edycji ani nie oznacza potwierdzonej wiadomości jako failed.
+- Ograniczenia: częściowe aktualizacje dla wiadomości poza limitem 1500 wierszy cache mogą zostać utracone; tombstones są ograniczone do 1024 ID na kanał. Brak SQLite/pełnego okna w Rust. Bez weryfikacji na żywym koncie i bez wizualnej kontroli przewijania w tej partii.

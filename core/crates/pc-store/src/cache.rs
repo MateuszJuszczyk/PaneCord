@@ -4,7 +4,23 @@ use crate::MessageOp;
 use pc_model::{GatewayEvent, Message};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
+#[derive(Clone, Copy)]
+pub struct SnapshotTicket {
+    epoch: u64,
+    channel: u64,
+    incarnation: u64,
+    mark: u64,
+}
+#[derive(Default)]
+struct Mutations {
+    incarnation: u64,
+    marks: HashMap<u64, u64>,
+    tombstones: VecDeque<u64>,
+}
 pub struct MessageCache {
+    epoch: u64,
+    mark: u64,
+    mutations: HashMap<u64, Mutations>,
     channels: HashMap<u64, BTreeMap<u64, Message>>,
     /// Least recently used channel first.
     order: VecDeque<u64>,
@@ -19,6 +35,9 @@ impl Default for MessageCache {
 impl MessageCache {
     pub fn new(max_channels: usize, max_per_channel: usize) -> Self {
         Self {
+            epoch: 0,
+            mark: 0,
+            mutations: HashMap::new(),
             channels: HashMap::new(),
             order: VecDeque::new(),
             max_channels: max_channels.max(1),
@@ -33,7 +52,18 @@ impl MessageCache {
         while self.order.len() > self.max_channels {
             if let Some(old) = self.order.pop_front() {
                 self.channels.remove(&old);
+                self.mutations.remove(&old);
             }
+        }
+        if !self.mutations.contains_key(&channel) {
+            self.mark += 1;
+            self.mutations.insert(
+                channel,
+                Mutations {
+                    incarnation: self.mark,
+                    ..Default::default()
+                },
+            );
         }
         self.channels.entry(channel).or_default()
     }
@@ -55,8 +85,82 @@ impl MessageCache {
         self.channels.values().all(BTreeMap::is_empty)
     }
     pub fn forget_channel(&mut self, channel: u64) {
+        self.mutations.remove(&channel);
         self.channels.remove(&channel);
         self.order.retain(|c| *c != channel);
+    }
+    pub fn reset(&mut self) {
+        self.epoch += 1;
+        self.channels.clear();
+        self.mutations.clear();
+        self.order.clear();
+    }
+    pub fn begin_snapshot(&mut self, channel: u64) -> SnapshotTicket {
+        self.touch(channel);
+        SnapshotTicket {
+            epoch: self.epoch,
+            channel,
+            incarnation: self.mutations[&channel].incarnation,
+            mark: self.mark,
+        }
+    }
+    /// Missing channel metadata means eviction/close invalidated this request. Reject it
+    /// rather than treating its old snapshot as authoritative after reopening.
+    pub fn merge_snapshot(
+        &mut self,
+        ticket: SnapshotTicket,
+        page: Vec<Message>,
+        is_open: bool,
+    ) -> Vec<Message> {
+        if ticket.epoch != self.epoch
+            || self
+                .mutations
+                .get(&ticket.channel)
+                .is_none_or(|m| m.incarnation != ticket.incarnation)
+        {
+            return vec![];
+        }
+        let mut merged = vec![];
+        for message in page {
+            let id = message.id.0;
+            let mutations = &self.mutations[&ticket.channel];
+            if mutations.tombstones.contains(&id) {
+                continue;
+            }
+            if mutations
+                .marks
+                .get(&id)
+                .is_some_and(|mark| *mark > ticket.mark)
+            {
+                if let Some(current) = self.get(ticket.channel, id) {
+                    merged.push(current.clone());
+                }
+                continue;
+            }
+            if is_open {
+                self.insert(message.clone());
+            }
+            merged.push(message);
+        }
+        merged
+    }
+    fn record_mutation(&mut self, channel: u64, id: u64, deleted: bool) {
+        self.touch(channel);
+        self.mark += 1;
+        let metadata = self.mutations.get_mut(&channel).unwrap();
+        metadata.marks.insert(id, self.mark);
+        if deleted && !metadata.tombstones.contains(&id) {
+            metadata.tombstones.push_back(id);
+            if metadata.tombstones.len() > 1024 {
+                metadata.tombstones.pop_front();
+            }
+        }
+        // Keep marks only for retained rows and bounded tombstones. Partial updates to
+        // uncached rows remain outside the bounded-cache guarantee.
+        let rows = &self.channels[&channel];
+        metadata
+            .marks
+            .retain(|id, _| rows.contains_key(id) || metadata.tombstones.contains(id));
     }
     fn upsert(&self, channel: u64, id: u64) -> Vec<MessageOp> {
         self.get(channel, id)
@@ -71,6 +175,7 @@ impl MessageCache {
         match self.channels.get_mut(&channel).and_then(|m| m.get_mut(&id)) {
             Some(message) => {
                 f(message);
+                self.record_mutation(channel, id, false);
                 self.upsert(channel, id)
             }
             None => vec![],
@@ -83,6 +188,7 @@ impl MessageCache {
             GatewayEvent::MessageCreate(message) => {
                 let (channel, id) = (message.channel_id.0, message.id.0);
                 self.insert(*message);
+                self.record_mutation(channel, id, false);
                 self.upsert(channel, id)
             }
             GatewayEvent::MessageUpdate(update) => {
@@ -91,6 +197,7 @@ impl MessageCache {
                     self.modify(channel, id, |m| m.apply_update(*update))
                 } else if let Some(message) = update.into_message() {
                     self.insert(message);
+                    self.record_mutation(channel, id, false);
                     self.upsert(channel, id)
                 } else {
                     vec![]
@@ -100,20 +207,23 @@ impl MessageCache {
                 if let Some(messages) = self.channels.get_mut(&channel_id.0) {
                     messages.remove(&id.0);
                 }
+                self.record_mutation(channel_id.0, id.0, true);
                 vec![MessageOp::Remove { id: id.0 }]
             }
-            GatewayEvent::MessageDeleteBulk { ids, channel_id } => {
-                let messages = self.channels.get_mut(&channel_id.0);
-                let mut messages = messages;
-                ids.into_iter()
-                    .map(|id| {
-                        if let Some(m) = messages.as_deref_mut() {
-                            m.remove(&id.0);
-                        }
-                        MessageOp::Remove { id: id.0 }
-                    })
-                    .collect()
-            }
+            GatewayEvent::MessageDeleteBulk { ids, channel_id } => ids
+                .into_iter()
+                .flat_map(|id| {
+                    self.apply(
+                        GatewayEvent::MessageDelete {
+                            id,
+                            channel_id,
+                            guild_id: None,
+                        },
+                        self_id,
+                    )
+                })
+                .collect(),
+
             GatewayEvent::ReactionAdd(r) => {
                 let me = r.user_id.map(|u| u.0) == self_id && self_id.is_some();
                 let burst = r.is_burst();
@@ -244,6 +354,101 @@ mod tests {
             vec![MessageOp::Remove { id: 10 }]
         );
         assert!(cache.get(1, 10).is_none());
+    }
+    #[test]
+    fn late_history_must_not_resurrect_delete_or_edit() {
+        let mut cache = MessageCache::default();
+        cache.insert(msg(10, 1));
+        let ticket = cache.begin_snapshot(1);
+        cache.apply(
+            event("MESSAGE_DELETE", json!({"id":"10","channel_id":"1"})),
+            None,
+        );
+        assert!(
+            cache
+                .merge_snapshot(ticket, vec![msg(10, 1)], true)
+                .is_empty()
+        );
+        assert!(cache.get(1, 10).is_none());
+    }
+    #[test]
+    fn snapshot_edit_reset_close_and_eviction() {
+        let mut cache = MessageCache::new(1, 2);
+        cache.insert(msg(10, 1));
+        let ticket = cache.begin_snapshot(1);
+        cache.apply(
+            event(
+                "MESSAGE_UPDATE",
+                json!({"id":"10","channel_id":"1","content":"edited"}),
+            ),
+            None,
+        );
+        cache.apply(
+            event(
+                "MESSAGE_REACTION_ADD",
+                json!({"user_id":"5","channel_id":"1","message_id":"10","emoji":{"name":"x"}}),
+            ),
+            Some(5),
+        );
+        let page = cache.merge_snapshot(ticket, vec![msg(10, 1)], true);
+        assert_eq!(page[0].content, "edited");
+        assert_eq!(page[0].reactions[0].count, 1);
+        let ops = cache.apply(
+            event(
+                "MESSAGE_REACTION_REMOVE_ALL",
+                json!({"channel_id":"1","message_id":"10"}),
+            ),
+            None,
+        );
+        let [MessageOp::Upsert { message }] = ops.as_slice() else {
+            panic!()
+        };
+        assert_eq!(message.content, "edited");
+        cache.forget_channel(1);
+        assert!(
+            cache
+                .merge_snapshot(ticket, vec![msg(10, 1)], false)
+                .is_empty()
+        );
+        assert!(cache.is_empty());
+        cache.begin_snapshot(1);
+        assert!(
+            cache
+                .merge_snapshot(ticket, vec![msg(10, 1)], true)
+                .is_empty()
+        );
+        let ticket = cache.begin_snapshot(1);
+        cache.reset();
+        assert!(cache.is_empty());
+        assert!(
+            cache
+                .merge_snapshot(ticket, vec![msg(10, 1)], true)
+                .is_empty()
+        );
+        let ticket = cache.begin_snapshot(1);
+        cache.insert(msg(20, 2));
+        assert!(
+            cache
+                .merge_snapshot(ticket, vec![msg(10, 1)], true)
+                .is_empty()
+        );
+    }
+    #[test]
+    fn metadata_is_bounded() {
+        let mut cache = MessageCache::new(1, 2);
+        for id in 1..=2000 {
+            cache.apply(
+                event(
+                    "MESSAGE_DELETE",
+                    json!({"id":id.to_string(),"channel_id":"1"}),
+                ),
+                None,
+            );
+        }
+        assert_eq!(cache.mutations[&1].tombstones.len(), 1024);
+        assert_eq!(cache.mutations[&1].marks.len(), 1024);
+        cache.insert(msg(1, 2));
+        assert!(!cache.mutations.contains_key(&1));
     }
     #[test]
     fn bounded() {

@@ -9,7 +9,7 @@ Ten plik zastępuje plan z 2026-11-11. Hipotezy P01–P24 zweryfikowano w review
 - **B0 częściowo:** uproszczone wyrażenie waveform, czysty lokalny build i 68 testów Swift przechodzą (`500796e`). Zdalny wynik CI oraz dodatkowa diagnostyka długich wyrażeń wymagają sprawdzenia.
 - **B1 częściowo:** domyślny DR codesign i opcjonalna istniejąca tożsamość (`87eb8f4`); migracja starego wpisu Keychain nie jest zaimplementowana. Sam nowy podpis nie zmienia istniejącej ACL.
 - **B2 zaimplementowane:** zachowanie dekodera podczas anulowania, obsługa ACK podczas bariery projekcji, pobieranie ustawień poza pętlą eventów z kontrolą epoki i anulowaniem. Regresje oraz pełne lokalne kontrole Rust/Swift przeszły; bez sprawdzenia na żywym koncie.
-- **B3 następne:** spójność odpowiedzi REST, aktualizacji gatewaya i resetu sesji.
+- **B3 zaimplementowane lokalnie:** bilety epoki/mutacji, ograniczone tombstones, reset cache na READY, rekoncyliacja Swift i ochrona późnych odpowiedzi wysyłki. Weryfikacja syntetyczna; bez konta i kontroli wizualnej.
 
 ## Zasady dla każdej partii
 

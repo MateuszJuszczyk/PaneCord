@@ -4,7 +4,7 @@ import Testing
 
 /// Requests stop after taking their snapshot; tests release them in a chosen order.
 private actor MutationService: DiscordClientService {
-    enum Operation: Hashable, Sendable { case history, edit, send }
+    enum Operation: Hashable, Sendable { case history, older, edit, send }
     private var pending: [Operation: CheckedContinuation<[Message], any Error>] = [:]
     private var started: [Operation: CheckedContinuation<Void, Never>] = [:]
     private(set) var draft: MessageDraft?
@@ -29,7 +29,7 @@ private actor MutationService: DiscordClientService {
     func channels(guild: Snowflake) async throws -> [Channel] { [] }
     func privateChannels() async throws -> [PrivateChannel] { [] }
     func members(guild: Snowflake) async throws -> [Member] { [] }
-    func messages(channel: Snowflake, before: Snowflake?, limit: Int) async throws -> [Message] { try await snapshot(.history) }
+    func messages(channel: Snowflake, before: Snowflake?, limit: Int) async throws -> [Message] { try await snapshot(before == nil ? .history : .older) }
     func editMessage(channel: Snowflake, message: Snowflake, content: String) async throws -> Message { try await snapshot(.edit)[0] }
     func sendMessage(channel: Snowflake, draft: MessageDraft) async throws -> Message {
         self.draft = draft
@@ -42,6 +42,48 @@ private var fixture: Message {
 }
 
 @MainActor @Suite struct MessageMutationRaceTests {
+    @Test(arguments: [false, true]) func resetRejectsOldPaginationAndReconcilesGap(_ gap: Bool) async {
+        let service = MutationService()
+        let timeline = ChannelTimeline(channelID: 9, service: service, pageSize: 1)
+        let initial = Task { await timeline.loadInitial() }
+        await service.waitFor(.history)
+        await service.finish(.history, [fixture])
+        await initial.value
+        let older = Task { await timeline.loadOlder() }
+        await service.waitFor(.older)
+        let resync = timeline.resync()
+        await service.waitFor(.history)
+        let latest = Message(id: gap ? 30 : 10, channelID: 9, author: fixture.author, content: "latest", timestamp: fixture.timestamp)
+        await service.finish(.history, [latest])
+        await resync.value
+        let stale = Message(id: 1, channelID: 9, author: fixture.author, content: "stale", timestamp: fixture.timestamp)
+        await service.finish(.older, [stale])
+        await older.value
+        #expect(timeline.messages == [latest])
+        #expect(timeline.lastChange == .update)
+        #expect(!timeline.isLoadingOlder)
+        #expect(timeline.outstandingSnapshots == 0)
+    }
+
+    @Test(arguments: [false, true]) func echoThenEditSurvivesLateSend(_ fails: Bool) async {
+        let service = MutationService()
+        let timeline = ChannelTimeline(channelID: 9, service: service)
+        let send = Task { await timeline.send("original", author: fixture.author) }
+        await service.waitFor(.send)
+        var echo = fixture
+        echo.nonce = await service.draft?.nonce
+        timeline.receive(echo)
+        var edited = echo
+        edited.content = "gateway edit"
+        edited.nonce = nil
+        timeline.receive(edited)
+        if fails { await service.cancel(.send) }
+        else { await service.finish(.send, [echo]) }
+        _ = await send.value
+        #expect(timeline.messages == [edited])
+        #expect(timeline.lastError == nil)
+    }
+
     @Test func editChangesOnlyContentAndEditedAtAfterMediaAndAvatarUpdate() async throws {
         let service = MutationService()
         let timeline = ChannelTimeline(channelID: 9, service: service)
@@ -91,10 +133,10 @@ private var fixture: Message {
             else if mode == 1 { await timeline.refreshLatest() }
             else { await timeline.loadOlder() }
         }
-        await service.waitFor(.history)
+        await service.waitFor(mode == 2 ? .older : .history)
         // An older page may contain a deleted message not loaded locally yet.
         timeline.remove(id: 10)
-        await service.finish(.history, [fixture])
+        await service.finish(mode == 2 ? .older : .history, [fixture])
         await request.value
         #expect(timeline.messages.isEmpty)
         #expect(timeline.outstandingSnapshots == 0)
@@ -145,7 +187,7 @@ private var fixture: Message {
             default: _ = await timeline.send("cancel", author: fixture.author)
             }
         }
-        let operation: MutationService.Operation = mode == 3 ? .send : .history
+        let operation: MutationService.Operation = mode == 3 ? .send : (mode == 2 ? .older : .history)
         await service.waitFor(operation)
         timeline.remove(id: 10)
         task.cancel()

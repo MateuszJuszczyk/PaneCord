@@ -92,11 +92,11 @@ What is actually emitted today:
 | `Reset` | READY applied atomically to `NavigationStore` (new epoch) |
 | `AccountInvalidated` | Coalesced invalidation after settings, presence, profile, guild and DM updates. Swift refreshes metadata without rebuilding navigation selection. |
 | `GuildListInvalidated` | after READY |
-| `Messages { channel, ops: [Upsert] }` | `MESSAGE_CREATE` for channels currently opened with `open_channel` |
+| `Messages { channel, ops }` | Full `Upsert` after create/update/reaction events and `Remove` after deletes for currently open channels |
 | `AuthInvalid` | gateway close 4004 or REST 401 |
 | `SessionInvalid { reason }` | READY could not be decoded, or the gateway task stopped with an error |
 
-`ChannelListInvalidated`, `Badges`, `Typing`, `TokenRefreshed` and the `MessageOp` variants `Remove`, `PendingResolved`, `PendingFailed`, `WindowReplaced` exist in the API and are covered by hub tests, but **nothing emits them yet**. `MESSAGE_UPDATE` and `MESSAGE_DELETE` are parsed by `pc-model` but not forwarded.
+`ChannelListInvalidated`, `Badges`, `Typing`, `TokenRefreshed` and the `MessageOp` variants `PendingResolved`, `PendingFailed`, `WindowReplaced` exist in the API and are covered by hub tests, but **nothing emits them yet**. Partial updates/reactions are merged through the bounded message cache before projection.
 
 ### Records and ownership
 
@@ -105,7 +105,7 @@ All data crosses the bridge as UniFFI **records** (value types) with IDs as `u64
 Current ownership differs from the "core owns the message window" contract in `plan.md`:
 
 - **Rust owns:** the gateway session, the REST client (and therefore the token in memory), and `NavigationStore` (current user id, guild names, READY channels).
-- **Rust passes through without storing:** guild channel lists, DM lists and message history are fetched over REST on demand and returned directly.
+- **Rust retains a bounded message merge cache:** history snapshots merge with gateway updates using epoch/mutation tickets and tombstones before projection. Guild channel lists and DM lists are fetched over REST on demand.
 - **Swift owns:** message windows per channel (`ChannelTimeline`), optimistic sends, nonce matching between the REST response and the gateway echo, retry of failed sends, selection and navigation state, and appearance settings.
 - There is no persistent cache (SQLite) and `ClientConfig.cache_dir` is passed empty. `init_logging` exists in `pc-ffi` but the app does not call it, so no log file is written.
 - `system_event(...)` only logs; sleep/wake/network changes do not influence the session yet.
@@ -148,3 +148,11 @@ Known gaps: full member list/subscriptions, read states, permission filtering, a
 `Inbound` owns the socket, persistent zstd decoder and optional blocking decode handle. Cancelling a read future (for example on a member selection change) leaves the consumed frame and decoder in that handle; the next read awaits the same work. There is at most one decode in flight, preserving socket backpressure. On connection teardown already-running blocking decode work may finish, but cannot publish events.
 
 READY account/navigation projection and later dispatches share the FIFO bounded event queue. Its acknowledgement enables subscription replay; the gateway continues reading ACK/control frames and supervising heartbeat while it is pending. A full event queue still applies backpressure. Fallback user settings are fetched in a session-owned task and returned through a bounded result queue to the projection owner. The owner checks the navigation epoch before applying settings serially with gateway events; a new READY aborts the previous fetch, and session exit aborts and joins it. Only periodic heartbeats set/check the outstanding-ACK flag; a server request sends the latest sequence without advancing that deadline.
+
+### History snapshot ordering (B3)
+
+`MessageCache` issues a snapshot ticket before history HTTP starts: cache epoch, channel incarnation and a monotonic gateway mutation mark. Completion merges under the cache mutex and projects the merged page, preserving newer cached edits/reactions and excluding bounded deletion tombstones (1024 IDs per channel). Channel metadata shares the cache's 16-channel LRU lifetime; mutation marks retain only cached rows and tombstones. Closing or evicting a channel invalidates its tickets, including after reopening. Stale tickets return an empty page. Partial updates to uncached rows remain unsupported (1500 cached messages per channel); tombstone overflow can no longer protect the discarded IDs.
+
+History completion and channel close acquire open-channel membership before the message mutex. READY holds the message mutex across cache reset and navigation epoch publication, so new snapshot tickets cannot observe the old cache epoch after the new navigation epoch is published. RESUMED does not reset the cache. No mutex is held across HTTP awaits.
+
+Swift consumes Reset and epoch transitions once per batch, discards older-epoch batches, evicts inactive timelines and synchronously advances the visible timeline generation before scheduling its newest-page request. History completions and sends from an older timeline generation cannot apply. A disjoint newest page replaces the old window (an empty page clears it); overlapping pages merge with gateway mutations winning. Reconciliation uses the existing update/anchor path rather than reload-to-bottom. Gateway nonce echoes settle pending sends; late POST success/failure preserves confirmed edits, even when subsequent gateway upserts omit the nonce. No persistence or full Rust-owned window is introduced.

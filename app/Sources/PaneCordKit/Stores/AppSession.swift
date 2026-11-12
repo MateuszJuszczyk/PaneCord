@@ -18,6 +18,7 @@ public final class AppSession {
     @ObservationIgnored private var qrLogin: QrLogin?
     @ObservationIgnored private var loginTask: Task<Void, Never>?
     @ObservationIgnored private var changesTask: Task<Void, Never>?
+    @ObservationIgnored private var changeEpoch: UInt32?
     @ObservationIgnored private var attempt = UUID()
     @ObservationIgnored private var restored = false
     @ObservationIgnored private let clientFactory: (@Sendable () -> PaneClient)?
@@ -90,6 +91,7 @@ public final class AppSession {
     }
 
     @discardableResult private func resetAttempt(logout: Bool = false) -> UUID {
+        changeEpoch = nil
         attempt = UUID()
         loginTask?.cancel()
         changesTask?.cancel()
@@ -159,7 +161,12 @@ public final class AppSession {
         }
     }
 
-    private func consume(_ batch: ChangeBatch, model: AppModel) {
+    func consume(_ batch: ChangeBatch, model: AppModel) {
+        if let epoch = changeEpoch, batch.epoch < epoch { return }
+        if (changeEpoch != nil && changeEpoch != batch.epoch) || batch.changes.contains(where: { if case .reset = $0 { return true }; return false }) {
+            model.handleSessionReset()
+        }
+        changeEpoch = batch.epoch
         for change in batch.changes {
             switch change {
             case .connection(let state):

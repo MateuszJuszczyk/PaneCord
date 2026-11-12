@@ -134,3 +134,19 @@ private final class OfflineOnce: HttpTransport, @unchecked Sendable {
     #expect(session.qrCode == nil)
     session.signOut()
 }
+
+@MainActor @Suite struct SessionResetTests {
+    @Test func resetAndEpochChangeDiscardInactiveTimelinesAndRejectOldEpoch() {
+        let session = AppSession(credentials: MemoryCredentials())
+        let model = AppModel(service: MockDiscordClient(), persistsAppearance: false)
+        let first = model.timeline(for: 9)
+        session.consume(ChangeBatch(epoch: 1, seq: 1, changes: [.reset]), model: model)
+        let second = model.timeline(for: 9)
+        #expect(first !== second)
+        session.consume(ChangeBatch(epoch: 2, seq: 1, changes: []), model: model)
+        let third = model.timeline(for: 9)
+        #expect(second !== third)
+        session.consume(ChangeBatch(epoch: 1, seq: 2, changes: [.reset]), model: model)
+        #expect(third === model.timeline(for: 9))
+    }
+}

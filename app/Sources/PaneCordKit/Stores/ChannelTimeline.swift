@@ -19,6 +19,8 @@ public final class ChannelTimeline {
     @ObservationIgnored private let service: any DiscordClientService
     @ObservationIgnored private let calendar: Calendar
     @ObservationIgnored private var isLoadingInitial = false
+    @ObservationIgnored private var generation: UInt64 = 0
+    @ObservationIgnored private var confirmedNonces: Set<String> = []
     @ObservationIgnored private var localSequence: UInt64 = 0
     // Retain deletions only while older snapshots or sends can still complete.
     @ObservationIgnored private(set) var outstandingSnapshots = 0
@@ -41,35 +43,51 @@ public final class ChannelTimeline {
         guard !isLoaded, !isLoadingInitial else { return }
         lastError = nil
         isLoadingInitial = true
-        defer { isLoadingInitial = false }
+        let ticket = generation
+        defer { if ticket == generation { isLoadingInitial = false } }
         beginSnapshot()
         defer { endSnapshot() }
         let baseline = Dictionary(uniqueKeysWithValues: messages.map { ($0.id, $0) })
         do {
             let page = try await service.messages(channel: channelID, before: nil, limit: pageSize)
+            guard ticket == generation else { return }
             isLoaded = true
             hasMoreOlder = page.count == pageSize
             commit(merge(page: page, baseline: baseline), change: .reload)
         } catch {
-            lastError = ServiceErrorMessage.text(error)
+            if ticket == generation { lastError = ServiceErrorMessage.text(error) }
         }
     }
 
     /// Reconcile the newest page whenever a cached live channel becomes active again.
-    public func refreshLatest() async {
+    /// Invalidate outstanding pagination synchronously before starting reconciliation.
+    @discardableResult public func resync() -> Task<Void, Never> {
+        generation += 1
+        isLoadingInitial = false
+        isLoadingOlder = false
+        let ticket = generation
+        return Task { guard ticket == generation else { return }; await refreshLatest(reconcile: true) }
+    }
+
+    public func refreshLatest() async { await refreshLatest(reconcile: false) }
+    private func refreshLatest(reconcile: Bool) async {
         guard isLoaded else { await loadInitial(); return }
         lastError = nil
         beginSnapshot()
         defer { endSnapshot() }
+        let ticket = generation
         let baseline = Dictionary(uniqueKeysWithValues: messages.map { ($0.id, $0) })
         do {
             let page = try await service.messages(channel: channelID, before: nil, limit: pageSize)
+            guard ticket == generation else { return }
+            let newestKnown = baseline.values.filter { $0.delivery == .sent }.map(\.id).max()
+            let gap = page.isEmpty || page.map(\.id).min().map { oldest in newestKnown.map { oldest > $0 } ?? true } ?? false
             // Start a contiguous newest window so absence never leaves an unpageable gap.
             let changed = messages.filter { $0.delivery != .sent || baseline[$0.id] != $0 }
-            messages = changed
+            if !reconcile || gap { messages = changed }
             hasMoreOlder = page.count == pageSize
-            commit(merge(page: page, baseline: baseline), change: .reload)
-        } catch { lastError = ServiceErrorMessage.text(error) }
+            commit(merge(page: page, baseline: baseline), change: reconcile ? .update : .reload)
+        } catch { if ticket == generation { lastError = ServiceErrorMessage.text(error) } }
     }
     private func merge(page: [Message], baseline: [Snowflake: Message]) -> [Message] {
         // Newer gateway data wins over an overlapping REST snapshot.
@@ -86,18 +104,20 @@ public final class ChannelTimeline {
     /// Fetches the page before the oldest loaded message. Concurrent calls are coalesced.
     public func loadOlder() async {
         guard isLoaded, hasMoreOlder, !isLoadingOlder, let oldest = messages.first(where: { $0.delivery == .sent }) else { return }
+        let ticket = generation
         isLoadingOlder = true
         beginSnapshot()
-        defer { isLoadingOlder = false; endSnapshot() }
+        defer { if ticket == generation { isLoadingOlder = false }; endSnapshot() }
         do {
             let page = try await service.messages(channel: channelID, before: oldest.id, limit: pageSize)
+            guard ticket == generation else { return }
             hasMoreOlder = page.count == pageSize
             let known = Set(messages.map(\.id))
             let fresh = page.filter { !known.contains($0.id) && !deletedDuringSnapshots.contains($0.id) }
             guard !fresh.isEmpty else { return }
             commit(fresh + messages, change: .prepend(count: fresh.count))
         } catch {
-            lastError = ServiceErrorMessage.text(error)
+            if ticket == generation { lastError = ServiceErrorMessage.text(error) }
         }
     }
 
@@ -161,7 +181,10 @@ public final class ChannelTimeline {
     /// Inserts a message that arrived from elsewhere (gateway MESSAGE_CREATE).
     public func receive(_ message: Message) {
         guard !deletedDuringSnapshots.contains(message.id) else { return }
-        var updated = messages
+        if let nonce = message.nonce, messages.contains(where: { $0.nonce == nonce && $0.delivery == .sending }) {
+            confirmedNonces.insert(nonce)
+        }
+        var updated = messages.filter { !($0.id != message.id && message.nonce != nil && $0.nonce == message.nonce && $0.delivery != .sent) }
         if let index = updated.firstIndex(where: { $0.id == message.id || (message.nonce != nil && $0.nonce == message.nonce) }) {
             updated[index] = message
             commit(updated.sorted { $0.id < $1.id }, change: .update)
@@ -194,16 +217,19 @@ public final class ChannelTimeline {
 
     private func deliver(_ draft: MessageDraft) async -> Bool {
         beginSnapshot()
-        defer { endSnapshot() }
+        let ticket = generation
+        defer { endSnapshot(); confirmedNonces.remove(draft.nonce) }
         do {
             let sent = try await service.sendMessage(channel: channelID, draft: draft)
+            guard ticket == generation else { return true }
+            if confirmedNonces.contains(draft.nonce) { return true }
             var updated = messages
             if deletedDuringSnapshots.contains(sent.id) {
                 updated.removeAll { $0.nonce == draft.nonce }
                 commit(updated, change: .update)
                 return true
             }
-            if let index = updated.firstIndex(where: { $0.nonce == draft.nonce }) {
+            if let index = updated.firstIndex(where: { $0.nonce == draft.nonce && $0.delivery != .sent }) {
                 updated.remove(at: index)
             }
             // Keep ordering by id; the server copy belongs at the end in practice.
@@ -214,8 +240,10 @@ public final class ChannelTimeline {
             commit(updated, change: .update)
             return true
         } catch {
+            guard ticket == generation else { return false }
+            if confirmedNonces.contains(draft.nonce) { return true }
             var updated = messages
-            if let index = updated.firstIndex(where: { $0.nonce == draft.nonce }) { updated[index].delivery = .failed }
+            if let index = updated.firstIndex(where: { $0.nonce == draft.nonce && $0.delivery == .sending }) { updated[index].delivery = .failed }
             commit(updated, change: .update)
             lastError = ServiceErrorMessage.text(error)
             return false

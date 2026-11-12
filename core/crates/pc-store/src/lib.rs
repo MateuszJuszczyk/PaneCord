@@ -3,7 +3,7 @@ use std::sync::Mutex;
 use tokio::sync::Notify;
 
 mod cache;
-pub use cache::MessageCache;
+pub use cache::{MessageCache, SnapshotTicket};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConnectionState {

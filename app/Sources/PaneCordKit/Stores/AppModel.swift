@@ -171,6 +171,12 @@ public final class AppModel {
         return timeline
     }
 
+    public func handleSessionReset() {
+        let visible = selectedChannelID.flatMap { timelines[$0] }
+        timelines = visible.map { [$0.channelID: $0] } ?? [:]
+        visible?.resync()
+    }
+
     public var selectedTimeline: ChannelTimeline? { selectedChannelID.map { timeline(for: $0) } }
 
     // MARK: Actions
