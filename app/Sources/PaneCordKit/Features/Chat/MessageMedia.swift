@@ -240,8 +240,20 @@ struct WrapLayout: Layout {
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width ?? .greatestFiniteMagnitude
         let lines = lines(width, subviews)
-        let height = lines.reduce(0) { $0 + ($1.map(\.1.height).max() ?? 0) } + lineSpacing * CGFloat(max(0, lines.count - 1))
-        let used = lines.map { line in line.reduce(0) { $0 + $1.1.width } + spacing * CGFloat(max(0, line.count - 1)) }.max() ?? 0
+        var height: CGFloat = 0
+        var used: CGFloat = 0
+        for line in lines {
+            var lineWidth: CGFloat = 0
+            var lineHeight: CGFloat = 0
+            for (_, size) in line {
+                lineWidth += size.width
+                lineHeight = max(lineHeight, size.height)
+            }
+            lineWidth += spacing * CGFloat(max(0, line.count - 1))
+            used = max(used, lineWidth)
+            height += lineHeight
+        }
+        height += lineSpacing * CGFloat(max(0, lines.count - 1))
         return CGSize(width: min(width, used), height: height)
     }
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {

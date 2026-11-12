@@ -23,6 +23,7 @@ jobs:
         working-directory: core
       - run: cargo test --all-features
         working-directory: core
+      - run: scripts/swiftw --version
       - run: ./scripts/build-core.sh
       - run: ../../scripts/swiftw build
         working-directory: app/PaneCordCore
@@ -37,6 +38,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: core
+      - run: scripts/swiftw --version
       - run: ./scripts/build-core.sh
       - run: scripts/swiftw build --package-path app
         if: hashFiles('app/Package.swift') != ''
