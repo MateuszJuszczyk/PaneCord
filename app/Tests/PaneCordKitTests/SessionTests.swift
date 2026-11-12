@@ -1,4 +1,5 @@
 import Foundation
+import Security
 import PaneCordCore
 import Testing
 @testable import PaneCordKit
@@ -149,4 +150,23 @@ private final class OfflineOnce: HttpTransport, @unchecked Sendable {
         session.consume(ChangeBatch(epoch: 1, seq: 2, changes: [.reset]), model: model)
         #expect(third === model.timeline(for: 9))
     }
+}
+
+@MainActor @Test func migrationAndSubsequentSaveFailureKeepRestoredSessionOpen() async throws {
+    let backend = FakeKeychain()
+    backend.addStatus = errSecInteractionNotAllowed
+    let credentials = SessionKeychain(backend: backend)
+    let session = AppSession(credentials: credentials, clientFactory: {
+        PaneClient(config: ClientConfig(locale: "en", cacheDir: ""), http: AccountHttp(), ws: AccountWs())
+    })
+    session.restore()
+    let deadline = Date().addingTimeInterval(5)
+    while session.model == nil && session.error == nil && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(session.model != nil)
+    #expect(session.error == nil)
+    #expect(credentials.requiresLoginAfterRestart)
+    #expect(session.sessionWarning?.contains("może być wymagane logowanie") == true)
+    #expect(session.sessionWarning?.contains("synthetic-session") == false)
+    session.signOut()
+    #expect(try credentials.load() == nil)
 }

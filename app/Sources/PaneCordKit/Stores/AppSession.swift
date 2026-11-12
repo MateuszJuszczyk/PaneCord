@@ -136,7 +136,8 @@ public final class AppSession {
             guard ready else { throw SessionFailure.unavailable }
             guard attempt == generation, !Task.isCancelled else { await core.shutdown(logout: false); return }
             do { try credentials.save(token) }
-            catch { sessionWarning = "Sesja działa tylko do zamknięcia aplikacji: nie udało się zapisać jej w pęku kluczy." }
+            catch { sessionWarning = Self.persistenceWarning }
+            if credentials.requiresLoginAfterRestart { sessionWarning = Self.persistenceWarning }
             MediaPipeline.shared.urlRefresher = { [weak core] urls in
                 guard let core, let pairs = try? await core.refreshAttachmentUrls(urls: urls.map(\.absoluteString)) else { return [:] }
                 return Dictionary(pairs.compactMap { p in URL(string: p.original).flatMap { o in URL(string: p.refreshed).map { (o, $0) } } }, uniquingKeysWith: { a, _ in a })
@@ -198,6 +199,8 @@ public final class AppSession {
             }
         }
     }
+
+    private static let persistenceWarning = "Sesja działa, ale nie udało się potwierdzić bezpiecznego zapisu w pęku kluczy. Po ponownym uruchomieniu może być wymagane logowanie."
 
     private func fail(_ message: String) {
         error = message

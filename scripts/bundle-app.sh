@@ -38,3 +38,10 @@ mv -f "$app/Contents/MacOS/.PaneCord.new" "$app/Contents/MacOS/PaneCord"
 # Supply an existing certificate identity for stable identity across local builds.
 signing_identity="${PANECORD_CODESIGN_IDENTITY:--}"
 codesign --force --sign "$signing_identity" "$app"
+codesign --verify --strict "$app"
+requirements="$(codesign -d -r- "$app" 2>&1)"
+printf '%s\n' "$requirements"
+if printf '%s\n' "$requirements" | /usr/bin/grep -Eq '^(# )?designated => identifier "[^"]+"[[:space:]]*$'; then
+  echo "Refusing identifier-only designated requirement" >&2
+  exit 1
+fi

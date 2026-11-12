@@ -7,7 +7,7 @@ Ten plik zastępuje plan z 2026-11-11. Hipotezy P01–P24 zweryfikowano w review
 ## Postęp wdrożenia
 
 - **B0 częściowo:** uproszczone wyrażenie waveform, czysty lokalny build i 68 testów Swift przechodzą (`500796e`). Zdalny wynik CI oraz dodatkowa diagnostyka długich wyrażeń wymagają sprawdzenia.
-- **B1 częściowo:** domyślny DR codesign i opcjonalna istniejąca tożsamość (`87eb8f4`); migracja starego wpisu Keychain nie jest zaimplementowana. Sam nowy podpis nie zmienia istniejącej ACL.
+- **B1 zaimplementowane lokalnie:** domyślny DR i opcjonalna istniejąca tożsamość (`87eb8f4`), strict verify i odrzucenie identifier-only DR; migracja legacy wpisu przez delete/add w runtime, znacznik `acl-v2`, pamięciowy fallback i ostrzeżenie o niepotwierdzonym zapisie, testy fake backendu. Znacznik nie jest audytem ACL; `WhenUnlockedThisDeviceOnly` nie jest gwarancją na file-based macOS Keychain. Pozostaje ręczna weryfikacja żywego Keychaina/promptów i podpisu certyfikatem przez użytkownika; agent jej nie wykonuje.
 - **B2 zaimplementowane:** zachowanie dekodera podczas anulowania, obsługa ACK podczas bariery projekcji, pobieranie ustawień poza pętlą eventów z kontrolą epoki i anulowaniem. Regresje oraz pełne lokalne kontrole Rust/Swift przeszły; bez sprawdzenia na żywym koncie.
 - **B3 zaimplementowane lokalnie:** bilety epoki/mutacji, ograniczone tombstones, reset cache na READY, rekoncyliacja Swift i ochrona późnych odpowiedzi wysyłki. Weryfikacja syntetyczna; bez konta i kontroli wizualnej.
 
@@ -54,6 +54,8 @@ Zależności: `B0 → B1`. Dalej `B2 → B3 → B4`, `B5` niezależne po B0, `B3
 - **Regresje:** pełna bramka lokalna i 68+ testów aplikacji.
 
 ### B1. Bezpieczny podpis i migracja ACL wpisu sesji (M) — pierwsza partia
+
+**Weryfikacja lokalna 2026-11-12:** Swift build obu pakietów; 80 testów aplikacji i 5 mostka; `cargo fmt --check`, Clippy z `-D warnings`, `cargo test --all-features`; `build-core.sh` przez bundle; ad-hoc bundle w `/tmp/panecord-b1-bundle` przechodzi `codesign --verify --strict` i pokazuje DR z cdhash; `bash -n` oraz syntetyczne fixtures odrzucania identifier-only DR (także prefiks `#`); `git diff --check`. Bez odczytu/zapisu prawdziwego Keychaina, poleceń `security`, certyfikatów, uruchamiania aplikacji i operacji na koncie. Istnieją ostrzeżenia CLT o ścieżkach linkera oraz deprecacji `Text + Text`; nie blokują builda. Poniżej pozostają kryteria i pierwotny zakres B1; semantykę atrybutów macOS doprecyzowano w development/architecture.
 
 - **Zakres:**
   - `scripts/bundle-app.sh`: usunąć `-r="designated => identifier …"`. Jeśli ustawiono `PANECORD_CODESIGN_IDENTITY`, wywołać `codesign --force -s "$PANECORD_CODESIGN_IDENTITY"` bez własnego `-r` (domyślny DR wiąże certyfikat). W przeciwnym razie `codesign --force -s -` (DR po cdhash). Po podpisie wywołać `codesign --verify --strict` i wypisać `codesign -d -r-`. Skrypt kończy się błędem, jeśli DR zawiera wyłącznie `identifier`. Skrypt nie wywołuje żadnej komendy `security`.
