@@ -76,6 +76,20 @@ struct MediaRequest: Hashable, Sendable {
     var key: String { "\(MediaPipeline.cacheIdentity(url))|\(maxPixel)|\(animated ? 1 : 0)" }
 }
 
+private final class MediaDiskCancellation: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+    var isCancelled: Bool { lock.withLock { cancelled } }
+    func cancel() { lock.withLock { cancelled = true } }
+}
+
+/// Internal synchronous backend seam; every call is confined to the serial disk queue.
+protocol MediaDiskStore: Sendable {
+    func read(_ key: String) -> Data?
+    func write(_ key: String, _ data: Data)
+    func purge()
+}
+
 /// Discord media loader: HTTPS allowlist (also re-checked on redirects), media-proxy resizing,
 /// coalesced loads, ImageIO downsampling off the main thread, memory + small disk cache and
 /// transparent re-signing of expired attachment URLs.
@@ -106,7 +120,10 @@ final class MediaPipeline: @unchecked Sendable {
     /// Fresh signatures by attachment path, learned from refresh-urls.
     private var signatures: [String: [URLQueryItem]] = [:]
     private var batcher = RefreshBatcher()
-    private var disk: DiskCache?
+    private var disk: (any MediaDiskStore)?
+    private let diskFactory: @Sendable (URL) -> any MediaDiskStore
+    private let diskQueue = DispatchQueue(label: "app.panecord.media-disk", qos: .utility)
+    private let diskOperation: (@Sendable (String) -> Void)?
     private let diskRoot: URL?
     private var generation = UUID()
     private var active = false
@@ -122,31 +139,37 @@ final class MediaPipeline: @unchecked Sendable {
 
     /// A fresh random namespace per validated login; no account ID or credential is persisted.
     func beginAccount() {
-        endAccount()
         lock.withLock {
+            endAccountLocked()
             generation = UUID()
             active = true
-            disk = diskRoot.flatMap { DiskCache(directory: $0.appendingPathComponent(generation.uuidString), limit: 256 << 20) }
+            disk = diskRoot.map { diskFactory($0.appendingPathComponent(generation.uuidString)) }
         }
     }
 
-    func endAccount() {
-        lock.withLock {
-            active = false
-            generation = UUID()
-            inFlight.values.forEach { $0.task.cancel() }
-            byteTasks.values.forEach { $0.cancel() }
-            inFlight.removeAll()
-            byteTasks.removeAll()
-            memory.removeAllObjects()
-            signatures.removeAll()
-            refresher = nil
-            let oldBatcher = batcher
-            Task { await oldBatcher.cancel() }
-            batcher = RefreshBatcher()
-            disk?.purge()
-            disk = nil
+    /// Logical invalidation is complete on return; owned disk deletion is queued.
+    func endAccount() { lock.withLock { endAccountLocked() } }
+
+    private func endAccountLocked() {
+        active = false
+        generation = UUID()
+        inFlight.values.forEach { $0.task.cancel() }
+        byteTasks.values.forEach { $0.cancel() }
+        inFlight.removeAll()
+        byteTasks.removeAll()
+        memory.removeAllObjects()
+        signatures.removeAll()
+        refresher = nil
+        let oldBatcher = batcher
+        Task { await oldBatcher.cancel() }
+        batcher = RefreshBatcher()
+        if let disk {
+            diskQueue.async { [diskOperation] in
+                diskOperation?("purge")
+                disk.purge()
+            }
         }
+        disk = nil
     }
 
     /// Wired by the session to `PaneClient.refreshAttachmentUrls`.
@@ -155,7 +178,7 @@ final class MediaPipeline: @unchecked Sendable {
         set { lock.withLock { refresher = newValue } }
     }
 
-    init(session injectedSession: URLSession? = nil, diskCache: Bool = true, cacheRoot: URL? = nil, downloader: (@Sendable (URL, Int) async -> Data?)? = nil, beforeCacheWrite: (@Sendable () async -> Void)? = nil, downloadLimit: Int = 4) {
+    init(session injectedSession: URLSession? = nil, diskCache: Bool = true, cacheRoot: URL? = nil, downloader: (@Sendable (URL, Int) async -> Data?)? = nil, beforeCacheWrite: (@Sendable () async -> Void)? = nil, downloadLimit: Int = 4, diskOperation: (@Sendable (String) -> Void)? = nil, diskFactory: (@Sendable (URL) -> any MediaDiskStore)? = nil) {
         let config = URLSessionConfiguration.ephemeral
         config.httpMaximumConnectionsPerHost = 6
         config.timeoutIntervalForRequest = 20
@@ -166,6 +189,8 @@ final class MediaPipeline: @unchecked Sendable {
         downloadSlots = MediaDownloadSlots(limit: downloadLimit)
         memory.totalCostLimit = 64 * 1024 * 1024
         memory.countLimit = 600
+        self.diskFactory = diskFactory ?? { DiskCache(directory: $0, limit: 256 << 20) }
+        self.diskOperation = diskOperation
         self.downloader = downloader
         self.beforeCacheWrite = beforeCacheWrite
         diskRoot = diskCache ? (cacheRoot ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?.appendingPathComponent("app.panecord.PaneCord/Media-v2", isDirectory: true)) : nil
@@ -178,7 +203,51 @@ final class MediaPipeline: @unchecked Sendable {
         pressure.resume()
     }
 
-    deinit { memoryPressure?.cancel() }
+    deinit {
+        memoryPressure?.cancel()
+        // Only this instance's currently owned namespace; never scan cache roots.
+        if let disk { diskQueue.async { disk.purge() } }
+    }
+
+    /// Completion barrier for already submitted disk work, not a lifecycle invalidation.
+    func waitForDiskOperations() async {
+        await withCheckedContinuation { continuation in
+            lock.withLock { diskQueue.async { continuation.resume() } }
+        }
+    }
+
+    private func diskRead(_ key: String, owner: UUID, expiry: Date?) async -> Data? {
+        await withCheckedContinuation { continuation in
+            lock.withLock {
+                guard active, generation == owner, let disk else { continuation.resume(returning: nil); return }
+                diskQueue.async { [self] in
+                    diskOperation?("read")
+                    guard isCurrent(owner), expiry.map({ $0 > Date() }) ?? true else { continuation.resume(returning: nil); return }
+                    let bytes = disk.read(key)
+                    diskOperation?("readComplete")
+                    continuation.resume(returning: isCurrent(owner) ? bytes : nil)
+                }
+            }
+        }
+    }
+
+    private func diskWrite(_ key: String, data: Data, owner: UUID) async {
+        let cancellation = MediaDiskCancellation()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                lock.withLock {
+                    guard active, generation == owner, let disk else { continuation.resume(); return }
+                    diskQueue.async { [self] in
+                        diskOperation?("write")
+                        // Submission and purge are ordered under the lifecycle lock. If logout
+                        // races this write, its queued purge runs after the write completes.
+                        if !cancellation.isCancelled, isCurrent(owner) { disk.write(key, data) }
+                        continuation.resume()
+                    }
+                }
+            }
+        } onCancel: { cancellation.cancel() }
+    }
 
     // MARK: URL policy
 
@@ -389,19 +458,19 @@ final class MediaPipeline: @unchecked Sendable {
         let target = await signed(url, owner: owner)
         guard isCurrent(owner), !Task.isCancelled,
               Self.expiry(target).map({ $0 > Date() }) ?? true else { return nil }
-        if let hit = lock.withLock({ generation == owner ? disk?.read(identity) : nil }), hit.count <= limit { return hit }
+        if let hit = await diskRead(identity, owner: owner, expiry: Self.expiry(target)), hit.count <= limit {
+            return isCurrent(owner) && !Task.isCancelled && (Self.expiry(target).map { $0 > Date() } ?? true) ? hit : nil
+        }
+        guard isCurrent(owner), !Task.isCancelled else { return nil }
         var result = await download(target, limit: limit)
         if case .expired = result, Self.isAttachment(target), let fresh = await refresh(target, force: true, owner: owner) {
             result = await download(fresh, limit: limit)
         }
         guard case .data(let data) = result, data.count <= limit else { return nil }
         await beforeCacheWrite?()
-        return lock.withLock {
-            guard active, generation == owner, !Task.isCancelled else { return nil }
-            // Write and purge share the lifecycle lock: a completed purge cannot be repopulated.
-            disk?.write(identity, data)
-            return data
-        }
+        guard isCurrent(owner), !Task.isCancelled else { return nil }
+        await diskWrite(identity, data: data, owner: owner)
+        return isCurrent(owner) && !Task.isCancelled ? data : nil
     }
 
     private enum Download { case data(Data), expired, failed }
@@ -507,21 +576,24 @@ private actor RefreshBatcher {
     }
 }
 
-/// Owned session directory under Media-v2; all access is serialized by the pipeline lifecycle lock.
-private final class DiskCache {
+/// Owned session directory under Media-v2; filesystem access is confined to diskQueue.
+private final class DiskCache: MediaDiskStore, @unchecked Sendable {
     private let directory: URL
     private let limit: Int
     private var writes = 0
 
-    init?(directory: URL, limit: Int) {
+    init(directory: URL, limit: Int) {
         self.directory = directory
         self.limit = limit
+    }
+
+    private func prepare() -> Bool {
         do {
             let root = directory.deletingLastPathComponent()
-            if (try? root.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true { return nil }
+            if (try? root.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true { return false }
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        }
-        catch { return nil }
+            return true
+        } catch { return false }
     }
 
     func purge() { try? FileManager.default.removeItem(at: directory) }
@@ -532,22 +604,15 @@ private final class DiskCache {
     }
 
     func read(_ key: String) -> Data? {
+        guard prepare() else { return nil }
         let url = file(key)
-        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
+        guard let data = try? Data(contentsOf: url) else { return nil }
         try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
         return data
     }
 
-    func playableFile(_ key: String, _ data: Data) -> URL? {
-        let url = file(key)
-        do {
-            try data.write(to: url, options: .atomic)
-            trim()
-            return FileManager.default.fileExists(atPath: url.path) ? url : nil
-        } catch { return nil }
-    }
-
     func write(_ key: String, _ data: Data) {
+        guard prepare() else { return }
         try? data.write(to: file(key), options: .atomic)
         writes += 1
         if writes % 64 == 1 { trim() }

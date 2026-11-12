@@ -184,3 +184,7 @@ Zwykłe dodania, usunięcia i zmiany treści aktualizują konkretne wiersze NSTa
 ### B6 — cache emoji
 
 Inline emoji używają LRU do 256 obrazów / 8 MiB kosztu pikseli i do 32 zarejestrowanych pobrań; placeholdery mają osobny limit 16 rozmiarów. Wylogowanie czyści cache i anuluje zadania, a zmiana generacji odrzuca stare wyniki. To nie ogranicza obrazów zatrzymanych przez widoczne widoki ani całego RSS. Szczegóły: [emoji-cache.md](emoji-cache.md).
+
+### B6b — dysk bez blokowania cyklu życia
+
+Operacje cache dyskowego wykonuje kolejka szeregowa poza blokadą sesji. Wylogowanie natychmiast unieważnia właściciela i dostęp do danych; fizyczny purge jest asynchroniczny, best effort, po wcześniej zgłoszonym I/O. Testy czekają na jawną barierę kolejki. Szczegóły: [media-disk-io.md](media-disk-io.md).

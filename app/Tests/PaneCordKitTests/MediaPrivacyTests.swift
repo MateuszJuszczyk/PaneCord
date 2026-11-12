@@ -29,10 +29,11 @@ private actor DownloadGate {
         #expect(!pipeline.isCurrent(first))
         await gate.finish()
         #expect(await work.value == nil)
+        await pipeline.waitForDiskOperations()
         let directories = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
-        #expect(directories.count == 1)
-        #expect(try FileManager.default.contentsOfDirectory(atPath: directories[0].path).isEmpty)
+        #expect(directories.isEmpty) // New namespaces are created lazily, not by beginAccount.
         pipeline.endAccount()
+        await pipeline.waitForDiskOperations()
         #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
     }
 
@@ -46,12 +47,16 @@ private actor DownloadGate {
         #expect(await pipeline.originalData(for: expired) == nil)
         let old = try FileManager.default.contentsOfDirectory(atPath: root.path)
         pipeline.beginAccount()
+        await pipeline.waitForDiskOperations()
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+        #expect(await pipeline.originalData(for: url) == Data([7]))
         let new = try FileManager.default.contentsOfDirectory(atPath: root.path)
         #expect(old != new)
         #expect(new.count == 1)
-        #expect(try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent(new[0]).path).isEmpty)
         pipeline.endAccount()
+        await pipeline.waitForDiskOperations()
         #expect(await pipeline.originalData(for: url) == nil)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
     }
 
     @Test func logoutWhileWriteIsPendingCannotRecreateDirectory() async throws {
@@ -65,6 +70,7 @@ private actor DownloadGate {
         pipeline.endAccount()
         await gate.finish()
         #expect(await task.value == nil)
+        await pipeline.waitForDiskOperations()
         #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
     }
 
