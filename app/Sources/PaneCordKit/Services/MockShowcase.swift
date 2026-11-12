@@ -65,7 +65,13 @@ extension MockDiscordClient.World {
         }
         add(maya) {
             $0.flags = MessageFlags.voiceMessage
-            let wave: [UInt8] = (0..<64).map { i in UInt8(40 + 200 * abs(sin(Double(i) * 0.37)) * (0.4 + 0.6 * abs(cos(Double(i) * 0.11)))) }
+            let wave: [UInt8] = (0..<64).map { index in
+                let phase = Double(index)
+                let carrier = abs(sin(phase * 0.37))
+                let envelope = 0.4 + 0.6 * abs(cos(phase * 0.11))
+                let amplitude = 40.0 + 200.0 * carrier * envelope
+                return UInt8(amplitude)
+            }
             $0.attachments = [attachment("voice-message.ogg", nil, nil, url: nil, type: "audio/ogg", size: 52_000, duration: 14.6, waveform: wave)]
         }
         add(kenji, "great write-up on materials https://example.com/blog/liquid-glass") {
