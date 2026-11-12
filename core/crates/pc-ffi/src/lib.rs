@@ -114,6 +114,7 @@ pub enum Change {
     GuildListInvalidated,
     AccountInvalidated,
     ChannelListInvalidated { guild: Option<u64> },
+    ChannelsChanged { guild: u64 },
     Badges { entries: Vec<Badge> },
     Messages { channel: u64, ops: Vec<MessageOp> },
     Typing { channel: u64, users: Vec<u64> },
@@ -601,7 +602,12 @@ impl PaneClient {
                     }
                     Event::Dispatch(payload) => {
                         if let Some(kind) = payload.t.as_deref() {
-                            let _ = account.apply_dispatch(kind, payload.d.clone());
+                            let changed_guild = channel_change_guild(&account, kind, &payload.d);
+                            if account.apply_dispatch(kind, payload.d.clone()).is_ok()
+                                && let Some(guild) = changed_guild
+                            {
+                                hub.push(pc_store::Change::ChannelsChanged { guild });
+                            }
                             if matches!(
                                 kind,
                                 "GUILD_MEMBER_LIST_UPDATE"
@@ -720,6 +726,17 @@ impl PaneClient {
     }
     pub fn account_projection(&self) -> AccountProjection {
         project_account(&self.account.snapshot())
+    }
+    pub fn projected_guild_channels(&self, guild: u64) -> Option<GuildChannelListing> {
+        let (channels, list_received) = self.account.guild_channel_listing(&guild.to_string())?;
+        Some(GuildChannelListing {
+            guild_id: guild,
+            list_received,
+            channels: channels
+                .into_iter()
+                .filter_map(project_guild_channel)
+                .collect(),
+        })
     }
     pub fn projected_user(&self, id: u64) -> Option<AccountUser> {
         self.account
@@ -1343,6 +1360,76 @@ impl From<pc_model::User> for AccountUser {
             activities: vec![],
         }
     }
+}
+fn channel_change_guild(
+    account: &pc_account::AccountState,
+    kind: &str,
+    data: &serde_json::Value,
+) -> Option<u64> {
+    let id = |key| data.get(key).and_then(serde_json::Value::as_str);
+    match kind {
+        "GUILD_CREATE" | "GUILD_UPDATE" | "GUILD_DELETE" => id("id")?.parse().ok(),
+        "CHANNEL_CREATE" | "CHANNEL_UPDATE" | "CHANNEL_DELETE" | "THREAD_CREATE"
+        | "THREAD_UPDATE" | "THREAD_DELETE" => id("guild_id")
+            .map(str::to_owned)
+            .or_else(|| account.channel_guild(id("id")?))?
+            .parse()
+            .ok(),
+        _ => None,
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct GuildChannelListing {
+    pub guild_id: u64,
+    pub list_received: bool,
+    pub channels: Vec<ProjectedGuildChannel>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ProjectedGuildChannel {
+    pub id: u64,
+    pub guild_id: u64,
+    pub kind: Option<u64>,
+    pub name: Option<String>,
+    pub position: Option<i64>,
+    pub parent_id: Option<u64>,
+    pub topic: Option<String>,
+    pub nsfw: Option<bool>,
+    pub last_message_id: Option<u64>,
+    pub flags: Option<u64>,
+    pub owner_id: Option<u64>,
+    pub thread_metadata: Option<ProjectedThreadMetadata>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ProjectedThreadMetadata {
+    pub archived: Option<bool>,
+    pub auto_archive_duration: Option<u64>,
+    pub archive_timestamp: Option<String>,
+    pub locked: Option<bool>,
+    pub invitable: Option<bool>,
+    pub create_timestamp: Option<String>,
+}
+fn project_guild_channel(c: pc_account::GuildChannel) -> Option<ProjectedGuildChannel> {
+    Some(ProjectedGuildChannel {
+        id: c.id.parse().ok()?,
+        guild_id: c.guild_id.parse().ok()?,
+        kind: c.kind,
+        name: c.name,
+        position: c.position,
+        parent_id: c.parent_id.and_then(|id| id.parse().ok()),
+        topic: c.topic,
+        nsfw: c.nsfw,
+        last_message_id: c.last_message_id.and_then(|id| id.parse().ok()),
+        flags: c.flags,
+        owner_id: c.owner_id.and_then(|id| id.parse().ok()),
+        thread_metadata: c.thread_metadata.map(|m| ProjectedThreadMetadata {
+            archived: m.archived,
+            auto_archive_duration: m.auto_archive_duration,
+            archive_timestamp: m.archive_timestamp,
+            locked: m.locked,
+            invitable: m.invitable,
+            create_timestamp: m.create_timestamp,
+        }),
+    })
 }
 #[derive(Clone, uniffi::Record)]
 pub struct AccountChannel {
@@ -2101,6 +2188,7 @@ fn convert_change(v: pc_store::Change, p: &Projector<'_>) -> Change {
         },
         pc_store::Change::GuildListInvalidated => Change::GuildListInvalidated,
         pc_store::Change::AccountInvalidated => Change::AccountInvalidated,
+        pc_store::Change::ChannelsChanged { guild } => Change::ChannelsChanged { guild },
         pc_store::Change::ChannelListInvalidated { guild } => {
             Change::ChannelListInvalidated { guild }
         }
@@ -2137,5 +2225,72 @@ mod notification_projection_tests {
         assert_eq!(updated.message_notifications, Some(99));
         assert_eq!(updated.muted, Some(true));
         assert_eq!(updated.guild_muted, Some(false));
+    }
+}
+
+#[cfg(test)]
+mod channel_bridge_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn sparse_delete_invalidates_after_projection_and_coalesces() {
+        let account = pc_account::AccountState::default();
+        account.apply_ready(json!({"user":{"id":"1"},"guilds":[{"id":"2","channels":[{"id":"3","type":99,"position":-1,"name":"old"}]}]})).unwrap();
+        let hub = pc_store::ChangeHub::default();
+        for (kind, data) in [
+            ("CHANNEL_UPDATE", json!({"id":"3","name":"new"})),
+            ("CHANNEL_DELETE", json!({"id":"3"})),
+        ] {
+            let guild = channel_change_guild(&account, kind, &data).unwrap();
+            account.apply_dispatch(kind, data).unwrap();
+            hub.push(pc_store::Change::ChannelsChanged { guild });
+        }
+        let batch = hub.next().await.unwrap();
+        assert_eq!(
+            batch.changes,
+            vec![pc_store::Change::ChannelsChanged { guild: 2 }]
+        );
+        assert_eq!(account.guild_channel_listing("2"), Some((vec![], true)));
+        hub.push(pc_store::Change::ChannelsChanged { guild: 2 });
+        hub.push(pc_store::Change::Reset);
+        assert_eq!(
+            hub.next().await.unwrap().changes,
+            vec![pc_store::Change::Reset]
+        );
+    }
+
+    #[test]
+    fn listing_distinguishes_absence_partial_and_supplied_empty() {
+        let account = pc_account::AccountState::default();
+        account
+            .apply_ready(json!({"user":{"id":"1"},"guilds":[{"id":"2"},{"id":"4","channels":[]}]}))
+            .unwrap();
+        assert!(account.guild_channel_listing("9").is_none());
+        assert_eq!(account.guild_channel_listing("2"), Some((vec![], false)));
+        assert_eq!(account.guild_channel_listing("4"), Some((vec![], true)));
+        account.apply_dispatch("THREAD_CREATE", json!({"id":"3","guild_id":"2","type":999,"position":-2,"parent_id":"8","thread_metadata":{"archived":false}})).unwrap();
+        account
+            .apply_dispatch("THREAD_UPDATE", json!({"id":"3","topic":"topic"}))
+            .unwrap();
+        let (channels, received) = account.guild_channel_listing("2").unwrap();
+        assert!(!received);
+        let projected = project_guild_channel(channels[0].clone()).unwrap();
+        assert_eq!(projected.kind, Some(999));
+        assert_eq!(projected.position, Some(-2));
+        assert_eq!(projected.parent_id, Some(8));
+        assert_eq!(projected.thread_metadata.unwrap().archived, Some(false));
+        account
+            .apply_dispatch("GUILD_CREATE", json!({"id":"2","channels":[]}))
+            .unwrap();
+        assert!(account.guild_channel_listing("2").unwrap().1);
+        account
+            .apply_dispatch("GUILD_DELETE", json!({"id":"2"}))
+            .unwrap();
+        assert!(account.guild_channel_listing("2").is_none());
+        account
+            .apply_ready(json!({"user":{"id":"1"},"guilds":[{"id":"4"}]}))
+            .unwrap();
+        assert_eq!(account.guild_channel_listing("4"), Some((vec![], false)));
     }
 }

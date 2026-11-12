@@ -177,6 +177,7 @@ pub struct AccountSnapshot {
     pub guild_notifications: BTreeMap<String, GuildNotificationSettings>,
     pub private_channels: Vec<PrivateChannel>,
     pub guild_channels: BTreeMap<String, BTreeMap<String, GuildChannel>>,
+    pub channel_lists_received: std::collections::BTreeSet<String>,
     pub guild_folders: Vec<GuildFolder>,
     pub guild_positions: Vec<String>,
     // Retained verbatim for forward compatibility; no settings write-back is performed.
@@ -574,6 +575,9 @@ fn guild_channel(s: &mut AccountSnapshot, guild_id: &str, v: &Value) {
     }
 }
 fn guild_channel_lists(s: &mut AccountSnapshot, guild_id: &str, v: &Value) {
+    if v.get("channels").is_some_and(Value::is_array) {
+        s.channel_lists_received.insert(guild_id.into());
+    }
     for key in ["channels", "threads"] {
         if let Some(channels) = v.get(key).and_then(Value::as_array) {
             for c in channels {
@@ -908,6 +912,7 @@ impl AccountState {
                 {
                     s.guilds.remove(&id);
                     s.guild_channels.remove(&id);
+                    s.channel_lists_received.remove(&id);
                 }
             }
 
@@ -921,7 +926,7 @@ impl AccountState {
                     settings(&mut s, x)?;
                 }
             }
-            "CHANNEL_CREATE" | "CHANNEL_UPDATE" => {
+            "CHANNEL_CREATE" | "CHANNEL_UPDATE" | "THREAD_CREATE" | "THREAD_UPDATE" => {
                 let guild = field(&v, "guild_id").or_else(|| {
                     let id = field(&v, "id")?;
                     s.guild_channels
@@ -941,7 +946,7 @@ impl AccountState {
                     channel(&mut s, &v);
                 }
             }
-            "CHANNEL_DELETE" => {
+            "CHANNEL_DELETE" | "THREAD_DELETE" => {
                 if let Some(id) = field(&v, "id") {
                     s.private_channels.retain(|c| c.id != id);
                     for channels in s.guild_channels.values_mut() {
@@ -957,6 +962,24 @@ impl AccountState {
     /// Reads only one guild's channel projection without cloning the account snapshot.
     pub fn guild_channels(&self, guild_id: &str) -> Option<Vec<GuildChannel>> {
         self.inner.read().ok()?.guild_channels(guild_id)
+    }
+    /// Narrow read; list_received records supplied arrays, not permission completeness.
+    pub fn guild_channel_listing(&self, guild_id: &str) -> Option<(Vec<GuildChannel>, bool)> {
+        let s = self.inner.read().ok()?;
+        Some((
+            s.guild_channels(guild_id)?,
+            s.channel_lists_received.contains(guild_id),
+        ))
+    }
+    /// Resolve sparse updates/deletes before applying the mutation.
+    pub fn channel_guild(&self, channel_id: &str) -> Option<String> {
+        self.inner
+            .read()
+            .ok()?
+            .guild_channels
+            .iter()
+            .find(|(_, channels)| channels.contains_key(channel_id))
+            .map(|(guild, _)| guild.clone())
     }
     pub fn user(&self, id: &str) -> Option<User> {
         self.inner.read().ok()?.users.get(id).cloned()
