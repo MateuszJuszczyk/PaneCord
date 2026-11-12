@@ -84,6 +84,12 @@ fn encode_query(value: &str) -> String {
         .collect()
 }
 
+// Exactly one cursor can be represented in a channel message request.
+enum MessageCursor {
+    Before(u64),
+    Around(u64),
+}
+
 pub struct HttpClient {
     transport: Arc<dyn Http>,
     token: String,
@@ -190,9 +196,35 @@ impl HttpClient {
         if !(1..=100).contains(&limit) {
             return Err(Error::InvalidLimit);
         }
+        self.message_page(channel, before.map(MessageCursor::Before), limit)
+            .await
+    }
+    /// Fetch one bounded page around a message, sorted by ascending snowflake.
+    /// The requested limit is clamped to Discord's supported range of 1–100.
+    pub async fn messages_around(
+        &self,
+        channel: u64,
+        around: u64,
+        limit: u32,
+    ) -> Result<Vec<pc_model::Message>, Error> {
+        self.message_page(
+            channel,
+            Some(MessageCursor::Around(around)),
+            limit.clamp(1, 100),
+        )
+        .await
+    }
+    async fn message_page(
+        &self,
+        channel: u64,
+        cursor: Option<MessageCursor>,
+        limit: u32,
+    ) -> Result<Vec<pc_model::Message>, Error> {
         let mut path = format!("/channels/{channel}/messages?limit={limit}");
-        if let Some(before) = before {
-            path.push_str(&format!("&before={before}"));
+        match cursor {
+            Some(MessageCursor::Before(id)) => path.push_str(&format!("&before={id}")),
+            Some(MessageCursor::Around(id)) => path.push_str(&format!("&around={id}")),
+            None => {}
         }
         let mut messages: Vec<pc_model::Message> = self.request("GET", path, None).await?;
         messages.sort_by_key(|m| m.id.0);
@@ -1051,6 +1083,61 @@ mod tests {
         assert_eq!(fake.requests.lock().unwrap().len(), 2);
     }
     #[tokio::test]
+    async fn messages_around_authenticates_clamps_and_sorts() {
+        let message = |id| json!({"id":id,"channel_id":"10","author":{"id":"2"},"timestamp":"2026-01-01T00:00:00Z"});
+        let (client, fake) = client(vec![
+            response(
+                200,
+                json!([message("12"), message("10"), message("11")]),
+                &[],
+            ),
+            response(200, json!([]), &[]),
+            response(200, json!([]), &[]),
+        ]);
+        let page = client.messages_around(10, u64::MAX, 50).await.unwrap();
+        assert_eq!(
+            page.iter().map(|m| m.id.0).collect::<Vec<_>>(),
+            [10, 11, 12]
+        );
+        client.messages_around(10, 11, 0).await.unwrap();
+        client.messages_around(10, 11, u32::MAX).await.unwrap();
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(
+            requests[0].1.url,
+            format!(
+                "https://discord.com/api/v9/channels/10/messages?limit=50&around={}",
+                u64::MAX
+            )
+        );
+        assert!(requests[1].1.url.ends_with("?limit=1&around=11"));
+        assert!(requests[2].1.url.ends_with("?limit=100&around=11"));
+        for (_, request) in requests.iter() {
+            assert_eq!(request.method, "GET");
+            assert!(request.body.is_none());
+            assert!(
+                request
+                    .headers
+                    .iter()
+                    .any(|h| h.name == "Authorization" && h.value == "secret-token")
+            );
+        }
+    }
+    #[tokio::test]
+    async fn messages_around_propagates_http_and_transport_errors() {
+        let (client, fake) = client(vec![
+            response(401, json!({"message":"bad secret-token","code": 42}), &[]),
+            Err(TransportError::Timeout),
+        ]);
+        assert!(
+            matches!(client.messages_around(1, 2, 10).await, Err(Error::AuthInvalid { code: Some(42), message, .. }) if !message.contains("secret-token"))
+        );
+        assert!(matches!(
+            client.messages_around(1, 2, 10).await,
+            Err(Error::Transport)
+        ));
+        assert_eq!(fake.requests.lock().unwrap().len(), 2);
+    }
+    #[tokio::test]
     async fn messages_are_sorted_and_send_has_idempotency_nonce() {
         let message = |id| json!({"id":id,"channel_id":"10","author":{"id":"2"},"timestamp":"2026-01-01T00:00:00Z"});
         let (client, fake) = client(vec![
@@ -1144,6 +1231,28 @@ mod cancellation_tests {
             self.started.notify_one();
             std::future::pending().await
         }
+    }
+    #[tokio::test]
+    async fn messages_around_cancels_inflight_and_queued_requests() {
+        let transport = Arc::new(Blocking {
+            started: tokio::sync::Notify::new(),
+            count: 0.into(),
+        });
+        let client = Arc::new(HttpClient::new(transport.clone(), "fixture".into()));
+        let first = client.clone();
+        let one = tokio::spawn(async move { first.messages_around(1, 2, 50).await });
+        transport.started.notified().await;
+        let second = client.clone();
+        let two = tokio::spawn(async move { second.messages_around(1, 3, 50).await });
+        tokio::task::yield_now().await;
+        client.cancel();
+        assert!(matches!(one.await.unwrap(), Err(Error::Cancelled)));
+        assert!(matches!(two.await.unwrap(), Err(Error::Cancelled)));
+        assert!(matches!(
+            client.messages_around(1, 4, 50).await,
+            Err(Error::Cancelled)
+        ));
+        assert_eq!(transport.count.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
     #[tokio::test]
     async fn logout_cancels_inflight_and_queued_posts() {

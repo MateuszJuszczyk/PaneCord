@@ -6,7 +6,7 @@ Stan uzgodniony z committed `main` na `8a63942`. Ten plik opisuje pozostałą pr
 
 | Partia | Stan na bazie `8a63942` | Pozostała weryfikacja / zakres |
 |---|---|---|
-| B0 | Częściowo: uproszczony waveform, lokalny czysty build | Zdalny CI i dodatkowa diagnostyka długich wyrażeń; nie deklarujemy aktualnego wyniku CI |
+| B0 | Naprawione waveform i WrapLayout; czysty build z diagnostyką | CI zielone dla `70d639b`; kolejne pushe weryfikować osobno |
 | B1 | Zaimplementowane: domyślny DR, strict verify, migracja ACL przez delete/add, `acl-v2`, fallback i warning, fake backend | Ręczne ACL/prompt i podpis istniejącym certyfikatem; bez automatycznych operacji na Keychainie |
 | B2 | Zaimplementowane: zachowanie dekodera po anulowaniu, uporządkowane READY, ACK podczas bariery projekcji, settings z epoką/anulowaniem | Porównanie na żywym koncie |
 | B3 | Zaimplementowane: snapshot tickets, ograniczone tombstones, READY reset, rekoncyliacja Swift i ochrona późnych odpowiedzi wysyłki | Ręczne przewijanie i porównanie na koncie |
@@ -30,7 +30,7 @@ B1–B5 mają syntetyczną weryfikację implementacji; nie oznacza to zamknięci
 
 ## B0–B5: kryteria pozostające po implementacji
 
-**B0:** ostatni sprawdzony [CI dla 8a63942](https://github.com/MateuszJuszczyk/PaneCord/actions/runs/43285803072) padł na type-check wyrażenia WrapLayout w MessageMedia.swift. Root rozbił wyrażenie i dodał wersję Swift do logu CI; czysty build z `-warn-long-expression-type-checking=400` przeszedł bez ostrzeżeń tego typu; zdalny wynik poprawki pozostaje do sprawdzenia. Wcześniejszy błąd waveform nie jest nadal otwartą implementacją. Czysty build wykonuje się w osobnym katalogu przez `./scripts/swiftw build --package-path app --scratch-path /tmp/panecord-clean-build`.
+**B0:** poprawki waveform i WrapLayout przeszły lokalny czysty build z `-warn-long-expression-type-checking=400`. Zdalne [CI dla 70d639b](https://github.com/MateuszJuszczyk/PaneCord/actions/runs/43288214366) oraz wcześniejszego `9e93f55` zakończyły się sukcesem. To nie potwierdza przyszłych pushy. Logi obu jobów zawierają wersję Swift.
 
 **B1:** runtime migruje nieoznaczony wpis przez delete/add pod domyślnym ACL nowo podpisanej aplikacji; oznaczone zapisy aktualizują wartość. `acl-v2` jest znacznikiem schematu tworzenia, nie audytem ACL. `WhenUnlockedThisDeviceOnly` nie jest gwarancją file-based macOS Keychain. Pozostają ręczne prompty/migracja i opcjonalna istniejąca tożsamość podpisu; [szczegóły](development.md#signing-and-distribution). Identifier-only DR nie wraca. Developer ID i notaryzacja pozostają przyszłymi decyzjami dystrybucyjnymi.
 
@@ -76,3 +76,5 @@ Po budżetach B6: player-owned plik w cache sesji, limity rozmiaru i istniejąca
 ## Później
 
 SQLite i cache konta, `client_state`/`capabilities`, prefetch, pełne okno w Rust, M05 rezerwacje bucketów, M10 parsowanie odpowiedzi, M20 anulowanie pojedynczych odczytów i L05 lokalizacja wymagają osobnych decyzji/partii. Bez dodawania capabilities bez fixture zgodnego READY. Kolejny review po integracji B7 powinien ocenić finalny kod, nie historyczne numery linii.
+
+HTTP `messages_around` jest zaimplementowane i testowane offline; skok z wyszukiwarki/przypięcia pozostaje do podłączenia przez FFI i timeline. [Kontrakt](message-around.md).
