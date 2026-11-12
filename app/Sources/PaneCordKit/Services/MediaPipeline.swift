@@ -90,6 +90,25 @@ protocol MediaDiskStore: Sendable {
     func purge()
 }
 
+/// Owns a private playback file independently of the evictable disk cache.
+final class MediaFileLease: @unchecked Sendable {
+    let url: URL
+    private let lock = NSLock()
+    private var cleanup: (@Sendable () -> Void)?
+
+    init(url: URL, cleanup: @escaping @Sendable () -> Void) {
+        self.url = url
+        self.cleanup = cleanup
+    }
+
+    func release() {
+        let action = lock.withLock { let action = cleanup; cleanup = nil; return action }
+        action?()
+    }
+
+    deinit { release() }
+}
+
 /// Discord media loader: HTTPS allowlist (also re-checked on redirects), media-proxy resizing,
 /// coalesced loads, ImageIO downsampling off the main thread, memory + small disk cache and
 /// transparent re-signing of expired attachment URLs.
@@ -127,6 +146,7 @@ final class MediaPipeline: @unchecked Sendable {
     private let diskRoot: URL?
     private var generation = UUID()
     private var active = false
+    private var playbackFiles: [UUID: URL] = [:]
     private var byteTasks: [UUID: Task<Data?, Never>] = [:]
     private let beforeCacheWrite: (@Sendable () async -> Void)?
     private let downloader: (@Sendable (URL, Int) async -> Data?)?
@@ -153,6 +173,11 @@ final class MediaPipeline: @unchecked Sendable {
     private func endAccountLocked() {
         active = false
         generation = UUID()
+        let files = Array(playbackFiles.values)
+        playbackFiles.removeAll()
+        if !files.isEmpty {
+            diskQueue.async { files.forEach { try? FileManager.default.removeItem(at: $0) } }
+        }
         inFlight.values.forEach { $0.task.cancel() }
         byteTasks.values.forEach { $0.cancel() }
         inFlight.removeAll()
@@ -205,6 +230,8 @@ final class MediaPipeline: @unchecked Sendable {
 
     deinit {
         memoryPressure?.cancel()
+        let files = Array(playbackFiles.values)
+        diskQueue.async { files.forEach { try? FileManager.default.removeItem(at: $0) } }
         // Only this instance's currently owned namespace; never scan cache roots.
         if let disk { diskQueue.async { disk.purge() } }
     }
@@ -429,6 +456,45 @@ final class MediaPipeline: @unchecked Sendable {
         if url.scheme == Self.mockScheme { return Self.mockSchemeEnabled ? await MockMedia.videoFile(for: url) : nil }
         // Remote playback is disabled until downloaded files have a player-owned lifetime.
         return nil
+    }
+
+    /// Creates a private, non-cache file. The caller must retain the lease until the player
+    /// and its observers are torn down. Account invalidation also schedules its deletion.
+    /// Remote playback remains disabled until the UI owns this lease for its full lifetime.
+    func playbackLease(for url: URL, owner: UUID) async -> MediaFileLease? {
+        guard isCurrent(owner), let bytes = await data(for: url, limit: 100 << 20, expectedOwner: owner),
+              !Task.isCancelled, isCurrent(owner) else { return nil }
+        let id = UUID()
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("panecord-video-\(id.uuidString)")
+        let written: Bool = await withCheckedContinuation { continuation in
+            lock.withLock {
+                guard active, generation == owner, !Task.isCancelled else { continuation.resume(returning: false); return }
+                diskQueue.async { [self] in
+                    guard isCurrent(owner) else { continuation.resume(returning: false); return }
+                    do {
+                        try bytes.write(to: file, options: .atomic)
+                        let accepted = lock.withLock { () -> Bool in
+                            guard active, generation == owner else { return false }
+                            playbackFiles[id] = file
+                            return true
+                        }
+                        if !accepted { try? FileManager.default.removeItem(at: file) }
+                        continuation.resume(returning: accepted)
+                    } catch { continuation.resume(returning: false) }
+                }
+            }
+        }
+        guard written else { return nil }
+        let lease = MediaFileLease(url: file) { [weak self] in self?.releasePlaybackFile(id) }
+        guard !Task.isCancelled, isCurrent(owner) else { lease.release(); return nil }
+        return lease
+    }
+
+    private func releasePlaybackFile(_ id: UUID) {
+        lock.withLock {
+            guard let file = playbackFiles.removeValue(forKey: id) else { return }
+            diskQueue.async { try? FileManager.default.removeItem(at: file) }
+        }
     }
 
     /// Raw bytes for "Save…", bounded.
