@@ -46,6 +46,18 @@ public actor CoreDiscordClient: DiscordClientService {
             PrivateChannel(id: c.id, recipients: c.recipients.map(Self.user), name: c.name.isEmpty ? nil : c.name)
         }
     }
+    public func channelVisibilities(guild: Snowflake) async -> [Snowflake: ChannelVisibilityState] {
+        Self.visibilityPolicy(client.guildChannelVisibilities(guild: guild) ?? [])
+    }
+    nonisolated static func visibilityPolicy(_ entries: [ChannelVisibilityEntry]) -> [Snowflake: ChannelVisibilityState] {
+        entries.reduce(into: [:]) { result, entry in
+            switch entry.visibility {
+            case .allowed: result[entry.channelId] = .allowed
+            case .denied: result[entry.channelId] = .denied
+            case .unknown: result[entry.channelId] = .unknown
+            }
+        }
+    }
     public func projectedChannels(guild: Snowflake) async -> ChannelNavigationListing? {
         guard let listing = client.projectedGuildChannels(guild: guild) else {
             return ChannelNavigationListing(guildExists: false, received: false, channels: [], knownIDs: [], usable: false)
@@ -241,6 +253,12 @@ extension CoreDiscordClient {
             let matches = availableChannels.filter { $0.name.lowercased() == name.lowercased() }
             guard matches.count == 1, let match = matches.first else { throw MessageSearchError.invalidFilter("Cannot uniquely resolve channel: \(name)") }
             return match.id
+        }
+        if isGuild {
+            let policy = await channelVisibilities(guild: id)
+            guard !channelIDs.contains(where: { policy[$0] == .denied }) else {
+                throw MessageSearchError.invalidFilter("This channel is unavailable to your account")
+            }
         }
         func snowflake(_ day: SearchDay?, nextDay: Bool = false) throws -> UInt64? {
             guard let day else { return nil }

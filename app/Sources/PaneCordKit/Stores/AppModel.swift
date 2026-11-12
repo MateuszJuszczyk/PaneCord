@@ -44,6 +44,8 @@ public final class AppModel {
     @ObservationIgnored private var selectionGeneration: UInt64 = 0
     @ObservationIgnored private var channelReadGeneration: UInt64 = 0
     private var guildReadGenerations: [Snowflake: UInt64] = [:]
+    private var unfilteredChannelsByGuild: [Snowflake: [Channel]] = [:]
+    private var visibilityByGuild: [Snowflake: [Snowflake: ChannelVisibilityState]] = [:]
     private var projectedIDs: [Snowflake: Set<Snowflake>] = [:]
     private var threads: [Snowflake: Channel] = [:]
     @ObservationIgnored private var timelines: [Snowflake: ChannelTimeline] = [:]
@@ -82,7 +84,11 @@ public final class AppModel {
             guildNodes = try await service.guilds()
             privateChannels = try await service.privateChannels()
             for guild in guildNodes.flatMap(\.allGuilds) where !service.loadsChannelsOnDemand {
-                channelsByGuild[guild.id] = try await service.channels(guild: guild.id)
+                let policy = await service.channelVisibilities(guild: guild.id)
+                visibilityByGuild[guild.id] = policy
+                let raw = try await service.channels(guild: guild.id)
+                unfilteredChannelsByGuild[guild.id] = raw
+                channelsByGuild[guild.id] = service.visibleChannels(raw, policy: policy)
             }
             #if DEBUG
             if MockStress.enabled, service is MockDiscordClient {
@@ -207,7 +213,9 @@ public final class AppModel {
         channelReadGeneration += 1
         selectionGeneration += 1
         channelsByGuild = [:]
+        unfilteredChannelsByGuild = [:]
         projectedIDs = [:]
+        visibilityByGuild = [:]
         threads = [:]
         let resetScope = scope
         Task { await self.refreshChannelsAfterReset(scope: resetScope) }
@@ -231,25 +239,45 @@ public final class AppModel {
         let guildRead = guildReadGenerations[guild]
         let read = channelReadGeneration
         let selection = selectionGeneration
-        guard let listing = await service.projectedChannels(guild: guild), channelReadGeneration == read, guildReadGenerations[guild] == guildRead else { return }
+        let policy = await service.channelVisibilities(guild: guild)
+        let listing = await service.projectedChannels(guild: guild)
+        guard channelReadGeneration == read, guildReadGenerations[guild] == guildRead else { return }
+        visibilityByGuild[guild] = policy
+        channelsByGuild[guild] = unfilteredChannelsByGuild[guild].map { service.visibleChannels($0, policy: policy) }
+        for (id, thread) in threads where thread.guildID == guild && policy[id] == .denied { threads.removeValue(forKey: id) }
+        guard let listing else {
+            if selectionGeneration == selection, scope == .guild(guild), let selected = selectedChannelID, policy[selected] == .denied { await clearGuildSelection(guild, generation: selection) }
+            return
+        }
         let oldIDs = projectedIDs[guild] ?? []
         projectedIDs[guild] = listing.knownIDs
         let oldThreads = threads.filter { $0.value.guildID == guild }
         for id in oldThreads.keys where !listing.knownIDs.contains(id) { threads.removeValue(forKey: id) }
-        for thread in listing.threads { threads[thread.id] = thread }
-        if !listing.guildExists { channelsByGuild.removeValue(forKey: guild) }
-        else if listing.received && listing.usable { channelsByGuild[guild] = listing.channels }
+        for thread in service.visibleChannels(listing.threads, policy: policy) { threads[thread.id] = thread }
+        if !listing.guildExists {
+            channelsByGuild.removeValue(forKey: guild)
+            unfilteredChannelsByGuild.removeValue(forKey: guild)
+        } else if listing.received && listing.usable {
+            unfilteredChannelsByGuild[guild] = listing.channels
+            channelsByGuild[guild] = service.visibleChannels(listing.channels, policy: policy)
+        }
         guard selectionGeneration == selection, scope == .guild(guild) else { return }
         let deleted = selectedChannelID.map { oldIDs.contains($0) && !listing.knownIDs.contains($0) } ?? false
-        if !listing.guildExists || deleted {
-            selectionGeneration += 1
-            selectedChannelID = nil
-            lastChannelByScope.removeValue(forKey: .guild(guild))
-            memberPresentation = nil
-            await service.selectMembers(guild: nil, channel: nil)
-            guard scope == .guild(guild), selectedChannelID == nil else { return }
-            await service.activate(channel: nil)
+        if !listing.guildExists || deleted || selectedChannelID.map({ policy[$0] == .denied }) == true {
+            await clearGuildSelection(guild, generation: selection)
         }
+    }
+
+    private func clearGuildSelection(_ guild: Snowflake, generation: UInt64) async {
+        guard selectionGeneration == generation, scope == .guild(guild) else { return }
+        selectionGeneration += 1
+        let clearedGeneration = selectionGeneration
+        selectedChannelID = nil
+        lastChannelByScope.removeValue(forKey: .guild(guild))
+        memberPresentation = nil
+        await service.selectMembers(guild: nil, channel: nil)
+        guard selectionGeneration == clearedGeneration, scope == .guild(guild), selectedChannelID == nil else { return }
+        await service.activate(channel: nil)
     }
 
     public var selectedTimeline: ChannelTimeline? { selectedChannelID.map { timeline(for: $0) } }
@@ -270,17 +298,23 @@ public final class AppModel {
             do {
                 let read = channelReadGeneration
                 let guildRead = guildReadGenerations[id]
+                let policy = await service.channelVisibilities(guild: id)
                 let local = await service.projectedChannels(guild: id)
                 guard selectionGeneration == generation, channelReadGeneration == read else { return }
                 let channels: [Channel]
                 if let local, local.guildExists, local.received, local.usable {
                     channels = local.channels
-                    projectedIDs[id] = local.knownIDs
-                    for thread in local.threads { threads[thread.id] = thread }
+
                 } else { channels = try await service.channels(guild: id) }
                 guard channelReadGeneration == read, guildReadGenerations[id] == guildRead else { return }
                 guard selectionGeneration == generation else { return }
-                channelsByGuild[id] = channels
+                if let local {
+                    projectedIDs[id] = local.knownIDs
+                    for thread in service.visibleChannels(local.threads, policy: policy) { threads[thread.id] = thread }
+                }
+                visibilityByGuild[id] = policy
+                unfilteredChannelsByGuild[id] = channels
+                channelsByGuild[id] = service.visibleChannels(channels, policy: policy)
                 loadError = nil
             } catch {
                 guard selectionGeneration == generation else { return }
@@ -311,6 +345,7 @@ public final class AppModel {
     }
 
     public func select(channel id: Snowflake) async {
+        if case .guild(let guild) = scope, visibilityByGuild[guild]?[id] == .denied { return }
         selectionGeneration += 1
         let generation = selectionGeneration
         selectedChannelID = id
@@ -336,7 +371,7 @@ public final class AppModel {
     }
 
     public func openThread(_ thread: Channel, parent: Snowflake, guild: Snowflake) async {
-        guard scope == .guild(guild), selectedChannelID == parent, thread.parentID == parent, thread.guildID == guild else { return }
+        guard scope == .guild(guild), selectedChannelID == parent, thread.parentID == parent, thread.guildID == guild, visibilityByGuild[guild]?[thread.id] != .denied else { return }
         threads[thread.id] = thread
         await select(channel: thread.id)
     }
@@ -368,9 +403,12 @@ public final class AppModel {
                 let read = channelReadGeneration
                 let guildRead = guildReadGenerations[guild]
                 do {
+                    let policy = await service.channelVisibilities(guild: guild)
                     let channels = try await service.channels(guild: guild)
                     guard generation == selectionGeneration, read == channelReadGeneration, guildReadGenerations[guild] == guildRead else { return }
-                    channelsByGuild[guild] = channels
+                    visibilityByGuild[guild] = policy
+                    unfilteredChannelsByGuild[guild] = channels
+                    channelsByGuild[guild] = service.visibleChannels(channels, policy: policy)
                     loadError = nil
                 } catch {
                     guard generation == selectionGeneration, read == channelReadGeneration, guildReadGenerations[guild] == guildRead else { return }

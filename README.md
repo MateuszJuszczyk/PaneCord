@@ -6,7 +6,7 @@ A free, open-source, native Discord client for macOS, built with a Rust core and
 - **Native UI:** SwiftUI and AppKit on macOS 26+, following the system's light/dark appearance.
 - **Free forever:** no paywall, no premium tier, no telemetry. GPL-3.0, so every fork stays open.
 
-> **Status: early development.** PaneCord can sign in to a real account with a QR code and load your servers, channels, DMs and text messages. It is **not** a complete Discord client: voice, remote video playback, uploads, adding reactions and macOS notifications are missing. Unavailable controls are disabled with help. See [`docs/status.md`](docs/status.md) for the exact state (in Polish).
+> **Status: early development.** PaneCord can sign in to a real account with a QR code and load your servers, channels, DMs and text messages. It is **not** a complete Discord client: voice, uploads, adding reactions and macOS notifications are missing. CDN inline video/gifv is implemented with synthetic lifetime tests; native playback still needs manual verification. Unavailable controls are disabled with help. See [`docs/status.md`](docs/status.md) for the exact state (in Polish).
 
 ## What works today
 
@@ -18,7 +18,7 @@ A free, open-source, native Discord client for macOS, built with a Rust core and
 
 **Integrated in the current build, awaiting live-account comparison:** server folders from account settings, DM ordering, presence/activity projections, CDN avatars and guild icons, plus native translucent Liquid Glass. Unknown presence stays unknown; missing images fall back to initials.
 
-Message batches, bounded timeline retention, incremental table updates and media/emoji budgets are implemented with synthetic offline coverage; manual scrolling, accessibility and live-account checks remain pending. See [performance scope](docs/performance.md) and [the current plan](docs/next-steps.md). The B7 Swift channel adapter uses local gateway listings with REST fallback. A conservative Rust VIEW_CHANNEL permission engine is implemented; permission-filtered navigation is not wired yet.
+Message batches, bounded timeline retention, incremental table updates and media/emoji budgets are implemented with synthetic offline coverage; manual scrolling, accessibility and live-account checks remain pending. See [performance scope](docs/performance.md) and [the current plan](docs/next-steps.md). The B7 Swift channel adapter uses local gateway listings with REST fallback. A conservative Rust VIEW_CHANNEL permission engine is implemented; navigation hides only known Denied channels and keeps Unknown decisions conservative.
 
 ## Requirements
 

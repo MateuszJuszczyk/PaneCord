@@ -14,11 +14,11 @@ Stan uzgodniony z committed `main` na `8a63942`. Ten plik opisuje pozostałą pr
 | B5 | Zaimplementowane: H10 linki, M12 prywatność cache, M15 spoilery, M17 niedostępne kontrolki, L04 aktywny draft/kursor | Light/dark, VoiceOver, Full Keyboard Access, IME i dostarczenie caret/focus w natywnym UI |
 | B6 | Częściowo: batching, przyrostowa tabela/wysokości, retencja, media/emoji budgets, kolejka dysku i signposty | Porcjowanie bufora transportu, szersze ownership URLSession, anulowanie emoji per wiersz, ręczne scroll/resize/media i pomiary okna |
 | B7 | Fundament rdzenia/FFI i adapter Swift kanałów zintegrowane | Wąskie delty konta, korelacja list członków; nie deklarujemy zakończenia B7 |
-| B8 | Przyszły zakres; fundament uprawnień Rust zintegrowany (`e2459cd`), bez filtrowania UI | Integracja uprawnień, sidebar/⌘K/search, pełne ⌘K i nawigacja do trafienia |
+| B8 | Silnik Rust, FFI i polityka Denied/Unknown w Swift | Pełne ⌘K, nawigacja do trafienia, uzupełnianie brakujących danych uprawnień |
 | B9 | Przyszły zakres, zależny od B7/B8 | Unread, wzmianki i ograniczony ack |
-| B10 | Przyszły zakres po budżetach B6 | Remote video/gifv, Reduce Motion i ogólne akcje klawiatury mediów |
+| B10 | CDN video/gifv z dzierżawą pliku; Reduce Motion dla gifv i przycisk play | Ręczne odtwarzanie/wygląd, ogólna obsługa klawiatury mediów i animacji |
 
-B1–B5 mają syntetyczną weryfikację implementacji; nie oznacza to zamknięcia kryteriów ręcznych. QR i wczytywanie rzeczywistej historii są historycznie potwierdzone przez użytkownika. Nie przenosimy tego potwierdzenia na późniejsze funkcje. Adapter Swift kanałów jest zintegrowany i przeszedł 140 testów aplikacji. Fundament uprawnień Rust przeszedł testy workspace, Clippy i formatowanie; UI/FFI uprawnień nie są jeszcze podłączone.
+B1–B5 mają syntetyczną weryfikację implementacji; nie oznacza to zamknięcia kryteriów ręcznych. QR i wczytywanie rzeczywistej historii są historycznie potwierdzone przez użytkownika. Nie przenosimy tego potwierdzenia na późniejsze funkcje. Adapter Swift kanałów jest zintegrowany i przeszedł 140 testów aplikacji. Fundament uprawnień Rust przeszedł testy workspace, Clippy i formatowanie; FFI i adapter Swift są podłączone; ukrywane jest wyłącznie pewne Denied.
 
 ## Zasady integracji
 
@@ -61,7 +61,7 @@ Pozostały M09: wąskie presence/private-channel/member/profile delty zamiast pe
 
 ## B8: uprawnienia, pełne ⌘K i nawigacja wyszukiwania
 
-B8 pozostaje przyszłym zakresem zależnym od B7. Fundament uprawnień Rust jest zintegrowany w `e2459cd`: owner/admin/@everyone/role/member overwrites oraz syntetyczne allow/deny/unknown cases. Publiczne wątki używają rodzica, prywatne zachowują Unknown bez danych członkostwa. [Kontrakt](channel-permissions.md). Pozostaje eksport do FFI i użycie jednego wyniku przez sidebar, ⌘K oraz search; nie deklarujemy filtrowania UI.
+B8 jest częściowo zintegrowane. Fundament uprawnień Rust jest zintegrowany w `e2459cd`: owner/admin/@everyone/role/member overwrites oraz syntetyczne allow/deny/unknown cases. Publiczne wątki używają rodzica, prywatne zachowują Unknown bez danych członkostwa. [Kontrakt](channel-permissions.md). FFI i Swift używają tego wyniku dla sidebara, wyboru wątków, ⌘K i resolvera search; brak decyzji pozostaje Unknown. Pełne ⌘K oraz skok do trafienia nadal wymagają integracji.
 
 Pełne ⌘K ma obejmować nieodwiedzone gildie. Kliknięcie search hit ma wykonać jedno limitowane `GET messages?around=`, otworzyć wątek gdy potrzebny, przewinąć i podświetlić wiadomość. Resolver `from:` ma używać wspólnego indeksu użytkowników. Obecne kliknięcie otwiera kanał bez load-around. Regresje: MessageSearchTests i ThreadsTests.
 
@@ -71,7 +71,7 @@ Po B7/B8: read states z READY, liczniki zamkniętych kanałów w rdzeniu i `Badg
 
 ## B10: wideo, gifv i ruch
 
-Po budżetach B6: player-owned plik w cache sesji, limity rozmiaru i istniejąca polityka URL/redirect; niedostępne remote video daje czytelny fallback przez URLOpenPolicy. Reduce Motion ma zatrzymywać animację na pierwszej klatce z jawnym play i reagować na zmianę ustawienia. Natywne przyciski/accessibility actions dla reveal/viewer/video oraz ręczny Full Keyboard Access pozostają otwarte. Regresje: MediaRenderingTests, fake downloader/redirect/size/logout oraz polityka ruchu. Obecne remote playback jest wyłączone; lokalny mock playback jest osobny.
+Po budżetach B6: player-owned plik w cache sesji, limity rozmiaru i istniejąca polityka URL/redirect; niedostępne remote video daje czytelny fallback przez URLOpenPolicy. Reduce Motion ma zatrzymywać animację na pierwszej klatce z jawnym play i reagować na zmianę ustawienia. Natywne przyciski/accessibility actions dla reveal/viewer/video oraz ręczny Full Keyboard Access pozostają otwarte. Regresje: MediaRenderingTests, fake downloader/redirect/size/logout oraz polityka ruchu. CDN inline video/gifv jest podłączone do dzierżaw prywatnych plików; providerzy zewnętrzni używają routera URL. Lokalny mock playback jest osobny. [Kontrakt](video-playback.md).
 
 ## Później
 

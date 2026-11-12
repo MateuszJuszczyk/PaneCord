@@ -10,6 +10,7 @@ public protocol DiscordClientService: Sendable {
     func activate(channel: Snowflake?) async
     func currentUser() async throws -> User
     func guilds() async throws -> [GuildNode]
+    func channelVisibilities(guild: Snowflake) async -> [Snowflake: ChannelVisibilityState]
     func projectedChannels(guild: Snowflake) async -> ChannelNavigationListing?
     func channels(guild: Snowflake) async throws -> [Channel]
     func privateChannels() async throws -> [PrivateChannel]
@@ -85,6 +86,10 @@ public extension DiscordClientService {
     }
 }
 
+public enum ChannelVisibilityState: Sendable, Equatable {
+    case allowed, denied, unknown
+}
+
 /// Local provenance only; received does not establish visibility or completeness.
 public struct ChannelNavigationListing: Sendable {
     public var guildExists: Bool
@@ -99,10 +104,15 @@ public struct ChannelNavigationListing: Sendable {
     }
 }
 public extension DiscordClientService {
+    func channelVisibilities(guild: Snowflake) async -> [Snowflake: ChannelVisibilityState] { [:] }
+    func visibleChannels(_ channels: [Channel], policy: [Snowflake: ChannelVisibilityState]) -> [Channel] {
+        channels.filter { policy[$0.id] != .denied }
+    }
     func projectedChannels(guild: Snowflake) async -> ChannelNavigationListing? { nil }
     func navigationChannels(guild: Snowflake) async throws -> [Channel] {
-        if let local = await projectedChannels(guild: guild), local.guildExists, local.received, local.usable { return local.channels }
-        return try await channels(guild: guild)
+        let policy = await channelVisibilities(guild: guild)
+        if let local = await projectedChannels(guild: guild), local.guildExists, local.received, local.usable { return visibleChannels(local.channels, policy: policy) }
+        return visibleChannels(try await channels(guild: guild), policy: policy)
     }
 }
 
@@ -111,10 +121,14 @@ public extension DiscordClientService {
         let names = names.filter { UInt64($0) == nil }
         guard !names.isEmpty else { return [] }
         let local = await projectedChannels(guild: guild)
-        let available = (local?.channels ?? []) + (local?.threads ?? [])
+        let policy = await channelVisibilities(guild: guild)
+        let all = (local?.channels ?? []) + (local?.threads ?? [])
+        let available = visibleChannels(all, policy: policy)
+        // A known denied match must not trigger a fallback request.
+        if names.contains(where: { name in all.contains { $0.name.lowercased() == name.lowercased() && policy[$0.id] == .denied } }) { return available }
         if local?.guildExists == true, local?.received == true, local?.usable == true,
            names.allSatisfy({ name in available.filter { $0.name.lowercased() == name.lowercased() }.count == 1 }) { return available }
         let remote = try await channels(guild: guild)
-        return remote + (local?.threads ?? []).filter { thread in !remote.contains { $0.id == thread.id } }
+        return visibleChannels(remote + (local?.threads ?? []).filter { thread in !remote.contains { $0.id == thread.id } }, policy: policy)
     }
 }
