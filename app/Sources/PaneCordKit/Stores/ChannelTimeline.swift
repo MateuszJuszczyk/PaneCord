@@ -251,6 +251,8 @@ public final class ChannelTimeline {
     }
 
     private func commit(_ newMessages: [Message], change: TimelineChange) {
+        let trace = PerformanceTrace.begin(.timelineCommit)
+        defer { PerformanceTrace.end(.timelineCommit, trace) }
         messages = newMessages
         items = Timeline.build(newMessages, calendar: calendar)
         lastChange = change

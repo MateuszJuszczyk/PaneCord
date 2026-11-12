@@ -153,6 +153,8 @@ Zależy tylko od B0. Może iść równolegle z B2–B4, jeśli root ma przepusto
 
 ### B6. Granice pamięci i przyrostowa lista (M/L, dzielić na B6a i B6b)
 
+**Przygotowanie zintegrowane:** signposty bez danych użytkownika, DEBUG+mock stress oraz opt-in harness. Wyniki i ograniczenia w [performance.md](performance.md). Scenariusz 10k wiadomości/300 reakcji daje 301 commitów timeline, 4 pełne reloady i 500 pomiarów wysokości; 17,21 s fazy zmian kontra 0,74 s aktualizacji tabeli w Debug. To pomiar procesu testowego bez okna, nie dowód 120 Hz ani RAM aplikacji. Następny eksperyment: jeden commit na paczkę uporządkowanych operacji wiadomości, przed szerszym diffem/LRU.
+
 - **Przygotowanie (pierwszy commit):** `os_signpost` w `AppSession.consume`, w commicie timeline'u, w aktualizacji tabeli i w `sizeThatFits`. Mock preset `-PaneCordMockStress YES` (kanał z 10k syntetycznych wiadomości, paczki 100 reakcji). Wyniki przed i po w PR, mierzone na mocku, bez konta.
 - **B6a (Swift, lista):**
   - H08: LRU timeline'ów w `AppModel` (np. 8; wybrany zawsze zostaje). Okno timeline'u ograniczone do limitu `MessageCache` (1500), przy przewijaniu w górę ponad limit zwalniamy najnowsze strony i doczytujemy je przy powrocie. Jeśli to za dużo jak na jeden PR, przynajmniej zatrzymać `loadOlder` na limicie z czytelnym stanem.

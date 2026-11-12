@@ -176,6 +176,8 @@ public final class AppSession {
     }
 
     func consume(_ batch: ChangeBatch, model: AppModel) {
+        let trace = PerformanceTrace.begin(.consume)
+        defer { PerformanceTrace.end(.consume, trace) }
         if let epoch = changeEpoch, batch.epoch < epoch { return }
         if (changeEpoch != nil && changeEpoch != batch.epoch) || batch.changes.contains(where: { if case .reset = $0 { return true }; return false }) {
             model.handleSessionReset()

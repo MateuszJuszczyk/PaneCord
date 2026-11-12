@@ -80,6 +80,17 @@ public final class AppModel {
             for guild in guildNodes.flatMap(\.allGuilds) where !service.loadsChannelsOnDemand {
                 channelsByGuild[guild.id] = try await service.channels(guild: guild.id)
             }
+            #if DEBUG
+            if MockStress.enabled, service is MockDiscordClient {
+                await select(scope: .home)
+                await select(channel: MockStress.channelID)
+                for batch in 0..<3 {
+                    for message in MockStress.reactions(batch: batch) { selectedTimeline?.receive(message) }
+                    await Task.yield()
+                }
+                return
+            }
+            #endif
             if let first = guildNodes.first?.allGuilds.first {
                 await select(scope: .guild(first.id))
             }
@@ -166,7 +177,11 @@ public final class AppModel {
 
     public func timeline(for channel: Snowflake) -> ChannelTimeline {
         if let existing = timelines[channel] { return existing }
-        let timeline = ChannelTimeline(channelID: channel, service: service)
+        var pageSize = 50
+        #if DEBUG
+        if MockStress.enabled, service is MockDiscordClient, channel == MockStress.channelID { pageSize = 10_000 }
+        #endif
+        let timeline = ChannelTimeline(channelID: channel, service: service, pageSize: pageSize)
         timelines[channel] = timeline
         return timeline
     }

@@ -103,6 +103,8 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     // MARK: Updates
 
     func update(channelID newChannel: Snowflake, items newItems: [TimelineItem], revision newRevision: Int, change: TimelineChange, rowContext newContext: RowContext, topInset newTop: CGFloat, bottomInset newInset: CGFloat) {
+        let trace = PerformanceTrace.begin(.tableUpdate)
+        defer { PerformanceTrace.end(.tableUpdate, trace) }
         let contextChanged = rowContext != newContext
         let layoutChanged = rowContext?.layoutKey != newContext.layoutKey
         rowContext = newContext
@@ -123,7 +125,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
             channelID = newChannel
             revision = newRevision
             items = newItems
-            tableView.reloadData()
+            reloadTable()
             applyInsets()
             scrollToBottom(animated: false)
             return
@@ -134,7 +136,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
             if layoutChanged {
                 let anchor = captureAnchor()
                 heights.removeAll()
-                tableView.reloadData()
+                reloadTable()
                 applyInsets()
                 restore(anchor)
             } else if contextChanged {
@@ -148,7 +150,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         let wasEmpty = items.isEmpty
         revision = newRevision
         items = newItems
-        tableView.reloadData()
+        reloadTable()
         applyInsets()
 
         switch change {
@@ -163,9 +165,17 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         }
     }
 
+    private func reloadTable() {
+        let trace = PerformanceTrace.begin(.tableReload)
+        defer { PerformanceTrace.end(.tableReload, trace) }
+        tableView.reloadData()
+    }
+
     private func reloadVisibleCells() {
         let range = tableView.rows(in: scrollView.contentView.bounds)
         guard range.length > 0 else { return }
+        let trace = PerformanceTrace.begin(.visibleReload)
+        defer { PerformanceTrace.end(.visibleReload, trace) }
         tableView.reloadData(forRowIndexes: IndexSet(integersIn: range.location..<NSMaxRange(range)), columnIndexes: IndexSet(integer: 0))
     }
 
@@ -338,6 +348,8 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         if let cached = heights[key] { return cached }
         if scrollView.inLiveResize, let stale = staleHeights[key], !tableView.rows(in: clip.bounds).contains(row) { return stale }
         sizer.rootView = AnyView(MessageRowView(item: items[row], context: rowContext, actions: actions))
+        let trace = PerformanceTrace.begin(.heightCalculation)
+        defer { PerformanceTrace.end(.heightCalculation, trace) }
         let height = ceil(sizer.sizeThatFits(in: NSSize(width: width, height: .greatestFiniteMagnitude)).height)
         heights[key] = max(height, 1)
         return heights[key]!

@@ -43,7 +43,13 @@ public actor MockDiscordClient: DiscordClientService {
         return [Channel(id: parent ^ 0x8000000000000000, guildID: guild, name: "example-thread", kind: .text, parentID: parent, position: 0)]
     }
 
-    public func privateChannels() async throws -> [PrivateChannel] { try await delay(); return world.dms }
+    public func privateChannels() async throws -> [PrivateChannel] {
+        try await delay()
+        #if DEBUG
+        if MockStress.enabled { return [PrivateChannel(id: MockStress.channelID, recipients: [], name: "Synthetic stress")] }
+        #endif
+        return world.dms
+    }
 
     public func members(guild: Snowflake) async throws -> [Member] {
         try await delay()
@@ -122,6 +128,12 @@ public actor MockDiscordClient: DiscordClientService {
     }
 
     private func history(_ channel: Snowflake) throws -> [Message] {
+        #if DEBUG
+        if channel == MockStress.channelID {
+            guard MockStress.enabled else { throw DiscordServiceError.unknownChannel }
+            return MockStress.messages()
+        }
+        #endif
         if let cached = messageCache[channel] { return cached }
         guard world.messageableChannels.contains(channel) || world.messageableChannels.contains(channel ^ 0x8000000000000000) else { throw DiscordServiceError.unknownChannel }
         let generated = world.generateMessages(channel: channel, count: messagesPerChannel, now: now, seed: seed)
