@@ -99,6 +99,7 @@ public final class AppSession {
     @discardableResult private func resetAttempt(logout: Bool = false) -> UUID {
         lifecycle.stop()
         mediaPipeline.endAccount()
+        EmojiStore.shared.clear()
         MediaViewer.shared.dismiss()
         model = nil
         changeEpoch = nil

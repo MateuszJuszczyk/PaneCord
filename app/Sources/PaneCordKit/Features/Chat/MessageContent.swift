@@ -452,34 +452,121 @@ enum MessageContentRenderer {
 @MainActor @Observable
 final class EmojiStore {
     static let shared = EmojiStore()
+    struct Loaded {
+        let image: NSImage
+        let cost: Int
+    }
+    private struct Entry { let value: Loaded; var access: UInt64 }
+    private struct Load { let id: UUID; let task: Task<Void, Never>; let order: UInt64 }
     private(set) var revision = 0
-    @ObservationIgnored private var images: [String: NSImage] = [:]
-    @ObservationIgnored private var loading: Set<String> = []
+    @ObservationIgnored private var images: [String: Entry] = [:]
+    @ObservationIgnored private var tasks: [String: Load] = [:]
     @ObservationIgnored private var placeholders: [CGFloat: NSImage] = [:]
     @ObservationIgnored private var bumpScheduled = false
+    @ObservationIgnored private var clock: UInt64 = 0
+    @ObservationIgnored private var owner: UUID?
+    @ObservationIgnored private let countLimit: Int
+    @ObservationIgnored private let costLimit: Int
+    @ObservationIgnored private let pendingLimit: Int
+    @ObservationIgnored private let session: () -> UUID?
+    @ObservationIgnored private let isCurrent: (UUID?) -> Bool
+    @ObservationIgnored private let cached: (MediaRequest, CGFloat) -> Loaded?
+    @ObservationIgnored private let loader: (MediaRequest, CGFloat) async -> Loaded?
+
+    var cachedCount: Int { images.count }
+    var cachedCost: Int { images.values.reduce(0) { $0 + $1.value.cost } }
+    var pendingCount: Int { tasks.count }
+
+    init(countLimit: Int = 256, costLimit: Int = 8 << 20, pendingLimit: Int = 32,
+         session: @escaping () -> UUID? = { MediaPipeline.shared.sessionID },
+         isCurrent: @escaping (UUID?) -> Bool = { MediaPipeline.shared.isCurrent($0) },
+         cached: @escaping (MediaRequest, CGFloat) -> Loaded? = { request, points in
+             guard let decoded = MediaPipeline.shared.cached(request) else { return nil }
+             return Loaded(image: NSImage(cgImage: decoded.first, size: NSSize(width: points, height: points)),
+                           cost: decoded.first.bytesPerRow * decoded.first.height)
+         },
+         loader: @escaping (MediaRequest, CGFloat) async -> Loaded? = { request, points in
+             guard let decoded = await MediaPipeline.shared.image(request) else { return nil }
+             return Loaded(image: NSImage(cgImage: decoded.first, size: NSSize(width: points, height: points)),
+                           cost: decoded.first.bytesPerRow * decoded.first.height)
+         }) {
+        self.countLimit = max(0, countLimit)
+        self.costLimit = max(0, costLimit)
+        self.pendingLimit = max(0, pendingLimit)
+        self.session = session
+        self.isCurrent = isCurrent
+        self.cached = cached
+        self.loader = loader
+        owner = session()
+    }
+
+    deinit { for load in tasks.values { load.task.cancel() } }
+
+    /// Available for lifecycle integration; also called lazily on generation changes.
+    func clear() {
+        tasks.values.forEach { $0.task.cancel() }
+        tasks.removeAll()
+        images.removeAll()
+        placeholders.removeAll()
+        owner = session()
+    }
 
     func image(_ emoji: CustomEmoji, points: CGFloat) -> NSImage {
+        if owner != session() { clear() }
         guard let url = emoji.url else { return placeholder(points) }
+        let generation = owner
+        // Local fixture media intentionally works without a validated account.
+        let mock = url.scheme == MediaPipeline.mockScheme
+        guard mock || isCurrent(generation) else { clear(); return placeholder(points) }
         let key = "\(url.absoluteString)|\(points)"
-        if let image = images[key] { return image }
-        let request = MediaRequest(url: url, maxPixel: 96, animated: false)
-        if let decoded = MediaPipeline.shared.cached(request) {
-            let image = NSImage(cgImage: decoded.first, size: NSSize(width: points, height: points))
-            images[key] = image
-            return image
+        clock &+= 1
+        if var entry = images[key] {
+            entry.access = clock
+            images[key] = entry
+            return entry.value.image
         }
-        if loading.insert(key).inserted {
-            Task {
-                guard let decoded = await MediaPipeline.shared.image(request) else { return }
-                images[key] = NSImage(cgImage: decoded.first, size: NSSize(width: points, height: points))
-                scheduleBump()
+        let request = MediaRequest(url: url, maxPixel: 96, animated: false)
+        if let hit = cached(request, points), session() == generation, mock || isCurrent(generation) {
+            insert(hit, key: key)
+            return hit.image
+        }
+        if tasks[key] == nil {
+            // Bound consumers too; dropping the oldest request releases its pipeline consumer.
+            if tasks.count >= pendingLimit, let oldest = tasks.min(by: { $0.value.order < $1.value.order })?.key {
+                tasks.removeValue(forKey: oldest)?.task.cancel()
             }
+            guard pendingLimit > 0 else { return placeholder(points) }
+            let id = UUID()
+            let loader = loader
+            let task = Task { [weak self] in
+                let result = await loader(request, points)
+                guard let self, self.tasks[key]?.id == id else { return }
+                defer { self.tasks.removeValue(forKey: key) }
+                guard !Task.isCancelled, self.session() == generation,
+                      mock || self.isCurrent(generation), let result else { return }
+                self.insert(result, key: key)
+                self.scheduleBump()
+            }
+            tasks[key] = Load(id: id, task: task, order: clock)
         }
         return placeholder(points)
     }
+
+    private func insert(_ value: Loaded, key: String) {
+        guard countLimit > 0, value.cost >= 0, value.cost <= costLimit else { return }
+        images.removeValue(forKey: key)
+        while images.count >= countLimit || cachedCost > costLimit - value.cost {
+            guard let oldest = images.min(by: { $0.value.access < $1.value.access })?.key else { break }
+            images.removeValue(forKey: oldest)
+        }
+        clock &+= 1
+        images[key] = Entry(value: value, access: clock)
+    }
+
     private func placeholder(_ points: CGFloat) -> NSImage {
         if let image = placeholders[points] { return image }
         let image = NSImage(size: NSSize(width: points, height: points))
+        if placeholders.count >= 16 { placeholders.removeAll() }
         placeholders[points] = image
         return image
     }
@@ -487,9 +574,10 @@ final class EmojiStore {
     private func scheduleBump() {
         guard !bumpScheduled else { return }
         bumpScheduled = true
-        Task { @MainActor in
-            bumpScheduled = false
-            revision &+= 1
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.bumpScheduled = false
+            self.revision &+= 1
         }
     }
 }

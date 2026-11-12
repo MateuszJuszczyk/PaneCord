@@ -180,3 +180,7 @@ Docelowy cache dekodowanych obrazów wynosi 64 MiB; osobny współdzielony budż
 ### B6a — przyrostowe aktualizacje tabeli
 
 Zwykłe dodania, usunięcia i zmiany treści aktualizują konkretne wiersze NSTableView. Pełne reloady pozostają dla resetu/kanału, niejednoznacznych ID, zmiany kolejności istniejących wierszy i gęstości. Cache wysokości nie zatrzymuje całych obiektów wiadomości i usuwa stare rewizje. Syntetyczny scenariusz daje jeden pełny reload zamiast czterech; liczba pomiarów wysokości pozostaje 500. Nie jest to pomiar płynności przewijania na ekranie.
+
+### B6 — cache emoji
+
+Inline emoji używają LRU do 256 obrazów / 8 MiB kosztu pikseli i do 32 zarejestrowanych pobrań; placeholdery mają osobny limit 16 rozmiarów. Wylogowanie czyści cache i anuluje zadania, a zmiana generacji odrzuca stare wyniki. To nie ogranicza obrazów zatrzymanych przez widoczne widoki ani całego RSS. Szczegóły: [emoji-cache.md](emoji-cache.md).
