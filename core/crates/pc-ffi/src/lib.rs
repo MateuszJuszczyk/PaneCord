@@ -931,32 +931,17 @@ impl PaneClient {
         before: Option<u64>,
         limit: u32,
     ) -> Result<Vec<MessageView>, CoreError> {
-        let rest = self.rest_client()?;
-        let changes = self.hub.clone();
-        let cache = self.messages.clone();
-        let navigation = self.navigation.clone();
-        let account = self.account.clone();
-        let open_channels = self.open_channels.clone();
-        let ticket = cache.lock().unwrap().begin_snapshot(channel);
-        rt().spawn(async move {
-            let page = rest
-                .messages(channel, before, limit)
-                .await
-                .map_err(|error| rest_error(error, &changes))?;
-            let projector = Projector {
-                navigation: &navigation,
-                account: &account,
-            };
-            // Match close_channel lock order; keep membership stable through merge.
-            let open = open_channels.lock().unwrap();
-            let page = cache
-                .lock()
-                .unwrap()
-                .merge_snapshot(ticket, page, open.contains(&channel));
-            Ok(page.iter().map(|m| projector.project(m)).collect())
-        })
-        .await
-        .map_err(|_| CoreError::Cancelled)?
+        self.message_snapshot(channel, MessageCursor::Before(before), limit)
+            .await
+    }
+    pub async fn channel_messages_around(
+        &self,
+        channel: u64,
+        around: u64,
+        limit: u32,
+    ) -> Result<Vec<MessageView>, CoreError> {
+        self.message_snapshot(channel, MessageCursor::Around(around), limit)
+            .await
     }
     pub async fn search_messages(
         &self,
@@ -1298,7 +1283,46 @@ impl QrLogin {
             .flatten()
     }
 }
+enum MessageCursor {
+    Before(Option<u64>),
+    Around(u64),
+}
+
 impl PaneClient {
+    async fn message_snapshot(
+        &self,
+        channel: u64,
+        cursor: MessageCursor,
+        limit: u32,
+    ) -> Result<Vec<MessageView>, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        let cache = self.messages.clone();
+        let navigation = self.navigation.clone();
+        let account = self.account.clone();
+        let open_channels = self.open_channels.clone();
+        let ticket = cache.lock().unwrap().begin_snapshot(channel);
+        rt().spawn(async move {
+            let page = match cursor {
+                MessageCursor::Before(before) => rest.messages(channel, before, limit).await,
+                MessageCursor::Around(around) => rest.messages_around(channel, around, limit).await,
+            }
+            .map_err(|error| rest_error(error, &changes))?;
+            let projector = Projector {
+                navigation: &navigation,
+                account: &account,
+            };
+            // Match close_channel lock order; keep membership stable through merge.
+            let open = open_channels.lock().unwrap();
+            let page = cache
+                .lock()
+                .unwrap()
+                .merge_snapshot(ticket, page, open.contains(&channel));
+            Ok(page.iter().map(|m| projector.project(m)).collect())
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     fn rest_client(&self) -> Result<Arc<pc_http::HttpClient>, CoreError> {
         self.rest
             .lock()
@@ -1674,6 +1698,7 @@ mod tests {
     }
     struct HistoryGate {
         entered: tokio::sync::Notify,
+        request: Mutex<Option<HttpRequest>>,
         response: tokio::sync::Mutex<Option<tokio::sync::oneshot::Receiver<Vec<u8>>>>,
     }
     #[async_trait::async_trait]
@@ -1686,6 +1711,7 @@ mod tests {
                     body: b"{}".to_vec(),
                 });
             }
+            *self.request.lock().unwrap() = Some(request);
             let response = self.response.lock().await.take().unwrap();
             self.entered.notify_one();
             Ok(HttpResponse {
@@ -1696,11 +1722,12 @@ mod tests {
         }
     }
     #[tokio::test]
-    async fn history_response_after_gateway_delete_stays_deleted() {
+    async fn around_response_after_gateway_delete_stays_deleted() {
         let (frames, receiver) = tokio::sync::mpsc::unbounded_channel();
         let (release, response) = tokio::sync::oneshot::channel();
         let http = Arc::new(HistoryGate {
             entered: tokio::sync::Notify::new(),
+            request: Mutex::new(None),
             response: tokio::sync::Mutex::new(Some(response)),
         });
         let client = PaneClient::new(
@@ -1741,20 +1768,164 @@ mod tests {
         })
         .await
         .unwrap();
+        let initial: pc_model::Message = serde_json::from_slice(&fixture_page())
+            .map(|v: Vec<pc_model::Message>| v.into_iter().next().unwrap())
+            .unwrap();
+        client.messages.lock().unwrap().insert(initial.clone());
+        let mut second = initial;
+        second.id = pc_model::Snowflake(11);
+        client.messages.lock().unwrap().insert(second);
         let request_client = client.clone();
         let request =
-            tokio::spawn(async move { request_client.channel_messages(3, None, 50).await });
+            tokio::spawn(async move { request_client.channel_messages_around(3, 10, 150).await });
         http.entered.notified().await;
+        {
+            let request = http.request.lock().unwrap();
+            let request = request.as_ref().unwrap();
+            assert!(request.url.contains("limit=100"));
+            assert!(request.url.contains("around=10"));
+            assert!(request.headers.iter().any(
+                |h| h.name.eq_ignore_ascii_case("authorization") && h.value == "fixture-token"
+            ));
+        }
         emit(
-            serde_json::json!({"op":0,"s":2,"t":"MESSAGE_DELETE","d":{"id":"10","channel_id":"3"}}),
+            serde_json::json!({"op":0,"s":2,"t":"MESSAGE_UPDATE","d":{"id":"11","channel_id":"3","content":"fresh"}}),
+        );
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            loop { if client.next_changes().await.unwrap().changes.iter().any(|c| matches!(c, Change::Messages { ops, .. } if ops.iter().any(|op| matches!(op, MessageOp::Upsert { message } if message.id == 11 && message.content == "fresh")))) { break; } }
+        }).await.unwrap();
+        emit(
+            serde_json::json!({"op":0,"s":3,"t":"MESSAGE_DELETE","d":{"id":"10","channel_id":"3"}}),
         );
         tokio::time::timeout(std::time::Duration::from_secs(2), async {
             loop { if client.next_changes().await.unwrap().changes.iter().any(|c| matches!(c, Change::Messages { ops, .. } if ops.contains(&MessageOp::Remove { id: 10 }))) { break; } }
         }).await.unwrap();
-        release.send(serde_json::to_vec(&serde_json::json!([{"id":"10","channel_id":"3","author":{"id":"1","username":"fixture"},"content":"stale","timestamp":"2026-11-09T10:00:00Z"}])).unwrap()).unwrap();
-        assert!(request.await.unwrap().unwrap().is_empty());
+        release.send(serde_json::to_vec(&serde_json::json!([
+            {"id":"10","channel_id":"3","author":{"id":"1","username":"fixture"},"content":"stale","timestamp":"2026-11-09T10:00:00Z"},
+            {"id":"11","channel_id":"3","author":{"id":"1","username":"fixture"},"content":"stale","timestamp":"2026-11-09T10:00:00Z"}
+        ])).unwrap()).unwrap();
+        let page = request.await.unwrap().unwrap();
+        assert_eq!(page.len(), 1);
+        assert_eq!(page[0].content, "fresh");
         assert!(client.messages.lock().unwrap().get(3, 10).is_none());
+        let (release, response) = tokio::sync::oneshot::channel();
+        *http.response.lock().await = Some(response);
+        let request_client = client.clone();
+        let request =
+            tokio::spawn(async move { request_client.channel_messages_around(3, 10, 50).await });
+        http.entered.notified().await;
+        emit(
+            serde_json::json!({"op":0,"s":4,"t":"READY","d":{"session_id":"test2","user":{"id":"1"},"guilds":[]}}),
+        );
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            loop {
+                if client
+                    .next_changes()
+                    .await
+                    .unwrap()
+                    .changes
+                    .contains(&Change::GuildListInvalidated)
+                {
+                    break;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        release.send(fixture_page()).unwrap();
+        assert!(request.await.unwrap().unwrap().is_empty());
         client.shutdown(false).await;
+    }
+    fn gated_client() -> (
+        Arc<PaneClient>,
+        Arc<HistoryGate>,
+        tokio::sync::oneshot::Sender<Vec<u8>>,
+    ) {
+        let (release, response) = tokio::sync::oneshot::channel();
+        let http = Arc::new(HistoryGate {
+            entered: tokio::sync::Notify::new(),
+            request: Mutex::new(None),
+            response: tokio::sync::Mutex::new(Some(response)),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        (client, http, release)
+    }
+    fn fixture_page() -> Vec<u8> {
+        serde_json::to_vec(&serde_json::json!([{"id":"10","channel_id":"3","author":{"id":"1","username":"fixture"},"content":"stale","timestamp":"2026-11-09T10:00:00Z"}])).unwrap()
+    }
+    #[tokio::test]
+    async fn around_closed_and_reset_requests_are_discarded() {
+        for reset in [false, true] {
+            let (client, http, release) = gated_client();
+            client.open_channel(3);
+            let request_client = client.clone();
+            let request =
+                tokio::spawn(
+                    async move { request_client.channel_messages_around(3, 10, 50).await },
+                );
+            http.entered.notified().await;
+            if reset {
+                client.messages.lock().unwrap().reset();
+            } else {
+                client.close_channel(3);
+                client.open_channel(3);
+            }
+            release.send(fixture_page()).unwrap();
+            assert!(request.await.unwrap().unwrap().is_empty());
+            assert!(client.messages.lock().unwrap().get(3, 10).is_none());
+        }
+    }
+    #[tokio::test]
+    async fn around_cancellation_interrupts_transport() {
+        let (client, http, _release) = gated_client();
+        let request_client = client.clone();
+        let request =
+            tokio::spawn(async move { request_client.channel_messages_around(3, 10, 50).await });
+        http.entered.notified().await;
+        client.cancel_requests();
+        assert!(matches!(request.await.unwrap(), Err(CoreError::Cancelled)));
+    }
+    struct ErrorHttp;
+    #[async_trait::async_trait]
+    impl HttpTransport for ErrorHttp {
+        async fn send(&self, _: HttpRequest) -> Result<HttpResponse, TransportError> {
+            Ok(HttpResponse {
+                status: 401,
+                headers: vec![],
+                body: b"{}".to_vec(),
+            })
+        }
+    }
+    #[tokio::test]
+    async fn around_maps_auth_error() {
+        let http = Arc::new(ErrorHttp);
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http,
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        assert!(matches!(
+            client.channel_messages_around(3, 10, 50).await,
+            Err(CoreError::AuthInvalid)
+        ));
     }
     struct Http;
     #[async_trait::async_trait]
