@@ -81,3 +81,21 @@ private actor VideoGate {
     }
     func open() { waiter?.resume(returning: Data([5])); waiter = nil }
 }
+
+extension VideoLifetimeTests {
+    @Test func capacityReturnsAfterReleaseAndLogout() async throws {
+        let pipeline = MediaPipeline(diskCache: false, downloader: { _, _ in Data([1]) })
+        pipeline.beginAccount()
+        let owner = try #require(pipeline.sessionID)
+        var leases: [MediaFileLease] = []
+        for _ in 0..<8 { leases.append(try #require(await pipeline.playbackLease(for: url, owner: owner))) }
+        #expect(await pipeline.playbackLease(for: url, owner: owner) == nil)
+        leases.removeLast().release()
+        #expect(await pipeline.playbackLease(for: url, owner: owner) != nil)
+        pipeline.endAccount()
+        pipeline.beginAccount()
+        let next = try #require(pipeline.sessionID)
+        #expect(await pipeline.playbackLease(for: url, owner: next) != nil)
+        pipeline.endAccount()
+    }
+}

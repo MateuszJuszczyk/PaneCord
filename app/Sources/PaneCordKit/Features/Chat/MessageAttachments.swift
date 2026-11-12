@@ -275,6 +275,8 @@ struct EmbedsView: View {
 }
 
 private struct EmbedCard: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var gifFailed = false
     var embed: Embed
     var mentions: [MentionRef]
     var emoji: [CustomEmoji]
@@ -295,7 +297,8 @@ private struct EmbedCard: View {
             AspectFitLayout(natural: natural, maxSize: MediaMetrics.embedImageMax) {
                 ZStack {
                     RemoteImage(request: request(embed.thumbnail, box: AspectFitLayout.fit(natural, in: MediaMetrics.embedImageMax)), cornerRadius: MediaMetrics.radius)
-                    LoopingVideo(url: video.loadURL, cornerRadius: MediaMetrics.radius)
+                    if !reduceMotion && !gifFailed { LoopingVideo(url: video.loadURL, cornerRadius: MediaMetrics.radius) { gifFailed = true } }
+                    else { VideoBox(poster: request(embed.thumbnail, box: AspectFitLayout.fit(natural, in: MediaMetrics.embedImageMax)), video: video.loadURL, natural: natural, maxSize: MediaMetrics.embedImageMax) }
                 }
                 .overlay(alignment: .topLeading) {
                     Text("GIF").font(.system(size: 10, weight: .heavy)).foregroundStyle(.white)
@@ -397,7 +400,8 @@ private struct EmbedCard: View {
         if isVideo, let thumbnail = embed.thumbnail ?? embed.image {
             let natural = CGSize(width: thumbnail.width ?? 16, height: thumbnail.height ?? 9)
             let box = AspectFitLayout.fit(natural, in: MediaMetrics.embedImageMax)
-            let direct = embed.video?.proxyURL.flatMap { MediaPipeline.allowed($0) ? $0 : nil }
+            let external = embed.url.map { !MediaPipeline.allowed($0) && $0.scheme != MediaPipeline.mockScheme } ?? false
+            let direct = external ? nil : embed.video?.proxyURL.flatMap { MediaPipeline.allowed($0) ? $0 : nil }
             VideoBox(poster: request(thumbnail, box: box), video: direct, natural: natural,
                      maxSize: MediaMetrics.embedImageMax, openExternally: direct == nil ? embed.url : nil)
         } else if embed.images.count > 1 {

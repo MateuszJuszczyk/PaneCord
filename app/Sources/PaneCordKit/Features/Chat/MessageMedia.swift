@@ -321,120 +321,167 @@ enum SpoilerPresentation {
 
 // MARK: - Video
 
-/// AVPlayerLayer host. `loop` = gifv behaviour (muted, autoplay, endless); plays only while
-/// in a window, so offscreen rows cost nothing.
+/// Owns asynchronous loading and releases the file only after the player is detached.
+@MainActor final class PlayerOwnership {
+    typealias Loader = @MainActor (URL, UUID?) async -> MediaFileLease?
+    private let loader: Loader
+    private let current: @MainActor (UUID?) -> Bool
+    private let teardown: @MainActor () -> Void
+    private var task: Task<Void, Never>?
+    private var lease: MediaFileLease?
+    private var revision = UUID()
+
+    init(loader: @escaping Loader, current: @escaping @MainActor (UUID?) -> Bool,
+         teardown: @escaping @MainActor () -> Void) {
+        self.loader = loader; self.current = current; self.teardown = teardown
+    }
+    func load(_ source: URL, owner: UUID?, install: @escaping @MainActor (URL?) -> Void) {
+        stop()
+        let token = revision
+        task = Task { [weak self] in
+            guard let self else { return }
+            let lease = await loader(source, owner)
+            guard !Task.isCancelled, revision == token, current(owner) else { return }
+            guard let lease, lease.url.isFileURL else { install(nil); return }
+            self.lease = lease
+            install(lease.url)
+        }
+    }
+    func stop() {
+        revision = UUID(); task?.cancel(); task = nil
+        teardown()
+        lease = nil
+    }
+}
+
+@MainActor func playerOwnership(mockPlayable: @escaping @MainActor (URL) async -> URL? = { await MediaPipeline.shared.playableURL(for: $0) }, teardown: @escaping @MainActor () -> Void) -> PlayerOwnership {
+    PlayerOwnership(loader: { url, owner in
+        if url.scheme == MediaPipeline.mockScheme {
+            guard let local = await mockPlayable(url), local.isFileURL else { return nil }
+            return MediaFileLease(url: local, cleanup: {})
+        }
+        guard let owner else { return nil }
+        return await MediaPipeline.shared.playbackLease(for: url, owner: owner)
+    }, current: { owner in owner == nil || MediaPipeline.shared.isCurrent(owner) }, teardown: teardown)
+}
+
 final class PlayerLayerNSView: NSView {
     private let playerLayer = AVPlayerLayer()
     private var player: AVQueuePlayer?
     private var looper: AVPlayerLooper?
+    private var readyObservation: NSKeyValueObservation?
+    private var itemObservation: NSKeyValueObservation?
     private(set) var source: URL?
-    private var loadTask: Task<Void, Never>?
-
+    var onFailure: (() -> Void)?
+    private lazy var ownership = playerOwnership { [weak self] in
+        guard let self else { return }
+        readyObservation = nil; itemObservation = nil
+        player?.pause(); looper?.disableLooping(); looper = nil
+        playerLayer.player = nil; player = nil; playerLayer.opacity = 0
+    }
     override init(frame: NSRect) {
         super.init(frame: frame)
-        wantsLayer = true
-        layer?.masksToBounds = true
+        wantsLayer = true; layer?.masksToBounds = true
         playerLayer.videoGravity = .resizeAspectFill
         playerLayer.actions = ["bounds": NSNull(), "position": NSNull(), "contents": NSNull()]
-        playerLayer.opacity = 0
-        layer?.addSublayer(playerLayer)
+        playerLayer.opacity = 0; layer?.addSublayer(playerLayer)
     }
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     override func layout() {
-        super.layout()
-        CATransaction.begin(); CATransaction.setDisableActions(true)
-        playerLayer.frame = bounds
-        CATransaction.commit()
+        super.layout(); CATransaction.begin(); CATransaction.setDisableActions(true)
+        playerLayer.frame = bounds; CATransaction.commit()
     }
-
     func configure(source new: URL?, cornerRadius: CGFloat) {
-        layer?.cornerRadius = cornerRadius
-        layer?.cornerCurve = .continuous
+        layer?.cornerRadius = cornerRadius; layer?.cornerCurve = .continuous
         guard new != source else { return }
-        source = new
-        loadTask?.cancel()
-        player?.pause()
-        player = nil; looper = nil
-        playerLayer.player = nil
-        playerLayer.opacity = 0
+        source = new; ownership.stop()
         guard let new else { return }
-        loadTask = Task { @MainActor [weak self] in
-            guard let url = await MediaPipeline.shared.playableURL(for: new), !Task.isCancelled, let self, self.source == new else { return }
-            let item = AVPlayerItem(url: url)
-            let player = AVQueuePlayer()
-            player.isMuted = true
+        let owner = new.scheme == MediaPipeline.mockScheme ? nil : MediaPipeline.shared.sessionID
+        ownership.load(new, owner: owner) { [weak self] url in
+            guard let self else { return }
+            guard let url else { onFailure?(); return }
+            let player = AVQueuePlayer(); player.isMuted = true
             player.preventsDisplaySleepDuringVideoPlayback = false
-            self.looper = AVPlayerLooper(player: player, templateItem: item)
-            self.player = player
-            self.playerLayer.player = player
-            self.observeReady()
-            self.updatePlayback()
-        }
-    }
-
-    private var readyObservation: NSKeyValueObservation?
-    private func observeReady() {
-        readyObservation = playerLayer.observe(\.isReadyForDisplay, options: [.new]) { [weak self] layer, _ in
-            guard layer.isReadyForDisplay else { return }
-            DispatchQueue.main.async {
-                guard let self else { return }
-                let fade = CABasicAnimation(keyPath: "opacity")
-                fade.fromValue = 0; fade.toValue = 1; fade.duration = 0.15
-                self.playerLayer.add(fade, forKey: "fade")
-                self.playerLayer.opacity = 1
+            let looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: url))
+            self.looper = looper
+            itemObservation = looper.observe(\.status, options: [.initial, .new]) { [weak self] looper, _ in
+                guard looper.status == .failed else { return }
+                Task { @MainActor [weak self] in
+                    guard let self, source == new else { return }
+                    ownership.stop()
+                    onFailure?()
+                }
             }
+            self.player = player; playerLayer.player = player
+            readyObservation = playerLayer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] layer, _ in
+                guard layer.isReadyForDisplay else { return }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, playerLayer.isReadyForDisplay else { return }
+                    playerLayer.opacity = 1
+                }
+            }
+            if window != nil { player.play() }
         }
     }
-
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        updatePlayback()
-    }
-    private func updatePlayback() {
-        if window != nil { player?.play() } else { player?.pause() }
+        if window != nil {
+            if player == nil, let source { self.source = nil; configure(source: source, cornerRadius: layer?.cornerRadius ?? 0) }
+            else { player?.play() }
+        } else { ownership.stop() }
     }
 }
 
 struct LoopingVideo: NSViewRepresentable {
     var url: URL?
     var cornerRadius: CGFloat = 0
-    func makeNSView(context: Context) -> PlayerLayerNSView {
-        let view = PlayerLayerNSView(frame: .zero)
-        view.configure(source: url, cornerRadius: cornerRadius)
-        return view
-    }
-    func updateNSView(_ view: PlayerLayerNSView, context: Context) { view.configure(source: url, cornerRadius: cornerRadius) }
+    var onFailure: () -> Void = {}
+    func makeNSView(context: Context) -> PlayerLayerNSView { PlayerLayerNSView(frame: .zero) }
+    func updateNSView(_ view: PlayerLayerNSView, context: Context) { view.onFailure = onFailure; view.configure(source: url, cornerRadius: cornerRadius) }
     static func dismantleNSView(_ view: PlayerLayerNSView, coordinator: ()) { view.configure(source: nil, cornerRadius: 0) }
 }
 
-/// Inline AVKit player with system controls, created only after the user presses play.
 struct InlinePlayer: NSViewRepresentable {
-    @MainActor final class Coordinator { var task: Task<Void, Never>? }
+    @MainActor final class Coordinator {
+        weak var view: AVPlayerView?
+        var observation: NSKeyValueObservation?
+        lazy var ownership = playerOwnership { [weak self] in
+            self?.observation = nil
+            self?.view?.player?.pause(); self?.view?.player = nil
+        }
+        var source: URL?
+    }
     func makeCoordinator() -> Coordinator { Coordinator() }
     var url: URL
+    var status: (Bool?) -> Void
     func makeNSView(context: Context) -> AVPlayerView {
-        let view = AVPlayerView()
-        view.controlsStyle = .inline
-        view.showsFullScreenToggleButton = true
-        context.coordinator.task = Task { @MainActor in
-            guard let playable = await MediaPipeline.shared.playableURL(for: url), !Task.isCancelled else { return }
-            let player = AVPlayer(url: playable)
-            view.player = player
-            player.play()
-        }
+        let view = AVPlayerView(); view.controlsStyle = .inline; view.showsFullScreenToggleButton = true
+        context.coordinator.view = view
         return view
     }
-    func updateNSView(_ view: AVPlayerView, context: Context) {}
-    static func dismantleNSView(_ view: AVPlayerView, coordinator: Coordinator) {
-        coordinator.task?.cancel()
-        coordinator.task = nil
-        view.player?.pause()
-        view.player = nil
+    func updateNSView(_ view: AVPlayerView, context: Context) {
+        let coordinator = context.coordinator
+        guard coordinator.source != url else { return }
+        coordinator.source = url
+        let owner = url.scheme == MediaPipeline.mockScheme ? nil : MediaPipeline.shared.sessionID
+        coordinator.ownership.load(url, owner: owner) { [weak view] local in
+            guard let local, let view else { status(false); return }
+            let item = AVPlayerItem(url: local)
+            coordinator.observation = item.observe(\.status, options: [.initial, .new]) { item, _ in
+                let state = item.status
+                Task { @MainActor in
+                    guard coordinator.source == url, view.player?.currentItem === item else { return }
+                    if state == .failed { status(false) }
+                    else if state == .readyToPlay { status(true) }
+                }
+            }
+            let player = AVPlayer(playerItem: item); view.player = player; player.play()
+        }
     }
+    static func dismantleNSView(_ view: AVPlayerView, coordinator: Coordinator) { coordinator.ownership.stop(); coordinator.source = nil }
 }
 
-/// Video attachment: poster frame with a play button, then inline playback.
 struct VideoBox: View {
     var poster: MediaRequest?
     var video: URL?
@@ -443,33 +490,33 @@ struct VideoBox: View {
     var cornerRadius: CGFloat = 8
     var openExternally: URL?
     @State private var playing = false
-
+    @State private var status: Bool? = nil
+    private var canPlay: Bool { video.map { MediaPipeline.allowed($0) || ($0.scheme == MediaPipeline.mockScheme && MediaPipeline.mockSchemeEnabled) } ?? false }
     var body: some View {
         AspectFitLayout(natural: natural, maxSize: maxSize) {
             ZStack {
+                RemoteImage(request: poster, cornerRadius: cornerRadius)
                 if playing, let video {
-                    InlinePlayer(url: video)
+                    InlinePlayer(url: video) { result in status = result }
                         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                } else {
-                    RemoteImage(request: poster, cornerRadius: cornerRadius)
-                    if openExternally != nil || video?.scheme == MediaPipeline.mockScheme {
-                        PlayBadge()
-                    } else {
-                        Text("Inline playback unavailable")
-                            .font(.caption.weight(.medium))
-                            .padding(8)
-                            .background(.regularMaterial, in: Capsule())
+                    if status == nil { ProgressView().controlSize(.small) }
+                    if status == false {
+                        Button("Playback failed — Retry") { playing = false; status = nil; DispatchQueue.main.async { playing = true } }
+                            .padding(8).background(.regularMaterial, in: Capsule())
                     }
+                } else if openExternally != nil || canPlay {
+                    Button {
+                        if let openExternally { ExternalURLRouter.shared.open(openExternally) }
+                        else { status = nil; playing = true }
+                    } label: { PlayBadge() }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(openExternally != nil ? "Open video in browser" : "Play video")
                 }
-            }
-            .contentShape(Rectangle())
-            .onTapGesture {
-                if let openExternally { ExternalURLRouter.shared.open(openExternally) } else if video?.scheme == MediaPipeline.mockScheme { playing = true }
+                else { Text("Inline playback unavailable").font(.caption.weight(.medium)).padding(8).background(.regularMaterial, in: Capsule()) }
             }
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(openExternally != nil ? "Video, click to open" : (video?.scheme == MediaPipeline.mockScheme ? "Video, click to play" : "Inline video playback unavailable"))
-        .accessibilityAddTraits(.isButton)
+        .onChange(of: video) { _, _ in playing = false; status = nil }
+        .accessibilityLabel(openExternally != nil ? "Video, click to open" : (canPlay ? "Video, click to play" : "Inline video playback unavailable"))
     }
 }
 

@@ -146,7 +146,9 @@ final class MediaPipeline: @unchecked Sendable {
     private let diskRoot: URL?
     private var generation = UUID()
     private var active = false
-    private var playbackFiles: [UUID: URL] = [:]
+    private var playbackFiles: [UUID: (url: URL, bytes: Int)] = [:]
+    private let playbackLeaseLimit = 8
+    private let playbackByteLimit = 256 << 20
     private var byteTasks: [UUID: Task<Data?, Never>] = [:]
     private let beforeCacheWrite: (@Sendable () async -> Void)?
     private let downloader: (@Sendable (URL, Int) async -> Data?)?
@@ -173,7 +175,7 @@ final class MediaPipeline: @unchecked Sendable {
     private func endAccountLocked() {
         active = false
         generation = UUID()
-        let files = Array(playbackFiles.values)
+        let files = playbackFiles.values.map(\.url)
         playbackFiles.removeAll()
         if !files.isEmpty {
             diskQueue.async { files.forEach { try? FileManager.default.removeItem(at: $0) } }
@@ -230,7 +232,7 @@ final class MediaPipeline: @unchecked Sendable {
 
     deinit {
         memoryPressure?.cancel()
-        let files = Array(playbackFiles.values)
+        let files = playbackFiles.values.map(\.url)
         diskQueue.async { files.forEach { try? FileManager.default.removeItem(at: $0) } }
         // Only this instance's currently owned namespace; never scan cache roots.
         if let disk { diskQueue.async { disk.purge() } }
@@ -460,7 +462,6 @@ final class MediaPipeline: @unchecked Sendable {
 
     /// Creates a private, non-cache file. The caller must retain the lease until the player
     /// and its observers are torn down. Account invalidation also schedules its deletion.
-    /// Remote playback remains disabled until the UI owns this lease for its full lifetime.
     func playbackLease(for url: URL, owner: UUID) async -> MediaFileLease? {
         guard isCurrent(owner), let bytes = await data(for: url, limit: 100 << 20, expectedOwner: owner),
               !Task.isCancelled, isCurrent(owner) else { return nil }
@@ -470,17 +471,22 @@ final class MediaPipeline: @unchecked Sendable {
             lock.withLock {
                 guard active, generation == owner, !Task.isCancelled else { continuation.resume(returning: false); return }
                 diskQueue.async { [self] in
-                    guard isCurrent(owner) else { continuation.resume(returning: false); return }
+                    let reserved = lock.withLock { () -> Bool in
+                        guard active, generation == owner, playbackFiles.count < playbackLeaseLimit,
+                              bytes.count <= playbackByteLimit - playbackFiles.values.reduce(0, { $0 + $1.bytes }) else { return false }
+                        playbackFiles[id] = (file, bytes.count)
+                        return true
+                    }
+                    guard reserved else { continuation.resume(returning: false); return }
                     do {
                         try bytes.write(to: file, options: .atomic)
-                        let accepted = lock.withLock { () -> Bool in
-                            guard active, generation == owner else { return false }
-                            playbackFiles[id] = file
-                            return true
-                        }
+                        let accepted = isCurrent(owner)
                         if !accepted { try? FileManager.default.removeItem(at: file) }
                         continuation.resume(returning: accepted)
-                    } catch { continuation.resume(returning: false) }
+                    } catch {
+                        lock.withLock { _ = playbackFiles.removeValue(forKey: id) }
+                        continuation.resume(returning: false)
+                    }
                 }
             }
         }
@@ -492,7 +498,7 @@ final class MediaPipeline: @unchecked Sendable {
 
     private func releasePlaybackFile(_ id: UUID) {
         lock.withLock {
-            guard let file = playbackFiles.removeValue(forKey: id) else { return }
+            guard let file = playbackFiles.removeValue(forKey: id)?.url else { return }
             diskQueue.async { try? FileManager.default.removeItem(at: file) }
         }
     }
