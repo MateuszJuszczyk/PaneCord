@@ -1,6 +1,6 @@
 # B6 synthetic baseline and bounded B6a batching
 
-B6a adds ordered channel-message batch mutation with one final timeline commit. No table diff, timeline eviction/window cap, height-key change, LRU, image-budget change or media optimization is implemented.
+B6a adds ordered channel-message batch mutation with one final timeline commit. The next bounded step adds incremental table operations and identity/version/layout/width height entries; timeline retention and media budgets are separate work.
 
 ## Reproduce without launching the app
 
@@ -75,3 +75,41 @@ Passed `./scripts/swiftw build --package-path app/PaneCordCore`, `./scripts/swif
 ## B6a validation
 
 Passed full Swift builds and tests for `app/PaneCordCore` (5 tests reported, including 2 skipped opt-in network checks) and `app` (110 tests), plus the explicit baseline (3 tests). The full app suite includes the original-reducer oracle, ordered batch/sequential equivalence, nonce echo followed by edit with late send success/failure, deletion during overlapping history/send snapshots with and without an echo, and actual ChangeBatch consume commit counts. `bash -n scripts/performance-baseline.sh` and `git diff --check` passed. Existing CLT linker search-path warnings remain. Rust/FFI was unchanged and was not rebuilt. No app/browser/window launch, account/network/Keychain/cache inspection, screenshot, commit, push or subdelegation was performed.
+
+## B6a incremental table and bounded height versions (2026-11-12)
+
+Working tree based on `main` at `8d637f5`, before the independently implemented timeline/media budgets. The baseline explicitly sets `messageLimit: 10_000` to preserve this workload when the production cap is integrated. The exact `./scripts/performance-baseline.sh` command, same 10,000-message / three-by-100-reaction fixture and Debug toolchain, produced:
+
+```text
+B6_PHASES reactionMutation=0.310370084 seconds tableUpdates=1.479706708 seconds
+B6_TEST_PROCESS peakRSSBytes=201064448
+B6_BASELINE messages=10000 batches=3 changes=300 elapsed=32.007110417 seconds rowInsertion=0 rowRemoval=0 rowReload=3 tableDiff=3 consume=0 timelineCommit=4 tableUpdate=4 tableReload=1 visibleReload=0 heightCalculation=500
+```
+
+Compared with the previous ordered-batch observation above: commits remain 4; full reload calls decrease from 4 to 1, replaced by 3 targeted row-reload calls. Height calculations remain 500. The new counters count API transactions, not individual rows. Table phase was 1.4797 s versus 0.7937 s previously, total 32.0071 s versus 31.4499 s; these separate, contended Debug observations do not establish a timing or RSS improvement. In particular, this fixture does not demonstrate fewer sizing misses: its changed rows still require sizing. Repeated explicit sizing hits the cache, and a separate 1,000-edit regression verifies retained entries stay bounded by live row count. This is row-sizer/cache and table-operation evidence, not real scrolling, rendered-window performance, idle CPU or frame pacing.
+
+`MessageListPlan` is a pure old/final-coordinate plan. Unique surviving IDs must retain relative order. Removed rows use old indexes, inserted/reloaded rows use final indexes. Final items are published before a single AppKit begin/end structural transaction; targeted reload and height invalidation follow it. Equality includes grouping flags, so affected surviving grouping neighbors reload. Pending-to-echo identity replacement is remove/insert. Day separators participate in the same identity plan. Full reload remains for channel changes, explicit `.reload` resets, duplicate identities, reordered surviving identities, and same-revision density/layout changes. Context/profile-only changes refresh visible views and invalidate heights; context changes delivered alongside timeline revisions refresh all surviving rows.
+
+Height entries retain only stable row ID, local row version, density and width plus height; they never retain a TimelineItem/message in a key. Each identity owns at most one current entry, overwritten on a width change, plus at most one stale height during live resize. Row changes/deletions prune obsolete versions and stale entries; full resize completion drops stale heights. Duplicate-ID fallback disables height-cache reuse. Spoiler reveal invalidates both height sets and preserves the anchor or pinned bottom. The measuring hosting controller returns to EmptyView after each measurement, and the table delegate clears removed/offscreen hosting cells before AppKit retains them for reuse; viewFor installs the next row. These paths do not retain an obsolete hidden media row. This does not impose any timeline/media budget or prove all SwiftUI/AppKit reuse storage has released its allocations.
+
+Anchoring retains the surviving row and its offset; when that row is deleted, the next surviving old row (otherwise a previous row) supplies the anchor. If no old row survives, there is no anchor to restore. Document-edge clamping, short conversations and changed geometry can prevent exact offsets. Tests exercise unwindowed AppKit counts and geometry, not visual behavior in a rendered window, live-resize gestures, animations, light/dark appearance or media flicker. Those remain manual verification work; no app/browser/window launch, private data, network, Keychain or user-cache inspection was performed.
+
+Validation after integration with the independent retention/media working-tree changes: both Swift packages built; PaneCordCore reported 5 passing tests (2 opt-in network checks skipped), and the complete app suite passed 124 tests in 23 suites. The final app build/test used `--scratch-path /tmp/panecord-b6a-incremental-build` to avoid other agents' SwiftPM locks. The 1,000-edit controller test yields periodically so it does not starve unrelated MainActor session tests. An earlier concurrent intermediate full-suite run had retention/session failures; the final complete run passed. Existing CLT linker-path and Text concatenation deprecation warnings remain. `git diff --check` passed. No Rust/FFI or generated bridge change was made by this step; no commit, push or subdelegation was performed.
+
+Final repeat after hosting-cell cleanup and the explicit cap override, using the same workload with only a separate SwiftPM scratch directory:
+
+```sh
+PANECORD_PERF_BASELINE=1 /usr/bin/time -l ./scripts/swiftw test --package-path app --scratch-path /tmp/panecord-b6a-incremental-build --filter PerformanceBaselineTests
+```
+
+```text
+B6_PHASES reactionMutation=0.340051834 seconds tableUpdates=1.485757083 seconds
+B6_TEST_PROCESS peakRSSBytes=206962688
+B6_BASELINE messages=10000 batches=3 changes=300 elapsed=31.882986584 seconds rowInsertion=0 rowRemoval=0 rowReload=3 tableDiff=3 consume=0 timelineCommit=4 tableUpdate=4 tableReload=1 visibleReload=0 heightCalculation=500
+```
+
+All 3 baseline tests passed. The counter result is unchanged from the exact-script run. Build was 0.38 s; outer wall time 34.21 s and maximum RSS 207,011,840 bytes describe SwiftPM/test scope, not app memory. Concurrent independent work makes elapsed/RSS observations unsuitable for a controlled performance claim.
+
+## Integrated memory changes after these measurements
+
+The independent retention/media batches now cap normal timelines at 1500 sent rows and target eight retained channels with delivery/in-flight exceptions; the 10k harness explicitly overrides that cap. The decoded cache target is now 64 MiB with a separate 64 MiB animation lease budget. See timeline-retention.md and media-budget.md. Historical 192 MiB/uncapped notes above describe the original baseline, not current production defaults. These changes do not establish a total-process memory bound.

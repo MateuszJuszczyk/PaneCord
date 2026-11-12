@@ -176,3 +176,7 @@ Domyślnie Swift zachowuje do 1500 wysłanych wiadomości na kanał plus niewys�
 ### B6b — budżety mediów
 
 Docelowy cache dekodowanych obrazów wynosi 64 MiB; osobny współdzielony budżet 64 MiB klatek animacji jest zwalniany dopiero po ostatnim właścicielu dekodowanego obrazu. Przy braku miejsca animacja przechodzi do pojedynczej klatki. Do czterech pobrań działa równolegle; anulowanie jednego konsumenta nie przerywa pracy dla pozostałych. Szczegóły i ograniczenia: [media-budget.md](media-budget.md). Nie jest to limit całego RSS aplikacji.
+
+### B6a — przyrostowe aktualizacje tabeli
+
+Zwykłe dodania, usunięcia i zmiany treści aktualizują konkretne wiersze NSTableView. Pełne reloady pozostają dla resetu/kanału, niejednoznacznych ID, zmiany kolejności istniejących wierszy i gęstości. Cache wysokości nie zatrzymuje całych obiektów wiadomości i usuwa stare rewizje. Syntetyczny scenariusz daje jeden pełny reload zamiast czterech; liczba pomiarów wysokości pozostaje 500. Nie jest to pomiar płynności przewijania na ekranie.

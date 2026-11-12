@@ -5,9 +5,13 @@ import os
 enum PerformanceTrace {
     static let log = OSLog(subsystem: "app.panecord.PaneCord", category: .pointsOfInterest)
     enum Operation: String, CaseIterable {
-        case consume, timelineCommit, tableUpdate, tableReload, visibleReload, heightCalculation
+        case rowInsertion, rowRemoval, rowReload, tableDiff, consume, timelineCommit, tableUpdate, tableReload, visibleReload, heightCalculation
         var name: StaticString {
             switch self {
+            case .rowInsertion: "Table insert rows"
+            case .rowRemoval: "Table remove rows"
+            case .rowReload: "Table reload rows"
+            case .tableDiff: "Table incremental update"
             case .consume: "Session consume"
             case .timelineCommit: "Timeline commit"
             case .tableUpdate: "Table update"

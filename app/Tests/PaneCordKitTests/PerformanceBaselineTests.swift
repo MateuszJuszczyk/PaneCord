@@ -54,7 +54,7 @@ private struct StressService: DiscordClientService {
         let start = ContinuousClock.now
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!
-        let timeline = ChannelTimeline(channelID: MockStress.channelID, service: StressService(), pageSize: 10_000, calendar: calendar)
+        let timeline = ChannelTimeline(channelID: MockStress.channelID, service: StressService(), pageSize: 10_000, calendar: calendar, messageLimit: 10_000)
         await timeline.loadInitial()
         let controller = MessageListController()
         let context = RowContext(density: .cozy, accent: .system, meID: nil, roleColors: [:], displayNames: [:])
@@ -88,7 +88,7 @@ private struct StressService: DiscordClientService {
         #expect(timeline.messages.filter { !$0.reactions.isEmpty }.count == 300)
         #expect(PerformanceTrace.counts?[.timelineCommit] == 4)
         #expect(PerformanceTrace.counts?[.tableUpdate] == 4)
-        #expect(PerformanceTrace.counts?[.tableReload] == 4)
+        #expect(PerformanceTrace.counts?[.tableReload] == 1)
         let counts = PerformanceTrace.Operation.allCases.map { "\($0.rawValue)=\(PerformanceTrace.counts?[$0, default: 0] ?? 0)" }.joined(separator: " ")
         print("B6_PHASES reactionMutation=\(mutationElapsed) tableUpdates=\(tableElapsed)")
         var usage = rusage()

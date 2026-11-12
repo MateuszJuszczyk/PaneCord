@@ -52,13 +52,15 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     private var topInset: CGFloat = 0
     private var minOriginY: CGFloat { -(topInset + topPadding) }
     /// True while the user is parked at the newest message; kept across programmatic changes.
-    private var pinnedToBottom = true
+    private(set) var pinnedToBottom = true
     private var isAdjusting = false
     private var isAnimatingToBottom = false
 
-    private struct HeightKey: Hashable { let item: TimelineItem; let layout: Density }
-    private var heights: [HeightKey: CGFloat] = [:]
-    private var staleHeights: [HeightKey: CGFloat] = [:]
+    private struct HeightKey: Hashable { let id: TimelineItem.ID; let revision: Int; let layout: Density; let width: CGFloat }
+    private var rowVersions: [TimelineItem.ID: Int] = [:]
+    var retainedHeightCount: Int { heights.count + staleHeights.count }
+    private var heights: [TimelineItem.ID: (key: HeightKey, height: CGFloat)] = [:]
+    private var staleHeights: [TimelineItem.ID: CGFloat] = [:]
     private var measuredWidth: CGFloat = 0
     private let sizer = NSHostingController(rootView: AnyView(EmptyView()))
     private static let cellID = NSUserInterfaceItemIdentifier("MessageCell")
@@ -125,6 +127,9 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
             channelID = newChannel
             revision = newRevision
             items = newItems
+            rowVersions = Dictionary(newItems.map { ($0.id, 0) }, uniquingKeysWith: { first, _ in first })
+            heights.removeAll()
+            staleHeights.removeAll()
             reloadTable()
             applyInsets()
             scrollToBottom(animated: false)
@@ -134,23 +139,74 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
 
         if newRevision == revision {
             if layoutChanged {
+                let atBottom = pinnedToBottom
                 let anchor = captureAnchor()
                 heights.removeAll()
+                staleHeights.removeAll()
                 reloadTable()
                 applyInsets()
-                restore(anchor)
+                if atBottom { scrollToBottom(animated: false) } else { restore(anchor) }
             } else if contextChanged {
+                let atBottom = pinnedToBottom
+                let anchor = captureAnchor()
+                heights.removeAll()
+                staleHeights.removeAll()
                 reloadVisibleCells()
+                tableView.noteHeightOfRows(withIndexesChanged: IndexSet(items.indices))
+                applyInsets()
+                if atBottom { scrollToBottom(animated: false) } else { restore(anchor) }
             }
             return
         }
 
         let wasAtBottom = pinnedToBottom
-        let anchor = captureAnchor()
+        var anchor = captureAnchor()
+        if let captured = anchor, !newItems.contains(where: { $0.id == captured.itemID }),
+           let oldIndex = items.firstIndex(where: { $0.id == captured.itemID }) {
+            let survivors = Set(newItems.map(\.id))
+            let candidates = Array(items.indices.suffix(from: oldIndex)) + Array(items.indices.prefix(oldIndex).reversed())
+            if let row = candidates.first(where: { survivors.contains(items[$0].id) }) {
+                let offset = tableView.rect(ofRow: row).minY - clip.bounds.minY - topInset
+                anchor = ScrollAnchor(itemID: items[row].id, offset: Double(offset))
+            }
+        }
         let wasEmpty = items.isEmpty
         revision = newRevision
+        let plan = change == .reload ? nil : MessageListPlan.make(old: items, new: newItems)
+        let previous = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        rowVersions = Dictionary(newItems.map { item in
+            (item.id, (rowVersions[item.id] ?? 0) + (previous[item.id] == item ? 0 : 1))
+        }, uniquingKeysWith: { first, _ in first })
+        heights = heights.filter { rowVersions[$0.key] == $0.value.key.revision && !contextChanged }
+        let unchangedIDs = Set(newItems.filter { previous[$0.id] == $0 }.map(\.id))
+        staleHeights = staleHeights.filter { unchangedIDs.contains($0.key) && !contextChanged }
+        // Publish the final data source before AppKit's atomic structural transaction.
         items = newItems
-        reloadTable()
+        if let plan {
+            let trace = PerformanceTrace.begin(.tableDiff)
+            tableView.beginUpdates()
+            if !plan.removals.isEmpty {
+                let operation = PerformanceTrace.begin(.rowRemoval)
+                tableView.removeRows(at: plan.removals, withAnimation: [])
+                PerformanceTrace.end(.rowRemoval, operation)
+            }
+            if !plan.insertions.isEmpty {
+                let operation = PerformanceTrace.begin(.rowInsertion)
+                tableView.insertRows(at: plan.insertions, withAnimation: [])
+                PerformanceTrace.end(.rowInsertion, operation)
+            }
+            tableView.endUpdates()
+            let reloads = contextChanged ? IndexSet(items.indices) : plan.reloads
+            if !reloads.isEmpty {
+                let operation = PerformanceTrace.begin(.rowReload)
+                tableView.reloadData(forRowIndexes: reloads, columnIndexes: IndexSet(integer: 0))
+                tableView.noteHeightOfRows(withIndexesChanged: reloads)
+                PerformanceTrace.end(.rowReload, operation)
+            }
+            PerformanceTrace.end(.tableDiff, trace)
+        } else {
+            reloadTable()
+        }
         applyInsets()
 
         switch change {
@@ -274,7 +330,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         let atBottom = pinnedToBottom
         let anchor = captureAnchor()
         if abs(clip.bounds.width - measuredWidth) > 0.5 {
-            staleHeights.merge(heights) { new, _ in new }
+            for (id, entry) in heights { staleHeights[id] = entry.height }
             heights.removeAll(keepingCapacity: true)
             measuredWidth = clip.bounds.width
         }
@@ -325,11 +381,13 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         // Defer AppKit layout out of the SwiftUI button action/update transaction.
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
+            let atBottom = self.pinnedToBottom
             let anchor = self.captureAnchor()
             self.heights.removeAll(keepingCapacity: true)
             self.staleHeights.removeAll(keepingCapacity: true)
             self.tableView.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<self.items.count))
-            self.restore(anchor)
+            self.applyInsets()
+            if atBottom { self.scrollToBottom(animated: false) } else { self.restore(anchor) }
         }
     }
 
@@ -344,22 +402,28 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
             heights.removeAll(keepingCapacity: true)
             measuredWidth = width
         }
-        let key = HeightKey(item: items[row], layout: rowContext.layoutKey)
-        if let cached = heights[key] { return cached }
-        if scrollView.inLiveResize, let stale = staleHeights[key], !tableView.rows(in: clip.bounds).contains(row) { return stale }
+        let key = HeightKey(id: items[row].id, revision: rowVersions[items[row].id] ?? 0, layout: rowContext.layoutKey, width: width)
+        let uniqueIdentities = rowVersions.count == items.count
+        if uniqueIdentities, let cached = heights[key.id], cached.key == key { return cached.height }
+        if uniqueIdentities, scrollView.inLiveResize, let stale = staleHeights[key.id], !tableView.rows(in: clip.bounds).contains(row) { return stale }
         sizer.rootView = AnyView(MessageRowView(item: items[row], context: rowContext, actions: actions))
         let trace = PerformanceTrace.begin(.heightCalculation)
         defer { PerformanceTrace.end(.heightCalculation, trace) }
         let height = ceil(sizer.sizeThatFits(in: NSSize(width: width, height: .greatestFiniteMagnitude)).height)
-        heights[key] = max(height, 1)
-        return heights[key]!
+        // The measuring host must not keep a hidden media-bearing row alive.
+        sizer.rootView = AnyView(EmptyView())
+        if uniqueIdentities {
+            heights[key.id] = (key, max(height, 1))
+            staleHeights.removeValue(forKey: key.id)
+        }
+        return max(height, 1)
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard row < items.count, let rowContext else { return nil }
         let root = MessageRowView(item: items[row], context: rowContext, actions: actions)
         if let cell = tableView.makeView(withIdentifier: Self.cellID, owner: nil) as? HostingCell {
-            cell.host.rootView = root
+            cell.host.rootView = AnyView(root)
             return cell
         }
         let cell = HostingCell(root: root)
@@ -367,14 +431,20 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         return cell
     }
 
+    func tableView(_ tableView: NSTableView, didRemove rowView: NSTableRowView, forRow row: Int) {
+        // AppKit may retain removed/offscreen cells in its reuse pool. Release their
+        // SwiftUI media consumers until viewFor installs the next row.
+        for case let cell as HostingCell in rowView.subviews { cell.host.rootView = AnyView(EmptyView()) }
+    }
+
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
 }
 
 final class HostingCell: NSTableCellView {
-    let host: NSHostingView<MessageRowView>
+    let host: NSHostingView<AnyView>
 
     init(root: MessageRowView) {
-        host = NSHostingView(rootView: root)
+        host = NSHostingView(rootView: AnyView(root))
         super.init(frame: .zero)
         host.sizingOptions = []
         host.translatesAutoresizingMaskIntoConstraints = false
