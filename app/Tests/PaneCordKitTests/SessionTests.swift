@@ -176,3 +176,23 @@ private final class OfflineOnce: HttpTransport, @unchecked Sendable {
     session.signOut()
     #expect(try credentials.load() == nil)
 }
+
+@MainActor @Test func messageBatchConsumeCommitsOnceAndRejectsStaleEpoch() async throws {
+    let session = AppSession(credentials: MemoryCredentials())
+    let model = AppModel(service: MockDiscordClient(), persistsAppearance: false)
+    await model.select(channel: 9)
+    let timeline = try #require(model.selectedTimeline)
+    let revision = timeline.revision
+    let message = MessageView(id: 999, channelId: 9, guildId: nil,
+        author: MessageAuthor(id: 1, username: "fixture", displayName: "Fixture", avatarUrl: nil, bot: false),
+        content: "synthetic", timestampMs: 1000, editedMs: nil, nonce: nil,
+        kind: 0, flags: 0, systemText: nil, hideContent: false, mentionsEveryone: false, mentionsMe: false,
+        attachments: [], embeds: [], reactions: [], stickers: [], reply: nil, forward: nil,
+        mentions: [], customEmoji: [], components: [])
+    let ops: [MessageOp] = [.upsert(message: message), .remove(id: 999), .upsert(message: message)]
+    session.consume(ChangeBatch(epoch: 1, seq: 1, changes: [.messages(channel: 9, ops: ops)]), model: model)
+    #expect(timeline.revision == revision + 1)
+    #expect(timeline.messages.contains { $0.id == 999 })
+    session.consume(ChangeBatch(epoch: 0, seq: 2, changes: [.messages(channel: 9, ops: [.remove(id: 999)])]), model: model)
+    #expect(timeline.revision == revision + 1)
+}

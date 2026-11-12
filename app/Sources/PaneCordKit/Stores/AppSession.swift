@@ -195,13 +195,13 @@ public final class AppSession {
                 Task { await model.refreshAccount() }
             case .messages(let channel, let ops):
                 guard channel == model.selectedChannelID else { continue }
-                for op in ops {
+                model.selectedTimeline?.apply(ops.compactMap { op in
                     switch op {
-                    case .upsert(let message): model.selectedTimeline?.receive(CoreDiscordClient.message(message))
-                    case .remove(let id): model.selectedTimeline?.remove(id: id)
-                    default: break
+                    case .upsert(let message): return .upsert(CoreDiscordClient.message(message))
+                    case .remove(let id): return .remove(id)
+                    default: return nil
                     }
-                }
+                })
             case .authInvalid:
                 _ = resetAttempt()
                 self.model = nil

@@ -85,7 +85,7 @@ public final class AppModel {
                 await select(scope: .home)
                 await select(channel: MockStress.channelID)
                 for batch in 0..<3 {
-                    for message in MockStress.reactions(batch: batch) { selectedTimeline?.receive(message) }
+                    selectedTimeline?.apply(MockStress.reactions(batch: batch).map { .upsert($0) })
                     await Task.yield()
                 }
                 return

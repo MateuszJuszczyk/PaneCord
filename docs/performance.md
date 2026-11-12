@@ -1,6 +1,6 @@
-# B6 preparation: synthetic baseline
+# B6 synthetic baseline and bounded B6a batching
 
-This change adds measurement only. No diff, timeline eviction/window cap, height-key change, LRU, image-budget change or media optimization is implemented.
+B6a adds ordered channel-message batch mutation with one final timeline commit. No table diff, timeline eviction/window cap, height-key change, LRU, image-budget change or media optimization is implemented.
 
 ## Reproduce without launching the app
 
@@ -14,7 +14,7 @@ The script prints the toolchain/OS, then runs `PANECORD_PERF_BASELINE=1 /usr/bin
 
 The DEBUG fixture consists of exactly 10,000 ascending synthetic messages with fixed dates, a synthetic author, plain text, no attachments, avatar URLs, credentials, transport or session. Three reproducible batches change 100 distinct messages each. Batches 0–99 cover disjoint sets; subsequent cycles increase reaction counts. The baseline uses an isolated service double and a UTC calendar; it does not instantiate AppSession or use the app's startup path, Keychain, network, media cache or user data.
 
-The test loads a real ChannelTimeline with page size 10,000, calls `receive` for each of 300 changes, and delivers one MessageListController update initially and after each batch (four total). It instantiates AppKit/SwiftUI rows in the test process with no window and no application launch. Geometry is deliberately unwindowed: the existing height delegate falls back to 700-point width. It then requests rows 1–100 twice and verifies the second pass does not calculate heights again. Table layout may request additional heights; their exact count is reported, not asserted across OS releases. This is a reproducible algorithm/row-sizing workload, not a scrolling benchmark. Mutation phase includes synthetic batch generation; table phase includes synchronous layout/sizing inside update. Total elapsed excludes compilation, but includes fixture load and controller construction.
+The test loads a real ChannelTimeline with page size 10,000, calls `apply` once for each ordered 100-upsert batch (300 changes total), and delivers one MessageListController update initially and after each batch (four total). It instantiates AppKit/SwiftUI rows in the test process with no window and no application launch. Geometry is deliberately unwindowed: the existing height delegate falls back to 700-point width. It then requests rows 1–100 twice and verifies the second pass does not calculate heights again. Table layout may request additional heights; their exact count is reported, not asserted across OS releases. This is a reproducible algorithm/row-sizing workload, not a scrolling benchmark. Mutation phase includes synthetic batch generation; table phase includes synchronous layout/sizing inside update. Total elapsed excludes compilation, but includes fixture load and controller construction.
 
 `getrusage(RUSAGE_SELF).ru_maxrss` reports the **test process lifetime peak RSS in bytes on macOS**, sampled after the workload; it is not current RSS, a delta, or app RSS. `/usr/bin/time -l` wraps SwiftPM and may report a compiler/child high-water mark; its maximum RSS must not be attributed to PaneCord or to the test workload. No CPU idle, startup, live-session memory, 120 Hz frame pacing, Instruments trace or rendered-window measurement was performed.
 
@@ -39,6 +39,18 @@ B6_BASELINE messages=10000 batches=3 changes=300 elapsed=47.6723275 seconds cons
 
 Both tests passed again. Build: 31.90 seconds; outer time: 95.78 seconds; outer maximum RSS: 1,171,013,632 bytes (build/tool process scope). The outer time also includes SwiftPM overhead/waiting. These are two pre-optimization observations, not a before/after improvement claim. A package build/test was also queued on this host; neither run is an idle-host microbenchmark. Timing variation is expected. The 17.21-second reaction phase supports investigating repeated commits before table diffing; the remainder includes initial timeline loading, construction and explicit sizing and must not be attributed to table updates.
 
+## B6a captured result (2026-11-12)
+
+Working tree based on `main` at `1c237b7`, same Debug toolchain/host and exact 10,000-message, three-by-100-reaction fixture above, using the real ordered batch API. Command: `./scripts/performance-baseline.sh`.
+
+```text
+B6_PHASES reactionMutation=0.311455625 seconds tableUpdates=0.793709666 seconds
+B6_TEST_PROCESS peakRSSBytes=178913280
+B6_BASELINE messages=10000 batches=3 changes=300 elapsed=31.449901375 seconds consume=0 timelineCommit=4 tableUpdate=4 tableReload=4 visibleReload=0 heightCalculation=500
+```
+
+The pre-change phase-timed observation remains above: 301 commits, reaction mutation 17.211796333 s, table updates 0.743227584 s, total 47.6723275 s. B6a performs four commits (initial load plus three batches); table reload and height calculation counts remain four and 500. Reaction mutation measured 0.3115 s in this observation. This is an algorithmic test-process comparison, with ordinary host/build contention, not a controlled statistical speedup or a 120 Hz/frame-pacing claim. Initial fixture/controller/row sizing work still dominates the remaining total. All three baseline tests passed. Build took 32.58 s; outer wall time 66.01 s and maximum RSS 1,168,850,944 bytes describe SwiftPM/build/test scope, not app memory. No memory-budget improvement is claimed.
+
 ## Signposts and privacy
 
 `PerformanceTrace` uses `os_signpost` in the points-of-interest category, subsystem `app.panecord.PaneCord`. Intervals cover AppSession.consume (including rejected batches), ChannelTimeline.commit, table update, full/visible reload and actual `sizeThatFits` cache misses. Each interval has a static name and generated signpost ID; it never accepts message text, user/channel/message IDs, tokens or payload metadata. Disabled signposts return an invalid ID. DEBUG counters are MainActor isolated and nil by default; tests explicitly enable/reset them. No file logger or telemetry is added. Consume is instrumented but deliberately **not exercised or measured** by this baseline (`consume=0`): the harness bypasses the real session and bridge.
@@ -47,12 +59,19 @@ Both tests passed again. Build: 31.90 seconds; outer time: 95.78 seconds; outer 
 
 `-PaneCordMock YES -PaneCordMockStress YES` (DEBUG builds only) selects a dedicated synthetic DM, loads all 10,000 messages and applies three batches of 100 reactions, yielding between batches. Both explicit mock mode and the stress flag are required; the stress flag alone cannot select a service or enable a real-session path. AppModel additionally requires an actual MockDiscordClient before using the preset. Release builds reject the guard and omit fixture generation. This preset was not launched in this batch; automated evidence comes from the test process. The synthetic channel is separate from ordinary generated mock history. There is no timer or autonomous ongoing traffic.
 
-## Next bounded B6a experiment and B6b concerns
+## B6a implementation and B6b concerns
 
-The baseline exposes 300 full timeline builds/sorts for 300 reaction changes, even with only three observed table deliveries. Start with a bounded batch-upsert API that preserves current nonce/deletion/ordering semantics but commits once per incoming messages operation batch; retain single-message behavior and add equivalence tests for duplicates, remove/upsert order and grouping neighbors. Re-run this harness using the same 300 mutations and compare commit counts and elapsed phases. This is a recommendation only, not implemented here. Follow with the planned ID/revision table diff and height-key work, with anchor/grouping correctness tests; the present four full reloads and height counts establish the pre-change behavior.
+`ChannelTimeline.apply` reduces ordered upsert/remove operations using batch-local ID/nonce indexes and stable slots, then sorts and builds grouping once if any operation would have committed. Single `receive`/`remove` calls use the same reducer. Index construction and final materialization still take O(n) space/work per batch; ordinary unique-ID upserts use indexed lookup per operation. Stable per-ID ranks preserve the legacy first-match order even for conflicting sent nonces, without an intermediate sort. This is not a retained-index or memory-bound redesign. Missing deletes and tombstone-rejected upserts still do not publish; snapshot tombstones and optimistic nonce confirmations update during reduction. The final change hint matches the last effective sequential operation. `AppSession.consume` maps each selected-channel `.messages` operation array to this API in order; reset/epoch handling and ignored bridge operations retain their existing behavior. The explicit mock stress preset and baseline also use this API.
+
+Regression coverage compares mixed batches with sequential calls and a copy of the original reduction rules, including duplicate IDs/nonces, pending replacements, remove/upsert order and grouping. Controlled snapshot/send tests cover tombstone rejection and late send success/failure after nonce echo/edit/delete; a real `AppSession.consume` test checks one revision for a mixed message batch and rejection of a stale epoch. The harness continues to bypass AppSession (`consume=0`); its timings measure timeline mutation and row work only. Follow with the planned ID/revision table diff and height-key work, with anchor/grouping correctness tests.
 
 Timelines remain uncapped in Swift and retained in AppModel; no long-session memory bound is established. The existing image NSCache budget remains **192 MiB**, which does not bound all live images/animation frames or process RSS. MediaPipeline performs synchronous disk reads/writes (including migration and purge) under its lifecycle NSLock. Even off MainActor, lock contention can block lifecycle/consumer work; profile lock hold/wait and I/O latency in B6b before changing serialization. This harness contains no media and cannot quantify that concern. Real-app frame pacing, idle CPU, startup and long-session allocations remain separate future measurements on an isolated mock bundle.
 
-## Validation of this batch
+## Validation of the pre-optimization preparation
 
 Passed `./scripts/swiftw build --package-path app/PaneCordCore`, `./scripts/swiftw test --package-path app/PaneCordCore` (5 reported tests, including 2 skipped opt-in network checks), `./scripts/swiftw build --package-path app`, and `./scripts/swiftw test --package-path app` (108 tests, including the added lightweight 100-reaction event-count/unchanged-ID/text regression; expensive baseline body is opt-in). The two explicit baseline runs above passed. `bash -n scripts/performance-baseline.sh` and `git diff --check` passed. Existing CLT linker search-path and Text concatenation deprecation warnings remain. Rust/FFI was unchanged and was not rebuilt. No browser, app/window launch, account, Keychain, network or user-cache inspection, commit or push was performed.
+
+
+## B6a validation
+
+Passed full Swift builds and tests for `app/PaneCordCore` (5 tests reported, including 2 skipped opt-in network checks) and `app` (110 tests), plus the explicit baseline (3 tests). The full app suite includes the original-reducer oracle, ordered batch/sequential equivalence, nonce echo followed by edit with late send success/failure, deletion during overlapping history/send snapshots with and without an echo, and actual ChangeBatch consume commit counts. `bash -n scripts/performance-baseline.sh` and `git diff --check` passed. Existing CLT linker search-path warnings remain. Rust/FFI was unchanged and was not rebuilt. No app/browser/window launch, account/network/Keychain/cache inspection, screenshot, commit, push or subdelegation was performed.

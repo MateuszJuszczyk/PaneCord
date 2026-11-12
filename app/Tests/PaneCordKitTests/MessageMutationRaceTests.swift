@@ -42,6 +42,49 @@ private var fixture: Message {
 }
 
 @MainActor @Suite struct MessageMutationRaceTests {
+    @Test func orderedBatchMatchesSequentialAndOriginalReducer() {
+        let batch = ChannelTimeline(channelID: 9, service: MutationService())
+        let sequential = ChannelTimeline(channelID: 9, service: MutationService())
+        var oracle: [Message] = []
+        // Conflicting sent nonces exercise the old first-match/stable-sort rule,
+        // even where it temporarily leaves two entries with the same ID.
+        var operations: [ChannelTimeline.Mutation] = [(100, "a"), (200, "b"), (300, "a"), (300, "b")].map { id, nonce in
+            .upsert(Message(id: UInt64(id), channelID: 9, author: fixture.author,
+                            content: nonce, timestamp: fixture.timestamp, nonce: nonce))
+        }
+        for n in 0..<120 {
+            var message = Message(id: UInt64(10 + n % 9), channelID: 9, author: fixture.author, content: "original", timestamp: fixture.timestamp)
+            message.nonce = n % 3 == 0 ? "shared" : nil
+            message.content = "edit \(n)"
+            message.delivery = n % 5 == 0 ? .sending : .sent
+            message.timestamp = fixture.timestamp.addingTimeInterval(Double(n % 4) * 500)
+            operations.append(n % 4 == 0 ? .remove(message.id) : .upsert(message))
+        }
+        for operation in operations {
+            switch operation {
+            case .remove(let id):
+                sequential.remove(id: id)
+                oracle.removeAll { $0.id == id }
+            case .upsert(let message):
+                sequential.receive(message)
+                oracle = oracle.filter { !($0.id != message.id && message.nonce != nil && $0.nonce == message.nonce && $0.delivery != .sent) }
+                if let index = oracle.firstIndex(where: { $0.id == message.id || (message.nonce != nil && $0.nonce == message.nonce) }) { oracle[index] = message }
+                else { oracle.append(message) }
+                oracle.sort { $0.id < $1.id }
+            }
+            #expect(sequential.messages == oracle)
+        }
+        batch.apply(operations)
+        #expect(batch.messages == oracle)
+        #expect(batch.items == sequential.items)
+        #expect(batch.lastChange == sequential.lastChange)
+        #expect(batch.revision == 1)
+        let revision = batch.revision
+        batch.apply([])
+        batch.apply([.remove(999)])
+        #expect(batch.revision == revision)
+    }
+
     @Test(arguments: [false, true]) func resetRejectsOldPaginationAndReconcilesGap(_ gap: Bool) async {
         let service = MutationService()
         let timeline = ChannelTimeline(channelID: 9, service: service, pageSize: 1)
@@ -65,18 +108,18 @@ private var fixture: Message {
         #expect(timeline.outstandingSnapshots == 0)
     }
 
-    @Test(arguments: [false, true]) func echoThenEditSurvivesLateSend(_ fails: Bool) async {
+    @Test(arguments: [false, true], [false, true]) func echoThenEditSurvivesLateSend(_ fails: Bool, _ batched: Bool) async {
         let service = MutationService()
         let timeline = ChannelTimeline(channelID: 9, service: service)
         let send = Task { await timeline.send("original", author: fixture.author) }
         await service.waitFor(.send)
         var echo = fixture
         echo.nonce = await service.draft?.nonce
-        timeline.receive(echo)
         var edited = echo
         edited.content = "gateway edit"
         edited.nonce = nil
-        timeline.receive(edited)
+        if batched { timeline.apply([.upsert(echo), .upsert(edited)]) }
+        else { timeline.receive(echo); timeline.receive(edited) }
         if fails { await service.cancel(.send) }
         else { await service.finish(.send, [echo]) }
         _ = await send.value
@@ -135,7 +178,7 @@ private var fixture: Message {
         }
         await service.waitFor(mode == 2 ? .older : .history)
         // An older page may contain a deleted message not loaded locally yet.
-        timeline.remove(id: 10)
+        timeline.apply([.remove(10), .upsert(fixture)])
         await service.finish(mode == 2 ? .older : .history, [fixture])
         await request.value
         #expect(timeline.messages.isEmpty)
@@ -143,7 +186,7 @@ private var fixture: Message {
         #expect(timeline.deletedDuringSnapshots.isEmpty)
     }
 
-    @Test func overlappingRefreshAndSendKeepTombstoneUntilBothFinish() async throws {
+    @Test(arguments: [false, true]) func overlappingRefreshAndSendKeepTombstoneUntilBothFinish(_ echoed: Bool) async throws {
         let service = MutationService()
         let timeline = ChannelTimeline(channelID: 9, service: service)
         let initial = Task { await timeline.loadInitial() }
@@ -156,8 +199,7 @@ private var fixture: Message {
         await service.waitFor(.send)
         var sent = fixture
         sent.nonce = await service.draft?.nonce
-        timeline.receive(sent)
-        timeline.remove(id: sent.id)
+        timeline.apply((echoed ? [.upsert(sent)] : []) + [.remove(sent.id), .upsert(sent)])
         await service.finish(.history, [sent])
         await refresh.value
         #expect(timeline.outstandingSnapshots == 1)

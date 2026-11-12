@@ -178,27 +178,94 @@ public final class ChannelTimeline {
         catch { lastError = ServiceErrorMessage.text(error); return false }
     }
 
-    /// Inserts a message that arrived from elsewhere (gateway MESSAGE_CREATE).
-    public func receive(_ message: Message) {
-        guard !deletedDuringSnapshots.contains(message.id) else { return }
-        if let nonce = message.nonce, messages.contains(where: { $0.nonce == nonce && $0.delivery == .sending }) {
-            confirmedNonces.insert(nonce)
-        }
-        var updated = messages.filter { !($0.id != message.id && message.nonce != nil && $0.nonce == message.nonce && $0.delivery != .sent) }
-        if let index = updated.firstIndex(where: { $0.id == message.id || (message.nonce != nil && $0.nonce == message.nonce) }) {
-            updated[index] = message
-            commit(updated.sorted { $0.id < $1.id }, change: .update)
-        } else {
-            commit((updated + [message]).sorted { $0.id < $1.id }, change: .append(fromMe: false))
-        }
+    public enum Mutation {
+        case upsert(Message)
+        case remove(Snowflake)
     }
 
-    /// Removes a deleted message (gateway MESSAGE_DELETE).
-    public func remove(id: Snowflake) {
-        if outstandingSnapshots > 0 { deletedDuringSnapshots.insert(id) }
-        guard messages.contains(where: { $0.id == id }) else { return }
-        commit(messages.filter { $0.id != id }, change: .update)
+    /// Applies ordered gateway operations, publishing only the final sorted/grouped state.
+    /// Indices are batch-local: removals leave holes so later operations need no reindexing.
+    public func apply(_ operations: [Mutation]) {
+        guard !operations.isEmpty else { return }
+        var slots: [Message?] = messages.map { $0 }
+        var ranks = Array(messages.indices)
+        var ids: [Snowflake: Set<Int>] = [:]
+        var nonces: [String: Set<Int>] = [:]
+        for (index, message) in messages.enumerated() {
+            ids[message.id, default: []].insert(index)
+            if let nonce = message.nonce { nonces[nonce, default: []].insert(index) }
+        }
+        func erase(_ index: Int) {
+            guard let old = slots[index] else { return }
+            ids[old.id]?.remove(index)
+            if let nonce = old.nonce { nonces[nonce]?.remove(index) }
+            slots[index] = nil
+        }
+        var change: TimelineChange?
+        var sorted = false
+        for operation in operations {
+            switch operation {
+            case .remove(let id):
+                if outstandingSnapshots > 0 { deletedDuringSnapshots.insert(id) }
+                if let matches = ids[id], !matches.isEmpty {
+                    for index in matches { erase(index) }
+                    change = .update
+                }
+            case .upsert(let message):
+                guard !deletedDuringSnapshots.contains(message.id) else { continue }
+                let matches = message.nonce.flatMap { nonces[$0] } ?? []
+                if let nonce = message.nonce, matches.contains(where: { slots[$0]?.delivery == .sending }) {
+                    confirmedNonces.insert(nonce)
+                }
+                for index in matches {
+                    if let old = slots[index], old.id != message.id && old.delivery != .sent { erase(index) }
+                }
+                var candidates = message.nonce.flatMap { nonces[$0] } ?? []
+                candidates.formUnion(ids[message.id] ?? [])
+                // Sequential receive sorts after each upsert. Before the first one,
+                // retain the current array's first-match behavior (including pending sends).
+                let existing = candidates.min { lhs, rhs in
+                    if sorted, slots[lhs]!.id != slots[rhs]!.id {
+                        return slots[lhs]!.id < slots[rhs]!.id
+                    }
+                    return sorted ? ranks[lhs] < ranks[rhs] : lhs < rhs
+                }
+                change = existing == nil ? .append(fromMe: false) : .update
+                let index: Int
+                var rank = existing.map { ranks[$0] } ?? slots.count
+                if sorted {
+                    let peers = (ids[message.id] ?? []).filter { $0 != existing }
+                    if let old = existing.flatMap({ slots[$0] }), old.id == message.id {
+                        // Same ID retains its stable position among duplicate IDs.
+                    } else if let old = existing.flatMap({ slots[$0] }), old.id < message.id {
+                        rank = (peers.map { ranks[$0] }.min() ?? 0) - 1
+                    } else {
+                        rank = (peers.map { ranks[$0] }.max() ?? 0) + 1
+                    }
+                }
+                if let existing { erase(existing); index = existing }
+                else { index = slots.count; slots.append(nil); ranks.append(rank) }
+                ranks[index] = rank
+                slots[index] = message
+                ids[message.id, default: []].insert(index)
+                if let nonce = message.nonce { nonces[nonce, default: []].insert(index) }
+                sorted = true
+            }
+        }
+        guard let change else { return }
+        var indices = slots.indices.filter { slots[$0] != nil }
+        if sorted {
+            indices.sort { lhs, rhs in
+                if slots[lhs]!.id != slots[rhs]!.id { return slots[lhs]!.id < slots[rhs]!.id }
+                return ranks[lhs] < ranks[rhs]
+            }
+        }
+        commit(indices.map { slots[$0]! }, change: change)
     }
+
+    /// Single-message entry points share the ordered batch reducer.
+    public func receive(_ message: Message) { apply([.upsert(message)]) }
+    public func remove(id: Snowflake) { apply([.remove(id)]) }
 
     /// Refreshes presence and profile data. The per-message name and avatar (guild nick,
     /// guild avatar) from the payload are kept.

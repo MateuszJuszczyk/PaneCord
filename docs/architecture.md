@@ -203,3 +203,5 @@ Native UI runtime, IME interaction, focus/caret delivery, light/dark, VoiceOver 
 ### B6 measurement boundary
 
 Static, payload-free points-of-interest signposts instrument session consumption, timeline commits, table updates/reloads and sizeThatFits cache misses. DEBUG counters are opt-in for synthetic tests. The DEBUG stress fixture requires explicit mock and stress flags and an actual MockDiscordClient at the model boundary; it never constructs a real session or transport. The automated baseline instantiates rows/table only in the test process. See [performance.md](performance.md) for the measurement scope and remaining uncapped timelines, 192 MiB image cache and synchronous media disk I/O under the lifecycle lock; these behaviors are unchanged.
+
+Gateway message operation arrays are reduced in order by `ChannelTimeline.apply`, with batch-local ID/nonce indexes and one final timeline publication. Single-message entry points share the reducer; tombstones and nonce confirmation are applied during reduction. Table updates still use the existing full-reload path.

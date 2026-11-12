@@ -40,8 +40,8 @@ private struct StressService: DiscordClientService {
         let originalIDs = timeline.messages.map(\.id)
         let originalText = timeline.messages.map(\.content)
         #expect(timeline.revision == 1)
-        for message in MockStress.reactions(batch: 99) { timeline.receive(message) }
-        #expect(timeline.revision == 101)
+        timeline.apply(MockStress.reactions(batch: 99).map { .upsert($0) })
+        #expect(timeline.revision == 2)
         #expect(timeline.messages.map(\.id) == originalIDs)
         #expect(timeline.messages.map(\.content) == originalText)
         #expect(timeline.messages.allSatisfy { $0.reactions == [Reaction(emoji: "👍", count: 1, me: false)] })
@@ -70,7 +70,7 @@ private struct StressService: DiscordClientService {
         // One table delivery per batch, matching coalesced SwiftUI observation. No window/app launch.
         for batch in 0..<3 {
             let mutationStart = ContinuousClock.now
-            for message in MockStress.reactions(batch: batch) { timeline.receive(message) }
+            timeline.apply(MockStress.reactions(batch: batch).map { .upsert($0) })
             mutationElapsed += mutationStart.duration(to: .now)
             let tableStart = ContinuousClock.now
             update()
@@ -84,9 +84,9 @@ private struct StressService: DiscordClientService {
         #expect(PerformanceTrace.counts?[.heightCalculation] == after)
         #expect(after - before <= 100)
         #expect(timeline.messages.count == 10_000)
-        #expect(timeline.revision == 301)
+        #expect(timeline.revision == 4)
         #expect(timeline.messages.filter { !$0.reactions.isEmpty }.count == 300)
-        #expect(PerformanceTrace.counts?[.timelineCommit] == 301)
+        #expect(PerformanceTrace.counts?[.timelineCommit] == 4)
         #expect(PerformanceTrace.counts?[.tableUpdate] == 4)
         #expect(PerformanceTrace.counts?[.tableReload] == 4)
         let counts = PerformanceTrace.Operation.allCases.map { "\($0.rawValue)=\(PerformanceTrace.counts?[$0, default: 0] ?? 0)" }.joined(separator: " ")
