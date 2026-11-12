@@ -738,6 +738,9 @@ impl PaneClient {
                 .collect(),
         })
     }
+    pub fn guild_channel_visibilities(&self, guild: u64) -> Option<Vec<ChannelVisibilityEntry>> {
+        project_channel_visibilities(&self.account, guild)
+    }
     pub fn projected_user(&self, id: u64) -> Option<AccountUser> {
         self.account
             .user(&id.to_string())
@@ -1375,8 +1378,52 @@ fn channel_change_guild(
             .or_else(|| account.channel_guild(id("id")?))?
             .parse()
             .ok(),
+        "GUILD_ROLE_CREATE" | "GUILD_ROLE_UPDATE" | "GUILD_ROLE_DELETE" => {
+            id("guild_id")?.parse().ok()
+        }
+        "GUILD_MEMBER_ADD"
+        | "GUILD_MEMBER_UPDATE"
+        | "GUILD_MEMBER_REMOVE"
+        | "GUILD_MEMBER_LIST_UPDATE"
+            if account.affects_current_member_visibility(kind, data) =>
+        {
+            id("guild_id")?.parse().ok()
+        }
         _ => None,
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum ChannelVisibility {
+    Allowed,
+    Denied,
+    Unknown,
+}
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ChannelVisibilityEntry {
+    pub channel_id: u64,
+    pub visibility: ChannelVisibility,
+}
+fn project_channel_visibilities(
+    account: &pc_account::AccountState,
+    guild: u64,
+) -> Option<Vec<ChannelVisibilityEntry>> {
+    Some(
+        account
+            .guild_channel_visibilities(&guild.to_string())?
+            .into_iter()
+            .filter_map(|(id, visibility)| {
+                Some(ChannelVisibilityEntry {
+                    channel_id: id.parse().ok()?,
+                    visibility: match visibility {
+                        pc_account::permissions::Visibility::Allowed => ChannelVisibility::Allowed,
+                        pc_account::permissions::Visibility::Denied => ChannelVisibility::Denied,
+                        pc_account::permissions::Visibility::Unknown => ChannelVisibility::Unknown,
+                    },
+                })
+            })
+            .collect(),
+    )
 }
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct GuildChannelListing {
@@ -2258,6 +2305,64 @@ mod channel_bridge_tests {
             hub.next().await.unwrap().changes,
             vec![pc_store::Change::Reset]
         );
+    }
+
+    #[tokio::test]
+    async fn visibility_projection_and_invalidation_follow_permission_changes() {
+        let account = pc_account::AccountState::default();
+        account.apply_ready(json!({"user":{"id":"1"},"guilds":[{"id":"2","owner_id":"9","roles":[{"id":"2","permissions":"1024"}],"members":[{"user":{"id":"1"},"roles":[]}],"channels":[{"id":"3","type":0,"permission_overwrites":[]},{"id":"4","type":12,"parent_id":"3"}]}]})).unwrap();
+        let read = || project_channel_visibilities(&account, 2).unwrap();
+        assert_eq!(
+            read().iter().map(|v| v.visibility).collect::<Vec<_>>(),
+            vec![ChannelVisibility::Allowed, ChannelVisibility::Unknown]
+        );
+        assert!(project_channel_visibilities(&account, 99).is_none());
+        let hub = pc_store::ChangeHub::default();
+        for (kind, data, expected) in [
+            (
+                "GUILD_MEMBER_UPDATE",
+                json!({"guild_id":"2","user":{"id":"8"},"roles":[]}),
+                false,
+            ),
+            (
+                "GUILD_MEMBER_UPDATE",
+                json!({"guild_id":"2","user":{"id":"1"},"nick":"x"}),
+                false,
+            ),
+            (
+                "GUILD_MEMBER_LIST_UPDATE",
+                json!({"guild_id":"2","ops":[{"op":"UPDATE","index":0,"item":{"member":{"user":{"id":"1"},"roles":null}}}]}),
+                true,
+            ),
+            (
+                "GUILD_ROLE_UPDATE",
+                json!({"guild_id":"2","role":{"id":"2","permissions":"0"}}),
+                true,
+            ),
+            (
+                "CHANNEL_UPDATE",
+                json!({"id":"3","permission_overwrites":null}),
+                true,
+            ),
+            ("GUILD_UPDATE", json!({"id":"2","owner_id":null}), true),
+        ] {
+            let guild = channel_change_guild(&account, kind, &data);
+            assert_eq!(guild.is_some(), expected);
+            account.apply_dispatch(kind, data).unwrap();
+            if let Some(guild) = guild {
+                hub.push(pc_store::Change::ChannelsChanged { guild });
+            }
+        }
+        assert_eq!(
+            hub.next().await.unwrap().changes,
+            vec![pc_store::Change::ChannelsChanged { guild: 2 }]
+        );
+        assert_eq!(read()[0].visibility, ChannelVisibility::Unknown);
+        account
+            .apply_ready(json!({"guilds":[{"id":"2","channels":[{"id":"3","type":0}]}]}))
+            .unwrap();
+        assert_eq!(read()[0].visibility, ChannelVisibility::Unknown);
+        assert!(!account.guild_channel_listing("2").unwrap().0.is_empty());
     }
 
     #[test]

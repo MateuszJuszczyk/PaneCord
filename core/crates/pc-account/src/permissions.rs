@@ -150,6 +150,63 @@ impl AccountSnapshot {
     }
 }
 impl AccountState {
+    /// Read all known channel decisions for the current user under one account lock.
+    pub fn guild_channel_visibilities(&self, guild: &str) -> Option<Vec<(String, Visibility)>> {
+        let s = self.inner.read().ok()?;
+        s.guilds.get(guild)?;
+        let user = s.current_user_id.as_deref();
+        Some(
+            s.guild_channels
+                .get(guild)
+                .into_iter()
+                .flat_map(|channels| channels.keys())
+                .map(|id| {
+                    (
+                        id.clone(),
+                        user.map_or(Visibility::Unknown, |user| {
+                            s.channel_visibility(guild, id, user)
+                        }),
+                    )
+                })
+                .collect(),
+        )
+    }
+
+    /// Whether an event can change the current user's projected membership permissions.
+    pub fn affects_current_member_visibility(&self, kind: &str, data: &Value) -> bool {
+        let Ok(s) = self.inner.read() else {
+            return false;
+        };
+        let Some(user) = s.current_user_id.as_deref() else {
+            return false;
+        };
+        fn matches_member(v: &Value, user: &str) -> bool {
+            let id = v
+                .get("user")
+                .and_then(|u| crate::field(u, "id"))
+                .or_else(|| crate::field(v, "user_id"));
+            id.as_deref() == Some(user)
+        }
+        match kind {
+            "GUILD_MEMBER_ADD" | "GUILD_MEMBER_REMOVE" => matches_member(data, user),
+            "GUILD_MEMBER_UPDATE" => data.get("roles").is_some() && matches_member(data, user),
+            "GUILD_MEMBER_LIST_UPDATE" => {
+                fn contains(v: &Value, user: &str) -> bool {
+                    match v {
+                        Value::Object(o) => {
+                            o.get("member").is_some_and(|m| {
+                                m.get("roles").is_some() && matches_member(m, user)
+                            }) || o.values().any(|v| contains(v, user))
+                        }
+                        Value::Array(a) => a.iter().any(|v| contains(v, user)),
+                        _ => false,
+                    }
+                }
+                contains(data, user)
+            }
+            _ => false,
+        }
+    }
     /// Narrow read; never treats unknown metadata as permission to show or hide a channel.
     pub fn channel_visibility(&self, guild: &str, channel: &str, user: &str) -> Visibility {
         self.inner
