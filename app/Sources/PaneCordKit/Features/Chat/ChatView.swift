@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 /// Detail column: translucent reading surface with the AppKit message list and a floating glass composer.
 struct ChatView: View {
@@ -126,10 +127,11 @@ struct Composer: View {
     var replyState: ReplyComposerState
     var editState: EditComposerState
     @State private var draft = ""
+    @State private var input = ComposerInput()
     @FocusState private var focused: Bool
     @Namespace private var glass
 
-    private var canSend: Bool { !(editState.message == nil ? draft : editState.draft).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !editState.saving }
+    private var canSend: Bool { ComposerInput.canSubmit(activeText, saving: editState.saving) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -155,7 +157,7 @@ struct Composer: View {
             HStack(alignment: .bottom, spacing: 8) {
                 HStack(alignment: .bottom, spacing: 8) {
                     ComposerIcon(symbol: "plus.circle.fill", help: "Upload a file")
-                    TextField(placeholder, text: editState.message == nil ? $draft : Binding(get: { editState.draft }, set: { editState.draft = $0 }), axis: .vertical)
+                    TextField(placeholder, text: activeDraft, selection: activeSelection, axis: .vertical)
                         .textFieldStyle(.plain)
                         .font(.system(size: 14.5))
                         .lineLimit(1...6)
@@ -163,10 +165,16 @@ struct Composer: View {
                         .disabled(editState.saving)
                         .padding(.vertical, 10)
                         .onKeyPress(.return, phases: .down) { press in
-                            if press.modifiers.contains(.shift) || press.modifiers.contains(.option) {
-                                draft.append("\n")
-                            } else {
-                                send()
+                            switch ComposerInput.returnAction(
+                                modifiers: press.modifiers,
+                                hasMarkedText: (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() == true,
+                                saving: editState.saving
+                            ) {
+                            case .native: return .ignored
+                            case .newline:
+                                input.insertNewline(compose: &draft, edit: &editState.draft,
+                                                    editing: editState.message != nil, context: inputContext)
+                            case .submit: send()
                             }
                             return .handled
                         }
@@ -198,7 +206,7 @@ struct Composer: View {
             .animation(.smooth(duration: 0.25), value: canSend)
         }
         }
-        .onChange(of: editState.generation) { if editState.message != nil { focused = true } }
+        .onChange(of: editState.generation) { input.reset(); if editState.message != nil { focused = true } }
         .onChange(of: replyState.generation) { if replyState.reply != nil { focused = true } }
         .onKeyPress(.escape) {
             if editState.message != nil { editState.cancel(); return .handled }
@@ -207,7 +215,29 @@ struct Composer: View {
             return .handled
         }
         .onAppear { focused = true }
-        .onChange(of: channelID) { draft = ""; focused = true }
+        .onChange(of: channelID) { input.reset(); draft = ""; focused = true }
+    }
+
+    private var inputContext: String {
+        "\(channelID):\(editState.message?.id.description ?? "compose"):\(editState.generation)"
+    }
+
+    private var activeText: String { editState.message == nil ? draft : editState.draft }
+
+    private var activeDraft: Binding<String> {
+        Binding(get: { activeText }, set: { value in
+            input.reset()
+            if editState.message == nil { draft = value } else { editState.draft = value }
+        })
+    }
+
+    private var activeSelection: Binding<TextSelection?> {
+        let context = inputContext
+        return Binding(get: { input.selection(in: activeText, context: inputContext) }, set: {
+            // Ignore selection writes from a previous channel or edit session.
+            guard inputContext == context else { return }
+            input.select($0, in: activeText, context: context)
+        })
     }
 
     private func send() {
@@ -228,6 +258,7 @@ struct Composer: View {
         let text = draft
         let timeline = model.timeline(for: channelID)
         guard let author = model.currentUser else { return }
+        input.reset()
         draft = ""
         let token = replyState.generation
         let replyID = replyState.reply?.messageID

@@ -13,7 +13,7 @@ Ten plik zastępuje plan z 2026-11-11. Hipotezy P01–P24 zweryfikowano w review
 
 - **B4 zaimplementowane lokalnie:** ograniczony rejestr bramek/mapowań HTTP, normalizacja message ID i bezpiecznik 100 odpowiedzi w przesuwnych 10 min; 429 shared jest pomijane, logout pozostaje możliwy. Próg 100 jest lokalnym konserwatywnym domyślnym budżetem PaneCord, nie progiem Discorda. Wake/network (obserwatory z własnością sesji, debounce 2 s, heartbeat probe/ACK 5 s i resume) oraz hooki DEBUG+mock są również zaimplementowane. Weryfikacja syntetyczna; bez żywej sieci, konta i Keychaina.
 
-- **B5 częściowo, lokalnie:** H10 i M12 są zintegrowane; M15/M17 są ukończone w kodzie i syntetycznych regresjach (spoilery tekstowe, wszystkie typy załączników/komponenty, redakcja preview, lazy native reveal, stan channel+message+treść i bezpieczne ponowne użycie wiersza; niedostępne kontrolki wyłączone z pomocą). L04 edycji pozostaje otwarte. Pozostają ręczne light/dark, VoiceOver/Full Keyboard Access; testy prezentacji nie są sprawdzeniem rzeczywistego drzewa VoiceOver. Pełny markdown i ogólne akcje klawiaturowe mediów/tabeli pozostają poza tą podpartią (B10/M18).
+- **B5 częściowo, lokalnie:** H10 i M12 są zintegrowane; M15/M17 są ukończone w kodzie i syntetycznych regresjach (spoilery tekstowe, wszystkie typy załączników/komponenty, redakcja preview, lazy native reveal, stan channel+message+treść i bezpieczne ponowne użycie wiersza; niedostępne kontrolki wyłączone z pomocą). L04 jest zaimplementowane lokalnie (natywne zaznaczenie aktywnego draftu). Pozostają ręczne light/dark, VoiceOver/Full Keyboard Access; testy prezentacji nie są sprawdzeniem rzeczywistego drzewa VoiceOver. Pełny markdown i ogólne akcje klawiaturowe mediów/tabeli pozostają poza tą podpartią (B10/M18).
 
 ## Zasady dla każdej partii
 
@@ -134,7 +134,7 @@ Zależności: `B0 → B1`. Dalej `B2 → B3 → B4`, `B5` niezależne po B0, `B3
 
 Zależy tylko od B0. Może iść równolegle z B2–B4, jeśli root ma przepustowość.
 
-**Stan lokalny 2026-11-12:** H10/M12 oraz podpartia M15/M17 ukończone w implementacji. L04 pozostaje do wdrożenia. Kryteria ręczne light/dark i technologii asystujących nie zostały wykonane. Konserwatywne zachowania: spoiler wewnątrz etykiety ukrywa cały link; auto-embedy przy źródle ze spoilerami wymagają osobnego reveal; potencjalnie ucięty excerpt ukrywa niezamknięty spoiler. Szczegóły i ograniczenia: architecture/status.
+**Stan lokalny 2026-11-12:** H10/M12 oraz podpartia M15/M17 ukończone w implementacji. L04 jest zaimplementowane lokalnie z testami mutacji aktywnego bufora i polityki Return. Kryteria ręczne light/dark i technologii asystujących nie zostały wykonane. Konserwatywne zachowania: spoiler wewnątrz etykiety ukrywa cały link; auto-embedy przy źródle ze spoilerami wymagają osobnego reveal; potencjalnie ucięty excerpt ukrywa niezamknięty spoiler. Szczegóły i ograniczenia: architecture/status.
 
 - **Zakres:**
   - H10: jedna `URLOpenPolicy` (czysta funkcja i testy) zainstalowana jako `.environment(\.openURL, …)` w `RootView`. Wszystkie bezpośrednie `NSWorkspace.shared.open(` (`MessageContent.swift:121`, `MessageAttachments.swift:348,562`, `MessageMedia.swift:425,490`) przechodzą przez nią. Dozwolone `http`/`https`. `mailto` wymaga potwierdzenia. `file`, `javascript`, `data` i schematy własne są odrzucane. Dla zamaskowanych linków, gdy tekst różni się od hosta, pokazujemy natywny alert z prawdziwym hostem.
@@ -238,3 +238,11 @@ Trwały cache konta (SQLite) i `client_state`/`capabilities` w IDENTIFY, prefetc
 ### M12 / B5 media cache privacy (local implementation, 2026-11-12)
 
 Validated sessions use fresh opaque media namespaces with no cross-account or cross-login reuse. Session teardown cancels pending media work, rejects late results, clears memory/signatures and removes its owned disk directory, and closes/releases the viewer. Expiry precedes cache reads. Legacy unscoped cache is retired without reading/importing/deleting it; crash leftovers are also never reused (retention details in architecture.md). Tests use temporary directories and injected synthetic downloads; no live account, network, Keychain, app launch or screenshots. B5 spoilers and unfinished controls, player-owned remote playback and broader media performance remain later work.
+
+### B5 L04 — composer newline (local implementation, 2026-11-12)
+
+The existing SwiftUI multiline TextField binds native `TextSelection`. Shift/Option-Return replaces the active compose/edit selection and restores a collapsed caret immediately after the newline without changing focus. The production mutation path is covered for start/middle/end, selected text, extended grapheme clusters, repeated insertion and compose/edit isolation. Selection is scoped to the exact text, channel and edit generation; native text writes and lifecycle changes invalidate it. Missing/stale selection falls back to the end. Plain Return retains send/save policy; marked-text Return is passed to the native field using a read-only check of the current NSTextView responder (no custom AppKit editor). Escape and reply/edit completion remain unchanged.
+
+Native UI runtime, IME interaction, focus/caret delivery, light/dark, VoiceOver and Full Keyboard Access have not been manually verified. No app/browser launch, account, network or Keychain testing was performed.
+
+L04 validation: both Swift packages build; app 105 tests and PaneCordCore 5 tests pass; `git diff --check` passes. Restoring the original compose-only append mutation makes the new cursor regression fail. Existing CLT linker search-path and `Text + Text` deprecation warnings remain. Rust checks were not rerun for this Swift-only change.
