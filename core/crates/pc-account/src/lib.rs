@@ -1,3 +1,5 @@
+pub mod permissions;
+
 use base64::{Engine, engine::general_purpose::STANDARD};
 use prost::Message;
 use serde_json::Value;
@@ -22,6 +24,7 @@ pub struct User {
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Role {
+    pub permissions: Option<String>,
     pub id: String,
     pub name: Option<String>,
     pub color: Option<u64>,
@@ -29,6 +32,8 @@ pub struct Role {
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Guild {
+    pub owner_id: Option<String>,
+    pub unavailable: bool,
     pub id: String,
     pub name: Option<String>,
     pub icon: Option<String>,
@@ -37,6 +42,7 @@ pub struct Guild {
 /// Known gateway channel data, not a permission-filtered or complete guild listing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GuildChannel {
+    pub permission_overwrites: Option<Vec<permissions::PermissionOverwrite>>,
     pub id: String,
     pub guild_id: String,
     /// Raw Discord type, including unknown future values.
@@ -145,6 +151,8 @@ fn guild_notification(s: &mut AccountSnapshot, v: &Value) {
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Member {
+    /// None means roles were omitted, null, or malformed; Some(empty) is known empty.
+    pub role_ids: Option<Vec<String>>,
     pub user_id: String,
     pub nick: Option<String>,
     pub avatar: Option<String>,
@@ -293,6 +301,7 @@ fn roles(v: &Value) -> Option<Vec<Role>> {
             .filter_map(|r| {
                 Some(Role {
                     id: field(r, "id")?,
+                    permissions: r.get("permissions").and_then(permissions::raw_bitfield),
                     name: field(r, "name"),
                     color: r.get("color").and_then(Value::as_u64),
                     position: r.get("position").and_then(Value::as_i64),
@@ -360,9 +369,13 @@ fn presences(s: &mut AccountSnapshot, v: &Value) {
     }
 }
 fn member(s: &mut AccountSnapshot, guild: &str, v: &Value) -> Option<String> {
-    let u = v.get("user")?;
-    let id = field(u, "id")?;
-    user(s, u);
+    let id = v
+        .get("user")
+        .and_then(|u| field(u, "id"))
+        .or_else(|| field(v, "user_id"))?;
+    if let Some(u) = v.get("user") {
+        user(s, u);
+    }
     let m = s
         .members
         .entry(guild.to_owned())
@@ -374,8 +387,13 @@ fn member(s: &mut AccountSnapshot, guild: &str, v: &Value) -> Option<String> {
         });
     assign(&mut m.nick, v, "nick");
     assign(&mut m.avatar, v, "avatar");
-    if let Some(a) = v.get("roles").and_then(Value::as_array) {
-        m.roles = a.iter().filter_map(string).collect();
+    if let Some(value) = v.get("roles") {
+        m.role_ids = value
+            .as_array()
+            .and_then(|a| a.iter().map(string).collect());
+        if let Some(ids) = &m.role_ids {
+            m.roles = ids.clone();
+        }
     }
     if let Some(p) = v.get("presence") {
         presence(s, p);
@@ -536,6 +554,9 @@ fn guild_channel(s: &mut AccountSnapshot, guild_id: &str, v: &Value) {
             guild_id: guild_id.into(),
             ..Default::default()
         });
+    if let Some(value) = v.get("permission_overwrites") {
+        c.permission_overwrites = permissions::parse_overwrites(value);
+    }
     optional(&mut c.kind, v, "type", Value::as_u64);
     optional(&mut c.name, v, "name", string);
     optional(&mut c.position, v, "position", Value::as_i64);
@@ -741,6 +762,14 @@ fn legacy(s: &mut AccountSnapshot, v: &Value) {
             .collect();
     }
 }
+fn guild_members(s: &mut AccountSnapshot, guild: &str, v: &Value) {
+    if let Some(members) = v.get("members").and_then(Value::as_array) {
+        for m in members {
+            member(s, guild, m);
+        }
+    }
+}
+
 impl AccountState {
     pub fn select_member_list(&self, guild_id: &str, channel_id: &str) {
         let mut state = self.inner.write().expect("account lock poisoned");
@@ -785,12 +814,32 @@ impl AccountState {
                             name: field(p, "name"),
                             icon: field(p, "icon"),
                             roles: roles(g).or_else(|| roles(p)),
+                            owner_id: field(p, "owner_id").or_else(|| field(g, "owner_id")),
+                            unavailable: g.get("unavailable").and_then(Value::as_bool)
+                                == Some(true),
                         },
                     );
                     guild_channel_lists(&mut s, &id, g);
+                    guild_members(&mut s, &id, g);
                 }
                 if let Some(p) = g.get("presences") {
                     presences(&mut s, p);
+                }
+            }
+        }
+        // User READY can align merged member arrays with the guild array. Never guess
+        // an association when either side is missing.
+        if let (Some(guilds), Some(groups)) = (
+            v.get("guilds").and_then(Value::as_array),
+            v.get("merged_members").and_then(Value::as_array),
+        ) {
+            for (g, members) in guilds.iter().zip(groups) {
+                if let Some(id) = field(g, "id")
+                    && let Some(members) = members.as_array()
+                {
+                    for m in members {
+                        member(&mut s, &id, m);
+                    }
                 }
             }
         }
@@ -900,17 +949,38 @@ impl AccountState {
                     let properties = v.get("properties").unwrap_or(&v);
                     assign(&mut guild.name, properties, "name");
                     assign(&mut guild.icon, properties, "icon");
-                    if let Some(r) = roles(&v).or_else(|| roles(properties)) {
-                        guild.roles = Some(r);
+                    assign(&mut guild.owner_id, properties, "owner_id");
+                    if properties != &v {
+                        assign(&mut guild.owner_id, &v, "owner_id");
+                    }
+                    if v.get("unavailable").is_some() || name == "GUILD_CREATE" {
+                        guild.unavailable =
+                            v.get("unavailable").and_then(Value::as_bool) == Some(true);
+                    }
+                    if v.get("roles").is_some() {
+                        guild.roles = roles(&v);
+                    } else if properties.get("roles").is_some() {
+                        guild.roles = roles(properties);
                     }
                     guild_channel_lists(&mut s, &id, &v);
+                    guild_members(&mut s, &id, &v);
                 }
             }
+            "GUILD_ROLE_CREATE" | "GUILD_ROLE_UPDATE" | "GUILD_ROLE_DELETE" => {
+                permissions::role_dispatch(&mut s, name, &v);
+            }
             "GUILD_DELETE" => {
+                if let Some(id) = field(&v, "id")
+                    && let Some(g) = s.guilds.get_mut(&id)
+                    && v.get("unavailable").and_then(Value::as_bool) == Some(true)
+                {
+                    g.unavailable = true;
+                }
                 if v.get("unavailable").and_then(Value::as_bool) != Some(true)
                     && let Some(id) = field(&v, "id")
                 {
                     s.guilds.remove(&id);
+                    s.members.remove(&id);
                     s.guild_channels.remove(&id);
                     s.channel_lists_received.remove(&id);
                 }

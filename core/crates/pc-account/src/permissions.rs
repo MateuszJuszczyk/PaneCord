@@ -1,0 +1,381 @@
+//! Pure, conservative VIEW_CHANNEL evaluation. No fetching or UI policy.
+use crate::{AccountSnapshot, AccountState};
+use serde_json::Value;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Visibility {
+    Allowed,
+    Denied,
+    Unknown,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PermissionOverwrite {
+    pub id: String,
+    /// Discord overwrite type: 0 role, 1 member. Other values remain unknown.
+    pub kind: u64,
+    pub allow: Option<String>,
+    pub deny: Option<String>,
+}
+
+pub(crate) fn raw_bitfield(v: &Value) -> Option<String> {
+    let raw = v
+        .as_str()
+        .map(str::to_owned)
+        .or_else(|| v.as_u64().map(|n| n.to_string()))?;
+    (!raw.is_empty() && raw.bytes().all(|b| b.is_ascii_digit())).then_some(raw)
+}
+// Only low bits are needed. Wrapping arithmetic safely handles arbitrary-width decimal strings.
+fn bits(raw: &str) -> Option<u64> {
+    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some(raw.bytes().fold(0_u64, |n, b| {
+        n.wrapping_mul(10).wrapping_add(u64::from(b - b'0'))
+    }))
+}
+pub(crate) fn parse_overwrites(v: &Value) -> Option<Vec<PermissionOverwrite>> {
+    v.as_array()?
+        .iter()
+        .map(|v| {
+            Some(PermissionOverwrite {
+                id: crate::field(v, "id")?,
+                kind: v.get("type")?.as_u64()?,
+                allow: v.get("allow").and_then(raw_bitfield),
+                deny: v.get("deny").and_then(raw_bitfield),
+            })
+        })
+        .collect()
+}
+pub(crate) fn role_dispatch(s: &mut AccountSnapshot, name: &str, v: &Value) {
+    let Some(g) = crate::field(v, "guild_id").and_then(|id| s.guilds.get_mut(&id)) else {
+        return;
+    };
+    // An individual event cannot turn a missing role inventory into a complete one.
+    let Some(roles) = &mut g.roles else {
+        return;
+    };
+    if name == "GUILD_ROLE_DELETE" {
+        if let Some(id) = crate::field(v, "role_id") {
+            roles.retain(|r| r.id != id);
+        }
+    } else if let Some(v) = v.get("role")
+        && let Some(id) = crate::field(v, "id")
+    {
+        let index = roles.iter().position(|r| r.id == id);
+        let r = if let Some(i) = index {
+            &mut roles[i]
+        } else {
+            roles.push(crate::Role {
+                id,
+                ..Default::default()
+            });
+            roles.last_mut().expect("inserted role")
+        };
+        crate::assign(&mut r.name, v, "name");
+        crate::optional(&mut r.color, v, "color", Value::as_u64);
+        crate::optional(&mut r.position, v, "position", Value::as_i64);
+        if let Some(value) = v.get("permissions") {
+            r.permissions = raw_bitfield(value);
+        }
+    }
+}
+impl AccountSnapshot {
+    pub fn channel_visibility(&self, guild: &str, channel: &str, user: &str) -> Visibility {
+        self.visibility(guild, channel, user)
+            .unwrap_or(Visibility::Unknown)
+    }
+    fn visibility(&self, guild: &str, channel: &str, user: &str) -> Option<Visibility> {
+        let g = self.guilds.get(guild)?;
+        if g.unavailable {
+            return None;
+        }
+        let c = self.guild_channels.get(guild)?.get(channel)?;
+        let kind = c.kind?;
+        if matches!(kind, 10..=12) {
+            let parent = self
+                .guild_channels
+                .get(guild)?
+                .get(c.parent_id.as_deref()?)?;
+            // Reject malformed thread-parent chains, including cycles.
+            if matches!(parent.kind?, 10..=12) {
+                return None;
+            }
+            return match self.visibility(guild, &parent.id, user)? {
+                Visibility::Denied => Some(Visibility::Denied),
+                Visibility::Allowed if kind != 12 => Some(Visibility::Allowed),
+                _ => None, // Private membership/manage-thread access is not projected yet.
+            };
+        }
+        if !matches!(kind, 0 | 2 | 4 | 5 | 13 | 14 | 15 | 16) {
+            return None;
+        }
+        if g.owner_id.as_deref() == Some(user) {
+            return Some(Visibility::Allowed);
+        }
+        let roles = g.roles.as_ref()?;
+        let member = self.members.get(guild)?.get(user)?;
+        let ids = member.role_ids.as_ref()?;
+        let mut base = 0;
+        for id in std::iter::once(guild).chain(ids.iter().map(String::as_str)) {
+            let role = roles.iter().find(|r| r.id == id)?;
+            base |= bits(role.permissions.as_deref()?)?;
+        }
+        if base & 8 != 0 {
+            return Some(Visibility::Allowed);
+        }
+        g.owner_id.as_ref()?;
+        let overwrites = c.permission_overwrites.as_ref()?;
+        let mut stages = [(0, 0); 3];
+        for o in overwrites {
+            let stage = match o.kind {
+                0 if o.id == guild => Some(0),
+                0 if ids.contains(&o.id) => Some(1),
+                1 if o.id == user => Some(2),
+                0 | 1 => None,
+                _ => return None,
+            };
+            if let Some(i) = stage {
+                stages[i].0 |= bits(o.deny.as_deref()?)?;
+                stages[i].1 |= bits(o.allow.as_deref()?)?;
+            }
+        }
+        for (deny, allow) in stages {
+            base = (base & !deny) | allow;
+        }
+        Some(if base & 1024 != 0 {
+            Visibility::Allowed
+        } else {
+            Visibility::Denied
+        })
+    }
+}
+impl AccountState {
+    /// Narrow read; never treats unknown metadata as permission to show or hide a channel.
+    pub fn channel_visibility(&self, guild: &str, channel: &str, user: &str) -> Visibility {
+        self.inner
+            .read()
+            .map(|s| s.channel_visibility(guild, channel, user))
+            .unwrap_or(Visibility::Unknown)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn fixture() -> AccountState {
+        let s = AccountState::default();
+        s.apply_ready(json!({"user":{"id":"u","avatar":"global"},"guilds":[{
+            "id":"g","owner_id":"owner","icon":"icon",
+            "roles":[{"id":"g","permissions":"0"},{"id":"r","permissions":"1024"},{"id":"s","permissions":"0"}],
+            "members":[{"user":{"id":"u"},"roles":["r","s"],"avatar":"guild-avatar"}],
+            "channels":[{"id":"c","type":0,"permission_overwrites":[]}]
+        }]})).unwrap();
+        s
+    }
+    fn view(s: &AccountState) -> Visibility {
+        s.channel_visibility("g", "c", "u")
+    }
+    fn overwrite(s: &AccountState, entries: Value) {
+        s.apply_dispatch(
+            "CHANNEL_UPDATE",
+            json!({"id":"c","permission_overwrites":entries}),
+        )
+        .unwrap();
+    }
+    #[test]
+    fn precedence_table() {
+        let cases = [
+            (json!([]), Visibility::Allowed),
+            (
+                json!([{"id":"g","type":0,"deny":"1024","allow":"0"}]),
+                Visibility::Denied,
+            ),
+            (
+                json!([{"id":"g","type":0,"deny":"1024","allow":"0"},{"id":"r","type":0,"deny":"0","allow":"1024"}]),
+                Visibility::Allowed,
+            ),
+            (
+                json!([{"id":"r","type":0,"deny":"1024","allow":"0"},{"id":"s","type":0,"deny":"0","allow":"1024"}]),
+                Visibility::Allowed,
+            ),
+            (
+                json!([{"id":"r","type":0,"deny":"0","allow":"1024"},{"id":"u","type":1,"deny":"1024","allow":"0"}]),
+                Visibility::Denied,
+            ),
+            (
+                json!([{"id":"r","type":0,"deny":"1024","allow":"0"},{"id":"u","type":1,"deny":"0","allow":"1024"}]),
+                Visibility::Allowed,
+            ),
+        ];
+        for (entries, expected) in cases {
+            let s = fixture();
+            overwrite(&s, entries);
+            assert_eq!(view(&s), expected);
+        }
+        let s = fixture();
+        overwrite(&s, json!([{"id":"g","type":0,"deny":"1024","allow":"0"}]));
+        assert_eq!(s.channel_visibility("g", "c", "owner"), Visibility::Allowed);
+        s.apply_dispatch(
+            "GUILD_ROLE_UPDATE",
+            json!({"guild_id":"g","role":{"id":"r","permissions":"8"}}),
+        )
+        .unwrap();
+        assert_eq!(view(&s), Visibility::Allowed);
+    }
+    #[test]
+    fn everyone_and_arbitrary_width_decimal_fields() {
+        let s = fixture();
+        s.apply_dispatch(
+            "GUILD_MEMBER_UPDATE",
+            json!({"guild_id":"g","user":{"id":"u"},"roles":[]}),
+        )
+        .unwrap();
+        assert_eq!(view(&s), Visibility::Denied);
+        // 2^128 + VIEW_CHANNEL, beyond u128 as well as u64.
+        s.apply_dispatch("GUILD_ROLE_UPDATE", json!({"guild_id":"g","role":{"id":"g","permissions":"340282366920938463463374607431768212480"}})).unwrap();
+        assert_eq!(view(&s), Visibility::Allowed);
+        overwrite(
+            &s,
+            json!([{"id":"u","type":1,"deny":"340282366920938463463374607431768212480","allow":0}]),
+        );
+        assert_eq!(view(&s), Visibility::Denied);
+        for raw in [
+            json!("-1"),
+            json!("1e3"),
+            json!(1.5),
+            Value::Null,
+            json!(""),
+        ] {
+            s.apply_dispatch(
+                "GUILD_ROLE_UPDATE",
+                json!({"guild_id":"g","role":{"id":"g","permissions":raw}}),
+            )
+            .unwrap();
+            assert_eq!(view(&s), Visibility::Unknown);
+        }
+    }
+    #[test]
+    fn sparse_null_invalid_and_lifecycle_knownness() {
+        let s = fixture();
+        s.apply_dispatch(
+            "GUILD_MEMBER_UPDATE",
+            json!({"guild_id":"g","user":{"id":"u"},"nick":"new"}),
+        )
+        .unwrap();
+        s.apply_dispatch(
+            "GUILD_ROLE_UPDATE",
+            json!({"guild_id":"g","role":{"id":"r","name":"renamed"}}),
+        )
+        .unwrap();
+        s.apply_dispatch("CHANNEL_UPDATE", json!({"id":"c","topic":"topic"}))
+            .unwrap();
+        assert_eq!(view(&s), Visibility::Allowed);
+        assert_eq!(
+            s.snapshot().members["g"]["u"].avatar.as_deref(),
+            Some("guild-avatar")
+        );
+        assert_eq!(s.user("u").unwrap().avatar.as_deref(), Some("global"));
+        assert_eq!(s.snapshot().guilds["g"].icon.as_deref(), Some("icon"));
+        overwrite(&s, Value::Null);
+        assert_eq!(view(&s), Visibility::Unknown);
+        overwrite(&s, json!([]));
+        assert_eq!(view(&s), Visibility::Allowed);
+        overwrite(&s, json!([{"type":0,"allow":"0","deny":"0"}]));
+        assert_eq!(view(&s), Visibility::Unknown);
+        overwrite(&s, json!([]));
+        s.apply_dispatch(
+            "GUILD_MEMBER_UPDATE",
+            json!({"guild_id":"g","user":{"id":"u"},"roles":null}),
+        )
+        .unwrap();
+        assert_eq!(view(&s), Visibility::Unknown);
+        s.apply_dispatch(
+            "GUILD_MEMBER_UPDATE",
+            json!({"guild_id":"g","user":{"id":"u"},"roles":["r"]}),
+        )
+        .unwrap();
+        s.apply_dispatch("GUILD_DELETE", json!({"id":"g","unavailable":true}))
+            .unwrap();
+        assert_eq!(view(&s), Visibility::Unknown);
+        s.apply_dispatch("GUILD_CREATE", json!({"id":"g"})).unwrap();
+        assert_eq!(view(&s), Visibility::Allowed);
+        s.apply_dispatch("GUILD_ROLE_DELETE", json!({"guild_id":"g","role_id":"r"}))
+            .unwrap();
+        assert_eq!(view(&s), Visibility::Unknown);
+        s.apply_dispatch("READY", json!({"guilds":[{"id":"g"}]}))
+            .unwrap();
+        assert_eq!(view(&s), Visibility::Unknown);
+        assert!(s.snapshot().members.is_empty());
+    }
+    #[test]
+    fn ready_merged_members_and_unknown_empty_roles() {
+        let s = AccountState::default();
+        s.apply_ready(json!({"guilds":[{"id":"g","owner_id":"o","roles":[{"id":"g","permissions":"1024"}],"channels":[{"id":"c","type":0,"permission_overwrites":[]}]}],"merged_members":[[{"user_id":"u","roles":[]}]]})).unwrap();
+        assert_eq!(view(&s), Visibility::Allowed);
+        s.apply_ready(json!({"guilds":[{"id":"g","owner_id":"o","roles":[{"id":"g","permissions":"1024"}],"members":[{"user":{"id":"u"}}],"channels":[{"id":"c","type":0,"permission_overwrites":[]}]}]})).unwrap();
+        assert_eq!(view(&s), Visibility::Unknown);
+    }
+    #[test]
+    fn partial_metadata_never_invents_a_decision() {
+        for patch in [
+            json!({"owner_id":null}),
+            json!({"roles":null}),
+            json!({"roles":[{"id":"g","permissions":"0"},{"id":"r"}]}),
+        ] {
+            let s = fixture();
+            let mut patch = patch;
+            patch["id"] = json!("g");
+            s.apply_dispatch("GUILD_UPDATE", patch).unwrap();
+            assert_eq!(view(&s), Visibility::Unknown);
+        }
+        let s = fixture();
+        s.apply_dispatch(
+            "GUILD_MEMBER_REMOVE",
+            json!({"guild_id":"g","user":{"id":"u"}}),
+        )
+        .unwrap();
+        assert_eq!(view(&s), Visibility::Unknown);
+        assert_eq!(
+            s.channel_visibility("missing", "c", "u"),
+            Visibility::Unknown
+        );
+        assert_eq!(
+            s.channel_visibility("g", "missing", "u"),
+            Visibility::Unknown
+        );
+    }
+    #[test]
+    fn threads_require_parent_and_private_access_evidence() {
+        let s = fixture();
+        for (id, kind, parent, expected) in [
+            ("public", 11, "c", Visibility::Allowed),
+            ("news", 10, "c", Visibility::Allowed),
+            ("private", 12, "c", Visibility::Unknown),
+            ("orphan", 11, "missing", Visibility::Unknown),
+            ("cycle", 11, "cycle", Visibility::Unknown),
+        ] {
+            s.apply_dispatch(
+                "THREAD_CREATE",
+                json!({"guild_id":"g","id":id,"type":kind,"parent_id":parent}),
+            )
+            .unwrap();
+            assert_eq!(s.channel_visibility("g", id, "u"), expected);
+        }
+        overwrite(&s, json!([{"id":"g","type":0,"deny":"1024","allow":"0"}]));
+        assert_eq!(s.channel_visibility("g", "public", "u"), Visibility::Denied);
+        assert_eq!(
+            s.channel_visibility("g", "private", "u"),
+            Visibility::Denied
+        );
+        s.apply_dispatch("CHANNEL_DELETE", json!({"id":"c"}))
+            .unwrap();
+        assert_eq!(
+            s.channel_visibility("g", "public", "u"),
+            Visibility::Unknown
+        );
+        s.apply_dispatch("GUILD_DELETE", json!({"id":"g"})).unwrap();
+        assert!(!s.snapshot().members.contains_key("g"));
+    }
+}
