@@ -34,10 +34,10 @@ final class MediaLayerNSView: NSView {
 
     func set(_ new: DecodedImage?, fade: Bool) {
         guard new !== image, let layer else { return }
-        image = new
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layer.removeAnimation(forKey: "frames")
+        image = new
         if fade, new != nil, window != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             let transition = CATransition()
             transition.type = .fade
@@ -99,6 +99,7 @@ struct MediaLayer: NSViewRepresentable {
         view.set(image, fade: false)
         return view
     }
+    static func dismantleNSView(_ view: MediaLayerNSView, coordinator: ()) { view.set(nil, fade: false) }
     func updateNSView(_ view: MediaLayerNSView, context: Context) {
         view.configure(fill: fill, cornerRadius: cornerRadius)
         // Fade only when an image arrives into an empty view (async load), never on swaps.
@@ -123,7 +124,10 @@ struct RemoteImage: View {
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).fill(placeholder)
             MediaLayer(image: image, fill: fill, cornerRadius: cornerRadius)
         }
+        .onDisappear { loaded = nil; loadedKey = nil }
         .task(id: key) {
+            loaded = nil
+            loadedKey = nil
             guard let request, MediaPipeline.shared.cached(request) == nil else { return }
             let result = await MediaPipeline.shared.image(request)
             guard !Task.isCancelled else { return }

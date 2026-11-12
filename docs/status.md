@@ -172,3 +172,7 @@ Privacy-safe static signpost intervals cover session consume, timeline commit, t
 ### B6 — ograniczenie zachowanej historii
 
 Domyślnie Swift zachowuje do 1500 wysłanych wiadomości na kanał plus niewysłane/nieudane wiersze. Po osiągnięciu limitu zatrzymuje starszą paginację i pokazuje informację. Cache kanałów używa LRU z celem ośmiu wpisów; wybrany kanał, niewysłane wiadomości i trwające operacje są chronione, więc liczba może tymczasowo przekroczyć osiem. Szczegóły i testy: [timeline-retention.md](timeline-retention.md). Nie jest to limit całego RAM procesu.
+
+### B6b — budżety mediów
+
+Docelowy cache dekodowanych obrazów wynosi 64 MiB; osobny współdzielony budżet 64 MiB klatek animacji jest zwalniany dopiero po ostatnim właścicielu dekodowanego obrazu. Przy braku miejsca animacja przechodzi do pojedynczej klatki. Do czterech pobrań działa równolegle; anulowanie jednego konsumenta nie przerywa pracy dla pozostałych. Szczegóły i ograniczenia: [media-budget.md](media-budget.md). Nie jest to limit całego RSS aplikacji.

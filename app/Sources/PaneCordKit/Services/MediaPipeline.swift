@@ -2,17 +2,70 @@ import AppKit
 import CryptoKit
 import ImageIO
 
+/// Reservations follow decoded objects, including objects retained outside NSCache.
+final class AnimationFrameBudget: @unchecked Sendable {
+    static let shared = AnimationFrameBudget(limit: 64 << 20)
+    let limit: Int
+    private let lock = NSLock()
+    private var used = 0
+    var usedBytes: Int { lock.withLock { used } }
+    init(limit: Int) { self.limit = max(0, limit) }
+    func reserve(_ bytes: Int) -> Lease? {
+        lock.withLock {
+            guard bytes >= 0, bytes <= limit - used else { return nil }
+            used += bytes
+            return Lease(budget: self, bytes: bytes)
+        }
+    }
+    final class Lease: @unchecked Sendable {
+        private let budget: AnimationFrameBudget
+        private let bytes: Int
+        fileprivate init(budget: AnimationFrameBudget, bytes: Int) { self.budget = budget; self.bytes = bytes }
+        deinit { budget.lock.withLock { budget.used -= bytes } }
+    }
+}
+
+private actor MediaDownloadSlots {
+    private var active = 0
+    private let limit: Int
+    private var waiting: [(UUID, CheckedContinuation<Bool, Never>)] = []
+    init(limit: Int) { self.limit = max(1, limit) }
+    func acquire() async -> Bool {
+        guard !Task.isCancelled else { return false }
+        if active < limit { active += 1; return true }
+        let id = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                guard !Task.isCancelled else { continuation.resume(returning: false); return }
+                waiting.append((id, continuation))
+            }
+        } onCancel: {
+            Task { await self.cancel(id) }
+        }
+    }
+    private func cancel(_ id: UUID) {
+        guard let index = waiting.firstIndex(where: { $0.0 == id }) else { return }
+        waiting.remove(at: index).1.resume(returning: false)
+    }
+    func release() {
+        precondition(active > 0)
+        if waiting.isEmpty { active -= 1 }
+        else { waiting.removeFirst().1.resume(returning: true) }
+    }
+}
+
 /// A decoded, display-ready image: one frame (static) or several with per-frame delays.
 /// Frames are already downsampled and decoded, so the main thread only hands them to a layer.
 final class DecodedImage: @unchecked Sendable {
     let frames: [CGImage]
     let delays: [Double]
+    private let frameLeases: [AnimationFrameBudget.Lease]
     var isAnimated: Bool { frames.count > 1 }
     var first: CGImage { frames[0] }
     var duration: Double { delays.reduce(0, +) }
     var pixelSize: CGSize { CGSize(width: first.width, height: first.height) }
     var cost: Int { frames.reduce(0) { $0 + $1.bytesPerRow * $1.height } }
-    init(frames: [CGImage], delays: [Double]) { self.frames = frames; self.delays = delays }
+    init(frames: [CGImage], delays: [Double], leases: [AnimationFrameBudget.Lease] = []) { self.frames = frames; self.delays = delays; self.frameLeases = leases }
 }
 
 /// What to load: URL, longest-edge pixel budget, and whether animation should be kept.
@@ -33,6 +86,7 @@ final class MediaPipeline: @unchecked Sendable {
     static let mockScheme = "panecord-mock"
 
     private let memory = NSCache<NSString, DecodedImage>()
+    private var memoryPressure: DispatchSourceMemoryPressure?
     private let session: URLSession
     private let decodeQueue: OperationQueue = {
         let queue = OperationQueue()
@@ -41,7 +95,13 @@ final class MediaPipeline: @unchecked Sendable {
         return queue
     }()
     private let lock = NSLock()
-    private var inFlight: [String: Task<DecodedImage?, Never>] = [:]
+    private struct ImageLoad {
+        let id: UUID
+        let task: Task<DecodedImage?, Never>
+        var consumers: Set<UUID>
+    }
+    private var inFlight: [String: ImageLoad] = [:]
+    private let downloadSlots: MediaDownloadSlots
     private var refresher: (@Sendable ([URL]) async -> [URL: URL])?
     /// Fresh signatures by attachment path, learned from refresh-urls.
     private var signatures: [String: [URLQueryItem]] = [:]
@@ -53,6 +113,9 @@ final class MediaPipeline: @unchecked Sendable {
     private var byteTasks: [UUID: Task<Data?, Never>] = [:]
     private let beforeCacheWrite: (@Sendable () async -> Void)?
     private let downloader: (@Sendable (URL, Int) async -> Data?)?
+
+    var byteConsumerCount: Int { lock.withLock { byteTasks.count } }
+    var imageConsumerCount: Int { lock.withLock { inFlight.values.reduce(0) { $0 + $1.consumers.count } } }
 
     var sessionID: UUID? { lock.withLock { active ? generation : nil } }
     func isCurrent(_ id: UUID?) -> Bool { lock.withLock { active && id == generation } }
@@ -71,7 +134,7 @@ final class MediaPipeline: @unchecked Sendable {
         lock.withLock {
             active = false
             generation = UUID()
-            inFlight.values.forEach { $0.cancel() }
+            inFlight.values.forEach { $0.task.cancel() }
             byteTasks.values.forEach { $0.cancel() }
             inFlight.removeAll()
             byteTasks.removeAll()
@@ -92,7 +155,7 @@ final class MediaPipeline: @unchecked Sendable {
         set { lock.withLock { refresher = newValue } }
     }
 
-    init(session injectedSession: URLSession? = nil, diskCache: Bool = true, cacheRoot: URL? = nil, downloader: (@Sendable (URL, Int) async -> Data?)? = nil, beforeCacheWrite: (@Sendable () async -> Void)? = nil) {
+    init(session injectedSession: URLSession? = nil, diskCache: Bool = true, cacheRoot: URL? = nil, downloader: (@Sendable (URL, Int) async -> Data?)? = nil, beforeCacheWrite: (@Sendable () async -> Void)? = nil, downloadLimit: Int = 4) {
         let config = URLSessionConfiguration.ephemeral
         config.httpMaximumConnectionsPerHost = 6
         config.timeoutIntervalForRequest = 20
@@ -100,12 +163,22 @@ final class MediaPipeline: @unchecked Sendable {
         config.urlCache = nil
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         session = injectedSession ?? URLSession(configuration: config, delegate: MediaRedirectPolicy(), delegateQueue: nil)
-        memory.totalCostLimit = 192 * 1024 * 1024
+        downloadSlots = MediaDownloadSlots(limit: downloadLimit)
+        memory.totalCostLimit = 64 * 1024 * 1024
         memory.countLimit = 600
         self.downloader = downloader
         self.beforeCacheWrite = beforeCacheWrite
         diskRoot = diskCache ? (cacheRoot ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?.appendingPathComponent("app.panecord.PaneCord/Media-v2", isDirectory: true)) : nil
+        let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .global(qos: .utility))
+        pressure.setEventHandler { [weak self] in
+            guard let self else { return }
+            self.lock.withLock { self.memory.removeAllObjects() }
+        }
+        memoryPressure = pressure
+        pressure.resume()
     }
+
+    deinit { memoryPressure?.cancel() }
 
     // MARK: URL policy
 
@@ -164,16 +237,23 @@ final class MediaPipeline: @unchecked Sendable {
 
     /// Loads, decodes and caches; concurrent requests for the same key share one load.
     func image(_ request: MediaRequest) async -> DecodedImage? {
+        guard !Task.isCancelled else { return nil }
         if let hit = cached(request) { return hit }
         guard Self.allowed(request.url) else { return nil }
         let owner = lock.withLock { generation }
         let key = request.key
+        let consumer = UUID()
         let task: Task<DecodedImage?, Never> = lock.withLock {
             guard generation == owner, active || request.url.scheme == Self.mockScheme else { return Task { nil } }
-            if let running = inFlight[key] { return running }
+            if var running = inFlight[key] {
+                running.consumers.insert(consumer)
+                inFlight[key] = running
+                return running.task
+            }
+            let loadID = UUID()
             let task = Task.detached(priority: .userInitiated) { [weak self] () -> DecodedImage? in
                 guard let self else { return nil }
-                defer { self.lock.withLock { if self.generation == owner { _ = self.inFlight.removeValue(forKey: key) } } }
+                defer { self.lock.withLock { if self.inFlight[key]?.id == loadID { _ = self.inFlight.removeValue(forKey: key) } } }
                 guard let data = await self.data(for: request.url, limit: request.animated ? 24 << 20 : 12 << 20, expectedOwner: owner) else { return nil }
                 let decoded = await self.decode(data, maxPixel: request.maxPixel, animated: request.animated)
                 return self.lock.withLock {
@@ -182,11 +262,24 @@ final class MediaPipeline: @unchecked Sendable {
                     return decoded
                 }
             }
-            inFlight[key] = task
+            inFlight[key] = ImageLoad(id: loadID, task: task, consumers: [consumer])
             return task
         }
-        let result = await task.value
+        let result = await withTaskCancellationHandler { await task.value } onCancel: {
+            self.releaseConsumer(consumer, key: key)
+        }
+        releaseConsumer(consumer, key: key)
         return Task.isCancelled ? nil : result
+    }
+
+    private func releaseConsumer(_ consumer: UUID, key: String) {
+        lock.withLock {
+            guard var load = inFlight[key], load.consumers.remove(consumer) != nil else { return }
+            if load.consumers.isEmpty {
+                inFlight.removeValue(forKey: key)
+                load.task.cancel()
+            } else { inFlight[key] = load }
+        }
     }
 
     /// Avatar/icon convenience used by `MediaImage`.
@@ -201,7 +294,7 @@ final class MediaPipeline: @unchecked Sendable {
         }
     }
 
-    static func decode(_ data: Data, maxPixel: Int, animated: Bool) -> DecodedImage? {
+    static func decode(_ data: Data, maxPixel: Int, animated: Bool, frameBudget: AnimationFrameBudget = .shared) -> DecodedImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -221,18 +314,29 @@ final class MediaPipeline: @unchecked Sendable {
         let budget = 48 << 20
         let maxFrames = max(2, min(240, budget / frameBytes))
         let stride = max(1, Int((Double(count) / Double(maxFrames)).rounded(.up)))
+        guard let firstLease = frameBudget.reserve(frameBytes) else {
+            return DecodedImage(frames: [first], delays: [0])
+        }
+        var leases = [firstLease]
         var frames: [CGImage] = []
         var delays: [Double] = []
         var index = 0
         while index < count {
             var delay = 0.0
             for i in index..<min(count, index + stride) { delay += frameDelay(source, i) }
+            // Reserve before allocating another decoded frame, including concurrent decoders.
+            let lease = index == 0 ? firstLease : frameBudget.reserve(frameBytes)
+            guard let lease else { return DecodedImage(frames: [first], delays: [0]) }
             if let frame = index == 0 ? first : CGImageSourceCreateThumbnailAtIndex(source, index, options as CFDictionary) {
+                guard frame.bytesPerRow * frame.height <= frameBytes else {
+                    return DecodedImage(frames: [first], delays: [0])
+                }
+                if index != 0 { leases.append(lease) }
                 frames.append(frame); delays.append(delay)
             }
             index += stride
         }
-        return frames.isEmpty ? nil : DecodedImage(frames: frames, delays: delays)
+        return frames.isEmpty ? nil : DecodedImage(frames: frames, delays: delays, leases: leases)
     }
 
     private static func frameDelay(_ source: CGImageSource, _ index: Int) -> Double {
@@ -304,6 +408,14 @@ final class MediaPipeline: @unchecked Sendable {
 
     private func download(_ url: URL, limit: Int) async -> Download {
         guard Self.allowed(url), !Task.isCancelled else { return .failed }
+        guard await downloadSlots.acquire() else { return .failed }
+        let result = await performDownload(url, limit: limit)
+        await downloadSlots.release()
+        return result
+    }
+
+    private func performDownload(_ url: URL, limit: Int) async -> Download {
+        guard !Task.isCancelled else { return .failed }
         if let downloader { return await downloader(url, limit).map(Download.data) ?? .failed }
         do {
             let (bytes, response) = try await session.bytes(from: url)
