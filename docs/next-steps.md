@@ -13,12 +13,12 @@ Stan uzgodniony z committed `main` na `8a63942`. Ten plik opisuje pozostałą pr
 | B4 | Zaimplementowane: bounded limiter, breaker, wake/network probe i DEBUG+mock guards | Ręczne sleep/wake i sieć; wspólne rezerwacje bucketów M05 poza partią |
 | B5 | Zaimplementowane: H10 linki, M12 prywatność cache, M15 spoilery, M17 niedostępne kontrolki, L04 aktywny draft/kursor | Light/dark, VoiceOver, Full Keyboard Access, IME i dostarczenie caret/focus w natywnym UI |
 | B6 | Częściowo: batching, przyrostowa tabela/wysokości, retencja, media/emoji budgets, kolejka dysku i signposty | Porcjowanie bufora transportu, szersze ownership URLSession, anulowanie emoji per wiersz, ręczne scroll/resize/media i pomiary okna |
-| B7 | Fundament rdzenia/FFI kanałów zintegrowany; adapter Swift w toku | Integracja adaptera i testy, wąskie delty konta, korelacja list członków; nie deklarujemy zakończenia B7 |
+| B7 | Fundament rdzenia/FFI i adapter Swift kanałów zintegrowane | Wąskie delty konta, korelacja list członków; nie deklarujemy zakończenia B7 |
 | B8 | Przyszły zakres; fundament uprawnień Rust zintegrowany (`e2459cd`), bez filtrowania UI | Integracja uprawnień, sidebar/⌘K/search, pełne ⌘K i nawigacja do trafienia |
 | B9 | Przyszły zakres, zależny od B7/B8 | Unread, wzmianki i ograniczony ack |
 | B10 | Przyszły zakres po budżetach B6 | Remote video/gifv, Reduce Motion i ogólne akcje klawiatury mediów |
 
-B1–B5 mają syntetyczną weryfikację implementacji; nie oznacza to zamknięcia kryteriów ręcznych. QR i wczytywanie rzeczywistej historii są historycznie potwierdzone przez użytkownika. Nie przenosimy tego potwierdzenia na późniejsze funkcje. Adapter Swift kanałów pozostaje w integracji. Fundament uprawnień Rust przeszedł testy workspace, Clippy i formatowanie; UI/FFI uprawnień nie są jeszcze podłączone.
+B1–B5 mają syntetyczną weryfikację implementacji; nie oznacza to zamknięcia kryteriów ręcznych. QR i wczytywanie rzeczywistej historii są historycznie potwierdzone przez użytkownika. Nie przenosimy tego potwierdzenia na późniejsze funkcje. Adapter Swift kanałów jest zintegrowany i przeszedł 140 testów aplikacji. Fundament uprawnień Rust przeszedł testy workspace, Clippy i formatowanie; UI/FFI uprawnień nie są jeszcze podłączone.
 
 ## Zasady integracji
 
@@ -55,7 +55,7 @@ Pozostają porcjowanie buforowania transportu, szersze zarządzanie zasobami URL
 
 ## B7: kanały i wąskie delty
 
-Committed core/FFI zapewnia `projected_guild_channels` i coalesced `ChannelsChanged`. [channel-ffi.md](channel-ffi.md) opisuje pola i provenance: `list_received` nie oznacza kompletności ani permission visibility; brak kanału w częściowej liście sam nie dowodzi usunięcia. Adapter Swift jest w toku. Root integruje regenerację bindings, obsługę invalidation/Reset, odczyt lokalny z jawną polityką REST fallback i rewalidację selekcji po delete/guild removal. Dopiero testy spy service potwierdzą ograniczenie REST i zachowanie wybranego kanału.
+Committed core/FFI zapewnia `projected_guild_channels` i coalesced `ChannelsChanged`. [channel-ffi.md](channel-ffi.md) opisuje pola i provenance: `list_received` nie oznacza kompletności ani permission visibility; brak kanału w częściowej liście sam nie dowodzi usunięcia. Adapter Swift obsługuje invalidation/Reset, odczyt lokalny z REST fallback oraz rewalidację selekcji po znanym delete/guild removal. Testy spy service potwierdzają ograniczenie REST i zachowanie wybranego kanału przy częściowym resecie. Szczegóły: [channel-navigation.md](channel-navigation.md).
 
 Pozostały M09: wąskie presence/private-channel/member/profile delty zamiast pełnego `AccountInvalidated`, odczyty FFI bez całego AccountSnapshot i jedna aktualizacja Swift na batch. M14: `INVALIDATE`, generacja subskrypcji i odrzucanie starej listy. L01: usunięcie startowego `GET /users/@me` dopiero po fixture potwierdzającym równoważność READY. Regresje: AccountPresentationTests, MemberProjectionTests, NavigationRaceTests i ThreadsTests.
 

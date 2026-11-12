@@ -18,7 +18,7 @@ A free, open-source, native Discord client for macOS, built with a Rust core and
 
 **Integrated in the current build, awaiting live-account comparison:** server folders from account settings, DM ordering, presence/activity projections, CDN avatars and guild icons, plus native translucent Liquid Glass. Unknown presence stays unknown; missing images fall back to initials.
 
-Message batches, bounded timeline retention, incremental table updates and media/emoji budgets are implemented with synthetic offline coverage; manual scrolling, accessibility and live-account checks remain pending. See [performance scope](docs/performance.md) and [the current plan](docs/next-steps.md). The B7 Swift channel adapter is in progress. A conservative Rust VIEW_CHANNEL permission engine is implemented; permission-filtered navigation is not wired yet.
+Message batches, bounded timeline retention, incremental table updates and media/emoji budgets are implemented with synthetic offline coverage; manual scrolling, accessibility and live-account checks remain pending. See [performance scope](docs/performance.md) and [the current plan](docs/next-steps.md). The B7 Swift channel adapter uses local gateway listings with REST fallback. A conservative Rust VIEW_CHANNEL permission engine is implemented; permission-filtered navigation is not wired yet.
 
 ## Requirements
 

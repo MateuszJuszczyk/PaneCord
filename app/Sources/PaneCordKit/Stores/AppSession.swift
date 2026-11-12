@@ -194,6 +194,8 @@ public final class AppSession {
                 }
             case .accountInvalidated, .guildListInvalidated:
                 Task { await model.refreshAccount() }
+            case .channelsChanged(let guild):
+                Task { await model.refreshProjectedChannels(guild: guild) }
             case .messages(let channel, let ops):
                 guard channel == model.selectedChannelID else { continue }
                 model.selectedTimeline?.apply(ops.compactMap { op in

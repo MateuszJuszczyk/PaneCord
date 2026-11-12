@@ -10,6 +10,7 @@ public protocol DiscordClientService: Sendable {
     func activate(channel: Snowflake?) async
     func currentUser() async throws -> User
     func guilds() async throws -> [GuildNode]
+    func projectedChannels(guild: Snowflake) async -> ChannelNavigationListing?
     func channels(guild: Snowflake) async throws -> [Channel]
     func privateChannels() async throws -> [PrivateChannel]
     /// Messages older than `before` (or newest when nil), ascending by id, at most `limit`.
@@ -81,5 +82,39 @@ public extension DiscordClientService {
     func selectMembers(guild: Snowflake?, channel: Snowflake?) async {}
     func memberPresentation(guild: Snowflake, channel: Snowflake) async throws -> MemberPresentation {
         MemberPresentation(members: try await members(guild: guild))
+    }
+}
+
+/// Local provenance only; received does not establish visibility or completeness.
+public struct ChannelNavigationListing: Sendable {
+    public var guildExists: Bool
+    public var received: Bool
+    public var channels: [Channel]
+    public var threads: [Channel]
+    public var knownIDs: Set<Snowflake>
+    public var usable: Bool
+    public init(guildExists: Bool = true, received: Bool, channels: [Channel], threads: [Channel] = [], knownIDs: Set<Snowflake>, usable: Bool = true) {
+        self.guildExists = guildExists; self.received = received; self.channels = channels
+        self.threads = threads; self.knownIDs = knownIDs; self.usable = usable
+    }
+}
+public extension DiscordClientService {
+    func projectedChannels(guild: Snowflake) async -> ChannelNavigationListing? { nil }
+    func navigationChannels(guild: Snowflake) async throws -> [Channel] {
+        if let local = await projectedChannels(guild: guild), local.guildExists, local.received, local.usable { return local.channels }
+        return try await channels(guild: guild)
+    }
+}
+
+public extension DiscordClientService {
+    func resolveSearchChannels(guild: Snowflake, names: [String]) async throws -> [Channel] {
+        let names = names.filter { UInt64($0) == nil }
+        guard !names.isEmpty else { return [] }
+        let local = await projectedChannels(guild: guild)
+        let available = (local?.channels ?? []) + (local?.threads ?? [])
+        if local?.guildExists == true, local?.received == true, local?.usable == true,
+           names.allSatisfy({ name in available.filter { $0.name.lowercased() == name.lowercased() }.count == 1 }) { return available }
+        let remote = try await channels(guild: guild)
+        return remote + (local?.threads ?? []).filter { thread in !remote.contains { $0.id == thread.id } }
     }
 }

@@ -42,6 +42,9 @@ public final class AppModel {
 
     @ObservationIgnored private var accountRefreshGeneration: UInt64 = 0
     @ObservationIgnored private var selectionGeneration: UInt64 = 0
+    @ObservationIgnored private var channelReadGeneration: UInt64 = 0
+    private var guildReadGenerations: [Snowflake: UInt64] = [:]
+    private var projectedIDs: [Snowflake: Set<Snowflake>] = [:]
     private var threads: [Snowflake: Channel] = [:]
     @ObservationIgnored private var timelines: [Snowflake: ChannelTimeline] = [:]
     @ObservationIgnored private var timelineRecency: [Snowflake] = []
@@ -201,12 +204,52 @@ public final class AppModel {
     }
 
     public func handleSessionReset() {
+        channelReadGeneration += 1
+        selectionGeneration += 1
+        channelsByGuild = [:]
+        projectedIDs = [:]
+        threads = [:]
+        let resetScope = scope
+        Task { await self.refreshChannelsAfterReset(scope: resetScope) }
+
         for (id, timeline) in timelines where id != selectedChannelID && !timeline.preventsEviction {
             timeline.retire()
             timelines.removeValue(forKey: id)
         }
         timelineRecency.removeAll { timelines[$0] == nil }
         selectedChannelID.flatMap { timelines[$0] }?.resync()
+    }
+
+    private func refreshChannelsAfterReset(scope resetScope: SidebarScope) async {
+        guard case .guild(let guild) = resetScope else { return }
+        await refreshProjectedChannels(guild: guild, reset: true)
+    }
+
+    /// Scoped gateway invalidation: local reads only, including known deletion detection.
+    public func refreshProjectedChannels(guild: Snowflake, reset: Bool = false) async {
+        guildReadGenerations[guild, default: 0] += 1
+        let guildRead = guildReadGenerations[guild]
+        let read = channelReadGeneration
+        let selection = selectionGeneration
+        guard let listing = await service.projectedChannels(guild: guild), channelReadGeneration == read, guildReadGenerations[guild] == guildRead else { return }
+        let oldIDs = projectedIDs[guild] ?? []
+        projectedIDs[guild] = listing.knownIDs
+        let oldThreads = threads.filter { $0.value.guildID == guild }
+        for id in oldThreads.keys where !listing.knownIDs.contains(id) { threads.removeValue(forKey: id) }
+        for thread in listing.threads { threads[thread.id] = thread }
+        if !listing.guildExists { channelsByGuild.removeValue(forKey: guild) }
+        else if listing.received && listing.usable { channelsByGuild[guild] = listing.channels }
+        guard selectionGeneration == selection, scope == .guild(guild) else { return }
+        let deleted = selectedChannelID.map { oldIDs.contains($0) && !listing.knownIDs.contains($0) } ?? false
+        if !listing.guildExists || deleted {
+            selectionGeneration += 1
+            selectedChannelID = nil
+            lastChannelByScope.removeValue(forKey: .guild(guild))
+            memberPresentation = nil
+            await service.selectMembers(guild: nil, channel: nil)
+            guard scope == .guild(guild), selectedChannelID == nil else { return }
+            await service.activate(channel: nil)
+        }
     }
 
     public var selectedTimeline: ChannelTimeline? { selectedChannelID.map { timeline(for: $0) } }
@@ -225,7 +268,17 @@ public final class AppModel {
         guard selectionGeneration == generation else { return }
         if case .guild(let id) = newScope, channelsByGuild[id] == nil {
             do {
-                let channels = try await service.channels(guild: id)
+                let read = channelReadGeneration
+                let guildRead = guildReadGenerations[id]
+                let local = await service.projectedChannels(guild: id)
+                guard selectionGeneration == generation, channelReadGeneration == read else { return }
+                let channels: [Channel]
+                if let local, local.guildExists, local.received, local.usable {
+                    channels = local.channels
+                    projectedIDs[id] = local.knownIDs
+                    for thread in local.threads { threads[thread.id] = thread }
+                } else { channels = try await service.channels(guild: id) }
+                guard channelReadGeneration == read, guildReadGenerations[id] == guildRead else { return }
                 guard selectionGeneration == generation else { return }
                 channelsByGuild[id] = channels
                 loadError = nil
@@ -240,7 +293,8 @@ public final class AppModel {
             guard selectionGeneration == generation else { return }
             membersByGuild[id] = members
         }
-        if let remembered = lastChannelByScope[newScope] {
+        if let remembered = lastChannelByScope[newScope],
+           (newScope == .home ? privateChannels.contains { $0.id == remembered } : channelsByGuild.values.joined().contains { $0.id == remembered } || threads[remembered] != nil) {
             await select(channel: remembered)
             return
         }
@@ -308,7 +362,23 @@ public final class AppModel {
 
     public func retryNavigation() async {
         if currentUser == nil || guildNodes.isEmpty { await bootstrap() }
-        else { await select(scope: scope) }
+        else {
+            if case .guild(let guild) = scope {
+                let generation = selectionGeneration
+                let read = channelReadGeneration
+                let guildRead = guildReadGenerations[guild]
+                do {
+                    let channels = try await service.channels(guild: guild)
+                    guard generation == selectionGeneration, read == channelReadGeneration, guildReadGenerations[guild] == guildRead else { return }
+                    channelsByGuild[guild] = channels
+                    loadError = nil
+                } catch {
+                    guard generation == selectionGeneration, read == channelReadGeneration, guildReadGenerations[guild] == guildRead else { return }
+                    loadError = ServiceErrorMessage.text(error); return
+                }
+            }
+            await select(scope: scope)
+        }
     }
 
     public func toggleCategory(_ id: Snowflake) {

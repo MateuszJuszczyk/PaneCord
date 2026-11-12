@@ -46,6 +46,37 @@ public actor CoreDiscordClient: DiscordClientService {
             PrivateChannel(id: c.id, recipients: c.recipients.map(Self.user), name: c.name.isEmpty ? nil : c.name)
         }
     }
+    public func projectedChannels(guild: Snowflake) async -> ChannelNavigationListing? {
+        guard let listing = client.projectedGuildChannels(guild: guild) else {
+            return ChannelNavigationListing(guildExists: false, received: false, channels: [], knownIDs: [], usable: false)
+        }
+        return Self.navigationListing(listing)
+    }
+    nonisolated static func navigationListing(_ listing: GuildChannelListing) -> ChannelNavigationListing {
+        var channels: [Channel] = []
+        var threads: [Channel] = []
+        var usable = true
+        for value in listing.channels {
+            let kind: ChannelKind
+            let isThread = [10, 11, 12].contains(value.kind)
+            switch value.kind {
+            case 0: kind = .text
+            case 4: kind = .category
+            case 5: kind = .announcement
+            case 15, 16: kind = .forum
+            case 2, 13: kind = .voice
+            case 10, 11, 12: kind = .text // Stored separately; never a sidebar text channel.
+            default: continue
+            }
+            guard let name = value.name, !name.isEmpty else { usable = false; continue }
+            let channel = Channel(id: value.id, guildID: listing.guildId, name: name, kind: kind,
+                                  parentID: value.parentId, position: value.position.map { Int(clamping: $0) } ?? Int.max,
+                                  topic: value.topic, isNSFW: value.nsfw ?? false)
+            if isThread { threads.append(channel) } else { channels.append(channel) }
+        }
+        return ChannelNavigationListing(received: listing.listReceived, channels: channels, threads: threads,
+                                        knownIDs: Set(listing.channels.map(\.id)), usable: usable)
+    }
     public func channels(guild: Snowflake) async throws -> [Channel] {
         try await client.guildChannels(guild: guild).compactMap { c in
             let kind: ChannelKind
@@ -204,7 +235,7 @@ extension CoreDiscordClient {
         let id: UInt64
         let isGuild: Bool
         switch scope { case .guild(let value): id = value; isGuild = true; case .channel(let value): id = value; isGuild = false }
-        let availableChannels = isGuild && !query.channels.isEmpty ? try await channels(guild: id) : []
+        let availableChannels = isGuild ? try await resolveSearchChannels(guild: id, names: query.channels) : []
         let channelIDs = try query.channels.map { name -> UInt64 in
             if let value = UInt64(name) { return value }
             let matches = availableChannels.filter { $0.name.lowercased() == name.lowercased() }
