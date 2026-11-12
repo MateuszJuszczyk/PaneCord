@@ -33,8 +33,8 @@ PLIST
 # Replace the executable atomically (new inode), so a running copy is never modified in place.
 cp "$bin_dir/PaneCord" "$app/Contents/MacOS/.PaneCord.new"
 mv -f "$app/Contents/MacOS/.PaneCord.new" "$app/Contents/MacOS/PaneCord"
-# Ad-hoc signature with an explicit designated requirement based on the bundle identifier.
-# The default ad-hoc requirement is the cdhash, which changes on every build, so macOS would
-# ask for the Keychain password after each rebuild; with this requirement a one-time
-# "Always Allow" keeps working across rebuilds.
-codesign --force -s - -r="designated => identifier \"$bundle_id\"" "$app"
+# Keep codesign's default designated requirement. An identifier-only requirement
+# lets unrelated ad-hoc binaries claim the same Keychain identity.
+# Supply an existing certificate identity for stable identity across local builds.
+signing_identity="${PANECORD_CODESIGN_IDENTITY:--}"
+codesign --force --sign "$signing_identity" "$app"

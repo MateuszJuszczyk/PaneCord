@@ -55,8 +55,10 @@ With Xcode installed, `swiftw` passes everything straight through to `swift`. If
 
 ### Signing and distribution
 
-- The bundle is signed **ad hoc** for local use only. It is **not** signed with a Developer ID and **not** notarized. A copy downloaded from elsewhere would be blocked by Gatekeeper; builds are meant to be produced locally from source.
+- By default, the bundle is signed **ad hoc** using codesign’s default designated requirement for local use only. It is **not** signed with a Developer ID and **not** notarized. A copy downloaded from elsewhere would be blocked by Gatekeeper; builds are meant to be produced locally from source.
 - The Keychain item is tied to the app's code signature. Because every ad-hoc build has a new signature, macOS may ask for permission to access the stored session after a rebuild. Allowing it, or signing out and in again, resolves it. (Exact behaviour depends on the macOS version and has not been systematically tested.)
+- To use an existing signing certificate, set `PANECORD_CODESIGN_IDENTITY` when running `scripts/bundle-app.sh`. The script does not create certificates or modify the Keychain. Do not restore the old identifier-only designated requirement to avoid rebuild prompts: unrelated binaries can claim that identifier.
+- **Existing session entries:** changing the app signature does not replace an old Keychain item's access rules. Automatic credential migration is not implemented yet. Sign out and sign in again from the newly signed app to recreate the entry. This has not been verified against a live Keychain; until an entry is recreated, the old access rule may remain.
 - Developer ID signing, notarization, DMG, Sparkle and Homebrew are planned (see `plan.md`, D12) but not set up.
 
 ## Run and sign in
