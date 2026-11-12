@@ -2,7 +2,7 @@
 
 This document describes **what is implemented in the repository today**. The long-term target design lives in [`plan.md`](plan.md) (Polish); where the two differ, this file describes the code and `plan.md` describes the intent. Current feature coverage is in [`status.md`](status.md).
 
-Last reconciled with the code: 2026-11-09 (including the [Account and media integration](#account-and-media-integration)).
+Reconciled against committed `main` at `8a63942` (2026-11-12). Concurrent B7 Swift channel adapter and Rust permissions foundation work is in progress, not included in this baseline.
 
 ## Overview
 
@@ -78,7 +78,7 @@ Swift implements three UniFFI foreign traits: `HttpTransport`, `WsTransport` and
 - Rate limiting: requests for the same route are serialized; buckets from `X-RateLimit-Bucket` are shared per major resource; a global limit blocks all routes. 429s are retried up to 3 times; if the required wait exceeds 10 s the call returns `RateLimited` instead of sleeping. A failed non-idempotent POST at the transport level is not retried.
 - 401 maps to `AuthInvalid` and pushes `Change::AuthInvalid` to the change stream. Error messages are truncated and never include the token.
 - `cancel()` makes all in-flight and queued requests return `Cancelled`. `logout()` bypasses that flag, sends `POST /auth/logout` with a 5 s timeout and ignores the result.
-- Not implemented: the global "too many 4xx" circuit breaker described in `plan.md`.
+- A bounded local invalid-response breaker is implemented; see [B4 limiter details](#bounded-http-limiter-and-invalid-response-breaker-b4-subset). Shared-bucket concurrency reservations remain future work.
 
 ### Change stream (`pc-store::ChangeHub`)
 
@@ -92,6 +92,7 @@ What is actually emitted today:
 | `Reset` | READY applied atomically to `NavigationStore` (new epoch) |
 | `AccountInvalidated` | Coalesced invalidation after settings, presence, profile, guild and DM updates. Swift refreshes metadata without rebuilding navigation selection. |
 | `GuildListInvalidated` | after READY |
+| `ChannelsChanged { guild }` | Guild channel/thread projection invalidation; core/FFI foundation exists, Swift adapter integration is in progress |
 | `Messages { channel, ops }` | Full `Upsert` after create/update/reaction events and `Remove` after deletes for currently open channels |
 | `AuthInvalid` | gateway close 4004 or REST 401 |
 | `SessionInvalid { reason }` | READY could not be decoded, or the gateway task stopped with an error |
@@ -105,9 +106,9 @@ All data crosses the bridge as UniFFI **records** (value types) with IDs as `u64
 Current ownership differs from the "core owns the message window" contract in `plan.md`:
 
 - **Rust owns:** the gateway session, the REST client (and therefore the token in memory), and `NavigationStore` (current user id, guild names, READY channels).
-- **Rust retains a bounded message merge cache:** history snapshots merge with gateway updates using epoch/mutation tickets and tombstones before projection. Guild channel lists and DM lists are fetched over REST on demand.
+- **Rust retains a bounded message merge cache:** history snapshots merge with gateway updates using epoch/mutation tickets and tombstones before projection. Guild channel lists and DM lists are fetched over REST on demand by the committed Swift adapter. Rust also exposes a local guild channel projection; see [B7 bridge](channel-ffi.md).
 - **Swift owns:** message windows per channel (`ChannelTimeline`), optimistic sends, nonce matching between the REST response and the gateway echo, retry of failed sends, selection and navigation state, and appearance settings.
-- There is no persistent cache (SQLite) and `ClientConfig.cache_dir` is passed empty. `init_logging` exists in `pc-ffi` but the app does not call it, so no log file is written.
+- There is no persistent account/message cache (SQLite) and `ClientConfig.cache_dir` is passed empty. `init_logging` exists in `pc-ffi` but the app does not call it, so no log file is written.
 - `system_event(DidWake | NetworkChanged)` coalesces a watch signal to the active gateway. Other system events currently have no effect.
 
 ## QR sign-in and session lifecycle
@@ -126,8 +127,8 @@ The token is passed to Swift once (in `QrLoginEvent.Completed`) so it can be sto
 
 ## Swift app
 
-- `AppSession` (`@MainActor @Observable`) runs sign-in, restore and sign-out, and a long-lived loop over `next_changes()`. It currently consumes `Connection`, `Messages` (upserts for the selected channel), `AuthInvalid` and `SessionInvalid`; other changes are ignored.
-- `AppModel` holds navigation state; `CoreDiscordClient` (an actor) adapts `PaneClient` to `DiscordClientService`. Guilds come from the READY snapshot, channels are loaded when a guild is opened, members return an empty list.
+- `AppSession` (`@MainActor @Observable`) runs sign-in, restore and sign-out, and a long-lived loop over `next_changes()`. It handles Reset/epoch transitions, `Connection`, account/guild invalidations, ordered `Messages` upsert/remove batches for the selected channel, `AuthInvalid` and `SessionInvalid`. B7 `ChannelsChanged` consumption is pending Swift adapter integration; remaining unused variants are ignored.
+- `AppModel` holds navigation state; `CoreDiscordClient` (an actor) adapts `PaneClient` to `DiscordClientService`. Guilds come from the READY snapshot, channels are loaded over REST when a guild is opened in this baseline. Member presentation uses the matching partial projected list; opcode 37 subscribes to the first 100 slots of the selected channel, not a complete guild member list.
 - `ChannelTimeline` pages history 50 messages at a time, coalesces concurrent "load older" requests, refreshes the newest window when a cached channel is reopened, and keeps gateway messages that arrive while a REST page is loading.
 - **Message list:** `MessageListView` is an `NSViewRepresentable` over an **`NSTableView`** with explicit, cached row heights and scroll-anchor restoration when history is prepended. Rows are SwiftUI views in `NSHostingView`. (`plan.md` D8 originally planned `NSCollectionView`.)
 - Layout is a SwiftUI `NavigationSplitView` with an inspector for the member list (hidden by default for real sessions). The composer uses SwiftUI `glassEffect`.
@@ -139,11 +140,14 @@ The token is passed to Swift once (in `QrLoginEvent.Completed`) so it can be sto
 The following are now wired into `pc-ffi` / `CoreDiscordClient`; live-account fidelity still needs comparison after reopening the new build:
 
 - `core/crates/pc-account` — account projection: folders (legacy settings and settings proto field 14), DM ordering, presence merge, READY_SUPPLEMENTAL, partial user updates. Exported through `account_projection` and user lookup records, with `AccountInvalidated` change batches.
-- `app/Sources/PaneCordKit/Services/MediaPipeline.swift` — media loader with ephemeral HTTP, bounded downloads, ImageIO decoding, 192 MiB decoded memory cache and 256 MiB disk cache per validated login. Each login receives a random UUID namespace under `Caches/app.panecord.PaneCord/Media-v2`; neither account IDs nor tokens form directory names. No remote cache access is available before validation. Reset/sign-out/auth invalidation cancels tracked image/raw-byte tasks, clears signatures/refresher/memory, deletes that session directory and dismisses/releases the separate media viewer. Download/refresh/decode results carry a generation; write and purge serialize under one lock, preventing late repopulation. Expiry is checked before memory/disk reads; an expired attachment needs a successful refresh before disk reuse. Mock media stays local and memory-only, without requiring a real session. Local Save remains explicit and checks viewer ownership before and after loading.
-- Cache migration/retention: the legacy unscoped `Media` directory is never read, imported, inspected or deleted by this implementation. Runtime starts a fresh `Media-v2/<random UUID>` directory on every validated login, including the same account; prior process/crash directories are never reused. Normal teardown removes only the directory created by that pipeline. Filesystem deletion is best effort (no secure erase); legacy and crash leftovers remain on disk for a future explicit cleanup migration. No recursive deletion of the shared cache parent or legacy root occurs. Disk operations currently serialize synchronously with lifecycle changes; broader scheduling/performance and last-consumer coalesced cancellation remain later work.
-- Translucent Liquid Glass frontend (`DesignSystem/Translucency.swift` and related view changes), integrated into the main view; see `DESIGN.md`.
+- `MediaPipeline` uses ephemeral HTTP, host/redirect validation, size-limited downloads and ImageIO decoding. A validated login owns a fresh opaque UUID namespace under `Caches/app.panecord.PaneCord/Media-v2`, with a 256 MiB disk-cache target. Neither tokens nor account IDs form directory names; no remote cache access is available before validation. Decoded cache target is 64 MiB, with a separate shared 64 MiB animation-frame lease budget and four concurrent downloads. These targets do not bound total process RSS. Last-consumer cancellation, memory-pressure cache eviction and animation fallback are implemented; see [media-budget.md](media-budget.md).
+- Teardown logically invalidates ownership synchronously, cancels consumers, clears memory/signatures/refresher, clears EmojiStore and dismisses/releases the viewer. Disk reads/writes/trim/purge run on a dedicated serial utility queue outside the lifecycle lock. Physical purge is asynchronous and best effort, ordered after previously submitted I/O; stale results cannot repopulate the new session. Expiry is checked before queued disk access and delivery. Tests use `waitForDiskOperations()` before checking physical cleanup; lifecycle return does not guarantee deletion. See [media-disk-io.md](media-disk-io.md). Mock media remains local and memory-only. Local Save checks viewer ownership before and after loading; remote playback remains disabled.
+- Legacy unscoped `Media` and prior crash namespaces are never scanned, read, imported, reused or deleted. Only the pipeline's owned namespace is purged. Deletion failures/exit can leave bytes; there is no secure erase or root scavenger. Queued I/O/uncooperative downloads can delay resource closure. Chunked transport buffering and broader URLSession resource ownership remain follow-up work.
+- Translucent Liquid Glass frontend (`DesignSystem/Translucency.swift` and related view changes), integrated into the main view; see [DESIGN.md](../DESIGN.md).
 
-Known gaps: full member list/subscriptions, read states, permission filtering, animated image playback and explicit DM favorites.
+Normal veil opacity is sidebar 0, panel 0.12 light / 0.18 dark, content 0.28 light / 0.30 dark. Increase Contrast uses 0.50 / 0.80 / 0.92 respectively; Reduce Transparency uses 1. These are current code values, not a redesign of `DESIGN.md`.
+
+Known gaps: full member list/subscriptions, read states, permission filtering, remote video playback and explicit DM favorites. Animated image decoding/playback is implemented with the budget/fallback above; rendered-window behavior still needs manual verification.
 
 ### Gateway cancellation and READY ordering
 
@@ -157,7 +161,7 @@ READY account/navigation projection and later dispatches share the FIFO bounded 
 
 History completion and channel close acquire open-channel membership before the message mutex. READY holds the message mutex across cache reset and navigation epoch publication, so new snapshot tickets cannot observe the old cache epoch after the new navigation epoch is published. RESUMED does not reset the cache. No mutex is held across HTTP awaits.
 
-Swift consumes Reset and epoch transitions once per batch, discards older-epoch batches, evicts inactive timelines and synchronously advances the visible timeline generation before scheduling its newest-page request. History completions and sends from an older timeline generation cannot apply. A disjoint newest page replaces the old window (an empty page clears it); overlapping pages merge with gateway mutations winning. Reconciliation uses the existing update/anchor path rather than reload-to-bottom. Gateway nonce echoes settle pending sends; late POST success/failure preserves confirmed edits, even when subsequent gateway upserts omit the nonce. No persistence or full Rust-owned window is introduced.
+Swift consumes Reset and epoch transitions once per batch, discards older-epoch batches, evicts unprotected inactive timelines and synchronously advances the visible timeline generation before scheduling its newest-page request. History completions and sends from an older timeline generation cannot apply. A disjoint newest page replaces the old window (an empty page clears it); overlapping pages merge with gateway mutations winning. Reconciliation uses the existing update/anchor path rather than reload-to-bottom. Gateway nonce echoes settle pending sends; late POST success/failure preserves confirmed edits, even when subsequent gateway upserts omit the nonce. No persistence or full Rust-owned window is introduced.
 
 ### Bounded HTTP limiter and invalid-response breaker (B4 subset)
 
@@ -200,8 +204,16 @@ The existing SwiftUI multiline TextField binds native `TextSelection`. Shift/Opt
 
 Native UI runtime, IME interaction, focus/caret delivery, light/dark, VoiceOver and Full Keyboard Access have not been manually verified. No app/browser launch, account, network or Keychain testing was performed.
 
-### B6 measurement boundary
+## B6 retention, table updates and measurement boundary
 
-Static, payload-free points-of-interest signposts instrument session consumption, timeline commits, table updates/reloads and sizeThatFits cache misses. DEBUG counters are opt-in for synthetic tests. The DEBUG stress fixture requires explicit mock and stress flags and an actual MockDiscordClient at the model boundary; it never constructs a real session or transport. The automated baseline instantiates rows/table only in the test process. See [performance.md](performance.md) for the measurement scope and remaining uncapped timelines, 192 MiB image cache and synchronous media disk I/O under the lifecycle lock; these behaviors are unchanged.
+B6 is partial. Ordered message batches publish once. Normal timelines retain at most 1,500 sent rows plus pending/failed delivery rows; older pagination stops at capacity and exposes `isHistoryCapped`. AppModel targets eight timelines by LRU, protecting selection, delivery rows and in-flight operations, so eight is not a hard cap. Evicted timelines are retired; revisiting reloads history. Reset preserves protected work while reconciling the selected timeline. See [timeline-retention.md](timeline-retention.md).
 
-Gateway message operation arrays are reduced in order by `ChannelTimeline.apply`, with batch-local ID/nonce indexes and one final timeline publication. Single-message entry points share the reducer; tombstones and nonce confirmation are applied during reduction. Table updates use ordered stable-ID row plans for ordinary changes, with full reload fallback for reset/channel changes, duplicate IDs, surviving-row reorders and density changes. Height entries retain stable IDs/versions rather than whole message objects.
+`NSTableView` applies ID/version-based insert/remove/targeted reload plans, including grouping neighbors. Reset/channel changes, duplicate IDs and reordered surviving IDs retain full-reload fallbacks. Height entries retain only the current identity/version/width/layout data, prune dead rows and do not retain message objects. Anchor restoration has geometry/clamping limits; native scroll/resize and media flicker need manual checks.
+
+Inline EmojiStore uses deterministic LRU bounds of 256 images / 8 MiB decoded pixel cost, 16 placeholder sizes and 32 registered loads. Failures can retry, duplicate requests coalesce and generation changes/teardown reject late results. Per-row disappearance cancellation remains open; see [emoji-cache.md](emoji-cache.md).
+
+Static payload-free signposts cover consume, commits, table updates/reloads and sizing. The DEBUG stress path requires explicit mock+stress flags and a MockDiscordClient. The offline 10k fixture explicitly overrides the production timeline cap. Separate Debug test-process observations show commits 301 → 4 and full reloads 4 → 1; height calculations remain 500. See [performance.md](performance.md) for commands, raw timings and historical baseline defaults. This is not app RAM, scrolling, idle CPU or 120 Hz evidence; the harness bypasses AppSession (`consume=0`). Chunked buffering, rendered-window checks and broader resource ownership remain open.
+
+## B7/B8 integration boundary
+
+The committed B7 core/FFI foundation provides local per-guild channel listings with provenance and coalesced `ChannelsChanged`. `list_received` is not proof of completeness or permission visibility; see [channel-ffi.md](channel-ffi.md). The Swift adapter is in progress and the baseline retains REST channel reads. Narrow account deltas and member-list correlation are unfinished. The Rust permission foundation is implemented (VIEW_CHANNEL with Allowed/Denied/Unknown, see [channel-permissions.md](channel-permissions.md)); B8 permission-filtered navigation, all-guild ⌘K and search load-around remain future work until integration and verification.

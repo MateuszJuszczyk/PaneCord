@@ -10,11 +10,13 @@ The Rust workspace implements Discord protocol logic and exposes it to the nativ
 - `pc-http` — REST client with per-route, bucket and global rate limiting, cancellation and logout.
 - `pc-model` — serde data types, snowflakes, partial updates, dispatch parsing.
 - `pc-store` — `ChangeHub` (coalescing pull-based change stream) and `NavigationStore` (READY snapshot).
-- `pc-account` — account projection (folders, DM order, presence, icons). **Not yet used by `pc-ffi`.**
+- `pc-account` — account projection (folders, DM order, presence, icons). Used by `pc-ffi` for account/user/member records and local guild channel projection.
 - `pc-markdown` — placeholder for the Discord-markdown parser (empty).
 - `pc-ffi` — UniFFI surface (`PaneClient`, `QrLogin`, records, errors) and the global Tokio runtime; built as a static library.
 - `pc-cli` — debug probes: `version`, `http-get <url>`, `gateway-probe`, `auth-probe`.
 - `uniffi-bindgen` — generates the Swift bindings, header and module map.
+
+The B7 core/FFI channel foundation is committed at `8a63942`; [channel-ffi.md](../docs/channel-ffi.md) describes provenance and invalidations. Swift adapter and Rust permissions foundation work is in progress, not yet integrated into this baseline. Permission-filtered navigation remains future work.
 
 ## Build and test
 

@@ -78,7 +78,7 @@ The app never asks for a password or a pasted token. Do not paste tokens into th
 build/PaneCord.app/Contents/MacOS/PaneCord -PaneCordMock YES -PaneCordAppearance dark
 ```
 
-`-PaneCordMock YES` (or `PANECORD_MOCK=1`) runs the UI on `MockDiscordClient`: no Keychain access, no network, appearance changes are not saved. Useful for screenshots and UI work while a real session is open elsewhere. To run it next to a real PaneCord, copy the bundle and give the copy its own `CFBundleIdentifier` (then re-sign it ad hoc), so window state and preferences stay separate. Extra presets: `-PaneCordDebugSearch "query"` runs a message search after launch, `-PaneCordDebugTooltip home|folder|guild-` shows a guild rail label.
+`-PaneCordMock YES` (or `PANECORD_MOCK=1`) runs the UI on `MockDiscordClient`: no Keychain access, no network, appearance changes are not saved. Useful for screenshots and UI work while a real session is open elsewhere. To run it next to a real PaneCord, copy the bundle and give the copy its own `CFBundleIdentifier` (then re-sign it ad hoc), so window state and preferences stay separate. DEBUG-only extra presets: `-PaneCordDebugSearch "query"` runs a message search after launch, `-PaneCordDebugTooltip home|folder|guild-` shows a guild rail label.
 
 ## Tests and checks
 
@@ -103,6 +103,16 @@ Run `./scripts/build-core.sh` first, so the bindings and static library exist.
 ```
 
 The `app` tests use `MockDiscordClient`, and the session tests drive a real `PaneClient` over fake HTTP/WebSocket transports (restore → account → guild → channel → history → sign-out, Keychain save failure, revocation, offline restore). They use in-memory credential stores and an injected dictionary Keychain backend (legacy/current entries, failed add/update/delete, retry and removal) and **do not touch your Keychain**.
+
+### Synthetic performance and cache regressions
+
+`./scripts/performance-baseline.sh` opts into the 10,000-message offline test-process workload; [performance.md](performance.md) records its historical runs and limits. It does not launch the app, measure app RAM or demonstrate 120 Hz. Ordinary tests leave its expensive body disabled. In shared checkouts, use a separate scratch directory, for example:
+
+```sh
+./scripts/swiftw test --package-path app --scratch-path /tmp/panecord-doc-example-build --filter 'TimelineRetentionTests|MediaPrivacyTests|MediaBudgetTests|MediaDiskConcurrencyTests|EmojiCacheTests'
+```
+
+These suites use synthetic data, injected loaders and uniquely owned temporary directories. Media disk cleanup is asynchronous: tests await the internal disk barrier before checking deletion; lifecycle return only means logical invalidation. See [retention](timeline-retention.md), [budgets](media-budget.md), [disk ordering](media-disk-io.md) and [emoji cache](emoji-cache.md). No live-cache inspection is required. This command is a reproduction example, not a claim that it was rerun for documentation edits.
 
 ### Opt-in network checks
 
