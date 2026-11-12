@@ -10,6 +10,11 @@ Oznaczenia: **potwierdzone na żywo** to sprawdzone ręcznie przez użytkownika 
 
 ## Działa
 
+### Linki zewnętrzne — B5 częściowo
+- Wspólna `URLOpenPolicy` i router dla markdownu, embedów, komponentów, załączników i mediów (również osobnego viewera). Walidowane http/https; mailto wymaga natywnego potwierdzenia. File/javascript/data/custom, credentials i niepoprawne hosty są odrzucane bez fallbacku systemowego.
+- Etykiety markdownu dostępne w runach oraz etykiety embed/component uruchamiają potwierdzenie rzeczywistego hosta, gdy go ukrywają. Brak etykiety oznacza wyłącznie walidację URL; nie jest to pełny parser Discord markdown ani gwarancja rozpoznania każdego maskowania. Rozbite runy mogą potwierdzać ostrożniej.
+- Mock playback i zapis przez lokalny Save panel pozostają osobnymi akcjami. Natywny alert ma Cancel jako domyślną akcję; wspólna blokada zapobiega reentrantnym otwarciom. Testy używają fake potwierdzenia/openera. Bez weryfikacji wizualnej, VoiceOver i żywych aplikacji. Pozostałe części B5 (spoilery/cache i inne UI) są nadal otwarte.
+
 ### Logowanie i sesja
 - **Logowanie kodem QR** (potwierdzone na żywo). Normalny start pokazuje kod QR, a nie dane demonstracyjne. Kod skanuje się oficjalną aplikacją Discorda na telefonie i **zatwierdza logowanie na telefonie**. Aplikacja nie prosi o hasło ani o wklejenie tokena.
 - Rust realizuje remote auth: klucz RSA-2048, OAEP SHA-256, nonce proof, weryfikację fingerprintu przed pokazaniem kodu, oczekiwanie na zatwierdzenie, wymianę biletu i odszyfrowanie tokena (testy). Wygaśnięcie kodu, anulowanie i żądanie CAPTCHA kończą się komunikatem i możliwością ponowienia. CAPTCHA nigdy nie staje się tokenem.

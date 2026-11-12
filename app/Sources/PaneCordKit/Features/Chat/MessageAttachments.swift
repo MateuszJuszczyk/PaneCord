@@ -115,7 +115,7 @@ struct FileCard: View {
             }
             Spacer(minLength: 8)
             Button {
-                if let url = attachment.url, url.scheme == "https" { NSWorkspace.shared.open(url) }
+                if let url = attachment.url { ExternalURLRouter.shared.open(url) }
             } label: {
                 Image(systemName: "arrow.down.circle").font(.system(size: 18))
             }
@@ -345,7 +345,8 @@ private struct EmbedCard: View {
 
     private func link(_ text: String, _ url: URL?, font: Font, color: Color) -> some View {
         Group {
-            if let url { Link(destination: url) { Text(text).multilineTextAlignment(.leading) }.foregroundStyle(color) }
+            if let url { Button { ExternalURLRouter.shared.open(url, labels: [text]) } label: { Text(text).multilineTextAlignment(.leading) }
+                .buttonStyle(.plain).foregroundStyle(color) }
             else { Text(text).foregroundStyle(color) }
         }
         .font(font)
@@ -559,7 +560,7 @@ private struct ComponentButton: View {
     var style: Int
     var body: some View {
         if style == 5, let url {
-            Link(destination: url) { Label(label, systemImage: "arrow.up.right.square") }
+            Button { ExternalURLRouter.shared.open(url, labels: [label]) } label: { Label(label, systemImage: "arrow.up.right.square") }
                 .buttonStyle(.bordered)
         } else {
             Button(label) {}.buttonStyle(.bordered).disabled(true)

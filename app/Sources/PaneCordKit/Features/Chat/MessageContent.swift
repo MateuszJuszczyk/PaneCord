@@ -6,6 +6,16 @@ import SwiftUI
 struct RichText: Hashable {
     var parts: [AttributedString]
     var emoji: [CustomEmoji]
+
+    var linkLabels: [URL: [String]] {
+        var labels: [URL: [String]] = [:]
+        for part in parts {
+            for run in part.runs {
+                if let url = run.link { labels[url, default: []].append(String(part[run.range].characters)) }
+            }
+        }
+        return labels
+    }
 }
 
 enum MessageBlock: Hashable {
@@ -124,6 +134,8 @@ enum MessageContentRenderer {
                 guard let url = match.url, let range = Range(match.range, in: plain),
                       let lower = AttributedString.Index(range.lowerBound, within: attributed),
                       let upper = AttributedString.Index(range.upperBound, within: attributed) else { continue }
+                // Do not overwrite a markdown destination with a detector match in its label.
+                guard !attributed[lower..<upper].runs.contains(where: { $0.link != nil }) else { continue }
                 attributed[lower..<upper].link = url
             }
         }
@@ -293,7 +305,10 @@ struct RichTextView: View {
             .lineSpacing(lineSpacing)
             .fixedSize(horizontal: false, vertical: true)
             .textSelection(.enabled)
+            .environment(\.openURL, ExternalURLRouter.shared.action(labels: text.linkLabels))
     }
+
+
 }
 
 /// Renders message blocks (shared by message content, embeds, forwards and components).

@@ -4,6 +4,8 @@ Plan opisuje kolejność prac bez dat. Każda faza kończy się działającym, t
 
 > **Jak czytać ten plan.** To jest plan **docelowy** i historia decyzji, a nie opis tego, co działa. Faktyczny stan kodu opisują [`status.md`](status.md) i [`architecture.md`](architecture.md) (EN). Adnotacje **Stan (2026-11-09)** przy decyzjach i fazach mówią, na ile dany punkt jest zrealizowany. Gdy plan i kod się różnią, kod opisuje `architecture.md`, a plan pozostaje zamiarem, o ile adnotacja nie mówi, że decyzję zmieniono.
 
+**B5, linki (2026-11-12):** lokalnie wdrożono wspólną politykę otwierania URL i natywne potwierdzenie mailto/ukrytego hosta przy dostępnej etykiecie. Szczegóły i ograniczenia parsera: `status.md` / `architecture.md`. Pozostałe B5 (spoilery, cache, kontrolki i edycja) nadal otwarte; bez weryfikacji wizualnej i żywego konta.
+
 ### Stan faz w skrócie (2026-11-09)
 
 | Faza | Stan |

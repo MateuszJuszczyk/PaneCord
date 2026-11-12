@@ -26,15 +26,18 @@ struct MessageRowView: View {
     var actions: RowActions?
 
     var body: some View {
-        switch item {
-        case .day(let date): DaySeparator(date: date)
-        case .message(let message, let groupStart):
-            if let text = message.systemText {
-                SystemMessageRow(message: message, text: text, context: context)
-            } else {
-                MessageRow(message: message, groupStart: groupStart, context: context, actions: actions)
+        Group {
+            switch item {
+            case .day(let date): DaySeparator(date: date)
+            case .message(let message, let groupStart):
+                if let text = message.systemText {
+                    SystemMessageRow(message: message, text: text, context: context)
+                } else {
+                    MessageRow(message: message, groupStart: groupStart, context: context, actions: actions)
+                }
             }
         }
+        .environment(\.openURL, ExternalURLRouter.shared.action())
     }
 }
 

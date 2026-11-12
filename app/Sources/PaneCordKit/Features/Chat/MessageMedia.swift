@@ -422,7 +422,7 @@ struct VideoBox: View {
             }
             .contentShape(Rectangle())
             .onTapGesture {
-                if let openExternally { NSWorkspace.shared.open(openExternally) } else if video?.scheme == MediaPipeline.mockScheme { playing = true }
+                if let openExternally { ExternalURLRouter.shared.open(openExternally) } else if video?.scheme == MediaPipeline.mockScheme { playing = true }
             }
         }
         .accessibilityElement(children: .ignore)
@@ -487,11 +487,12 @@ private struct ViewerContent: View {
             .toolbar {
                 if let original = item.original {
                     ToolbarItemGroup {
-                        Button { NSWorkspace.shared.open(original) } label: { Label("Open in Browser", systemImage: "safari") }
+                        Button { ExternalURLRouter.shared.open(original) } label: { Label("Open in Browser", systemImage: "safari") }
                         Button { save(original) } label: { Label("Save…", systemImage: "square.and.arrow.down") }
                     }
                 }
             }
+            .environment(\.openURL, ExternalURLRouter.shared.action())
             .onExitCommand(perform: close)
     }
     private func save(_ url: URL) {

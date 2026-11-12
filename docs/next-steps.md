@@ -128,6 +128,8 @@ Zależności: `B0 → B1`. Dalej `B2 → B3 → B4`, `B5` niezależne po B0, `B3
 
 ### B5. Bezpieczne linki, spoilery i uczciwość UI (M)
 
+**B5 częściowo — linki zaimplementowane lokalnie (2026-11-12):** Swift build obu pakietów, 89 testów aplikacji i 5 mostka oraz `git diff --check` przechodzą. czysta `URLOpenPolicy`, wspólny terminalny router i root `OpenURLAction`, także osobne korzenie AppKit (wiersze i viewer). Walidowane http/https, mailto z natywnym potwierdzeniem; file/custom/javascript/data, credentials i niepoprawne hosty są odrzucane bez systemowego fallbacku. Markdown przekazuje dostępne etykiety z runów; embed/component przekazuje etykietę. Ukryty host wymaga potwierdzenia z rzeczywistym hostem. Rozbite runy mogą powodować ostrożne dodatkowe potwierdzenie; URL bez metadanych etykiety przechodzi tylko walidację, więc nie deklarujemy pełnego wykrywania maskowania. Mock playback i lokalny Save pozostają odrębnymi akcjami. Spoilery, cache/logout, martwe kontrolki i edycja Shift/Option-Return pozostają poza tą implementacją. Bez uruchamiania aplikacji, przeglądarki, sieci, konta, Keychaina i screenshotów; light/dark/VoiceOver wymagają ręcznej kontroli.
+
 Zależy tylko od B0. Może iść równolegle z B2–B4, jeśli root ma przepustowość.
 
 - **Zakres:**
