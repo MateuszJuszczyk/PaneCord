@@ -281,6 +281,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     /// `-PaneCordDebugScrollUp <points>`: once after the first load, scrolls that far up from
     /// the newest message (screenshot aid for mock mode).
     private func debugScrollUpIfRequested() {
+        guard MockDebugHooks.enabled else { return }
         let points = UserDefaults.standard.double(forKey: "PaneCordDebugScrollUp")
         guard points > 0, !debugOffsetApplied, items.count > 20 else { return }
         debugOffsetApplied = true
@@ -292,7 +293,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         }
     }
     private func debugScrollToTopIfRequested() {
-        guard UserDefaults.standard.bool(forKey: "PaneCordDebugScrollTop"), debugTicks < 8, !items.isEmpty else { return }
+        guard MockDebugHooks.enabled, UserDefaults.standard.bool(forKey: "PaneCordDebugScrollTop"), debugTicks < 8, !items.isEmpty else { return }
         debugTicks += 1
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
             guard let self else { return }

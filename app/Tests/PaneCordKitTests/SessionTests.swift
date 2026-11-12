@@ -112,7 +112,8 @@ private final class OfflineOnce: HttpTransport, @unchecked Sendable {
     private let lock = NSLock()
     private var offline = true
     func send(request: HttpRequest) async throws -> HttpResponse {
-        let fails = lock.withLock { let value = offline; offline = false; return value }
+        // READY settings may race the account fetch; only the intended account request fails.
+        let fails = request.url.hasSuffix("/users/@me") && lock.withLock { let value = offline; offline = false; return value }
         if fails { throw TransportError.Network(message: "offline fixture") }
         return try await AccountHttp().send(request: request)
     }

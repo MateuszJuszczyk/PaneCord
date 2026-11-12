@@ -60,14 +60,31 @@ pub async fn run(
     token: String,
     properties: Value,
     output: mpsc::Sender<Event>,
+    stop: watch::Receiver<bool>,
+    selection: watch::Receiver<Option<(u64, u64)>>,
+) -> Result<(), Error> {
+    let (_wake, wake) = watch::channel(0u64);
+    run_with_liveness(connector, token, properties, output, stop, selection, wake).await
+}
+
+/// Lifecycle requests are coalesced; the socket's existing single writer owns all frames.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_with_liveness(
+    connector: Arc<dyn WsConnector>,
+    token: String,
+    properties: Value,
+    output: mpsc::Sender<Event>,
     mut stop: watch::Receiver<bool>,
     selection: watch::Receiver<Option<(u64, u64)>>,
+    wake: watch::Receiver<u64>,
 ) -> Result<(), Error> {
     let mut resume = Resume::default();
     let mut failures = 0u32;
     let mut subscription = Subscription {
         selection,
         sent: None,
+        wake,
+        probe: watch::channel(None).0,
     };
     loop {
         emit(
@@ -80,9 +97,12 @@ pub async fn run(
         .await?;
         let connected_at = tokio::time::Instant::now();
         let mut connection_stop = stop.clone();
+        subscription.probe.send_replace(None);
+        let mut probe = subscription.probe.subscribe();
         let result = tokio::select! {
             biased;
             _ = cancelled(&mut stop) => return Ok(()),
+            _ = probe_expired(&mut probe) => Err(Error::Reconnect),
             result = connection(&*connector, &token, &properties, &mut resume, &output, &mut connection_stop, &mut subscription) => result,
         };
         match result {
@@ -118,6 +138,21 @@ pub async fn run(
 struct Subscription {
     selection: watch::Receiver<Option<(u64, u64)>>,
     sent: Option<(u64, u64)>,
+    wake: watch::Receiver<u64>,
+    probe: watch::Sender<Option<tokio::time::Instant>>,
+}
+
+// Supervise outside connection(): bounded dispatch backpressure or a blocked send
+// must not suspend the lifecycle deadline. Dropping this future cancels its timer.
+async fn probe_expired(probe: &mut watch::Receiver<Option<tokio::time::Instant>>) {
+    loop {
+        let deadline = *probe.borrow_and_update();
+        tokio::select! {
+            biased;
+            changed = probe.changed() => { if changed.is_err() { std::future::pending::<()>().await; } },
+            _ = async { tokio::time::sleep_until(deadline.unwrap()).await }, if deadline.is_some() => return,
+        }
+    }
 }
 
 async fn connection(
@@ -169,12 +204,26 @@ async fn connection(
         _ => json!({"op":2,"d":{"token":token,"properties":properties,"compress":false}}),
     };
     send(&inbound.socket.sender(), identify).await?;
+    subscription.wake.borrow_and_update();
+    let mut probe_deadline = None;
     let mut ready = false;
     let mut projection: Option<tokio::sync::oneshot::Receiver<()>> = None;
     loop {
         let payload = tokio::select! {
             biased;
             _ = cancelled(stop) => return Err(Error::Cancelled),
+            _ = async { tokio::time::sleep_until(probe_deadline.unwrap()).await }, if probe_deadline.is_some() => return Err(Error::Reconnect),
+            changed = subscription.wake.changed() => {
+                if changed.is_err() { return Err(Error::Cancelled); }
+                subscription.wake.borrow_and_update();
+                if probe_deadline.is_none() {
+                    // Bound queueing as well as ACK wait, without disturbing periodic ACK state.
+                    probe_deadline = Some(tokio::time::Instant::now() + Duration::from_secs(5));
+                    subscription.probe.send_replace(probe_deadline);
+                    timeout(Duration::from_secs(5), requested_heartbeat(&inbound.socket.sender(), &state)).await.map_err(|_| Error::Reconnect)??;
+                }
+                continue;
+            },
             result = &mut heartbeat.0 => return result.map_err(|_| Error::Cancelled)?,
             result = async { projection.as_mut().unwrap().await }, if projection.is_some() => {
                 result.map_err(|_| Error::Cancelled)?;
@@ -241,7 +290,11 @@ async fn connection(
                 }
                 return Err(Error::InvalidSession);
             }
-            11 => state.lock().unwrap().awaiting_ack = false,
+            11 => {
+                state.lock().unwrap().awaiting_ack = false;
+                probe_deadline = None;
+                subscription.probe.send_replace(None);
+            }
             _ => {}
         }
     }
@@ -873,6 +926,64 @@ mod tests {
             .unwrap();
         assert_eq!(*conn.closes.lock().unwrap(), vec![4000]);
     }
+    #[tokio::test(start_paused = true)]
+    async fn lifecycle_probe_ack_timeout_resume_and_shutdown() {
+        let (conn, tx, mut sent) = fake();
+        let (events, mut received) = mpsc::channel(32);
+        let (stop, receiver) = watch::channel(false);
+        let (_selection, selection) = watch::channel(Some((1, 2)));
+        let (wake, wake_rx) = watch::channel(0);
+        let task = tokio::spawn(run_with_liveness(
+            Arc::new(Connector(conn.clone())),
+            "fixture".into(),
+            json!({}),
+            events,
+            receiver,
+            selection,
+            wake_rx,
+        ));
+        input(&tx, json!({"op":10,"d":{"heartbeat_interval":300000}})).await;
+        while sent.recv().await.unwrap()["op"] != 2 {}
+        input(
+            &tx,
+            json!({"op":0,"t":"READY","s":42,"d":{"session_id":"fixture"}}),
+        )
+        .await;
+        loop {
+            if let Event::ProjectionReady(ack) = received.recv().await.unwrap() {
+                ack.send(()).unwrap();
+                break;
+            }
+        }
+        while sent.recv().await.unwrap()["op"] != 37 {}
+        wake.send(1).unwrap();
+        while sent.recv().await.unwrap()["op"] != 1 {}
+        input(&tx, json!({"op":11})).await;
+        // FIFO dispatch is a barrier proving ACK was consumed before advancing time.
+        input(&tx, json!({"op":0,"t":"FIXTURE","s":43,"d":{}})).await;
+        while !matches!(received.recv().await, Some(Event::Dispatch(_))) {}
+        tokio::time::advance(Duration::from_secs(5)).await;
+        tokio::task::yield_now().await;
+        assert!(!task.is_finished());
+        wake.send(2).unwrap();
+        while sent.recv().await.unwrap()["op"] != 1 {}
+        tokio::time::advance(Duration::from_secs(4)).await;
+        wake.send(3).unwrap(); // Coalescing must not postpone the original deadline.
+        tokio::time::advance(Duration::from_secs(1)).await;
+        assert!(matches!(received.recv().await, Some(Event::Disconnected)));
+        assert!(matches!(
+            received.recv().await,
+            Some(Event::Connecting { resuming: true })
+        ));
+        input(&tx, json!({"op":10,"d":{"heartbeat_interval":300000}})).await;
+        while sent.recv().await.unwrap()["op"] != 6 {}
+        wake.send(4).unwrap();
+        while sent.recv().await.unwrap()["op"] != 1 {}
+        stop.send(true).unwrap();
+        task.await.unwrap().unwrap();
+        assert!(!conn.closes.lock().unwrap().is_empty());
+    }
+
     #[test]
     fn resume_endpoint_cannot_exfiltrate_credentials() {
         assert!(

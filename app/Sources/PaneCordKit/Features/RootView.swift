@@ -154,7 +154,7 @@ public struct RootView: View {
         .task {
             await model.bootstrap()
             // Screenshot hook: `-PaneCordDebugSearch "query"` runs a message search after launch.
-            if let query = UserDefaults.standard.string(forKey: "PaneCordDebugSearch") {
+            if MockDebugHooks.enabled, let query = UserDefaults.standard.string(forKey: "PaneCordDebugSearch") {
                 try? await Task.sleep(for: .seconds(1))
                 model.search.text = query
                 runSearch()

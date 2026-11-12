@@ -125,7 +125,7 @@ struct RailTooltipSource: ViewModifier {
             .onDisappear { if hovering { hovering = false; tooltip.exit(id: id) } }
             .task {
                 // Screenshot hook: `-PaneCordDebugTooltip <id prefix>` (e.g. `home`, `folder`) shows this label.
-                guard let wanted = UserDefaults.standard.string(forKey: "PaneCordDebugTooltip"), id.hasPrefix(wanted) else { return }
+                guard MockDebugHooks.enabled, let wanted = UserDefaults.standard.string(forKey: "PaneCordDebugTooltip"), id.hasPrefix(wanted) else { return }
                 try? await Task.sleep(for: .seconds(1))
                 hovering = true
                 tooltip.enter(id: id, text: text, anchor: box.frame)

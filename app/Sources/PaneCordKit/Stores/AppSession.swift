@@ -14,6 +14,7 @@ public final class AppSession {
     public private(set) var sessionWarning: String?
     public private(set) var connectionStatus: String?
     @ObservationIgnored private let credentials: any SessionCredentialStore
+    @ObservationIgnored private let lifecycle: SessionLifecycle
     @ObservationIgnored private var client: PaneClient?
     @ObservationIgnored private var qrLogin: QrLogin?
     @ObservationIgnored private var loginTask: Task<Void, Never>?
@@ -23,7 +24,7 @@ public final class AppSession {
     @ObservationIgnored private var restored = false
     @ObservationIgnored private let clientFactory: (@Sendable () -> PaneClient)?
 
-    public init(credentials: any SessionCredentialStore = SessionKeychain(), clientFactory: (@Sendable () -> PaneClient)? = nil) { self.credentials = credentials; self.clientFactory = clientFactory }
+    public init(credentials: any SessionCredentialStore = SessionKeychain(), clientFactory: (@Sendable () -> PaneClient)? = nil) { self.credentials = credentials; self.clientFactory = clientFactory; self.lifecycle = SessionLifecycle() }
 
     public func restore() {
         guard !restored else { return }
@@ -80,6 +81,10 @@ public final class AppSession {
         }
     }
 
+    public func stop() {
+        _ = resetAttempt()
+    }
+
     public func signOut() {
         _ = resetAttempt(logout: true)
         model = nil
@@ -91,6 +96,7 @@ public final class AppSession {
     }
 
     @discardableResult private func resetAttempt(logout: Bool = false) -> UUID {
+        lifecycle.stop()
         changeEpoch = nil
         attempt = UUID()
         loginTask?.cancel()
@@ -123,6 +129,7 @@ public final class AppSession {
         defer { timeout.cancel() }
         do {
             try core.start(token: token)
+            lifecycle.start { [weak core] event in core?.systemEvent(event: event) }
             _ = try await core.accountUser()
             var ready = false
             while let batch = await core.nextChanges() {
@@ -155,6 +162,7 @@ public final class AppSession {
                 }
             }
         } catch {
+            if attempt == generation { lifecycle.stop() }
             await core.shutdown(logout: false)
             guard attempt == generation, !Task.isCancelled else { return }
             if case CoreError.AuthInvalid = error { try? credentials.remove() }

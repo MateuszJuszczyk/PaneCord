@@ -40,6 +40,9 @@ struct PaneCordApp: App {
                 }
             }
             .task { if mockModel == nil { session.restore() } }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+                if mockModel == nil { session.stop() }
+            }
         }
         .defaultSize(width: 1320, height: 820)
         .windowToolbarStyle(.unified)

@@ -330,6 +330,7 @@ pub struct PaneClient {
     lifecycle: Mutex<Lifecycle>,
     selection: tokio::sync::watch::Sender<Option<(u64, u64)>>,
     selection_lock: Mutex<()>,
+    wake: tokio::sync::watch::Sender<u64>,
     rest: Mutex<Option<Arc<pc_http::HttpClient>>>,
     open_channels: Arc<Mutex<std::collections::HashSet<u64>>>,
     messages: Arc<Mutex<pc_store::MessageCache>>,
@@ -476,6 +477,7 @@ impl PaneClient {
             lifecycle: Mutex::new(Lifecycle::default()),
             selection: tokio::sync::watch::channel(None).0,
             selection_lock: Mutex::new(()),
+            wake: tokio::sync::watch::channel(0).0,
             rest: Mutex::new(None),
             open_channels: Arc::new(Mutex::new(std::collections::HashSet::new())),
             messages: Arc::new(Mutex::new(pc_store::MessageCache::default())),
@@ -497,6 +499,7 @@ impl PaneClient {
         )));
         let (stop, receiver) = tokio::sync::watch::channel(false);
         let selection = self.selection.subscribe();
+        let wake = self.wake.subscribe();
         let ws = self.ws.clone();
         let hub = self.hub.clone();
         let navigation = self.navigation.clone();
@@ -510,13 +513,14 @@ impl PaneClient {
             let mut settings_task: Option<tokio::task::JoinHandle<()>> = None;
             let (tx, mut rx) = tokio::sync::mpsc::channel(64);
             // Honest client identity until browser properties are configured by the platform.
-            let gateway = rt().spawn(pc_gateway::run(
+            let gateway = rt().spawn(pc_gateway::run_with_liveness(
                 ws,
                 token,
                 serde_json::json!({"os":"Mac OS X","browser":"PaneCord","device":"PaneCord"}),
                 tx,
                 receiver,
                 selection,
+                wake,
             ));
             loop {
                 let event = tokio::select! {
@@ -1151,7 +1155,10 @@ impl PaneClient {
             .await;
     }
     pub fn system_event(&self, event: SystemEvent) {
-        tracing::info!(?event, "system event");
+        if matches!(event, SystemEvent::DidWake | SystemEvent::NetworkChanged) {
+            self.wake
+                .send_modify(|generation| *generation = generation.wrapping_add(1));
+        }
     }
     pub fn version(&self) -> String {
         env!("CARGO_PKG_VERSION").to_owned()
@@ -1169,6 +1176,18 @@ impl PaneClient {
         .map_err(|_| CoreError::Cancelled)?
     }
     pub async fn debug_http_status(&self, url: String) -> Result<u16, CoreError> {
+        let parsed = url::Url::parse(&url).map_err(|_| CoreError::Network {
+            message: "Probe requires credential-free HTTPS URL".into(),
+        })?;
+        if parsed.scheme() != "https"
+            || parsed.host_str().is_none()
+            || !parsed.username().is_empty()
+            || parsed.password().is_some()
+        {
+            return Err(CoreError::Network {
+                message: "Probe requires credential-free HTTPS URL".into(),
+            });
+        }
         let http = self.http.clone();
         rt().spawn(async move {
             http.send(pc_transport::HttpRequest {
@@ -2002,6 +2021,14 @@ mod tests {
                 .unwrap(),
             204
         );
+        for url in [
+            "http://example.com",
+            "file:///tmp/test",
+            "https://user:pass@example.com",
+            "invalid",
+        ] {
+            assert!(client.debug_http_status(url.into()).await.is_err());
+        }
         client.start("token".into()).unwrap();
         assert!(matches!(
             client.next_changes().await.unwrap().changes[0],
