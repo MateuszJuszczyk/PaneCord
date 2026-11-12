@@ -230,3 +230,7 @@ Trwały cache konta (SQLite) i `client_state`/`capabilities` w IDENTIFY, prefetc
 ## Pierwsza partia roota
 
 **B0 (zielone CI) i B1 (podpis + migracja ACL) jako dwa osobne PR.** Oba są małe, nie wymagają zmian w API mostka i nie dotykają konta. Kolejność wewnątrz: B0 najpierw, bo daje działającą bramkę CI dla B1 i kolejnych partii. Następnie B2, potem B3. B5 można wpiąć równolegle po B0.
+
+### M12 / B5 media cache privacy (local implementation, 2026-11-12)
+
+Validated sessions use fresh opaque media namespaces with no cross-account or cross-login reuse. Session teardown cancels pending media work, rejects late results, clears memory/signatures and removes its owned disk directory, and closes/releases the viewer. Expiry precedes cache reads. Legacy unscoped cache is retired without reading/importing/deleting it; crash leftovers are also never reused (retention details in architecture.md). Tests use temporary directories and injected synthetic downloads; no live account, network, Keychain, app launch or screenshots. B5 spoilers and unfinished controls, player-owned remote playback and broader media performance remain later work.

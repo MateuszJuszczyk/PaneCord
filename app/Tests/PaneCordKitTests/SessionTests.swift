@@ -63,6 +63,7 @@ private final class AccountConnection: WsConnection, @unchecked Sendable {
     let session = AppSession(credentials: credentials, clientFactory: {
         PaneClient(config: ClientConfig(locale: "en", cacheDir: ""), http: AccountHttp(), ws: AccountWs())
     })
+    session.mediaPipeline = MediaPipeline(diskCache: false)
     session.restore()
     let deadline = Date().addingTimeInterval(5)
     while session.model == nil && session.error == nil && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
@@ -83,6 +84,7 @@ private final class AccountConnection: WsConnection, @unchecked Sendable {
     let session = AppSession(credentials: credentials, clientFactory: {
         PaneClient(config: ClientConfig(locale: "en", cacheDir: ""), http: AccountHttp(), ws: AccountWs())
     })
+    session.mediaPipeline = MediaPipeline(diskCache: false)
     session.restore()
     let deadline = Date().addingTimeInterval(5)
     while session.model == nil && session.error == nil && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
@@ -97,6 +99,7 @@ private final class AccountConnection: WsConnection, @unchecked Sendable {
     let session = AppSession(credentials: credentials, clientFactory: {
         PaneClient(config: ClientConfig(locale: "en", cacheDir: ""), http: AccountHttp(), ws: AccountWs(connection: connection))
     })
+    session.mediaPipeline = MediaPipeline(diskCache: false)
     session.restore()
     var deadline = Date().addingTimeInterval(5)
     while session.model == nil && session.error == nil && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
@@ -124,6 +127,7 @@ private final class OfflineOnce: HttpTransport, @unchecked Sendable {
     let session = AppSession(credentials: credentials, clientFactory: {
         PaneClient(config: ClientConfig(locale: "en", cacheDir: ""), http: http, ws: AccountWs())
     })
+    session.mediaPipeline = MediaPipeline(diskCache: false)
     session.restore()
     var deadline = Date().addingTimeInterval(5)
     while session.error == nil && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
@@ -160,6 +164,7 @@ private final class OfflineOnce: HttpTransport, @unchecked Sendable {
     let session = AppSession(credentials: credentials, clientFactory: {
         PaneClient(config: ClientConfig(locale: "en", cacheDir: ""), http: AccountHttp(), ws: AccountWs())
     })
+    session.mediaPipeline = MediaPipeline(diskCache: false)
     session.restore()
     let deadline = Date().addingTimeInterval(5)
     while session.model == nil && session.error == nil && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }

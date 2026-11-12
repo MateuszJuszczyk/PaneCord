@@ -375,13 +375,15 @@ struct LoopingVideo: NSViewRepresentable {
 
 /// Inline AVKit player with system controls, created only after the user presses play.
 struct InlinePlayer: NSViewRepresentable {
+    @MainActor final class Coordinator { var task: Task<Void, Never>? }
+    func makeCoordinator() -> Coordinator { Coordinator() }
     var url: URL
     func makeNSView(context: Context) -> AVPlayerView {
         let view = AVPlayerView()
         view.controlsStyle = .inline
         view.showsFullScreenToggleButton = true
-        Task { @MainActor in
-            guard let playable = await MediaPipeline.shared.playableURL(for: url) else { return }
+        context.coordinator.task = Task { @MainActor in
+            guard let playable = await MediaPipeline.shared.playableURL(for: url), !Task.isCancelled else { return }
             let player = AVPlayer(url: playable)
             view.player = player
             player.play()
@@ -389,7 +391,12 @@ struct InlinePlayer: NSViewRepresentable {
         return view
     }
     func updateNSView(_ view: AVPlayerView, context: Context) {}
-    static func dismantleNSView(_ view: AVPlayerView, coordinator: ()) { view.player?.pause() }
+    static func dismantleNSView(_ view: AVPlayerView, coordinator: Coordinator) {
+        coordinator.task?.cancel()
+        coordinator.task = nil
+        view.player?.pause()
+        view.player = nil
+    }
 }
 
 /// Video attachment: poster frame with a play button, then inline playback.
@@ -457,10 +464,17 @@ final class MediaViewer {
     static let shared = MediaViewer()
     private var window: NSWindow?
 
+    func dismiss() {
+        window?.close()
+        window?.contentView = nil
+        window = nil
+    }
+
     func show(_ item: ViewerItem) {
+        guard item.request.url.scheme == MediaPipeline.mockScheme || MediaPipeline.shared.sessionID != nil else { return }
         let screen = NSScreen.main?.visibleFrame.size ?? CGSize(width: 1440, height: 900)
         let fitted = AspectFitLayout.fit(item.natural, in: CGSize(width: screen.width * 0.8, height: screen.height * 0.8), minSide: 200)
-        let root = ViewerContent(item: item) { [weak self] in self?.window?.close() }
+        let root = ViewerContent(item: item, owner: MediaPipeline.shared.sessionID) { [weak self] in self?.window?.close() }
         let window = self.window ?? {
             let w = NSWindow(contentRect: NSRect(origin: .zero, size: fitted), styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
             w.isReleasedWhenClosed = false
@@ -479,6 +493,7 @@ final class MediaViewer {
 
 private struct ViewerContent: View {
     var item: ViewerItem
+    var owner: UUID?
     var close: () -> Void
     var body: some View {
         RemoteImage(request: item.request, fill: false, placeholder: .black)
@@ -496,11 +511,14 @@ private struct ViewerContent: View {
             .onExitCommand(perform: close)
     }
     private func save(_ url: URL) {
+        guard url.scheme == MediaPipeline.mockScheme || MediaPipeline.shared.isCurrent(owner) else { return }
         let panel = NSSavePanel()
         panel.nameFieldStringValue = item.title
         guard panel.runModal() == .OK, let target = panel.url else { return }
         Task {
-            guard let data = await MediaPipeline.shared.originalData(for: url) else { return }
+            guard url.scheme == MediaPipeline.mockScheme || MediaPipeline.shared.isCurrent(owner) else { return }
+            guard let data = await MediaPipeline.shared.originalData(for: url),
+                  url.scheme == MediaPipeline.mockScheme || MediaPipeline.shared.isCurrent(owner) else { return }
             try? data.write(to: target)
         }
     }

@@ -14,6 +14,7 @@ public final class AppSession {
     public private(set) var sessionWarning: String?
     public private(set) var connectionStatus: String?
     @ObservationIgnored private let credentials: any SessionCredentialStore
+    @ObservationIgnored var mediaPipeline = MediaPipeline.shared
     @ObservationIgnored private let lifecycle: SessionLifecycle
     @ObservationIgnored private var client: PaneClient?
     @ObservationIgnored private var qrLogin: QrLogin?
@@ -97,6 +98,9 @@ public final class AppSession {
 
     @discardableResult private func resetAttempt(logout: Bool = false) -> UUID {
         lifecycle.stop()
+        mediaPipeline.endAccount()
+        MediaViewer.shared.dismiss()
+        model = nil
         changeEpoch = nil
         attempt = UUID()
         loginTask?.cancel()
@@ -145,7 +149,8 @@ public final class AppSession {
             do { try credentials.save(token) }
             catch { sessionWarning = Self.persistenceWarning }
             if credentials.requiresLoginAfterRestart { sessionWarning = Self.persistenceWarning }
-            MediaPipeline.shared.urlRefresher = { [weak core] urls in
+            mediaPipeline.beginAccount()
+            mediaPipeline.urlRefresher = { [weak core] urls in
                 guard let core, let pairs = try? await core.refreshAttachmentUrls(urls: urls.map(\.absoluteString)) else { return [:] }
                 return Dictionary(pairs.compactMap { p in URL(string: p.original).flatMap { o in URL(string: p.refreshed).map { (o, $0) } } }, uniquingKeysWith: { a, _ in a })
             }

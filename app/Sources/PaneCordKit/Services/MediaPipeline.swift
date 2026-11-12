@@ -45,8 +45,46 @@ final class MediaPipeline: @unchecked Sendable {
     private var refresher: (@Sendable ([URL]) async -> [URL: URL])?
     /// Fresh signatures by attachment path, learned from refresh-urls.
     private var signatures: [String: [URLQueryItem]] = [:]
-    private let batcher = RefreshBatcher()
-    private let disk: DiskCache?
+    private var batcher = RefreshBatcher()
+    private var disk: DiskCache?
+    private let diskRoot: URL?
+    private var generation = UUID()
+    private var active = false
+    private var byteTasks: [UUID: Task<Data?, Never>] = [:]
+    private let beforeCacheWrite: (@Sendable () async -> Void)?
+    private let downloader: (@Sendable (URL, Int) async -> Data?)?
+
+    var sessionID: UUID? { lock.withLock { active ? generation : nil } }
+    func isCurrent(_ id: UUID?) -> Bool { lock.withLock { active && id == generation } }
+
+    /// A fresh random namespace per validated login; no account ID or credential is persisted.
+    func beginAccount() {
+        endAccount()
+        lock.withLock {
+            generation = UUID()
+            active = true
+            disk = diskRoot.flatMap { DiskCache(directory: $0.appendingPathComponent(generation.uuidString), limit: 256 << 20) }
+        }
+    }
+
+    func endAccount() {
+        lock.withLock {
+            active = false
+            generation = UUID()
+            inFlight.values.forEach { $0.cancel() }
+            byteTasks.values.forEach { $0.cancel() }
+            inFlight.removeAll()
+            byteTasks.removeAll()
+            memory.removeAllObjects()
+            signatures.removeAll()
+            refresher = nil
+            let oldBatcher = batcher
+            Task { await oldBatcher.cancel() }
+            batcher = RefreshBatcher()
+            disk?.purge()
+            disk = nil
+        }
+    }
 
     /// Wired by the session to `PaneClient.refreshAttachmentUrls`.
     var urlRefresher: (@Sendable ([URL]) async -> [URL: URL])? {
@@ -54,7 +92,7 @@ final class MediaPipeline: @unchecked Sendable {
         set { lock.withLock { refresher = newValue } }
     }
 
-    init(session injectedSession: URLSession? = nil, diskCache: Bool = true) {
+    init(session injectedSession: URLSession? = nil, diskCache: Bool = true, cacheRoot: URL? = nil, downloader: (@Sendable (URL, Int) async -> Data?)? = nil, beforeCacheWrite: (@Sendable () async -> Void)? = nil) {
         let config = URLSessionConfiguration.ephemeral
         config.httpMaximumConnectionsPerHost = 6
         config.timeoutIntervalForRequest = 20
@@ -64,7 +102,9 @@ final class MediaPipeline: @unchecked Sendable {
         session = injectedSession ?? URLSession(configuration: config, delegate: MediaRedirectPolicy(), delegateQueue: nil)
         memory.totalCostLimit = 192 * 1024 * 1024
         memory.countLimit = 600
-        disk = diskCache ? DiskCache(limit: 256 * 1024 * 1024) : nil
+        self.downloader = downloader
+        self.beforeCacheWrite = beforeCacheWrite
+        diskRoot = diskCache ? (cacheRoot ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?.appendingPathComponent("app.panecord.PaneCord/Media-v2", isDirectory: true)) : nil
     }
 
     // MARK: URL policy
@@ -114,27 +154,39 @@ final class MediaPipeline: @unchecked Sendable {
 
     // MARK: Images
 
-    func cached(_ request: MediaRequest) -> DecodedImage? { memory.object(forKey: request.key as NSString) }
+    func cached(_ request: MediaRequest) -> DecodedImage? {
+        lock.withLock {
+            guard active || request.url.scheme == Self.mockScheme else { return nil }
+            guard Self.expiry(request.url).map({ $0 > Date() }) ?? true else { return nil }
+            return memory.object(forKey: request.key as NSString)
+        }
+    }
 
     /// Loads, decodes and caches; concurrent requests for the same key share one load.
     func image(_ request: MediaRequest) async -> DecodedImage? {
         if let hit = cached(request) { return hit }
         guard Self.allowed(request.url) else { return nil }
+        let owner = lock.withLock { generation }
         let key = request.key
         let task: Task<DecodedImage?, Never> = lock.withLock {
+            guard generation == owner, active || request.url.scheme == Self.mockScheme else { return Task { nil } }
             if let running = inFlight[key] { return running }
             let task = Task.detached(priority: .userInitiated) { [weak self] () -> DecodedImage? in
                 guard let self else { return nil }
-                defer { self.lock.withLock { _ = self.inFlight.removeValue(forKey: key) } }
-                guard let data = await self.data(for: request.url, limit: request.animated ? 24 << 20 : 12 << 20) else { return nil }
+                defer { self.lock.withLock { if self.generation == owner { _ = self.inFlight.removeValue(forKey: key) } } }
+                guard let data = await self.data(for: request.url, limit: request.animated ? 24 << 20 : 12 << 20, expectedOwner: owner) else { return nil }
                 let decoded = await self.decode(data, maxPixel: request.maxPixel, animated: request.animated)
-                if let decoded { self.memory.setObject(decoded, forKey: key as NSString, cost: decoded.cost) }
-                return decoded
+                return self.lock.withLock {
+                    guard self.generation == owner, !Task.isCancelled else { return nil }
+                    if let decoded { self.memory.setObject(decoded, forKey: key as NSString, cost: decoded.cost) }
+                    return decoded
+                }
             }
             inFlight[key] = task
             return task
         }
-        return await task.value
+        let result = await task.value
+        return Task.isCancelled ? nil : result
     }
 
     /// Avatar/icon convenience used by `MediaImage`.
@@ -209,25 +261,50 @@ final class MediaPipeline: @unchecked Sendable {
     /// Raw bytes for "Save…", bounded.
     func originalData(for url: URL) async -> Data? { await data(for: url, limit: 100 << 20) }
 
-    private func data(for url: URL, limit: Int) async -> Data? {
+    private func data(for url: URL, limit: Int, expectedOwner: UUID? = nil) async -> Data? {
         if url.scheme == Self.mockScheme { return Self.mockSchemeEnabled ? MockMedia.data(for: url) : nil }
-        let identity = Self.cacheIdentity(url)
-        if let disk, let hit = await disk.read(identity), hit.count <= limit { return hit }
-        var target = await signed(url)
-        var result = await download(target, limit: limit)
-        if case .expired = result, Self.isAttachment(target), let fresh = await refresh(target, force: true) {
-            target = fresh
-            result = await download(target, limit: limit)
+        let id = UUID()
+        let owner = lock.withLock { generation }
+        let task: Task<Data?, Never>? = lock.withLock {
+            guard active, generation == owner, expectedOwner == nil || expectedOwner == generation, !Task.isCancelled else { return nil }
+            let owner = generation
+            let task = Task.detached { [self] in await loadData(url, limit: limit, owner: owner) }
+            byteTasks[id] = task
+            return task
         }
-        guard case .data(let data) = result else { return nil }
-        if let disk { Task.detached(priority: .utility) { await disk.write(identity, data) } }
-        return data
+        guard let task else { return nil }
+        let result = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+        lock.withLock { _ = byteTasks.removeValue(forKey: id) }
+        return Task.isCancelled || !isCurrent(owner) ? nil : result
+    }
+
+    private func loadData(_ url: URL, limit: Int, owner: UUID) async -> Data? {
+        guard Self.allowed(url) else { return nil }
+        let identity = Self.cacheIdentity(url)
+        // Never read cached bytes through an expired signature.
+        let target = await signed(url, owner: owner)
+        guard isCurrent(owner), !Task.isCancelled,
+              Self.expiry(target).map({ $0 > Date() }) ?? true else { return nil }
+        if let hit = lock.withLock({ generation == owner ? disk?.read(identity) : nil }), hit.count <= limit { return hit }
+        var result = await download(target, limit: limit)
+        if case .expired = result, Self.isAttachment(target), let fresh = await refresh(target, force: true, owner: owner) {
+            result = await download(fresh, limit: limit)
+        }
+        guard case .data(let data) = result, data.count <= limit else { return nil }
+        await beforeCacheWrite?()
+        return lock.withLock {
+            guard active, generation == owner, !Task.isCancelled else { return nil }
+            // Write and purge share the lifecycle lock: a completed purge cannot be repopulated.
+            disk?.write(identity, data)
+            return data
+        }
     }
 
     private enum Download { case data(Data), expired, failed }
 
     private func download(_ url: URL, limit: Int) async -> Download {
         guard Self.allowed(url), !Task.isCancelled else { return .failed }
+        if let downloader { return await downloader(url, limit).map(Download.data) ?? .failed }
         do {
             let (bytes, response) = try await session.bytes(from: url)
             guard let http = response as? HTTPURLResponse, let final = http.url, Self.allowed(final) else { return .failed }
@@ -243,21 +320,26 @@ final class MediaPipeline: @unchecked Sendable {
     }
 
     /// Applies known fresh signatures and pre-emptively refreshes expired attachment URLs.
-    private func signed(_ url: URL) async -> URL {
+    private func signed(_ url: URL, owner: UUID) async -> URL {
         guard Self.isAttachment(url) else { return url }
         if let known = lock.withLock({ signatures[url.path] }) { return Self.applying(known, to: url) }
-        if let expiry = Self.expiry(url), expiry < Date().addingTimeInterval(60), let fresh = await refresh(url, force: false) { return fresh }
+        if let expiry = Self.expiry(url), expiry < Date().addingTimeInterval(60), let fresh = await refresh(url, force: false, owner: owner) { return fresh }
         return url
     }
 
-    private func refresh(_ url: URL, force: Bool) async -> URL? {
-        guard let refresher = urlRefresher, var c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+    private func refresh(_ url: URL, force: Bool, owner: UUID) async -> URL? {
+        let context = lock.withLock { generation == owner && active ? refresher.map { ($0, batcher) } : nil }
+        guard let (refresher, batcher) = context, var c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
         c.host = "cdn.discordapp.com"
         c.queryItems = c.queryItems?.filter { ["ex", "is", "hm"].contains($0.name) }
-        guard let original = c.url, let refreshed = await batcher.refresh(original, using: refresher),
+        guard let original = c.url, let refreshed = await batcher.refresh(original, using: { [weak self] urls in
+                  guard let self, self.isCurrent(owner), !Task.isCancelled else { return [:] }
+                  return await refresher(urls)
+              }),
               let items = URLComponents(url: refreshed, resolvingAgainstBaseURL: false)?.queryItems?.filter({ ["ex", "is", "hm"].contains($0.name) }),
               !items.isEmpty else { return nil }
-        lock.withLock { signatures[url.path] = items }
+        guard isCurrent(owner), !Task.isCancelled else { return nil }
+        lock.withLock { if generation == owner { signatures[url.path] = items } }
         return Self.applying(items, to: url)
     }
 
@@ -272,15 +354,27 @@ final class MediaPipeline: @unchecked Sendable {
 private actor RefreshBatcher {
     private var waiting: [URL: [CheckedContinuation<URL?, Never>]] = [:]
     private var scheduled = false
+    private var cancelled = false
+    private var workers: [UUID: Task<Void, Never>] = [:]
+
+    func cancel() {
+        cancelled = true
+        workers.values.forEach { $0.cancel() }
+        for continuations in waiting.values { for continuation in continuations { continuation.resume(returning: nil) } }
+        waiting = [:]
+    }
 
     func refresh(_ url: URL, using refresher: @escaping @Sendable ([URL]) async -> [URL: URL]) async -> URL? {
-        await withCheckedContinuation { continuation in
+        guard !cancelled else { return nil }
+        return await withCheckedContinuation { continuation in
             waiting[url, default: []].append(continuation)
             guard !scheduled else { return }
             scheduled = true
-            Task {
+            let id = UUID()
+            workers[id] = Task {
                 try? await Task.sleep(for: .milliseconds(80))
                 await self.flush(refresher)
+                self.workers.removeValue(forKey: id)
             }
         }
     }
@@ -292,6 +386,7 @@ private actor RefreshBatcher {
         let urls = Array(batch.keys)
         var results: [URL: URL] = [:]
         for start in stride(from: 0, to: urls.count, by: 50) {
+            guard !cancelled, !Task.isCancelled else { break }
             results.merge(await refresher(Array(urls[start..<min(urls.count, start + 50)]))) { a, _ in a }
         }
         for (url, continuations) in batch {
@@ -300,18 +395,24 @@ private actor RefreshBatcher {
     }
 }
 
-/// Small LRU-ish disk cache in Caches/app.panecord.PaneCord/Media, trimmed by modification date.
-private actor DiskCache {
+/// Owned session directory under Media-v2; all access is serialized by the pipeline lifecycle lock.
+private final class DiskCache {
     private let directory: URL
     private let limit: Int
     private var writes = 0
 
-    init?(limit: Int) {
-        guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
-        directory = caches.appendingPathComponent("app.panecord.PaneCord/Media", isDirectory: true)
+    init?(directory: URL, limit: Int) {
+        self.directory = directory
         self.limit = limit
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        do {
+            let root = directory.deletingLastPathComponent()
+            if (try? root.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true { return nil }
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+        catch { return nil }
     }
+
+    func purge() { try? FileManager.default.removeItem(at: directory) }
 
     private func file(_ key: String) -> URL {
         let digest = SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
@@ -341,10 +442,10 @@ private actor DiskCache {
     }
 
     private func trim() {
-        let keys: [URLResourceKey] = [.fileSizeKey, .contentModificationDateKey]
+        let keys: [URLResourceKey] = [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey, .isSymbolicLinkKey]
         guard let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: keys) else { return }
         var entries = files.compactMap { url -> (URL, Int, Date)? in
-            guard let values = try? url.resourceValues(forKeys: Set(keys)) else { return nil }
+            guard let values = try? url.resourceValues(forKeys: Set(keys)), values.isRegularFile == true, values.isSymbolicLink != true else { return nil }
             return (url, values.fileSize ?? 0, values.contentModificationDate ?? .distantPast)
         }
         var total = entries.reduce(0) { $0 + $1.1 }
