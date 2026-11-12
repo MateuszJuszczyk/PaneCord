@@ -30,10 +30,12 @@ struct GuildRail: View {
                     }
                 }
 
-                RailItem(isSelected: false, hasUnread: false, mentions: 0, id: "add", help: "Add a Server") {} icon: { _ in
+                RailItem(isSelected: false, hasUnread: false, mentions: 0, id: "add", help: "Add a Server — Not available yet") {} icon: { _ in
                     Circle().fill(.primary.opacity(0.07))
                         .overlay { Image(systemName: "plus").font(.system(size: 17, weight: .semibold)).foregroundStyle(.primary.opacity(0.75)) }
                 }
+                .disabled(true)
+                .help("Add a Server — Not available yet")
             }
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity)

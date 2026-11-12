@@ -74,9 +74,9 @@ private struct SidebarMoreMenu: View {
                     .disabled(!(model.channelsByGuild[id] ?? []).contains { $0.hasUnread })
                 // TODO(guild actions): invites, notification settings and leaving need core endpoints.
                 Button("Invite People", systemImage: "person.badge.plus") {}
-                    .disabled(true)
+                    .disabled(true).help("Not available yet")
                 Button("Notification Settings", systemImage: "bell") {}
-                    .disabled(true)
+                    .disabled(true).help("Not available yet")
                 Divider()
                 Button("Copy Server ID", systemImage: "number") {
                     NSPasteboard.general.clearContents()
@@ -84,7 +84,7 @@ private struct SidebarMoreMenu: View {
                 }
                 Divider()
                 Button("Leave Server", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {}
-                    .disabled(true)
+                    .disabled(true).help("Not available yet")
             }
         } label: {
             HStack(spacing: 3) {

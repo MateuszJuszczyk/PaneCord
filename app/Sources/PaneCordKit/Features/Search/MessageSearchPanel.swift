@@ -170,7 +170,7 @@ private struct ResultRow: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if !message.attachments.isEmpty {
-                        Label(message.attachments.map(\.filename).joined(separator: ", "), systemImage: message.attachments.contains { $0.isImage } ? "photo" : "doc")
+                        Label(SpoilerPresentation.attachmentSummary(message.attachments), systemImage: message.attachments.contains { $0.isImage } ? "photo" : "doc")
                             .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -200,7 +200,7 @@ private struct ResultRow: View {
 
     /// Plain-text excerpt with `<@id>` mentions resolved and every search term highlighted.
     static func snippet(_ message: Message, terms: [String], highlight: Color) -> AttributedString {
-        var plain = message.content
+        var plain = SpoilerParser.preview(message.content)
         for user in message.mentions { plain = plain.replacingOccurrences(of: "<@\(user.id)>", with: "@\(user.displayName)") }
         // Drop code-fence lines; the excerpt is plain text.
         plain = plain.split(separator: "\n", omittingEmptySubsequences: false)

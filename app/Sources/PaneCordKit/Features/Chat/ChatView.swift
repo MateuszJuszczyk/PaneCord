@@ -143,7 +143,7 @@ struct Composer: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Replying to \(reply.author.displayName)").font(.caption.weight(.semibold))
-                        Text(reply.excerpt.isEmpty && reply.hasMedia ? "Attachment" : reply.excerpt.replacingOccurrences(of: "\n", with: " "))
+                        Text(reply.excerpt.isEmpty && reply.hasMedia ? "Attachment" : SpoilerParser.preview(reply.excerpt, mayBeTruncated: true).replacingOccurrences(of: "\n", with: " "))
                             .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer()
@@ -252,8 +252,9 @@ private struct ComposerIcon: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .disabled(true)
         .onHover { hovering = $0 }
-        .help(help)
+        .help("\(help) — Not available yet")
         .accessibilityLabel(help)
     }
 }

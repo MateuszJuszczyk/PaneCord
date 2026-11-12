@@ -1,5 +1,10 @@
 import SwiftUI
 
+struct MessagePresentationIdentity: Hashable {
+    var channelID: Snowflake
+    var messageID: Snowflake
+}
+
 /// Everything a row needs besides the item itself. Passed by value into NSHostingView rows.
 struct RowContext: Equatable {
     var density: Density
@@ -14,6 +19,7 @@ struct RowContext: Equatable {
 
 @MainActor
 final class RowActions {
+    let spoilers = SpoilerRevealState()
     var retry: (String) -> Void = { _ in }
     var reply: (Message) -> Void = { _ in }
     var edit: (Message) -> Void = { _ in }
@@ -24,6 +30,7 @@ struct MessageRowView: View {
     var item: TimelineItem
     var context: RowContext
     var actions: RowActions?
+    @State private var localSpoilers = SpoilerRevealState()
 
     var body: some View {
         Group {
@@ -34,6 +41,9 @@ struct MessageRowView: View {
                     SystemMessageRow(message: message, text: text, context: context)
                 } else {
                     MessageRow(message: message, groupStart: groupStart, context: context, actions: actions)
+                        .id(MessagePresentationIdentity(channelID: message.channelID, messageID: message.id))
+                        .environment(\.spoilerContext, SpoilerContext(state: actions?.spoilers ?? localSpoilers,
+                            message: .init(channelID: message.channelID, messageID: message.id)))
                 }
             }
         }
@@ -104,17 +114,23 @@ private struct MessageRow: View {
         .contextMenu {
             if message.delivery == .sent {
                 Button("Reply", systemImage: "arrowshape.turn.up.left") { actions?.reply(message) }
+                    .disabled(actions == nil)
+                    .help(actions == nil ? "Not available in this view" : "")
             }
             if message.author.id == context.meID {
                 if message.delivery == .sent && !message.content.isEmpty {
                     Button("Edit Message", systemImage: "pencil") { actions?.edit(message) }
+                    .disabled(actions == nil)
+                    .help(actions == nil ? "Not available in this view" : "")
                 }
                 if message.delivery == .sent || message.delivery == .failed {
                     Button("Delete Message", systemImage: "trash", role: .destructive) { actions?.delete(message) }
+                    .disabled(actions == nil)
+                    .help(actions == nil ? "Not available in this view" : "")
                 }
             }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
     }
 
     @ViewBuilder private var gutter: some View {
@@ -183,7 +199,7 @@ private struct ReplyLine: View {
                     Text("Click to see attachment").font(.system(size: 12.5).italic()).foregroundStyle(.secondary).lineLimit(1)
                     Image(systemName: "photo").font(.system(size: 11)).foregroundStyle(.secondary)
                 } else {
-                    Text(reply.excerpt.replacingOccurrences(of: "\n", with: " "))
+                    Text(SpoilerParser.preview(reply.excerpt, mayBeTruncated: true).replacingOccurrences(of: "\n", with: " "))
                         .font(.system(size: 12.5))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -236,7 +252,7 @@ private struct MessageBody: View {
                 }
                 if !message.attachments.isEmpty { AttachmentsView(attachments: message.attachments) }
                 if !message.stickers.isEmpty { StickersView(stickers: message.stickers) }
-                if !message.embeds.isEmpty { EmbedsView(embeds: message.embeds, mentions: mentions, emoji: message.customEmoji, accent: accent) }
+                if !message.embeds.isEmpty { EmbedsView(embeds: message.embeds, sourceContent: message.content, mentions: mentions, emoji: message.customEmoji, accent: accent) }
             }
             if let forward = message.forward { ForwardedView(forward: forward, mentions: mentions, emoji: message.customEmoji, accent: accent) }
             if !message.reactions.isEmpty { ReactionsRow(reactions: message.reactions, accent: accent.color) }
@@ -245,6 +261,8 @@ private struct MessageBody: View {
                     Image(systemName: "exclamationmark.circle.fill")
                     Text("Message failed to send.")
                     Button("Retry") { actions?.retry(nonce) }.buttonStyle(.link)
+                        .disabled(actions == nil)
+                        .help(actions == nil ? "Not available in this view" : "")
                 }
                 .font(.system(size: 12))
                 .foregroundStyle(.red)

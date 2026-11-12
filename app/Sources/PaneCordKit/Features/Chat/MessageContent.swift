@@ -1,11 +1,50 @@
 import SwiftUI
 
+/// Shared by visible rows and their offscreen height measurer. Content is part of the
+/// key so an edit never reveals new data using an older disclosure decision.
+@MainActor @Observable
+final class SpoilerRevealState {
+    struct Key: Hashable {
+        var message: MessagePresentationIdentity
+        var content: AnyHashable
+        var segment: Int
+    }
+    private(set) var revealed: Set<Key> = []
+    var didReveal: (() -> Void)?
+    func reveal(_ key: Key) {
+        if revealed.insert(key).inserted { didReveal?() }
+    }
+    func retain(messages: Set<MessagePresentationIdentity>) {
+        revealed = revealed.filter { messages.contains($0.message) }
+    }
+}
+
+struct SpoilerContext {
+    var state: SpoilerRevealState
+    var message: MessagePresentationIdentity
+    func key(_ content: AnyHashable, segment: Int = 0) -> SpoilerRevealState.Key {
+        .init(message: message, content: content, segment: segment)
+    }
+}
+
+private struct SpoilerContextKey: EnvironmentKey {
+    static var defaultValue: SpoilerContext? { nil }
+}
+
+extension EnvironmentValues {
+    var spoilerContext: SpoilerContext? {
+        get { self[SpoilerContextKey.self] }
+        set { self[SpoilerContextKey.self] = newValue }
+    }
+}
+
 /// Inline text with custom emoji slots: `parts.count == emoji.count + 1`, emoji[i] sits
 /// between parts[i] and parts[i + 1]. Kept separate so emoji images can arrive later
 /// without re-parsing markdown.
 struct RichText: Hashable {
     var parts: [AttributedString]
     var emoji: [CustomEmoji]
+    var segments: [RichTextSegment] = []
 
     var linkLabels: [URL: [String]] {
         var labels: [URL: [String]] = [:]
@@ -18,12 +57,166 @@ struct RichText: Hashable {
     }
 }
 
+/// Parsed spans retain source data; only `presentation` is handed to the text view.
+struct RichTextSegment: Hashable {
+    var text: RichText
+    var concealed: Bool
+}
+
+extension RichText {
+    static func revealURL(_ index: Int) -> URL { URL(string: "panecord-spoiler://reveal/\(index)")! }
+
+    func presentation(revealed: Set<Int>) -> RichText {
+        guard !segments.isEmpty else { return self }
+        var result = RichText(parts: [AttributedString("")], emoji: [])
+        for (index, segment) in segments.enumerated() {
+            let visible: RichText
+            if segment.concealed && !revealed.contains(index) {
+                var placeholder = AttributedString("[Reveal spoiler]")
+                placeholder.link = Self.revealURL(index)
+                visible = RichText(parts: [placeholder], emoji: [])
+            } else {
+                visible = segment.text
+            }
+            result.parts[result.parts.count - 1].append(visible.parts[0])
+            result.parts.append(contentsOf: visible.parts.dropFirst())
+            result.emoji.append(contentsOf: visible.emoji)
+        }
+        return result
+    }
+}
+
+/// Spoiler delimiters cannot cross code spans, link destinations or autolinks.
+/// An unmatched delimiter stays literal. Escaping follows backslash parity.
+enum SpoilerParser {
+    struct Span: Equatable { var text: String; var concealed: Bool }
+
+    static func spans(_ source: String, concealUnclosed: Bool = false) -> [Span] {
+        let chars = Array(source)
+        var delimiters: [Int] = []
+        var links: [Range<Int>] = []
+        var i = 0
+        func escaped(_ index: Int) -> Bool {
+            var cursor = index, count = 0
+            while cursor > 0 && chars[cursor - 1] == "\\" { count += 1; cursor -= 1 }
+            return count % 2 == 1
+        }
+        while i < chars.count {
+            if escaped(i) { i += 1; continue }
+            if chars[i] == "`" {
+                var end = i
+                while end < chars.count && chars[end] == "`" { end += 1 }
+                let count = end - i
+                var cursor = end
+                var close: Int?
+                while cursor < chars.count {
+                    if chars[cursor] == "`" {
+                        var tail = cursor
+                        while tail < chars.count && chars[tail] == "`" { tail += 1 }
+                        if tail - cursor == count { close = tail; break }
+                        cursor = tail
+                    } else { cursor += 1 }
+                }
+                if let close { i = close; continue }
+                i = end; continue
+            }
+            // Record whole links so a spoiler in the label conceals its destination
+            // too. Destinations are syntax, never spoiler delimiter candidates.
+            if chars[i] == "[" {
+                var cursor = i + 1, depth = 1
+                while cursor < chars.count && depth > 0 {
+                    if !escaped(cursor) {
+                        if chars[cursor] == "[" { depth += 1 }
+                        if chars[cursor] == "]" { depth -= 1 }
+                    }
+                    cursor += 1
+                }
+                if depth == 0, cursor < chars.count, chars[cursor] == "(" {
+                    cursor += 1; depth = 1
+                    while cursor < chars.count && depth > 0 {
+                        if !escaped(cursor) {
+                            if chars[cursor] == "(" { depth += 1 }
+                            if chars[cursor] == ")" { depth -= 1 }
+                        }
+                        cursor += 1
+                    }
+                    if depth == 0 { links.append(i..<cursor) }
+                }
+            }
+            if chars[i] == "]", i + 1 < chars.count, chars[i + 1] == "(" {
+                var cursor = i + 2, depth = 1
+                while cursor < chars.count && depth > 0 {
+                    if !escaped(cursor) {
+                        if chars[cursor] == "(" { depth += 1 }
+                        if chars[cursor] == ")" { depth -= 1 }
+                    }
+                    cursor += 1
+                }
+                if depth == 0 { i = cursor; continue }
+            }
+            // Bare URL bodies own their internal pipes. Trailing pipes may close
+            // an enclosing spoiler and are left for the delimiter scanner.
+            if String(chars[i..<min(chars.count, i + 8)]).hasPrefix("https://") ||
+               String(chars[i..<min(chars.count, i + 7)]).hasPrefix("http://") {
+                var end = i
+                while end < chars.count && !chars[end].isWhitespace && chars[end] != "<" && chars[end] != ">" { end += 1 }
+                while end > i && chars[end - 1] == "|" { end -= 1 }
+                i = max(i + 1, end); continue
+            }
+            if chars[i] == "<", let end = chars[(i + 1)...].firstIndex(of: ">") {
+                i = end + 1; continue
+            }
+            if chars[i] == "|", i + 1 < chars.count, chars[i + 1] == "|" {
+                delimiters.append(i); i += 2
+            } else { i += 1 }
+        }
+        if concealUnclosed && delimiters.count % 2 == 1 { delimiters.append(chars.count) }
+        var ranges: [Range<Int>] = []
+        var removed: Set<Int> = []
+        var pair = 0
+        while pair + 1 < delimiters.count {
+            let open = delimiters[pair], close = delimiters[pair + 1]
+            if close == open + 2 { pair += 2; continue }
+            removed.formUnion([open, open + 1])
+            if close < chars.count { removed.formUnion([close, close + 1]) }
+            var range = open..<min(chars.count, close + 2)
+            for link in links where link.overlaps(range) {
+                range = min(range.lowerBound, link.lowerBound)..<max(range.upperBound, link.upperBound)
+            }
+            if let last = ranges.last, last.overlaps(range) {
+                ranges[ranges.count - 1] = last.lowerBound..<max(last.upperBound, range.upperBound)
+            } else { ranges.append(range) }
+            pair += 2
+        }
+        var spans: [Span] = [], start = 0
+        for range in ranges {
+            if range.lowerBound > start { spans.append(Span(text: String(chars[start..<range.lowerBound]), concealed: false)) }
+            let body = range.filter { !removed.contains($0) }.map { chars[$0] }
+            spans.append(Span(text: String(body), concealed: true))
+            start = range.upperBound
+        }
+        if start < chars.count { spans.append(Span(text: String(chars[start...]), concealed: false)) }
+        return spans
+    }
+
+    /// Discord does not project a source range for an auto-embed. If any source
+    /// spoiler exists, keep previews behind their own explicit disclosure too.
+    static func concealsPreviews(_ source: String) -> Bool {
+        spans(source).contains { $0.concealed }
+    }
+
+    static func preview(_ source: String, mayBeTruncated: Bool = false) -> String {
+        spans(source, concealUnclosed: mayBeTruncated).map { $0.concealed ? "[Spoiler]" : $0.text }.joined()
+    }
+}
+
 enum MessageBlock: Hashable {
     case paragraph(RichText)
     case heading(RichText, level: Int)
     case subtext(RichText)
     case quote(RichText)
     case code(language: String, body: String)
+    case spoiler([MessageBlock])
 }
 
 /// Minimal Discord-markdown renderer. The real parser is planned in Rust (`pc-markdown`, D9);
@@ -49,6 +242,15 @@ enum MessageContentRenderer {
         let key = CacheKey(raw: raw, mentions: mentions, emoji: emoji, accent: accent)
         if let hit = cache[key] { return hit }
         if cache.count > 4_000 { cache.removeAll(keepingCapacity: true) }
+        let spans = SpoilerParser.spans(raw)
+        if spans.contains(where: { $0.concealed && ($0.text.contains("\n") || $0.text.contains("```")) }) {
+            let result = spans.flatMap { span -> [MessageBlock] in
+                let inner = blocks(span.text, mentions: mentions, emoji: emoji, accent: accent)
+                return span.concealed ? [.spoiler(inner)] : inner
+            }
+            cache[key] = result
+            return result
+        }
         var result: [MessageBlock] = []
         for (index, part) in raw.components(separatedBy: "```").enumerated() {
             if index % 2 == 1 {
@@ -99,6 +301,16 @@ enum MessageContentRenderer {
     /// Inline markdown with tokens swapped for sentinels before parsing, so names containing
     /// markdown characters are never interpreted.
     static func rich(_ raw: String, _ mentions: [MentionRef], _ emojiTable: [CustomEmoji], _ accent: AccentChoice) -> RichText {
+        let spans = SpoilerParser.spans(raw)
+        if spans.contains(where: \.concealed) {
+            return RichText(parts: [AttributedString("")], emoji: [], segments: spans.map {
+                RichTextSegment(text: richPlain($0.text, mentions, emojiTable, accent), concealed: $0.concealed)
+            })
+        }
+        return richPlain(raw, mentions, emojiTable, accent)
+    }
+
+    private static func richPlain(_ raw: String, _ mentions: [MentionRef], _ emojiTable: [CustomEmoji], _ accent: AccentChoice) -> RichText {
         var source = ""
         var replacements: [AttributedString] = []
         var emoji: [CustomEmoji] = []
@@ -284,6 +496,13 @@ final class EmojiStore {
 
 /// `RichText` as one SwiftUI `Text`, with custom emoji inline as images.
 struct RichTextView: View {
+    @Environment(\.spoilerContext) private var spoilerContext
+    @State private var localRevealed: Set<Int> = []
+
+    private var revealed: Set<Int> {
+        guard let context = spoilerContext else { return localRevealed }
+        return Set(text.segments.indices.filter { context.state.revealed.contains(context.key(text, segment: $0)) })
+    }
     var text: RichText
     var size: CGFloat = MessageContentRenderer.bodySize
     var weight: Font.Weight = .regular
@@ -291,6 +510,7 @@ struct RichTextView: View {
     var lineSpacing: CGFloat = 2
 
     var body: some View {
+        let text = text.presentation(revealed: revealed)
         let store = EmojiStore.shared
         _ = store.revision
         let emojiSize = (size * 1.45).rounded()
@@ -305,7 +525,17 @@ struct RichTextView: View {
             .lineSpacing(lineSpacing)
             .fixedSize(horizontal: false, vertical: true)
             .textSelection(.enabled)
-            .environment(\.openURL, ExternalURLRouter.shared.action(labels: text.linkLabels))
+            .environment(\.openURL, OpenURLAction { url in
+                if let index = self.text.segments.indices.first(where: { RichText.revealURL($0) == url }),
+                   self.text.segments[index].concealed {
+                    if let context = spoilerContext { context.state.reveal(context.key(self.text, segment: index)) }
+                    else { localRevealed.insert(index) }
+                    return .handled
+                }
+                ExternalURLRouter.shared.open(url, labels: text.linkLabels[url] ?? [])
+                return .handled
+            })
+            .onChange(of: self.text) { localRevealed = [] }
     }
 
 
@@ -326,20 +556,28 @@ struct MarkdownBlocks: View {
                 switch block {
                 case .paragraph(let text):
                     RichTextView(text: text, size: size, suffix: last ? suffix : nil, lineSpacing: lineSpacing)
+                        .id(text)
                         .foregroundStyle(dimmed ? .secondary : .primary)
                 case .heading(let text, let level):
                     RichTextView(text: text, size: [0, 22, 19, 16.5][min(level, 3)], weight: .bold, suffix: last ? suffix : nil)
+                        .id(text)
                         .padding(.top, 2)
                 case .subtext(let text):
-                    RichTextView(text: text, size: 12, suffix: last ? suffix : nil).foregroundStyle(.secondary)
+                    RichTextView(text: text, size: 12, suffix: last ? suffix : nil).id(text).foregroundStyle(.secondary)
                 case .quote(let text):
                     HStack(alignment: .top, spacing: 8) {
                         RoundedRectangle(cornerRadius: 2).fill(.primary.opacity(0.25)).frame(width: 3)
-                        RichTextView(text: text, size: size, suffix: last ? suffix : nil, lineSpacing: lineSpacing)
+                        RichTextView(text: text, size: size, suffix: last ? suffix : nil, lineSpacing: lineSpacing).id(text)
                     }
                     .fixedSize(horizontal: false, vertical: true)
                 case .code(let language, let body):
                     CodeBlock(language: language, code: body)
+                case .spoiler(let concealed):
+                    SpoilerCover(isSpoiler: true, cornerRadius: MediaMetrics.radius, identity: block) {
+                        // Type erasure breaks the recursive View type.
+                        AnyView(MarkdownBlocks(blocks: concealed, size: size, lineSpacing: lineSpacing,
+                                               suffix: last ? suffix : nil, dimmed: dimmed))
+                    }
                 }
             }
         }

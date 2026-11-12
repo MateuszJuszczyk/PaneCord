@@ -28,10 +28,13 @@ struct AttachmentsView: View {
                 }
             }
             ForEach(others) { attachment in
-                switch attachment.kind {
-                case .voice: VoiceMessageView(attachment: attachment)
-                default: FileCard(attachment: attachment)
+                SpoilerCover(isSpoiler: attachment.isSpoiler, cornerRadius: MediaMetrics.radius, identity: attachment) {
+                    switch attachment.kind {
+                    case .voice: VoiceMessageView(attachment: attachment)
+                    default: FileCard(attachment: attachment)
+                    }
                 }
+                .id(attachment)
             }
         }
     }
@@ -45,7 +48,7 @@ private struct VisualAttachment: View {
     private var source: URL? { attachment.proxyURL ?? attachment.url }
 
     var body: some View {
-        SpoilerCover(isSpoiler: attachment.isSpoiler, cornerRadius: MediaMetrics.radius) {
+        SpoilerCover(isSpoiler: attachment.isSpoiler, cornerRadius: MediaMetrics.radius, identity: attachment) {
             if attachment.kind == .video {
                 VideoBox(poster: posterRequest, video: attachment.url ?? attachment.proxyURL, natural: natural,
                          maxSize: grid ? CGSize(width: 10_000, height: 10_000) : MediaMetrics.attachmentMax)
@@ -57,11 +60,14 @@ private struct VisualAttachment: View {
                 }
             }
         }
-        .help(attachment.altText ?? attachment.filename)
-        .accessibilityLabel(attachment.altText ?? attachment.filename)
+        .id(attachment)
     }
 
-    private var image: some View { RemoteImage(request: request, cornerRadius: MediaMetrics.radius) }
+    private var image: some View {
+        RemoteImage(request: request, cornerRadius: MediaMetrics.radius)
+            .help(attachment.altText ?? attachment.filename)
+            .accessibilityLabel(attachment.altText ?? attachment.filename)
+    }
 
     /// Box the image is requested for: the fitted size (or tile) at screen scale.
     private var pixelBox: CGSize {
@@ -120,6 +126,7 @@ struct FileCard: View {
                 Image(systemName: "arrow.down.circle").font(.system(size: 18))
             }
             .buttonStyle(.borderless)
+            .disabled(attachment.url == nil)
             .help("Download \(attachment.filename)")
             .accessibilityLabel("Download \(attachment.filename)")
         }
@@ -147,12 +154,17 @@ struct VoiceMessageView: View {
     var attachment: Attachment
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: "play.fill")
-                .font(.system(size: 12, weight: .bold))
-                .foregroundStyle(.white)
-                .frame(width: 30, height: 30)
-                .background(Circle().fill(Color.secondary.opacity(0.6)))
-                .help("Voice message playback is not supported yet")
+            Button {} label: {
+                Image(systemName: "play.fill")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 30, height: 30)
+                    .background(Circle().fill(Color.secondary.opacity(0.6)))
+            }
+            .buttonStyle(.plain)
+            .disabled(true)
+            .accessibilityLabel("Play voice message")
+            .help("Voice message playback is not supported yet")
             Canvas { context, size in
                 let bars = Self.bars(attachment.waveform, count: 44)
                 let step = size.width / CGFloat(bars.count)
@@ -246,6 +258,7 @@ struct ReactionsRow: View {
 
 struct EmbedsView: View {
     var embeds: [Embed]
+    var sourceContent: String = ""
     var mentions: [MentionRef]
     var emoji: [CustomEmoji]
     var accent: AccentChoice
@@ -253,7 +266,9 @@ struct EmbedsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             ForEach(Array(embeds.enumerated()), id: \.offset) { _, embed in
-                EmbedCard(embed: embed, mentions: mentions, emoji: emoji, accent: accent)
+                SpoilerCover(isSpoiler: SpoilerParser.concealsPreviews(sourceContent), cornerRadius: MediaMetrics.radius, identity: embed) {
+                    EmbedCard(embed: embed, mentions: mentions, emoji: emoji, accent: accent)
+                }.id(embed)
             }
         }
     }
@@ -452,7 +467,7 @@ struct ForwardedView: View {
                 }
                 if !forward.attachments.isEmpty { AttachmentsView(attachments: forward.attachments) }
                 if !forward.stickers.isEmpty { StickersView(stickers: forward.stickers) }
-                if !forward.embeds.isEmpty { EmbedsView(embeds: forward.embeds, mentions: mentions, emoji: emoji, accent: accent) }
+                if !forward.embeds.isEmpty { EmbedsView(embeds: forward.embeds, sourceContent: forward.content, mentions: mentions, emoji: emoji, accent: accent) }
                 if let timestamp = forward.timestamp {
                     Text(timestamp.formatted(date: .abbreviated, time: .shortened)).font(.system(size: 11)).foregroundStyle(.tertiary)
                 }
@@ -481,7 +496,20 @@ struct ComponentsView: View {
         message.components.indices.first { message.components[$0].parent == parent && message.components[$0].isAccessory }
     }
 
+    private struct ComponentIdentity: Hashable {
+        var index: Int
+        var components: [MessageComponent]
+        var attachments: [Attachment]
+    }
+
     private func node(_ index: Int) -> AnyView {
+        let identity = ComponentIdentity(index: index, components: message.components, attachments: message.attachments)
+        return AnyView(SpoilerCover(isSpoiler: message.components[index].spoiler, cornerRadius: MediaMetrics.radius, identity: identity) {
+            uncoveredNode(index)
+        }.id(message.components[index]))
+    }
+
+    private func uncoveredNode(_ index: Int) -> AnyView {
         let c = message.components[index]
         let mentions = MessageContentRenderer.mentionTable(message)
         switch c.kind {
@@ -507,7 +535,7 @@ struct ComponentsView: View {
             })
         case 11: // thumbnail
             let media = c.media.first?.media
-            return AnyView(SpoilerCover(isSpoiler: c.spoiler, cornerRadius: 6) {
+            return AnyView(SpoilerCover(isSpoiler: false, cornerRadius: 6, identity: c) {
                 RemoteImage(request: media?.loadURL.map { MediaRequest(url: MediaPipeline.resized($0, width: 160, height: 160), maxPixel: 160, animated: false) }, cornerRadius: 6)
             }
             .frame(width: MediaMetrics.thumbnail, height: MediaMetrics.thumbnail))
@@ -517,20 +545,25 @@ struct ComponentsView: View {
                 let natural = CGSize(width: item.media.width ?? 400, height: item.media.height ?? 300)
                 let box = AspectFitLayout.fit(natural, in: MediaMetrics.embedImageMax)
                 return AnyView(AspectFitLayout(natural: natural, maxSize: MediaMetrics.embedImageMax) {
-                    SpoilerCover(isSpoiler: item.spoiler, cornerRadius: MediaMetrics.radius) {
+                    SpoilerCover(isSpoiler: item.spoiler, cornerRadius: MediaMetrics.radius, identity: item) {
                         RemoteImage(request: galleryRequest(item.media, box), cornerRadius: MediaMetrics.radius)
                     }
                 })
             }
             return AnyView(MediaGridLayout(maxWidth: MediaMetrics.embedWidth - 28) {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                    SpoilerCover(isSpoiler: item.spoiler, cornerRadius: 6) {
+                    SpoilerCover(isSpoiler: item.spoiler, cornerRadius: 6, identity: item) {
                         RemoteImage(request: galleryRequest(item.media, CGSize(width: 250, height: 250)), cornerRadius: 6)
                     }
                 }
             })
         case 13: // file
-            if let i = c.attachmentIndex, i < message.attachments.count { return AnyView(FileCard(attachment: message.attachments[i])) }
+            if let i = c.attachmentIndex, message.attachments.indices.contains(i) {
+                let attachment = message.attachments[i]
+                return AnyView(SpoilerCover(isSpoiler: attachment.isSpoiler, cornerRadius: MediaMetrics.radius, identity: attachment) {
+                    FileCard(attachment: attachment)
+                }.id(attachment))
+            }
             return AnyView(EmptyView())
         case 14: // separator
             let gap: CGFloat = c.spacing >= 2 ? 16 : 6

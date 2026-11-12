@@ -238,8 +238,8 @@ struct UserPanel: View {
             }
             Spacer(minLength: 0)
             HStack(spacing: 0) {
-                PanelButton(symbol: model.micMuted ? "mic.slash.fill" : "mic.fill", active: model.micMuted, help: model.micMuted ? "Unmute" : "Mute") { model.micMuted.toggle() }
-                PanelButton(symbol: model.deafened ? "headphones.slash" : "headphones", active: model.deafened, help: model.deafened ? "Undeafen" : "Deafen") { model.deafened.toggle() }
+                PanelButton(symbol: model.micMuted ? "mic.slash.fill" : "mic.fill", active: model.micMuted, help: model.micMuted ? "Unmute" : "Mute") {}.disabled(true).help("Microphone — Not available yet")
+                PanelButton(symbol: model.deafened ? "headphones.slash" : "headphones", active: model.deafened, help: model.deafened ? "Undeafen" : "Deafen") {}.disabled(true).help("Deafen — Not available yet")
                 PanelButton(symbol: "gearshape.fill", active: false, help: "Settings") { openSettings() }
             }
         }

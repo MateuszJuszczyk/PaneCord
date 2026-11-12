@@ -23,6 +23,7 @@ struct MessageListView: NSViewRepresentable {
         let controller = context.coordinator
         controller.onNearTop = onNearTop
         controller.actions = actions
+        controller.actions.spoilers.didReveal = { [weak controller] in controller?.spoilerDidReveal() }
         controller.update(channelID: channelID, items: items, revision: revision, change: change, rowContext: self.context, topInset: topInset, bottomInset: bottomInset)
     }
 }
@@ -112,6 +113,12 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
             if pinnedToBottom { scrollToBottom(animated: false) }
         }
 
+        actions.spoilers.retain(messages: Set(newItems.compactMap {
+            if case .message(let message, _) = $0 {
+                return MessagePresentationIdentity(channelID: message.channelID, messageID: message.id)
+            }
+            return nil
+        }))
         if channelID != newChannel {
             channelID = newChannel
             revision = newRevision
@@ -304,6 +311,18 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         }
     }
 
+    func spoilerDidReveal() {
+        // Defer AppKit layout out of the SwiftUI button action/update transaction.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let anchor = self.captureAnchor()
+            self.heights.removeAll(keepingCapacity: true)
+            self.staleHeights.removeAll(keepingCapacity: true)
+            self.tableView.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<self.items.count))
+            self.restore(anchor)
+        }
+    }
+
     // MARK: Data source & delegate
 
     func numberOfRows(in tableView: NSTableView) -> Int { items.count }
@@ -318,7 +337,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         let key = HeightKey(item: items[row], layout: rowContext.layoutKey)
         if let cached = heights[key] { return cached }
         if scrollView.inLiveResize, let stale = staleHeights[key], !tableView.rows(in: clip.bounds).contains(row) { return stale }
-        sizer.rootView = AnyView(MessageRowView(item: items[row], context: rowContext, actions: nil))
+        sizer.rootView = AnyView(MessageRowView(item: items[row], context: rowContext, actions: actions))
         let height = ceil(sizer.sizeThatFits(in: NSSize(width: width, height: .greatestFiniteMagnitude)).height)
         heights[key] = max(height, 1)
         return heights[key]!

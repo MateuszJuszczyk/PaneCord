@@ -256,31 +256,50 @@ struct WrapLayout: Layout {
 
 // MARK: - Spoilers
 
-/// Covers media until clicked. Reveal state is per row instance.
+/// Shared lazy gate: hidden content is absent from layout, accessibility and media tasks.
+/// Callers key this view by content identity within a channel/message-keyed row.
 struct SpoilerCover<Content: View>: View {
     var isSpoiler: Bool
     var cornerRadius: CGFloat
-    @ViewBuilder var content: Content
-    @State private var revealed = false
+    var identity: AnyHashable
+    @ViewBuilder var content: () -> Content
+    @Environment(\.spoilerContext) private var context
+    @State private var localRevealed = false
+
+    private var revealed: Bool {
+        context.map { $0.state.revealed.contains($0.key(identity)) } ?? localRevealed
+    }
 
     var body: some View {
-        content
-            .overlay {
-                if isSpoiler && !revealed {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).fill(.ultraThickMaterial)
-                        Text("SPOILER")
-                            .font(.system(size: 12, weight: .bold)).tracking(0.8)
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 10).padding(.vertical, 5)
-                            .background(Capsule().fill(.black.opacity(0.55)))
-                    }
-                    .contentShape(Rectangle())
-                    .onTapGesture { revealed = true }
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityLabel("Spoiler, click to reveal")
-                }
+        if let visible = SpoilerPresentation.content(isSpoiler: isSpoiler, revealed: revealed, build: content) {
+            visible
+        } else {
+            Button {
+                if let context { context.state.reveal(context.key(identity)) }
+                else { localRevealed = true }
+            } label: {
+                Label("Reveal spoiler", systemImage: "eye")
+                    .font(.system(size: 12, weight: .medium))
+                    .padding(12)
+                    .frame(maxWidth: .infinity, minHeight: 42)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: cornerRadius))
             }
+            .buttonStyle(.plain)
+            .help("Reveal spoiler")
+            .accessibilityLabel("Reveal spoiler")
+        }
+    }
+}
+
+/// The same branch used by the view is testable without mounting SwiftUI or media.
+enum SpoilerPresentation {
+    static func attachmentSummary(_ attachments: [Attachment]) -> String {
+        attachments.map { $0.isSpoiler ? "Spoiler attachment" : $0.filename }.joined(separator: ", ")
+    }
+
+    static func content<T>(isSpoiler: Bool, revealed: Bool, build: () -> T) -> T? {
+        guard !isSpoiler || revealed else { return nil }
+        return build()
     }
 }
 

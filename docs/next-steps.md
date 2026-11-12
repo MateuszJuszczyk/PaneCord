@@ -13,6 +13,8 @@ Ten plik zastępuje plan z 2026-11-11. Hipotezy P01–P24 zweryfikowano w review
 
 - **B4 zaimplementowane lokalnie:** ograniczony rejestr bramek/mapowań HTTP, normalizacja message ID i bezpiecznik 100 odpowiedzi w przesuwnych 10 min; 429 shared jest pomijane, logout pozostaje możliwy. Próg 100 jest lokalnym konserwatywnym domyślnym budżetem PaneCord, nie progiem Discorda. Wake/network (obserwatory z własnością sesji, debounce 2 s, heartbeat probe/ACK 5 s i resume) oraz hooki DEBUG+mock są również zaimplementowane. Weryfikacja syntetyczna; bez żywej sieci, konta i Keychaina.
 
+- **B5 częściowo, lokalnie:** H10 i M12 są zintegrowane; M15/M17 są ukończone w kodzie i syntetycznych regresjach (spoilery tekstowe, wszystkie typy załączników/komponenty, redakcja preview, lazy native reveal, stan channel+message+treść i bezpieczne ponowne użycie wiersza; niedostępne kontrolki wyłączone z pomocą). L04 edycji pozostaje otwarte. Pozostają ręczne light/dark, VoiceOver/Full Keyboard Access; testy prezentacji nie są sprawdzeniem rzeczywistego drzewa VoiceOver. Pełny markdown i ogólne akcje klawiaturowe mediów/tabeli pozostają poza tą podpartią (B10/M18).
+
 ## Zasady dla każdej partii
 
 - **Jedna partia to jeden temat i jeden PR** (może mieć kilka commitów). Nie przenosić nic z partii późniejszych.
@@ -131,6 +133,8 @@ Zależności: `B0 → B1`. Dalej `B2 → B3 → B4`, `B5` niezależne po B0, `B3
 **B5 częściowo — linki zaimplementowane lokalnie (2026-11-12):** Swift build obu pakietów, 89 testów aplikacji i 5 mostka oraz `git diff --check` przechodzą. czysta `URLOpenPolicy`, wspólny terminalny router i root `OpenURLAction`, także osobne korzenie AppKit (wiersze i viewer). Walidowane http/https, mailto z natywnym potwierdzeniem; file/custom/javascript/data, credentials i niepoprawne hosty są odrzucane bez systemowego fallbacku. Markdown przekazuje dostępne etykiety z runów; embed/component przekazuje etykietę. Ukryty host wymaga potwierdzenia z rzeczywistym hostem. Rozbite runy mogą powodować ostrożne dodatkowe potwierdzenie; URL bez metadanych etykiety przechodzi tylko walidację, więc nie deklarujemy pełnego wykrywania maskowania. Mock playback i lokalny Save pozostają odrębnymi akcjami. Spoilery, cache/logout, martwe kontrolki i edycja Shift/Option-Return pozostają poza tą implementacją. Bez uruchamiania aplikacji, przeglądarki, sieci, konta, Keychaina i screenshotów; light/dark/VoiceOver wymagają ręcznej kontroli.
 
 Zależy tylko od B0. Może iść równolegle z B2–B4, jeśli root ma przepustowość.
+
+**Stan lokalny 2026-11-12:** H10/M12 oraz podpartia M15/M17 ukończone w implementacji. L04 pozostaje do wdrożenia. Kryteria ręczne light/dark i technologii asystujących nie zostały wykonane. Konserwatywne zachowania: spoiler wewnątrz etykiety ukrywa cały link; auto-embedy przy źródle ze spoilerami wymagają osobnego reveal; potencjalnie ucięty excerpt ukrywa niezamknięty spoiler. Szczegóły i ograniczenia: architecture/status.
 
 - **Zakres:**
   - H10: jedna `URLOpenPolicy` (czysta funkcja i testy) zainstalowana jako `.environment(\.openURL, …)` w `RootView`. Wszystkie bezpośrednie `NSWorkspace.shared.open(` (`MessageContent.swift:121`, `MessageAttachments.swift:348,562`, `MessageMedia.swift:425,490`) przechodzą przez nią. Dozwolone `http`/`https`. `mailto` wymaga potwierdzenia. `file`, `javascript`, `data` i schematy własne są odrzucane. Dla zamaskowanych linków, gdy tekst różni się od hosta, pokazujemy natywny alert z prawdziwym hostem.
