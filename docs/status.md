@@ -78,7 +78,7 @@ Interfejs powstał najpierw na danych mock. Część kontrolek nadal nic nie rob
 
 - Rdzeń **nie udaje Safari**. IDENTIFY wysyła jawne właściwości (`browser: "PaneCord"`), REST używa `User-Agent` PaneCord, bez `X-Super-Properties`. IDENTIFY nie wysyła capabilities, `client_state` ani presence.
 - Zgodności fingerprintu TLS `URLSession` z Safari **nie zmierzono**. Decyzja D4 w planie pozostaje hipotezą.
-- Brak twardego bezpiecznika liczby odpowiedzi 4xx z planu (sekcja „Bezpieczeństwo konta”).
+- Lokalny bezpiecznik REST zatrzymuje kolejne zwykłe żądania po 100 odpowiedziach 401/403/429 w przesuwnym oknie 10 min (429 `scope=shared` jest pomijane). To konserwatywny próg PaneCord, a nie próg serwera Discorda. Istniejące UI `RateLimited` otrzymuje czas do zwolnienia budżetu; best-effort logout pozostaje dostępny. Testy syntetyczne, bez konta.
 - Klienty firm trzecich naruszają warunki Discorda. Nic w kodzie nie gwarantuje, że konto nie zostanie oznaczone; używasz na własne ryzyko.
 
 ---
@@ -127,3 +127,10 @@ The gateway retains an in-flight zstd decode across selection changes. READY acc
 - Swift obsługuje Reset/zmianę epoki: usuwa nieaktywne timeline'y, unieważnia starszą paginację i ponownie pobiera najnowszą stronę wybranego kanału. Rozłączone okno historii zastępuje nową stroną; nakładające się okna scala. Aktualizacja zachowuje kotwicę przewijania, jeśli widok nie był na dole.
 - Echo wysłanej wiadomości kończy pending: późny sukces/błąd REST nie usuwa nowszej edycji ani nie oznacza potwierdzonej wiadomości jako failed.
 - Ograniczenia: częściowe aktualizacje dla wiadomości poza limitem 1500 wierszy cache mogą zostać utracone; tombstones są ograniczone do 1024 ID na kanał. Brak SQLite/pełnego okna w Rust. Bez weryfikacji na żywym koncie i bez wizualnej kontroli przewijania w tej partii.
+
+### B4 — ograniczony limiter HTTP (część lokalna)
+
+- Klucze tras normalizują numeryczne ID wiadomości, zachowując metodę, pozostałą ścieżkę i major channel/guild ID. Rejestr zachowuje najwyżej 1024 bramki/mapowania tras i 1024 aktywne deadline'y. Nieaktywne wpisy bez cooldownu wygasają po 10 min (sprzątanie przy ruchu, do raz na minutę), a przy pełnym budżecie mogą zostać usunięte wcześniej. Aktywne/oczekujące żądania zachowują tę samą bramkę przez wszystkie retry.
+- Pełny rejestr chronionych tras odrzuca nowe trasy lokalnym `RateLimited` (konserwatywne 10 min). Nadmiar różnych aktywnych bucket cooldownów przechodzi w konserwatywny cooldown globalny. Cooldowny nie są skracane przez ewikcję.
+- Bezpiecznik przechowuje najwyżej 100 timestampów. Odpowiedzi już wysłanych żądań mogą przedłużyć pauzę; nie są anulowane przez samo przekroczenie progu. Anulowanie sesji nadal przerywa transport, kolejkę i oczekiwanie na cooldown.
+- Poza tą partią: wake/network probe, debug hooki, permission projection i rezerwacja współbieżności według wspólnego bucketu (M05).

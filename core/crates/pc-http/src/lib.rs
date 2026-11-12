@@ -1,7 +1,11 @@
 //! Authenticated Discord REST client over an injected transport.
 use pc_transport::{Http, HttpHeader, HttpRequest, HttpResponse};
 use serde::de::DeserializeOwned;
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::Arc,
+    time::Duration,
+};
 use tokio::sync::Mutex;
 use tokio::time::Instant;
 
@@ -84,7 +88,6 @@ pub struct HttpClient {
     transport: Arc<dyn Http>,
     token: String,
     rates: Mutex<Rates>,
-    route_gates: std::sync::Mutex<HashMap<String, Arc<Mutex<()>>>>,
     cancelled: tokio::sync::watch::Sender<bool>,
 }
 impl HttpClient {
@@ -93,7 +96,6 @@ impl HttpClient {
             transport,
             token,
             rates: Mutex::new(Rates::default()),
-            route_gates: std::sync::Mutex::new(HashMap::new()),
             cancelled: tokio::sync::watch::channel(false).0,
         }
     }
@@ -399,27 +401,15 @@ impl HttpClient {
         path: String,
         body: Option<Vec<u8>>,
     ) -> Result<T, Error> {
-        let route = format!("{method} {}", path.split('?').next().unwrap_or(&path));
-        let major = path
-            .split('?')
-            .next()
-            .unwrap_or(&path)
-            .split('/')
-            .take(3)
-            .collect::<Vec<_>>()
-            .join("/");
-        let route_gate = self
-            .route_gates
-            .lock()
-            .unwrap()
-            .entry(route.clone())
-            .or_insert_with(|| Arc::new(Mutex::new(())))
-            .clone();
+        let route = route_key(method, &path);
+        let major = major_resource(&path);
+        let route_gate = self.rates.lock().await.gate(&route)?;
         for attempt in 0..=3 {
             // Only requests for the same route queue behind one another.
             let _gate = loop {
                 let gate = route_gate.lock().await;
-                let rates = self.rates.lock().await;
+                let mut rates = self.rates.lock().await;
+                rates.check_invalid()?;
                 let deadline = rates.deadline(&route);
                 let global = rates.global.is_some_and(|time| time > Instant::now());
                 drop(rates);
@@ -509,7 +499,8 @@ impl HttpClient {
                             .ok()
                             .and_then(|v| v.get("global").and_then(serde_json::Value::as_bool))
                             == Some(true)
-                            || header(&response, "x-ratelimit-global") == Some("true"),
+                            || header(&response, "x-ratelimit-global") == Some("true")
+                            || header(&response, "x-ratelimit-scope") == Some("global"),
                     },
                     status => Error::Http {
                         status,
@@ -539,11 +530,94 @@ fn rate_error(delay: Duration, global: bool) -> Error {
 }
 #[derive(Default)]
 struct Rates {
+    gates: HashMap<String, (Arc<Mutex<()>>, Instant)>,
+    invalid: VecDeque<Instant>,
+    next_cleanup: Option<Instant>,
     global: Option<Instant>,
     buckets: HashMap<String, String>,
     deadlines: HashMap<String, Instant>,
 }
+const RETENTION: Duration = Duration::from_secs(600);
+const MAX_ROUTES: usize = 1024;
+const INVALID_LIMIT: usize = 100;
+
+// Normalize only numeric message IDs. Literal children (search, pins), methods,
+// major resources and every other path component remain distinct.
+fn route_key(method: &str, path: &str) -> String {
+    let mut parts: Vec<_> = path.split('?').next().unwrap_or(path).split('/').collect();
+    for i in 1..parts.len() {
+        if parts[i - 1] == "messages"
+            && !parts[i].is_empty()
+            && parts[i].bytes().all(|b| b.is_ascii_digit())
+        {
+            parts[i] = ":message_id";
+        }
+    }
+    format!("{method} {}", parts.join("/"))
+}
+
+fn major_resource(path: &str) -> String {
+    let parts: Vec<_> = path.split('?').next().unwrap_or(path).split('/').collect();
+    if let Some(pair) = parts
+        .windows(2)
+        .find(|pair| matches!(pair[0], "channels" | "guilds"))
+    {
+        return format!("/{}/{}", pair[0], pair[1]);
+    }
+    parts.into_iter().take(3).collect::<Vec<_>>().join("/")
+}
+
 impl Rates {
+    fn check_invalid(&mut self) -> Result<(), Error> {
+        let now = Instant::now();
+        while self
+            .invalid
+            .front()
+            .is_some_and(|time| *time + RETENTION <= now)
+        {
+            self.invalid.pop_front();
+        }
+        if self.invalid.len() >= INVALID_LIMIT {
+            return Err(rate_error(self.invalid[0] + RETENTION - now, true));
+        }
+        Ok(())
+    }
+
+    fn gate(&mut self, route: &str) -> Result<Arc<Mutex<()>>, Error> {
+        self.check_invalid()?;
+        let now = Instant::now();
+        self.deadlines.retain(|_, time| *time > now);
+        let at_capacity = self.gates.len() >= MAX_ROUTES;
+        // An Arc is held for the entire request, including waits/retries. Never
+        // remove its registry entry while any caller could still use that gate.
+        let cleanup = at_capacity || self.next_cleanup.is_none_or(|time| time <= now);
+        if cleanup {
+            self.next_cleanup = Some(now + Duration::from_secs(60));
+            let remove: Vec<_> = self
+                .gates
+                .iter()
+                .filter(|(key, (gate, used))| {
+                    Arc::strong_count(gate) == 1
+                        && (at_capacity || *used + RETENTION <= now)
+                        && self.deadline(key).is_none_or(|until| until <= now)
+                })
+                .map(|(key, _)| key.clone())
+                .collect();
+            for key in remove {
+                self.gates.remove(&key);
+                self.buckets.remove(&key);
+            }
+        }
+        if !self.gates.contains_key(route) && self.gates.len() >= MAX_ROUTES {
+            return Err(rate_error(RETENTION, false));
+        }
+        let (gate, used) = self
+            .gates
+            .entry(route.to_owned())
+            .or_insert_with(|| (Arc::new(Mutex::new(())), now));
+        *used = now;
+        Ok(gate.clone())
+    }
     fn deadline(&self, route: &str) -> Option<Instant> {
         let key = self.buckets.get(route).map(String::as_str).unwrap_or(route);
         self.global
@@ -554,9 +628,35 @@ impl Rates {
     fn observe(&mut self, route: &str, major: &str, response: &HttpResponse) {
         let now = Instant::now();
         self.deadlines.retain(|_, time| *time > now);
+        if matches!(response.status, 401 | 403 | 429)
+            && !(response.status == 429 && header(response, "x-ratelimit-scope") == Some("shared"))
+        {
+            // Calls already in flight can finish after the breaker trips.
+            // Keeping the latest 100 timestamps conservatively extends the pause.
+            if self.invalid.len() == INVALID_LIMIT {
+                self.invalid.pop_front();
+            }
+            self.invalid.push_back(now);
+        }
+        if let Some((_, used)) = self.gates.get_mut(route) {
+            *used = now;
+        }
+        let previous_deadline = self.deadline(route);
         if let Some(bucket) = header(response, "x-ratelimit-bucket") {
             self.buckets
                 .insert(route.to_owned(), format!("{bucket}:{major}"));
+        }
+        // A remapped bucket must not shorten a previously learned cooldown.
+        if let Some(until) = previous_deadline.filter(|time| *time > now) {
+            let key = self.buckets.get(route).map(String::as_str).unwrap_or(route);
+            if self.deadlines.contains_key(key) || self.deadlines.len() < MAX_ROUTES {
+                self.deadlines
+                    .entry(key.to_owned())
+                    .and_modify(|old| *old = (*old).max(until))
+                    .or_insert(until);
+            } else {
+                self.global = Some(self.global.map_or(until, |old| old.max(until)));
+            }
         }
         let json: serde_json::Value = serde_json::from_slice(&response.body).unwrap_or_default();
         let global = json.get("global").and_then(serde_json::Value::as_bool) == Some(true)
@@ -573,6 +673,12 @@ impl Rates {
                     .get(route)
                     .cloned()
                     .unwrap_or_else(|| route.to_owned());
+                // Bucket IDs can change even for one route. If their live
+                // cooldowns fill the budget, conservatively pause all routes.
+                if !self.deadlines.contains_key(&key) && self.deadlines.len() >= MAX_ROUTES {
+                    self.global = Some(self.global.map_or(until, |old| old.max(until)));
+                    return;
+                }
                 self.deadlines
                     .entry(key)
                     .and_modify(|old| *old = (*old).max(until))
@@ -1085,5 +1191,262 @@ mod cancellation_tests {
         client.cancel();
         assert!(matches!(task.await.unwrap(), Err(Error::Cancelled)));
         assert_eq!(fake.requests.lock().unwrap().len(), 1);
+    }
+}
+
+#[cfg(test)]
+mod protection_tests {
+    use super::tests::{client, response};
+    use super::*;
+    use serde_json::json;
+
+    #[tokio::test(start_paused = true)]
+    async fn breaker_counts_exactly_100_and_expires_with_logout_escape() {
+        let mut replies = vec![];
+        for i in 0..100 {
+            replies.push(response(if i == 0 { 401 } else { 403 }, json!({}), &[]));
+        }
+        replies.push(response(204, json!(null), &[]));
+        replies.push(response(200, json!({"id":"1"}), &[]));
+        let (client, fake) = client(replies);
+        for _ in 0..100 {
+            assert!(client.current_user().await.is_err());
+        }
+        assert!(matches!(
+            client.current_user().await,
+            Err(Error::RateLimited {
+                retry_after_ms: 600_000,
+                global: true,
+                ..
+            })
+        ));
+        assert_eq!(fake.requests.lock().unwrap().len(), 100);
+        client.logout().await;
+        assert!(
+            fake.requests.lock().unwrap()[100]
+                .1
+                .url
+                .ends_with("/auth/logout")
+        );
+        tokio::time::advance(RETENTION - Duration::from_millis(1)).await;
+        assert!(matches!(
+            client.current_user().await,
+            Err(Error::RateLimited {
+                retry_after_ms: 1,
+                ..
+            })
+        ));
+        tokio::time::advance(Duration::from_millis(1)).await;
+        client.current_user().await.unwrap();
+        assert!(client.rates.lock().await.invalid.is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn shared_429_is_exempt_but_other_429_counts_and_retries_stop() {
+        let (client, fake) = client(vec![
+            response(
+                429,
+                json!({"retry_after":11}),
+                &[("X-RateLimit-Scope", "shared")],
+            ),
+            response(429, json!({"retry_after":1}), &[]),
+        ]);
+        assert!(matches!(
+            client.current_user().await,
+            Err(Error::RateLimited { .. })
+        ));
+        assert!(client.rates.lock().await.invalid.is_empty());
+        tokio::time::advance(Duration::from_secs(11)).await;
+        {
+            let mut rates = client.rates.lock().await;
+            for _ in 0..99 {
+                rates.invalid.push_back(Instant::now());
+            }
+        }
+        assert!(matches!(
+            client.current_user().await,
+            Err(Error::RateLimited { global: true, .. })
+        ));
+        assert_eq!(fake.requests.lock().unwrap().len(), 2);
+        assert_eq!(client.rates.lock().await.invalid.len(), 100);
+        client.cancel();
+        assert!(matches!(client.current_user().await, Err(Error::Cancelled)));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn route_normalization_and_idle_retention_are_bounded() {
+        let (client, _) = client(
+            (0..1000)
+                .map(|_| response(204, json!(null), &[("X-RateLimit-Bucket", "messages")]))
+                .collect(),
+        );
+        for id in 1..=1000 {
+            client.delete_message(1, id).await.unwrap();
+        }
+        let mut rates = client.rates.lock().await;
+        assert_eq!(rates.gates.len(), 1);
+        assert_eq!(rates.buckets.len(), 1);
+        assert_ne!(
+            route_key("DELETE", "/channels/1/messages/1"),
+            route_key("PATCH", "/channels/1/messages/1")
+        );
+        assert_ne!(
+            route_key("GET", "/channels/1/messages/1"),
+            route_key("GET", "/channels/2/messages/1")
+        );
+        assert_ne!(
+            route_key("GET", "/guilds/1/messages/search"),
+            route_key("GET", "/guilds/2/messages/search")
+        );
+        assert_ne!(
+            route_key("GET", "/channels/1/messages/search"),
+            route_key("GET", "/channels/1/messages/1")
+        );
+        tokio::time::advance(RETENTION).await;
+        drop(rates.gate("GET /users/@me").unwrap());
+        assert_eq!(rates.gates.len(), 1);
+        assert!(rates.buckets.is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn rolling_budget_and_bucket_churn_preserve_bounds_and_deadlines() {
+        let mut rates = Rates::default();
+        let forbidden = response(403, json!({}), &[]).unwrap();
+        for _ in 0..50 {
+            rates.observe("route", "/", &forbidden);
+        }
+        tokio::time::advance(Duration::from_secs(300)).await;
+        for _ in 0..50 {
+            rates.observe("route", "/", &forbidden);
+        }
+        assert!(rates.check_invalid().is_err());
+        tokio::time::advance(Duration::from_secs(300)).await;
+        assert!(rates.check_invalid().is_ok());
+        assert_eq!(rates.invalid.len(), 50);
+        rates = Rates::default();
+        for i in 0..MAX_ROUTES + 10 {
+            rates.observe(
+                "route",
+                "/channels/1",
+                &response(
+                    200,
+                    json!({}),
+                    &[
+                        ("X-RateLimit-Bucket", &format!("bucket{i}")),
+                        ("X-RateLimit-Remaining", "0"),
+                        ("X-RateLimit-Reset-After", "3600"),
+                    ],
+                )
+                .unwrap(),
+            );
+        }
+        assert_eq!(rates.buckets.len(), 1);
+        assert_eq!(rates.deadlines.len(), MAX_ROUTES);
+        assert_eq!(
+            rates.deadline("unrelated"),
+            Some(Instant::now() + Duration::from_secs(3600))
+        );
+        tokio::time::advance(Duration::from_secs(3600)).await;
+        drop(rates.gate("new").unwrap());
+        assert!(rates.deadlines.is_empty());
+        assert_eq!(major_resource("/users/@me/guilds/5/settings"), "/guilds/5");
+        assert_eq!(major_resource("/channels/5/messages/6"), "/channels/5");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn active_normalized_route_stays_serial_under_capacity_pressure() {
+        struct FirstBlocks {
+            started: tokio::sync::Notify,
+            release: tokio::sync::Notify,
+            calls: std::sync::atomic::AtomicUsize,
+        }
+        #[async_trait::async_trait]
+        impl Http for FirstBlocks {
+            async fn send(
+                &self,
+                _: HttpRequest,
+            ) -> Result<HttpResponse, pc_transport::TransportError> {
+                if self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                    self.started.notify_one();
+                    self.release.notified().await;
+                    response(
+                        204,
+                        json!(null),
+                        &[
+                            ("X-RateLimit-Remaining", "0"),
+                            ("X-RateLimit-Reset-After", "5"),
+                        ],
+                    )
+                } else {
+                    response(204, json!(null), &[])
+                }
+            }
+        }
+        let transport = Arc::new(FirstBlocks {
+            started: Default::default(),
+            release: Default::default(),
+            calls: 0.into(),
+        });
+        let client = Arc::new(HttpClient::new(transport.clone(), "fixture".into()));
+        let first = client.clone();
+        let one = tokio::spawn(async move { first.delete_message(1, 1).await });
+        transport.started.notified().await;
+        {
+            let mut rates = client.rates.lock().await;
+            for i in 0..MAX_ROUTES * 2 {
+                drop(rates.gate(&format!("other{i}")).unwrap());
+            }
+        }
+        let second = client.clone();
+        let two = tokio::spawn(async move { second.delete_message(1, 2).await });
+        tokio::task::yield_now().await;
+        assert_eq!(transport.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        transport.release.notify_one();
+        one.await.unwrap().unwrap();
+        tokio::task::yield_now().await;
+        assert_eq!(transport.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        tokio::time::advance(Duration::from_secs(4)).await;
+        assert_eq!(transport.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        tokio::time::advance(Duration::from_secs(1)).await;
+        two.await.unwrap().unwrap();
+        assert_eq!(transport.calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn capacity_never_evicts_live_gates_or_cooldowns() {
+        let mut rates = Rates::default();
+        let held = rates.gate("held").unwrap();
+        for i in 1..MAX_ROUTES {
+            drop(rates.gate(&format!("route{i}")).unwrap());
+        }
+        let limited = response(
+            429,
+            json!({"retry_after":3600}),
+            &[("X-RateLimit-Bucket", "same")],
+        )
+        .unwrap();
+        rates.observe("held", "/channels/1", &limited);
+        for i in MAX_ROUTES..MAX_ROUTES * 2 {
+            drop(rates.gate(&format!("route{i}")).unwrap());
+        }
+        assert!(Arc::ptr_eq(&held, &rates.gate("held").unwrap()));
+        drop(held);
+        tokio::time::advance(RETENTION).await;
+        drop(rates.gate("new").unwrap());
+        assert!(rates.gates.contains_key("held"));
+        assert!(rates.deadline("held").unwrap() > Instant::now());
+        tokio::time::advance(Duration::from_secs(3000)).await;
+        drop(rates.gate("newer").unwrap());
+        assert!(!rates.gates.contains_key("held"));
+        assert!(rates.deadlines.is_empty());
+        let mut held = Vec::new();
+        for i in 0..MAX_ROUTES {
+            held.push(rates.gate(&format!("active{i}")).unwrap());
+        }
+        assert!(matches!(
+            rates.gate("overflow"),
+            Err(Error::RateLimited { .. })
+        ));
+        assert!(rates.gates.len() <= MAX_ROUTES);
     }
 }
