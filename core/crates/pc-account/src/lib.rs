@@ -34,6 +34,33 @@ pub struct Guild {
     pub icon: Option<String>,
     pub roles: Option<Vec<Role>>,
 }
+/// Known gateway channel data, not a permission-filtered or complete guild listing.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GuildChannel {
+    pub id: String,
+    pub guild_id: String,
+    /// Raw Discord type, including unknown future values.
+    pub kind: Option<u64>,
+    pub name: Option<String>,
+    pub position: Option<i64>,
+    /// Category for ordinary channels; containing channel for threads.
+    pub parent_id: Option<String>,
+    pub topic: Option<String>,
+    pub nsfw: Option<bool>,
+    pub last_message_id: Option<String>,
+    pub flags: Option<u64>,
+    pub owner_id: Option<String>,
+    pub thread_metadata: Option<ThreadMetadata>,
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ThreadMetadata {
+    pub archived: Option<bool>,
+    pub auto_archive_duration: Option<u64>,
+    pub archive_timestamp: Option<String>,
+    pub locked: Option<bool>,
+    pub invitable: Option<bool>,
+    pub create_timestamp: Option<String>,
+}
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PrivateChannel {
     pub id: String,
@@ -149,12 +176,40 @@ pub struct AccountSnapshot {
     pub selected_member_list: Option<MemberList>,
     pub guild_notifications: BTreeMap<String, GuildNotificationSettings>,
     pub private_channels: Vec<PrivateChannel>,
+    pub guild_channels: BTreeMap<String, BTreeMap<String, GuildChannel>>,
     pub guild_folders: Vec<GuildFolder>,
     pub guild_positions: Vec<String>,
     // Retained verbatim for forward compatibility; no settings write-back is performed.
     pub settings_payloads: Vec<Vec<u8>>,
 }
 impl AccountSnapshot {
+    /// Clones only this guild's known channels. None means the guild is not current.
+    /// Positions are ascending, missing positions last, then numeric snowflake (or text).
+    /// Parent links remain explicit: this does not flatten categories or infer visibility.
+    pub fn guild_channels(&self, guild_id: &str) -> Option<Vec<GuildChannel>> {
+        self.guilds.get(guild_id)?;
+        let mut channels: Vec<_> = self
+            .guild_channels
+            .get(guild_id)
+            .into_iter()
+            .flat_map(|channels| channels.values().cloned())
+            .collect();
+        channels.sort_by(|a, b| {
+            a.position
+                .is_none()
+                .cmp(&b.position.is_none())
+                .then_with(|| a.position.cmp(&b.position))
+                .then_with(|| match (a.id.parse::<u64>(), b.id.parse::<u64>()) {
+                    (Ok(a), Ok(b)) => a.cmp(&b),
+                    (Ok(_), Err(_)) => std::cmp::Ordering::Less,
+                    (Err(_), Ok(_)) => std::cmp::Ordering::Greater,
+                    (Err(_), Err(_)) => a.id.cmp(&b.id),
+                })
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        Some(channels)
+    }
+
     pub fn user(&self, id: &str) -> Option<&User> {
         self.users.get(id)
     }
@@ -452,6 +507,81 @@ fn member_list_update(s: &mut AccountSnapshot, v: &Value) {
     }
     s.selected_member_list = Some(list);
 }
+// Missing fields preserve known values; explicit null clears nullable metadata.
+fn optional<T>(dst: &mut Option<T>, v: &Value, key: &str, parse: impl FnOnce(&Value) -> Option<T>) {
+    if let Some(value) = v.get(key) {
+        if value.is_null() {
+            *dst = None;
+        } else if let Some(value) = parse(value) {
+            *dst = Some(value);
+        }
+    }
+}
+fn guild_channel(s: &mut AccountSnapshot, guild_id: &str, v: &Value) {
+    let Some(id) = field(v, "id") else { return };
+    if !s.guilds.contains_key(guild_id)
+        || matches!(v.get("type").and_then(Value::as_u64), Some(1 | 3))
+        || field(v, "guild_id").is_some_and(|id| id != guild_id)
+    {
+        return;
+    }
+    let c = s
+        .guild_channels
+        .entry(guild_id.into())
+        .or_default()
+        .entry(id.clone())
+        .or_insert_with(|| GuildChannel {
+            id,
+            guild_id: guild_id.into(),
+            ..Default::default()
+        });
+    optional(&mut c.kind, v, "type", Value::as_u64);
+    optional(&mut c.name, v, "name", string);
+    optional(&mut c.position, v, "position", Value::as_i64);
+    optional(&mut c.parent_id, v, "parent_id", string);
+    optional(&mut c.topic, v, "topic", string);
+    optional(&mut c.nsfw, v, "nsfw", Value::as_bool);
+    optional(&mut c.last_message_id, v, "last_message_id", string);
+    optional(&mut c.flags, v, "flags", Value::as_u64);
+    optional(&mut c.owner_id, v, "owner_id", string);
+    if let Some(metadata) = v.get("thread_metadata") {
+        if metadata.is_null() {
+            c.thread_metadata = None;
+        } else if metadata.is_object() {
+            let m = c.thread_metadata.get_or_insert_default();
+            optional(&mut m.archived, metadata, "archived", Value::as_bool);
+            optional(
+                &mut m.auto_archive_duration,
+                metadata,
+                "auto_archive_duration",
+                Value::as_u64,
+            );
+            optional(
+                &mut m.archive_timestamp,
+                metadata,
+                "archive_timestamp",
+                string,
+            );
+            optional(&mut m.locked, metadata, "locked", Value::as_bool);
+            optional(&mut m.invitable, metadata, "invitable", Value::as_bool);
+            optional(
+                &mut m.create_timestamp,
+                metadata,
+                "create_timestamp",
+                string,
+            );
+        }
+    }
+}
+fn guild_channel_lists(s: &mut AccountSnapshot, guild_id: &str, v: &Value) {
+    for key in ["channels", "threads"] {
+        if let Some(channels) = v.get(key).and_then(Value::as_array) {
+            for c in channels {
+                guild_channel(s, guild_id, c);
+            }
+        }
+    }
+}
 fn channel(s: &mut AccountSnapshot, v: &Value) {
     let Some(id) = field(v, "id") else { return };
     let pos = s.private_channels.iter().position(|c| c.id == id);
@@ -647,12 +777,13 @@ impl AccountState {
                     s.guilds.insert(
                         id.clone(),
                         Guild {
-                            id,
+                            id: id.clone(),
                             name: field(p, "name"),
                             icon: field(p, "icon"),
                             roles: roles(g).or_else(|| roles(p)),
                         },
                     );
+                    guild_channel_lists(&mut s, &id, g);
                 }
                 if let Some(p) = g.get("presences") {
                     presences(&mut s, p);
@@ -759,7 +890,7 @@ impl AccountState {
             "GUILD_CREATE" | "GUILD_UPDATE" => {
                 if let Some(id) = field(&v, "id") {
                     let guild = s.guilds.entry(id.clone()).or_insert_with(|| Guild {
-                        id,
+                        id: id.clone(),
                         ..Default::default()
                     });
                     let properties = v.get("properties").unwrap_or(&v);
@@ -768,6 +899,7 @@ impl AccountState {
                     if let Some(r) = roles(&v).or_else(|| roles(properties)) {
                         guild.roles = Some(r);
                     }
+                    guild_channel_lists(&mut s, &id, &v);
                 }
             }
             "GUILD_DELETE" => {
@@ -775,6 +907,7 @@ impl AccountState {
                     && let Some(id) = field(&v, "id")
                 {
                     s.guilds.remove(&id);
+                    s.guild_channels.remove(&id);
                 }
             }
 
@@ -789,7 +922,16 @@ impl AccountState {
                 }
             }
             "CHANNEL_CREATE" | "CHANNEL_UPDATE" => {
-                if v.get("guild_id").is_none_or(Value::is_null)
+                let guild = field(&v, "guild_id").or_else(|| {
+                    let id = field(&v, "id")?;
+                    s.guild_channels
+                        .iter()
+                        .find(|(_, channels)| channels.contains_key(&id))
+                        .map(|(guild, _)| guild.clone())
+                });
+                if let Some(guild) = guild {
+                    guild_channel(&mut s, &guild, &v);
+                } else if v.get("guild_id").is_none_or(Value::is_null)
                     && (s
                         .private_channels
                         .iter()
@@ -802,12 +944,19 @@ impl AccountState {
             "CHANNEL_DELETE" => {
                 if let Some(id) = field(&v, "id") {
                     s.private_channels.retain(|c| c.id != id);
+                    for channels in s.guild_channels.values_mut() {
+                        channels.remove(&id);
+                    }
                 }
             }
             _ => {}
         }
         sort(&mut s);
         Ok(())
+    }
+    /// Reads only one guild's channel projection without cloning the account snapshot.
+    pub fn guild_channels(&self, guild_id: &str) -> Option<Vec<GuildChannel>> {
+        self.inner.read().ok()?.guild_channels(guild_id)
     }
     pub fn user(&self, id: &str) -> Option<User> {
         self.inner.read().ok()?.users.get(id).cloned()
@@ -1031,5 +1180,149 @@ mod member_tests {
         assert_eq!(x.users["u"].status.as_deref(), Some("online"));
         s.select_member_list("g", "other");
         assert!(s.snapshot().selected_member_list.unwrap().items.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod channel_projection_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn ready_shapes_order_categories_threads_and_private_channels() {
+        let s = AccountState::default();
+        s.apply_ready(json!({"guilds":[
+            {"id":"g","properties":{"name":"Wrapped"},"channels":[
+                {"id":"10","type":0,"position":1,"parent_id":"category","name":"ten"},
+                {"id":"2","type":99,"position":1,"topic":"future"},
+                {"id":"category","type":4,"position":0},
+                {"id":"missing","type":0}],
+             "threads":[{"id":"thread","type":11,"parent_id":"10","owner_id":"u","flags":2,
+                "thread_metadata":{"archived":false,"locked":true,"invitable":false,
+                "auto_archive_duration":60,"archive_timestamp":"synthetic","create_timestamp":"created"}}]},
+            {"id":"plain","name":"Plain","channels":[{"id":"c","type":2}]}
+        ],"private_channels":[{"id":"dm","type":1,"name":"private"}]})).unwrap();
+        let channels = s.guild_channels("g").unwrap();
+        assert_eq!(
+            channels.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+            ["category", "2", "10", "missing", "thread"]
+        );
+        assert_eq!(channels[1].kind, Some(99));
+        assert_eq!(channels[2].parent_id.as_deref(), Some("category"));
+        let thread = &channels[4];
+        assert_eq!(thread.parent_id.as_deref(), Some("10"));
+        assert_eq!(thread.owner_id.as_deref(), Some("u"));
+        assert_eq!(thread.flags, Some(2));
+        let metadata = thread.thread_metadata.as_ref().unwrap();
+        assert_eq!(metadata.archived, Some(false));
+        assert_eq!(metadata.locked, Some(true));
+        assert_eq!(metadata.invitable, Some(false));
+        assert_eq!(metadata.auto_archive_duration, Some(60));
+        assert_eq!(metadata.archive_timestamp.as_deref(), Some("synthetic"));
+        assert_eq!(metadata.create_timestamp.as_deref(), Some("created"));
+        assert_eq!(s.guild_channels("plain").unwrap()[0].id, "c");
+        assert!(s.guild_channels("unknown").is_none());
+        assert_eq!(s.snapshot().private_channels[0].id, "dm");
+    }
+
+    #[test]
+    fn events_merge_sparse_fields_clear_nulls_and_keep_private_channels_distinct() {
+        let s = AccountState::default();
+        s.apply_ready(json!({"guilds":[{"id":"g"}]})).unwrap();
+        s.apply_dispatch(
+            "CHANNEL_CREATE",
+            json!({"id":"c","guild_id":"g","type":11,
+            "name":"original","position":3,"parent_id":"p","topic":"topic","nsfw":true,
+            "thread_metadata":{"archived":false,"locked":true}}),
+        )
+        .unwrap();
+        s.apply_dispatch(
+            "CHANNEL_UPDATE",
+            json!({"id":"c","name":"changed",
+            "parent_id":null,"position":"invalid","thread_metadata":{"archived":true}}),
+        )
+        .unwrap();
+        let c = s.guild_channels("g").unwrap().remove(0);
+        assert_eq!(c.name.as_deref(), Some("changed"));
+        assert_eq!(c.kind, Some(11));
+        assert_eq!(c.position, Some(3));
+        assert_eq!(c.topic.as_deref(), Some("topic"));
+        assert_eq!(c.nsfw, Some(true));
+        assert!(c.parent_id.is_none());
+        let metadata = c.thread_metadata.unwrap();
+        assert_eq!(metadata.archived, Some(true));
+        assert_eq!(metadata.locked, Some(true));
+        s.apply_dispatch(
+            "CHANNEL_UPDATE",
+            json!({"id":"c","guild_id":"g","thread_metadata":null}),
+        )
+        .unwrap();
+        assert!(s.guild_channels("g").unwrap()[0].thread_metadata.is_none());
+        s.apply_dispatch("CHANNEL_CREATE", json!({"id":"dm","type":3,"name":"group"}))
+            .unwrap();
+        s.apply_dispatch("CHANNEL_UPDATE", json!({"id":"dm","name":"renamed"}))
+            .unwrap();
+        s.apply_dispatch(
+            "CHANNEL_CREATE",
+            json!({"id":"orphan","guild_id":"gone","type":0}),
+        )
+        .unwrap();
+        assert_eq!(s.guild_channels("g").unwrap().len(), 1);
+        assert_eq!(
+            s.snapshot().private_channels[0].name.as_deref(),
+            Some("renamed")
+        );
+        s.apply_dispatch("CHANNEL_DELETE", json!({"id":"c"}))
+            .unwrap();
+        assert!(s.guild_channels("g").unwrap().is_empty());
+        assert_eq!(s.snapshot().private_channels.len(), 1);
+        s.apply_dispatch("CHANNEL_DELETE", json!({"id":"dm"}))
+            .unwrap();
+        assert!(s.snapshot().private_channels.is_empty());
+    }
+
+    #[test]
+    fn guild_lifecycle_and_ready_replacement_follow_current_guilds() {
+        let s = AccountState::default();
+        s.apply_ready(json!({"guilds":[{"id":"old","channels":[{"id":"old-c","type":0}]}]}))
+            .unwrap();
+        s.apply_dispatch(
+            "GUILD_CREATE",
+            json!({"id":"new","properties":{"name":"New"},
+            "channels":[{"id":"new-c","type":0,"name":"kept"}]}),
+        )
+        .unwrap();
+        s.apply_dispatch(
+            "GUILD_CREATE",
+            json!({"id":"new","channels":[{"id":"new-c","position":2}]}),
+        )
+        .unwrap();
+        assert_eq!(
+            s.guild_channels("new").unwrap()[0].name.as_deref(),
+            Some("kept")
+        );
+        s.apply_dispatch("GUILD_DELETE", json!({"id":"new","unavailable":true}))
+            .unwrap();
+        assert_eq!(s.guild_channels("new").unwrap().len(), 1);
+        s.apply_dispatch("GUILD_DELETE", json!({"id":"new"}))
+            .unwrap();
+        assert!(s.guild_channels("new").is_none());
+        assert!(!s.snapshot().guild_channels.contains_key("new"));
+        s.apply_dispatch(
+            "CHANNEL_UPDATE",
+            json!({"id":"new-c","guild_id":"new","name":"late"}),
+        )
+        .unwrap();
+        assert!(s.guild_channels("new").is_none());
+        s.apply_dispatch(
+            "READY",
+            json!({"guilds":[{"id":"replacement"}],
+            "private_channels":[{"id":"new-dm","type":1}]}),
+        )
+        .unwrap();
+        assert!(s.guild_channels("old").is_none());
+        assert!(s.snapshot().guild_channels.is_empty());
+        assert_eq!(s.guild_channels("replacement"), Some(vec![]));
+        assert_eq!(s.snapshot().private_channels[0].id, "new-dm");
     }
 }
