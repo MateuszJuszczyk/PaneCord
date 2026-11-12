@@ -44,6 +44,7 @@ public final class AppModel {
     @ObservationIgnored private var selectionGeneration: UInt64 = 0
     private var threads: [Snowflake: Channel] = [:]
     @ObservationIgnored private var timelines: [Snowflake: ChannelTimeline] = [:]
+    @ObservationIgnored private var timelineRecency: [Snowflake] = []
     @ObservationIgnored private let persistsAppearance: Bool
     @ObservationIgnored private var lastChannelByScope: [SidebarScope: Snowflake] = [:]
     @ObservationIgnored private var typingTask: Task<Void, Never>?
@@ -176,20 +177,36 @@ public final class AppModel {
     }
 
     public func timeline(for channel: Snowflake) -> ChannelTimeline {
-        if let existing = timelines[channel] { return existing }
+        timelineRecency.removeAll { $0 == channel }
+        timelineRecency.append(channel)
+        if let existing = timelines[channel] { trimTimelines(); return existing }
         var pageSize = 50
         #if DEBUG
         if MockStress.enabled, service is MockDiscordClient, channel == MockStress.channelID { pageSize = 10_000 }
         #endif
-        let timeline = ChannelTimeline(channelID: channel, service: service, pageSize: pageSize)
+        let timeline = ChannelTimeline(channelID: channel, service: service, pageSize: pageSize, messageLimit: pageSize == 10_000 ? 10_000 : 1_500)
         timelines[channel] = timeline
+        timeline.retentionDidChange = { [weak self] in self?.trimTimelines() }
+        trimTimelines()
         return timeline
     }
 
+    private func trimTimelines() {
+        for id in timelineRecency where timelines.count > 8 {
+            guard id != selectedChannelID, let timeline = timelines[id], !timeline.preventsEviction else { continue }
+            timeline.retire()
+            timelines.removeValue(forKey: id)
+        }
+        timelineRecency.removeAll { timelines[$0] == nil }
+    }
+
     public func handleSessionReset() {
-        let visible = selectedChannelID.flatMap { timelines[$0] }
-        timelines = visible.map { [$0.channelID: $0] } ?? [:]
-        visible?.resync()
+        for (id, timeline) in timelines where id != selectedChannelID && !timeline.preventsEviction {
+            timeline.retire()
+            timelines.removeValue(forKey: id)
+        }
+        timelineRecency.removeAll { timelines[$0] == nil }
+        selectedChannelID.flatMap { timelines[$0] }?.resync()
     }
 
     public var selectedTimeline: ChannelTimeline? { selectedChannelID.map { timeline(for: $0) } }

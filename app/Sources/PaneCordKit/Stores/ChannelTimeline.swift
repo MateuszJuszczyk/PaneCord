@@ -6,6 +6,20 @@ import Observation
 public final class ChannelTimeline {
     public let channelID: Snowflake
     public let pageSize: Int
+    public let messageLimit: Int
+    /// History remains available remotely, but this retained window is full.
+    public var isHistoryCapped: Bool { hasMoreOlder && messages.lazy.filter { $0.delivery == .sent }.count >= messageLimit }
+    var preventsEviction: Bool { outstandingSnapshots > 0 || messages.contains { $0.delivery != .sent } }
+    @ObservationIgnored var retentionDidChange: (() -> Void)?
+    @ObservationIgnored private var isRetired = false
+
+    /// Permanently detach an evicted instance, including references held by old views.
+    func retire() {
+        precondition(!preventsEviction)
+        isRetired = true
+        generation += 1
+        retentionDidChange = nil
+    }
     public private(set) var messages: [Message] = []
     public private(set) var items: [TimelineItem] = []
     public private(set) var hasMoreOlder = true
@@ -30,9 +44,12 @@ public final class ChannelTimeline {
         precondition(outstandingSnapshots > 0, "Unbalanced timeline snapshot")
         outstandingSnapshots -= 1
         if outstandingSnapshots == 0 { deletedDuringSnapshots.removeAll() }
+        retentionDidChange?()
     }
 
-    public init(channelID: Snowflake, service: any DiscordClientService, pageSize: Int = 50, calendar: Calendar = .current) {
+    public init(channelID: Snowflake, service: any DiscordClientService, pageSize: Int = 50, calendar: Calendar = .current, messageLimit: Int = 1_500) {
+        precondition(messageLimit > 0 && pageSize > 0)
+        self.messageLimit = messageLimit
         self.channelID = channelID
         self.service = service
         self.pageSize = pageSize
@@ -40,7 +57,7 @@ public final class ChannelTimeline {
     }
 
     public func loadInitial() async {
-        guard !isLoaded, !isLoadingInitial else { return }
+        guard !isRetired, !isLoaded, !isLoadingInitial else { return }
         lastError = nil
         isLoadingInitial = true
         let ticket = generation
@@ -49,10 +66,10 @@ public final class ChannelTimeline {
         defer { endSnapshot() }
         let baseline = Dictionary(uniqueKeysWithValues: messages.map { ($0.id, $0) })
         do {
-            let page = try await service.messages(channel: channelID, before: nil, limit: pageSize)
+            let page = try await service.messages(channel: channelID, before: nil, limit: min(pageSize, messageLimit))
             guard ticket == generation else { return }
             isLoaded = true
-            hasMoreOlder = page.count == pageSize
+            hasMoreOlder = page.count == min(pageSize, messageLimit)
             commit(merge(page: page, baseline: baseline), change: .reload)
         } catch {
             if ticket == generation { lastError = ServiceErrorMessage.text(error) }
@@ -62,6 +79,7 @@ public final class ChannelTimeline {
     /// Reconcile the newest page whenever a cached live channel becomes active again.
     /// Invalidate outstanding pagination synchronously before starting reconciliation.
     @discardableResult public func resync() -> Task<Void, Never> {
+        guard !isRetired else { return Task {} }
         generation += 1
         isLoadingInitial = false
         isLoadingOlder = false
@@ -71,6 +89,7 @@ public final class ChannelTimeline {
 
     public func refreshLatest() async { await refreshLatest(reconcile: false) }
     private func refreshLatest(reconcile: Bool) async {
+        guard !isRetired else { return }
         guard isLoaded else { await loadInitial(); return }
         lastError = nil
         beginSnapshot()
@@ -78,14 +97,14 @@ public final class ChannelTimeline {
         let ticket = generation
         let baseline = Dictionary(uniqueKeysWithValues: messages.map { ($0.id, $0) })
         do {
-            let page = try await service.messages(channel: channelID, before: nil, limit: pageSize)
+            let page = try await service.messages(channel: channelID, before: nil, limit: min(pageSize, messageLimit))
             guard ticket == generation else { return }
             let newestKnown = baseline.values.filter { $0.delivery == .sent }.map(\.id).max()
             let gap = page.isEmpty || page.map(\.id).min().map { oldest in newestKnown.map { oldest > $0 } ?? true } ?? false
             // Start a contiguous newest window so absence never leaves an unpageable gap.
             let changed = messages.filter { $0.delivery != .sent || baseline[$0.id] != $0 }
             if !reconcile || gap { messages = changed }
-            hasMoreOlder = page.count == pageSize
+            hasMoreOlder = page.count == min(pageSize, messageLimit)
             commit(merge(page: page, baseline: baseline), change: reconcile ? .update : .reload)
         } catch { if ticket == generation { lastError = ServiceErrorMessage.text(error) } }
     }
@@ -103,15 +122,16 @@ public final class ChannelTimeline {
 
     /// Fetches the page before the oldest loaded message. Concurrent calls are coalesced.
     public func loadOlder() async {
-        guard isLoaded, hasMoreOlder, !isLoadingOlder, let oldest = messages.first(where: { $0.delivery == .sent }) else { return }
+        guard !isRetired, isLoaded, !isHistoryCapped, hasMoreOlder, !isLoadingOlder, let oldest = messages.first(where: { $0.delivery == .sent }) else { return }
         let ticket = generation
+        let requestLimit = min(pageSize, messageLimit - messages.filter { $0.delivery == .sent }.count)
         isLoadingOlder = true
         beginSnapshot()
         defer { if ticket == generation { isLoadingOlder = false }; endSnapshot() }
         do {
-            let page = try await service.messages(channel: channelID, before: oldest.id, limit: pageSize)
+            let page = try await service.messages(channel: channelID, before: oldest.id, limit: requestLimit)
             guard ticket == generation else { return }
-            hasMoreOlder = page.count == pageSize
+            hasMoreOlder = page.count == requestLimit
             let known = Set(messages.map(\.id))
             let fresh = page.filter { !known.contains($0.id) && !deletedDuringSnapshots.contains($0.id) }
             guard !fresh.isEmpty else { return }
@@ -126,7 +146,7 @@ public final class ChannelTimeline {
     @discardableResult
     public func send(_ text: String, author: User, replyTo: Snowflake? = nil) async -> Bool {
         let content = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !content.isEmpty else { return false }
+        guard !isRetired, !content.isEmpty else { return false }
         localSequence += 1
         let now = Date()
         let nonce = String(SnowflakeCodec.make(date: now, sequence: localSequence))
@@ -143,7 +163,7 @@ public final class ChannelTimeline {
     /// Re-sends a failed optimistic message.
     @discardableResult
     public func retry(nonce: String) async -> Bool {
-        guard let index = messages.firstIndex(where: { $0.nonce == nonce && $0.delivery == .failed }) else { return false }
+        guard !isRetired, let index = messages.firstIndex(where: { $0.nonce == nonce && $0.delivery == .failed }) else { return false }
         var updated = messages
         updated[index].delivery = .sending
         commit(updated, change: .update)
@@ -152,8 +172,10 @@ public final class ChannelTimeline {
 
     @discardableResult
     public func edit(id: Snowflake, content: String, authorID: Snowflake) async -> Bool {
-        guard !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let original = messages.first(where: { $0.id == id && $0.author.id == authorID && $0.delivery == .sent }) else { return false }
+        guard !isRetired, !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let original = messages.first(where: { $0.id == id && $0.author.id == authorID && $0.delivery == .sent }) else { return false }
         lastError = nil
+        beginSnapshot()
+        defer { endSnapshot() }
         do {
             let result = try await service.editMessage(channel: channelID, message: id, content: content)
             // Apply only to the same unchanged message; gateway updates or deletion win.
@@ -170,10 +192,12 @@ public final class ChannelTimeline {
 
     @discardableResult
     public func delete(id: Snowflake, authorID: Snowflake) async -> Bool {
-        guard let message = messages.first(where: { $0.id == id && $0.author.id == authorID }) else { return false }
+        guard !isRetired, let message = messages.first(where: { $0.id == id && $0.author.id == authorID }) else { return false }
         if message.delivery == .failed { remove(id: id); return true }
         guard message.delivery == .sent else { return false }
         lastError = nil
+        beginSnapshot()
+        defer { endSnapshot() }
         do { try await service.deleteMessage(channel: channelID, message: id); remove(id: id); return true }
         catch { lastError = ServiceErrorMessage.text(error); return false }
     }
@@ -284,11 +308,9 @@ public final class ChannelTimeline {
 
     private func deliver(_ draft: MessageDraft) async -> Bool {
         beginSnapshot()
-        let ticket = generation
         defer { endSnapshot(); confirmedNonces.remove(draft.nonce) }
         do {
             let sent = try await service.sendMessage(channel: channelID, draft: draft)
-            guard ticket == generation else { return true }
             if confirmedNonces.contains(draft.nonce) { return true }
             var updated = messages
             if deletedDuringSnapshots.contains(sent.id) {
@@ -307,7 +329,6 @@ public final class ChannelTimeline {
             commit(updated, change: .update)
             return true
         } catch {
-            guard ticket == generation else { return false }
             if confirmedNonces.contains(draft.nonce) { return true }
             var updated = messages
             if let index = updated.firstIndex(where: { $0.nonce == draft.nonce && $0.delivery == .sending }) { updated[index].delivery = .failed }
@@ -320,9 +341,19 @@ public final class ChannelTimeline {
     private func commit(_ newMessages: [Message], change: TimelineChange) {
         let trace = PerformanceTrace.begin(.timelineCommit)
         defer { PerformanceTrace.end(.timelineCommit, trace) }
-        messages = newMessages
-        items = Timeline.build(newMessages, calendar: calendar)
-        lastChange = change
+        var remaining = messageLimit
+        let retained = newMessages.reversed().filter { message in
+            if message.delivery != .sent { return true }
+            guard remaining > 0 else { return false }
+            remaining -= 1
+            return true
+        }.reversed()
+        messages = Array(retained)
+        // Pruned sent rows are now older remote history, even if a prior page exhausted it.
+        if messages.count < newMessages.count { hasMoreOlder = true }
+        items = Timeline.build(messages, calendar: calendar)
+        lastChange = messages.count == newMessages.count ? change : .reload
         revision += 1
+        retentionDidChange?()
     }
 }

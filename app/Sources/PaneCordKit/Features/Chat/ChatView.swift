@@ -49,6 +49,14 @@ struct ChatView: View {
                     Button("Cancel", role: .cancel) { deleting = nil }
                 } message: { Text("This cannot be undone.") }
                 .safeAreaInset(edge: .top, spacing: 0) {
+                    if timeline.isHistoryCapped {
+                        Text("History limit reached (\(timeline.messageLimit) messages). Reopen the channel to return to recent messages.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity)
+                            .padding(8)
+                            .background(.regularMaterial)
+                    }
                     if let error = timeline.lastError {
                         GlassStatusBanner(message: error, selectable: true) {
                             Task { await timeline.refreshLatest() }

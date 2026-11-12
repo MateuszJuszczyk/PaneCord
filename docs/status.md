@@ -168,3 +168,7 @@ Native UI runtime, IME interaction, focus/caret delivery, light/dark, VoiceOver 
 ### B6 preparation (local, synthetic only)
 
 Privacy-safe static signpost intervals cover session consume, timeline commit, table updates/reloads and actual row sizing. DEBUG + explicit mock stress opt-in provides 10,000 fixed synthetic messages and three batches of 100 reaction changes. `scripts/performance-baseline.sh` runs an isolated test-process baseline without app launch, credentials or network; counts, elapsed time and test-process peak RSS and limitations are recorded in [performance.md](performance.md). No B6a/B6b optimization or memory-budget change is included.
+
+### B6 — ograniczenie zachowanej historii
+
+Domyślnie Swift zachowuje do 1500 wysłanych wiadomości na kanał plus niewysłane/nieudane wiersze. Po osiągnięciu limitu zatrzymuje starszą paginację i pokazuje informację. Cache kanałów używa LRU z celem ośmiu wpisów; wybrany kanał, niewysłane wiadomości i trwające operacje są chronione, więc liczba może tymczasowo przekroczyć osiem. Szczegóły i testy: [timeline-retention.md](timeline-retention.md). Nie jest to limit całego RAM procesu.
