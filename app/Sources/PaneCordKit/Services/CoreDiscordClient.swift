@@ -4,6 +4,13 @@ import PaneCordCore
 /// UI projection of the account data owned and fetched by Rust.
 public actor CoreDiscordClient: DiscordClientService {
     public nonisolated let loadsChannelsOnDemand = true
+    public nonisolated let supportsReadStates = true
+    public func readStates(ids: [Snowflake]) async throws -> [ChannelReadState] {
+        try client.channelReadStates(ids: ids).map { ChannelReadState(channelID: $0.channelId, known: $0.known, acknowledgedID: $0.lastMessageId, projectedMentionCount: $0.mentionCount) }
+    }
+    public func acknowledge(channel: Snowflake, message: Snowflake) async throws {
+        try await client.acknowledgeMessage(channel: channel, message: message)
+    }
     public nonisolated let client: PaneClient
     private var openChannel: Snowflake?
     public init(client: PaneClient) { self.client = client; client.enableNarrowAccountChanges() }
@@ -46,7 +53,9 @@ public actor CoreDiscordClient: DiscordClientService {
     }
     nonisolated static func privateChannels(_ channels: [AccountChannel]) -> [PrivateChannel] {
         channels.map { c in
-            PrivateChannel(id: c.id, recipients: c.recipients.map(Self.user), name: c.name.isEmpty ? nil : c.name)
+            var result = PrivateChannel(id: c.id, recipients: c.recipients.map(Self.user), name: c.name.isEmpty ? nil : c.name)
+            result.latestMessageID = c.lastMessageId
+            return result
         }
     }
     public func channelVisibilities(guild: Snowflake) async -> [Snowflake: ChannelVisibilityState] {
@@ -84,9 +93,10 @@ public actor CoreDiscordClient: DiscordClientService {
             default: continue
             }
             guard let name = value.name, !name.isEmpty else { usable = false; continue }
-            let channel = Channel(id: value.id, guildID: listing.guildId, name: name, kind: kind,
+            var channel = Channel(id: value.id, guildID: listing.guildId, name: name, kind: kind,
                                   parentID: value.parentId, position: value.position.map { Int(clamping: $0) } ?? Int.max,
                                   topic: value.topic, isNSFW: value.nsfw ?? false)
+            channel.latestMessageID = value.lastMessageId
             if isThread { threads.append(channel) } else { channels.append(channel) }
         }
         return ChannelNavigationListing(received: listing.listReceived, channels: channels, threads: threads,

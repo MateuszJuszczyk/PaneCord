@@ -1004,6 +1004,22 @@ impl AccountState {
                 {
                     c.last_message_id = field(&v, "id");
                 }
+                if let (Some(guild), Some(channel), Some(message)) = (
+                    field(&v, "guild_id"),
+                    field(&v, "channel_id"),
+                    field(&v, "id"),
+                ) && let Some(c) = s
+                    .guild_channels
+                    .get_mut(&guild)
+                    .and_then(|channels| channels.get_mut(&channel))
+                    && let Ok(new_id) = message.parse::<u64>()
+                    && c.last_message_id
+                        .as_ref()
+                        .and_then(|id| id.parse::<u64>().ok())
+                        .is_none_or(|old| new_id > old)
+                {
+                    c.last_message_id = Some(message);
+                }
             }
             "GUILD_CREATE" | "GUILD_UPDATE" => {
                 if let Some(id) = field(&v, "id") {
@@ -1609,6 +1625,30 @@ mod read_state_projection_tests {
         );
         state.apply_ready(json!({})).unwrap();
         assert_eq!(state.channel_read_state("a"), None);
+    }
+
+    #[test]
+    fn guild_latest_id_advances_without_regressing_on_older_arrivals() {
+        let state = AccountState::default();
+        state
+            .apply_ready(
+                json!({"guilds":[{"id":"1","channels":[{"id":"2","last_message_id":"100"}]}]}),
+            )
+            .unwrap();
+        for id in ["200", "150"] {
+            state
+                .apply_dispatch(
+                    "MESSAGE_CREATE",
+                    json!({"guild_id":"1","channel_id":"2","id":id}),
+                )
+                .unwrap();
+        }
+        assert_eq!(
+            state.guild_channels("1").unwrap()[0]
+                .last_message_id
+                .as_deref(),
+            Some("200")
+        );
     }
 
     #[test]

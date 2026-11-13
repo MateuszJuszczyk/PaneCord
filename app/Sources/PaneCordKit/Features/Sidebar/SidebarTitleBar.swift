@@ -65,13 +65,13 @@ private struct SidebarMoreMenu: View {
             switch model.scope {
             case .home:
                 Button("Mark All as Read", systemImage: "envelope.open") { model.markScopeRead() }
-                    .disabled(!model.privateChannels.contains { $0.hasUnread })
+                    .disabled(!model.canMarkScopeRead || !model.privateChannels.contains { $0.hasUnread })
             case .guild(let id):
                 if let online = onlineCount(id) {
                     Text("\(online) online")
                 }
                 Button("Mark as Read", systemImage: "envelope.open") { model.markScopeRead() }
-                    .disabled(!(model.channelsByGuild[id] ?? []).contains { $0.hasUnread })
+                    .disabled(!model.canMarkScopeRead || !(model.channelsByGuild[id] ?? []).contains { $0.hasUnread })
                 // TODO(guild actions): invites, notification settings and leaving need core endpoints.
                 Button("Invite People", systemImage: "person.badge.plus") {}
                     .disabled(true).help("Not available yet")

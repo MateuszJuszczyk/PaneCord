@@ -194,6 +194,8 @@ public final class AppSession {
         var allUsers = false
         var privateChanged = false
         var broad = reset
+        var readIDs: Set<Snowflake> = []
+        var allReadStates = reset
         for change in batch.changes {
             switch change {
             case .connection(let state):
@@ -206,6 +208,8 @@ public final class AppSession {
                 broad = true
             case .usersChanged(let ids, let all):
                 userIDs.formUnion(ids); allUsers = allUsers || all
+            case .readStatesChanged(let ids, let all):
+                readIDs.formUnion(ids); allReadStates = allReadStates || all
             case .privateChannelsChanged:
                 privateChanged = true
             case .channelsChanged(let guild):
@@ -229,6 +233,9 @@ public final class AppSession {
                 connectionStatus = "Połączenie nie mogło zostać uruchomione. Spróbuj ponownie połączyć konto."
             default: break
             }
+        }
+        if allReadStates || !readIDs.isEmpty {
+            Task { await model.refreshReadStates(ids: readIDs, all: allReadStates) }
         }
         if broad || allUsers || privateChanged || !userIDs.isEmpty {
             let previous = projectionTask

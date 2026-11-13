@@ -5,6 +5,9 @@ import Foundation
 /// which owns all state and hands Swift ready-made snapshots.
 public protocol DiscordClientService: Sendable {
     var loadsChannelsOnDemand: Bool { get }
+    var supportsReadStates: Bool { get }
+    func readStates(ids: [Snowflake]) async throws -> [ChannelReadState]
+    func acknowledge(channel: Snowflake, message: Snowflake) async throws
     func accountPresentation() async -> AccountPresentation?
     func knownUsers(ids: [Snowflake]) async -> [User]
     func activate(channel: Snowflake?) async
@@ -49,6 +52,9 @@ public extension DiscordClientService {
     func accountPresentation() async -> AccountPresentation? { nil }
     func knownUsers(ids: [Snowflake]) async -> [User] { [] }
     var loadsChannelsOnDemand: Bool { false }
+    var supportsReadStates: Bool { false }
+    func readStates(ids: [Snowflake]) async throws -> [ChannelReadState] { [] }
+    func acknowledge(channel: Snowflake, message: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func activate(channel: Snowflake?) async {}
 }
 

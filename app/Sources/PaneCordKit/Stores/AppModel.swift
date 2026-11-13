@@ -12,6 +12,8 @@ public enum SidebarScope: Hashable, Sendable {
 @MainActor @Observable
 public final class AppModel {
     public let service: any DiscordClientService
+    @ObservationIgnored private let readStates = ReadStateStore()
+    public var canMarkScopeRead: Bool { !service.supportsReadStates }
     public private(set) var loadError: String?
     public private(set) var isBootstrapping = false
     public private(set) var currentUser: User?
@@ -92,6 +94,7 @@ public final class AppModel {
                 currentUser = user
                 guildNodes = guilds
                 privateChannels = privateList
+                await refreshReadStates(ids: Set(privateChannels.map(\.id)))
                 for guild in guildNodes.flatMap(\.allGuilds) where !service.loadsChannelsOnDemand {
                     let policy = await service.channelVisibilities(guild: guild.id)
                     let raw = try await service.channels(guild: guild.id)
@@ -131,6 +134,7 @@ public final class AppModel {
         if let user = presentation.user { currentUser = user }
         guildNodes = presentation.guilds
         privateChannels = presentation.privateChannels
+        await refreshReadStates(ids: Set(privateChannels.map(\.id)))
         let ids = Set(timelines.values.flatMap { $0.messages.map { $0.author.id } })
         let users = await service.knownUsers(ids: Array(ids))
         guard accountRefreshGeneration == generation else { return }
@@ -171,7 +175,7 @@ public final class AppModel {
         if privateChanged {
             let channels = try? await service.privateChannels()
             guard generation == accountRefreshGeneration else { return }
-            if let channels { privateChannels = channels }
+            if let channels { privateChannels = channels; await refreshReadStates(ids: Set(channels.map(\.id))) }
         }
     }
 
@@ -261,6 +265,7 @@ public final class AppModel {
     }
 
     public func handleSessionReset() {
+        readStates.reset()
         resetGeneration += 1
         accountRefreshGeneration += 1
         searchNavigationGeneration += 1
@@ -320,6 +325,7 @@ public final class AppModel {
             unfilteredChannelsByGuild[guild] = listing.channels
             channelsByGuild[guild] = service.visibleChannels(listing.channels, policy: policy)
         }
+        await refreshReadStates(ids: Set((channelsByGuild[guild] ?? []).map(\.id)))
         guard selectionGeneration == selection, scope == .guild(guild) else { return }
         let deleted = selectedChannelID.map { oldIDs.contains($0) && !listing.knownIDs.contains($0) } ?? false
         if !listing.guildExists || deleted || selectedChannelID.map({ policy[$0] == .denied }) == true {
@@ -382,6 +388,8 @@ public final class AppModel {
                 return
             }
         }
+        if case .guild(let id) = newScope { await refreshReadStates(ids: Set((channelsByGuild[id] ?? []).map(\.id))) }
+        guard selectionGeneration == generation else { return }
         if case .guild(let id) = newScope, membersByGuild[id] == nil {
             let members = try? await service.members(guild: id)
             guard selectionGeneration == generation else { return }
@@ -428,7 +436,7 @@ public final class AppModel {
         await refreshMembers()
         guard selectionGeneration == generation else { return }
         lastChannelByScope[scope] = id
-        markRead(id)
+        if !service.supportsReadStates { markRead(id) }
         startTypingSimulation(channel: id)
         let timeline = timeline(for: id)
         guard loadHistory else { return }
@@ -516,6 +524,45 @@ public final class AppModel {
         }
     }
 
+    /// Re-read only cached channels, never infer from message history.
+    public func refreshReadStates(ids: Set<Snowflake>, all: Bool = false) async {
+        guard service.supportsReadStates else { return }
+        let cached = Set(privateChannels.map(\.id) + channelsByGuild.values.flatMap { $0.map(\.id) })
+        let requested = all ? cached : cached.intersection(ids)
+        readStates.invalidate(requested)
+        applyReadStates()
+        await readStates.refresh(ids: requested, service: service)
+        applyReadStates()
+    }
+
+    private func applyReadStates() {
+        for index in privateChannels.indices {
+            let channel = privateChannels[index]
+            privateChannels[index].hasUnread = readStates.states[channel.id]?.unread(latest: channel.latestMessageID) == true
+            privateChannels[index].mentionCount = 0
+        }
+        for guild in Array(channelsByGuild.keys) {
+            for index in channelsByGuild[guild, default: []].indices {
+                let channel = channelsByGuild[guild]![index]
+                channelsByGuild[guild]![index].hasUnread = readStates.states[channel.id]?.unread(latest: channel.latestMessageID) == true
+                channelsByGuild[guild]![index].mentionCount = 0
+            }
+        }
+        let channelSnapshot = channelsByGuild
+        guildNodes = guildNodes.map { node in
+            func project(_ value: Guild) -> Guild {
+                var value = value
+                value.hasUnread = (channelSnapshot[value.id] ?? []).contains { $0.hasUnread }
+                value.mentionCount = 0
+                return value
+            }
+            switch node {
+            case .guild(let guild): return .guild(project(guild))
+            case .folder(var folder): folder.guilds = folder.guilds.map(project); return .folder(folder)
+            }
+        }
+    }
+
     // MARK: Quick switcher
 
     public struct SwitcherEntry: Identifiable, Hashable, Sendable {
@@ -563,6 +610,7 @@ public final class AppModel {
     /// Clears local unread/mention markers for the current server or all DMs (sidebar menu).
     /// TODO(read states): send acks once the core tracks read states.
     public func markScopeRead() {
+        guard canMarkScopeRead else { return }
         switch scope {
         case .home:
             for index in privateChannels.indices { privateChannels[index].hasUnread = false; privateChannels[index].mentionCount = 0 }

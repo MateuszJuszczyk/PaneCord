@@ -1,0 +1,7 @@
+# Unread integration
+
+The sidebar reads the account's channel read-state projection in batches of at most 256 IDs. For a cached channel it shows an unread indicator only when both a server acknowledgement ID and a known latest message ID are present and the latter is greater. Missing entries and missing IDs remain unknown; absence of an indicator does not prove the channel is read. Guild indicators aggregate only channels loaded by the app. Partial message history is never used to calculate an unread count or latest ID.
+
+Mention counts are retained as optional server projections, including known zero, but are not shown for real accounts because local mention automations are incomplete and the values may be stale. Reset discards the cache; changes invalidate the affected cached channels, and generation checks reject obsolete reads. Guild and private-channel changes refresh their projections. Scope-wide marking is disabled for real accounts; mock selection and scope marking retain their local behavior.
+
+There is no automatic acknowledgement, foreground/bottom tracking, explicit channel acknowledgement UI, bounded scope acknowledgement, or local mention automation. The underlying acknowledgement service reports acceptance only and does not update the displayed marker; a future action must select a known newest ID, avoid moving backwards, guard session/selection changes and errors, and wait for authoritative gateway state. The protocol projections are not complete snapshots of current unread state.

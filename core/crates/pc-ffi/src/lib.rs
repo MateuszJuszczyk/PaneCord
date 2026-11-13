@@ -1571,6 +1571,7 @@ fn channel_change_guild(
             .or_else(|| account.channel_guild(id("id")?))?
             .parse()
             .ok(),
+        "MESSAGE_CREATE" => id("guild_id")?.parse().ok(),
         "GUILD_ROLE_CREATE" | "GUILD_ROLE_UPDATE" | "GUILD_ROLE_DELETE" => {
             id("guild_id")?.parse().ok()
         }
@@ -1673,6 +1674,7 @@ fn project_guild_channel(c: pc_account::GuildChannel) -> Option<ProjectedGuildCh
 }
 #[derive(Clone, uniffi::Record)]
 pub struct AccountChannel {
+    pub last_message_id: Option<u64>,
     pub id: u64,
     pub guild_id: Option<u64>,
     pub name: String,
@@ -1685,6 +1687,7 @@ pub struct AccountChannel {
 impl From<pc_model::Channel> for AccountChannel {
     fn from(v: pc_model::Channel) -> Self {
         Self {
+            last_message_id: None,
             id: v.id.0,
             guild_id: v.guild_id.map(|v| v.0),
             name: v.name.unwrap_or_default(),
@@ -1816,6 +1819,7 @@ fn project_account(snapshot: &pc_account::AccountSnapshot) -> AccountProjection 
         .iter()
         .filter_map(|c| {
             Some(AccountChannel {
+                last_message_id: c.last_message_id.as_ref().and_then(|id| id.parse().ok()),
                 id: c.id.parse().ok()?,
                 guild_id: None,
                 name: c.name.clone().unwrap_or_default(),
