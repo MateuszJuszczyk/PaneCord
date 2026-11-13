@@ -43,6 +43,102 @@ pub enum Error {
     InvalidSearchOffset,
     #[error("request cancelled")]
     Cancelled,
+    #[error("attachment count must be between 1 and 10")]
+    InvalidAttachmentCount,
+    #[error("invalid attachment filename")]
+    InvalidAttachmentFilename,
+    #[error("attachment exceeds local size limit")]
+    AttachmentTooLarge,
+    #[error("multipart body exceeds local size limit")]
+    MultipartTooLarge,
+    #[error("attachment content collides with multipart boundaries")]
+    MultipartBoundaryCollision,
+}
+
+/// Local safety limits; Discord may enforce lower limits for a particular request.
+pub const MAX_ATTACHMENT_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_MULTIPART_BYTES: usize = 10 * 1024 * 1024;
+pub const MAX_ATTACHMENTS: usize = 10;
+
+/// An already-loaded file. This client never reads attachment paths.
+#[derive(Debug, Clone)]
+pub struct UploadAttachment {
+    pub filename: String,
+    pub bytes: Vec<u8>,
+}
+
+fn multipart_body(
+    content: String,
+    nonce: String,
+    reply_to: Option<u64>,
+    files: &[UploadAttachment],
+) -> Result<(String, Vec<u8>), Error> {
+    if files.is_empty() || files.len() > MAX_ATTACHMENTS {
+        return Err(Error::InvalidAttachmentCount);
+    }
+    // Reject header delimiters, paths and control characters rather than escaping them.
+    for file in files {
+        if file.filename.is_empty()
+            || file.filename.len() > 255
+            || file
+                .filename
+                .chars()
+                .any(|c| c.is_control() || matches!(c, '"' | '\\' | '/'))
+        {
+            return Err(Error::InvalidAttachmentFilename);
+        }
+        if file.bytes.len() > MAX_ATTACHMENT_BYTES {
+            return Err(Error::AttachmentTooLarge);
+        }
+    }
+    if files
+        .iter()
+        .fold(0usize, |sum, f| sum.saturating_add(f.bytes.len()))
+        .saturating_add(content.len())
+        .saturating_add(nonce.len())
+        > MAX_MULTIPART_BYTES
+    {
+        return Err(Error::MultipartTooLarge);
+    }
+    if content.len().saturating_add(nonce.len()) > MAX_MULTIPART_BYTES {
+        return Err(Error::MultipartTooLarge);
+    }
+    let mut payload = serde_json::json!({"content":content,"nonce":nonce,"enforce_nonce":true,
+        "attachments":files.iter().enumerate().map(|(id, f)| serde_json::json!({"id":id,"filename":f.filename})).collect::<Vec<_>>()});
+    if let Some(id) = reply_to {
+        payload["message_reference"] = serde_json::json!({"message_id":id.to_string()});
+    }
+    let payload = payload.to_string();
+    // A candidate absent from every part cannot be interpreted as a delimiter.
+    let boundary = (0u64..16)
+        .map(|n| format!("panecord-boundary-{n}"))
+        .find(|candidate| {
+            !payload.contains(candidate)
+                && files.iter().all(|f| {
+                    !f.filename.contains(candidate)
+                        && !f
+                            .bytes
+                            .windows(candidate.len())
+                            .any(|w| w == candidate.as_bytes())
+                })
+        })
+        .ok_or(Error::MultipartBoundaryCollision)?;
+    let mut body = Vec::new();
+    fn append(body: &mut Vec<u8>, bytes: &[u8]) -> Result<(), Error> {
+        if body.len().saturating_add(bytes.len()) > MAX_MULTIPART_BYTES {
+            return Err(Error::MultipartTooLarge);
+        }
+        body.extend_from_slice(bytes);
+        Ok(())
+    }
+    append(&mut body, format!("--{boundary}\r\nContent-Disposition: form-data; name=\"payload_json\"\r\nContent-Type: application/json\r\n\r\n{payload}\r\n").as_bytes())?;
+    for (index, file) in files.iter().enumerate() {
+        append(&mut body, format!("--{boundary}\r\nContent-Disposition: form-data; name=\"files[{index}]\"; filename=\"{}\"\r\nContent-Type: application/octet-stream\r\n\r\n", file.filename).as_bytes())?;
+        append(&mut body, &file.bytes)?;
+        append(&mut body, b"\r\n")?;
+    }
+    append(&mut body, format!("--{boundary}--\r\n").as_bytes())?;
+    Ok((format!("multipart/form-data; boundary={boundary}"), body))
 }
 
 /// Search filters use resolved Discord IDs; name and date resolution belongs to the caller.
@@ -351,6 +447,27 @@ impl HttpClient {
         )
         .await
     }
+    /// Send already-loaded attachments with the same nonce and reply semantics as `send_message`.
+    pub async fn send_message_with_attachments(
+        &self,
+        channel: u64,
+        content: String,
+        nonce: String,
+        reply_to: Option<u64>,
+        files: Vec<UploadAttachment>,
+    ) -> Result<pc_model::Message, Error> {
+        if *self.cancelled.borrow() {
+            return Err(Error::Cancelled);
+        }
+        let (content_type, body) = multipart_body(content, nonce, reply_to, &files)?;
+        self.request_with_content_type(
+            "POST",
+            format!("/channels/{channel}/messages"),
+            Some(body),
+            &content_type,
+        )
+        .await
+    }
     pub async fn edit_message(
         &self,
         channel: u64,
@@ -431,6 +548,16 @@ impl HttpClient {
         path: String,
         body: Option<Vec<u8>>,
     ) -> Result<T, Error> {
+        self.request_with_content_type(method, path, body, "application/json")
+            .await
+    }
+    async fn request_with_content_type<T: DeserializeOwned>(
+        &self,
+        method: &str,
+        path: String,
+        body: Option<Vec<u8>>,
+        content_type: &str,
+    ) -> Result<T, Error> {
         let mut cancelled = self.cancelled.subscribe();
         if *cancelled.borrow() {
             return Err(Error::Cancelled);
@@ -438,7 +565,7 @@ impl HttpClient {
         tokio::select! {
             biased;
             _ = cancelled.wait_for(|cancelled| *cancelled) => Err(Error::Cancelled),
-            result = self.request_active(method,path,body) => result,
+            result = self.request_active(method,path,body,content_type) => result,
         }
     }
     async fn request_active<T: DeserializeOwned>(
@@ -446,6 +573,7 @@ impl HttpClient {
         method: &str,
         path: String,
         body: Option<Vec<u8>>,
+        content_type: &str,
     ) -> Result<T, Error> {
         let route = route_key(method, &path);
         let major = major_resource(&path);
@@ -481,7 +609,7 @@ impl HttpClient {
                     },
                     HttpHeader {
                         name: "Content-Type".into(),
-                        value: "application/json".into(),
+                        value: content_type.into(),
                     },
                     HttpHeader {
                         name: "User-Agent".into(),
@@ -1223,6 +1351,166 @@ mod tests {
         assert_eq!(body["nonce"], "123");
         assert_eq!(body["enforce_nonce"], true);
         assert_eq!(body["message_reference"]["message_id"], "4");
+    }
+    #[tokio::test]
+    async fn attachments_use_authenticated_multipart_and_preserve_message_fields() {
+        let (client, fake) = client(vec![response(
+            200,
+            json!({"id":"5","channel_id":"10","author":{"id":"2"},"timestamp":"2026-01-01T00:00:00Z"}),
+            &[],
+        )]);
+        let files = vec![
+            UploadAttachment {
+                filename: "a.txt".into(),
+                bytes: b"panecord-boundary-0\0data".to_vec(),
+            },
+            UploadAttachment {
+                filename: "b.bin".into(),
+                bytes: vec![0, 255, 1],
+            },
+        ];
+        client
+            .send_message_with_attachments(10, "hello".into(), "123".into(), Some(4), files)
+            .await
+            .unwrap();
+        let requests = fake.requests.lock().unwrap();
+        let request = &requests[0].1;
+        assert!(request.url.ends_with("/channels/10/messages"));
+        assert!(
+            request
+                .headers
+                .iter()
+                .any(|h| h.name == "Authorization" && h.value == "secret-token")
+        );
+        assert!(
+            request
+                .headers
+                .iter()
+                .any(|h| h.name == "Content-Type"
+                    && h.value.ends_with("boundary=panecord-boundary-1"))
+        );
+        let body = request.body.as_ref().unwrap();
+        let text = String::from_utf8_lossy(body);
+        assert!(text.contains("name=\"files[0]\"; filename=\"a.txt\""));
+        assert!(text.contains("name=\"files[1]\"; filename=\"b.bin\""));
+        assert!(body.windows(3).any(|w| w == [0, 255, 1]));
+        let json = text
+            .split("Content-Type: application/json\r\n\r\n")
+            .nth(1)
+            .unwrap()
+            .split("\r\n--panecord-boundary-1")
+            .next()
+            .unwrap();
+        let payload: serde_json::Value = serde_json::from_str(json).unwrap();
+        assert_eq!(payload["content"], "hello");
+        assert_eq!(payload["nonce"], "123");
+        assert_eq!(payload["enforce_nonce"], true);
+        assert_eq!(payload["message_reference"]["message_id"], "4");
+        assert_eq!(
+            payload["attachments"],
+            json!([{"id":0,"filename":"a.txt"},{"id":1,"filename":"b.bin"}])
+        );
+    }
+    #[test]
+    fn attachment_boundary_search_is_bounded() {
+        let bytes = (0..16)
+            .map(|n| format!("panecord-boundary-{n}\n"))
+            .collect::<String>()
+            .into_bytes();
+        assert!(matches!(
+            multipart_body(
+                "".into(),
+                "1".into(),
+                None,
+                &[UploadAttachment {
+                    filename: "fixture.txt".into(),
+                    bytes
+                }]
+            ),
+            Err(Error::MultipartBoundaryCollision)
+        ));
+    }
+    #[tokio::test]
+    async fn attachments_reject_invalid_input_and_do_not_retry_transport_failure() {
+        let (client, fake) = client(vec![Err(TransportError::Timeout)]);
+        let file = |name: &str, bytes: Vec<u8>| UploadAttachment {
+            filename: name.into(),
+            bytes,
+        };
+        for name in ["", "a\r\nb", "a\"b", "a/b", "a\\b"] {
+            assert!(matches!(
+                client
+                    .send_message_with_attachments(
+                        1,
+                        "".into(),
+                        "1".into(),
+                        None,
+                        vec![file(name, vec![])]
+                    )
+                    .await,
+                Err(Error::InvalidAttachmentFilename)
+            ));
+        }
+        assert!(matches!(
+            client
+                .send_message_with_attachments(1, "".into(), "1".into(), None, vec![])
+                .await,
+            Err(Error::InvalidAttachmentCount)
+        ));
+        assert!(matches!(
+            client
+                .send_message_with_attachments(
+                    1,
+                    "".into(),
+                    "1".into(),
+                    None,
+                    vec![file("a", vec![0; MAX_ATTACHMENT_BYTES + 1])]
+                )
+                .await,
+            Err(Error::AttachmentTooLarge)
+        ));
+        assert!(matches!(
+            client
+                .send_message_with_attachments(
+                    1,
+                    "".into(),
+                    "1".into(),
+                    None,
+                    vec![
+                        file("a", vec![0; MAX_ATTACHMENT_BYTES]),
+                        file("b", vec![0; MAX_ATTACHMENT_BYTES])
+                    ]
+                )
+                .await,
+            Err(Error::MultipartTooLarge)
+        ));
+        assert!(matches!(
+            client
+                .send_message_with_attachments(
+                    1,
+                    "".into(),
+                    "1".into(),
+                    None,
+                    vec![file("a", vec![])]
+                )
+                .await,
+            Err(Error::Transport)
+        ));
+        assert_eq!(fake.requests.lock().unwrap().len(), 1);
+        client.cancel();
+        assert!(matches!(
+            client
+                .send_message_with_attachments(
+                    1,
+                    "".into(),
+                    "1".into(),
+                    None,
+                    vec![file("a", vec![])]
+                )
+                .await,
+            Err(Error::Cancelled)
+        ));
+        assert_eq!(fake.requests.lock().unwrap().len(), 1);
     }
     #[tokio::test]
     async fn refresh_urls_batches_by_fifty() {
