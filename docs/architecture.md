@@ -2,7 +2,7 @@
 
 This document describes **what is implemented in the repository today**. The long-term target design lives in [`plan.md`](plan.md) (Polish); where the two differ, this file describes the code and `plan.md` describes the intent. Current feature coverage is in [`status.md`](status.md).
 
-Reconciled against committed `main` at `8a63942` (2026-11-12). Concurrent B7 Swift channel adapter and Rust permissions foundation work is in progress, not included in this baseline.
+Reconciled against committed `main` at `8303ad8` (2026-11-13).
 
 ## Overview
 
@@ -147,7 +147,7 @@ The following are now wired into `pc-ffi` / `CoreDiscordClient`; live-account fi
 
 Normal veil opacity is sidebar 0, panel 0.12 light / 0.18 dark, content 0.28 light / 0.30 dark. Increase Contrast uses 0.50 / 0.80 / 0.92 respectively; Reduce Transparency uses 1. These are current code values, not a redesign of `DESIGN.md`.
 
-Known gaps: full member list/subscriptions, read states, complete permission coverage and explicit DM favorites. Animated image decoding/playback is implemented with the budget/fallback above; rendered-window behavior still needs manual verification.
+Known gaps: full member list/subscriptions, unread UI and automatic acknowledgements, complete permission coverage and explicit DM favorites. Animated image decoding/playback is implemented with the budget/fallback above; rendered-window behavior still needs manual verification.
 
 ### Gateway cancellation and READY ordering
 
@@ -216,8 +216,13 @@ Static payload-free signposts cover consume, commits, table updates/reloads and 
 
 ## B7/B8 integration boundary
 
-The committed B7 core/FFI foundation provides local per-guild channel listings with provenance and coalesced `ChannelsChanged`. `list_received` is not proof of completeness or permission visibility; see [channel-ffi.md](channel-ffi.md). The Swift adapter uses usable received gateway listings, falls back to REST for insufficient data, and rereads scoped invalidations. Reset preserves selections absent from a partial listing. See [channel-navigation.md](channel-navigation.md). Narrow account deltas and member-list correlation are unfinished. The Rust permission foundation is implemented (VIEW_CHANNEL with Allowed/Denied/Unknown, see [channel-permissions.md](channel-permissions.md)); B8 navigation applies known Denied decisions; all-guild ⌘K and search load-around remain future work.
+The committed B7 core/FFI foundation provides local per-guild channel listings with provenance and coalesced `ChannelsChanged`. `list_received` is not proof of completeness or permission visibility; see [channel-ffi.md](channel-ffi.md). The Swift adapter uses usable received gateway listings, falls back to REST for insufficient data, and rereads scoped invalidations. Reset preserves selections absent from a partial listing. See [channel-navigation.md](channel-navigation.md). Swift consumes narrow user, presence and known private-channel deltas; member-list correlation remains unfinished. The Rust permission foundation is implemented (VIEW_CHANNEL with Allowed/Denied/Unknown, see [channel-permissions.md](channel-permissions.md)); B8 navigation applies known Denied decisions; all-guild ⌘K and discovery of unprojected threads remain future work.
 
 Channel visibility is read through the narrow current-user FFI map and applied in Swift to sidebar/thread selection, switcher and search resolution. Only Denied is excluded. Unknown/missing decisions retain existing behavior; raw fallback inventories remain separate from filtered display arrays. Scoped changes refresh decisions; Reset clears them. See [channel-visibility-swift.md](channel-visibility-swift.md).
 
-Message context navigation uses a generation-protected around snapshot in ChannelTimeline, separate from the latest window; the composer is disabled in context mode, unrelated live upserts are excluded, and Return to latest reconciles current history. Search and pins share this path. See [message-jump.md](message-jump.md). Media downloads use a per-transfer owned bounded chunk delegate; see [media-streaming.md](media-streaming.md). Account delta APIs are additive and still emit the broad compatibility fallback; see [account-deltas.md](account-deltas.md).
+Message context navigation uses a generation-protected around snapshot in ChannelTimeline, separate from the latest window; the composer is disabled in context mode, unrelated live upserts are excluded, and Return to latest reconciles current history. Search and pins share this path. See [message-jump.md](message-jump.md). Media downloads use a per-transfer owned bounded chunk delegate; see [media-streaming.md](media-streaming.md). PaneCord opts into narrow account deltas; other consumers retain broad invalidation, and member, guild, settings, supplemental, unrecognized and mixed broad batches use the broad refresh path. See [account-deltas-consumption.md](account-deltas-consumption.md).
+
+
+## Read-state foundations
+
+The bounded Rust projection consumes READY channel read states and MESSAGE_ACK, with missing entries treated as unknown. The explicit HTTP acknowledgement primitive sends only when called. Neither provides unread UI, automatic acknowledgement or a complete unread model; read-state FFI integration remains pending. See [read-state projection](read-state-projection.md) and [HTTP acknowledgement](read-ack-http.md).

@@ -1,10 +1,10 @@
-# Kolejne kroki (plan wykonawczy z 2026-11-12)
+# Kolejne kroki (plan wykonawczy z 2026-11-13)
 
-Stan uzgodniony z committed `main` na `8a63942`. Ten plik opisuje pozostałą pracę i granice integracji; [status.md](status.md) opisuje funkcje, a [architecture.md](architecture.md) aktualne kontrakty. [Review z 2026-11-11](review-2026-11-11.md) zachowuje historyczne hipotezy P01–P24 i lokalizacje z wcześniejszego kodu; nie są one aktualnym wykazem błędów ani numerami linii. Obowiązują [CONTRIBUTING.md](../CONTRIBUTING.md), [DESIGN.md](../DESIGN.md) i [development.md](development.md).
+Stan uzgodniony z committed `main` na `8303ad8`. Ten plik opisuje pozostałą pracę i granice integracji; [status.md](status.md) opisuje funkcje, a [architecture.md](architecture.md) aktualne kontrakty. [Review z 2026-11-11](review-2026-11-11.md) zachowuje historyczne hipotezy P01–P24 i lokalizacje z wcześniejszego kodu; nie są one aktualnym wykazem błędów ani numerami linii. Obowiązują [CONTRIBUTING.md](../CONTRIBUTING.md), [DESIGN.md](../DESIGN.md) i [development.md](development.md).
 
 ## Postęp wdrożenia
 
-| Partia | Stan na bazie `8a63942` | Pozostała weryfikacja / zakres |
+| Partia | Stan na bazie `8303ad8` | Pozostała weryfikacja / zakres |
 |---|---|---|
 | B0 | Naprawione waveform i WrapLayout; czysty build z diagnostyką | CI zielone dla `70d639b`; kolejne pushe weryfikować osobno |
 | B1 | Zaimplementowane: domyślny DR, strict verify, migracja ACL przez delete/add, `acl-v2`, fallback i warning, fake backend | Ręczne ACL/prompt i podpis istniejącym certyfikatem; bez automatycznych operacji na Keychainie |
@@ -13,9 +13,9 @@ Stan uzgodniony z committed `main` na `8a63942`. Ten plik opisuje pozostałą pr
 | B4 | Zaimplementowane: bounded limiter, breaker, wake/network probe i DEBUG+mock guards | Ręczne sleep/wake i sieć; wspólne rezerwacje bucketów M05 poza partią |
 | B5 | Zaimplementowane: H10 linki, M12 prywatność cache, M15 spoilery, M17 niedostępne kontrolki, L04 aktywny draft/kursor | Light/dark, VoiceOver, Full Keyboard Access, IME i dostarczenie caret/focus w natywnym UI |
 | B6 | Częściowo: batching, przyrostowa tabela/wysokości, retencja, media/emoji budgets, kolejka dysku i signposty | Porcjowanie bufora transportu, szersze ownership URLSession, anulowanie emoji per wiersz, ręczne scroll/resize/media i pomiary okna |
-| B7 | Fundament rdzenia/FFI i adapter Swift kanałów zintegrowane | Wąskie delty konta, korelacja list członków; nie deklarujemy zakończenia B7 |
-| B8 | Silnik Rust, FFI i polityka Denied/Unknown w Swift | Pełne ⌘K, nawigacja do trafienia, uzupełnianie brakujących danych uprawnień |
-| B9 | Przyszły zakres, zależny od B7/B8 | Unread, wzmianki i ograniczony ack |
+| B7 | Fundament rdzenia/FFI i adapter Swift kanałów zintegrowane | Pozostałe szerokie invalidacje i korelacja list członków; nie deklarujemy zakończenia B7 |
+| B8 | Silnik Rust, FFI i polityka Denied/Unknown w Swift | Pełne ⌘K, odkrywanie wątków i uzupełnianie brakujących danych uprawnień |
+| B9 | Projekcja read state i jawny HTTP ack jako fundamenty | FFI, unread, wzmianki i automatyczny ack pozostają do wdrożenia |
 | B10 | CDN video/gifv z dzierżawą pliku; Reduce Motion dla gifv i przycisk play | Ręczne odtwarzanie/wygląd, ogólna obsługa klawiatury mediów i animacji |
 
 B1–B5 mają syntetyczną weryfikację implementacji; nie oznacza to zamknięcia kryteriów ręcznych. QR i wczytywanie rzeczywistej historii są historycznie potwierdzone przez użytkownika. Nie przenosimy tego potwierdzenia na późniejsze funkcje. Adapter Swift kanałów jest zintegrowany i przeszedł 140 testów aplikacji. Fundament uprawnień Rust przeszedł testy workspace, Clippy i formatowanie; FFI i adapter Swift są podłączone; ukrywane jest wyłącznie pewne Denied.
@@ -57,17 +57,17 @@ Pozostają porcjowanie buforowania transportu, szersze zarządzanie zasobami URL
 
 Committed core/FFI zapewnia `projected_guild_channels` i coalesced `ChannelsChanged`. [channel-ffi.md](channel-ffi.md) opisuje pola i provenance: `list_received` nie oznacza kompletności ani permission visibility; brak kanału w częściowej liście sam nie dowodzi usunięcia. Adapter Swift obsługuje invalidation/Reset, odczyt lokalny z REST fallback oraz rewalidację selekcji po znanym delete/guild removal. Testy spy service potwierdzają ograniczenie REST i zachowanie wybranego kanału przy częściowym resecie. Szczegóły: [channel-navigation.md](channel-navigation.md).
 
-Pozostały M09: wąskie presence/private-channel/member/profile delty zamiast pełnego `AccountInvalidated`, odczyty FFI bez całego AccountSnapshot i jedna aktualizacja Swift na batch. M14: `INVALIDATE`, generacja subskrypcji i odrzucanie starej listy. L01: usunięcie startowego `GET /users/@me` dopiero po fixture potwierdzającym równoważność READY. Regresje: AccountPresentationTests, MemberProjectionTests, NavigationRaceTests i ThreadsTests.
+M09 częściowo zintegrowane: Swift konsumuje wąskie delty użytkowników, obecności i znanych kanałów prywatnych, z odczytami i aktualizacją na batch. Inni konsumenci zachowują szeroką invalidację; member, guild, settings, supplemental i nieznane zdarzenia oraz mieszane batche korzystają z szerokiego odświeżenia. [Kontrakt](account-deltas-consumption.md). Pozostają dalsze wąskie delty. M14: `INVALIDATE`, generacja subskrypcji i odrzucanie starej listy. L01: usunięcie startowego `GET /users/@me` dopiero po fixture potwierdzającym równoważność READY. Regresje: AccountPresentationTests, MemberProjectionTests, NavigationRaceTests i ThreadsTests.
 
 ## B8: uprawnienia, pełne ⌘K i nawigacja wyszukiwania
 
 B8 jest częściowo zintegrowane. Fundament uprawnień Rust jest zintegrowany w `e2459cd`: owner/admin/@everyone/role/member overwrites oraz syntetyczne allow/deny/unknown cases. Publiczne wątki używają rodzica, prywatne zachowują Unknown bez danych członkostwa. [Kontrakt](channel-permissions.md). FFI i Swift używają tego wyniku dla sidebara, wyboru wątków, ⌘K i resolvera search; brak decyzji pozostaje Unknown. Pełne ⌘K pozostaje do wdrożenia; skok do trafienia jest podłączony dla znanych kanałów/DM/wątków, z ograniczeniami opisanymi w [message-jump.md](message-jump.md).
 
-Pełne ⌘K ma obejmować nieodwiedzone gildie. Kliknięcie search hit ma wykonać jedno limitowane `GET messages?around=`, otworzyć wątek gdy potrzebny, przewinąć i podświetlić wiadomość. Resolver `from:` ma używać wspólnego indeksu użytkowników. Obecne kliknięcie otwiera kanał bez load-around. Regresje: MessageSearchTests i ThreadsTests.
+Pełne ⌘K ma obejmować nieodwiedzone gildie, a resolver `from:` ma używać wspólnego indeksu użytkowników. Search i przypięcia już otwierają ograniczony kontekst znanej wiadomości; brak odkrywania nieznanych wątków i paginacji naprzód. Kontekst jest tylko do odczytu do udanego powrotu do najnowszych. Ręczne przewijanie i dostępność wymagają weryfikacji. Regresje: MessageSearchTests i ThreadsTests.
 
 ## B9: unread, wzmianki i ack
 
-Po B7/B8: read states z READY, liczniki zamkniętych kanałów w rdzeniu i `Badges`; debounce ack tylko dla kluczowego okna, widocznego kanału i pozycji na dole. Bez acków hurtowych. Syntetyczne testy mają objąć własne wiadomości, wzmianki, MESSAGE_ACK, niewidoczne kanały i złączenie szybkiej serii w jeden ack. Regresje: ChannelNotificationTests.
+Projekcja READY/MESSAGE_ACK i jawny prymityw HTTP ack są zaimplementowane jako fundamenty ([projekcja](read-state-projection.md), [HTTP](read-ack-http.md)); FFI read state pozostaje w toku i nie jest częścią tej bazy. Do wykonania: liczniki zamkniętych kanałów w rdzeniu i `Badges`; debounce ack tylko dla kluczowego okna, widocznego kanału i pozycji na dole. Bez acków hurtowych. Syntetyczne testy mają objąć własne wiadomości, wzmianki, MESSAGE_ACK, niewidoczne kanały i złączenie szybkiej serii w jeden ack. Regresje: ChannelNotificationTests.
 
 ## B10: wideo, gifv i ruch
 
@@ -78,3 +78,8 @@ Po budżetach B6: player-owned plik w cache sesji, limity rozmiaru i istniejąca
 SQLite i cache konta, `client_state`/`capabilities`, prefetch, pełne okno w Rust, M05 rezerwacje bucketów, M10 parsowanie odpowiedzi, M20 anulowanie pojedynczych odczytów i L05 lokalizacja wymagają osobnych decyzji/partii. Bez dodawania capabilities bez fixture zgodnego READY. Kolejny review po integracji B7 powinien ocenić finalny kod, nie historyczne numery linii.
 
 HTTP `messages_around` jest zaimplementowane i testowane offline; skok z wyszukiwarki/przypięcia jest podłączony do FFI i osobnego okna kontekstu. [Kontrakt](message-around.md).
+
+
+## Preferencje dalszego rozwoju
+
+Użytkownik preferuje autonomiczny, ciągły rozwój projektu. Opcjonalne motywy oraz lokalne rozszerzenia w stylu FakeNitro są kierunkami do zaplanowania i pozostają niezrealizowane w tej bazie. Lokalne rozszerzenia nie nadają serwerowych uprawnień ani subskrypcji Discord Nitro.
