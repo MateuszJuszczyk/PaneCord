@@ -67,7 +67,7 @@ Pełne ⌘K ma obejmować nieodwiedzone gildie, a resolver `from:` ma używać w
 
 ## B9: unread, wzmianki i ack
 
-Projekcja READY/MESSAGE_ACK i jawny prymityw HTTP ack są zaimplementowane jako fundamenty ([projekcja](read-state-projection.md), [HTTP](read-ack-http.md)); FFI read state pozostaje w toku i nie jest częścią tej bazy. Do wykonania: liczniki zamkniętych kanałów w rdzeniu i `Badges`; debounce ack tylko dla kluczowego okna, widocznego kanału i pozycji na dole. Bez acków hurtowych. Syntetyczne testy mają objąć własne wiadomości, wzmianki, MESSAGE_ACK, niewidoczne kanały i złączenie szybkiej serii w jeden ack. Regresje: ChannelNotificationTests.
+Projekcja READY/MESSAGE_ACK i jawny prymityw HTTP ack są zaimplementowane jako fundamenty ([projekcja](read-state-projection.md), [HTTP](read-ack-http.md)); FFI i Swift są podłączone do konserwatywnych wskaźników dla kanałów z oboma znanymi ID ([kontrakt](unread-integration.md)). Do wykonania: liczniki zamkniętych kanałów w rdzeniu i `Badges`; debounce ack tylko dla kluczowego okna, widocznego kanału i pozycji na dole. Bez acków hurtowych. Syntetyczne testy mają objąć własne wiadomości, wzmianki, MESSAGE_ACK, niewidoczne kanały i złączenie szybkiej serii w jeden ack. Regresje: ChannelNotificationTests.
 
 ## B10: wideo, gifv i ruch
 
