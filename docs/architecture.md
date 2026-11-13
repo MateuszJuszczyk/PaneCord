@@ -225,4 +225,4 @@ Message context navigation uses a generation-protected around snapshot in Channe
 
 ## Read-state foundations
 
-The bounded Rust projection consumes READY channel read states and MESSAGE_ACK, with missing entries treated as unknown. The explicit HTTP acknowledgement primitive sends only when called. Neither provides unread UI, automatic acknowledgement or a complete unread model; read-state FFI integration remains pending. See [read-state projection](read-state-projection.md) and [HTTP acknowledgement](read-ack-http.md).
+The bounded Rust projection consumes READY channel read states and MESSAGE_ACK, with missing entries treated as unknown. The explicit HTTP acknowledgement primitive sends only when called. The FFI and Swift adapter now provide conservative unread indicators for cached channels with known latest and acknowledged IDs. Missing data remains unknown; automatic acknowledgement and local mention automations remain unimplemented. See [unread integration](unread-integration.md). See [read-state projection](read-state-projection.md) and [HTTP acknowledgement](read-ack-http.md).

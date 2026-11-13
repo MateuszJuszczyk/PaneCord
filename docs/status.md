@@ -132,3 +132,7 @@ Wyniki wyszukiwania i przypięcia otwierają kontekst znanej wiadomości, przewi
 ### Narzędzia emoji
 
 Menu emoji pozwala jawnie zamienić wpisane emoji niestandardowe na zwykłe linki CDN w szkicu. Nie jest to picker ani przyznanie uprawnień Nitro. Kod, spoilery i linki Markdown blokują konwersję; szczegóły i zakres testów są w [emoji-links.md](emoji-links.md).
+
+### Wskaźniki nieprzeczytanych
+
+Swift odczytuje stan odczytu w paczkach do 256 kanałów. Wskaźnik wymaga znanego ID potwierdzenia i znanego najnowszego ID; brak wskaźnika nie dowodzi odczytania. Dla prawdziwego konta wybór kanału nie zeruje lokalnie znaczników. Liczniki wzmianek i oznaczanie całego zakresu są wyłączone do pełnej integracji. Nie ma automatycznych acków. [Kontrakt](unread-integration.md).
