@@ -123,7 +123,7 @@ Pozostają porcjowanie buforowania transportu, szersze zarządzanie zasobami URL
 
 ## B7/B8 — granica integracji
 
-B7 ma committed fundament rdzenia/FFI: lokalna projekcja gildii i `ChannelsChanged`; `list_received` nie gwarantuje kompletności ani widoczności według uprawnień. Adapter Swift kanałów jest zintegrowany: używa znanej listy z gatewaya, zachowuje REST fallback i obsługuje scoped invalidation/reset (140 testów aplikacji; bez weryfikacji na koncie). Rust ma zintegrowany konserwatywny silnik VIEW_CHANNEL (Allowed/Denied/Unknown); widoczność jest wyeksportowana przez FFI i podłączona do Swift: tylko jawne Denied jest ukrywane, Unknown zachowuje wcześniejsze zachowanie. Bez weryfikacji na koncie. Pozostały zakres B8 to pełne ⌘K, odkrywanie niezaprojektowanych wątków i uzupełnianie brakujących danych uprawnień. Pełny stan partii: [next-steps.md](next-steps.md).
+B7 ma committed fundament rdzenia/FFI: lokalna projekcja gildii i `ChannelsChanged`; `list_received` nie gwarantuje kompletności ani widoczności według uprawnień. Adapter Swift kanałów jest zintegrowany: używa znanej listy z gatewaya, zachowuje REST fallback i obsługuje scoped invalidation/reset (140 testów aplikacji; bez weryfikacji na koncie). Rust ma zintegrowany konserwatywny silnik VIEW_CHANNEL (Allowed/Denied/Unknown); widoczność jest wyeksportowana przez FFI i podłączona do Swift: tylko jawne Denied jest ukrywane, Unknown zachowuje wcześniejsze zachowanie. Bez weryfikacji na koncie. ⌘K obejmuje otrzymane kanały nieodwiedzonych gildii ([kontrakt](quick-switcher.md)). Pozostały zakres B8 to odkrywanie nieotrzymanych kanałów i wątków i uzupełnianie brakujących danych uprawnień. Pełny stan partii: [next-steps.md](next-steps.md).
 
 ### Skok do wiadomości
 
@@ -136,3 +136,5 @@ Menu emoji pozwala jawnie zamienić wpisane emoji niestandardowe na zwykłe link
 ### Wskaźniki nieprzeczytanych
 
 Swift odczytuje stan odczytu w paczkach do 256 kanałów. Wskaźnik wymaga znanego ID potwierdzenia i znanego najnowszego ID; brak wskaźnika nie dowodzi odczytania. Dla prawdziwego konta wybór kanału nie zeruje lokalnie znaczników. Liczniki wzmianek i oznaczanie całego zakresu są wyłączone do pełnej integracji. Nie ma automatycznych acków. [Kontrakt](unread-integration.md).
+
+Jawne „Mark Channel as Read” jest dostępne dla wybranego kanału/DM przy znanych ID. Zwraca informację o akceptacji i odświeża wersjonowaną projekcję; nie zeruje optymistycznie znaczników. [Kontrakt](channel-read-action.md).

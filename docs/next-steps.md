@@ -14,7 +14,7 @@ Stan uzgodniony z committed `main` na `8303ad8`. Ten plik opisuje pozostałą pr
 | B5 | Zaimplementowane: H10 linki, M12 prywatność cache, M15 spoilery, M17 niedostępne kontrolki, L04 aktywny draft/kursor | Light/dark, VoiceOver, Full Keyboard Access, IME i dostarczenie caret/focus w natywnym UI |
 | B6 | Częściowo: batching, przyrostowa tabela/wysokości, retencja, media/emoji budgets, kolejka dysku i signposty | Porcjowanie bufora transportu, szersze ownership URLSession, anulowanie emoji per wiersz, ręczne scroll/resize/media i pomiary okna |
 | B7 | Fundament rdzenia/FFI i adapter Swift kanałów zintegrowane | Pozostałe szerokie invalidacje i korelacja list członków; nie deklarujemy zakończenia B7 |
-| B8 | Silnik Rust, FFI i polityka Denied/Unknown w Swift | Pełne ⌘K, odkrywanie wątków i uzupełnianie brakujących danych uprawnień |
+| B8 | Silnik Rust, FFI i polityka Denied/Unknown w Swift | Odkrywanie nieotrzymanych kanałów/wątków i uzupełnianie brakujących danych uprawnień |
 | B9 | Projekcja read state i jawny HTTP ack jako fundamenty | FFI, unread, wzmianki i automatyczny ack pozostają do wdrożenia |
 | B10 | CDN video/gifv z dzierżawą pliku; Reduce Motion dla gifv i przycisk play | Ręczne odtwarzanie/wygląd, ogólna obsługa klawiatury mediów i animacji |
 
@@ -61,9 +61,9 @@ M09 częściowo zintegrowane: Swift konsumuje wąskie delty użytkowników, obec
 
 ## B8: uprawnienia, pełne ⌘K i nawigacja wyszukiwania
 
-B8 jest częściowo zintegrowane. Fundament uprawnień Rust jest zintegrowany w `e2459cd`: owner/admin/@everyone/role/member overwrites oraz syntetyczne allow/deny/unknown cases. Publiczne wątki używają rodzica, prywatne zachowują Unknown bez danych członkostwa. [Kontrakt](channel-permissions.md). FFI i Swift używają tego wyniku dla sidebara, wyboru wątków, ⌘K i resolvera search; brak decyzji pozostaje Unknown. Pełne ⌘K pozostaje do wdrożenia; skok do trafienia jest podłączony dla znanych kanałów/DM/wątków, z ograniczeniami opisanymi w [message-jump.md](message-jump.md).
+B8 jest częściowo zintegrowane. Fundament uprawnień Rust jest zintegrowany w `e2459cd`: owner/admin/@everyone/role/member overwrites oraz syntetyczne allow/deny/unknown cases. Publiczne wątki używają rodzica, prywatne zachowują Unknown bez danych członkostwa. [Kontrakt](channel-permissions.md). FFI i Swift używają tego wyniku dla sidebara, wyboru wątków, ⌘K i resolvera search; brak decyzji pozostaje Unknown. ⌘K indeksuje też otrzymane kanały nieodwiedzonych gildii ([kontrakt](quick-switcher.md)); skok do trafienia jest podłączony dla znanych kanałów/DM/wątków, z ograniczeniami opisanymi w [message-jump.md](message-jump.md).
 
-Pełne ⌘K ma obejmować nieodwiedzone gildie, a resolver `from:` ma używać wspólnego indeksu użytkowników. Search i przypięcia już otwierają ograniczony kontekst znanej wiadomości; brak odkrywania nieznanych wątków i paginacji naprzód. Kontekst jest tylko do odczytu do udanego powrotu do najnowszych. Ręczne przewijanie i dostępność wymagają weryfikacji. Regresje: MessageSearchTests i ThreadsTests.
+⌘K obejmuje lokalnie otrzymane kanały nieodwiedzonych gildii; odkrywanie nieotrzymanych kanałów pozostaje poza indeksem. Resolver `from:` ma używać wspólnego indeksu użytkowników. Search i przypięcia już otwierają ograniczony kontekst znanej wiadomości; brak odkrywania nieznanych wątków i paginacji naprzód. Kontekst jest tylko do odczytu do udanego powrotu do najnowszych. Ręczne przewijanie i dostępność wymagają weryfikacji. Regresje: MessageSearchTests i ThreadsTests.
 
 ## B9: unread, wzmianki i ack
 
