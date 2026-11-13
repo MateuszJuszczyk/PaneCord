@@ -17,7 +17,7 @@ struct ChatView: View {
                 let timeline = model.timeline(for: channelID)
                 ZStack(alignment: .bottom) {
                     MessageListView(channelID: channelID, items: timeline.items, revision: timeline.revision, change: timeline.lastChange,
-                                    context: rowContext, topInset: topInset, bottomInset: overlayHeight, actions: actions) {
+                                    context: rowContext, topInset: topInset, bottomInset: overlayHeight, actions: actions, focus: timeline.focus) {
                         Task { await timeline.loadOlder() }
                     }
                     .overlay(alignment: .top) {
@@ -29,6 +29,7 @@ struct ChatView: View {
                     // The typing indicator floats just above the composer in constant reserved
                     // space, so it never changes the composer position or the list insets.
                     Composer(channelID: channelID, placeholder: placeholder, replyState: replyState, editState: editState)
+                        .disabled(timeline.contextTarget != nil)
                         .overlay(alignment: .topLeading) {
                             TypingIndicator(users: model.typingUsers[channelID] ?? [])
                                 .padding(.leading, 12)
@@ -49,6 +50,16 @@ struct ChatView: View {
                     Button("Cancel", role: .cancel) { deleting = nil }
                 } message: { Text("This cannot be undone.") }
                 .safeAreaInset(edge: .top, spacing: 0) {
+                    if let target = timeline.contextTarget {
+                        HStack {
+                            if timeline.isLoadingContext { ProgressView().controlSize(.small) }
+                            Text("Message context — return to latest to send").font(.caption)
+                            Spacer()
+                            Button("Retry") { Task { await timeline.jump(to: target) } }
+                                .disabled(timeline.isLoadingContext)
+                            Button("Return to latest") { Task { await timeline.returnToLatest() } }
+                        }.padding(8).background(.regularMaterial)
+                    }
                     if timeline.isHistoryCapped {
                         Text("History limit reached (\(timeline.messageLimit) messages). Reopen the channel to return to recent messages.")
                             .font(.caption)
@@ -59,7 +70,10 @@ struct ChatView: View {
                     }
                     if let error = timeline.lastError {
                         GlassStatusBanner(message: error, selectable: true) {
-                            Task { await timeline.refreshLatest() }
+                            Task {
+                                if let target = timeline.contextTarget { await timeline.jump(to: target) }
+                                else { await timeline.refreshLatest() }
+                            }
                         }
                     }
                 }

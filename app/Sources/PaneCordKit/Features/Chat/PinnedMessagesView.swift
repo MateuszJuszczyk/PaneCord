@@ -3,6 +3,7 @@ import SwiftUI
 struct PinnedMessagesView: View {
     let channel: Snowflake
     let service: any DiscordClientService
+    @Environment(\.dismiss) private var dismiss
     @Environment(AppModel.self) private var model
     @State private var messages: [Message] = []
     @State private var loading = true
@@ -32,6 +33,10 @@ struct PinnedMessagesView: View {
                                 meID: model.currentUser?.id, roleColors: [:], displayNames: [:]), actions: nil)
                             .padding(.bottom, 8)
                             .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
+                            Button("Jump to message", systemImage: "arrow.turn.down.right") {
+                                dismiss()
+                                Task { await model.openSearchResult(message) }
+                            }
                         }
                     }.padding()
                 }

@@ -16,6 +16,7 @@ public protocol DiscordClientService: Sendable {
     func privateChannels() async throws -> [PrivateChannel]
     /// Messages older than `before` (or newest when nil), ascending by id, at most `limit`.
     func messages(channel: Snowflake, before: Snowflake?, limit: Int) async throws -> [Message]
+    func messagesAround(channel: Snowflake, message: Snowflake, limit: Int) async throws -> [Message]
     func activeThreads(guild: Snowflake, parent: Snowflake) async throws -> [Channel]
     func readChannelNotifications(guild: Snowflake, channel: Snowflake) async throws -> ChannelNotificationSettings
     func updateChannelNotifications(guild: Snowflake, channel: Snowflake, messageNotifications: UInt64?, muted: Bool?) async throws -> ChannelNotificationSettings
@@ -131,4 +132,8 @@ public extension DiscordClientService {
         let remote = try await channels(guild: guild)
         return visibleChannels(remote + (local?.threads ?? []).filter { thread in !remote.contains { $0.id == thread.id } }, policy: policy)
     }
+}
+
+public extension DiscordClientService {
+    func messagesAround(channel: Snowflake, message: Snowflake, limit: Int) async throws -> [Message] { throw MessageSearchError.notImplemented }
 }

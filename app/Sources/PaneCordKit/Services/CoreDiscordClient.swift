@@ -103,6 +103,9 @@ public actor CoreDiscordClient: DiscordClientService {
             return Channel(id: c.id, guildID: guild, name: c.name, kind: kind, parentID: c.parentId, position: Int(c.position), topic: c.topic)
         }
     }
+    public func messagesAround(channel: Snowflake, message: Snowflake, limit: Int) async throws -> [Message] {
+        try await client.channelMessagesAround(channel: channel, around: message, limit: UInt32(clamping: limit)).map(Self.message)
+    }
     public func activeThreads(guild: Snowflake, parent: Snowflake) async throws -> [Channel] {
         try await client.activeThreads(guild: guild, parent: parent).map { c in
             Channel(id: c.id, guildID: guild, name: c.name, kind: .text, parentID: c.parentId, position: Int(c.position), topic: c.topic)

@@ -61,7 +61,7 @@ Pozostały M09: wąskie presence/private-channel/member/profile delty zamiast pe
 
 ## B8: uprawnienia, pełne ⌘K i nawigacja wyszukiwania
 
-B8 jest częściowo zintegrowane. Fundament uprawnień Rust jest zintegrowany w `e2459cd`: owner/admin/@everyone/role/member overwrites oraz syntetyczne allow/deny/unknown cases. Publiczne wątki używają rodzica, prywatne zachowują Unknown bez danych członkostwa. [Kontrakt](channel-permissions.md). FFI i Swift używają tego wyniku dla sidebara, wyboru wątków, ⌘K i resolvera search; brak decyzji pozostaje Unknown. Pełne ⌘K oraz skok do trafienia nadal wymagają integracji.
+B8 jest częściowo zintegrowane. Fundament uprawnień Rust jest zintegrowany w `e2459cd`: owner/admin/@everyone/role/member overwrites oraz syntetyczne allow/deny/unknown cases. Publiczne wątki używają rodzica, prywatne zachowują Unknown bez danych członkostwa. [Kontrakt](channel-permissions.md). FFI i Swift używają tego wyniku dla sidebara, wyboru wątków, ⌘K i resolvera search; brak decyzji pozostaje Unknown. Pełne ⌘K pozostaje do wdrożenia; skok do trafienia jest podłączony dla znanych kanałów/DM/wątków, z ograniczeniami opisanymi w [message-jump.md](message-jump.md).
 
 Pełne ⌘K ma obejmować nieodwiedzone gildie. Kliknięcie search hit ma wykonać jedno limitowane `GET messages?around=`, otworzyć wątek gdy potrzebny, przewinąć i podświetlić wiadomość. Resolver `from:` ma używać wspólnego indeksu użytkowników. Obecne kliknięcie otwiera kanał bez load-around. Regresje: MessageSearchTests i ThreadsTests.
 
@@ -77,4 +77,4 @@ Po budżetach B6: player-owned plik w cache sesji, limity rozmiaru i istniejąca
 
 SQLite i cache konta, `client_state`/`capabilities`, prefetch, pełne okno w Rust, M05 rezerwacje bucketów, M10 parsowanie odpowiedzi, M20 anulowanie pojedynczych odczytów i L05 lokalizacja wymagają osobnych decyzji/partii. Bez dodawania capabilities bez fixture zgodnego READY. Kolejny review po integracji B7 powinien ocenić finalny kod, nie historyczne numery linii.
 
-HTTP `messages_around` jest zaimplementowane i testowane offline; skok z wyszukiwarki/przypięcia pozostaje do podłączenia przez FFI i timeline. [Kontrakt](message-around.md).
+HTTP `messages_around` jest zaimplementowane i testowane offline; skok z wyszukiwarki/przypięcia jest podłączony do FFI i osobnego okna kontekstu. [Kontrakt](message-around.md).

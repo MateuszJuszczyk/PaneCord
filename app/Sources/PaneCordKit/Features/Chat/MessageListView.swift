@@ -13,6 +13,7 @@ struct MessageListView: NSViewRepresentable {
     var topInset: CGFloat
     var bottomInset: CGFloat
     var actions: RowActions
+    var focus: ChannelTimeline.Focus? = nil
     var onNearTop: () -> Void
 
     func makeCoordinator() -> MessageListController { MessageListController() }
@@ -25,6 +26,7 @@ struct MessageListView: NSViewRepresentable {
         controller.actions = actions
         controller.actions.spoilers.didReveal = { [weak controller] in controller?.spoilerDidReveal() }
         controller.update(channelID: channelID, items: items, revision: revision, change: change, rowContext: self.context, topInset: topInset, bottomInset: bottomInset)
+        controller.focusMessage(focus)
     }
 }
 
@@ -254,6 +256,30 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         topPadding = max(0, visible - topInset - documentHeight - bottomInset)
         scrollView.contentInsets = NSEdgeInsets(top: topInset + topPadding, left: 0, bottom: bottomInset, right: 0)
         scrollView.scrollerInsets = NSEdgeInsets(top: -topPadding, left: 0, bottom: bottomInset, right: 0)
+    }
+
+    private var focusedToken: UUID?
+    private var highlightTask: Task<Void, Never>?
+    func focusMessage(_ request: ChannelTimeline.Focus?) {
+        guard request?.token != focusedToken else { return }
+        highlightTask?.cancel()
+        tableView.deselectAll(nil)
+        tableView.selectionHighlightStyle = .none
+        focusedToken = request?.token
+        guard let request, let row = items.firstIndex(where: {
+            if case .message(let message, _) = $0 { return message.id == request.id }; return false
+        }) else { return }
+        tableView.layoutSubtreeIfNeeded()
+        tableView.scrollRowToVisible(row)
+        pinnedToBottom = false
+        tableView.selectionHighlightStyle = .regular
+        tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        highlightTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            guard let self, focusedToken == request.token else { return }
+            tableView.deselectAll(nil)
+            tableView.selectionHighlightStyle = .none
+        }
     }
 
     func scrollToBottom(animated: Bool) {

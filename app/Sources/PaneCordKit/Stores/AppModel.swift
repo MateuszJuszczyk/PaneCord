@@ -344,7 +344,7 @@ public final class AppModel {
         }
     }
 
-    public func select(channel id: Snowflake) async {
+    public func select(channel id: Snowflake, loadHistory: Bool = true) async {
         if case .guild(let guild) = scope, visibilityByGuild[guild]?[id] == .denied { return }
         selectionGeneration += 1
         let generation = selectionGeneration
@@ -366,6 +366,7 @@ public final class AppModel {
         markRead(id)
         startTypingSimulation(channel: id)
         let timeline = timeline(for: id)
+        guard loadHistory else { return }
         if timeline.isLoaded && service.loadsChannelsOnDemand { await timeline.refreshLatest() }
         else { await timeline.loadInitial() }
     }
@@ -377,12 +378,12 @@ public final class AppModel {
     }
 
     /// Jumps to any channel (used by the quick switcher).
-    public func open(channel id: Snowflake) async {
+    public func open(channel id: Snowflake, loadHistory: Bool = true) async {
         selectionGeneration += 1
         let generation = selectionGeneration
         if privateChannels.contains(where: { $0.id == id }) {
             scope = .home
-        } else if let gid = channelsByGuild.first(where: { $0.value.contains { $0.id == id } })?.key {
+        } else if let gid = channelsByGuild.first(where: { $0.value.contains { $0.id == id } })?.key ?? threads[id]?.guildID {
             scope = .guild(gid)
             selectedChannelID = nil
             if membersByGuild[gid] == nil {
@@ -392,7 +393,7 @@ public final class AppModel {
             }
         } else { return }
         guard selectionGeneration == generation else { return }
-        await select(channel: id)
+        await select(channel: id, loadHistory: loadHistory)
     }
 
     public func retryNavigation() async {
@@ -527,11 +528,15 @@ public final class AppModel {
         return nil
     }
 
-    /// Opens the result's channel. TODO(search): the timeline only loads the newest window and
-    /// has no message anchors yet; jumping should load around `message.id` and scroll/flash it.
+    /// Opens a known result channel/thread and loads an isolated context window.
     public func openSearchResult(_ message: Message) async {
         search.selectedResultID = message.id
-        if selectedChannelID != message.channelID { await open(channel: message.channelID) }
+        if selectedChannelID != message.channelID { await open(channel: message.channelID, loadHistory: false) }
+        guard selectedChannelID == message.channelID else {
+            loadError = "The result's channel is not available. Open its server and retry."
+            return
+        }
+        await timeline(for: message.channelID).jump(to: message.id)
     }
 
     // MARK: Typing simulation (mock only; the core will emit TYPING_START)

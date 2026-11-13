@@ -1,0 +1,137 @@
+import AppKit
+import Testing
+@testable import PaneCordKit
+
+private func jumpMessage(_ id: UInt64, content: String = "fixture", channel: UInt64 = 3) -> Message {
+    Message(id: id, channelID: channel, author: User(id: 1, username: "fixture", displayName: "Fixture", avatarHue: 0), content: content, timestamp: Date(timeIntervalSince1970: 1_700_000_000 + Double(id)))
+}
+private actor JumpService: DiscordClientService {
+    let guildMode: Bool
+    var historyCalls = 0
+    init(guildMode: Bool = false) { self.guildMode = guildMode }
+    var page = [jumpMessage(9), jumpMessage(10), jumpMessage(11)]
+    var hold = false
+    var reply: CheckedContinuation<[Message], Never>?
+    var entered: CheckedContinuation<Void, Never>?
+    var calls: [UInt64] = []
+    func pause() { hold = true }
+    func setPage(_ value: [Message]) { page = value }
+    func waitForRequest() async { if reply != nil { return }; await withCheckedContinuation { entered = $0 } }
+    func finish() { hold = false; reply?.resume(returning: page); reply = nil }
+    func messagesAround(channel: Snowflake, message: Snowflake, limit: Int) async throws -> [Message] {
+        calls.append(message)
+        if hold { return await withCheckedContinuation { reply = $0; entered?.resume(); entered = nil } }
+        return page
+    }
+    func messages(channel: Snowflake, before: Snowflake?, limit: Int) async throws -> [Message] {
+        historyCalls += 1
+        return [jumpMessage(100, channel: channel)]
+    }
+    func currentUser() async throws -> User { jumpMessage(1).author }
+    func guilds() async throws -> [GuildNode] { guildMode ? [.guild(Guild(id: 100, name: "Fixture", iconHue: 0))] : [] }
+    func channels(guild: Snowflake) async throws -> [Channel] { [Channel(id: 101, guildID: 100, name: "general", kind: .text, position: 0)] }
+    func privateChannels() async throws -> [PrivateChannel] { [PrivateChannel(id: 3, recipients: [], name: "Fixture DM")] }
+    func members(guild: Snowflake) async throws -> [Member] { [] }
+    func sendMessage(channel: Snowflake, draft: MessageDraft) async throws -> Message { throw DiscordServiceError.unknownChannel }
+}
+@Suite @MainActor struct MessageJumpTests {
+    @Test func contextIsBoundedAndReturnRestoresLiveWindow() async {
+        let service = JumpService()
+        let timeline = ChannelTimeline(channelID: 3, service: service)
+        await timeline.loadInitial()
+        await timeline.jump(to: 10)
+        #expect(timeline.messages.map(\.id) == [9, 10, 11])
+        #expect(timeline.focus?.id == 10)
+        timeline.receive(jumpMessage(101))
+        #expect(timeline.messages.map(\.id) == [9, 10, 11])
+        timeline.receive(jumpMessage(10, content: "edited"))
+        #expect(timeline.messages.first { $0.id == 10 }?.content == "edited")
+        #expect(!(await timeline.send("blocked in context", author: jumpMessage(1).author)))
+        await timeline.returnToLatest()
+        #expect(timeline.contextTarget == nil)
+        #expect(timeline.messages.map(\.id) == [100])
+        timeline.receive(jumpMessage(101))
+        #expect(timeline.messages.map(\.id) == [100, 101])
+    }
+    @Test func deletionDuringAroundNeverResurrectsTarget() async {
+        let service = JumpService()
+        await service.pause()
+        let timeline = ChannelTimeline(channelID: 3, service: service)
+        let jump = Task { await timeline.jump(to: 10) }
+        await service.waitForRequest()
+        timeline.remove(id: 10)
+        await service.finish()
+        await jump.value
+        #expect(timeline.messages.map(\.id) == [9, 11])
+        #expect(timeline.focus == nil)
+        #expect(timeline.lastError != nil)
+        #expect(timeline.outstandingSnapshots == 0)
+    }
+    @Test func lateAroundCannotOverwriteReturnToLatest() async {
+        let service = JumpService()
+        await service.pause()
+        let timeline = ChannelTimeline(channelID: 3, service: service)
+        await timeline.loadInitial()
+        let jump = Task { await timeline.jump(to: 10) }
+        await service.waitForRequest()
+        await timeline.returnToLatest()
+        await service.finish()
+        await jump.value
+        #expect(timeline.messages.map(\.id) == [100])
+        #expect(timeline.contextTarget == nil)
+        #expect(timeline.focus == nil)
+    }
+    @Test func missingTargetHasExplicitErrorAndCanRetry() async {
+        let service = JumpService()
+        await service.setPage([])
+        let timeline = ChannelTimeline(channelID: 3, service: service)
+        await timeline.jump(to: 10)
+        #expect(timeline.lastError != nil)
+        #expect(timeline.contextTarget == 10)
+        await service.setPage([jumpMessage(10)])
+        await timeline.jump(to: 10)
+        #expect(timeline.lastError == nil)
+        #expect(timeline.focus?.id == 10)
+        #expect(await service.calls == [10, 10])
+    }
+    @Test func resultNavigationLoadsOneAroundPageWithoutExtraLatestRequest() async {
+        for guildMode in [false, true] {
+            let service = JumpService(guildMode: guildMode)
+            let model = AppModel(service: service, persistsAppearance: false)
+            await model.bootstrap()
+            if guildMode {
+                let thread = Channel(id: 3, guildID: 100, name: "thread", kind: .text, parentID: 101, position: 0)
+                await model.openThread(thread, parent: 101, guild: 100)
+                await model.select(channel: 101)
+            }
+            let before = await service.historyCalls
+            await model.openSearchResult(jumpMessage(10))
+            #expect(model.selectedChannelID == 3)
+            #expect(model.selectedTimeline?.focus?.id == 10)
+            #expect(await service.historyCalls == before)
+            #expect(await service.calls == [10])
+        }
+    }
+
+    @Test func responseFromWrongChannelCannotBecomeContext() async {
+        let service = JumpService()
+        await service.setPage([jumpMessage(10, channel: 4)])
+        let timeline = ChannelTimeline(channelID: 3, service: service)
+        await timeline.jump(to: 10)
+        #expect(timeline.messages.isEmpty)
+        #expect(timeline.focus == nil)
+        #expect(timeline.lastError != nil)
+    }
+
+    @Test func tableLocatesTargetRowAndSelectsIt() {
+        let controller = MessageListController()
+        let messages = [jumpMessage(9), jumpMessage(10), jumpMessage(11)]
+        controller.update(channelID: 3, items: Timeline.build(messages), revision: 1, change: .reload,
+                          rowContext: RowContext(density: .cozy, accent: .system, meID: nil, roleColors: [:], displayNames: [:]), topInset: 0, bottomInset: 0)
+        controller.focusMessage(ChannelTimeline.Focus(id: 10, token: UUID()))
+        #expect(controller.tableView.selectedRow == 2)
+        #expect(!controller.pinnedToBottom)
+        controller.focusMessage(nil)
+        #expect(controller.tableView.selectedRow == -1)
+    }
+}

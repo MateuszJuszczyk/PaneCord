@@ -87,6 +87,14 @@ public actor MockDiscordClient: DiscordClientService {
         return Array(all[max(0, end - limit)..<end])
     }
 
+    public func messagesAround(channel: Snowflake, message: Snowflake, limit: Int) async throws -> [Message] {
+        try await delay()
+        let all = try history(channel)
+        guard let index = all.firstIndex(where: { $0.id == message }) else { return [] }
+        let count = min(100, max(1, limit))
+        let start = max(0, min(index - count / 2, all.count - count))
+        return Array(all[start..<min(all.count, start + count)])
+    }
     public func sendMessage(channel: Snowflake, draft: MessageDraft) async throws -> Message {
         try await delay()
         if failSends { throw DiscordServiceError.sendFailed("Mock send failure") }
