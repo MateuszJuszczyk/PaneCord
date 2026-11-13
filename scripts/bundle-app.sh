@@ -10,9 +10,20 @@ case "$configuration" in
   *) echo "Usage: $0 [debug|release] [output-dir]" >&2; exit 2 ;;
 esac
 bundle_id="app.panecord.PaneCord"
+# Capture both ends of the build. A concurrent commit must not relabel an older
+# executable as a clean build of the new HEAD.
+revision="$(git rev-parse --verify HEAD)"
+source_status_before="$(git status --porcelain --untracked-files=all)"
 scripts/build-core.sh
 scripts/swiftw build -c "$configuration" --package-path app
 bin_dir="$(scripts/swiftw build -c "$configuration" --package-path app --show-bin-path)"
+revision_after="$(git rev-parse --verify HEAD)"
+source_status_after="$(git status --porcelain --untracked-files=all)"
+if [[ -n "$source_status_before" || -n "$source_status_after" || "$revision" != "$revision_after" ]]; then
+  dirty=true
+else
+  dirty=false
+fi
 app="$out_dir/PaneCord.app"
 mkdir -p "$app/Contents/"{MacOS,Resources}
 cat > "$app/Contents/Info.plist" <<PLIST
@@ -28,6 +39,9 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>NSHighResolutionCapable</key><true/>
 <key>LSApplicationCategoryType</key><string>public.app-category.social-networking</string>
 <key>CFBundleShortVersionString</key><string>0.0.1</string>
+<key>PaneCordGitRevision</key><string>$revision</string>
+<key>PaneCordGitDirty</key><$dirty/>
+<key>PaneCordBuildConfiguration</key><string>$configuration</string>
 </dict></plist>
 PLIST
 # Replace the executable atomically (new inode), so a running copy is never modified in place.

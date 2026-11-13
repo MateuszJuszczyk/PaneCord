@@ -1,0 +1,32 @@
+import Foundation
+
+/// Identity embedded in an app bundle. Missing or malformed metadata stays unknown.
+struct BuildInfo {
+    private let values: [String: Any]
+
+    init(bundle: Bundle) {
+        self.init(values: bundle.infoDictionary ?? [:])
+    }
+
+    init(values: [String: Any]) {
+        self.values = values
+    }
+
+    var displayString: String {
+        let version = nonemptyString("CFBundleShortVersionString").map { "Version \($0)" } ?? "Development build"
+        guard let revision = nonemptyString("PaneCordGitRevision"),
+              (revision.count == 40 || revision.count == 64),
+              revision.allSatisfy({ $0.isASCII && $0.isHexDigit }),
+              let dirty = values["PaneCordGitDirty"] as? Bool else {
+            return "\(version) · revision unknown"
+        }
+        let configuration = nonemptyString("PaneCordBuildConfiguration")
+        let parts = [version, String(revision.prefix(12)), dirty ? "modified" : nil, configuration]
+        return parts.compactMap { $0 }.joined(separator: " · ")
+    }
+
+    private func nonemptyString(_ key: String) -> String? {
+        guard let value = values[key] as? String, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return value
+    }
+}

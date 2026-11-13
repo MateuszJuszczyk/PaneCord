@@ -52,6 +52,10 @@ private struct AboutPane: View {
         VStack(spacing: 10) {
             Image(systemName: "square.stack.3d.up.fill").font(.system(size: 44)).foregroundStyle(.tint)
             Text("PaneCord").font(.title.bold())
+            Text(BuildInfo(bundle: .main).displayString)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
             Text("A free, open-source, native macOS Discord client.\nGPL-3.0 · no telemetry").multilineTextAlignment(.center).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
