@@ -95,33 +95,15 @@ struct QuickSwitcher: View {
         let generation = openGeneration
         openTask?.cancel()
         openError = nil
+        let intent = model.beginNavigationIntent()
         openTask = Task { @MainActor in
-            let targetScope: SidebarScope = entry.guildID.map { .guild($0) } ?? .home
-            if model.scope != targetScope {
-                await model.select(scope: targetScope)
+            let result = await QuickSwitcherNavigation.open(entry, model: model, intent: intent)
+            guard !Task.isCancelled, generation == openGeneration, model.navigationIntent == intent else { return }
+            switch result {
+            case .opened: dismiss()
+            case .unavailable: openError = "That channel is no longer available. Choose another result."
+            case .superseded: break
             }
-            guard !Task.isCancelled, generation == openGeneration, model.scope == targetScope else { return }
-            let available: Bool
-            if let guild = entry.guildID {
-                let selection = model.selectedChannelID
-                let listing = await model.service.projectedChannels(guild: guild)
-                let policy = await model.service.channelVisibilities(guild: guild)
-                guard !Task.isCancelled, generation == openGeneration, model.scope == targetScope, model.selectedChannelID == selection else { return }
-                if listing?.threads.contains(where: { $0.id == entry.id }) == true {
-                    await model.refreshProjectedChannels(guild: guild)
-                    guard !Task.isCancelled, generation == openGeneration, model.scope == targetScope, model.selectedChannelID == selection else { return }
-                }
-                available = listing?.guildExists != false && policy[entry.id] != .denied && ((model.channelsByGuild[guild] ?? []).contains { $0.id == entry.id } || listing?.threads.contains { $0.id == entry.id } == true)
-            } else {
-                available = model.privateChannels.contains { $0.id == entry.id }
-            }
-            guard available else {
-                openError = "That channel is no longer available. Choose another result."
-                return
-            }
-            await model.select(channel: entry.id)
-            guard !Task.isCancelled, generation == openGeneration, model.scope == targetScope, model.selectedChannelID == entry.id else { return }
-            dismiss()
         }
     }
 }
