@@ -20,6 +20,7 @@ public final class AppSession {
     @ObservationIgnored private var qrLogin: QrLogin?
     @ObservationIgnored private var loginTask: Task<Void, Never>?
     @ObservationIgnored private var changesTask: Task<Void, Never>?
+    @ObservationIgnored private var projectionTask: Task<Void, Never>?
     @ObservationIgnored private var changeEpoch: UInt32?
     @ObservationIgnored private var attempt = UUID()
     @ObservationIgnored private var restored = false
@@ -106,6 +107,8 @@ public final class AppSession {
         attempt = UUID()
         loginTask?.cancel()
         changesTask?.cancel()
+        projectionTask?.cancel()
+        projectionTask = nil
         qrLogin?.cancel()
         qrLogin = nil
         if let client {
@@ -180,10 +183,17 @@ public final class AppSession {
         let trace = PerformanceTrace.begin(.consume)
         defer { PerformanceTrace.end(.consume, trace) }
         if let epoch = changeEpoch, batch.epoch < epoch { return }
-        if (changeEpoch != nil && changeEpoch != batch.epoch) || batch.changes.contains(where: { if case .reset = $0 { return true }; return false }) {
+        let reset = (changeEpoch != nil && changeEpoch != batch.epoch) || batch.changes.contains(where: { if case .reset = $0 { return true }; return false })
+        if reset {
+            projectionTask?.cancel()
+            projectionTask = nil
             model.handleSessionReset()
         }
         changeEpoch = batch.epoch
+        var userIDs: Set<Snowflake> = []
+        var allUsers = false
+        var privateChanged = false
+        var broad = reset
         for change in batch.changes {
             switch change {
             case .connection(let state):
@@ -193,7 +203,11 @@ public final class AppSession {
                 case .disconnected: connectionStatus = "Połączenie z Discordem zostało zamknięte."
                 }
             case .accountInvalidated, .guildListInvalidated:
-                Task { await model.refreshAccount() }
+                broad = true
+            case .usersChanged(let ids, let all):
+                userIDs.formUnion(ids); allUsers = allUsers || all
+            case .privateChannelsChanged:
+                privateChanged = true
             case .channelsChanged(let guild):
                 Task { await model.refreshProjectedChannels(guild: guild) }
             case .messages(let channel, let ops):
@@ -214,6 +228,14 @@ public final class AppSession {
             case .sessionInvalid:
                 connectionStatus = "Połączenie nie mogło zostać uruchomione. Spróbuj ponownie połączyć konto."
             default: break
+            }
+        }
+        if broad || allUsers || privateChanged || !userIDs.isEmpty {
+            let previous = projectionTask
+            projectionTask = Task {
+                await previous?.value
+                guard !Task.isCancelled else { return }
+                await model.refreshAccountChanges(ids: userIDs, all: allUsers, privateChanged: privateChanged, broad: broad)
             }
         }
     }

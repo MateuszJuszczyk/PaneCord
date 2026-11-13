@@ -68,6 +68,7 @@ private actor ChannelNavigationService: DiscordClientService {
     model.handleSessionReset()
     await model.refreshProjectedChannels(guild: 100, reset: true)
     #expect(await service.calls == 0)
+    await model.bootstrap() // Reset discards the account projection; restore it before retrying.
     await model.retryNavigation()
     #expect(await service.calls == 1)
 }

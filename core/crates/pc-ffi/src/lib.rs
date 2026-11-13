@@ -337,6 +337,7 @@ pub struct PaneClient {
     rest: Mutex<Option<Arc<pc_http::HttpClient>>>,
     open_channels: Arc<Mutex<std::collections::HashSet<u64>>>,
     messages: Arc<Mutex<pc_store::MessageCache>>,
+    narrow_account: Arc<std::sync::atomic::AtomicBool>,
 }
 #[derive(Default)]
 struct Lifecycle {
@@ -484,6 +485,7 @@ impl PaneClient {
             rest: Mutex::new(None),
             open_channels: Arc::new(Mutex::new(std::collections::HashSet::new())),
             messages: Arc::new(Mutex::new(pc_store::MessageCache::default())),
+            narrow_account: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         })
     }
     pub fn start(&self, token: String) -> Result<(), CoreError> {
@@ -509,6 +511,7 @@ impl PaneClient {
         let account = self.account.clone();
         let open_channels = self.open_channels.clone();
         let message_cache = self.messages.clone();
+        let narrow_account = self.narrow_account.clone();
         let session_rest = self.rest.lock().unwrap().clone().unwrap();
         let mut settings_stop = receiver.clone();
         let task = rt().spawn(async move {
@@ -606,13 +609,16 @@ impl PaneClient {
                         if let Some(kind) = payload.t.as_deref() {
                             let changed_guild = channel_change_guild(&account, kind, &payload.d);
                             let narrow = account_delta(&account, kind, &payload.d);
-                            if account.apply_dispatch(kind, payload.d.clone()).is_ok() {
+                            let applied = account.apply_dispatch(kind, payload.d.clone()).is_ok();
+                            let represented = applied && narrow_account.load(std::sync::atomic::Ordering::Relaxed)
+                                && narrow_event_fully_represented(kind, &narrow);
+                            if applied {
                                 if let Some(guild) = changed_guild {
                                     hub.push(pc_store::Change::ChannelsChanged { guild });
                                 }
                                 for change in narrow { hub.push(change); }
                             }
-                            if matches!(
+                            if !represented && (matches!(
                                 kind,
                                 "GUILD_MEMBER_LIST_UPDATE"
                                     | "GUILD_MEMBER_ADD"
@@ -636,6 +642,7 @@ impl PaneClient {
                                     .d
                                     .get("guild_id")
                                     .is_none_or(serde_json::Value::is_null))
+                                || !matches!(kind, "MESSAGE_CREATE" | "MESSAGE_UPDATE" | "MESSAGE_DELETE" | "MESSAGE_DELETE_BULK" | "MESSAGE_REACTION_ADD" | "MESSAGE_REACTION_REMOVE" | "MESSAGE_REACTION_REMOVE_ALL" | "MESSAGE_REACTION_REMOVE_EMOJI" | "TYPING_START"))
                             {
                                 hub.push(pc_store::Change::AccountInvalidated);
                             }
@@ -1111,6 +1118,10 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    pub fn enable_narrow_account_changes(&self) {
+        self.narrow_account
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     pub async fn next_changes(&self) -> Option<ChangeBatch> {
         let hub = self.hub.clone();
         let navigation = self.navigation.clone();
@@ -1391,6 +1402,18 @@ impl From<pc_model::User> for AccountUser {
             status: None,
             activities: vec![],
         }
+    }
+}
+// Only suppress the legacy fallback when every account-facing effect is represented.
+fn narrow_event_fully_represented(kind: &str, changes: &[pc_store::Change]) -> bool {
+    match kind {
+        "PRESENCE_UPDATE" | "USER_UPDATE" => changes
+            .iter()
+            .any(|c| matches!(c, pc_store::Change::UsersChanged { all: false, .. })),
+        "CHANNEL_CREATE" | "CHANNEL_UPDATE" | "CHANNEL_DELETE" | "MESSAGE_CREATE" => changes
+            .iter()
+            .any(|c| matches!(c, pc_store::Change::PrivateChannelsChanged)),
+        _ => false,
     }
 }
 // Classification uses the pre-mutation projection for sparse private channel events.
@@ -2691,5 +2714,31 @@ mod channel_bridge_tests {
             .apply_ready(json!({"user":{"id":"1"},"guilds":[{"id":"4"}]}))
             .unwrap();
         assert_eq!(account.guild_channel_listing("4"), Some((vec![], false)));
+    }
+}
+
+#[cfg(test)]
+mod narrow_compatibility_tests {
+    use super::*;
+    #[test]
+    fn only_fully_represented_events_suppress_fallback() {
+        let users = vec![pc_store::Change::UsersChanged {
+            ids: vec![1],
+            all: false,
+        }];
+        let private = vec![pc_store::Change::PrivateChannelsChanged];
+        assert!(narrow_event_fully_represented("PRESENCE_UPDATE", &users));
+        assert!(!narrow_event_fully_represented("PRESENCE_UPDATE", &[]));
+        assert!(narrow_event_fully_represented("CHANNEL_DELETE", &private));
+        for kind in [
+            "GUILD_MEMBER_UPDATE",
+            "READY_SUPPLEMENTAL",
+            "USER_SETTINGS_UPDATE",
+            "GUILD_UPDATE",
+            "UNKNOWN",
+        ] {
+            assert!(!narrow_event_fully_represented(kind, &users));
+            assert!(!narrow_event_fully_represented(kind, &private));
+        }
     }
 }

@@ -6,7 +6,7 @@ public actor CoreDiscordClient: DiscordClientService {
     public nonisolated let loadsChannelsOnDemand = true
     public nonisolated let client: PaneClient
     private var openChannel: Snowflake?
-    public init(client: PaneClient) { self.client = client }
+    public init(client: PaneClient) { self.client = client; client.enableNarrowAccountChanges() }
     public func activate(channel: Snowflake?) async {
         if let old = openChannel { client.closeChannel(channel: old) }
         openChannel = channel
@@ -42,7 +42,10 @@ public actor CoreDiscordClient: DiscordClientService {
         return nodes
     }
     nonisolated static func privateChannels(_ snapshot: AccountProjection) -> [PrivateChannel] {
-        snapshot.privateChannels.map { c in
+        privateChannels(snapshot.privateChannels)
+    }
+    nonisolated static func privateChannels(_ channels: [AccountChannel]) -> [PrivateChannel] {
+        channels.map { c in
             PrivateChannel(id: c.id, recipients: c.recipients.map(Self.user), name: c.name.isEmpty ? nil : c.name)
         }
     }
@@ -111,7 +114,7 @@ public actor CoreDiscordClient: DiscordClientService {
             Channel(id: c.id, guildID: guild, name: c.name, kind: .text, parentID: c.parentId, position: Int(c.position), topic: c.topic)
         }
     }
-    public func privateChannels() async throws -> [PrivateChannel] { Self.privateChannels(client.accountProjection()) }
+    public func privateChannels() async throws -> [PrivateChannel] { Self.privateChannels(client.projectedPrivateChannels()) }
     private func notificationSettings(_ value: ChannelNotificationSettingsView) -> ChannelNotificationSettings {
         ChannelNotificationSettings(known: value.known, messageNotifications: value.messageNotifications, muted: value.muted, guildMessageNotifications: value.guildMessageNotifications, guildMuted: value.guildMuted)
     }

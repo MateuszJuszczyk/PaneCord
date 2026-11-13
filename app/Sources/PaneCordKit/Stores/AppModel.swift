@@ -41,7 +41,9 @@ public final class AppModel {
     }
 
     @ObservationIgnored private var accountRefreshGeneration: UInt64 = 0
+    @ObservationIgnored private var resetGeneration: UInt64 = 0
     @ObservationIgnored private var selectionGeneration: UInt64 = 0
+    @ObservationIgnored private var searchNavigationGeneration: UInt64 = 0
     @ObservationIgnored private var channelReadGeneration: UInt64 = 0
     private var guildReadGenerations: [Snowflake: UInt64] = [:]
     private var unfilteredChannelsByGuild: [Snowflake: [Channel]] = [:]
@@ -79,33 +81,46 @@ public final class AppModel {
         isBootstrapping = true
         loadError = nil
         defer { isBootstrapping = false }
-        do {
-            currentUser = try await service.currentUser()
-            guildNodes = try await service.guilds()
-            privateChannels = try await service.privateChannels()
-            for guild in guildNodes.flatMap(\.allGuilds) where !service.loadsChannelsOnDemand {
-                let policy = await service.channelVisibilities(guild: guild.id)
-                visibilityByGuild[guild.id] = policy
-                let raw = try await service.channels(guild: guild.id)
-                unfilteredChannelsByGuild[guild.id] = raw
-                channelsByGuild[guild.id] = service.visibleChannels(raw, policy: policy)
-            }
-            #if DEBUG
-            if MockStress.enabled, service is MockDiscordClient {
-                await select(scope: .home)
-                await select(channel: MockStress.channelID)
-                for batch in 0..<3 {
-                    selectedTimeline?.apply(MockStress.reactions(batch: batch).map { .upsert($0) })
-                    await Task.yield()
+        bootstrapLoop: while true {
+            let accountGeneration = accountRefreshGeneration
+            let reset = resetGeneration
+            do {
+                let user = try await service.currentUser()
+                let guilds = try await service.guilds()
+                let privateList = try await service.privateChannels()
+                guard accountGeneration == accountRefreshGeneration else { continue bootstrapLoop }
+                currentUser = user
+                guildNodes = guilds
+                privateChannels = privateList
+                for guild in guildNodes.flatMap(\.allGuilds) where !service.loadsChannelsOnDemand {
+                    let policy = await service.channelVisibilities(guild: guild.id)
+                    let raw = try await service.channels(guild: guild.id)
+                    guard accountGeneration == accountRefreshGeneration else { continue bootstrapLoop }
+                    visibilityByGuild[guild.id] = policy
+                    unfilteredChannelsByGuild[guild.id] = raw
+                    channelsByGuild[guild.id] = service.visibleChannels(raw, policy: policy)
                 }
+                #if DEBUG
+                if MockStress.enabled, service is MockDiscordClient {
+                    await select(scope: .home)
+                    await select(channel: MockStress.channelID)
+                    for batch in 0..<3 {
+                        selectedTimeline?.apply(MockStress.reactions(batch: batch).map { .upsert($0) })
+                        await Task.yield()
+                    }
+                    return
+                }
+                #endif
+                if let first = guildNodes.first?.allGuilds.first {
+                    await select(scope: .guild(first.id))
+                }
+                guard reset == resetGeneration else { continue bootstrapLoop }
+                return
+            } catch {
+                guard accountGeneration == accountRefreshGeneration else { continue bootstrapLoop }
+                loadError = ServiceErrorMessage.text(error)
                 return
             }
-            #endif
-            if let first = guildNodes.first?.allGuilds.first {
-                await select(scope: .guild(first.id))
-            }
-        } catch {
-            loadError = ServiceErrorMessage.text(error)
         }
     }
 
@@ -122,6 +137,42 @@ public final class AppModel {
         let byID = Dictionary(uniqueKeysWithValues: users.map { ($0.id, $0) })
         for timeline in timelines.values { timeline.updateUsers(byID) }
         await refreshMembers()
+    }
+
+    /// Coalesce each batch into one local read per projection.
+    public func refreshAccountChanges(ids: Set<Snowflake>, all: Bool, privateChanged: Bool, broad: Bool) async {
+        if broad { await refreshAccount(); return }
+        accountRefreshGeneration += 1
+        let generation = accountRefreshGeneration
+        var visible = Set(timelines.values.flatMap { $0.messages.map { $0.author.id } })
+        visible.formUnion(privateChannels.flatMap { $0.recipients.map(\.id) })
+        visible.formUnion(membersByGuild.values.flatMap { $0.map(\.user.id) })
+        if let id = currentUser?.id { visible.insert(id) }
+        let requested = all ? visible : visible.intersection(ids)
+        let users = requested.isEmpty ? [] : await service.knownUsers(ids: Array(requested))
+        guard generation == accountRefreshGeneration else { return }
+        let byID = Dictionary(users.map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
+        if let id = currentUser?.id, let user = byID[id] { currentUser = user }
+        for timeline in timelines.values { timeline.updateUsers(byID) }
+        for guild in Array(membersByGuild.keys) {
+            for index in membersByGuild[guild, default: []].indices {
+                if let user = byID[membersByGuild[guild]![index].id] { membersByGuild[guild]![index].user = user }
+            }
+        }
+        if var presentation = memberPresentation {
+            for index in presentation.members.indices {
+                if let user = byID[presentation.members[index].id] { presentation.members[index].user = user }
+            }
+            memberPresentation = presentation
+        }
+        for index in privateChannels.indices {
+            privateChannels[index].recipients = privateChannels[index].recipients.map { byID[$0.id] ?? $0 }
+        }
+        if privateChanged {
+            let channels = try? await service.privateChannels()
+            guard generation == accountRefreshGeneration else { return }
+            if let channels { privateChannels = channels }
+        }
     }
 
     public func refreshMembers() async {
@@ -210,6 +261,14 @@ public final class AppModel {
     }
 
     public func handleSessionReset() {
+        resetGeneration += 1
+        accountRefreshGeneration += 1
+        searchNavigationGeneration += 1
+        currentUser = nil
+        guildNodes = []
+        privateChannels = []
+        membersByGuild = [:]
+        memberPresentation = nil
         channelReadGeneration += 1
         selectionGeneration += 1
         channelsByGuild = [:]
@@ -285,6 +344,7 @@ public final class AppModel {
     // MARK: Actions
 
     public func select(scope newScope: SidebarScope) async {
+        searchNavigationGeneration += 1
         selectionGeneration += 1
         let generation = selectionGeneration
         scope = newScope
@@ -345,6 +405,11 @@ public final class AppModel {
     }
 
     public func select(channel id: Snowflake, loadHistory: Bool = true) async {
+        searchNavigationGeneration += 1
+        await selectChannel(id, loadHistory: loadHistory)
+    }
+
+    private func selectChannel(_ id: Snowflake, loadHistory: Bool = true) async {
         if case .guild(let guild) = scope, visibilityByGuild[guild]?[id] == .denied { return }
         selectionGeneration += 1
         let generation = selectionGeneration
@@ -379,6 +444,11 @@ public final class AppModel {
 
     /// Jumps to any channel (used by the quick switcher).
     public func open(channel id: Snowflake, loadHistory: Bool = true) async {
+        searchNavigationGeneration += 1
+        await openChannel(id, loadHistory: loadHistory)
+    }
+
+    private func openChannel(_ id: Snowflake, loadHistory: Bool = true) async {
         selectionGeneration += 1
         let generation = selectionGeneration
         if privateChannels.contains(where: { $0.id == id }) {
@@ -393,7 +463,7 @@ public final class AppModel {
             }
         } else { return }
         guard selectionGeneration == generation else { return }
-        await select(channel: id, loadHistory: loadHistory)
+        await selectChannel(id, loadHistory: loadHistory)
     }
 
     public func retryNavigation() async {
@@ -530,8 +600,11 @@ public final class AppModel {
 
     /// Opens a known result channel/thread and loads an isolated context window.
     public func openSearchResult(_ message: Message) async {
+        searchNavigationGeneration += 1
+        let request = searchNavigationGeneration
         search.selectedResultID = message.id
-        if selectedChannelID != message.channelID { await open(channel: message.channelID, loadHistory: false) }
+        if selectedChannelID != message.channelID { await openChannel(message.channelID, loadHistory: false) }
+        guard request == searchNavigationGeneration else { return }
         guard selectedChannelID == message.channelID else {
             loadError = "The result's channel is not available. Open its server and retry."
             return
