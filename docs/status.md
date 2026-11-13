@@ -174,3 +174,5 @@ Samodzielny `native/PaneCordDave` buduje przypięty oficjalny libdave i testuje 
 Friends obsługuje jawne akcje Add Friend po ID, Accept, Reject/Cancel, Remove, Block/Unblock oraz Message. Potwierdzenia destrukcyjnych akcji sprawdzają aktualny typ relacji, a reset unieważnia wyniki. Sukces HTTP nie zmienia samodzielnie typu relacji. Nowy DM jest zachowywany w projekcji konta z ochroną epoki. [Kontrakt](friends-actions.md).
 
 Po integracji akcji Friends i poprawce projekcji DM pełny zestaw aplikacji przeszedł 239 testów. Testy offline całego workspace’u Rust, ścisły Clippy i formatowanie również przeszły. Nie wykonano rzeczywistych operacji relacji/DM ani połączenia głosowego.
+
+Transportowe prymitywy głosu walidują adres WSS, ograniczają discovery do 10 sekund i 16 obcych datagramów oraz nie ujawniają kopert DAVE w Debug. Zestaw `pc-voice` ma 22 przechodzące testy offline. Pełny asynchroniczny właściciel sesji nadal jest do napisania. [Zakres](voice-driver.md).
