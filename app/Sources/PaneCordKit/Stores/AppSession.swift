@@ -103,6 +103,7 @@ public final class AppSession {
         EmojiStore.shared.clear()
         MediaViewer.shared.dismiss()
         model?.stopAutoRead()
+        model?.clearTyping()
         model?.discardUploadPayloads()
         model = nil
         changeEpoch = nil
@@ -216,17 +217,23 @@ public final class AppSession {
                 privateChanged = true
             case .channelsChanged(let guild):
                 Task { await model.refreshProjectedChannels(guild: guild) }
+            case .typingState(let channel, let generation, let updates):
+                guard client?.channelTypingGeneration(channel: channel) == generation else { continue }
+                model.receiveTypingChanges(channel: channel, started: updates.filter(\.active).map(\.user), stopped: updates.filter { !$0.active }.map(\.user))
             case .messages(let channel, let ops):
                 guard channel == model.selectedChannelID else { continue }
                 model.selectedTimeline?.apply(ops.compactMap { op in
                     switch op {
-                    case .upsert(let message): return .upsert(CoreDiscordClient.message(message))
+                    case .upsert(let message):
+                        let projected = CoreDiscordClient.message(message)
+                        return .upsert(projected)
                     case .remove(let id): return .remove(id)
                     default: return nil
                     }
                 })
             case .authInvalid:
                 _ = resetAttempt()
+                model.clearTyping()
                 self.model = nil
                 try? credentials.remove()
                 fail("Discord cofnął autoryzację sesji. Zaloguj się ponownie.")

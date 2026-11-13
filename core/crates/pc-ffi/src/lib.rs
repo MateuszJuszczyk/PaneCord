@@ -141,22 +141,57 @@ pub enum MessageOp {
     PendingFailed { nonce: String, error: String },
     WindowReplaced,
 }
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct TypingStateUpdate {
+    pub user: u64,
+    pub active: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, uniffi::Enum)]
 pub enum Change {
     Reset,
-    Connection { state: ConnectionState },
+    Connection {
+        state: ConnectionState,
+    },
     GuildListInvalidated,
     AccountInvalidated,
-    UsersChanged { ids: Vec<u64>, all: bool },
-    ReadStatesChanged { ids: Vec<u64>, all: bool },
+    UsersChanged {
+        ids: Vec<u64>,
+        all: bool,
+    },
+    ReadStatesChanged {
+        ids: Vec<u64>,
+        all: bool,
+    },
     PrivateChannelsChanged,
-    ChannelListInvalidated { guild: Option<u64> },
-    ChannelsChanged { guild: u64 },
-    Badges { entries: Vec<Badge> },
-    Messages { channel: u64, ops: Vec<MessageOp> },
-    Typing { channel: u64, users: Vec<u64> },
-    TokenRefreshed { token: String },
-    SessionInvalid { reason: String },
+    ChannelListInvalidated {
+        guild: Option<u64>,
+    },
+    ChannelsChanged {
+        guild: u64,
+    },
+    Badges {
+        entries: Vec<Badge>,
+    },
+    Messages {
+        channel: u64,
+        ops: Vec<MessageOp>,
+    },
+    Typing {
+        channel: u64,
+        users: Vec<u64>,
+    },
+    TypingState {
+        channel: u64,
+        generation: u64,
+        updates: Vec<TypingStateUpdate>,
+    },
+    TokenRefreshed {
+        token: String,
+    },
+    SessionInvalid {
+        reason: String,
+    },
     AuthInvalid,
 }
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -370,7 +405,8 @@ pub struct PaneClient {
     selection_lock: Mutex<()>,
     wake: tokio::sync::watch::Sender<u64>,
     rest: Mutex<Option<Arc<pc_http::HttpClient>>>,
-    open_channels: Arc<Mutex<std::collections::HashSet<u64>>>,
+    open_channels: Arc<Mutex<std::collections::HashMap<u64, u64>>>,
+    next_channel_generation: std::sync::atomic::AtomicU64,
     messages: Arc<Mutex<pc_store::MessageCache>>,
     narrow_account: Arc<std::sync::atomic::AtomicBool>,
 }
@@ -518,7 +554,8 @@ impl PaneClient {
             selection_lock: Mutex::new(()),
             wake: tokio::sync::watch::channel(0).0,
             rest: Mutex::new(None),
-            open_channels: Arc::new(Mutex::new(std::collections::HashSet::new())),
+            open_channels: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            next_channel_generation: std::sync::atomic::AtomicU64::new(1),
             messages: Arc::new(Mutex::new(pc_store::MessageCache::default())),
             narrow_account: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         })
@@ -682,6 +719,12 @@ impl PaneClient {
                                 hub.push(pc_store::Change::AccountInvalidated);
                             }
                         }
+                        if let Some(kind) = payload.t.as_deref() {
+                            let open = open_channels.lock().unwrap();
+                            if let Some(change) = typing_state_change(kind, &payload.d, navigation.user_id(), &open) {
+                                hub.push(change);
+                            }
+                        }
                         // Message events for open channels go through the cache, so partial
                         // updates (late embeds, reactions) reach the UI as full upserts.
                         if let Some(kind) = payload.t.as_deref()
@@ -689,7 +732,7 @@ impl PaneClient {
                             && let Ok(event) =
                                 pc_model::GatewayEvent::from_dispatch(kind, payload.d)
                             && let Some(channel) = event.channel_id().map(|c| c.0)
-                            && open_channels.lock().unwrap().contains(&channel)
+                            && open_channels.lock().unwrap().contains_key(&channel)
                         {
                             let ops = message_cache
                                 .lock()
@@ -834,11 +877,18 @@ impl PaneClient {
         QrLogin::start(self.ws.clone(), self.http.clone())
     }
     pub fn open_channel(&self, channel: u64) {
-        self.open_channels.lock().unwrap().insert(channel);
+        let token = self
+            .next_channel_generation
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.open_channels.lock().unwrap().insert(channel, token);
+    }
+    pub fn channel_typing_generation(&self, channel: u64) -> Option<u64> {
+        self.open_channels.lock().unwrap().get(&channel).copied()
     }
     pub fn close_channel(&self, channel: u64) {
         let mut open = self.open_channels.lock().unwrap();
         open.remove(&channel);
+        self.hub.clear_typing(channel);
         // Closed channels miss events; a stale merge base would show wrong reactions.
         self.messages.lock().unwrap().forget_channel(channel);
     }
@@ -1442,10 +1492,11 @@ impl PaneClient {
             };
             // Match close_channel lock order; keep membership stable through merge.
             let open = open_channels.lock().unwrap();
-            let page = cache
-                .lock()
-                .unwrap()
-                .merge_snapshot(ticket, page, open.contains(&channel));
+            let page =
+                cache
+                    .lock()
+                    .unwrap()
+                    .merge_snapshot(ticket, page, open.contains_key(&channel));
             Ok(page.iter().map(|m| projector.project(m)).collect())
         })
         .await
@@ -1611,6 +1662,36 @@ fn account_delta(
         changes.push(pc_store::Change::PrivateChannelsChanged);
     }
     changes
+}
+
+fn typing_state_change(
+    kind: &str,
+    data: &serde_json::Value,
+    own: Option<u64>,
+    open: &std::collections::HashMap<u64, u64>,
+) -> Option<pc_store::Change> {
+    let active = match kind {
+        "TYPING_START" => true,
+        "MESSAGE_CREATE" => false,
+        _ => return None,
+    };
+    let channel = data.get("channel_id")?.as_str()?.parse().ok()?;
+    let user: u64 = if active {
+        data.get("user_id")?
+    } else {
+        data.get("author")?.get("id")?
+    }
+    .as_str()?
+    .parse()
+    .ok()?;
+    if own.is_none_or(|id| id == user) {
+        return None;
+    }
+    Some(pc_store::Change::TypingState {
+        channel,
+        generation: *open.get(&channel)?,
+        updates: vec![pc_store::TypingUpdate { user, active }],
+    })
 }
 
 fn channel_change_guild(
@@ -2213,6 +2294,49 @@ mod tests {
         http.entered.notified().await;
         client.cancel_requests();
         assert!(matches!(request.await.unwrap(), Err(CoreError::Cancelled)));
+    }
+
+    #[test]
+    fn typing_dispatch_distinguishes_create_from_edit_and_excludes_self() {
+        let open = std::collections::HashMap::from([(3, 7)]);
+        let start = serde_json::json!({"channel_id":"3","user_id":"2"});
+        let created = serde_json::json!({"channel_id":"3","author":{"id":"2"}});
+        assert!(
+            matches!(typing_state_change("TYPING_START", &start, Some(1), &open), Some(pc_store::Change::TypingState { generation: 7, updates, .. }) if updates == vec![pc_store::TypingUpdate { user: 2, active: true }])
+        );
+        assert!(
+            matches!(typing_state_change("MESSAGE_CREATE", &created, Some(1), &open), Some(pc_store::Change::TypingState { updates, .. }) if updates == vec![pc_store::TypingUpdate { user: 2, active: false }])
+        );
+        assert!(typing_state_change("MESSAGE_UPDATE", &created, Some(1), &open).is_none());
+        assert!(typing_state_change("TYPING_START", &start, Some(2), &open).is_none());
+        assert!(
+            typing_state_change("TYPING_START", &start, Some(1), &Default::default()).is_none()
+        );
+    }
+    #[tokio::test]
+    async fn delivered_typing_batch_is_stale_after_same_channel_reopens() {
+        let (client, _, _) = gated_client();
+        client.open_channel(3);
+        let first = client.channel_typing_generation(3).unwrap();
+        client.hub.push(pc_store::Change::TypingState {
+            channel: 3,
+            generation: first,
+            updates: vec![pc_store::TypingUpdate {
+                user: 2,
+                active: true,
+            }],
+        });
+        let delivered = client.next_changes().await.unwrap();
+        client.close_channel(3);
+        assert!(client.channel_typing_generation(3).is_none());
+        client.open_channel(3);
+        let second = client.channel_typing_generation(3).unwrap();
+        assert_ne!(first, second);
+        assert!(
+            delivered.changes.iter().any(
+                |v| matches!(v, Change::TypingState { generation, .. } if *generation != second)
+            )
+        );
     }
 
     #[tokio::test]
@@ -2850,6 +2974,21 @@ fn convert_change(v: pc_store::Change, p: &Projector<'_>) -> Change {
             ops: ops.into_iter().map(|op| convert_op(op, p)).collect(),
         },
         pc_store::Change::Typing { channel, users } => Change::Typing { channel, users },
+        pc_store::Change::TypingState {
+            channel,
+            generation,
+            updates,
+        } => Change::TypingState {
+            channel,
+            generation,
+            updates: updates
+                .into_iter()
+                .map(|v| TypingStateUpdate {
+                    user: v.user,
+                    active: v.active,
+                })
+                .collect(),
+        },
         pc_store::Change::TokenRefreshed { token } => Change::TokenRefreshed { token },
         pc_store::Change::SessionInvalid { reason } => Change::SessionInvalid { reason },
         pc_store::Change::AuthInvalid => Change::AuthInvalid,

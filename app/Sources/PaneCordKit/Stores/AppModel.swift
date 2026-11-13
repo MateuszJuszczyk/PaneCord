@@ -78,7 +78,7 @@ public final class AppModel {
     @ObservationIgnored private var accountRefreshGeneration: UInt64 = 0
     @ObservationIgnored private var resetGeneration: UInt64 = 0
     @ObservationIgnored private var selectionGeneration: UInt64 = 0 {
-        didSet { channelReadAction = .idle; autoRead.update(nil); visibleReadTarget = nil }
+        didSet { channelReadAction = .idle; autoRead.update(nil); visibleReadTarget = nil; clearTyping() }
     }
     @ObservationIgnored private var searchNavigationGeneration: UInt64 = 0
     @ObservationIgnored private var channelReadGeneration: UInt64 = 0
@@ -92,6 +92,10 @@ public final class AppModel {
     @ObservationIgnored private let persistsAppearance: Bool
     @ObservationIgnored private var lastChannelByScope: [SidebarScope: Snowflake] = [:]
     @ObservationIgnored private var typingTask: Task<Void, Never>?
+    @ObservationIgnored private var typingLookup: Task<Void, Never>?
+    @ObservationIgnored private let typingState: TypingStateStore
+    @ObservationIgnored private var typingSelectionReady = false
+    @ObservationIgnored private var typingRevision: UInt64 = 0
 
     @ObservationIgnored private var autoReadLoadingSelection = false
     @ObservationIgnored private weak var visibleReadWindow: NSWindow?
@@ -124,8 +128,9 @@ public final class AppModel {
     }
     func stopAutoRead() { visibleReadWindow = nil; visibleReadTarget = nil; autoReadLoadingSelection = false; autoRead.reset() }
 
-    public init(service: any DiscordClientService = MockDiscordClient(), persistsAppearance: Bool = true) {
+    public init(service: any DiscordClientService = MockDiscordClient(), persistsAppearance: Bool = true, typingLifetime: Duration = .seconds(9)) {
         self.service = service
+        self.typingState = TypingStateStore(lifetime: typingLifetime)
         self.search = MessageSearchModel(service: service)
         self.persistsAppearance = persistsAppearance
         self.appearance = persistsAppearance ? .load() : AppearanceSettings()
@@ -504,6 +509,7 @@ public final class AppModel {
         selectedChannelID = id
         await service.activate(channel: id)
         guard selectionGeneration == generation else { return }
+        typingSelectionReady = true
         memberLoadError = nil
         memberPresentation = nil
         switch scope {
@@ -747,11 +753,58 @@ public final class AppModel {
         await timeline(for: message.channelID).jump(to: message.id)
     }
 
+    func clearTyping() {
+        typingSelectionReady = false
+        typingRevision += 1
+        typingTask?.cancel(); typingTask = nil
+        typingLookup?.cancel(); typingLookup = nil
+        typingState.reset()
+        typingUsers = [:]
+    }
+
+    @discardableResult func receiveTypingChanges(channel: Snowflake, started: [Snowflake], stopped: [Snowflake]) -> Task<Void, Never>? {
+        guard typingSelectionReady, selectedChannelID == channel, currentUser != nil else { return nil }
+        for id in stopped { typingState.remove(id) }
+        typingState.pulse(started, excluding: currentUser?.id)
+        publishTyping(channel: channel)
+        scheduleTypingExpiry(channel: channel)
+        return typingLookup
+    }
+
+    private func publishTyping(channel: Snowflake) {
+        typingRevision += 1
+        let revision = typingRevision
+        let generation = selectionGeneration
+        let ids = typingState.ids
+        typingLookup?.cancel(); typingLookup = nil
+        typingUsers = [channel: ids.map { User(id: $0, username: "Unknown user", displayName: "Unknown user", avatarHue: 0, status: .unknown) }]
+        guard !ids.isEmpty else { return }
+        typingLookup = Task { [weak self] in
+            guard let self else { return }
+            let users = await self.service.knownUsers(ids: ids)
+            guard !Task.isCancelled, self.typingRevision == revision, self.selectionGeneration == generation, self.selectedChannelID == channel else { return }
+            let known = Dictionary(users.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            self.typingUsers = [channel: ids.map { known[$0] ?? User(id: $0, username: "Unknown user", displayName: "Unknown user", avatarHue: 0, status: .unknown) }]
+        }
+    }
+
+    private func scheduleTypingExpiry(channel: Snowflake) {
+        typingTask?.cancel()
+        guard let deadline = typingState.nextDeadline else { return }
+        typingTask = Task { [weak self] in
+            do { try await ContinuousClock().sleep(until: deadline) } catch { return }
+            guard let self, self.selectedChannelID == channel else { return }
+            self.typingState.expire(at: ContinuousClock().now)
+            self.publishTyping(channel: channel)
+            self.scheduleTypingExpiry(channel: channel)
+        }
+    }
+
     // MARK: Typing simulation (mock only; the core will emit TYPING_START)
 
     private func startTypingSimulation(channel: Snowflake) {
-        typingTask?.cancel()
         guard service is MockDiscordClient else { return }
+        typingTask?.cancel()
         typingTask = Task { [weak self] in
             var rng = SeededRandom(seed: channel)
             try? await Task.sleep(for: .seconds(1.5))

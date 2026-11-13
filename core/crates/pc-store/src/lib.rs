@@ -38,22 +38,57 @@ pub enum MessageOp {
     },
     WindowReplaced,
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TypingUpdate {
+    pub user: u64,
+    pub active: bool,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Change {
     Reset,
-    Connection { state: ConnectionState },
+    Connection {
+        state: ConnectionState,
+    },
     GuildListInvalidated,
     AccountInvalidated,
-    UsersChanged { ids: Vec<u64>, all: bool },
-    ReadStatesChanged { ids: Vec<u64>, all: bool },
+    UsersChanged {
+        ids: Vec<u64>,
+        all: bool,
+    },
+    ReadStatesChanged {
+        ids: Vec<u64>,
+        all: bool,
+    },
     PrivateChannelsChanged,
-    ChannelListInvalidated { guild: Option<u64> },
-    ChannelsChanged { guild: u64 },
-    Badges { entries: Vec<Badge> },
-    Messages { channel: u64, ops: Vec<MessageOp> },
-    Typing { channel: u64, users: Vec<u64> },
-    TokenRefreshed { token: String },
-    SessionInvalid { reason: String },
+    ChannelListInvalidated {
+        guild: Option<u64>,
+    },
+    ChannelsChanged {
+        guild: u64,
+    },
+    Badges {
+        entries: Vec<Badge>,
+    },
+    Messages {
+        channel: u64,
+        ops: Vec<MessageOp>,
+    },
+    Typing {
+        channel: u64,
+        users: Vec<u64>,
+    },
+    TypingState {
+        channel: u64,
+        generation: u64,
+        updates: Vec<TypingUpdate>,
+    },
+    TokenRefreshed {
+        token: String,
+    },
+    SessionInvalid {
+        reason: String,
+    },
     AuthInvalid,
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -212,15 +247,49 @@ impl ChangeHub {
                     s.pending.push(Change::Messages { channel, ops });
                 }
             }
+            Change::TypingState { channel, generation, updates } => {
+                if let Some(Change::TypingState { updates: old, .. }) = s.pending.iter_mut().find(|c| matches!(c, Change::TypingState { channel: id, generation: token, .. } if *id == channel && *token == generation)) {
+                    for update in updates {
+                        if let Some(existing) = old.iter_mut().find(|v| v.user == update.user) { *existing = update; }
+                        else if old.len() < 256 { old.push(update); }
+                    }
+                } else {
+                    let mut unique: Vec<TypingUpdate> = Vec::new();
+                    for update in updates {
+                        if let Some(existing) = unique.iter_mut().find(|v| v.user == update.user) { *existing = update; }
+                        else if unique.len() < 256 { unique.push(update); }
+                    }
+                    s.pending.push(Change::TypingState { channel, generation, updates: unique });
+                }
+            }
             Change::Typing { channel, users } => {
                 if let Some(Change::Typing { users: old, .. }) = s
                     .pending
                     .iter_mut()
                     .find(|c| matches!(c, Change::Typing { channel: id, .. } if *id == channel))
                 {
-                    *old = users;
+                    for user in users {
+                        if old.len() >= 256 {
+                            break;
+                        }
+                        if !old.contains(&user) {
+                            old.push(user);
+                        }
+                    }
                 } else {
-                    s.pending.push(Change::Typing { channel, users });
+                    let mut unique = Vec::new();
+                    for user in users {
+                        if unique.len() >= 256 {
+                            break;
+                        }
+                        if !unique.contains(&user) {
+                            unique.push(user);
+                        }
+                    }
+                    s.pending.push(Change::Typing {
+                        channel,
+                        users: unique,
+                    });
                 }
             }
             Change::TokenRefreshed { .. } => {
@@ -233,6 +302,12 @@ impl ChangeHub {
         s.seq += 1;
         drop(s);
         self.notify.notify_one();
+    }
+    /// Discard undelivered pulses for a closed conversation.
+    pub fn clear_typing(&self, channel: u64) {
+        self.state.lock().unwrap().pending.retain(
+            |change| !matches!(change, Change::Typing { channel: id, .. } | Change::TypingState { channel: id, .. } if *id == channel),
+        );
     }
     /// Publish a new epoch and its snapshot under the same change-stream barrier.
     pub fn reset_epoch(&self, apply: impl FnOnce(u32, u64)) {
@@ -338,7 +413,7 @@ mod tests {
         }));
         assert!(b.changes.contains(&Change::Typing {
             channel: 1,
-            users: vec![2]
+            users: vec![1, 2]
         }));
         assert!(
             b.changes
@@ -597,5 +672,60 @@ mod navigation_tests {
         assert_eq!(second.epoch, 2);
         assert_eq!(second.user_id, Some(5));
         assert!(second.channels.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod typing_state_tests {
+    use super::*;
+    fn pulse(active: bool) -> Change {
+        Change::TypingState {
+            channel: 3,
+            generation: 7,
+            updates: vec![TypingUpdate { user: 2, active }],
+        }
+    }
+    #[tokio::test]
+    async fn final_user_state_preserves_interleaved_message_order() {
+        for (events, expected) in [(vec![true, false], false), (vec![false, true], true)] {
+            let hub = ChangeHub::default();
+            hub.push(pulse(events[0]));
+            hub.push(Change::Messages {
+                channel: 3,
+                ops: vec![],
+            });
+            hub.push(pulse(events[1]));
+            let batch = hub.next().await.unwrap();
+            assert!(batch.changes.contains(&pulse(expected)));
+        }
+    }
+    #[tokio::test]
+    async fn bounded_updates_can_stop_known_users_and_close_discards_state() {
+        let hub = ChangeHub::default();
+        hub.push(Change::TypingState {
+            channel: 3,
+            generation: 7,
+            updates: (0..300)
+                .map(|user| TypingUpdate { user, active: true })
+                .collect(),
+        });
+        hub.push(Change::TypingState {
+            channel: 3,
+            generation: 7,
+            updates: vec![TypingUpdate {
+                user: 255,
+                active: false,
+            }],
+        });
+        let batch = hub.next().await.unwrap();
+        let Change::TypingState { updates, .. } = &batch.changes[0] else {
+            panic!("missing typing state")
+        };
+        assert_eq!(updates.len(), 256);
+        assert!(!updates.iter().find(|v| v.user == 255).unwrap().active);
+        hub.push(pulse(true));
+        hub.clear_typing(3);
+        hub.reset_epoch(|_, _| {});
+        assert_eq!(hub.next().await.unwrap().changes, vec![Change::Reset]);
     }
 }
