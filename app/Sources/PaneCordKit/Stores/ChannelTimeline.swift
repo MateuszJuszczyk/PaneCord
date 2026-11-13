@@ -6,6 +6,8 @@ import Observation
 public final class ChannelTimeline {
     public struct Focus: Equatable { public let id: Snowflake; public let token: UUID }
     public private(set) var focus: Focus?
+    private var contextMutations: [Snowflake: Message] = [:]
+    private var contextMutationsOverflowed = false
     public private(set) var contextTarget: Snowflake?
     public private(set) var isLoadingContext = false
     public let channelID: Snowflake
@@ -66,18 +68,25 @@ public final class ChannelTimeline {
         generation += 1
         let ticket = generation
         contextTarget = target
+        contextMutations.removeAll()
+        contextMutationsOverflowed = false
         focus = nil
         isLoadingContext = true
         isLoadingInitial = false
         isLoadingOlder = false
         lastError = nil
         beginSnapshot()
-        defer { if generation == ticket { isLoadingContext = false }; endSnapshot() }
+        defer { if generation == ticket { isLoadingContext = false; contextMutations.removeAll() }; endSnapshot() }
         let baseline = Dictionary(messages.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
         do {
-            let page = try await service.messagesAround(channel: channelID, message: target, limit: min(50, messageLimit))
+            let response = try await service.messagesAround(channel: channelID, message: target, limit: min(50, messageLimit))
                 .filter { $0.channelID == channelID }
             guard generation == ticket else { return }
+            guard !contextMutationsOverflowed else {
+                lastError = "Too many updates arrived while loading context. Retry this message."
+                return
+            }
+            let page = response.map { contextMutations[$0.id] ?? $0 }
             let ids = Set(page.map(\.id))
             messages = messages.filter { $0.delivery != .sent || ids.contains($0.id) }
             let merged = merge(page: page, baseline: baseline)
@@ -95,7 +104,6 @@ public final class ChannelTimeline {
     public func returnToLatest() async {
         guard !isRetired else { return }
         generation += 1
-        contextTarget = nil
         focus = nil
         isLoadingContext = false
         isLoadingInitial = false
@@ -128,20 +136,18 @@ public final class ChannelTimeline {
     @discardableResult public func resync() -> Task<Void, Never> {
         guard !isRetired else { return Task {} }
         generation += 1
-        contextTarget = nil
         focus = nil
         isLoadingContext = false
         isLoadingInitial = false
         isLoadingOlder = false
         let ticket = generation
-        return Task { guard ticket == generation else { return }; await refreshLatest(reconcile: true) }
+        return Task { guard ticket == generation else { return }; await refreshLatest(reconcile: true, restrictToLatest: contextTarget != nil) }
     }
 
     public func refreshLatest() async {
         let leavingContext = contextTarget != nil
         if leavingContext {
             generation += 1
-            contextTarget = nil
             focus = nil
             isLoadingContext = false
             isLoadingOlder = false
@@ -151,7 +157,7 @@ public final class ChannelTimeline {
     }
     private func refreshLatest(reconcile: Bool, restrictToLatest: Bool = false) async {
         guard !isRetired else { return }
-        guard isLoaded else { await loadInitial(); return }
+        guard isLoaded || restrictToLatest else { await loadInitial(); return }
         lastError = nil
         beginSnapshot()
         defer { endSnapshot() }
@@ -166,11 +172,13 @@ public final class ChannelTimeline {
             let lower = page.map(\.id).min()
             let changed = messages.filter { message in
                 guard message.delivery != .sent || baseline[message.id] != message else { return false }
-                return !restrictToLatest || message.delivery != .sent || (lower.map { message.id >= $0 } ?? true)
+                return !restrictToLatest || message.delivery != .sent || (lower.map { message.id >= $0 } ?? false)
             }
-            if !reconcile || gap { messages = changed }
+            if !reconcile || gap || restrictToLatest { messages = changed }
             hasMoreOlder = page.count == min(pageSize, messageLimit)
             commit(merge(page: page, baseline: baseline), change: reconcile ? .update : .reload)
+            isLoaded = true
+            if restrictToLatest { contextTarget = nil; contextMutations.removeAll() }
         } catch { if ticket == generation { lastError = ServiceErrorMessage.text(error) } }
     }
     private func merge(page: [Message], baseline: [Snowflake: Message]) -> [Message] {
@@ -295,6 +303,7 @@ public final class ChannelTimeline {
         for operation in operations {
             switch operation {
             case .remove(let id):
+                contextMutations.removeValue(forKey: id)
                 if id == contextTarget {
                     focus = nil
                     lastError = "The message is no longer available in this channel."
@@ -306,6 +315,11 @@ public final class ChannelTimeline {
                 }
             case .upsert(let message):
                 guard !deletedDuringSnapshots.contains(message.id) else { continue }
+                if isLoadingContext {
+                    if contextMutations[message.id] != nil || contextMutations.count < messageLimit {
+                        contextMutations[message.id] = message
+                    } else { contextMutationsOverflowed = true }
+                }
                 if contextTarget != nil, message.id != contextTarget, ids[message.id]?.isEmpty != false,
                    message.nonce.flatMap({ nonces[$0] })?.isEmpty != false { continue }
                 let matches = message.nonce.flatMap { nonces[$0] } ?? []

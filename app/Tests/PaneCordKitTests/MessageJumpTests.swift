@@ -8,6 +8,8 @@ private func jumpMessage(_ id: UInt64, content: String = "fixture", channel: UIn
 private actor JumpService: DiscordClientService {
     let guildMode: Bool
     var historyCalls = 0
+    var failHistory = false
+    func setHistoryFailure(_ value: Bool) { failHistory = value }
     init(guildMode: Bool = false) { self.guildMode = guildMode }
     var page = [jumpMessage(9), jumpMessage(10), jumpMessage(11)]
     var hold = false
@@ -25,6 +27,7 @@ private actor JumpService: DiscordClientService {
     }
     func messages(channel: Snowflake, before: Snowflake?, limit: Int) async throws -> [Message] {
         historyCalls += 1
+        if failHistory { throw DiscordServiceError.unknownChannel }
         return [jumpMessage(100, channel: channel)]
     }
     func currentUser() async throws -> User { jumpMessage(1).author }
@@ -53,6 +56,51 @@ private actor JumpService: DiscordClientService {
         timeline.receive(jumpMessage(101))
         #expect(timeline.messages.map(\.id) == [100, 101])
     }
+    @Test func failedReturnPreservesContextUntilRetrySucceeds() async {
+        let service = JumpService()
+        let timeline = ChannelTimeline(channelID: 3, service: service)
+        await timeline.jump(to: 10)
+        await service.setHistoryFailure(true)
+        await timeline.returnToLatest()
+        #expect(timeline.contextTarget == 10)
+        #expect(timeline.lastError != nil)
+        timeline.receive(jumpMessage(101))
+        #expect(timeline.messages.map(\.id) == [9, 10, 11])
+        #expect(!(await timeline.send("blocked", author: jumpMessage(1).author)))
+        await service.setHistoryFailure(false)
+        await timeline.returnToLatest()
+        #expect(timeline.contextTarget == nil)
+        #expect(timeline.messages.map(\.id) == [100])
+    }
+    @Test func aroundPreservesEditsToRowsOutsidePreviousWindow() async {
+        let service = JumpService()
+        let timeline = ChannelTimeline(channelID: 3, service: service)
+        await timeline.loadInitial()
+        await service.pause()
+        let jump = Task { await timeline.jump(to: 10) }
+        await service.waitForRequest()
+        timeline.receive(jumpMessage(9, content: "newer edit"))
+        timeline.receive(jumpMessage(102, content: "unrelated live row"))
+        await service.finish()
+        await jump.value
+        #expect(timeline.messages.map(\.id) == [9, 10, 11])
+        #expect(timeline.messages.first?.content == "newer edit")
+    }
+
+    @Test func overflowingInFlightMutationsRequiresRetry() async {
+        let service = JumpService()
+        await service.pause()
+        let timeline = ChannelTimeline(channelID: 3, service: service, messageLimit: 2)
+        let jump = Task { await timeline.jump(to: 10) }
+        await service.waitForRequest()
+        for id in UInt64(20)...22 { timeline.receive(jumpMessage(id)) }
+        await service.finish()
+        await jump.value
+        #expect(timeline.focus == nil)
+        #expect(timeline.lastError?.contains("Too many updates") == true)
+        #expect(timeline.messages.isEmpty)
+    }
+
     @Test func deletionDuringAroundNeverResurrectsTarget() async {
         let service = JumpService()
         await service.pause()
