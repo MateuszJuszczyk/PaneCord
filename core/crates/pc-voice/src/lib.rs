@@ -1,6 +1,7 @@
 //! Offline voice control state machine. It performs no I/O or cryptography.
 use std::fmt;
 
+pub mod aead;
 pub mod packet;
 pub mod wire;
 
