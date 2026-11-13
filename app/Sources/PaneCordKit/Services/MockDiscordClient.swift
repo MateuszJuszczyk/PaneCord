@@ -131,6 +131,20 @@ public actor MockDiscordClient: DiscordClientService {
         messageCache[channel] = all
     }
 
+    public func setReaction(channel: Snowflake, message: Snowflake, reaction: Reaction, add: Bool) async throws {
+        try await delay()
+        var all = try history(channel)
+        guard let index = all.firstIndex(where: { $0.id == message }) else { throw DiscordServiceError.unknownChannel }
+        var reactions = all[index].reactions
+        if let i = reactions.firstIndex(where: { $0.key == reaction.key }) {
+            if reactions[i].me != add { reactions[i].count += add ? 1 : -1; reactions[i].me = add }
+            if reactions[i].count <= 0 { reactions.remove(at: i) }
+        } else if add {
+            var added = reaction; added.count = 1; added.me = true; reactions.append(added)
+        }
+        all[index].reactions = reactions; messageCache[channel] = all
+    }
+
     // MARK: Private
 
     private func delay() async throws {

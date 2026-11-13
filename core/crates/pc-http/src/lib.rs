@@ -507,6 +507,31 @@ impl HttpClient {
         )
         .await
     }
+    /// Set the authenticated user's normal reaction; emoji is raw Unicode or name:id.
+    pub async fn set_reaction(
+        &self,
+        channel: u64,
+        message: u64,
+        emoji: String,
+        add: bool,
+    ) -> Result<(), Error> {
+        let encoded: String = emoji
+            .bytes()
+            .map(|b| {
+                if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+                    (b as char).to_string()
+                } else {
+                    format!("%{b:02X}")
+                }
+            })
+            .collect();
+        self.request(
+            if add { "PUT" } else { "DELETE" },
+            format!("/channels/{channel}/messages/{message}/reactions/{encoded}/@me"),
+            None,
+        )
+        .await
+    }
     /// `POST /attachments/refresh-urls`: re-signs expired attachment URLs, at most 50 per
     /// request. Returns `(original, refreshed)` pairs in server order.
     pub async fn refresh_attachment_urls(
@@ -1178,6 +1203,30 @@ mod tests {
                 .iter()
                 .any(|h| h.name == "Authorization" && h.value == "secret-token")
         );
+    }
+    #[tokio::test]
+    async fn own_reactions_encode_one_path_segment_and_accept_204() {
+        let mut empty = response(204, json!(null), &[]).unwrap();
+        empty.body.clear();
+        let (client, fake) = client(vec![Ok(empty.clone()), Ok(empty)]);
+        client
+            .set_reaction(10, 12, "👍".into(), true)
+            .await
+            .unwrap();
+        client
+            .set_reaction(10, 12, "blob:123".into(), false)
+            .await
+            .unwrap();
+        let requests = fake.requests.lock().unwrap();
+        assert!(requests[0].1.url.ends_with("/reactions/%F0%9F%91%8D/@me"));
+        assert!(requests[1].1.url.ends_with("/reactions/blob%3A123/@me"));
+        for (_, req) in requests.iter() {
+            assert!(
+                req.headers
+                    .iter()
+                    .any(|h| h.name == "Authorization" && h.value == "secret-token")
+            );
+        }
     }
     #[tokio::test]
     async fn edit_and_delete_use_authenticated_message_routes() {

@@ -229,16 +229,19 @@ struct StickersView: View {
 struct ReactionsRow: View {
     var reactions: [Reaction]
     var accent: Color
+    var onToggle: ((Reaction) -> Void)? = nil
+    var isPending: (Reaction) -> Bool = { _ in false }
     var body: some View {
         WrapLayout(spacing: 4, lineSpacing: 4) {
             ForEach(reactions, id: \.key) { reaction in
-                HStack(spacing: 5) {
+                Button { onToggle?(reaction) } label: { HStack(spacing: 5) {
                     if let custom = reaction.custom, let url = custom.url {
                         RemoteImage(request: MediaRequest(url: url, maxPixel: 96, animated: custom.animated), fill: false, placeholder: .clear)
                             .frame(width: 18, height: 18)
                     } else {
                         Text(reaction.emoji).font(.system(size: 14))
                     }
+                    if isPending(reaction) { ProgressView().controlSize(.mini).frame(width: 14, height: 14) }
                     Text("\(reaction.count)").font(.system(size: 12, weight: .semibold)).monospacedDigit()
                         .foregroundStyle(reaction.me ? accent : .secondary)
                 }
@@ -248,6 +251,9 @@ struct ReactionsRow: View {
                 .overlay(Capsule().strokeBorder(reaction.me ? accent.opacity(0.7) : .clear, lineWidth: 1))
                 .help(reaction.custom.map { ":\($0.name):" } ?? reaction.emoji)
                 .accessibilityLabel("\(reaction.custom?.name ?? reaction.emoji), \(reaction.count)\(reaction.me ? ", you reacted" : "")")
+                }
+                .buttonStyle(.plain)
+                .disabled(onToggle == nil || isPending(reaction))
             }
         }
         .padding(.top, 2)

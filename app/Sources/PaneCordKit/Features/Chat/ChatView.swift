@@ -77,6 +77,12 @@ struct ChatView: View {
                         }
                     }
                 }
+                .overlay(alignment: .topTrailing) {
+                    if timeline.hasPendingReactions {
+                        ProgressView("Updating reactions…").controlSize(.small).padding(8)
+                            .glassEffect(.regular, in: .capsule).padding(8)
+                    }
+                }
                 .onChange(of: timeline.isLoadingOlder) { model.reevaluateAutoRead() }
                 .onChange(of: timeline.isLoaded) { model.reevaluateAutoRead() }
                 .onChange(of: timeline.contextTarget) { model.reevaluateAutoRead() }
@@ -87,6 +93,11 @@ struct ChatView: View {
                     replyState.switchChannel(channelID)
                     editState.switchChannel(channelID)
                     deleting = nil
+                    actions.react = { [weak model, weak timeline, channel = channelID] message, reaction in
+                        guard let model, let timeline, model.selectedChannelID == channel, message.channelID == channel else { return }
+                        Task { await timeline.toggleReaction(message: message.id, reaction: reaction) }
+                    }
+                    actions.reactionPending = { [weak timeline] message, reaction in timeline?.isReactionPending(message: message.id, reaction: reaction) == true }
                     actions.retry = { nonce in Task { await timeline.retry(nonce: nonce) } }
                     actions.reply = { message in replyState.select(message, channelID: channelID) }
                     actions.edit = { message in
@@ -102,6 +113,11 @@ struct ChatView: View {
                     replyState.switchChannel(channelID)
                     editState.switchChannel(channelID)
                     deleting = nil
+                    actions.react = { [weak model, weak timeline, channel = channelID] message, reaction in
+                        guard let model, let timeline, model.selectedChannelID == channel, message.channelID == channel else { return }
+                        Task { await timeline.toggleReaction(message: message.id, reaction: reaction) }
+                    }
+                    actions.reactionPending = { [weak timeline] message, reaction in timeline?.isReactionPending(message: message.id, reaction: reaction) == true }
                     actions.retry = { nonce in Task { await timeline.retry(nonce: nonce) } }
                     actions.reply = { message in replyState.select(message, channelID: channelID) }
                     actions.edit = { message in

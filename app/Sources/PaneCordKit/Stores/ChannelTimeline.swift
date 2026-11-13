@@ -310,6 +310,44 @@ public final class ChannelTimeline {
         catch { lastError = ServiceErrorMessage.text(error); return false }
     }
 
+    private var pendingReactions: Set<String> = []
+    public var hasPendingReactions: Bool { !pendingReactions.isEmpty }
+    public func isReactionPending(message: Snowflake, reaction: Reaction) -> Bool {
+        pendingReactions.contains("\(message):\(reaction.key)")
+    }
+    /// Wait for the gateway or refreshed history to supply authoritative counts.
+    @discardableResult
+    public func toggleReaction(message id: Snowflake, reaction: Reaction) async -> Bool {
+        let key = "\(id):\(reaction.key)"
+        guard !isRetired, pendingReactions.count < 100, !pendingReactions.contains(key),
+              let message = messages.first(where: { $0.id == id && $0.delivery == .sent }) else { return false }
+        let add = !(message.reactions.first(where: { $0.key == reaction.key })?.me ?? false)
+        pendingReactions.insert(key)
+        let ticket = generation
+        let startingRevision = revision
+        beginSnapshot()
+        defer { pendingReactions.remove(key); endSnapshot() }
+        lastError = nil
+        do {
+            try await service.setReaction(channel: channelID, message: id, reaction: reaction, add: add)
+            guard generation == ticket, !Task.isCancelled, !isRetired else { return true }
+            // Use history only if nothing has changed since the request began.
+            if let refreshed = try? await service.messagesAround(channel: channelID, message: id, limit: 1).first(where: { $0.id == id }),
+               generation == ticket, revision == startingRevision, !isRetired, !deletedDuringSnapshots.contains(id),
+               let index = messages.firstIndex(where: { $0.id == id }) {
+                var updated = messages
+                updated[index].reactions = refreshed.reactions
+                commit(updated, change: .update)
+            }
+            return true
+        } catch {
+            if revision != startingRevision, let current = messages.first(where: { $0.id == id }),
+               (current.reactions.first(where: { $0.key == reaction.key })?.me ?? false) == add { return true }
+            if generation == ticket && !isRetired && !Task.isCancelled { lastError = ServiceErrorMessage.text(error) }
+            return false
+        }
+    }
+
     public enum Mutation {
         case upsert(Message)
         case remove(Snowflake)

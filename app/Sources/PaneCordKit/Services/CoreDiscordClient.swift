@@ -183,6 +183,10 @@ public actor CoreDiscordClient: DiscordClientService {
     public func deleteMessage(channel: Snowflake, message: Snowflake) async throws {
         try await client.deleteChatMessage(channel: channel, message: message)
     }
+    public func setReaction(channel: Snowflake, message: Snowflake, reaction: Reaction, add: Bool) async throws {
+        let emoji = reaction.custom.map { "\($0.name):\($0.id)" } ?? reaction.emoji
+        try await client.setReaction(channel: channel, message: message, emoji: emoji, add: add)
+    }
     nonisolated public static func user(_ value: AccountUser) -> User {
         User(id: value.id, username: value.username, displayName: value.displayName, avatarHue: 0,
              status: value.status.flatMap(PresenceStatus.init(rawValue:)) ?? (value.status == "invisible" ? .offline : .unknown),

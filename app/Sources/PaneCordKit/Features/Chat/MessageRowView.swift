@@ -1,3 +1,4 @@
+import Observation
 import SwiftUI
 
 struct MessagePresentationIdentity: Hashable {
@@ -17,9 +18,11 @@ struct RowContext: Equatable {
     var layoutKey: Density { density }
 }
 
-@MainActor
+@MainActor @Observable
 final class RowActions {
     let spoilers = SpoilerRevealState()
+    var react: ((Message, Reaction) -> Void)?
+    var reactionPending: (Message, Reaction) -> Bool = { _, _ in false }
     var retry: (String) -> Void = { _ in }
     var reply: (Message) -> Void = { _ in }
     var edit: (Message) -> Void = { _ in }
@@ -113,6 +116,11 @@ private struct MessageRow: View {
         .onHover { hovering = $0 }
         .contextMenu {
             if message.delivery == .sent {
+                Menu("React") {
+                    ForEach(["👍", "❤️", "😂", "🎉", "😮"], id: \.self) { emoji in
+                        Button(emoji) { actions?.react?(message, Reaction(emoji: emoji, count: 0, me: false)) }
+                    }
+                }.disabled(actions?.react == nil)
                 Button("Reply", systemImage: "arrowshape.turn.up.left") { actions?.reply(message) }
                     .disabled(actions == nil)
                     .help(actions == nil ? "Not available in this view" : "")
@@ -261,7 +269,7 @@ private struct MessageBody: View {
                 if !message.embeds.isEmpty { EmbedsView(embeds: message.embeds, sourceContent: message.content, mentions: mentions, emoji: message.customEmoji, accent: accent) }
             }
             if let forward = message.forward { ForwardedView(forward: forward, mentions: mentions, emoji: message.customEmoji, accent: accent) }
-            if !message.reactions.isEmpty { ReactionsRow(reactions: message.reactions, accent: accent.color) }
+            if !message.reactions.isEmpty { ReactionsRow(reactions: message.reactions, accent: accent.color, onToggle: actions?.react == nil ? nil : { actions?.react?(message, $0) }, isPending: { actions?.reactionPending(message, $0) == true }) }
             if message.delivery == .failed, let nonce = message.nonce {
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.circle.fill")
