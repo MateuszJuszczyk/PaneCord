@@ -175,8 +175,58 @@ pub struct MemberList {
     pub member_count: Option<u64>,
     pub online_count: Option<u64>,
 }
+/// Maximum number of channel read states retained per READY generation.
+pub const MAX_CHANNEL_READ_STATES: usize = 100_000;
+
+/// Server-provided channel read state. Missing fields are unknown, not zero or read.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ChannelReadState {
+    pub last_message_id: Option<String>,
+    pub mention_count: Option<u64>,
+    /// Raw flags, including unrecognized bits.
+    pub flags: Option<u64>,
+    pub last_pin_timestamp: Option<String>,
+    pub last_viewed: Option<u64>,
+}
+
+fn update_read_state(
+    states: &mut BTreeMap<String, ChannelReadState>,
+    id: String,
+    v: &Value,
+    ack: bool,
+) {
+    if !states.contains_key(&id) && states.len() >= MAX_CHANNEL_READ_STATES {
+        return;
+    }
+    let state = states.entry(id).or_default();
+    if let Some(value) = field(v, if ack { "message_id" } else { "last_message_id" }) {
+        state.last_message_id = Some(value);
+    }
+    if let Some(value) = v.get("mention_count").and_then(Value::as_u64) {
+        state.mention_count = Some(value);
+    }
+    if let Some(value) = v.get("flags") {
+        if value.is_null() {
+            state.flags = None;
+        } else if let Some(value) = value.as_u64() {
+            state.flags = Some(value);
+        }
+    }
+    if let Some(value) = field(v, "last_pin_timestamp") {
+        state.last_pin_timestamp = Some(value);
+    }
+    if let Some(value) = v.get("last_viewed") {
+        if value.is_null() {
+            state.last_viewed = None;
+        } else if let Some(value) = value.as_u64() {
+            state.last_viewed = Some(value);
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct AccountSnapshot {
+    pub read_states: BTreeMap<String, ChannelReadState>,
     pub current_user_id: Option<String>,
     pub users: BTreeMap<String, User>,
     pub guilds: BTreeMap<String, Guild>,
@@ -794,6 +844,21 @@ impl AccountState {
     }
     pub fn apply_ready(&self, v: Value) -> Result<(), String> {
         let mut s = AccountSnapshot::default();
+        if let Some(entries) = v
+            .get("read_state")
+            .and_then(|r| r.get("entries"))
+            .and_then(Value::as_array)
+        {
+            for entry in entries {
+                if entry
+                    .get("read_state_type")
+                    .is_none_or(|t| t.as_u64() == Some(0))
+                    && let Some(id) = field(entry, "id")
+                {
+                    update_read_state(&mut s.read_states, id, entry, false);
+                }
+            }
+        }
         if let Some(u) = v.get("user") {
             user(&mut s, u);
             s.current_user_id = field(u, "id");
@@ -981,7 +1046,11 @@ impl AccountState {
                 {
                     s.guilds.remove(&id);
                     s.members.remove(&id);
-                    s.guild_channels.remove(&id);
+                    if let Some(channels) = s.guild_channels.remove(&id) {
+                        for channel_id in channels.keys() {
+                            s.read_states.remove(channel_id);
+                        }
+                    }
                     s.channel_lists_received.remove(&id);
                 }
             }
@@ -1016,8 +1085,16 @@ impl AccountState {
                     channel(&mut s, &v);
                 }
             }
+            "MESSAGE_ACK" => {
+                if v.get("ack_type").is_none_or(|t| t.as_u64() == Some(0))
+                    && let Some(id) = field(&v, "channel_id")
+                {
+                    update_read_state(&mut s.read_states, id, &v, true);
+                }
+            }
             "CHANNEL_DELETE" | "THREAD_DELETE" => {
                 if let Some(id) = field(&v, "id") {
+                    s.read_states.remove(&id);
                     s.private_channels.retain(|c| c.id != id);
                     for channels in s.guild_channels.values_mut() {
                         channels.remove(&id);
@@ -1028,6 +1105,10 @@ impl AccountState {
         }
         sort(&mut s);
         Ok(())
+    }
+    /// Reads one channel's projected state without cloning the account snapshot.
+    pub fn channel_read_state(&self, channel_id: &str) -> Option<ChannelReadState> {
+        self.inner.read().ok()?.read_states.get(channel_id).cloned()
     }
     /// Reads only one guild's channel projection without cloning the account snapshot.
     pub fn guild_channels(&self, guild_id: &str) -> Option<Vec<GuildChannel>> {
@@ -1473,5 +1554,128 @@ mod channel_projection_tests {
         assert!(s.snapshot().guild_channels.is_empty());
         assert_eq!(s.guild_channels("replacement"), Some(vec![]));
         assert_eq!(s.snapshot().private_channels[0].id, "new-dm");
+    }
+}
+
+#[cfg(test)]
+mod read_state_projection_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn ready_replaces_and_ack_merges_sparse_fields_without_ordering() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({"read_state":{"entries":[
+                {"id":"a","last_message_id":"200","mention_count":3,"flags":129},
+                {"id":"other","read_state_type":1,"last_acked_id":"4"},
+                {"id":"b"}
+            ]}}))
+            .unwrap();
+        assert_eq!(state.channel_read_state("other"), None);
+        assert_eq!(
+            state.channel_read_state("b"),
+            Some(ChannelReadState::default())
+        );
+        state
+            .apply_dispatch("MESSAGE_ACK", json!({"channel_id":"a","message_id":"100"}))
+            .unwrap();
+        let a = state.channel_read_state("a").unwrap();
+        assert_eq!(a.last_message_id.as_deref(), Some("100"));
+        assert_eq!(a.mention_count, Some(3));
+        assert_eq!(a.flags, Some(129));
+        state
+            .apply_dispatch(
+                "MESSAGE_ACK",
+                json!({"channel_id":"a","mention_count":0,"flags":null}),
+            )
+            .unwrap();
+        let a = state.channel_read_state("a").unwrap();
+        assert_eq!(a.mention_count, Some(0));
+        assert_eq!(a.flags, None);
+        state
+            .apply_dispatch(
+                "MESSAGE_ACK",
+                json!({"channel_id":"a","ack_type":9,"message_id":"9"}),
+            )
+            .unwrap();
+        assert_eq!(
+            state
+                .channel_read_state("a")
+                .unwrap()
+                .last_message_id
+                .as_deref(),
+            Some("100")
+        );
+        state.apply_ready(json!({})).unwrap();
+        assert_eq!(state.channel_read_state("a"), None);
+    }
+
+    #[test]
+    fn capacity_preserves_existing_updates_and_deletion_frees_a_slot() {
+        let state = AccountState::default();
+        {
+            let mut snapshot = state.inner.write().unwrap();
+            for id in 0..MAX_CHANNEL_READ_STATES {
+                update_read_state(&mut snapshot.read_states, id.to_string(), &json!({}), false);
+            }
+        }
+        state
+            .apply_dispatch(
+                "MESSAGE_ACK",
+                json!({"channel_id":"overflow","message_id":"9"}),
+            )
+            .unwrap();
+        assert_eq!(state.channel_read_state("overflow"), None);
+        state
+            .apply_dispatch(
+                "MESSAGE_ACK",
+                json!({"channel_id":"0","message_id":"10","mention_count":4}),
+            )
+            .unwrap();
+        assert_eq!(
+            state.channel_read_state("0").unwrap().mention_count,
+            Some(4)
+        );
+        state
+            .apply_dispatch("CHANNEL_DELETE", json!({"id":"1"}))
+            .unwrap();
+        state
+            .apply_dispatch(
+                "MESSAGE_ACK",
+                json!({"channel_id":"overflow","message_id":"9"}),
+            )
+            .unwrap();
+        assert_eq!(
+            state
+                .channel_read_state("overflow")
+                .unwrap()
+                .last_message_id
+                .as_deref(),
+            Some("9")
+        );
+        assert_eq!(
+            state.inner.read().unwrap().read_states.len(),
+            MAX_CHANNEL_READ_STATES
+        );
+    }
+
+    #[test]
+    fn deletes_known_guild_channels_and_direct_channel_states() {
+        let state = AccountState::default();
+        state.apply_ready(json!({"guilds":[{"id":"g","channels":[{"id":"c"}]}],"read_state":{"entries":[{"id":"c"},{"id":"d"},{"id":"unknown"}]}})).unwrap();
+        state
+            .apply_dispatch("GUILD_DELETE", json!({"id":"g","unavailable":true}))
+            .unwrap();
+        assert!(state.channel_read_state("c").is_some());
+        state
+            .apply_dispatch("GUILD_DELETE", json!({"id":"g"}))
+            .unwrap();
+        assert_eq!(state.channel_read_state("c"), None);
+        state
+            .apply_dispatch("CHANNEL_DELETE", json!({"id":"d"}))
+            .unwrap();
+        assert_eq!(state.channel_read_state("d"), None);
+        assert!(state.channel_read_state("unknown").is_some());
     }
 }
