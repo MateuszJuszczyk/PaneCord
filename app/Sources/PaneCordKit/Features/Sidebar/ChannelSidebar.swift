@@ -187,6 +187,13 @@ struct DirectMessageList: View {
         VStack(spacing: 0) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
+                    Button { Task { await model.selectFriends() } } label: {
+                        Label("Friends", systemImage: "person.2")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .modifier(SidebarRowChrome(selected: model.showingFriends, height: LayoutMetrics.sidebarRow))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(model.showingFriends ? .isSelected : [])
                     ForEach(model.privateChannels) { dm in
                         let selected = model.selectedChannelID == dm.id
                         Button { Task { await model.select(channel: dm.id) } } label: {

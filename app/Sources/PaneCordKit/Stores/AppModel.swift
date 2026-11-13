@@ -128,6 +128,46 @@ public final class AppModel {
     }
     func stopAutoRead() { visibleReadWindow = nil; visibleReadTarget = nil; autoReadLoadingSelection = false; autoRead.reset() }
 
+    public private(set) var showingFriends = false
+    public private(set) var friends: [RelationshipEntry] = []
+    public private(set) var friendsLoading = false
+    @ObservationIgnored private(set) var friendsRefreshTask: Task<Void, Never>?
+    private var friendsGeneration: UInt64 = 0
+
+    private func loadFriends(ticket: UInt64) async {
+        guard ticket == friendsGeneration else { return }
+        friendsLoading = true
+        let result = await service.relationships()
+        guard ticket == friendsGeneration, !Task.isCancelled else { return }
+        friends = result; friendsLoading = false
+    }
+    public func refreshFriends() async {
+        friendsGeneration &+= 1
+        await loadFriends(ticket: friendsGeneration)
+    }
+    public func scheduleFriendsRefresh() {
+        friendsGeneration &+= 1
+        let ticket = friendsGeneration
+        friendsRefreshTask?.cancel()
+        friendsRefreshTask = Task { await loadFriends(ticket: ticket) }
+    }
+    public func resetFriends() {
+        friendsGeneration &+= 1; friendsRefreshTask?.cancel(); friendsRefreshTask = nil
+        friends = []; friendsLoading = false; showingFriends = false
+    }
+    public func selectFriends() async {
+        navigationIntent = UUID(); selectionGeneration += 1
+        let ticket = selectionGeneration
+        scope = .home
+        search.close()
+        showingFriends = true; selectedChannelID = nil; memberPresentation = nil
+        await service.selectMembers(guild: nil, channel: nil)
+        guard ticket == selectionGeneration, showingFriends else { return }
+        await service.activate(channel: nil)
+        guard ticket == selectionGeneration, showingFriends else { return }
+        await refreshFriends()
+    }
+
     public init(service: any DiscordClientService = MockDiscordClient(), persistsAppearance: Bool = true, typingLifetime: Duration = .seconds(9)) {
         self.service = service
         self.typingState = TypingStateStore(lifetime: typingLifetime)
@@ -338,6 +378,7 @@ public final class AppModel {
     public func discardUploadPayloads() { for timeline in timelines.values { timeline.discardUploadPayloads() } }
 
     public func handleSessionReset() {
+        resetFriends()
         beginNavigationIntent()
         stopAutoRead()
         readStates.reset()
@@ -430,6 +471,7 @@ public final class AppModel {
         searchNavigationGeneration += 1
         selectionGeneration += 1
         let generation = selectionGeneration
+        showingFriends = false
         scope = newScope
         selectedChannelID = nil
         memberPresentation = nil
@@ -496,6 +538,7 @@ public final class AppModel {
     }
 
     private func selectChannel(_ id: Snowflake, loadHistory: Bool = true) async {
+        showingFriends = false
         if case .guild(let guild) = scope, visibilityByGuild[guild]?[id] == .denied { return }
         selectionGeneration += 1
         let generation = selectionGeneration

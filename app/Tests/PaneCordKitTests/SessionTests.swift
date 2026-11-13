@@ -32,7 +32,7 @@ private final class AccountConnection: WsConnection, @unchecked Sendable {
     private let lock = NSLock()
     private var frames = [
         #"{"op":10,"d":{"heartbeat_interval":41250}}"#,
-        #"{"op":0,"s":1,"t":"READY","d":{"session_id":"fixture","user":{"id":"1"},"guilds":[{"id":"2","name":"Fixture Guild"}]}}"#
+        #"{"op":0,"s":1,"t":"READY","d":{"session_id":"fixture","user":{"id":"1"},"relationships":[{"id":"4","type":1,"user":{"id":"4","username":"friend"}}],"guilds":[{"id":"2","name":"Fixture Guild"}]}}"#
     ]
     private var pending: CheckedContinuation<WsFrame, any Error>?
     private var closed = false
@@ -73,7 +73,11 @@ private final class AccountConnection: WsConnection, @unchecked Sendable {
     #expect(model.selectedGuild?.name == "Fixture Guild")
     #expect(model.selectedChannel?.name == "general")
     #expect(model.selectedTimeline?.isLoaded == true)
+    await model.refreshFriends()
+    #expect(model.friends.map(\.id) == [4])
     session.signOut()
+    #expect(model.friends.isEmpty)
+    #expect(!model.showingFriends)
     #expect(session.model == nil)
     #expect(try credentials.load() == nil)
 }

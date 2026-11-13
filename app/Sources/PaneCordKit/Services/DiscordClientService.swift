@@ -9,6 +9,7 @@ public protocol DiscordClientService: Sendable {
     func readStates(ids: [Snowflake]) async throws -> [ChannelReadState]
     func acknowledge(channel: Snowflake, message: Snowflake) async throws
     func accountPresentation() async -> AccountPresentation?
+    func relationships() async -> [RelationshipEntry]
     func knownUsers(ids: [Snowflake]) async -> [User]
     func activate(channel: Snowflake?) async
     func currentUser() async throws -> User
@@ -146,4 +147,18 @@ public extension DiscordClientService {
 
 public extension DiscordClientService {
     func messagesAround(channel: Snowflake, message: Snowflake, limit: Int) async throws -> [Message] { throw MessageSearchError.notImplemented }
+}
+
+/// A relationship may precede its user profile or carry a future kind.
+public struct RelationshipEntry: Identifiable, Sendable {
+    public let id: Snowflake
+    public let kind: UInt64?
+    public let nickname: String?
+    public let user: User?
+    public init(id: Snowflake, kind: UInt64?, nickname: String?, user: User?) {
+        self.id = id; self.kind = kind; self.nickname = nickname; self.user = user
+    }
+}
+public extension DiscordClientService {
+    func relationships() async -> [RelationshipEntry] { [] }
 }

@@ -102,6 +102,7 @@ public final class AppSession {
         mediaPipeline.endAccount()
         EmojiStore.shared.clear()
         MediaViewer.shared.dismiss()
+        model?.resetFriends()
         model?.stopAutoRead()
         model?.clearTyping()
         model?.discardUploadPayloads()
@@ -246,6 +247,7 @@ public final class AppSession {
         if allReadStates || !readIDs.isEmpty {
             Task { await model.refreshReadStates(ids: readIDs, all: allReadStates) }
         }
+        if broad || allUsers || !userIDs.isEmpty { model.scheduleFriendsRefresh() }
         if broad || allUsers || privateChanged || !userIDs.isEmpty {
             let previous = projectionTask
             projectionTask = Task {

@@ -139,6 +139,9 @@ public actor CoreDiscordClient: DiscordClientService {
             Channel(id: c.id, guildID: guild, name: c.name, kind: .text, parentID: c.parentId, position: Int(c.position), topic: c.topic)
         }
     }
+    public func relationships() async -> [RelationshipEntry] {
+        client.projectedRelationships().map { RelationshipEntry(id: $0.userId, kind: $0.kind, nickname: $0.nickname, user: $0.user.map(Self.user)) }
+    }
     public func privateChannels() async throws -> [PrivateChannel] { Self.privateChannels(client.projectedPrivateChannels()) }
     private func notificationSettings(_ value: ChannelNotificationSettingsView) -> ChannelNotificationSettings {
         ChannelNotificationSettings(known: value.known, messageNotifications: value.messageNotifications, muted: value.muted, guildMessageNotifications: value.guildMessageNotifications, guildMuted: value.guildMuted)

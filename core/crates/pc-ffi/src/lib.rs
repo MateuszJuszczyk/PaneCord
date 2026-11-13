@@ -788,6 +788,10 @@ impl PaneClient {
             .filter_map(project_user)
             .collect()
     }
+    /// A single atomic read of relationships and any known profiles.
+    pub fn projected_relationships(&self) -> Vec<AccountRelationship> {
+        project_relationships(&self.account.relationships_snapshot())
+    }
     pub fn projected_private_channels(&self) -> Vec<AccountChannel> {
         project_account(&self.account.private_channel_snapshot()).private_channels
     }
@@ -1578,6 +1582,34 @@ fn rest_error(error: pc_http::Error, changes: &pc_store::ChangeHub) -> CoreError
         },
     }
 }
+#[derive(Clone, uniffi::Record)]
+pub struct AccountRelationship {
+    pub user_id: u64,
+    pub kind: Option<u64>,
+    pub nickname: Option<String>,
+    pub user: Option<AccountUser>,
+}
+
+fn project_relationships(snapshot: &pc_account::AccountSnapshot) -> Vec<AccountRelationship> {
+    let mut result: Vec<_> = snapshot
+        .relationships
+        .values()
+        .filter_map(|relationship| {
+            Some(AccountRelationship {
+                user_id: relationship.user_id.parse().ok()?,
+                kind: relationship.kind.map(|kind| kind.raw()),
+                nickname: relationship.nickname.clone(),
+                user: snapshot
+                    .users
+                    .get(&relationship.user_id)
+                    .and_then(project_user),
+            })
+        })
+        .collect();
+    result.sort_by_key(|relationship| relationship.user_id);
+    result
+}
+
 #[derive(Clone, uniffi::Record)]
 pub struct AccountUser {
     pub id: u64,
@@ -2784,6 +2816,49 @@ mod tests {
             ))))
         }
     }
+    #[test]
+    fn relationship_view_keeps_sparse_and_unknown_records_and_refreshes_presence() {
+        let account = pc_account::AccountState::default();
+        account
+            .apply_dispatch("RELATIONSHIP_ADD", serde_json::json!({"id":"2","type":99}))
+            .unwrap();
+        account
+            .apply_dispatch(
+                "RELATIONSHIP_ADD",
+                serde_json::json!({"id":"3","user":{"id":"3","username":"fixture"},"type":1}),
+            )
+            .unwrap();
+        let initial = project_relationships(&account.relationships_snapshot());
+        assert_eq!(initial.len(), 2);
+        assert_eq!(initial[0].kind, Some(99));
+        assert!(initial[0].user.is_none());
+        account
+            .apply_dispatch(
+                "RELATIONSHIP_UPDATE",
+                serde_json::json!({"id":"3","nickname":"Alias"}),
+            )
+            .unwrap();
+        account
+            .apply_dispatch(
+                "PRESENCE_UPDATE",
+                serde_json::json!({"user":{"id":"3"},"status":"online"}),
+            )
+            .unwrap();
+        let refreshed = project_relationships(&account.relationships_snapshot());
+        assert_eq!(refreshed[1].kind, Some(1));
+        assert_eq!(refreshed[1].nickname.as_deref(), Some("Alias"));
+        assert_eq!(
+            refreshed[1].user.as_ref().unwrap().status.as_deref(),
+            Some("online")
+        );
+        account
+            .apply_dispatch("RELATIONSHIP_REMOVE", serde_json::json!({"id":"2"}))
+            .unwrap();
+        assert_eq!(
+            project_relationships(&account.relationships_snapshot()).len(),
+            1
+        );
+    }
     #[tokio::test]
     async fn gateway_message_events_reach_open_channel_merged() {
         let client = PaneClient::new(
@@ -3272,6 +3347,9 @@ mod narrow_compatibility_tests {
         assert!(!narrow_event_fully_represented("PRESENCE_UPDATE", &[]));
         assert!(narrow_event_fully_represented("CHANNEL_DELETE", &private));
         for kind in [
+            "RELATIONSHIP_ADD",
+            "RELATIONSHIP_UPDATE",
+            "RELATIONSHIP_REMOVE",
             "GUILD_MEMBER_UPDATE",
             "READY_SUPPLEMENTAL",
             "USER_SETTINGS_UPDATE",

@@ -13,7 +13,9 @@ struct ChatView: View {
 
     var body: some View {
         Group {
-            if let channelID = model.selectedChannelID {
+            if model.showingFriends {
+                FriendsView()
+            } else if let channelID = model.selectedChannelID {
                 let timeline = model.timeline(for: channelID)
                 ZStack(alignment: .bottom) {
                     MessageListView(channelID: channelID, items: timeline.items, revision: timeline.revision, change: timeline.lastChange,

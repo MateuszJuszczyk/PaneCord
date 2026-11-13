@@ -103,6 +103,7 @@ public struct RootView: View {
                             }
                         }
                     }
+                    .disabled(model.showingFriends)
                     .help("Show Member List")
                 }
                 .background { ToolbarAlignment() }
@@ -184,9 +185,9 @@ public struct RootView: View {
     /// The inspector shows while either panel is wanted; closing it (drag) dismisses both.
     private var inspectorBinding: Binding<Bool> {
         Binding {
-            model.isMemberListVisible || model.search.isPanelVisible
+            !model.showingFriends && (model.isMemberListVisible || model.search.isPanelVisible)
         } set: { visible in
-            guard !visible else { return }
+            guard !visible, !model.showingFriends else { return }
             model.isMemberListVisible = false
             model.search.close()
         }
@@ -209,6 +210,7 @@ public struct RootView: View {
     }
 
     private var title: String {
+        if model.showingFriends { return "Friends" }
         if let channel = model.selectedChannel { return channel.name }
         if let dm = model.selectedPrivateChannel { return dm.displayName }
         return "PaneCord"

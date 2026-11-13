@@ -49,6 +49,11 @@ public actor MockDiscordClient: DiscordClientService {
         return [Channel(id: parent ^ 0x8000000000000000, guildID: guild, name: "example-thread", kind: .text, parentID: parent, position: 0)]
     }
 
+    public func relationships() async -> [RelationshipEntry] {
+        let users = Dictionary(world.dms.flatMap(\.recipients).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return users.values.sorted { $0.id < $1.id }.map { RelationshipEntry(id: $0.id, kind: 1, nickname: nil, user: $0) }
+    }
+
     public func privateChannels() async throws -> [PrivateChannel] {
         try await delay()
         #if DEBUG

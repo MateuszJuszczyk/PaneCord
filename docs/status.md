@@ -151,7 +151,7 @@ Lista wątków ma zakładki Active, Public archive i Joined private. Archiwa pob
 
 ## Fundamenty znajomych i rozmów głosowych
 
-Rdzeń przechowuje typowane relacje znajomych, blokad i oczekujących zaproszeń oraz łączy je ze znanymi użytkownikami i obecnością. Limit wynosi 10 000 relacji; nie ma jeszcze listy znajomych w interfejsie ani operacji zmieniających relacje. [Kontrakt](relationships-projection.md).
+Rdzeń przechowuje typowane relacje znajomych, blokad i oczekujących zaproszeń oraz łączy je ze znanymi użytkownikami i obecnością. Limit wynosi 10 000 relacji. Home ma już listę Friends z filtrami i znanymi profilami; przyciski zmieniające relacje pozostają do podłączenia. [Kontrakt](relationships-projection.md).
 
 Nowy `pc-voice` to niezależny, testowany offline koordynator sesji: kolejność zdarzeń dołączenia, timeout, heartbeat, wznowienie i bramka gotowości DAVE. Nie jest podłączony do aplikacji, nie implementuje DAVE, szyfrowania, UDP ani audio i nie umożliwia połączeń głosowych. Ograniczenia korelacji i przyszłego sterownika są w [kontrakcie](voice-state-machine.md).
 
@@ -162,3 +162,5 @@ Nowy `pc-voice` to niezależny, testowany offline koordynator sesji: kolejność
 Koordynator głosu rozróżnia epoki połączeń przy wznowieniu i epoki gotowości DAVE. Spóźnione sygnały nie mogą przywrócić gotowości po jej utracie; timeout/błąd zamyka sesję. Dziewięć testów offline pokrywa te przejścia, nadal bez rzeczywistego transportu i audio.
 
 Kodek `pc_voice::wire` ogranicza rozmiar tekstu i pól, dekoduje komunikaty v8 i koduje Identify/Resume/Heartbeat/Select Protocol. Klucze mają typ dokładnie 32-bajtowy, a Debug ich nie ujawnia. Kod nie obsługuje jeszcze ramek binarnych DAVE ani rzeczywistego połączenia. [Kontrakt](voice-wire.md).
+
+Widok Friends jest zintegrowany przez FFI i Core/Mock: Friends, Incoming, Outgoing, Blocked i Other, brakujące profile zachowane jako ID, kopiowanie ID i znane profile. Reset oraz wylogowanie czyszczą listę i odrzucają stare odczyty. Pełny zestaw aplikacji po integracji: 234 testy przeszły; wygląd i działanie na koncie pozostają niezweryfikowane. [Kontrakt](friends-list.md).
