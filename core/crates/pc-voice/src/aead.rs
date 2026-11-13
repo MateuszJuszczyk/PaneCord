@@ -22,6 +22,27 @@ impl From<PacketError> for Error {
         Self::Packet(value)
     }
 }
+/// Upstream clients use different suffix byte orders. The driver must choose
+/// the sender convention explicitly; authenticated nonce bytes remain opaque to AEAD.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CounterEncoding {
+    LittleEndian,
+    BigEndian,
+}
+impl CounterEncoding {
+    fn encode(self, value: u32) -> [u8; 4] {
+        match self {
+            Self::LittleEndian => value.to_le_bytes(),
+            Self::BigEndian => value.to_be_bytes(),
+        }
+    }
+    fn decode(self, value: [u8; 4]) -> u32 {
+        match self {
+            Self::LittleEndian => u32::from_le_bytes(value),
+            Self::BigEndian => u32::from_be_bytes(value),
+        }
+    }
+}
 enum Cipher {
     Aes(Box<Aes256Gcm>),
     XChaCha(XChaCha20Poly1305),
@@ -58,12 +79,14 @@ impl Cipher {
 pub struct Sender {
     cipher: Cipher,
     next: Option<u32>,
+    encoding: CounterEncoding,
 }
 impl Sender {
-    pub fn new(mode: Mode, key: TransportKey) -> Self {
+    pub fn new(mode: Mode, key: TransportKey, encoding: CounterEncoding) -> Self {
         Self {
             cipher: Cipher::new(mode, key),
             next: Some(0),
+            encoding,
         }
     }
     /// Encrypt a complete plaintext RTP packet; each attempted encryption consumes a nonce.
@@ -79,7 +102,7 @@ impl Sender {
         let header = packet::rtp_header(plaintext)?;
         let counter = self.next.ok_or(Error::Exhausted)?;
         self.next = counter.checked_add(1);
-        let suffix = counter.to_le_bytes();
+        let suffix = self.encoding.encode(counter);
         let mut body = header.remainder.to_vec();
         self.cipher
             .seal(suffix, header.associated_data, &mut body)?;
@@ -95,13 +118,15 @@ pub struct Receiver {
     cipher: Cipher,
     highest: Option<u32>,
     seen: u64,
+    encoding: CounterEncoding,
 }
 impl Receiver {
-    pub fn new(mode: Mode, key: TransportKey) -> Self {
+    pub fn new(mode: Mode, key: TransportKey, encoding: CounterEncoding) -> Self {
         Self {
             cipher: Cipher::new(mode, key),
             highest: None,
             seen: 0,
+            encoding,
         }
     }
     pub fn decrypt(&mut self, encrypted: &[u8]) -> Result<Vec<u8>, Error> {
@@ -111,7 +136,7 @@ impl Receiver {
         }
         let body_end = encrypted.len() - 4;
         let suffix: [u8; 4] = encrypted[body_end..].try_into().map_err(|_| Error::Size)?;
-        let counter = u32::from_le_bytes(suffix);
+        let counter = self.encoding.decode(suffix);
         let mut body = encrypted[header.associated_data.len()..body_end].to_vec();
         self.cipher
             .open(suffix, header.associated_data, &mut body)?;
@@ -194,8 +219,8 @@ mod tests {
     #[test]
     fn packets_authentication_and_replay() {
         for mode in modes() {
-            let mut s = Sender::new(mode, key());
-            let mut r = Receiver::new(mode, key());
+            let mut s = Sender::new(mode, key(), CounterEncoding::LittleEndian);
+            let mut r = Receiver::new(mode, key(), CounterEncoding::LittleEndian);
             let plain = packet();
             let first = s.encrypt(&plain).unwrap();
             let second = s.encrypt(&plain).unwrap();
@@ -241,8 +266,8 @@ mod tests {
     fn replay_window_boundary_and_invalid_plaintext_do_not_poison_state() {
         for mode in modes() {
             let plain = packet();
-            let mut sender = Sender::new(mode, key());
-            let mut receiver = Receiver::new(mode, key());
+            let mut sender = Sender::new(mode, key(), CounterEncoding::LittleEndian);
+            let mut receiver = Receiver::new(mode, key(), CounterEncoding::LittleEndian);
             let frames: Vec<_> = (0..=65).map(|_| sender.encrypt(&plain).unwrap()).collect();
             // A valid tag does not make malformed plaintext a valid RTP packet.
             let mut bad_plain = plain.clone();
@@ -268,6 +293,21 @@ mod tests {
             assert_eq!(receiver.decrypt(&frames[2]).unwrap(), plain); // 63 behind remains valid.
             assert_eq!(receiver.decrypt(&frames[2]), Err(Error::Replay));
             assert_eq!(receiver.decrypt(&frames[0]), Err(Error::Replay));
+        }
+    }
+    #[test]
+    fn explicit_counter_conventions_survive_byte_boundary() {
+        for mode in modes() {
+            for encoding in [CounterEncoding::LittleEndian, CounterEncoding::BigEndian] {
+                let mut sender = Sender::new(mode, key(), encoding);
+                let mut receiver = Receiver::new(mode, key(), encoding);
+                let plain = packet();
+                for counter in 0..=256 {
+                    let encrypted = sender.encrypt(&plain).unwrap();
+                    assert_eq!(&encrypted[encrypted.len() - 4..], &encoding.encode(counter));
+                    assert_eq!(receiver.decrypt(&encrypted).unwrap(), plain);
+                }
+            }
         }
     }
 }
