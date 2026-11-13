@@ -120,7 +120,7 @@ final class MediaPipeline: @unchecked Sendable {
 
     private let memory = NSCache<NSString, DecodedImage>()
     private var memoryPressure: DispatchSourceMemoryPressure?
-    private let session: URLSession
+    private let sessionConfiguration: URLSessionConfiguration
     private let decodeQueue: OperationQueue = {
         let queue = OperationQueue()
         queue.maxConcurrentOperationCount = 4
@@ -212,7 +212,11 @@ final class MediaPipeline: @unchecked Sendable {
         config.timeoutIntervalForResource = 60
         config.urlCache = nil
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        session = injectedSession ?? URLSession(configuration: config, delegate: MediaRedirectPolicy(), delegateQueue: nil)
+        sessionConfiguration = injectedSession?.configuration ?? config
+        sessionConfiguration.urlCache = nil
+        sessionConfiguration.httpCookieStorage = nil
+        sessionConfiguration.httpShouldSetCookies = false
+        sessionConfiguration.urlCredentialStorage = nil
         downloadSlots = MediaDownloadSlots(limit: downloadLimit)
         memory.totalCostLimit = 64 * 1024 * 1024
         memory.countLimit = 600
@@ -558,18 +562,11 @@ final class MediaPipeline: @unchecked Sendable {
     private func performDownload(_ url: URL, limit: Int) async -> Download {
         guard !Task.isCancelled else { return .failed }
         if let downloader { return await downloader(url, limit).map(Download.data) ?? .failed }
-        do {
-            let (bytes, response) = try await session.bytes(from: url)
-            guard let http = response as? HTTPURLResponse, let final = http.url, Self.allowed(final) else { return .failed }
-            if http.statusCode == 403 || http.statusCode == 404 { return .expired }
-            guard (200..<300).contains(http.statusCode), response.expectedContentLength <= Int64(limit) else { return .failed }
-            var data = Data()
-            for try await byte in bytes {
-                guard data.count < limit, !Task.isCancelled else { return .failed }
-                data.append(byte)
-            }
-            return .data(data)
-        } catch { return .failed }
+        switch await BoundedMediaDownload.fetch(url, limit: limit, configuration: sessionConfiguration) {
+        case .data(let data): return .data(data)
+        case .expired: return .expired
+        case .failed: return .failed
+        }
     }
 
     /// Applies known fresh signatures and pre-emptively refreshes expired attachment URLs.
@@ -704,12 +701,5 @@ private final class DiskCache: MediaDiskStore, @unchecked Sendable {
             try? FileManager.default.removeItem(at: url)
             total -= size
         }
-    }
-}
-
-private final class MediaRedirectPolicy: NSObject, URLSessionTaskDelegate {
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        completionHandler(request.url.map { MediaPipeline.allowed($0) } == true ? request : nil)
     }
 }
