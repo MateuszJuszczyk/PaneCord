@@ -58,7 +58,7 @@ Użytkownik potwierdził, że brak avatarów, ikon, folderów, kolejności DM i 
 
 Interfejs powstał najpierw na danych mock. Niedostępne kontrolki są wyłączone z pomocą; część prezentacji działa tylko na danych demonstracyjnych (`MockDiscordClient`, używany w testach). **Ich obecność nie oznacza obsługi funkcji.**
 
-- **Niedostępne kontrolki:** mikrofon/deafen, upload/gift/emoji, Add Server i voice play są wyłączone z podpowiedzią. Nie ma obsługi voice.
+- **Niedostępne kontrolki:** mikrofon/deafen, upload/gift, Add Server i voice play są wyłączone z podpowiedzią. Nie ma obsługi voice.
 - **Tylko mock:** interakcje reakcji, wskaźnik „pisze…” (symulowany wyłącznie dla mocka), liczniki nieprzeczytanych i wzmianek. Znaczniki nieprzeczytanych nie są jeszcze wyliczane. Lista członków jest podłączona jako częściowe okno pierwszych 100 pozycji; nie oznacza pełnej synchronizacji całej gildii. Spóźnione pierwsze zdarzenie poprzedniego kanału w tej samej gildii nie ma jednoznacznego identyfikatora korelacji.
 - **Wyszukiwanie wiadomości:** prawdziwy klient jest podłączony do HTTP i FFI. Wyniki zawierają wyłącznie trafienia, paginacja liczy grupy odpowiedzi serwera, a oczekiwanie na indeksowanie jest ograniczone i anulowalne. Filtry przyjmują ID; nazwy użytkowników są rozwiązywane tylko z bieżącego użytkownika i odbiorców DM. Niejednoznaczna lub nieznana nazwa powoduje komunikat. Kliknięcie wyniku lub przypiętej wiadomości ładuje ograniczone okno kontekstu dla znanego kanału, DM lub zapisanego wątku; nieznany cel albo brak wiadomości daje błąd. Kontekst jest tylko do odczytu, bez paginacji naprzód; powrót do najnowszych wymaga udanego odświeżenia. [Szczegóły](message-jump.md). Endpointy nie zostały zweryfikowane na żywym koncie. Lupa rozwija pole; utrata fokusu je zwija, zachowując zapytanie i wyniki. Historyczna kontrola mock light/dark układu toolbara obejmowała sidebar, inspektor i zmianę rozmiaru; nie potwierdza późniejszych zmian B5/B6 ani działania na koncie.
 
@@ -128,3 +128,7 @@ B7 ma committed fundament rdzenia/FFI: lokalna projekcja gildii i `ChannelsChang
 ### Skok do wiadomości
 
 Wyniki wyszukiwania i przypięcia otwierają kontekst znanej wiadomości, przewijają do wiersza i chwilowo go zaznaczają. Kontekst nie dopisuje nowego końca rozmowy przez lukę; powrót do najnowszych wiadomości wznawia pisanie. Brak celu lub metadanych kanału daje błąd i możliwość ponowienia. Szczegóły: [message-jump.md](message-jump.md). Natywne przewijanie pozostaje niezweryfikowane ręcznie.
+
+### Narzędzia emoji
+
+Menu emoji pozwala jawnie zamienić wpisane emoji niestandardowe na zwykłe linki CDN w szkicu. Nie jest to picker ani przyznanie uprawnień Nitro. Kod, spoilery i linki Markdown blokują konwersję; szczegóły i zakres testów są w [emoji-links.md](emoji-links.md).

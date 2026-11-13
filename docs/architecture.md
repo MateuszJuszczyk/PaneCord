@@ -92,7 +92,7 @@ What is actually emitted today:
 | `Reset` | READY applied atomically to `NavigationStore` (new epoch) |
 | `AccountInvalidated` | Coalesced invalidation after settings, presence, profile, guild and DM updates. Swift refreshes metadata without rebuilding navigation selection. |
 | `GuildListInvalidated` | after READY |
-| `ChannelsChanged { guild }` | Guild channel/thread projection invalidation; core/FFI foundation exists, Swift adapter integration is in progress |
+| `ChannelsChanged { guild }` | Guild channel/thread projection invalidation consumed by the Swift adapter with local rereads and REST fallback |
 | `Messages { channel, ops }` | Full `Upsert` after create/update/reaction events and `Remove` after deletes for currently open channels |
 | `AuthInvalid` | gateway close 4004 or REST 401 |
 | `SessionInvalid { reason }` | READY could not be decoded, or the gateway task stopped with an error |
@@ -127,7 +127,7 @@ The token is passed to Swift once (in `QrLoginEvent.Completed`) so it can be sto
 
 ## Swift app
 
-- `AppSession` (`@MainActor @Observable`) runs sign-in, restore and sign-out, and a long-lived loop over `next_changes()`. It handles Reset/epoch transitions, `Connection`, account/guild invalidations, ordered `Messages` upsert/remove batches for the selected channel, `AuthInvalid` and `SessionInvalid`. B7 `ChannelsChanged` consumption is pending Swift adapter integration; remaining unused variants are ignored.
+- `AppSession` (`@MainActor @Observable`) runs sign-in, restore and sign-out, and a long-lived loop over `next_changes()`. It handles Reset/epoch transitions, `Connection`, account/guild invalidations, ordered `Messages` upsert/remove batches for the selected channel, `AuthInvalid` and `SessionInvalid`. It consumes `ChannelsChanged` through scoped projection refreshes and coalesces narrow account deltas; remaining unused variants are ignored.
 - `AppModel` holds navigation state; `CoreDiscordClient` (an actor) adapts `PaneClient` to `DiscordClientService`. Guilds come from the READY snapshot, channels are loaded over REST when a guild is opened in this baseline. Member presentation uses the matching partial projected list; opcode 37 subscribes to the first 100 slots of the selected channel, not a complete guild member list.
 - `ChannelTimeline` pages history 50 messages at a time, coalesces concurrent "load older" requests, refreshes the newest window when a cached channel is reopened, and keeps gateway messages that arrive while a REST page is loading.
 - **Message list:** `MessageListView` is an `NSViewRepresentable` over an **`NSTableView`** with explicit, cached row heights and scroll-anchor restoration when history is prepended. Rows are SwiftUI views in `NSHostingView`. (`plan.md` D8 originally planned `NSCollectionView`.)
