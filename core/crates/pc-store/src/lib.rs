@@ -45,6 +45,7 @@ pub enum Change {
     GuildListInvalidated,
     AccountInvalidated,
     UsersChanged { ids: Vec<u64>, all: bool },
+    ReadStatesChanged { ids: Vec<u64>, all: bool },
     PrivateChannelsChanged,
     ChannelListInvalidated { guild: Option<u64> },
     ChannelsChanged { guild: u64 },
@@ -79,6 +80,7 @@ impl ChangeHub {
         if s.closed {
             return;
         }
+        let read_states = matches!(&change, Change::ReadStatesChanged { .. });
         match change {
             Change::Reset => {
                 s.pending.clear();
@@ -94,16 +96,24 @@ impl ChangeHub {
                     s.pending.push(change);
                 }
             }
-            Change::UsersChanged { ids, all } => {
+            Change::UsersChanged { ids, all } | Change::ReadStatesChanged { ids, all } => {
                 const LIMIT: usize = 256;
-                if let Some(Change::UsersChanged {
-                    ids: old,
-                    all: overflow,
-                }) = s
-                    .pending
-                    .iter_mut()
-                    .find(|c| matches!(c, Change::UsersChanged { .. }))
-                {
+                if let Some(
+                    Change::UsersChanged {
+                        ids: old,
+                        all: overflow,
+                    }
+                    | Change::ReadStatesChanged {
+                        ids: old,
+                        all: overflow,
+                    },
+                ) = s.pending.iter_mut().find(|c| {
+                    if read_states {
+                        matches!(c, Change::ReadStatesChanged { .. })
+                    } else {
+                        matches!(c, Change::UsersChanged { .. })
+                    }
+                }) {
                     if all {
                         *overflow = true;
                         old.clear();
@@ -137,9 +147,16 @@ impl ChangeHub {
                     if overflow {
                         unique.clear();
                     }
-                    s.pending.push(Change::UsersChanged {
-                        ids: unique,
-                        all: overflow,
+                    s.pending.push(if read_states {
+                        Change::ReadStatesChanged {
+                            ids: unique,
+                            all: overflow,
+                        }
+                    } else {
+                        Change::UsersChanged {
+                            ids: unique,
+                            all: overflow,
+                        }
                     });
                 }
             }
@@ -479,6 +496,46 @@ impl NavigationStore {
 mod navigation_tests {
     use super::*;
     use serde_json::json;
+    #[tokio::test]
+    async fn read_state_deltas_merge_overflow_and_reset() {
+        let hub = ChangeHub::default();
+        hub.push(Change::ReadStatesChanged {
+            ids: vec![1, 1, 2],
+            all: false,
+        });
+        hub.push(Change::ReadStatesChanged {
+            ids: vec![2, 3],
+            all: false,
+        });
+        assert_eq!(
+            hub.next().await.unwrap().changes,
+            vec![Change::ReadStatesChanged {
+                ids: vec![1, 2, 3],
+                all: false
+            }]
+        );
+        hub.push(Change::ReadStatesChanged {
+            ids: (0..257).collect(),
+            all: false,
+        });
+        hub.push(Change::ReadStatesChanged {
+            ids: vec![300],
+            all: false,
+        });
+        assert_eq!(
+            hub.next().await.unwrap().changes,
+            vec![Change::ReadStatesChanged {
+                ids: vec![],
+                all: true
+            }]
+        );
+        hub.push(Change::ReadStatesChanged {
+            ids: vec![4],
+            all: false,
+        });
+        hub.reset_epoch(|_, _| {});
+        assert_eq!(hub.next().await.unwrap().changes, vec![Change::Reset]);
+    }
     #[tokio::test]
     async fn account_deltas_coalesce_bound_and_reset() {
         let hub = ChangeHub::default();

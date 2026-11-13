@@ -82,6 +82,34 @@ fn project_channel_notifications(
     }
 }
 
+/// One result per requested channel; `known` distinguishes a missing entry from empty fields.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ChannelReadStateView {
+    pub channel_id: u64,
+    pub known: bool,
+    pub last_message_id: Option<u64>,
+    pub mention_count: Option<u64>,
+    pub flags: Option<u64>,
+    pub last_pin_timestamp: Option<String>,
+    pub last_viewed: Option<u64>,
+}
+fn project_read_state(
+    channel_id: u64,
+    state: Option<pc_account::ChannelReadState>,
+) -> ChannelReadStateView {
+    let known = state.is_some();
+    let state = state.unwrap_or_default();
+    ChannelReadStateView {
+        channel_id,
+        known,
+        last_message_id: state.last_message_id.and_then(|id| id.parse().ok()),
+        mention_count: state.mention_count,
+        flags: state.flags,
+        last_pin_timestamp: state.last_pin_timestamp,
+        last_viewed: state.last_viewed,
+    }
+}
+
 #[derive(uniffi::Record)]
 pub struct SearchRequest {
     pub content: Option<String>,
@@ -114,6 +142,7 @@ pub enum Change {
     GuildListInvalidated,
     AccountInvalidated,
     UsersChanged { ids: Vec<u64>, all: bool },
+    ReadStatesChanged { ids: Vec<u64>, all: bool },
     PrivateChannelsChanged,
     ChannelListInvalidated { guild: Option<u64> },
     ChannelsChanged { guild: u64 },
@@ -807,6 +836,33 @@ impl PaneClient {
         // Closed channels miss events; a stale merge base would show wrong reactions.
         self.messages.lock().unwrap().forget_channel(channel);
     }
+    /// At most 256 IDs per call, preserving input order and duplicates.
+    pub fn channel_read_states(
+        &self,
+        ids: Vec<u64>,
+    ) -> Result<Vec<ChannelReadStateView>, CoreError> {
+        if ids.len() > 256 {
+            return Err(CoreError::InvalidState {
+                message: "At most 256 channel IDs per call".into(),
+            });
+        }
+        Ok(ids
+            .into_iter()
+            .map(|id| project_read_state(id, self.account.channel_read_state(&id.to_string())))
+            .collect())
+    }
+    /// Server success does not mutate the projection; gateway updates remain authoritative.
+    pub async fn acknowledge_message(&self, channel: u64, message: u64) -> Result<(), CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.acknowledge_message(channel, message)
+                .await
+                .map_err(|e| rest_error(e, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     pub async fn account_user(&self) -> Result<AccountUser, CoreError> {
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
@@ -1423,6 +1479,34 @@ fn account_delta(
     v: &serde_json::Value,
 ) -> Vec<pc_store::Change> {
     let mut changes = Vec::new();
+    if matches!(kind, "MESSAGE_ACK" | "CHANNEL_DELETE" | "THREAD_DELETE") {
+        let key = if kind == "MESSAGE_ACK" {
+            "channel_id"
+        } else {
+            "id"
+        };
+        if let Some(id) = v
+            .get(key)
+            .and_then(|id| id.as_str())
+            .and_then(|id| id.parse().ok())
+        {
+            changes.push(pc_store::Change::ReadStatesChanged {
+                ids: vec![id],
+                all: false,
+            });
+        } else {
+            changes.push(pc_store::Change::ReadStatesChanged {
+                ids: vec![],
+                all: true,
+            });
+        }
+    } else if kind == "GUILD_DELETE" && v.get("unavailable").and_then(|v| v.as_bool()) != Some(true)
+    {
+        changes.push(pc_store::Change::ReadStatesChanged {
+            ids: vec![],
+            all: true,
+        });
+    }
     let user_id = match kind {
         "PRESENCE_UPDATE" => v
             .get("user")
@@ -1758,6 +1842,53 @@ fn project_account(snapshot: &pc_account::AccountSnapshot) -> AccountProjection 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn read_state_projection_and_event_classification() {
+        let unknown = project_read_state(3, None);
+        assert!(!unknown.known);
+        assert_eq!(unknown.mention_count, None);
+        let view = project_read_state(
+            3,
+            Some(pc_account::ChannelReadState {
+                last_message_id: Some("42".into()),
+                mention_count: Some(7),
+                flags: Some(128),
+                last_pin_timestamp: Some("date".into()),
+                last_viewed: Some(9),
+            }),
+        );
+        assert!(view.known);
+        assert_eq!(
+            (
+                view.last_message_id,
+                view.mention_count,
+                view.flags,
+                view.last_viewed
+            ),
+            (Some(42), Some(7), Some(128), Some(9))
+        );
+        let account = pc_account::AccountState::default();
+        for (kind, payload) in [
+            ("MESSAGE_ACK", serde_json::json!({"channel_id":"3"})),
+            ("THREAD_DELETE", serde_json::json!({"id":"3"})),
+            ("CHANNEL_DELETE", serde_json::json!({"id":"3"})),
+        ] {
+            assert!(account_delta(&account, kind, &payload).contains(
+                &pc_store::Change::ReadStatesChanged {
+                    ids: vec![3],
+                    all: false
+                }
+            ));
+        }
+        assert!(
+            account_delta(&account, "GUILD_DELETE", &serde_json::json!({"id":"2"})).contains(
+                &pc_store::Change::ReadStatesChanged {
+                    ids: vec![],
+                    all: true
+                }
+            )
+        );
+    }
     struct ControlledSocket(tokio::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<WsFrame>>);
     #[async_trait::async_trait]
     impl WsConnection for ControlledSocket {
@@ -1980,6 +2111,51 @@ mod tests {
         http.entered.notified().await;
         client.cancel_requests();
         assert!(matches!(request.await.unwrap(), Err(CoreError::Cancelled)));
+    }
+    #[tokio::test]
+    async fn acknowledgement_auth_success_and_cancel() {
+        let (client, http, release) = gated_client();
+        let request_client = client.clone();
+        let request = tokio::spawn(async move { request_client.acknowledge_message(3, 10).await });
+        http.entered.notified().await;
+        {
+            let guard = http.request.lock().unwrap();
+            let sent = guard.as_ref().unwrap();
+            assert!(sent.url.ends_with("/channels/3/messages/10/ack"));
+            assert!(sent.headers.iter().any(
+                |h| h.name.eq_ignore_ascii_case("authorization") && h.value == "fixture-token"
+            ));
+        }
+        release.send(b"{}".to_vec()).unwrap();
+        assert!(request.await.unwrap().is_ok());
+        assert!(!client.channel_read_states(vec![3]).unwrap()[0].known);
+        assert!(client.channel_read_states(vec![1; 257]).is_err());
+        let (client, http, _release) = gated_client();
+        let request_client = client.clone();
+        let request = tokio::spawn(async move { request_client.acknowledge_message(3, 10).await });
+        http.entered.notified().await;
+        client.cancel_requests();
+        assert!(matches!(request.await.unwrap(), Err(CoreError::Cancelled)));
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            Arc::new(ErrorHttp),
+            Arc::new(Ws),
+        );
+        assert!(matches!(
+            client.acknowledge_message(3, 10).await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        assert!(matches!(
+            client.acknowledge_message(3, 10).await,
+            Err(CoreError::AuthInvalid)
+        ));
     }
     struct ErrorHttp;
     #[async_trait::async_trait]
@@ -2336,7 +2512,13 @@ mod tests {
         );
         assert_eq!(
             account_delta(&account, "CHANNEL_DELETE", &json!({"id":"10"})),
-            vec![pc_store::Change::PrivateChannelsChanged]
+            vec![
+                pc_store::Change::ReadStatesChanged {
+                    ids: vec![10],
+                    all: false
+                },
+                pc_store::Change::PrivateChannelsChanged
+            ]
         );
         assert!(
             account_delta(
@@ -2551,6 +2733,7 @@ fn convert_change(v: pc_store::Change, p: &Projector<'_>) -> Change {
         pc_store::Change::GuildListInvalidated => Change::GuildListInvalidated,
         pc_store::Change::AccountInvalidated => Change::AccountInvalidated,
         pc_store::Change::UsersChanged { ids, all } => Change::UsersChanged { ids, all },
+        pc_store::Change::ReadStatesChanged { ids, all } => Change::ReadStatesChanged { ids, all },
         pc_store::Change::PrivateChannelsChanged => Change::PrivateChannelsChanged,
         pc_store::Change::ChannelsChanged { guild } => Change::ChannelsChanged { guild },
         pc_store::Change::ChannelListInvalidated { guild } => {

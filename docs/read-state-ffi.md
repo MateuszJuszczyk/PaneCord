@@ -1,0 +1,9 @@
+# Read-state FFI contract
+
+`PaneClient.channel_read_states(ids: Vec<u64>) -> Result<Vec<ChannelReadStateView>, CoreError>` accepts at most 256 channel IDs (larger requests return `InvalidState`). It returns one entry per input, in order, including duplicates. Each view has `channel_id`, `known`, and optional `last_message_id`, `mention_count`, `flags`, `last_pin_timestamp`, and `last_viewed`. `known = false` means no entry is retained; all its fields are absent. An absent field in a known entry is also unknown. Raw flags retain unknown bits. The batch consists of individually locked reads, not an atomic snapshot.
+
+`Change::ReadStatesChanged { ids: Vec<u64>, all: bool }` invalidates cached views. IDs merge and deduplicate up to 256; overflow or an all-invalidation clears IDs and sets `all`. Re-read affected visible channels, or all cached channels when `all` is true. MESSAGE_ACK and channel/thread deletion invalidate their channel; permanent guild deletion invalidates all. READY emits the existing `Reset`, which discards pending changes and requires all projections to be re-read. Existing changes remain available.
+
+`PaneClient.acknowledge_message(channel: u64, message: u64) -> Result<(), CoreError>` uses the authenticated session HTTP client. Success reports server acceptance only; it does not alter the projection or synthesize a change. Gateway events remain authoritative. `cancel_requests` and shutdown cancel in-flight requests; errors use existing `CoreError` mapping. Callers must select an appropriate message and must not use this primitive to move a marker backwards. No local read or mention automations are implemented: even a present mention count is the last server-projected value, not a claim of current unread state. See [projection](read-state-projection.md) and [HTTP](read-ack-http.md) for protocol limitations.
+
+These are Rust UniFFI declarations; generated Swift bindings and unread UI are separate integration work.
