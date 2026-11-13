@@ -160,3 +160,5 @@ Nowy `pc-voice` to niezależny, testowany offline koordynator sesji: kolejność
 `pc-http` udostępnia pojedyncze jawne operacje: wyślij/zaakceptuj zaproszenie, usuń relację/anuluj/odblokuj, zablokuj i otwórz DM. To prymitywy HTTP, bez przycisków ani adaptera FFI. Akceptacja wymaga potwierdzenia aktualnej relacji incoming przez przyszłego wywołującego; sukces HTTP nie tworzy lokalnego stanu relacji. Błąd transportu ma niejednoznaczny wynik i nie jest automatycznie ponawiany. [Kontrakt i ograniczenia](relationship-http.md).
 
 Koordynator głosu rozróżnia epoki połączeń przy wznowieniu i epoki gotowości DAVE. Spóźnione sygnały nie mogą przywrócić gotowości po jej utracie; timeout/błąd zamyka sesję. Dziewięć testów offline pokrywa te przejścia, nadal bez rzeczywistego transportu i audio.
+
+Kodek `pc_voice::wire` ogranicza rozmiar tekstu i pól, dekoduje komunikaty v8 i koduje Identify/Resume/Heartbeat/Select Protocol. Klucze mają typ dokładnie 32-bajtowy, a Debug ich nie ujawnia. Kod nie obsługuje jeszcze ramek binarnych DAVE ani rzeczywistego połączenia. [Kontrakt](voice-wire.md).

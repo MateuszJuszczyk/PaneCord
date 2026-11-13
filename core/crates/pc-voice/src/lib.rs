@@ -1,6 +1,8 @@
 //! Offline voice control state machine. It performs no I/O or cryptography.
 use std::fmt;
 
+pub mod wire;
+
 /// A credential whose debug representation never exposes its contents.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Secret(String);
@@ -13,6 +15,15 @@ impl Secret {
     }
 }
 impl fmt::Debug for Secret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("[REDACTED]")
+    }
+}
+
+/// Fixed-size transport material; debug output never exposes key bytes.
+#[derive(Clone, PartialEq, Eq)]
+pub struct TransportKey(pub [u8; 32]);
+impl fmt::Debug for TransportKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("[REDACTED]")
     }
@@ -96,6 +107,7 @@ pub enum Effect {
         guild: u64,
         session: Secret,
         token: Secret,
+        seq_ack: Option<u64>,
     },
     Heartbeat {
         generation: u64,
@@ -163,7 +175,7 @@ pub enum Input {
         generation: u64,
         socket_epoch: u64,
         mode: Mode,
-        key: Secret,
+        key: TransportKey,
         dave_version: u16,
     },
     DaveReady {
@@ -406,6 +418,7 @@ impl VoiceMachine {
                             socket_epoch,
                             generation,
                             guild: t.guild,
+                            seq_ack: self.seq,
                             session,
                             token,
                         });
@@ -464,14 +477,14 @@ impl VoiceMachine {
                 generation,
                 socket_epoch,
                 mode,
-                key,
+                key: _,
                 dave_version,
             } if generation == self.generation
                 && self.socket
                 && socket_epoch == self.socket_epoch
                 && self.phase == Phase::Describing =>
             {
-                if Some(mode) != self.mode || key.expose().len() != 32 {
+                if Some(mode) != self.mode {
                     self.fail(Failure::Protocol, &mut out);
                 } else if !self.target.unwrap().stage && dave_version == 0 {
                     self.fail(Failure::DaveRequired, &mut out);
@@ -552,9 +565,7 @@ impl VoiceMachine {
                 && self.socket
                 && socket_epoch == self.socket_epoch =>
             {
-                if self.seq.is_none_or(|s| seq > s) {
-                    self.seq = Some(seq);
-                }
+                self.seq = Some(seq);
             }
             Input::Disconnected {
                 generation,
@@ -704,7 +715,7 @@ mod tests {
             generation: 1,
             socket_epoch: 1,
             mode: Mode::Aes256GcmRtpSize,
-            key: Secret::new("01234567890123456789012345678901"),
+            key: TransportKey(*b"01234567890123456789012345678901"),
             dave_version: version,
         }
     }
@@ -868,7 +879,7 @@ mod tests {
                 generation: 1,
                 socket_epoch: 1,
                 mode: Mode::XChaCha20Poly1305RtpSize,
-                key: Secret::new("01234567890123456789012345678901"),
+                key: TransportKey(*b"01234567890123456789012345678901"),
                 dave_version: 1,
             },
         );
@@ -885,6 +896,16 @@ mod tests {
                 dave_epoch: 1,
             },
         );
+        for seq in [u16::MAX as u64, 0] {
+            m.step(
+                7,
+                Input::Sequence {
+                    generation: 1,
+                    socket_epoch: 1,
+                    seq,
+                },
+            );
+        }
         let e = m.step(
             8,
             Input::Disconnected {
@@ -904,7 +925,13 @@ mod tests {
                 interval_ms: 10,
             },
         );
-        assert!(e.iter().any(|x| matches!(x, Effect::Resume { .. })));
+        assert!(e.iter().any(|x| matches!(
+            x,
+            Effect::Resume {
+                seq_ack: Some(0),
+                ..
+            }
+        )));
         let e = m.step(
             10,
             Input::Resumed {
