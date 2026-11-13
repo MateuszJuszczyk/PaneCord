@@ -1,3 +1,5 @@
+import Foundation
+
 import Testing
 @testable import PaneCordDave
 
@@ -25,4 +27,18 @@ import Testing
     }
     #expect(throws: DaveError.invalidGroupID) { try session.initialize(version: DaveSession.maximumProtocolVersion, groupID: 0, userID: "1") }
     #expect(throws: DaveError.notInitialized) { try session.marshalledKeyPackage() }
+}
+
+@Test func malformedSignalingFailsClosedAndBoundsInputs() throws {
+    let session = try DaveSession()
+    #expect(throws: DaveError.notInitialized) { try session.setExternalSender(Data([1])) }
+    try session.initialize(version: DaveSession.maximumProtocolVersion, groupID: 1, userID: "1")
+    #expect(throws: DaveError.invalidInput) { try session.setExternalSender(Data()) }
+    #expect(throws: DaveError.invalidInput) { try session.processProposals(Data(repeating: 1, count: 1_048_577)) }
+    #expect(throws: DaveError.operationFailed) { try session.setExternalSender(Data([0xff])) }
+    #expect(throws: DaveError.operationFailed) { try session.processProposals(Data([0xff])) }
+    try session.initialize(version: DaveSession.maximumProtocolVersion, groupID: 1, userID: "1")
+    try session.addRecognizedUser("2")
+    session.reset()
+    #expect(throws: DaveError.notInitialized) { try session.removeRecognizedUser("2") }
 }
