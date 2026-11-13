@@ -1,0 +1,4 @@
+module CDave [system] {
+    header "shim.h"
+    export *
+}
