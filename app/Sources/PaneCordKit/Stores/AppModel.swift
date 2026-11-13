@@ -14,6 +14,33 @@ public final class AppModel {
     public let service: any DiscordClientService
     @ObservationIgnored private let readStates = ReadStateStore()
     public var canMarkScopeRead: Bool { !service.supportsReadStates }
+    public enum ChannelReadAction: Equatable { case idle, pending, accepted, failed }
+    public private(set) var channelReadAction: ChannelReadAction = .idle
+    public var canMarkSelectedChannelRead: Bool {
+        guard service.supportsReadStates, channelReadAction != .pending,
+              let id = selectedChannelID,
+              let latest = selectedChannel?.latestMessageID ?? selectedPrivateChannel?.latestMessageID,
+              let state = readStates.states[id], state.known,
+              let acknowledged = state.acknowledgedID else { return false }
+        return latest > acknowledged
+    }
+
+    public func markSelectedChannelRead() async {
+        guard canMarkSelectedChannelRead, let id = selectedChannelID,
+              let latest = selectedChannel?.latestMessageID ?? selectedPrivateChannel?.latestMessageID else { return }
+        let generation = selectionGeneration
+        channelReadAction = .pending
+        do {
+            try await service.acknowledge(channel: id, message: latest)
+            guard selectionGeneration == generation, selectedChannelID == id else { return }
+            await refreshReadStates(ids: [id])
+            guard selectionGeneration == generation, selectedChannelID == id else { return }
+            channelReadAction = .accepted
+        } catch {
+            guard selectionGeneration == generation, selectedChannelID == id else { return }
+            channelReadAction = .failed
+        }
+    }
     public private(set) var loadError: String?
     public private(set) var isBootstrapping = false
     public private(set) var currentUser: User?
@@ -44,7 +71,9 @@ public final class AppModel {
 
     @ObservationIgnored private var accountRefreshGeneration: UInt64 = 0
     @ObservationIgnored private var resetGeneration: UInt64 = 0
-    @ObservationIgnored private var selectionGeneration: UInt64 = 0
+    @ObservationIgnored private var selectionGeneration: UInt64 = 0 {
+        didSet { channelReadAction = .idle }
+    }
     @ObservationIgnored private var searchNavigationGeneration: UInt64 = 0
     @ObservationIgnored private var channelReadGeneration: UInt64 = 0
     private var guildReadGenerations: [Snowflake: UInt64] = [:]

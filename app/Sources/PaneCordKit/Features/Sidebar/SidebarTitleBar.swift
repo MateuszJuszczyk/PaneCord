@@ -62,6 +62,17 @@ private struct SidebarMoreMenu: View {
 
     var body: some View {
         Menu {
+            Button(model.channelReadAction == .failed ? "Retry Mark Channel as Read" : "Mark Channel as Read", systemImage: "envelope.open") {
+                Task { await model.markSelectedChannelRead() }
+            }
+            .disabled(!model.canMarkSelectedChannelRead)
+            switch model.channelReadAction {
+            case .pending: Text("Marking channel as read…")
+            case .accepted: Text("Request sent. Read status may take a moment to update.")
+            case .failed: Text("Couldn’t mark channel as read. Try again.")
+            case .idle: EmptyView()
+            }
+            Divider()
             switch model.scope {
             case .home:
                 Button("Mark All as Read", systemImage: "envelope.open") { model.markScopeRead() }
