@@ -175,6 +175,79 @@ pub struct MemberList {
     pub member_count: Option<u64>,
     pub online_count: Option<u64>,
 }
+/// Maximum number of relationships retained per READY generation.
+pub const MAX_RELATIONSHIPS: usize = 10_000;
+
+/// Relationship type as received from the user gateway.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RelationshipKind {
+    Friend,
+    Blocked,
+    IncomingRequest,
+    OutgoingRequest,
+    Unknown(u64),
+}
+impl RelationshipKind {
+    pub fn from_raw(value: u64) -> Self {
+        match value {
+            1 => Self::Friend,
+            2 => Self::Blocked,
+            3 => Self::IncomingRequest,
+            4 => Self::OutgoingRequest,
+            n => Self::Unknown(n),
+        }
+    }
+    pub fn raw(self) -> u64 {
+        match self {
+            Self::Friend => 1,
+            Self::Blocked => 2,
+            Self::IncomingRequest => 3,
+            Self::OutgoingRequest => 4,
+            Self::Unknown(n) => n,
+        }
+    }
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Relationship {
+    pub user_id: String,
+    /// None means the type has not been supplied.
+    pub kind: Option<RelationshipKind>,
+    pub nickname: Option<String>,
+}
+
+fn project_relationship(s: &mut AccountSnapshot, v: &Value) {
+    let nested_id = v.get("user").and_then(|u| field(u, "id"));
+    let Some(id) = field(v, "id").or_else(|| nested_id.clone()) else {
+        return;
+    };
+    // Do not attach another user's details to this relationship.
+    if nested_id.as_deref() == Some(id.as_str())
+        && let Some(u) = v.get("user")
+    {
+        user(s, u);
+    }
+    if !s.relationships.contains_key(&id) && s.relationships.len() >= MAX_RELATIONSHIPS {
+        return;
+    }
+    let entry = s
+        .relationships
+        .entry(id.clone())
+        .or_insert_with(|| Relationship {
+            user_id: id,
+            ..Default::default()
+        });
+    if let Some(kind) = v.get("type").and_then(Value::as_u64) {
+        entry.kind = Some(RelationshipKind::from_raw(kind));
+    }
+    if let Some(nick) = v.get("nickname") {
+        if nick.is_null() {
+            entry.nickname = None;
+        } else if let Some(nick) = nick.as_str() {
+            entry.nickname = Some(nick.to_owned());
+        }
+    }
+}
+
 /// Maximum number of channel read states retained per READY generation.
 pub const MAX_CHANNEL_READ_STATES: usize = 100_000;
 
@@ -227,6 +300,7 @@ fn update_read_state(
 #[derive(Clone, Debug, Default)]
 pub struct AccountSnapshot {
     pub read_states: BTreeMap<String, ChannelReadState>,
+    pub relationships: BTreeMap<String, Relationship>,
     pub current_user_id: Option<String>,
     pub users: BTreeMap<String, User>,
     pub guilds: BTreeMap<String, Guild>,
@@ -921,9 +995,7 @@ impl AccountState {
         }
         if let Some(relationships) = v.get("relationships").and_then(Value::as_array) {
             for relationship in relationships {
-                if let Some(u) = relationship.get("user") {
-                    user(&mut s, u);
-                }
+                project_relationship(&mut s, relationship);
             }
         }
         if let Some(a) = v
@@ -979,6 +1051,14 @@ impl AccountState {
                 }
             }
             "PRESENCE_UPDATE" => presence(&mut s, &v),
+            "RELATIONSHIP_ADD" | "RELATIONSHIP_UPDATE" => project_relationship(&mut s, &v),
+            "RELATIONSHIP_REMOVE" => {
+                if let Some(id) =
+                    field(&v, "id").or_else(|| v.get("user").and_then(|u| field(u, "id")))
+                {
+                    s.relationships.remove(&id);
+                }
+            }
             "GUILD_MEMBER_LIST_UPDATE" => member_list_update(&mut s, &v),
             "GUILD_MEMBER_ADD" | "GUILD_MEMBER_UPDATE" => {
                 if let Some(guild) = field(&v, "guild_id") {
@@ -1122,6 +1202,20 @@ impl AccountState {
         sort(&mut s);
         Ok(())
     }
+    /// Clone relationships and their known user profiles, including presence, under one lock.
+    pub fn relationships_snapshot(&self) -> AccountSnapshot {
+        let s = self.inner.read().expect("account lock poisoned");
+        let mut result = AccountSnapshot {
+            relationships: s.relationships.clone(),
+            ..Default::default()
+        };
+        for id in result.relationships.keys() {
+            if let Some(user) = s.users.get(id) {
+                result.users.insert(id.clone(), user.clone());
+            }
+        }
+        result
+    }
     /// Reads one channel's projected state without cloning the account snapshot.
     pub fn channel_read_state(&self, channel_id: &str) -> Option<ChannelReadState> {
         self.inner.read().ok()?.read_states.get(channel_id).cloned()
@@ -1216,6 +1310,101 @@ impl AccountState {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn relationships_replace_merge_remove_and_join_users() {
+        let s = AccountState::default();
+        s.apply_ready(json!({"relationships":[
+            {"id":"1","type":1,"nickname":"pal","user":{"id":"1","username":"one"}},
+            {"id":"2","type":99,"user":{"id":"2","username":"two"}}
+        ]}))
+        .unwrap();
+        s.apply_dispatch("RELATIONSHIP_UPDATE", json!({"id":"1","type":3}))
+            .unwrap();
+        s.apply_dispatch("USER_UPDATE", json!({"id":"1","global_name":"One"}))
+            .unwrap();
+        s.apply_dispatch(
+            "PRESENCE_UPDATE",
+            json!({"user":{"id":"1"},"status":"online"}),
+        )
+        .unwrap();
+        let view = s.relationships_snapshot();
+        assert_eq!(view.relationships["1"].nickname.as_deref(), Some("pal"));
+        assert_eq!(
+            view.relationships["1"].kind,
+            Some(RelationshipKind::IncomingRequest)
+        );
+        assert_eq!(
+            view.relationships["2"].kind,
+            Some(RelationshipKind::Unknown(99))
+        );
+        assert_eq!(view.users["1"].display_name.as_deref(), Some("One"));
+        assert_eq!(view.users["1"].status.as_deref(), Some("online"));
+        s.apply_dispatch("RELATIONSHIP_UPDATE", json!({"id":"1","nickname":null}))
+            .unwrap();
+        s.apply_dispatch(
+            "RELATIONSHIP_ADD",
+            json!({"id":"3","type":4,"user":{"id":"3","username":"three"}}),
+        )
+        .unwrap();
+        s.apply_dispatch("RELATIONSHIP_REMOVE", json!({"id":"2"}))
+            .unwrap();
+        let view = s.relationships_snapshot();
+        assert_eq!(view.relationships["1"].nickname, None);
+        assert_eq!(
+            view.relationships["3"].kind,
+            Some(RelationshipKind::OutgoingRequest)
+        );
+        assert!(!view.relationships.contains_key("2"));
+        assert!(s.user("2").is_some());
+        s.apply_ready(json!({"relationships":[{"id":"4","type":2}]}))
+            .unwrap();
+        assert_eq!(
+            s.relationships_snapshot()
+                .relationships
+                .keys()
+                .collect::<Vec<_>>(),
+            vec!["4"]
+        );
+        s.apply_ready(json!({})).unwrap();
+        assert!(s.relationships_snapshot().relationships.is_empty());
+    }
+
+    #[test]
+    fn relationship_limit_updates_and_removal_free_capacity() {
+        let s = AccountState::default();
+        let entries: Vec<_> = (0..MAX_RELATIONSHIPS)
+            .map(|i| json!({"id":i.to_string(),"type":1}))
+            .collect();
+        s.apply_ready(json!({"relationships":entries})).unwrap();
+        s.apply_dispatch("RELATIONSHIP_ADD", json!({"id":"extra","type":1}))
+            .unwrap();
+        s.apply_dispatch(
+            "RELATIONSHIP_UPDATE",
+            json!({"id":"0","nickname":"updated"}),
+        )
+        .unwrap();
+        assert!(
+            !s.relationships_snapshot()
+                .relationships
+                .contains_key("extra")
+        );
+        assert_eq!(
+            s.relationships_snapshot().relationships["0"]
+                .nickname
+                .as_deref(),
+            Some("updated")
+        );
+        s.apply_dispatch("RELATIONSHIP_REMOVE", json!({"id":"1"}))
+            .unwrap();
+        s.apply_dispatch("RELATIONSHIP_ADD", json!({"id":"extra","type":1}))
+            .unwrap();
+        assert!(
+            s.relationships_snapshot()
+                .relationships
+                .contains_key("extra")
+        );
+    }
+
     #[test]
     fn guild_notification_ready_and_updates() {
         let state = AccountState::default();
