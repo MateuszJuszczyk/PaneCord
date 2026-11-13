@@ -44,6 +44,8 @@ pub enum Change {
     Connection { state: ConnectionState },
     GuildListInvalidated,
     AccountInvalidated,
+    UsersChanged { ids: Vec<u64>, all: bool },
+    PrivateChannelsChanged,
     ChannelListInvalidated { guild: Option<u64> },
     ChannelsChanged { guild: u64 },
     Badges { entries: Vec<Badge> },
@@ -88,6 +90,60 @@ impl ChangeHub {
                 s.pending.push(change);
             }
             Change::GuildListInvalidated | Change::AccountInvalidated => {
+                if !s.pending.contains(&change) {
+                    s.pending.push(change);
+                }
+            }
+            Change::UsersChanged { ids, all } => {
+                const LIMIT: usize = 256;
+                if let Some(Change::UsersChanged {
+                    ids: old,
+                    all: overflow,
+                }) = s
+                    .pending
+                    .iter_mut()
+                    .find(|c| matches!(c, Change::UsersChanged { .. }))
+                {
+                    if all {
+                        *overflow = true;
+                        old.clear();
+                    }
+                    if !*overflow {
+                        for id in ids {
+                            if !old.contains(&id) {
+                                old.push(id);
+                            }
+                            if old.len() > LIMIT {
+                                old.clear();
+                                *overflow = true;
+                                break;
+                            }
+                        }
+                    }
+                } else {
+                    let mut unique = Vec::new();
+                    let mut overflow = all;
+                    if !overflow {
+                        for id in ids {
+                            if !unique.contains(&id) {
+                                unique.push(id);
+                            }
+                            if unique.len() > LIMIT {
+                                overflow = true;
+                                break;
+                            }
+                        }
+                    }
+                    if overflow {
+                        unique.clear();
+                    }
+                    s.pending.push(Change::UsersChanged {
+                        ids: unique,
+                        all: overflow,
+                    });
+                }
+            }
+            Change::PrivateChannelsChanged => {
                 if !s.pending.contains(&change) {
                     s.pending.push(change);
                 }
@@ -423,6 +479,52 @@ impl NavigationStore {
 mod navigation_tests {
     use super::*;
     use serde_json::json;
+    #[tokio::test]
+    async fn account_deltas_coalesce_bound_and_reset() {
+        let hub = ChangeHub::default();
+        hub.push(Change::UsersChanged {
+            ids: vec![1, 1, 2],
+            all: false,
+        });
+        hub.push(Change::UsersChanged {
+            ids: vec![2, 3],
+            all: false,
+        });
+        hub.push(Change::PrivateChannelsChanged);
+        hub.push(Change::PrivateChannelsChanged);
+        let batch = hub.next().await.unwrap();
+        assert_eq!(
+            batch.changes,
+            vec![
+                Change::UsersChanged {
+                    ids: vec![1, 2, 3],
+                    all: false
+                },
+                Change::PrivateChannelsChanged
+            ]
+        );
+        hub.push(Change::UsersChanged {
+            ids: (0..257).collect(),
+            all: false,
+        });
+        hub.push(Change::UsersChanged {
+            ids: vec![999],
+            all: false,
+        });
+        assert_eq!(
+            hub.next().await.unwrap().changes,
+            vec![Change::UsersChanged {
+                ids: vec![],
+                all: true
+            }]
+        );
+        hub.push(Change::PrivateChannelsChanged);
+        hub.reset_epoch(|_, _| {});
+        let reset = hub.next().await.unwrap();
+        assert_eq!(reset.epoch, 1);
+        assert_eq!(reset.changes, vec![Change::Reset]);
+    }
+
     #[test]
     fn ready_is_atomic_and_replaces_previous_account() {
         let store = NavigationStore::default();

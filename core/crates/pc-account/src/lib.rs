@@ -1054,6 +1054,62 @@ impl AccountState {
     pub fn user(&self, id: &str) -> Option<User> {
         self.inner.read().ok()?.users.get(id).cloned()
     }
+    /// Clone only requested users; absent IDs are omitted.
+    pub fn users(&self, ids: &[String]) -> Vec<User> {
+        let s = self.inner.read().expect("account lock poisoned");
+        ids.iter()
+            .filter_map(|id| s.users.get(id).cloned())
+            .collect()
+    }
+    /// Clone ordered private channels and only their known recipients.
+    pub fn private_channel_snapshot(&self) -> AccountSnapshot {
+        let s = self.inner.read().expect("account lock poisoned");
+        let mut result = AccountSnapshot {
+            private_channels: s.private_channels.clone(),
+            ..Default::default()
+        };
+        for channel in &result.private_channels {
+            for id in &channel.recipient_ids {
+                if let Some(user) = s.users.get(id) {
+                    result.users.insert(id.clone(), user.clone());
+                }
+            }
+        }
+        result
+    }
+    /// Clone the selected sparse list and metadata for its known members only.
+    pub fn member_list_snapshot(&self) -> AccountSnapshot {
+        let s = self.inner.read().expect("account lock poisoned");
+        let mut result = AccountSnapshot {
+            selected_member_list: s.selected_member_list.clone(),
+            ..Default::default()
+        };
+        if let Some(list) = &result.selected_member_list {
+            for item in list.items.values() {
+                if let MemberListItem::Member(id) = item {
+                    if let Some(user) = s.users.get(id) {
+                        result.users.insert(id.clone(), user.clone());
+                    }
+                    if let Some(member) = s.members.get(&list.guild_id).and_then(|m| m.get(id)) {
+                        result
+                            .members
+                            .entry(list.guild_id.clone())
+                            .or_default()
+                            .insert(id.clone(), member.clone());
+                    }
+                }
+            }
+        }
+        result
+    }
+    pub fn has_private_channel(&self, id: &str) -> bool {
+        self.inner
+            .read()
+            .expect("account lock poisoned")
+            .private_channels
+            .iter()
+            .any(|c| c.id == id)
+    }
     pub fn snapshot(&self) -> AccountSnapshot {
         self.inner.read().expect("account lock poisoned").clone()
     }

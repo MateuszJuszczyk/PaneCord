@@ -113,6 +113,8 @@ pub enum Change {
     Connection { state: ConnectionState },
     GuildListInvalidated,
     AccountInvalidated,
+    UsersChanged { ids: Vec<u64>, all: bool },
+    PrivateChannelsChanged,
     ChannelListInvalidated { guild: Option<u64> },
     ChannelsChanged { guild: u64 },
     Badges { entries: Vec<Badge> },
@@ -603,10 +605,12 @@ impl PaneClient {
                     Event::Dispatch(payload) => {
                         if let Some(kind) = payload.t.as_deref() {
                             let changed_guild = channel_change_guild(&account, kind, &payload.d);
-                            if account.apply_dispatch(kind, payload.d.clone()).is_ok()
-                                && let Some(guild) = changed_guild
-                            {
-                                hub.push(pc_store::Change::ChannelsChanged { guild });
+                            let narrow = account_delta(&account, kind, &payload.d);
+                            if account.apply_dispatch(kind, payload.d.clone()).is_ok() {
+                                if let Some(guild) = changed_guild {
+                                    hub.push(pc_store::Change::ChannelsChanged { guild });
+                                }
+                                for change in narrow { hub.push(change); }
                             }
                             if matches!(
                                 kind,
@@ -691,8 +695,19 @@ impl PaneClient {
         self.selection.send_replace(None);
         self.hub.push(pc_store::Change::AccountInvalidated);
     }
+    /// Missing users are omitted; callers can detect them by ID.
+    pub fn projected_users(&self, ids: Vec<u64>) -> Vec<AccountUser> {
+        self.account
+            .users(&ids.iter().map(u64::to_string).collect::<Vec<_>>())
+            .iter()
+            .filter_map(project_user)
+            .collect()
+    }
+    pub fn projected_private_channels(&self) -> Vec<AccountChannel> {
+        project_account(&self.account.private_channel_snapshot()).private_channels
+    }
     pub fn member_list(&self) -> Option<MemberListSnapshot> {
-        project_member_list(&self.account.snapshot())
+        project_member_list(&self.account.member_list_snapshot())
     }
     pub fn guild_members(&self, guild_id: u64) -> GuildMembersSnapshot {
         let s = self.account.snapshot();
@@ -746,16 +761,6 @@ impl PaneClient {
             .user(&id.to_string())
             .as_ref()
             .and_then(project_user)
-    }
-    pub fn projected_users(&self, ids: Vec<u64>) -> Vec<AccountUser> {
-        ids.into_iter()
-            .filter_map(|id| {
-                self.account
-                    .user(&id.to_string())
-                    .as_ref()
-                    .and_then(project_user)
-            })
-            .collect()
     }
     pub fn navigation_snapshot(&self) -> NavigationSnapshot {
         let snapshot = self.navigation.snapshot();
@@ -1388,6 +1393,63 @@ impl From<pc_model::User> for AccountUser {
         }
     }
 }
+// Classification uses the pre-mutation projection for sparse private channel events.
+fn account_delta(
+    account: &pc_account::AccountState,
+    kind: &str,
+    v: &serde_json::Value,
+) -> Vec<pc_store::Change> {
+    let mut changes = Vec::new();
+    let user_id = match kind {
+        "PRESENCE_UPDATE" => v
+            .get("user")
+            .and_then(|u| u.get("id"))
+            .or_else(|| v.get("user_id")),
+        "USER_UPDATE" => v.get("id"),
+        "GUILD_MEMBER_ADD" | "GUILD_MEMBER_UPDATE" => v.get("user").and_then(|u| u.get("id")),
+        "MESSAGE_CREATE" => v.get("author").and_then(|u| u.get("id")),
+        _ => None,
+    };
+    if let Some(id) = user_id
+        .and_then(|id| id.as_str())
+        .and_then(|id| id.parse().ok())
+    {
+        changes.push(pc_store::Change::UsersChanged {
+            ids: vec![id],
+            all: false,
+        });
+    }
+    if matches!(
+        kind,
+        "READY_SUPPLEMENTAL" | "SESSIONS_REPLACE" | "GUILD_MEMBER_LIST_UPDATE"
+    ) {
+        changes.push(pc_store::Change::UsersChanged {
+            ids: vec![],
+            all: true,
+        });
+    }
+    let id = if kind == "MESSAGE_CREATE" {
+        v.get("channel_id")
+    } else {
+        v.get("id")
+    }
+    .and_then(|id| id.as_str());
+    let private = id.is_some_and(|id| account.has_private_channel(id))
+        || (matches!(kind, "CHANNEL_CREATE" | "CHANNEL_UPDATE")
+            && v.get("guild_id").is_none_or(serde_json::Value::is_null)
+            && matches!(v.get("type").and_then(|t| t.as_u64()), Some(1 | 3)));
+    if (private
+        && matches!(
+            kind,
+            "CHANNEL_CREATE" | "CHANNEL_UPDATE" | "CHANNEL_DELETE" | "MESSAGE_CREATE"
+        ))
+        || (kind == "READY_SUPPLEMENTAL" && v.get("lazy_private_channels").is_some())
+    {
+        changes.push(pc_store::Change::PrivateChannelsChanged);
+    }
+    changes
+}
+
 fn channel_change_guild(
     account: &pc_account::AccountState,
     kind: &str,
@@ -2229,6 +2291,65 @@ mod tests {
         client.shutdown(false).await;
     }
     #[test]
+    fn narrow_delta_classifies_synthetic_events() {
+        use serde_json::json;
+        let account = pc_account::AccountState::default();
+        account
+            .apply_ready(json!({"private_channels":[{"id":"10","type":1}]}))
+            .unwrap();
+        assert_eq!(
+            account_delta(&account, "PRESENCE_UPDATE", &json!({"user":{"id":"2"}})),
+            vec![pc_store::Change::UsersChanged {
+                ids: vec![2],
+                all: false
+            }]
+        );
+        assert_eq!(
+            account_delta(&account, "USER_UPDATE", &json!({"id":"3"})),
+            vec![pc_store::Change::UsersChanged {
+                ids: vec![3],
+                all: false
+            }]
+        );
+        assert_eq!(
+            account_delta(&account, "CHANNEL_DELETE", &json!({"id":"10"})),
+            vec![pc_store::Change::PrivateChannelsChanged]
+        );
+        assert!(
+            account_delta(
+                &account,
+                "CHANNEL_UPDATE",
+                &json!({"id":"9","guild_id":"7"})
+            )
+            .is_empty()
+        );
+        assert!(account_delta(&account, "GUILD_UPDATE", &json!({"id":"7"})).is_empty());
+        assert_eq!(
+            account_delta(
+                &account,
+                "MESSAGE_CREATE",
+                &json!({"channel_id":"10","author":{"id":"2"}})
+            )
+            .len(),
+            2
+        );
+    }
+
+    #[test]
+    fn narrow_reads_preserve_partial_metadata_and_missing_users() {
+        use serde_json::json;
+        let account = pc_account::AccountState::default();
+        account.apply_ready(json!({"users":[{"id":"2","username":"known"}],"private_channels":[{"id":"10","type":1,"recipient_ids":["2","3"]}]})).unwrap();
+        assert_eq!(account.users(&["2".into(), "3".into()]).len(), 1);
+        let channels = project_account(&account.private_channel_snapshot()).private_channels;
+        assert_eq!(channels.len(), 1);
+        assert_eq!(channels[0].recipients.len(), 1);
+        account.select_member_list("7", "8");
+        let list = project_member_list(&account.member_list_snapshot()).unwrap();
+        assert!(list.partial && list.loading && list.slots.is_empty());
+    }
+
+    #[test]
     fn member_projection_preserves_sparse_slots_and_presentation() {
         let state = pc_account::AccountState::default();
         state.apply_ready(serde_json::json!({"user":{"id":"1"},"guilds":[{"id":"2","roles":[{"id":"8","name":"Role","color":42}]}]})).unwrap();
@@ -2406,6 +2527,8 @@ fn convert_change(v: pc_store::Change, p: &Projector<'_>) -> Change {
         },
         pc_store::Change::GuildListInvalidated => Change::GuildListInvalidated,
         pc_store::Change::AccountInvalidated => Change::AccountInvalidated,
+        pc_store::Change::UsersChanged { ids, all } => Change::UsersChanged { ids, all },
+        pc_store::Change::PrivateChannelsChanged => Change::PrivateChannelsChanged,
         pc_store::Change::ChannelsChanged { guild } => Change::ChannelsChanged { guild },
         pc_store::Change::ChannelListInvalidated { guild } => {
             Change::ChannelListInvalidated { guild }
