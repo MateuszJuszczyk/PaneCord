@@ -1049,6 +1049,40 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    pub async fn public_archived_threads(
+        &self,
+        parent: u64,
+        before: Option<String>,
+        limit: u32,
+    ) -> Result<ArchivedThreadPageView, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.public_archived_threads(parent, before.as_deref(), limit)
+                .await
+                .map(Into::into)
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    pub async fn joined_private_archived_threads(
+        &self,
+        parent: u64,
+        before: Option<u64>,
+        limit: u32,
+    ) -> Result<ArchivedThreadPageView, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.joined_private_archived_threads(parent, before, limit)
+                .await
+                .map(Into::into)
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     pub async fn channel_messages(
         &self,
         channel: u64,
@@ -1810,6 +1844,33 @@ fn project_guild_channel(c: pc_account::GuildChannel) -> Option<ProjectedGuildCh
     })
 }
 #[derive(Clone, uniffi::Record)]
+pub struct ArchivedThreadView {
+    pub channel: AccountChannel,
+    pub archive_timestamp: Option<String>,
+}
+#[derive(Clone, uniffi::Record)]
+pub struct ArchivedThreadPageView {
+    pub threads: Vec<ArchivedThreadView>,
+    pub has_more: bool,
+}
+impl From<pc_http::ArchivedThreadsPage> for ArchivedThreadPageView {
+    fn from(page: pc_http::ArchivedThreadsPage) -> Self {
+        Self {
+            has_more: page.has_more,
+            threads: page
+                .threads
+                .into_iter()
+                .map(|thread| ArchivedThreadView {
+                    channel: thread.channel.into(),
+                    archive_timestamp: thread
+                        .thread_metadata
+                        .and_then(|metadata| metadata.archive_timestamp),
+                })
+                .collect(),
+        }
+    }
+}
+#[derive(Clone, uniffi::Record)]
 pub struct AccountChannel {
     pub last_message_id: Option<u64>,
     pub id: u64,
@@ -2061,7 +2122,7 @@ mod tests {
     #[async_trait::async_trait]
     impl HttpTransport for HistoryGate {
         async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
-            if !request.url.contains("/messages") {
+            if !request.url.contains("/messages") && !request.url.contains("/threads/archived/") {
                 return Ok(HttpResponse {
                     status: 200,
                     headers: vec![],
@@ -2217,6 +2278,61 @@ mod tests {
             "fixture-token".into(),
         )));
         (client, http, release)
+    }
+    #[tokio::test]
+    async fn archived_thread_bridge_preserves_order_metadata_and_routes() {
+        for private in [false, true] {
+            let (client, http, release) = gated_client();
+            let caller = client.clone();
+            let request = tokio::spawn(async move {
+                if private {
+                    caller
+                        .joined_private_archived_threads(3, Some(90), 50)
+                        .await
+                } else {
+                    caller
+                        .public_archived_threads(3, Some("2026-01-02T00:00:00Z".into()), 50)
+                        .await
+                }
+            });
+            tokio::time::timeout(std::time::Duration::from_secs(2), http.entered.notified())
+                .await
+                .unwrap();
+            {
+                let held = http.request.lock().unwrap();
+                let req = held.as_ref().unwrap();
+                assert!(req.url.contains(if private {
+                    "/users/@me/threads/archived/private"
+                } else {
+                    "/threads/archived/public"
+                }));
+                assert!(
+                    req.headers
+                        .iter()
+                        .any(|h| h.name.eq_ignore_ascii_case("authorization")
+                            && h.value == "fixture-token")
+                );
+            }
+            release.send(serde_json::to_vec(&serde_json::json!({"threads":[
+                {"id":"80","type":11,"name":"first","parent_id":"3","thread_metadata":{"archive_timestamp":"2026-01-01T00:00:00Z"}},
+                {"id":"70","type":11,"name":"second","parent_id":"3"}
+            ],"has_more":true})).unwrap()).unwrap();
+            let page = request.await.unwrap().unwrap();
+            assert!(page.has_more);
+            assert_eq!(
+                page.threads
+                    .iter()
+                    .map(|t| t.channel.id)
+                    .collect::<Vec<_>>(),
+                vec![80, 70]
+            );
+            assert_eq!(
+                page.threads[0].archive_timestamp.as_deref(),
+                Some("2026-01-01T00:00:00Z")
+            );
+            assert_eq!(page.threads[1].archive_timestamp, None);
+            client.shutdown(false).await;
+        }
     }
     fn fixture_page() -> Vec<u8> {
         serde_json::to_vec(&serde_json::json!([{"id":"10","channel_id":"3","author":{"id":"1","username":"fixture"},"content":"stale","timestamp":"2026-11-09T10:00:00Z"}])).unwrap()

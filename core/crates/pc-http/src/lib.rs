@@ -167,6 +167,28 @@ pub struct SearchMessage {
     pub hit: bool,
 }
 
+/// One archived thread and its server-provided archive timestamp, if present.
+#[derive(Debug, serde::Deserialize)]
+pub struct ArchivedThread {
+    #[serde(flatten)]
+    pub channel: pc_model::Channel,
+    #[serde(default)]
+    pub thread_metadata: Option<ArchivedThreadMetadata>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct ArchivedThreadMetadata {
+    #[serde(default)]
+    pub archive_timestamp: Option<String>,
+}
+
+/// A single server page; `has_more` means potentially more, not completeness.
+#[derive(Debug, serde::Deserialize)]
+pub struct ArchivedThreadsPage {
+    pub threads: Vec<ArchivedThread>,
+    pub has_more: bool,
+}
+
 fn encode_query(value: &str) -> String {
     value
         .bytes()
@@ -282,6 +304,40 @@ impl HttpClient {
             .into_iter()
             .filter(|thread| thread.parent_id.map(|id| id.0) == Some(parent))
             .collect())
+    }
+    /// Fetch one public archived page. `before` is an ISO8601 archive timestamp.
+    pub async fn public_archived_threads(
+        &self,
+        parent: u64,
+        before: Option<&str>,
+        limit: u32,
+    ) -> Result<ArchivedThreadsPage, Error> {
+        if !(1..=100).contains(&limit) {
+            return Err(Error::InvalidLimit);
+        }
+        let mut path = format!("/channels/{parent}/threads/archived/public?limit={limit}");
+        if let Some(timestamp) = before {
+            path.push_str(&format!("&before={}", encode_query(timestamp)));
+        }
+        self.request("GET", path, None).await
+    }
+
+    /// Fetch one joined-private archived page. `before` is a thread snowflake.
+    pub async fn joined_private_archived_threads(
+        &self,
+        parent: u64,
+        before: Option<u64>,
+        limit: u32,
+    ) -> Result<ArchivedThreadsPage, Error> {
+        if !(1..=100).contains(&limit) {
+            return Err(Error::InvalidLimit);
+        }
+        let mut path =
+            format!("/channels/{parent}/users/@me/threads/archived/private?limit={limit}");
+        if let Some(id) = before {
+            path.push_str(&format!("&before={id}"));
+        }
+        self.request("GET", path, None).await
     }
     pub async fn messages(
         &self,
@@ -1165,6 +1221,95 @@ mod tests {
                 .url
                 .ends_with("/guilds/5/threads/active")
         );
+    }
+    #[tokio::test]
+    async fn archived_pages_preserve_cursors_and_use_authenticated_routes() {
+        let (client, fake) = client(vec![
+            response(
+                200,
+                json!({"threads":[{"id":"22","type":11,"parent_id":"10","thread_metadata":{"archive_timestamp":"2026-01-02T10:00:00+00:00"}}],"members":[],"has_more":true}),
+                &[],
+            ),
+            response(
+                200,
+                json!({"threads":[{"id":"21","type":12,"parent_id":"10"}],"members":[],"has_more":false}),
+                &[],
+            ),
+        ]);
+        let public = client
+            .public_archived_threads(10, Some("2026-01-02T10:00:00+00:00"), 50)
+            .await
+            .unwrap();
+        assert!(public.has_more);
+        assert_eq!(public.threads[0].channel.id.0, 22);
+        assert_eq!(
+            public.threads[0]
+                .thread_metadata
+                .as_ref()
+                .unwrap()
+                .archive_timestamp
+                .as_deref(),
+            Some("2026-01-02T10:00:00+00:00")
+        );
+        let private = client
+            .joined_private_archived_threads(10, Some(22), 1)
+            .await
+            .unwrap();
+        assert!(!private.has_more);
+        assert_eq!(private.threads[0].channel.id.0, 21);
+        assert!(private.threads[0].thread_metadata.is_none());
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(
+            requests[0].1.url,
+            "https://discord.com/api/v9/channels/10/threads/archived/public?limit=50&before=2026-01-02T10%3A00%3A00%2B00%3A00"
+        );
+        assert_eq!(
+            requests[1].1.url,
+            "https://discord.com/api/v9/channels/10/users/@me/threads/archived/private?limit=1&before=22"
+        );
+        for (_, request) in requests.iter() {
+            assert_eq!(request.method, "GET");
+            assert!(
+                request
+                    .headers
+                    .iter()
+                    .any(|h| h.name == "Authorization" && h.value == "secret-token")
+            );
+        }
+    }
+    #[tokio::test]
+    async fn archived_pages_validate_and_propagate_errors_and_cancellation() {
+        let (client, fake) = client(vec![
+            response(403, json!({"message":"Forbidden"}), &[]),
+            response(200, json!({"threads":[],"members":[]}), &[]),
+            Err(TransportError::Timeout),
+        ]);
+        assert!(matches!(
+            client.public_archived_threads(1, None, 0).await,
+            Err(Error::InvalidLimit)
+        ));
+        assert!(matches!(
+            client.joined_private_archived_threads(1, None, 101).await,
+            Err(Error::InvalidLimit)
+        ));
+        assert!(matches!(
+            client.public_archived_threads(1, None, 1).await,
+            Err(Error::Http { status: 403, .. })
+        ));
+        assert!(matches!(
+            client.joined_private_archived_threads(1, None, 1).await,
+            Err(Error::InvalidResponse)
+        ));
+        assert!(matches!(
+            client.public_archived_threads(1, None, 1).await,
+            Err(Error::Transport)
+        ));
+        client.cancel();
+        assert!(matches!(
+            client.joined_private_archived_threads(1, None, 1).await,
+            Err(Error::Cancelled)
+        ));
+        assert_eq!(fake.requests.lock().unwrap().len(), 3);
     }
     #[tokio::test]
     async fn pins_follow_cursor_and_project_messages_in_pin_order() {

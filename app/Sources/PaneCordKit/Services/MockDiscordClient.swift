@@ -37,6 +37,12 @@ public actor MockDiscordClient: DiscordClientService {
         return world.channels[guild] ?? []
     }
 
+    public func archivedThreads(guild: Snowflake, parent: Snowflake, kind: ThreadListKind, before: String?, limit: Int) async throws -> ArchivedThreadPage {
+        try await delay()
+        guard before == nil, kind != .active else { return ArchivedThreadPage(threads: [], hasMore: false) }
+        let channel = Channel(id: parent ^ (kind == .publicArchive ? 0x7000000000000000 : 0x6000000000000000), guildID: guild, name: kind == .publicArchive ? "archived-discussion" : "joined-private-discussion", kind: .text, parentID: parent, position: 0)
+        return ArchivedThreadPage(threads: [ArchivedThreadEntry(channel: channel, archiveTimestamp: "2026-01-01T00:00:00Z")], hasMore: false)
+    }
     public func activeThreads(guild: Snowflake, parent: Snowflake) async throws -> [Channel] {
         try await delay()
         guard (world.channels[guild] ?? []).contains(where: { $0.id == parent && $0.kind.isMessageable }) else { return [] }

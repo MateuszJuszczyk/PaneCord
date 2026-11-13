@@ -119,6 +119,21 @@ public actor CoreDiscordClient: DiscordClientService {
     public func messagesAround(channel: Snowflake, message: Snowflake, limit: Int) async throws -> [Message] {
         try await client.channelMessagesAround(channel: channel, around: message, limit: UInt32(clamping: limit)).map(Self.message)
     }
+    public func archivedThreads(guild: Snowflake, parent: Snowflake, kind: ThreadListKind, before: String?, limit: Int) async throws -> ArchivedThreadPage {
+        let page: ArchivedThreadPageView
+        switch kind {
+        case .active: throw DiscordServiceError.unknownChannel
+        case .publicArchive:
+            page = try await client.publicArchivedThreads(parent: parent, before: before, limit: UInt32(clamping: limit))
+        case .joinedPrivateArchive:
+            if let before, UInt64(before) == nil { throw DiscordServiceError.unknownChannel }
+            page = try await client.joinedPrivateArchivedThreads(parent: parent, before: before.flatMap(UInt64.init), limit: UInt32(clamping: limit))
+        }
+        return ArchivedThreadPage(threads: page.threads.map { entry in
+            let c = entry.channel
+            return ArchivedThreadEntry(channel: Channel(id: c.id, guildID: guild, name: c.name, kind: .text, parentID: c.parentId, position: Int(c.position), topic: c.topic), archiveTimestamp: entry.archiveTimestamp)
+        }, hasMore: page.hasMore)
+    }
     public func activeThreads(guild: Snowflake, parent: Snowflake) async throws -> [Channel] {
         try await client.activeThreads(guild: guild, parent: parent).map { c in
             Channel(id: c.id, guildID: guild, name: c.name, kind: .text, parentID: c.parentId, position: Int(c.position), topic: c.topic)

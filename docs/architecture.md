@@ -234,3 +234,7 @@ Normal own-reaction add/remove is wired through encoded HTTP endpoints, typed FF
 ### Incoming typing and known-user profiles
 
 `TypingState` carries coalesced per-user start/stop updates and a local open-channel generation. Swift rejects stale generations and asynchronous name lookups, expires pulses using a monotonic clock, and clears state on selection/reset/logout. Only MESSAGE_CREATE stops an author; edits do not. This local boundary cannot identify an old wire event dispatched after reopening because the server supplies no subscription nonce. See [typing](typing.md). Avatar buttons present only already-known user/member metadata; see [profiles](user-profile.md).
+
+### Archived thread pages
+
+`ArchivedThreadPageView` preserves ordered channels, optional archive timestamps and `has_more`. Public archives use timestamp cursors; joined private archives use snowflake IDs. The Swift presentation-owned `ThreadListModel` rejects stale page responses, deduplicates rows and bounds retention to 500. Pagination is explicit and stops on missing/repeated cursors. Existing guarded thread navigation is shared with active threads. See [archive contract](archived-threads-http.md).

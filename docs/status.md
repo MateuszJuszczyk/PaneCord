@@ -144,3 +144,7 @@ Jawne „Mark Channel as Read” jest dostępne dla wybranego kanału/DM przy zn
 Rzeczywiste zdarzenia pisania są konsumowane przez `TypingState`: monotoniczne wygaszanie, ograniczenie liczby użytkowników i ochrona przed spóźnionymi wynikami po zmianie kanału. Nowa wiadomość kończy wskaźnik autora; edycja go nie usuwa. Wysyłanie własnego statusu pisania pozostaje niewdrożone. [Kontrakt i ograniczenia](typing.md).
 
 Avatary autorów i członków otwierają natywny profil ze znanymi danymi, statusem, aktywnością i dostępnymi rolami. To lokalna prezentacja projekcji, bez pobierania pełnego profilu. [Zakres](user-profile.md). Pełny zestaw aplikacji: 226 testów przeszło; wygląd i natywne interakcje pozostają niezweryfikowane w runtime.
+
+## Archiwalne wątki
+
+Lista wątków ma zakładki Active, Public archive i Joined private. Archiwa pobierają po jednej stronie na żądanie, z przyciskiem Load more, zachowaniem kolejności serwera i limitem 500 zachowanych wierszy. Błąd kolejnej strony nie usuwa dotychczasowych wyników; niepostępujący kursor zatrzymuje paginację. Otwarcie wątku korzysta z istniejącej nawigacji, bez automatycznego przywracania z archiwum. Implementacja i testy syntetyczne nie potwierdzają działania na rzeczywistym koncie ani wyglądu okna. [Kontrakt](archived-threads-http.md).
