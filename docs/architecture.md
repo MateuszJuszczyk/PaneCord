@@ -243,7 +243,7 @@ Normal own-reaction add/remove is wired through encoded HTTP endpoints, typed FF
 
 `pc-account.relationships_snapshot()` returns a bounded relationship projection joined to known users/presence without cloning unrelated guild state. The read is not yet exposed through FFI or UI; no relationship mutations are implemented. See [relationships](relationships-projection.md).
 
-`pc-voice` is a standalone pure effect-producing coordinator, included in workspace tests but unused by `pc-ffi` and Swift. Its synthetic DAVE-ready input is an assertion seam, not encryption. A driver, socket-instance fencing, DAVE transitions, UDP/AEAD and audio remain required. See [voice coordinator](voice-state-machine.md).
+`pc-voice` is a standalone pure effect-producing coordinator, included in workspace tests but unused by `pc-ffi` and Swift. Its synthetic DAVE-ready input is an assertion seam, not encryption. Socket-instance epochs and DAVE readiness-loss transitions are modeled offline. A driver, actual DAVE negotiation/rekeying, UDP/AEAD and audio remain required. See [voice coordinator](voice-state-machine.md).
 
 ### Relationship HTTP actions
 

@@ -63,6 +63,7 @@ pub enum Failure {
     UnsupportedMode,
     Protocol,
     DaveRequired,
+    DaveFailed,
     Closed(u16),
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -76,39 +77,48 @@ pub enum Effect {
     },
     Open {
         generation: u64,
+        socket_epoch: u64,
         endpoint: String,
     },
-    Close,
+    Close {
+        socket_epoch: u64,
+    },
     Identify {
         generation: u64,
+        socket_epoch: u64,
         target: Target,
         session: Secret,
         token: Secret,
     },
     Resume {
         generation: u64,
+        socket_epoch: u64,
         guild: u64,
         session: Secret,
         token: Secret,
     },
     Heartbeat {
         generation: u64,
+        socket_epoch: u64,
         nonce: u64,
         seq_ack: Option<u64>,
     },
     Discover {
         generation: u64,
+        socket_epoch: u64,
         address: String,
         ssrc: u32,
     },
     SelectProtocol {
         generation: u64,
+        socket_epoch: u64,
         mode: Mode,
         address: String,
         port: u16,
     },
     InitDave {
         generation: u64,
+        dave_epoch: u64,
         version: u16,
     },
     State(Phase),
@@ -133,43 +143,60 @@ pub enum Input {
     },
     Hello {
         generation: u64,
+        socket_epoch: u64,
         interval_ms: u64,
     },
     VoiceReady {
         generation: u64,
+        socket_epoch: u64,
         ssrc: u32,
         address: String,
         modes: Vec<String>,
     },
     Discovered {
         generation: u64,
+        socket_epoch: u64,
         address: String,
         port: u16,
     },
     Description {
         generation: u64,
+        socket_epoch: u64,
         mode: Mode,
         key: Secret,
         dave_version: u16,
     },
     DaveReady {
         generation: u64,
+        dave_epoch: u64,
+    },
+    DaveLost {
+        generation: u64,
+        dave_epoch: u64,
+    },
+    DaveFailed {
+        generation: u64,
+        dave_epoch: u64,
     },
     Ack {
         generation: u64,
+        socket_epoch: u64,
         nonce: u64,
     },
     Sequence {
         generation: u64,
+        socket_epoch: u64,
         seq: u64,
     },
     Disconnected {
         generation: u64,
+        socket_epoch: u64,
         resumable: bool,
         code: u16,
     },
     Resumed {
         generation: u64,
+        socket_epoch: u64,
     },
     Tick,
 }
@@ -185,6 +212,9 @@ pub struct VoiceMachine {
     session: Option<Secret>,
     server: Option<(String, Secret)>,
     socket: bool,
+    socket_epoch: u64,
+    dave_epoch: u64,
+    dave_version: Option<u16>,
     hello: bool,
     ready: Option<(u32, String, Mode)>,
     mode: Option<Mode>,
@@ -206,6 +236,9 @@ impl VoiceMachine {
             session: None,
             server: None,
             socket: false,
+            socket_epoch: 0,
+            dave_epoch: 0,
+            dave_version: None,
             hello: false,
             ready: None,
             mode: None,
@@ -233,7 +266,9 @@ impl VoiceMachine {
     }
     fn clear(&mut self, out: &mut Vec<Effect>, leave: bool) {
         if self.socket {
-            out.push(Effect::Close);
+            out.push(Effect::Close {
+                socket_epoch: self.socket_epoch,
+            });
         }
         if leave && let Some(t) = self.target {
             out.push(Effect::Leave { guild: t.guild });
@@ -245,6 +280,7 @@ impl VoiceMachine {
         self.hello = false;
         self.ready = None;
         self.mode = None;
+        self.dave_version = None;
         self.heartbeat = None;
         self.pending_ack = None;
         self.seq = None;
@@ -260,7 +296,12 @@ impl VoiceMachine {
         if self.phase == Phase::Joining && self.session.is_some() && self.server.is_some() {
             let (endpoint, _) = self.server.as_ref().unwrap();
             self.socket = true;
+            self.socket_epoch = self
+                .socket_epoch
+                .checked_add(1)
+                .expect("socket epoch exhausted");
             out.push(Effect::Open {
+                socket_epoch: self.socket_epoch,
                 generation: self.generation,
                 endpoint: endpoint.clone(),
             });
@@ -274,6 +315,7 @@ impl VoiceMachine {
         {
             self.mode = Some(mode);
             out.push(Effect::Discover {
+                socket_epoch: self.socket_epoch,
                 generation: self.generation,
                 address,
                 ssrc,
@@ -344,8 +386,11 @@ impl VoiceMachine {
             }
             Input::Hello {
                 generation,
+                socket_epoch,
                 interval_ms,
             } if generation == self.generation
+                && self.socket
+                && socket_epoch == self.socket_epoch
                 && matches!(self.phase, Phase::Connecting | Phase::Resuming) =>
             {
                 if interval_ms == 0 || self.hello {
@@ -358,6 +403,7 @@ impl VoiceMachine {
                     let token = self.server.as_ref().unwrap().1.clone();
                     if self.phase == Phase::Resuming {
                         out.push(Effect::Resume {
+                            socket_epoch,
                             generation,
                             guild: t.guild,
                             session,
@@ -365,6 +411,7 @@ impl VoiceMachine {
                         });
                     } else {
                         out.push(Effect::Identify {
+                            socket_epoch,
                             generation,
                             target: t,
                             session,
@@ -376,10 +423,15 @@ impl VoiceMachine {
             }
             Input::VoiceReady {
                 generation,
+                socket_epoch,
                 ssrc,
                 address,
                 modes,
-            } if generation == self.generation && self.phase == Phase::Connecting => {
+            } if generation == self.generation
+                && self.socket
+                && socket_epoch == self.socket_epoch
+                && self.phase == Phase::Connecting =>
+            {
                 if self.ready.is_some() {
                     self.fail(Failure::Protocol, &mut out);
                 } else if let Some(mode) = Mode::select(&modes) {
@@ -391,10 +443,16 @@ impl VoiceMachine {
             }
             Input::Discovered {
                 generation,
+                socket_epoch,
                 address,
                 port,
-            } if generation == self.generation && self.phase == Phase::Discovering => {
+            } if generation == self.generation
+                && self.socket
+                && socket_epoch == self.socket_epoch
+                && self.phase == Phase::Discovering =>
+            {
                 out.push(Effect::SelectProtocol {
+                    socket_epoch,
                     generation,
                     mode: self.mode.unwrap(),
                     address,
@@ -404,16 +462,27 @@ impl VoiceMachine {
             }
             Input::Description {
                 generation,
+                socket_epoch,
                 mode,
                 key,
                 dave_version,
-            } if generation == self.generation && self.phase == Phase::Describing => {
+            } if generation == self.generation
+                && self.socket
+                && socket_epoch == self.socket_epoch
+                && self.phase == Phase::Describing =>
+            {
                 if Some(mode) != self.mode || key.expose().len() != 32 {
                     self.fail(Failure::Protocol, &mut out);
                 } else if !self.target.unwrap().stage && dave_version == 0 {
                     self.fail(Failure::DaveRequired, &mut out);
                 } else if dave_version > 0 {
+                    self.dave_version = Some(dave_version);
+                    self.dave_epoch = self
+                        .dave_epoch
+                        .checked_add(1)
+                        .expect("DAVE epoch exhausted");
                     out.push(Effect::InitDave {
+                        dave_epoch: self.dave_epoch,
                         generation,
                         version: dave_version,
                     });
@@ -422,34 +491,95 @@ impl VoiceMachine {
                     self.phase_to(Phase::Ready, now, &mut out);
                 }
             }
-            Input::DaveReady { generation }
-                if generation == self.generation && self.phase == Phase::Dave =>
+            Input::DaveReady {
+                generation,
+                dave_epoch,
+            } if generation == self.generation
+                && dave_epoch == self.dave_epoch
+                && self.phase == Phase::Dave =>
             {
                 self.phase_to(Phase::Ready, now, &mut out)
             }
-            Input::Ack { generation, nonce } if generation == self.generation && self.socket => {
+            Input::DaveLost {
+                generation,
+                dave_epoch,
+            } if generation == self.generation
+                && dave_epoch == self.dave_epoch
+                && self.dave_version.is_some()
+                && matches!(self.phase, Phase::Ready | Phase::Dave | Phase::Resuming) =>
+            {
+                if self.phase == Phase::Resuming {
+                    self.fail(Failure::DaveFailed, &mut out);
+                } else {
+                    self.dave_epoch = self
+                        .dave_epoch
+                        .checked_add(1)
+                        .expect("DAVE epoch exhausted");
+                    out.push(Effect::InitDave {
+                        generation,
+                        dave_epoch: self.dave_epoch,
+                        version: self.dave_version.unwrap(),
+                    });
+                    self.phase_to(Phase::Dave, now, &mut out);
+                }
+            }
+            Input::DaveFailed {
+                generation,
+                dave_epoch,
+            } if generation == self.generation
+                && dave_epoch == self.dave_epoch
+                && self.dave_version.is_some() =>
+            {
+                self.fail(Failure::DaveFailed, &mut out)
+            }
+            Input::Ack {
+                generation,
+                socket_epoch,
+                nonce,
+            } if generation == self.generation
+                && self.socket
+                && socket_epoch == self.socket_epoch =>
+            {
                 if self.pending_ack == Some(nonce) {
                     self.pending_ack = None;
                 }
             }
-            Input::Sequence { generation, seq } if generation == self.generation && self.socket => {
+            Input::Sequence {
+                generation,
+                socket_epoch,
+                seq,
+            } if generation == self.generation
+                && self.socket
+                && socket_epoch == self.socket_epoch =>
+            {
                 if self.seq.is_none_or(|s| seq > s) {
                     self.seq = Some(seq);
                 }
             }
             Input::Disconnected {
                 generation,
+                socket_epoch,
                 resumable,
                 code,
-            } if generation == self.generation && self.socket => {
-                out.push(Effect::Close);
+            } if generation == self.generation
+                && self.socket
+                && socket_epoch == self.socket_epoch =>
+            {
+                out.push(Effect::Close {
+                    socket_epoch: self.socket_epoch,
+                });
                 self.socket = false;
                 self.heartbeat = None;
                 self.pending_ack = None;
                 self.hello = false;
                 if resumable && self.phase == Phase::Ready && code != 4017 {
                     self.socket = true;
+                    self.socket_epoch = self
+                        .socket_epoch
+                        .checked_add(1)
+                        .expect("socket epoch exhausted");
                     out.push(Effect::Open {
+                        socket_epoch: self.socket_epoch,
                         generation,
                         endpoint: self.server.as_ref().unwrap().0.clone(),
                     });
@@ -458,8 +588,14 @@ impl VoiceMachine {
                     self.fail(Failure::Closed(code), &mut out);
                 }
             }
-            Input::Resumed { generation }
-                if generation == self.generation && self.phase == Phase::Resuming && self.hello =>
+            Input::Resumed {
+                generation,
+                socket_epoch,
+            } if generation == self.generation
+                && self.socket
+                && socket_epoch == self.socket_epoch
+                && self.phase == Phase::Resuming
+                && self.hello =>
             {
                 self.phase_to(Phase::Ready, now, &mut out)
             }
@@ -474,6 +610,7 @@ impl VoiceMachine {
                         self.pending_ack = Some(nonce);
                         self.heartbeat = Some((interval, now.saturating_add(interval)));
                         out.push(Effect::Heartbeat {
+                            socket_epoch: self.socket_epoch,
                             generation: self.generation,
                             nonce,
                             seq_ack: self.seq,
@@ -520,12 +657,14 @@ mod tests {
     fn hello(generation: u64) -> Input {
         Input::Hello {
             generation,
+            socket_epoch: generation,
             interval_ms: 10,
         }
     }
     fn ready(generation: u64) -> Input {
         Input::VoiceReady {
             generation,
+            socket_epoch: generation,
             ssrc: 42,
             address: "example".into(),
             modes: vec![
@@ -553,6 +692,7 @@ mod tests {
             5,
             Input::Discovered {
                 generation: 1,
+                socket_epoch: 1,
                 address: "127.0.0.1".into(),
                 port: 123,
             },
@@ -562,6 +702,7 @@ mod tests {
     fn description(version: u16) -> Input {
         Input::Description {
             generation: 1,
+            socket_epoch: 1,
             mode: Mode::Aes256GcmRtpSize,
             key: Secret::new("01234567890123456789012345678901"),
             dave_version: version,
@@ -611,7 +752,7 @@ mod tests {
     fn cancel_and_move_reject_old_work_and_use_fresh_token() {
         let mut m = connecting(false);
         let effects = m.step(3, Input::Join(target(false)));
-        assert!(effects.contains(&Effect::Close));
+        assert!(effects.contains(&Effect::Close { socket_epoch: 1 }));
         assert!(effects.contains(&Effect::Leave { guild: 1 }));
         m.step(4, state(1));
         m.step(4, server(1, "old"));
@@ -642,10 +783,12 @@ mod tests {
             7,
             Input::Sequence {
                 generation: 1,
+                socket_epoch: 1,
                 seq: 7,
             },
         );
         assert!(m.step(13, Input::Tick).contains(&Effect::Heartbeat {
+            socket_epoch: 1,
             generation: 1,
             nonce: 1,
             seq_ack: Some(7)
@@ -654,6 +797,7 @@ mod tests {
             14,
             Input::Ack {
                 generation: 1,
+                socket_epoch: 1,
                 nonce: 9,
             },
         );
@@ -668,6 +812,7 @@ mod tests {
             14,
             Input::Ack {
                 generation: 1,
+                socket_epoch: 1,
                 nonce: 1,
             },
         );
@@ -685,6 +830,7 @@ mod tests {
             4,
             Input::VoiceReady {
                 generation: 1,
+                socket_epoch: 1,
                 ssrc: 1,
                 address: "x".into(),
                 modes: vec!["xsalsa20_poly1305".into()],
@@ -699,15 +845,28 @@ mod tests {
         let mut m = describing(false);
         m.step(6, description(1));
         assert_eq!(m.phase(), Phase::Dave);
-        m.step(7, Input::DaveReady { generation: 0 });
+        m.step(
+            7,
+            Input::DaveReady {
+                generation: 0,
+                dave_epoch: 1,
+            },
+        );
         assert_eq!(m.phase(), Phase::Dave);
-        m.step(8, Input::DaveReady { generation: 1 });
+        m.step(
+            8,
+            Input::DaveReady {
+                generation: 1,
+                dave_epoch: 1,
+            },
+        );
         assert_eq!(m.phase(), Phase::Ready);
         let mut m = describing(false);
         m.step(
             6,
             Input::Description {
                 generation: 1,
+                socket_epoch: 1,
                 mode: Mode::XChaCha20Poly1305RtpSize,
                 key: Secret::new("01234567890123456789012345678901"),
                 dave_version: 1,
@@ -719,31 +878,208 @@ mod tests {
     fn resume_and_shutdown_do_not_repeat_selection() {
         let mut m = describing(false);
         m.step(6, description(1));
-        m.step(7, Input::DaveReady { generation: 1 });
+        m.step(
+            7,
+            Input::DaveReady {
+                generation: 1,
+                dave_epoch: 1,
+            },
+        );
         let e = m.step(
             8,
             Input::Disconnected {
                 generation: 1,
+                socket_epoch: 1,
                 resumable: true,
                 code: 1006,
             },
         );
-        assert!(e.contains(&Effect::Close));
+        assert!(e.contains(&Effect::Close { socket_epoch: 1 }));
         assert_eq!(m.phase(), Phase::Resuming);
-        let e = m.step(9, hello(1));
+        let e = m.step(
+            9,
+            Input::Hello {
+                generation: 1,
+                socket_epoch: 2,
+                interval_ms: 10,
+            },
+        );
         assert!(e.iter().any(|x| matches!(x, Effect::Resume { .. })));
-        let e = m.step(10, Input::Resumed { generation: 1 });
+        let e = m.step(
+            10,
+            Input::Resumed {
+                generation: 1,
+                socket_epoch: 2,
+            },
+        );
         assert!(!e.iter().any(|x| matches!(x, Effect::SelectProtocol { .. })));
         assert_eq!(m.phase(), Phase::Ready);
         let e = m.step(
             11,
             Input::Disconnected {
                 generation: 1,
+                socket_epoch: 2,
                 resumable: true,
                 code: 4017,
             },
         );
         assert!(e.contains(&Effect::Failed(Failure::Closed(4017))));
+        assert!(e.contains(&Effect::Leave { guild: 1 }));
+    }
+    #[test]
+    fn closed_socket_callbacks_cannot_change_resumed_session() {
+        let mut m = describing(true);
+        m.step(6, description(0));
+        m.step(
+            7,
+            Input::Disconnected {
+                generation: 1,
+                socket_epoch: 1,
+                resumable: true,
+                code: 1006,
+            },
+        );
+        assert!(m.step(8, hello(1)).is_empty());
+        assert!(m.step(8, ready(1)).is_empty());
+        assert!(
+            m.step(
+                8,
+                Input::Disconnected {
+                    generation: 1,
+                    socket_epoch: 1,
+                    resumable: false,
+                    code: 4000
+                }
+            )
+            .is_empty()
+        );
+        assert_eq!(m.phase(), Phase::Resuming);
+        m.step(
+            9,
+            Input::Hello {
+                generation: 1,
+                socket_epoch: 2,
+                interval_ms: 10,
+            },
+        );
+        m.step(
+            10,
+            Input::Resumed {
+                generation: 1,
+                socket_epoch: 2,
+            },
+        );
+        m.step(19, Input::Tick);
+        assert!(
+            m.step(
+                20,
+                Input::Ack {
+                    generation: 1,
+                    socket_epoch: 1,
+                    nonce: 1
+                }
+            )
+            .is_empty()
+        );
+        assert!(
+            m.step(29, Input::Tick)
+                .contains(&Effect::Failed(Failure::Heartbeat))
+        );
+    }
+    #[test]
+    fn dave_loss_rekeys_and_fences_old_signals() {
+        let mut m = describing(false);
+        m.step(6, description(1));
+        m.step(
+            7,
+            Input::DaveReady {
+                generation: 1,
+                dave_epoch: 1,
+            },
+        );
+        let effects = m.step(
+            8,
+            Input::DaveLost {
+                generation: 1,
+                dave_epoch: 1,
+            },
+        );
+        assert!(effects.contains(&Effect::InitDave {
+            generation: 1,
+            dave_epoch: 2,
+            version: 1
+        }));
+        assert_eq!(m.phase(), Phase::Dave);
+        m.step(
+            9,
+            Input::DaveReady {
+                generation: 1,
+                dave_epoch: 1,
+            },
+        );
+        m.step(
+            9,
+            Input::DaveFailed {
+                generation: 1,
+                dave_epoch: 1,
+            },
+        );
+        assert_eq!(m.phase(), Phase::Dave);
+        m.step(
+            10,
+            Input::DaveReady {
+                generation: 1,
+                dave_epoch: 2,
+            },
+        );
+        assert_eq!(m.phase(), Phase::Ready);
+        m.step(
+            11,
+            Input::DaveLost {
+                generation: 1,
+                dave_epoch: 2,
+            },
+        );
+        m.step(
+            111,
+            Input::DaveReady {
+                generation: 1,
+                dave_epoch: 3,
+            },
+        );
+        assert_eq!(m.phase(), Phase::Failed);
+        m.step(
+            112,
+            Input::DaveReady {
+                generation: 1,
+                dave_epoch: 3,
+            },
+        );
+        assert_eq!(m.phase(), Phase::Failed);
+        let mut m = describing(false);
+        m.step(6, description(1));
+        m.step(7, Input::Cancel);
+        m.step(
+            8,
+            Input::DaveReady {
+                generation: 1,
+                dave_epoch: 1,
+            },
+        );
+        assert_eq!(m.phase(), Phase::Idle);
+    }
+    #[test]
+    fn dave_failure_closes_and_leaves() {
+        let mut m = describing(false);
+        m.step(6, description(1));
+        let e = m.step(
+            7,
+            Input::DaveFailed {
+                generation: 1,
+                dave_epoch: 1,
+            },
+        );
+        assert!(e.contains(&Effect::Failed(Failure::DaveFailed)));
         assert!(e.contains(&Effect::Leave { guild: 1 }));
     }
     #[test]
