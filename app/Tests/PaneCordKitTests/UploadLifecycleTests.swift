@@ -5,6 +5,8 @@ import Testing
 private func uploadUser() -> User { User(id: 1, username: "me", displayName: "Me", avatarHue: 0) }
 private actor UploadFixture: DiscordClientService {
     var drafts: [MessageDraft] = []
+    var history: [Message] = []
+    func setHistory(_ messages: [Message]) { history = messages }
     var fail = true
     var held = false
     var waiter: CheckedContinuation<Void, Never>?
@@ -22,7 +24,7 @@ private actor UploadFixture: DiscordClientService {
     func guilds() async throws -> [GuildNode] { [] }
     func channels(guild: Snowflake) async throws -> [Channel] { [] }
     func privateChannels() async throws -> [PrivateChannel] { [] }
-    func messages(channel: Snowflake, before: Snowflake?, limit: Int) async throws -> [Message] { [] }
+    func messages(channel: Snowflake, before: Snowflake?, limit: Int) async throws -> [Message] { history }
     func members(guild: Snowflake) async throws -> [Member] { [] }
 }
 
@@ -83,6 +85,36 @@ private actor UploadFixture: DiscordClientService {
         #expect(timeline.messages == [echo])
         #expect(budget.retainedBytes == 0)
     }
+    @Test func historyConfirmationWinsOverLateUploadFailureAndCompletesReply() async {
+        let service = UploadFixture()
+        await service.configure(fail: true, hold: true)
+        let budget = UploadRetentionBudget(limit: 3)
+        let timeline = ChannelTimeline(channelID: 3, service: service, uploadBudget: budget)
+        await timeline.loadInitial()
+        let reply = ReplyComposerState()
+        reply.switchChannel(3)
+        let parent = Message(id: 7, channelID: 3, author: uploadUser(), content: "parent", timestamp: Date())
+        reply.select(parent, channelID: 3)
+        let token = reply.generation
+        let sending = Task { () -> Bool in
+            let sent = await timeline.send("caption", author: uploadUser(), replyTo: 7, files: [file])
+            if sent { reply.complete(generation: token, channelID: 3) }
+            return sent
+        }
+        await service.waitForSend()
+        let nonce = timeline.messages[0].nonce!
+        let confirmed = Message(id: 100, channelID: 3, author: uploadUser(), content: "caption", timestamp: Date(), nonce: nonce)
+        await service.setHistory([confirmed])
+        await timeline.refreshLatest()
+        #expect(timeline.messages == [confirmed])
+        #expect(budget.retainedBytes == 3)
+        await service.finish()
+        #expect(await sending.value)
+        #expect(timeline.lastError == nil)
+        #expect(reply.reply == nil)
+        #expect(budget.retainedBytes == 0)
+    }
+
     @Test func teardownRejectsLateResultAndNeverRetriesWithoutFiles() async {
         let service = UploadFixture()
         await service.configure(fail: false, hold: true)

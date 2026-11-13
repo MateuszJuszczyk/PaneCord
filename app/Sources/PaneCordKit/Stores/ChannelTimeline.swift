@@ -200,6 +200,11 @@ public final class ChannelTimeline {
         for message in page {
             guard !deletedDuringSnapshots.contains(message.id) else { continue }
             if let index = result.firstIndex(where: { $0.id == message.id || (message.nonce != nil && $0.nonce == message.nonce) }) {
+                // A server history snapshot can confirm an in-flight send just like a gateway echo.
+                if result[index].delivery == .sending, message.delivery == .sent,
+                   let nonce = message.nonce, result[index].nonce == nonce {
+                    confirmedNonces.insert(nonce)
+                }
                 if result[index].delivery != .sent || baseline[result[index].id] == result[index] { result[index] = message }
             } else { result.append(message) }
         }
