@@ -368,6 +368,20 @@ impl HttpClient {
         )
         .await
     }
+    /// Acknowledge a channel message for the authenticated user.
+    ///
+    /// This only sends the request; callers must coordinate local read state and
+    /// avoid using it to move the acknowledgement backwards.
+    pub async fn acknowledge_message(&self, channel: u64, message: u64) -> Result<(), Error> {
+        let _: serde_json::Value = self
+            .request(
+                "POST",
+                format!("/channels/{channel}/messages/{message}/ack"),
+                Some(serde_json::json!({"token": null}).to_string().into_bytes()),
+            )
+            .await?;
+        Ok(())
+    }
     pub async fn delete_message(&self, channel: u64, message: u64) -> Result<(), Error> {
         self.request(
             "DELETE",
@@ -1067,6 +1081,58 @@ mod tests {
         assert!(requests[1].1.body.is_none());
     }
     #[tokio::test]
+    async fn acknowledgement_uses_authenticated_route_and_payload() {
+        let (client, fake) = client(vec![response(200, json!({"token": null}), &[])]);
+        client.acknowledge_message(10, 12).await.unwrap();
+        let requests = fake.requests.lock().unwrap();
+        let req = &requests[0].1;
+        assert_eq!(req.method, "POST");
+        assert_eq!(
+            req.url,
+            "https://discord.com/api/v9/channels/10/messages/12/ack"
+        );
+        assert!(
+            req.headers
+                .iter()
+                .any(|h| h.name == "Authorization" && h.value == "secret-token")
+        );
+        assert!(
+            req.headers
+                .iter()
+                .any(|h| h.name == "Content-Type" && h.value == "application/json")
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(req.body.as_ref().unwrap()).unwrap(),
+            json!({"token": null})
+        );
+    }
+    #[tokio::test]
+    async fn acknowledgement_propagates_errors_without_retrying_transport() {
+        let (client, fake) = client(vec![
+            response(401, json!({"code": 42, "message": "bad secret-token"}), &[]),
+            response(403, json!({"code": 50013, "message": "Forbidden"}), &[]),
+            Err(TransportError::Timeout),
+            response(200, json!("valid response"), &[]),
+        ]);
+        assert!(
+            matches!(client.acknowledge_message(1, 2).await, Err(Error::AuthInvalid { code: Some(42), message, .. }) if !message.contains("secret-token"))
+        );
+        assert!(matches!(
+            client.acknowledge_message(1, 2).await,
+            Err(Error::Http {
+                status: 403,
+                code: Some(50013),
+                ..
+            })
+        ));
+        assert!(matches!(
+            client.acknowledge_message(1, 2).await,
+            Err(Error::Transport)
+        ));
+        assert!(client.acknowledge_message(1, 2).await.is_ok());
+        assert_eq!(fake.requests.lock().unwrap().len(), 4);
+    }
+    #[tokio::test]
     async fn message_mutations_do_not_retry_transport_failures() {
         let (client, fake) = client(vec![
             Err(TransportError::Timeout),
@@ -1231,6 +1297,28 @@ mod cancellation_tests {
             self.started.notify_one();
             std::future::pending().await
         }
+    }
+    #[tokio::test]
+    async fn acknowledgement_cancels_inflight_and_queued_requests() {
+        let transport = Arc::new(Blocking {
+            started: tokio::sync::Notify::new(),
+            count: 0.into(),
+        });
+        let client = Arc::new(HttpClient::new(transport.clone(), "fixture".into()));
+        let first = client.clone();
+        let one = tokio::spawn(async move { first.acknowledge_message(1, 2).await });
+        transport.started.notified().await;
+        let second = client.clone();
+        let two = tokio::spawn(async move { second.acknowledge_message(1, 3).await });
+        tokio::task::yield_now().await;
+        client.cancel();
+        assert!(matches!(one.await.unwrap(), Err(Error::Cancelled)));
+        assert!(matches!(two.await.unwrap(), Err(Error::Cancelled)));
+        assert!(matches!(
+            client.acknowledge_message(1, 4).await,
+            Err(Error::Cancelled)
+        ));
+        assert_eq!(transport.count.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
     #[tokio::test]
     async fn messages_around_cancels_inflight_and_queued_requests() {
