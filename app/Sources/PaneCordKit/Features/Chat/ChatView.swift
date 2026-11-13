@@ -202,7 +202,26 @@ struct Composer: View {
                         }
                         .onSubmit(send)
                     ComposerIcon(symbol: "gift", help: "Send a gift")
-                    ComposerIcon(symbol: "face.smiling", help: "Emoji")
+                    Menu {
+                        Button("Convert custom emoji to image links") {
+                            if let converted = EmojiLinkConversion.convert(activeText) {
+                                activeDraft.wrappedValue = converted
+                                focused = true
+                            }
+                        }
+                        .disabled(editState.saving || EmojiLinkConversion.convert(activeText) == nil)
+                        Text("Unavailable with code, spoilers or Markdown links.")
+                    } label: {
+                        Image(systemName: "face.smiling")
+                            .font(.system(size: 17))
+                            .foregroundStyle(.secondary)
+                            .frame(width: LayoutMetrics.control, height: LayoutMetrics.control)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help("Emoji tools: convert typed custom emoji to image links")
+                    .accessibilityLabel("Emoji tools")
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
