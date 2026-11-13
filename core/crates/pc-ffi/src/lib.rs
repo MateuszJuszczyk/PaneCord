@@ -400,6 +400,7 @@ pub struct PaneClient {
     ws: Arc<dyn pc_transport::WsConnector>,
     navigation: Arc<pc_store::NavigationStore>,
     account: Arc<pc_account::AccountState>,
+    projection_barrier: Arc<Mutex<()>>,
     lifecycle: Mutex<Lifecycle>,
     selection: tokio::sync::watch::Sender<Option<(u64, u64)>>,
     selection_lock: Mutex<()>,
@@ -549,6 +550,7 @@ impl PaneClient {
             ws: Arc::new(ForeignWs(ws)),
             navigation: Arc::new(pc_store::NavigationStore::default()),
             account: Arc::new(pc_account::AccountState::default()),
+            projection_barrier: Arc::new(Mutex::new(())),
             lifecycle: Mutex::new(Lifecycle::default()),
             selection: tokio::sync::watch::channel(None).0,
             selection_lock: Mutex::new(()),
@@ -581,6 +583,7 @@ impl PaneClient {
         let hub = self.hub.clone();
         let navigation = self.navigation.clone();
         let account = self.account.clone();
+        let projection_barrier = self.projection_barrier.clone();
         let open_channels = self.open_channels.clone();
         let message_cache = self.messages.clone();
         let narrow_account = self.narrow_account.clone();
@@ -642,9 +645,11 @@ impl PaneClient {
                         let store = navigation.clone();
                         let changes = hub.clone();
                         let projection = account.clone();
+                        let barrier = projection_barrier.clone();
                         let ready_messages = message_cache.clone();
                         match rt()
                             .spawn_blocking(move || {
+                                let _barrier = barrier.lock().unwrap();
                                 projection.apply_ready(payload.d.clone())?;
                                 let mut messages = ready_messages.lock().unwrap();
                                 messages.reset();
@@ -1012,6 +1017,117 @@ impl PaneClient {
         })
         .await
         .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Submit one explicit relationship action against the authenticated account.
+    pub async fn relationship_action(
+        &self,
+        user_id: u64,
+        action: RelationshipAction,
+    ) -> Result<(), CoreError> {
+        let snapshot = self.account.snapshot();
+        let own_id = snapshot
+            .current_user()
+            .and_then(|u| u.id.parse().ok())
+            .ok_or_else(|| CoreError::InvalidState {
+                message: "Authenticated user is unavailable".into(),
+            })?;
+        if matches!(action, RelationshipAction::Accept)
+            && !snapshot
+                .relationships
+                .values()
+                .any(|r| r.user_id == user_id.to_string() && r.kind.is_some_and(|k| k.raw() == 3))
+        {
+            return Err(CoreError::InvalidState {
+                message: "The incoming request is no longer available".into(),
+            });
+        }
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            let result = match action {
+                RelationshipAction::Add => rest.send_friend_request(own_id, user_id).await,
+                RelationshipAction::Accept => rest.accept_friend_request(own_id, user_id).await,
+                RelationshipAction::Remove => rest.remove_relationship(own_id, user_id).await,
+                RelationshipAction::Block => rest.block_user(own_id, user_id).await,
+            };
+            result.map_err(|e| rest_error(e, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Open a single DM without sending a message.
+    pub async fn open_dm(&self, user_id: u64) -> Result<AccountChannel, CoreError> {
+        let (epoch, own_id) = {
+            let _barrier = self.projection_barrier.lock().unwrap();
+            let own_id = self
+                .account
+                .snapshot()
+                .current_user()
+                .and_then(|u| u.id.parse::<u64>().ok())
+                .ok_or_else(|| CoreError::InvalidState {
+                    message: "Authenticated user is unavailable".into(),
+                })?;
+            (self.navigation.snapshot().epoch, own_id)
+        };
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        let channel = rt()
+            .spawn(async move {
+                rest.open_dm(own_id, user_id)
+                    .await
+                    .map_err(|e| rest_error(e, &changes))
+            })
+            .await
+            .map_err(|_| CoreError::Cancelled)??;
+        if !channel.recipients.is_empty()
+            && (channel.recipients.len() != 1 || channel.recipients[0].id.0 != user_id)
+        {
+            return Err(CoreError::InvalidState {
+                message: "The returned conversation does not match this user".into(),
+            });
+        }
+        let _barrier = self.projection_barrier.lock().unwrap();
+        let lifecycle = self.lifecycle.lock().unwrap();
+        if lifecycle.closed || self.navigation.snapshot().epoch != epoch {
+            return Err(CoreError::Cancelled);
+        }
+        // The typed HTTP model cannot distinguish absent optional fields from null.
+        // Project only positive information, preserving previously known recipient profiles.
+        let mut payload = serde_json::json!({"id": channel.id, "type": 1});
+        if let Some(name) = &channel.name {
+            payload["name"] = serde_json::json!(name);
+        }
+        if !channel.recipients.is_empty() {
+            payload["recipients"] = serde_json::Value::Array(
+                channel
+                    .recipients
+                    .iter()
+                    .map(|user| {
+                        let mut value = serde_json::json!({"id": user.id});
+                        if !user.username.is_empty() {
+                            value["username"] = serde_json::json!(user.username);
+                        }
+                        if let Some(name) = &user.global_name {
+                            value["global_name"] = serde_json::json!(name);
+                        }
+                        if let Some(avatar) = &user.avatar {
+                            value["avatar"] = serde_json::json!(avatar);
+                        }
+                        if user.bot {
+                            value["bot"] = serde_json::json!(true);
+                        }
+                        value
+                    })
+                    .collect(),
+            );
+        }
+        self.account
+            .apply_dispatch("CHANNEL_CREATE", payload)
+            .map_err(|_| CoreError::InvalidState {
+                message: "Invalid conversation response".into(),
+            })?;
+        self.hub.push(pc_store::Change::PrivateChannelsChanged);
+        Ok(channel.into())
     }
     pub async fn private_channels(&self) -> Result<Vec<AccountChannel>, CoreError> {
         let rest = self.rest_client()?;
@@ -1582,6 +1698,14 @@ fn rest_error(error: pc_http::Error, changes: &pc_store::ChangeHub) -> CoreError
         },
     }
 }
+#[derive(Clone, Copy, uniffi::Enum)]
+pub enum RelationshipAction {
+    Add,
+    Accept,
+    Remove,
+    Block,
+}
+
 #[derive(Clone, uniffi::Record)]
 pub struct AccountRelationship {
     pub user_id: u64,
@@ -2154,7 +2278,11 @@ mod tests {
     #[async_trait::async_trait]
     impl HttpTransport for HistoryGate {
         async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
-            if !request.url.contains("/messages") && !request.url.contains("/threads/archived/") {
+            if !request.url.contains("/messages")
+                && !request.url.contains("/threads/archived/")
+                && !request.url.contains("/relationships/")
+                && !request.url.ends_with("/users/@me/channels")
+            {
                 return Ok(HttpResponse {
                     status: 200,
                     headers: vec![],
@@ -2310,6 +2438,84 @@ mod tests {
             "fixture-token".into(),
         )));
         (client, http, release)
+    }
+    #[tokio::test]
+    async fn opened_dm_is_projected_and_old_epoch_is_rejected() {
+        for reset in [false, true] {
+            let (client, http, release) = gated_client();
+            client
+                .account
+                .apply_ready(serde_json::json!({"user":{"id":"1","username":"me"}}))
+                .unwrap();
+            client
+                .account
+                .apply_dispatch(
+                    "USER_UPDATE",
+                    serde_json::json!({"id":"2","avatar":"abc","global_name":"Known Friend"}),
+                )
+                .unwrap();
+            let caller = client.clone();
+            let request = tokio::spawn(async move { caller.open_dm(2).await });
+            tokio::time::timeout(std::time::Duration::from_secs(2), http.entered.notified())
+                .await
+                .unwrap();
+            if reset {
+                let _barrier = client.projection_barrier.lock().unwrap();
+                let ready = serde_json::json!({"user":{"id":"1","username":"me"},"guilds":[]});
+                client.account.apply_ready(ready.clone()).unwrap();
+                client.navigation.apply_ready(ready, &client.hub).unwrap();
+            }
+            release.send(serde_json::to_vec(&serde_json::json!({"id":"9","type":1,"recipients":[{"id":"2","username":"friend"}]})).unwrap()).unwrap();
+            let result = request.await.unwrap();
+            if reset {
+                assert!(matches!(result, Err(CoreError::Cancelled)));
+                assert!(client.projected_private_channels().is_empty());
+            } else {
+                assert_eq!(result.unwrap().id, 9);
+                let channels = client.projected_private_channels();
+                assert_eq!(channels.len(), 1);
+                assert_eq!(channels[0].id, 9);
+                assert_eq!(channels[0].recipients[0].id, 2);
+                assert_eq!(
+                    client.account.user("2").unwrap().avatar.as_deref(),
+                    Some("abc")
+                );
+            }
+            client.shutdown(false).await;
+        }
+    }
+    #[tokio::test]
+    async fn relationship_accept_requires_current_incoming_and_authenticated_user() {
+        let (client, http, release) = gated_client();
+        client.account.apply_ready(serde_json::json!({"user":{"id":"1","username":"me"},"relationships":[{"id":"2","type":3}]})).unwrap();
+        let caller = client.clone();
+        let request = tokio::spawn(async move {
+            caller
+                .relationship_action(2, RelationshipAction::Accept)
+                .await
+        });
+        http.entered.notified().await;
+        assert!(
+            http.request
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .url
+                .ends_with("/users/@me/relationships/2")
+        );
+        release.send(b"null".to_vec()).unwrap();
+        request.await.unwrap().unwrap();
+        client
+            .account
+            .apply_dispatch("RELATIONSHIP_ADD", serde_json::json!({"id":"2","type":4}))
+            .unwrap();
+        assert!(matches!(
+            client
+                .relationship_action(2, RelationshipAction::Accept)
+                .await,
+            Err(CoreError::InvalidState { .. })
+        ));
     }
     #[tokio::test]
     async fn archived_thread_bridge_preserves_order_metadata_and_routes() {

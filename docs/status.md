@@ -151,13 +151,13 @@ Lista wątków ma zakładki Active, Public archive i Joined private. Archiwa pob
 
 ## Fundamenty znajomych i rozmów głosowych
 
-Rdzeń przechowuje typowane relacje znajomych, blokad i oczekujących zaproszeń oraz łączy je ze znanymi użytkownikami i obecnością. Limit wynosi 10 000 relacji. Home ma już listę Friends z filtrami i znanymi profilami; przyciski zmieniające relacje pozostają do podłączenia. [Kontrakt](relationships-projection.md).
+Rdzeń przechowuje typowane relacje znajomych, blokad i oczekujących zaproszeń oraz łączy je ze znanymi użytkownikami i obecnością. Limit wynosi 10 000 relacji. Home ma już listę Friends z filtrami i znanymi profilami; przyciski zmieniające relacje są podłączone; wymagają weryfikacji na koncie. [Kontrakt](relationships-projection.md).
 
 Nowy `pc-voice` to niezależny, testowany offline koordynator sesji: kolejność zdarzeń dołączenia, timeout, heartbeat, wznowienie i bramka gotowości DAVE. Nie jest podłączony do aplikacji, nie implementuje DAVE, szyfrowania, UDP ani audio i nie umożliwia połączeń głosowych. Ograniczenia korelacji i przyszłego sterownika są w [kontrakcie](voice-state-machine.md).
 
 ## Operacje HTTP dla relacji i DM
 
-`pc-http` udostępnia pojedyncze jawne operacje: wyślij/zaakceptuj zaproszenie, usuń relację/anuluj/odblokuj, zablokuj i otwórz DM. To prymitywy HTTP, bez przycisków ani adaptera FFI. Akceptacja wymaga potwierdzenia aktualnej relacji incoming przez przyszłego wywołującego; sukces HTTP nie tworzy lokalnego stanu relacji. Błąd transportu ma niejednoznaczny wynik i nie jest automatycznie ponawiany. [Kontrakt i ograniczenia](relationship-http.md).
+`pc-http` udostępnia pojedyncze jawne operacje: wyślij/zaakceptuj zaproszenie, usuń relację/anuluj/odblokuj, zablokuj i otwórz DM. Prymitywy są podłączone do FFI, Core/Mock i widoku Friends. Akceptacja wymaga aktualnej relacji incoming, sprawdzanej w modelu i mostku; sukces HTTP nie tworzy lokalnego stanu relacji. Błąd transportu ma niejednoznaczny wynik i nie jest automatycznie ponawiany. [Kontrakt i ograniczenia](relationship-http.md).
 
 Koordynator głosu rozróżnia epoki połączeń przy wznowieniu i epoki gotowości DAVE. Spóźnione sygnały nie mogą przywrócić gotowości po jej utracie; timeout/błąd zamyka sesję. Dziewięć testów offline pokrywa te przejścia, nadal bez rzeczywistego transportu i audio.
 
@@ -170,3 +170,7 @@ Widok Friends jest zintegrowany przez FFI i Core/Mock: Friends, Incoming, Outgoi
 `pc_voice::aead` implementuje transport RTP-size dla AES-256-GCM i XChaCha20-Poly1305 przez RustCrypto. Licznik nadajnika nie zawija się, odbiornik uwierzytelnia dane przed interpretacją RTP i ma ograniczone okno antyreplay. Osiemnaście testów offline obejmuje wektory i przypadki brzegowe. Kolejność bajtów licznika jest jawnym parametrem, ponieważ sprawdzone klienty upstream używają różnych konwencji. Założenia konstrukcji nonce są jawne; zgodność na żywym połączeniu nadal nie została potwierdzona. [Kontrakt](voice-aead.md).
 
 Samodzielny `native/PaneCordDave` buduje przypięty oficjalny libdave i testuje rzeczywisty cykl życia sesji oraz kopiowanie bufora key package. Dwa testy z biblioteką przeszły. Pakiet nie jest jeszcze częścią aplikacji; nie negocjuje grupy ani nie szyfruje mediów. [Kontrakt](libdave-native.md).
+
+Friends obsługuje jawne akcje Add Friend po ID, Accept, Reject/Cancel, Remove, Block/Unblock oraz Message. Potwierdzenia destrukcyjnych akcji sprawdzają aktualny typ relacji, a reset unieważnia wyniki. Sukces HTTP nie zmienia samodzielnie typu relacji. Nowy DM jest zachowywany w projekcji konta z ochroną epoki. [Kontrakt](friends-actions.md).
+
+Po integracji akcji Friends i poprawce projekcji DM pełny zestaw aplikacji przeszedł 239 testów. Testy offline całego workspace’u Rust, ścisły Clippy i formatowanie również przeszły. Nie wykonano rzeczywistych operacji relacji/DM ani połączenia głosowego.

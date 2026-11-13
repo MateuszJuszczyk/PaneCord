@@ -241,13 +241,13 @@ Normal own-reaction add/remove is wired through encoded HTTP endpoints, typed FF
 
 ### Relationship and voice foundations
 
-`pc-account.relationships_snapshot()` returns a bounded relationship projection joined to known users/presence without cloning unrelated guild state. The read is exposed through typed FFI and the read-only Home Friends surface; mutation primitives exist only in HTTP. Swift rejects stale snapshot reads on reset/logout and refreshes on account/user invalidation. See [relationships](relationships-projection.md).
+`pc-account.relationships_snapshot()` returns a bounded relationship projection joined to known users/presence without cloning unrelated guild state. The read is exposed through typed FFI and the Home Friends surface; explicit single-target mutations and DM opening are wired through FFI and Swift. Swift rejects stale snapshot reads on reset/logout and refreshes on account/user invalidation. See [relationships](relationships-projection.md).
 
 `pc-voice` is a standalone pure effect-producing coordinator, included in workspace tests but unused by `pc-ffi` and Swift. Its synthetic DAVE-ready input is an assertion seam, not encryption. Socket-instance epochs and DAVE readiness-loss transitions are modeled offline. A driver, actual DAVE negotiation/rekeying, UDP/AEAD and audio remain required. See [voice coordinator](voice-state-machine.md).
 
 ### Relationship HTTP actions
 
-The authenticated HTTP client exposes single-target request/accept/remove/block and DM-open primitives. The caller supplies its known user ID for local self-target validation; this does not verify identity against the token. Acceptance requires a projected incoming request. Mutations return no synthetic local relationship state, and ambiguous transport errors are not retried. These methods are not yet exposed through FFI or Swift. See [contract](relationship-http.md).
+The authenticated HTTP client exposes single-target request/accept/remove/block and DM-open primitives. The caller supplies its known user ID for local self-target validation; this does not verify identity against the token. Acceptance requires a projected incoming request. Mutations return no synthetic local relationship state, and ambiguous transport errors are not retried. FFI obtains the authenticated own ID, validates incoming acceptance and exposes explicit operations to Swift. See [contract](relationship-http.md).
 
 `pc_voice::wire` adds bounded, redacted-error JSON v8 decoding and typed effect encoding. The future driver must preserve socket epochs, dispatch order and UDP port metadata, and supply supported DAVE versions. Transport keys use fixed-size bytes without Unicode conversion. No wire event asserts DAVE/media readiness. See [wire contract](voice-wire.md).
 
@@ -256,3 +256,5 @@ The authenticated HTTP client exposes single-target request/accept/remove/block 
 `pc_voice::aead` wraps RustCrypto transport AEAD with an owned non-wrapping sender counter and per-sender bounded replay receiver. Failed authentication or invalid plaintext RTP cannot advance the replay window. A driver must preserve the sender across resume and never reuse its key through a new sender. DAVE is a separate layer. Wire nonce conventions remain explicitly documented assumptions until live interoperability is established; see [AEAD contract](voice-aead.md).
 
 `native/PaneCordDave` is an independent Swift/C lifecycle wrapper around the pinned official libdave C API. The build script uses ignored build-local dependencies and a static archive; app packages do not link it yet. Session calls are serialized, returned key-package buffers copied/freed, and upstream process-global logging suppressed. Group negotiation, callbacks/ratchets and media encryption/decryption remain to be implemented. See [native adapter](libdave-native.md).
+
+HTTP-opened DM records join the account projection behind a READY barrier and epoch/shutdown check before emitting private-channel invalidation. Typed-response missing optional fields are omitted during projection so cached recipient profiles survive. Swift bounds action status, preserves gateway-authoritative relationship types and rejects stale navigation/completion. [Action contract](friends-actions.md).

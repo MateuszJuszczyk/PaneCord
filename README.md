@@ -6,7 +6,7 @@ A free, open-source, native Discord client for macOS, built with a Rust core and
 - **Native UI:** SwiftUI and AppKit on macOS 26+, following the system's light/dark appearance.
 - **Free forever:** no paywall, no premium tier, no telemetry. GPL-3.0, so every fork stays open.
 
-> **Status: early development.** PaneCord can sign in to a real account with a QR code and load your servers, channels, DMs and text messages. It is **not** a complete Discord client: voice, complete friend/account management and macOS notifications are missing. Attachment sending and normal reaction add/remove are integrated but await live-account verification. CDN inline video/gifv is implemented with synthetic lifetime tests; native playback still needs manual verification. Unavailable controls are disabled with help. See [`docs/status.md`](docs/status.md) for the exact state (in Polish).
+> **Status: early development.** PaneCord can sign in to a real account with a QR code and load your servers, channels, DMs and text messages. It is **not** a complete Discord client: voice, complete friend/account management and macOS notifications are missing. Friends lists, explicit relationship actions, opening DMs, attachment sending and normal reaction add/remove are integrated but await live-account verification. CDN inline video/gifv is implemented with synthetic lifetime tests; native playback still needs manual verification. Unavailable controls are disabled with help. See [`docs/status.md`](docs/status.md) for the exact state (in Polish).
 
 ## What works today
 

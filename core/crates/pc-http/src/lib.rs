@@ -332,7 +332,7 @@ impl HttpClient {
                 "POST",
                 "/users/@me/channels".into(),
                 Some(
-                    serde_json::json!({"recipient_id": user_id.to_string()})
+                    serde_json::json!({"recipients": [user_id.to_string()]})
                         .to_string()
                         .into_bytes(),
                 ),
@@ -1096,7 +1096,7 @@ mod tests {
             (
                 "POST",
                 "/users/@me/channels",
-                Some(json!({"recipient_id":"2"})),
+                Some(json!({"recipients":["2"]})),
             ),
         ]
         .into_iter()

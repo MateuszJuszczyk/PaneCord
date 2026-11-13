@@ -142,6 +142,20 @@ public actor CoreDiscordClient: DiscordClientService {
     public func relationships() async -> [RelationshipEntry] {
         client.projectedRelationships().map { RelationshipEntry(id: $0.userId, kind: $0.kind, nickname: $0.nickname, user: $0.user.map(Self.user)) }
     }
+    public func relationshipAction(_ action: FriendAction, user: Snowflake) async throws {
+        let bridgeAction: RelationshipAction
+        switch action {
+        case .add: bridgeAction = .add
+        case .accept: bridgeAction = .accept
+        case .remove: bridgeAction = .remove
+        case .block: bridgeAction = .block
+        }
+        try await client.relationshipAction(userId: user, action: bridgeAction)
+    }
+    public func openDM(user: Snowflake) async throws -> PrivateChannel {
+        let channel = try await client.openDm(userId: user)
+        return Self.privateChannels([channel])[0]
+    }
     public func privateChannels() async throws -> [PrivateChannel] { Self.privateChannels(client.projectedPrivateChannels()) }
     private func notificationSettings(_ value: ChannelNotificationSettingsView) -> ChannelNotificationSettings {
         ChannelNotificationSettings(known: value.known, messageNotifications: value.messageNotifications, muted: value.muted, guildMessageNotifications: value.guildMessageNotifications, guildMuted: value.guildMuted)

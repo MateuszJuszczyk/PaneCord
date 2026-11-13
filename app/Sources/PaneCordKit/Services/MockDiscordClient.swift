@@ -14,6 +14,8 @@ public actor MockDiscordClient: DiscordClientService {
     private let world: World
     private var messageCache: [Snowflake: [Message]] = [:]
     private var sendSequence: UInt64 = 0
+    private var friendOverrides: [Snowflake: UInt64] = [:]
+    private var removedFriends: Set<Snowflake> = []
 
     public init(seed: UInt64 = 0x5EED_CAFE, now: Date = Date(), messagesPerChannel: Int = 300, latency: Duration = .zero) {
         self.seed = seed
@@ -51,7 +53,26 @@ public actor MockDiscordClient: DiscordClientService {
 
     public func relationships() async -> [RelationshipEntry] {
         let users = Dictionary(world.dms.flatMap(\.recipients).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        return users.values.sorted { $0.id < $1.id }.map { RelationshipEntry(id: $0.id, kind: 1, nickname: nil, user: $0) }
+        let ids = Set(users.keys).union(friendOverrides.keys).subtracting(removedFriends)
+        return ids.sorted().map { RelationshipEntry(id: $0, kind: friendOverrides[$0] ?? 1, nickname: nil, user: users[$0]) }
+    }
+
+    public func relationshipAction(_ action: FriendAction, user: Snowflake) async throws {
+        try await delay()
+        guard user != 0, user != world.me.id else { throw DiscordServiceError.unknownChannel }
+        switch action {
+        case .add: friendOverrides[user] = 4; removedFriends.remove(user)
+        case .accept:
+            guard friendOverrides[user] == 3 else { throw DiscordServiceError.unknownChannel }
+            friendOverrides[user] = 1
+        case .remove: friendOverrides[user] = nil; removedFriends.insert(user)
+        case .block: friendOverrides[user] = 2; removedFriends.remove(user)
+        }
+    }
+    public func openDM(user: Snowflake) async throws -> PrivateChannel {
+        try await delay()
+        guard let channel = world.dms.first(where: { $0.recipients.count == 1 && $0.recipients[0].id == user }) else { throw DiscordServiceError.unknownChannel }
+        return channel
     }
 
     public func privateChannels() async throws -> [PrivateChannel] {

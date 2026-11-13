@@ -133,6 +133,87 @@ public final class AppModel {
     public private(set) var friendsLoading = false
     @ObservationIgnored private(set) var friendsRefreshTask: Task<Void, Never>?
     private var friendsGeneration: UInt64 = 0
+    public enum FriendActionStatus: Equatable { case pending, waiting, failed(String) }
+    public private(set) var friendActions: [Snowflake: FriendActionStatus] = [:]
+    public private(set) var friendActionNotice: String?
+    private var friendActionTokens: [Snowflake: UUID] = [:]
+    private var friendActionKinds: [Snowflake: FriendAction] = [:]
+
+    private func clearFriendAction(_ user: Snowflake) {
+        friendActions[user] = nil; friendActionTokens[user] = nil; friendActionKinds[user] = nil
+    }
+    private func reserveFriendAction(_ user: Snowflake) -> Bool {
+        if friendActions[user] == nil && friendActions.count >= 256 {
+            if let old = friendActions.keys.sorted().first(where: { friendActions[$0] != .pending && friendActions[$0] != .waiting }) { clearFriendAction(old) }
+            else { friendActionNotice = "Wait for an ongoing action to finish before starting another."; return false }
+        }
+        friendActionNotice = nil
+        return true
+    }
+    private func confirmed(_ action: FriendAction, user: Snowflake) -> Bool {
+        let kind = friends.first { $0.id == user }?.kind
+        switch action {
+        case .add: return kind == 4 || kind == 1
+        case .accept: return kind == 1
+        case .remove: return !friends.contains { $0.id == user }
+        case .block: return kind == 2
+        }
+    }
+    public func performFriendAction(_ action: FriendAction, user: Snowflake, expectedKind: UInt64? = nil) async {
+        guard user != 0, user != currentUser?.id, friendActions[user] != .pending, friendActions[user] != .waiting else { return }
+        guard reserveFriendAction(user) else { return }
+        friendActionTokens[user] = nil; friendActionKinds[user] = nil
+        if let expectedKind, friends.first(where: { $0.id == user })?.kind != expectedKind {
+            friendActions[user] = .failed("The relationship changed. Review the list before continuing."); return
+        }
+        if case .add = action, friends.contains(where: { $0.id == user }) {
+            friendActions[user] = .failed("This user already has a relationship. Review it before continuing."); return
+        }
+        if case .accept = action, !friends.contains(where: { $0.id == user && $0.kind == 3 }) {
+            friendActions[user] = .failed("This incoming request is no longer available."); return
+        }
+        let token = UUID(), epoch = resetGeneration
+        friendActionTokens[user] = token; friendActionKinds[user] = action; friendActions[user] = .pending
+        do {
+            try await service.relationshipAction(action, user: user)
+            guard resetGeneration == epoch, friendActionTokens[user] == token else { return }
+            await refreshFriends()
+            guard resetGeneration == epoch, friendActionTokens[user] == token else { return }
+            if confirmed(action, user: user) { clearFriendAction(user); return }
+            friendActions[user] = .waiting
+            try? await Task.sleep(for: .seconds(10))
+            guard resetGeneration == epoch, friendActionTokens[user] == token, friendActions[user] == .waiting else { return }
+            friendActions[user] = .failed("Confirmation has not arrived. Check the list before retrying.")
+        } catch {
+            guard resetGeneration == epoch, friendActionTokens[user] == token else { return }
+            await refreshFriends()
+            guard resetGeneration == epoch, friendActionTokens[user] == token else { return }
+            if confirmed(action, user: user) { clearFriendAction(user) }
+            else { friendActions[user] = .failed("Could not confirm the action. Check the list before retrying.") }
+        }
+    }
+    public func messageFriend(_ user: Snowflake) async {
+        guard friendActions[user] != .pending, friendActions[user] != .waiting else { return }
+        guard user != 0, user != currentUser?.id, reserveFriendAction(user) else { return }
+        let token = UUID(), epoch = resetGeneration, selection = selectionGeneration, intent = navigationIntent
+        friendActionKinds[user] = nil
+        friendActionTokens[user] = token; friendActions[user] = .pending
+        do {
+            let channel = try await service.openDM(user: user)
+            guard resetGeneration == epoch, friendActionTokens[user] == token else { return }
+            guard channel.recipients.isEmpty || (channel.recipients.count == 1 && channel.recipients[0].id == user) else {
+                friendActions[user] = .failed("The returned conversation does not match this user."); return
+            }
+            if !privateChannels.contains(where: { $0.id == channel.id }) { privateChannels.insert(channel, at: 0) }
+            clearFriendAction(user)
+            guard selectionGeneration == selection, navigationIntent == intent else { return }
+            await open(channel: channel.id)
+        } catch {
+            guard resetGeneration == epoch, friendActionTokens[user] == token else { return }
+            friendActionTokens[user] = nil
+            friendActions[user] = .failed("Could not open the conversation. Please retry.")
+        }
+    }
 
     private func loadFriends(ticket: UInt64) async {
         guard ticket == friendsGeneration else { return }
@@ -140,6 +221,9 @@ public final class AppModel {
         let result = await service.relationships()
         guard ticket == friendsGeneration, !Task.isCancelled else { return }
         friends = result; friendsLoading = false
+        for (user, action) in friendActionKinds where friendActions[user] != .pending && friendActions[user] != nil && confirmed(action, user: user) {
+            clearFriendAction(user)
+        }
     }
     public func refreshFriends() async {
         friendsGeneration &+= 1
@@ -153,7 +237,7 @@ public final class AppModel {
     }
     public func resetFriends() {
         friendsGeneration &+= 1; friendsRefreshTask?.cancel(); friendsRefreshTask = nil
-        friends = []; friendsLoading = false; showingFriends = false
+        friends = []; friendsLoading = false; showingFriends = false; friendActions = [:]; friendActionTokens = [:]; friendActionKinds = [:]; friendActionNotice = nil
     }
     public func selectFriends() async {
         navigationIntent = UUID(); selectionGeneration += 1

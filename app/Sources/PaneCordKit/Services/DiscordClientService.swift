@@ -10,6 +10,8 @@ public protocol DiscordClientService: Sendable {
     func acknowledge(channel: Snowflake, message: Snowflake) async throws
     func accountPresentation() async -> AccountPresentation?
     func relationships() async -> [RelationshipEntry]
+    func relationshipAction(_ action: FriendAction, user: Snowflake) async throws
+    func openDM(user: Snowflake) async throws -> PrivateChannel
     func knownUsers(ids: [Snowflake]) async -> [User]
     func activate(channel: Snowflake?) async
     func currentUser() async throws -> User
@@ -161,4 +163,10 @@ public struct RelationshipEntry: Identifiable, Sendable {
 }
 public extension DiscordClientService {
     func relationships() async -> [RelationshipEntry] { [] }
+}
+
+public enum FriendAction: Sendable { case add, accept, remove, block }
+public extension DiscordClientService {
+    func relationshipAction(_ action: FriendAction, user: Snowflake) async throws { throw MessageSearchError.notImplemented }
+    func openDM(user: Snowflake) async throws -> PrivateChannel { throw MessageSearchError.notImplemented }
 }

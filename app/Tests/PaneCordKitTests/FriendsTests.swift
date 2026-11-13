@@ -61,3 +61,88 @@ private struct FriendsCredentials: SessionCredentialStore {
         #expect(!model.friendsLoading)
     }
 }
+
+private actor ActionFixture: DiscordClientService {
+    var entries = [RelationshipEntry(id: 2, kind: 3, nickname: nil, user: nil)]
+    var held: CheckedContinuation<Bool, Never>?
+    var entered: CheckedContinuation<Void, Never>?
+    var count = 0
+    func waitHeld() async { if held != nil { return }; await withCheckedContinuation { entered = $0 } }
+    func release(_ success: Bool) { held?.resume(returning: success); held = nil }
+    func setKind(_ kind: UInt64?) { entries = kind.map { [RelationshipEntry(id: 2, kind: $0, nickname: nil, user: nil)] } ?? [] }
+    func relationships() async -> [RelationshipEntry] { entries }
+    func relationshipAction(_ action: FriendAction, user: Snowflake) async throws {
+        count += 1
+        let success = await withCheckedContinuation { held = $0; entered?.resume(); entered = nil }
+        if !success { throw DiscordServiceError.unknownChannel }
+    }
+    func openDM(user: Snowflake) async throws -> PrivateChannel {
+        count += 1
+        let success = await withCheckedContinuation { held = $0; entered?.resume(); entered = nil }
+        if !success { throw DiscordServiceError.unknownChannel }
+        return PrivateChannel(id: 42, recipients: [])
+    }
+    func currentUser() async throws -> User { User(id: 1, username: "me", displayName: "Me", avatarHue: 0) }
+    func guilds() async throws -> [GuildNode] { [] }
+    func channels(guild: Snowflake) async throws -> [Channel] { [] }
+    func privateChannels() async throws -> [PrivateChannel] { [] }
+    func members(guild: Snowflake) async throws -> [Member] { [] }
+    func messages(channel: Snowflake, before: Snowflake?, limit: Int) async throws -> [Message] { [] }
+    func sendMessage(channel: Snowflake, draft: MessageDraft) async throws -> Message { throw DiscordServiceError.unknownChannel }
+}
+
+@Test @MainActor func friendActionSuppressesDuplicateAndRetriesFailure() async {
+    let service = ActionFixture(); let model = AppModel(service: service, persistsAppearance: false)
+    await model.refreshFriends()
+    let first = Task { await model.performFriendAction(.accept, user: 2) }
+    await service.waitHeld()
+    await model.performFriendAction(.accept, user: 2)
+    #expect(await service.count == 1)
+    await service.release(false); await first.value
+    if case .failed = model.friendActions[2] {} else { Issue.record("Expected retryable failure") }
+    let retry = Task { await model.performFriendAction(.accept, user: 2) }
+    await service.waitHeld(); await service.setKind(1); await model.refreshFriends()
+    await service.release(false); await retry.value
+    #expect(model.friendActions[2] == nil)
+    #expect(await service.count == 2)
+}
+
+@Test @MainActor func friendActionRejectsChangedIncomingAndResetDiscardsCompletion() async {
+    let service = ActionFixture(); let model = AppModel(service: service, persistsAppearance: false)
+    await model.refreshFriends(); await service.setKind(4); await model.refreshFriends()
+    await model.performFriendAction(.accept, user: 2)
+    #expect(await service.count == 0)
+    await service.setKind(3); await model.refreshFriends()
+    let task = Task { await model.performFriendAction(.accept, user: 2) }
+    await service.waitHeld(); model.handleSessionReset(); await service.release(true); await task.value
+    #expect(model.friendActions.isEmpty && model.friends.isEmpty)
+}
+
+@Test @MainActor func lateDMDoesNotStealSelectionOrSurviveReset() async {
+    let service = ActionFixture(); let model = AppModel(service: service, persistsAppearance: false)
+    let first = Task { await model.messageFriend(2) }
+    await service.waitHeld(); await model.selectFriends(); await service.release(true); await first.value
+    #expect(model.showingFriends && model.privateChannels.contains { $0.id == 42 })
+    let second = Task { await model.messageFriend(2) }
+    await service.waitHeld(); model.handleSessionReset(); await service.release(true); await second.value
+    #expect(model.friendActions.isEmpty)
+}
+
+@Test @MainActor func gatewayConfirmationBeforeSuccessfulHTTPWins() async {
+    let service = ActionFixture(); let model = AppModel(service: service, persistsAppearance: false)
+    await model.refreshFriends()
+    let task = Task { await model.performFriendAction(.accept, user: 2) }
+    await service.waitHeld(); await service.setKind(1); await model.refreshFriends()
+    await service.release(true); await task.value
+    #expect(model.friendActions[2] == nil && model.friends.first?.kind == 1)
+}
+
+@Test @MainActor func destructiveConfirmationRejectsChangedRelationship() async {
+    let service = ActionFixture()
+    let model = AppModel(service: service, persistsAppearance: false)
+    await model.refreshFriends()
+    await service.setKind(2); await model.refreshFriends()
+    await model.performFriendAction(.remove, user: 2, expectedKind: 3)
+    #expect(await service.count == 0)
+    if case .failed = model.friendActions[2] {} else { Issue.record("Expected stale confirmation error") }
+}
