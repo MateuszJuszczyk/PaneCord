@@ -33,6 +33,7 @@ public struct RootView: View {
                     .inspectorColumnWidth(min: 230, ideal: 300, max: 440)
                 }
         }
+        .environment(\.backgroundStylePreference, model.appearance.background)
         .environment(\.openURL, ExternalURLRouter.shared.action())
         .onChange(of: search.text) { _, text in
             if text.isEmpty {

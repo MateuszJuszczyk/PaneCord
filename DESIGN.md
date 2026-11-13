@@ -51,3 +51,7 @@ The toolbar bell opens a server-channel popover. It reads the projected settings
 ## Search focus and trailing controls
 
 The four channel actions and search sit at the right window edge. A native flexible spacer is anchored to the actions’ hosting item by view ancestry, with a marked spacer reused across relayouts; no visible label is inspected. Search expands with a short smooth transition (disabled with Reduce Motion) and takes focus once attached to the window. Losing focus collapses it unless a nonempty query has an open results panel. Escape or clearing the query collapses it and closes results. Verified in a separate mock bundle in light and dark appearance, including sidebar and inspector toggles and window resize.
+
+## Optional appearance preferences
+
+The default remains system appearance and accent with neutral Liquid Glass. Settings additionally offers blue, purple and green system accents, a glass/opaque background preference, density, and Reset to Defaults. Opaque uses system window/text background colors rather than a tinted wallpaper. Reduce Transparency and Increase Contrast retain precedence. This extends the user’s latest customization brief while preserving the default visual identity.

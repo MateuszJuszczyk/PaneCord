@@ -7,17 +7,18 @@ public enum AppearanceMode: String, CaseIterable, Identifiable, Codable, Sendabl
     public var title: String { rawValue.capitalized }
 }
 
-/// Window background token. Only the neutral system background exists for now;
-/// richer backgrounds can be added here later (theme engine, phase 5).
+/// Window background preference. System retains the default glass appearance.
 public enum BackgroundStyle: String, CaseIterable, Identifiable, Codable, Sendable {
-    case system
+    case system, opaque
     public var id: String { rawValue }
+    public var title: String { self == .system ? "Glass" : "Opaque" }
 }
 
-/// Accent token. Only the user's system accent color for now.
+/// Optional accent; system remains the default.
 public enum AccentChoice: String, CaseIterable, Identifiable, Codable, Sendable {
-    case system
+    case system, blue, purple, green
     public var id: String { rawValue }
+    public var title: String { rawValue.capitalized }
 }
 
 public enum Density: String, CaseIterable, Identifiable, Codable, Sendable {

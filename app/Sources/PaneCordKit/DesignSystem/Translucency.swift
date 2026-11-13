@@ -16,8 +16,8 @@ import SwiftUI
 enum SurfaceLevel {
     case sidebar, panel, content
 
-    func veilOpacity(reduceTransparency: Bool, contrast: ColorSchemeContrast, scheme: ColorScheme) -> Double {
-        if reduceTransparency { return 1 }
+    func veilOpacity(reduceTransparency: Bool, contrast: ColorSchemeContrast, scheme: ColorScheme, background: BackgroundStyle = .system) -> Double {
+        if reduceTransparency || background == .opaque { return 1 }
         let increased = contrast == .increased
         switch self {
         case .sidebar: return increased ? 0.50 : 0
@@ -34,13 +34,25 @@ struct SurfaceVeil: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.backgroundStylePreference) private var backgroundStyle
 
     var body: some View {
-        let opacity = level.veilOpacity(reduceTransparency: reduceTransparency, contrast: contrast, scheme: scheme)
+        let opacity = level.veilOpacity(reduceTransparency: reduceTransparency, contrast: contrast, scheme: scheme, background: backgroundStyle)
         Rectangle()
             .fill(Color(nsColor: level == .content ? .textBackgroundColor : .windowBackgroundColor).opacity(opacity))
             .allowsHitTesting(false)
             .accessibilityHidden(true)
+    }
+}
+
+private struct BackgroundStylePreferenceKey: EnvironmentKey {
+    static let defaultValue: BackgroundStyle = .system
+}
+
+extension EnvironmentValues {
+    var backgroundStylePreference: BackgroundStyle {
+        get { self[BackgroundStylePreferenceKey.self] }
+        set { self[BackgroundStylePreferenceKey.self] = newValue }
     }
 }
 

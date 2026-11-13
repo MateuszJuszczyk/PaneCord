@@ -22,7 +22,14 @@ private struct AppearancePane: View {
                     ForEach(AppearanceMode.allCases) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
-                Text("PaneCord uses your system accent color and follows Reduce Transparency and Increase Contrast.")
+                Picker("Accent color", selection: $model.appearance.accent) {
+                    ForEach(AccentChoice.allCases) { Text($0.title).tag($0) }
+                }
+                Picker("Background", selection: $model.appearance.background) {
+                    ForEach(BackgroundStyle.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                Text("Reduce Transparency and Increase Contrast take precedence over your background choice.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Layout") {
@@ -31,9 +38,12 @@ private struct AppearancePane: View {
                 }
                 .pickerStyle(.segmented)
             }
+            Section {
+                Button("Reset to Defaults") { model.appearance = AppearanceSettings() }
+            }
         }
         .formStyle(.grouped)
-        .frame(height: 260)
+        .frame(height: 390)
     }
 }
 

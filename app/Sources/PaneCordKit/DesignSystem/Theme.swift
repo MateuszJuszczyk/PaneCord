@@ -22,8 +22,15 @@ enum LayoutMetrics {
 
 
 public extension AccentChoice {
-    /// The user's system accent color.
-    var color: Color { .accentColor }
+    /// System colors adapt to the current appearance and accessibility settings.
+    var color: Color {
+        switch self {
+        case .system: .accentColor
+        case .blue: Color(nsColor: .systemBlue)
+        case .purple: Color(nsColor: .systemPurple)
+        case .green: Color(nsColor: .systemGreen)
+        }
+    }
 }
 
 public struct DensityMetrics: Sendable {
@@ -92,6 +99,7 @@ public struct WindowBackground: View {
     public var body: some View {
         switch style {
         case .system: BehindWindowMaterial(material: BehindWindowMaterial.window(for: scheme)).ignoresSafeArea()
+        case .opaque: Color(nsColor: .windowBackgroundColor).ignoresSafeArea()
         }
     }
 }
