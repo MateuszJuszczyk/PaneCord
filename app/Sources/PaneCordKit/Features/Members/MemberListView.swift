@@ -66,7 +66,7 @@ private struct MemberRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            AvatarView(user: member.user, size: LayoutMetrics.sidebarAvatar, showsStatus: !offline, statusRing: .clear)
+            UserProfileButton(user: member.user, member: member, size: LayoutMetrics.sidebarAvatar, showsStatus: !offline, statusRing: .clear)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
                     Text(member.displayName)
@@ -91,7 +91,6 @@ private struct MemberRow: View {
         .background(RoundedRectangle(cornerRadius: LayoutMetrics.rowRadius, style: .continuous).fill(.primary.opacity(hovering ? 0.06 : 0)))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(member.displayName), \(member.user.status.label)")
+        .accessibilityElement(children: .contain)
     }
 }

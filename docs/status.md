@@ -138,3 +138,9 @@ Menu emoji pozwala jawnie zamienić wpisane emoji niestandardowe na zwykłe link
 Swift odczytuje stan odczytu w paczkach do 256 kanałów. Wskaźnik wymaga znanego ID potwierdzenia i znanego najnowszego ID; brak wskaźnika nie dowodzi odczytania. Dla prawdziwego konta wybór kanału nie zeruje lokalnie znaczników. Liczniki wzmianek i oznaczanie całego zakresu są wyłączone do pełnej integracji. Automatyczny ack działa tylko dla znanego najnowszego wiersza widocznego na dole aktywnego kluczowego okna ([kontrakt](auto-read.md)). [Kontrakt](unread-integration.md).
 
 Jawne „Mark Channel as Read” jest dostępne dla wybranego kanału/DM przy znanych ID. Zwraca informację o akceptacji i odświeża wersjonowaną projekcję; nie zeruje optymistycznie znaczników. [Kontrakt](channel-read-action.md).
+
+## Wskaźniki pisania i profile
+
+Rzeczywiste zdarzenia pisania są konsumowane przez `TypingState`: monotoniczne wygaszanie, ograniczenie liczby użytkowników i ochrona przed spóźnionymi wynikami po zmianie kanału. Nowa wiadomość kończy wskaźnik autora; edycja go nie usuwa. Wysyłanie własnego statusu pisania pozostaje niewdrożone. [Kontrakt i ograniczenia](typing.md).
+
+Avatary autorów i członków otwierają natywny profil ze znanymi danymi, statusem, aktywnością i dostępnymi rolami. To lokalna prezentacja projekcji, bez pobierania pełnego profilu. [Zakres](user-profile.md). Pełny zestaw aplikacji: 226 testów przeszło; wygląd i natywne interakcje pozostają niezweryfikowane w runtime.

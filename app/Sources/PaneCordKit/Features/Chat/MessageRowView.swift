@@ -143,7 +143,7 @@ private struct MessageRow: View {
 
     @ViewBuilder private var gutter: some View {
         if groupStart {
-            AvatarView(user: message.author, size: metrics.avatar)
+            UserProfileButton(user: message.author, size: metrics.avatar)
         } else {
             Text(message.timestamp.formatted(date: .omitted, time: .shortened))
                 .font(.system(size: 10, weight: .medium))

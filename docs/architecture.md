@@ -230,3 +230,7 @@ The bounded Rust projection consumes READY channel read states and MESSAGE_ACK, 
 ## Reaction actions and build identity
 
 Normal own-reaction add/remove is wired through encoded HTTP endpoints, typed FFI and timeline actions. Counts remain gateway/history-authoritative; pending chips and the chat status indicate in-flight work. See [reactions](reactions.md). Application bundles now embed Git revision, modified state and configuration; About reads those values and reports unknown metadata rather than inferring a revision. See [build identity](build-identity.md).
+
+### Incoming typing and known-user profiles
+
+`TypingState` carries coalesced per-user start/stop updates and a local open-channel generation. Swift rejects stale generations and asynchronous name lookups, expires pulses using a monotonic clock, and clears state on selection/reset/logout. Only MESSAGE_CREATE stops an author; edits do not. This local boundary cannot identify an old wire event dispatched after reopening because the server supplies no subscription nonce. See [typing](typing.md). Avatar buttons present only already-known user/member metadata; see [profiles](user-profile.md).
