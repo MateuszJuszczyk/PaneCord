@@ -164,3 +164,5 @@ Koordynator głosu rozróżnia epoki połączeń przy wznowieniu i epoki gotowo�
 Kodek `pc_voice::wire` ogranicza rozmiar tekstu i pól, dekoduje komunikaty v8 i koduje Identify/Resume/Heartbeat/Select Protocol. Klucze mają typ dokładnie 32-bajtowy, a Debug ich nie ujawnia. Kod nie obsługuje jeszcze ramek binarnych DAVE ani rzeczywistego połączenia. [Kontrakt](voice-wire.md).
 
 Widok Friends jest zintegrowany przez FFI i Core/Mock: Friends, Incoming, Outgoing, Blocked i Other, brakujące profile zachowane jako ID, kopiowanie ID i znane profile. Reset oraz wylogowanie czyszczą listę i odrzucają stare odczyty. Pełny zestaw aplikacji po integracji: 234 testy przeszły; wygląd i działanie na koncie pozostają niezweryfikowane. [Kontrakt](friends-list.md).
+
+`pc_voice::packet` implementuje offline format discovery UDP i nagłówki RTP: walidację długości, SSRC, adresu/portu, rozszerzeń i paddingu. Osobno wyznacza jawny nagłówek dla RTP-size AEAD i parsuje uwierzytelniony plaintext. Nie wysyła pakietów i nie szyfruje danych. [Kontrakt](voice-packets.md).
