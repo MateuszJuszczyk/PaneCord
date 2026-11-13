@@ -102,6 +102,7 @@ public final class AppSession {
         mediaPipeline.endAccount()
         EmojiStore.shared.clear()
         MediaViewer.shared.dismiss()
+        model?.stopAutoRead()
         model?.discardUploadPayloads()
         model = nil
         changeEpoch = nil

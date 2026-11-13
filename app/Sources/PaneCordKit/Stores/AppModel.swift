@@ -52,6 +52,12 @@ public final class AppModel {
     public private(set) var memberLoadError: String?
     public var scope: SidebarScope = .home
     public private(set) var selectedChannelID: Snowflake?
+    public private(set) var navigationIntent = UUID()
+    @discardableResult func beginNavigationIntent() -> UUID {
+        let intent = UUID()
+        navigationIntent = intent
+        return intent
+    }
     public var collapsedCategories: Set<Snowflake> = []
     public var expandedFolders: Set<Snowflake> = []
     public var isMemberListVisible = true
@@ -72,7 +78,7 @@ public final class AppModel {
     @ObservationIgnored private var accountRefreshGeneration: UInt64 = 0
     @ObservationIgnored private var resetGeneration: UInt64 = 0
     @ObservationIgnored private var selectionGeneration: UInt64 = 0 {
-        didSet { channelReadAction = .idle }
+        didSet { channelReadAction = .idle; autoRead.update(nil); visibleReadTarget = nil }
     }
     @ObservationIgnored private var searchNavigationGeneration: UInt64 = 0
     @ObservationIgnored private var channelReadGeneration: UInt64 = 0
@@ -86,6 +92,37 @@ public final class AppModel {
     @ObservationIgnored private let persistsAppearance: Bool
     @ObservationIgnored private var lastChannelByScope: [SidebarScope: Snowflake] = [:]
     @ObservationIgnored private var typingTask: Task<Void, Never>?
+
+    @ObservationIgnored private var autoReadLoadingSelection = false
+    @ObservationIgnored private weak var visibleReadWindow: NSWindow?
+    @ObservationIgnored private var visibleReadTarget: (channel: Snowflake, message: Snowflake)?
+    @ObservationIgnored private lazy var autoRead = AutoReadScheduler { [weak self] target in
+        guard let self, self.autoReadTarget() == target else { throw CancellationError() }
+        try await self.service.acknowledge(channel: target.channel, message: target.message)
+        guard self.autoReadTarget() == target else { return }
+        await self.refreshReadStates(ids: [target.channel])
+    }
+
+    func updateAutoReadVisibility(channel: Snowflake, message: Snowflake?, window: NSWindow? = nil) {
+        guard selectedChannelID == channel else { return }
+        visibleReadWindow = window
+        visibleReadTarget = message.map { (channel, $0) }
+        reevaluateAutoRead()
+    }
+
+    func reevaluateAutoRead() { autoRead.update(autoReadTarget()) }
+    private func autoReadTarget() -> AutoReadScheduler.Target? {
+        guard let window = visibleReadWindow, window.isVisible, !window.isMiniaturized,
+              window.occlusionState.contains(.visible) else { return nil }
+        guard service.supportsReadStates, !autoReadLoadingSelection, let visible = visibleReadTarget,
+              selectedChannelID == visible.channel, let timeline = timelines[visible.channel],
+              timeline.isLoaded, !timeline.isLoadingOlder, !timeline.isLoadingContext, timeline.contextTarget == nil,
+              let latest = selectedChannel?.latestMessageID ?? selectedPrivateChannel?.latestMessageID,
+              let state = readStates.states[visible.channel],
+              AutoReadScheduler.eligible(visible: visible.message, latest: latest, known: state.known, acknowledged: state.acknowledgedID, appActive: NSApp?.isActive == true, windowKey: visibleReadWindow?.isKeyWindow == true) else { return nil }
+        return .init(channel: visible.channel, message: latest, generation: selectionGeneration)
+    }
+    func stopAutoRead() { visibleReadWindow = nil; visibleReadTarget = nil; autoReadLoadingSelection = false; autoRead.reset() }
 
     public init(service: any DiscordClientService = MockDiscordClient(), persistsAppearance: Bool = true) {
         self.service = service
@@ -296,6 +333,8 @@ public final class AppModel {
     public func discardUploadPayloads() { for timeline in timelines.values { timeline.discardUploadPayloads() } }
 
     public func handleSessionReset() {
+        beginNavigationIntent()
+        stopAutoRead()
         readStates.reset()
         resetGeneration += 1
         accountRefreshGeneration += 1
@@ -366,6 +405,7 @@ public final class AppModel {
 
     private func clearGuildSelection(_ guild: Snowflake, generation: UInt64) async {
         guard selectionGeneration == generation, scope == .guild(guild) else { return }
+        beginNavigationIntent()
         selectionGeneration += 1
         let clearedGeneration = selectionGeneration
         selectedChannelID = nil
@@ -380,7 +420,8 @@ public final class AppModel {
 
     // MARK: Actions
 
-    public func select(scope newScope: SidebarScope) async {
+    public func select(scope newScope: SidebarScope, intent: UUID = UUID()) async {
+        navigationIntent = intent
         searchNavigationGeneration += 1
         selectionGeneration += 1
         let generation = selectionGeneration
@@ -388,23 +429,23 @@ public final class AppModel {
         selectedChannelID = nil
         memberPresentation = nil
         await service.selectMembers(guild: nil, channel: nil)
-        guard selectionGeneration == generation else { return }
+        guard selectionGeneration == generation, navigationIntent == intent else { return }
         await service.activate(channel: nil)
-        guard selectionGeneration == generation else { return }
+        guard selectionGeneration == generation, navigationIntent == intent else { return }
         if case .guild(let id) = newScope, channelsByGuild[id] == nil {
             do {
                 let read = channelReadGeneration
                 let guildRead = guildReadGenerations[id]
                 let policy = await service.channelVisibilities(guild: id)
                 let local = await service.projectedChannels(guild: id)
-                guard selectionGeneration == generation, channelReadGeneration == read else { return }
+                guard selectionGeneration == generation, navigationIntent == intent, channelReadGeneration == read else { return }
                 let channels: [Channel]
                 if let local, local.guildExists, local.received, local.usable {
                     channels = local.channels
 
                 } else { channels = try await service.channels(guild: id) }
                 guard channelReadGeneration == read, guildReadGenerations[id] == guildRead else { return }
-                guard selectionGeneration == generation else { return }
+                guard selectionGeneration == generation, navigationIntent == intent else { return }
                 if let local {
                     projectedIDs[id] = local.knownIDs
                     for thread in service.visibleChannels(local.threads, policy: policy) { threads[thread.id] = thread }
@@ -414,36 +455,37 @@ public final class AppModel {
                 channelsByGuild[id] = service.visibleChannels(channels, policy: policy)
                 loadError = nil
             } catch {
-                guard selectionGeneration == generation else { return }
+                guard selectionGeneration == generation, navigationIntent == intent else { return }
                 loadError = ServiceErrorMessage.text(error)
                 return
             }
         }
         if case .guild(let id) = newScope { await refreshReadStates(ids: Set((channelsByGuild[id] ?? []).map(\.id))) }
-        guard selectionGeneration == generation else { return }
+        guard selectionGeneration == generation, navigationIntent == intent else { return }
         if case .guild(let id) = newScope, membersByGuild[id] == nil {
             let members = try? await service.members(guild: id)
-            guard selectionGeneration == generation else { return }
+            guard selectionGeneration == generation, navigationIntent == intent else { return }
             membersByGuild[id] = members
         }
         if let remembered = lastChannelByScope[newScope],
            (newScope == .home ? privateChannels.contains { $0.id == remembered } : channelsByGuild.values.joined().contains { $0.id == remembered } || threads[remembered] != nil) {
-            await select(channel: remembered)
+            await select(channel: remembered, intent: intent)
             return
         }
         switch newScope {
         case .home:
-            if let dm = privateChannels.first { await select(channel: dm.id) }
+            if let dm = privateChannels.first { await select(channel: dm.id, intent: intent) }
         case .guild(let id):
             let sections = sidebarSections(guild: id)
             // `-PaneCordInitialChannel <name>` picks another first channel (screenshots, demos).
             let name = UserDefaults.standard.string(forKey: "PaneCordInitialChannel") ?? "general"
             let preferred = sections.flatMap(\.channels).first { $0.name == name } ?? sections.flatMap(\.channels).first { $0.kind.isMessageable }
-            if let preferred { await select(channel: preferred.id) }
+            if let preferred { await select(channel: preferred.id, intent: intent) }
         }
     }
 
-    public func select(channel id: Snowflake, loadHistory: Bool = true) async {
+    public func select(channel id: Snowflake, loadHistory: Bool = true, intent: UUID = UUID()) async {
+        navigationIntent = intent
         searchNavigationGeneration += 1
         await selectChannel(id, loadHistory: loadHistory)
     }
@@ -452,6 +494,13 @@ public final class AppModel {
         if case .guild(let guild) = scope, visibilityByGuild[guild]?[id] == .denied { return }
         selectionGeneration += 1
         let generation = selectionGeneration
+        autoReadLoadingSelection = true
+        defer {
+            if selectionGeneration == generation {
+                autoReadLoadingSelection = false
+                reevaluateAutoRead()
+            }
+        }
         selectedChannelID = id
         await service.activate(channel: id)
         guard selectionGeneration == generation else { return }
@@ -483,6 +532,7 @@ public final class AppModel {
 
     /// Jumps to any channel (used by the quick switcher).
     public func open(channel id: Snowflake, loadHistory: Bool = true) async {
+        beginNavigationIntent()
         searchNavigationGeneration += 1
         await openChannel(id, loadHistory: loadHistory)
     }
@@ -561,9 +611,14 @@ public final class AppModel {
         let cached = Set(privateChannels.map(\.id) + channelsByGuild.values.flatMap { $0.map(\.id) })
         let requested = all ? cached : cached.intersection(ids)
         readStates.invalidate(requested)
+        reevaluateAutoRead()
         applyReadStates()
         await readStates.refresh(ids: requested, service: service)
+        for id in requested {
+            if let marker = readStates.states[id]?.acknowledgedID { autoRead.observeAcknowledged(channel: id, message: marker) }
+        }
         applyReadStates()
+        reevaluateAutoRead()
     }
 
     private func applyReadStates() {
@@ -679,6 +734,7 @@ public final class AppModel {
 
     /// Opens a known result channel/thread and loads an isolated context window.
     public func openSearchResult(_ message: Message) async {
+        beginNavigationIntent()
         searchNavigationGeneration += 1
         let request = searchNavigationGeneration
         search.selectedResultID = message.id

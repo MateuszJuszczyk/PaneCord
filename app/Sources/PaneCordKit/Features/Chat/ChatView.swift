@@ -17,9 +17,9 @@ struct ChatView: View {
                 let timeline = model.timeline(for: channelID)
                 ZStack(alignment: .bottom) {
                     MessageListView(channelID: channelID, items: timeline.items, revision: timeline.revision, change: timeline.lastChange,
-                                    context: rowContext, topInset: topInset, bottomInset: overlayHeight, actions: actions, focus: timeline.focus) {
-                        Task { await timeline.loadOlder() }
-                    }
+                                    context: rowContext, topInset: topInset, bottomInset: overlayHeight, actions: actions, focus: timeline.focus,
+                                    onNearTop: { Task { await timeline.loadOlder() } },
+                                    onVisibleNewest: { model.updateAutoReadVisibility(channel: channelID, message: $0, window: $1) })
                     .overlay(alignment: .top) {
                         if timeline.isLoadingOlder {
                             ProgressView().controlSize(.small).padding(8)
@@ -77,6 +77,12 @@ struct ChatView: View {
                         }
                     }
                 }
+                .onChange(of: timeline.isLoadingOlder) { model.reevaluateAutoRead() }
+                .onChange(of: timeline.isLoaded) { model.reevaluateAutoRead() }
+                .onChange(of: timeline.contextTarget) { model.reevaluateAutoRead() }
+                .onChange(of: timeline.isLoadingContext) { model.reevaluateAutoRead() }
+                .onChange(of: model.selectedChannel?.latestMessageID ?? model.selectedPrivateChannel?.latestMessageID) { model.reevaluateAutoRead() }
+                .onDisappear { model.updateAutoReadVisibility(channel: channelID, message: nil) }
                 .onAppear {
                     replyState.switchChannel(channelID)
                     editState.switchChannel(channelID)

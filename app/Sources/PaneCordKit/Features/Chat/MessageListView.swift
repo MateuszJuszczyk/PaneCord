@@ -15,6 +15,7 @@ struct MessageListView: NSViewRepresentable {
     var actions: RowActions
     var focus: ChannelTimeline.Focus? = nil
     var onNearTop: () -> Void
+    var onVisibleNewest: (Snowflake?, NSWindow?) -> Void = { _, _ in }
 
     func makeCoordinator() -> MessageListController { MessageListController() }
 
@@ -23,15 +24,22 @@ struct MessageListView: NSViewRepresentable {
     func updateNSView(_ view: NSScrollView, context: Context) {
         let controller = context.coordinator
         controller.onNearTop = onNearTop
+        controller.onVisibleNewest = onVisibleNewest
         controller.actions = actions
         controller.actions.spoilers.didReveal = { [weak controller] in controller?.spoilerDidReveal() }
         controller.update(channelID: channelID, items: items, revision: revision, change: change, rowContext: self.context, topInset: topInset, bottomInset: bottomInset)
         controller.focusMessage(focus)
+        controller.queueVisibilityReport()
     }
 }
 
 final class AnchoredScrollView: NSScrollView {
     var onEndLiveResize: (() -> Void)?
+    var onWindowChange: (() -> Void)?
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        onWindowChange?()
+    }
     override func viewDidEndLiveResize() {
         super.viewDidEndLiveResize()
         onEndLiveResize?()
@@ -44,6 +52,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     let tableView = NSTableView()
     var onNearTop: () -> Void = {}
     var actions = RowActions()
+    var onVisibleNewest: (Snowflake?, NSWindow?) -> Void = { _, _ in }
 
     private(set) var items: [TimelineItem] = []
     private var channelID: Snowflake?
@@ -99,9 +108,37 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         scrollView.contentView.postsBoundsChangedNotifications = true
         scrollView.contentView.postsFrameChangedNotifications = true
         scrollView.onEndLiveResize = { [weak self] in self?.relayout(full: true) }
+        scrollView.onWindowChange = { [weak self] in self?.queueVisibilityReport() }
 
         NotificationCenter.default.addObserver(self, selector: #selector(boundsChanged), name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
+        for name in [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification,
+                     NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification, NSWindow.didChangeOcclusionStateNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(visibilityChanged), name: name, object: nil)
+        }
         NotificationCenter.default.addObserver(self, selector: #selector(frameChanged), name: NSView.frameDidChangeNotification, object: scrollView.contentView)
+    }
+
+    deinit { NotificationCenter.default.removeObserver(self) }
+
+    @objc private func visibilityChanged() { queueVisibilityReport() }
+    func queueVisibilityReport() {
+        DispatchQueue.main.async { [weak self] in self?.reportVisibility() }
+    }
+    private func reportVisibility() {
+        guard NSApp?.isActive == true, let window = scrollView.window, window.isKeyWindow,
+              window.isVisible, !window.isMiniaturized, window.occlusionState.contains(.visible),
+              clip.bounds.height > 0, clip.bounds.maxY >= documentHeight + bottomInset - 1,
+              let row = items.lastIndex(where: {
+                  if case .message(let message, _) = $0 { return message.delivery == .sent }
+                  return false
+              }) else { onVisibleNewest(nil, nil); return }
+        var visible = clip.bounds
+        visible.origin.y += topInset
+        visible.size.height -= topInset + bottomInset
+        let rect = tableView.rect(ofRow: row)
+        guard visible.height > 0, rect.intersects(visible), rect.maxY <= visible.maxY + 1,
+              case .message(let message, _) = items[row] else { onVisibleNewest(nil, nil); return }
+        onVisibleNewest(message.id, scrollView.window)
     }
 
     // MARK: Updates
@@ -336,11 +373,13 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     }
 
     @objc private func boundsChanged() {
+        queueVisibilityReport()
         if !isAdjusting && !isAnimatingToBottom { pinnedToBottom = isAtBottom }
         if clip.bounds.minY + topInset < 1_400, !items.isEmpty { onNearTop() }
     }
 
     @objc private func frameChanged() {
+        queueVisibilityReport()
         let width = clip.bounds.width
         guard abs(width - measuredWidth) > 0.5 else {
             applyInsets()
