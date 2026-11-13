@@ -6,7 +6,7 @@ A free, open-source, native Discord client for macOS, built with a Rust core and
 - **Native UI:** SwiftUI and AppKit on macOS 26+, following the system's light/dark appearance.
 - **Free forever:** no paywall, no premium tier, no telemetry. GPL-3.0, so every fork stays open.
 
-> **Status: early development.** PaneCord can sign in to a real account with a QR code and load your servers, channels, DMs and text messages. It is **not** a complete Discord client: voice, uploads, adding reactions and macOS notifications are missing. CDN inline video/gifv is implemented with synthetic lifetime tests; native playback still needs manual verification. Unavailable controls are disabled with help. See [`docs/status.md`](docs/status.md) for the exact state (in Polish).
+> **Status: early development.** PaneCord can sign in to a real account with a QR code and load your servers, channels, DMs and text messages. It is **not** a complete Discord client: voice, complete friend/account management and macOS notifications are missing. Attachment sending and normal reaction add/remove are integrated but await live-account verification. CDN inline video/gifv is implemented with synthetic lifetime tests; native playback still needs manual verification. Unavailable controls are disabled with help. See [`docs/status.md`](docs/status.md) for the exact state (in Polish).
 
 ## What works today
 
@@ -18,7 +18,7 @@ A free, open-source, native Discord client for macOS, built with a Rust core and
 
 **Integrated in the current build, awaiting live-account comparison:** server folders from account settings, DM ordering, presence/activity projections, CDN avatars and guild icons, plus native translucent Liquid Glass. Unknown presence stays unknown; missing images fall back to initials.
 
-Search and pinned messages can open a bounded, read-only context around a known destination; returning to latest restores normal composition after a successful refresh. Unknown destinations and missing targets report errors, and forward context pagination is unavailable. See [message navigation](docs/message-jump.md). Conservative unread indicators use known latest and acknowledged IDs; missing data remains unknown. Automatic acknowledgement and complete mention automations are not implemented. See [unread integration](docs/unread-integration.md).
+Search and pinned messages can open a bounded, read-only context around a known destination; returning to latest restores normal composition after a successful refresh. Unknown destinations and missing targets report errors, and forward context pagination is unavailable. See [message navigation](docs/message-jump.md). Conservative unread indicators use known latest and acknowledged IDs; missing data remains unknown. Automatic acknowledgement is limited to a visible newest row in the active key window; complete mention automations remain unimplemented. See [unread integration](docs/unread-integration.md).
 
 Attachment sending is integrated through the native picker, bounded drafts and multipart transport, with exact retry payloads and a shared pending-file budget; live uploads remain unverified. See [attachment behavior and limits](docs/attachment-integration.md).
 

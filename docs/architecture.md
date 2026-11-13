@@ -147,7 +147,7 @@ The following are now wired into `pc-ffi` / `CoreDiscordClient`; live-account fi
 
 Normal veil opacity is sidebar 0, panel 0.12 light / 0.18 dark, content 0.28 light / 0.30 dark. Increase Contrast uses 0.50 / 0.80 / 0.92 respectively; Reduce Transparency uses 1. These are current code values, not a redesign of `DESIGN.md`.
 
-Known gaps: full member list/subscriptions, unread UI and automatic acknowledgements, complete permission coverage and explicit DM favorites. Animated image decoding/playback is implemented with the budget/fallback above; rendered-window behavior still needs manual verification.
+Known gaps: full member list/subscriptions, complete mention automations, complete permission coverage and explicit DM favorites. Animated image decoding/playback is implemented with the budget/fallback above; rendered-window behavior still needs manual verification.
 
 ### Gateway cancellation and READY ordering
 
@@ -225,4 +225,8 @@ Message context navigation uses a generation-protected around snapshot in Channe
 
 ## Read-state foundations
 
-The bounded Rust projection consumes READY channel read states and MESSAGE_ACK, with missing entries treated as unknown. The explicit HTTP acknowledgement primitive sends only when called. The FFI and Swift adapter now provide conservative unread indicators for cached channels with known latest and acknowledged IDs. Missing data remains unknown; automatic acknowledgement and local mention automations remain unimplemented. See [unread integration](unread-integration.md). See [read-state projection](read-state-projection.md) and [HTTP acknowledgement](read-ack-http.md).
+The bounded Rust projection consumes READY channel read states and MESSAGE_ACK, with missing entries treated as unknown. The explicit HTTP acknowledgement primitive sends only when called. The FFI and Swift adapter now provide conservative unread indicators for cached channels with known latest and acknowledged IDs. Missing data remains unknown; automatic acknowledgement uses active-window and visible-bottom guards, while local mention automations remain unimplemented. See [unread integration](unread-integration.md). See [read-state projection](read-state-projection.md) and [HTTP acknowledgement](read-ack-http.md).
+
+## Reaction actions and build identity
+
+Normal own-reaction add/remove is wired through encoded HTTP endpoints, typed FFI and timeline actions. Counts remain gateway/history-authoritative; pending chips and the chat status indicate in-flight work. See [reactions](reactions.md). Application bundles now embed Git revision, modified state and configuration; About reads those values and reports unknown metadata rather than inferring a revision. See [build identity](build-identity.md).
