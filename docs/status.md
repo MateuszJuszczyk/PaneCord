@@ -176,3 +176,7 @@ Friends obsługuje jawne akcje Add Friend po ID, Accept, Reject/Cancel, Remove, 
 Po integracji akcji Friends i poprawce projekcji DM pełny zestaw aplikacji przeszedł 239 testów. Testy offline całego workspace’u Rust, ścisły Clippy i formatowanie również przeszły. Nie wykonano rzeczywistych operacji relacji/DM ani połączenia głosowego.
 
 Transportowe prymitywy głosu walidują adres WSS, ograniczają discovery do 10 sekund i 16 obcych datagramów oraz nie ujawniają kopert DAVE w Debug. Zestaw `pc-voice` ma 22 przechodzące testy offline. Pełny asynchroniczny właściciel sesji nadal jest do napisania. [Zakres](voice-driver.md).
+
+Samodzielny pakiet audio korzysta z aktualnego stabilnego libopus 1.6.1 (zweryfikowany SHA-256) i przeszedł 3 testy rzeczywistego kodowania/dekodowania syntetycznego PCM. Adapter DAVE przeszedł 3 testy cyklu życia i błędnych sygnałów; negocjacja dwóch uczestników i media pozostają niewdrożone, a podłączenie biblioteki do aplikacji blokuje niewspierana zależność OpenSSL. [Opus](opus-native.md), [DAVE](dave-negotiation.md).
+
+`SocketSession` jest rzeczywistym właścicielem transportu WSS z niezależnym odczytem i zapisem, kolejkami po 32 ramki i kontrolą epoki. Pięć testów transportu obejmuje m.in. zablokowaną wysyłkę i przepełnienia; cały `pc-voice` ma 27 testów offline. Nie jest to jeszcze pełny sterownik koordynatora ani działające audio. [Kontrakt](voice-session.md).

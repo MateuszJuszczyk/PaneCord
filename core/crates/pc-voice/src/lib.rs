@@ -4,6 +4,7 @@ use std::fmt;
 pub mod aead;
 pub mod driver;
 pub mod packet;
+pub mod session;
 pub mod wire;
 
 /// A credential whose debug representation never exposes its contents.
