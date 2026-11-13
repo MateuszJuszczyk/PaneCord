@@ -238,3 +238,9 @@ Normal own-reaction add/remove is wired through encoded HTTP endpoints, typed FF
 ### Archived thread pages
 
 `ArchivedThreadPageView` preserves ordered channels, optional archive timestamps and `has_more`. Public archives use timestamp cursors; joined private archives use snowflake IDs. The Swift presentation-owned `ThreadListModel` rejects stale page responses, deduplicates rows and bounds retention to 500. Pagination is explicit and stops on missing/repeated cursors. Existing guarded thread navigation is shared with active threads. See [archive contract](archived-threads-http.md).
+
+### Relationship and voice foundations
+
+`pc-account.relationships_snapshot()` returns a bounded relationship projection joined to known users/presence without cloning unrelated guild state. The read is not yet exposed through FFI or UI; no relationship mutations are implemented. See [relationships](relationships-projection.md).
+
+`pc-voice` is a standalone pure effect-producing coordinator, included in workspace tests but unused by `pc-ffi` and Swift. Its synthetic DAVE-ready input is an assertion seam, not encryption. A driver, socket-instance fencing, DAVE transitions, UDP/AEAD and audio remain required. See [voice coordinator](voice-state-machine.md).

@@ -148,3 +148,9 @@ Avatary autorów i członków otwierają natywny profil ze znanymi danymi, statu
 ## Archiwalne wątki
 
 Lista wątków ma zakładki Active, Public archive i Joined private. Archiwa pobierają po jednej stronie na żądanie, z przyciskiem Load more, zachowaniem kolejności serwera i limitem 500 zachowanych wierszy. Błąd kolejnej strony nie usuwa dotychczasowych wyników; niepostępujący kursor zatrzymuje paginację. Otwarcie wątku korzysta z istniejącej nawigacji, bez automatycznego przywracania z archiwum. Implementacja i testy syntetyczne nie potwierdzają działania na rzeczywistym koncie ani wyglądu okna. [Kontrakt](archived-threads-http.md).
+
+## Fundamenty znajomych i rozmów głosowych
+
+Rdzeń przechowuje typowane relacje znajomych, blokad i oczekujących zaproszeń oraz łączy je ze znanymi użytkownikami i obecnością. Limit wynosi 10 000 relacji; nie ma jeszcze listy znajomych w interfejsie ani operacji zmieniających relacje. [Kontrakt](relationships-projection.md).
+
+Nowy `pc-voice` to niezależny, testowany offline koordynator sesji: kolejność zdarzeń dołączenia, timeout, heartbeat, wznowienie i bramka gotowości DAVE. Nie jest podłączony do aplikacji, nie implementuje DAVE, szyfrowania, UDP ani audio i nie umożliwia połączeń głosowych. Ograniczenia korelacji i przyszłego sterownika są w [kontrakcie](voice-state-machine.md).

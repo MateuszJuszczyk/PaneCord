@@ -1,0 +1,753 @@
+//! Offline voice control state machine. It performs no I/O or cryptography.
+use std::fmt;
+
+/// A credential whose debug representation never exposes its contents.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Secret(String);
+impl Secret {
+    pub fn new(value: impl Into<String>) -> Self {
+        Self(value.into())
+    }
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+impl fmt::Debug for Secret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("[REDACTED]")
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Target {
+    pub guild: u64,
+    pub channel: u64,
+    pub user: u64,
+    pub stage: bool,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Aes256GcmRtpSize,
+    XChaCha20Poly1305RtpSize,
+}
+impl Mode {
+    pub fn select(offered: &[String]) -> Option<Self> {
+        if offered.iter().any(|m| m == "aead_aes256_gcm_rtpsize") {
+            Some(Self::Aes256GcmRtpSize)
+        } else if offered
+            .iter()
+            .any(|m| m == "aead_xchacha20_poly1305_rtpsize")
+        {
+            Some(Self::XChaCha20Poly1305RtpSize)
+        } else {
+            None
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    Idle,
+    Joining,
+    Connecting,
+    Discovering,
+    Describing,
+    Dave,
+    Ready,
+    Resuming,
+    Failed,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Failure {
+    Timeout,
+    Heartbeat,
+    UnsupportedMode,
+    Protocol,
+    DaveRequired,
+    Closed(u16),
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Effect {
+    Join {
+        generation: u64,
+        target: Target,
+    },
+    Leave {
+        guild: u64,
+    },
+    Open {
+        generation: u64,
+        endpoint: String,
+    },
+    Close,
+    Identify {
+        generation: u64,
+        target: Target,
+        session: Secret,
+        token: Secret,
+    },
+    Resume {
+        generation: u64,
+        guild: u64,
+        session: Secret,
+        token: Secret,
+    },
+    Heartbeat {
+        generation: u64,
+        nonce: u64,
+        seq_ack: Option<u64>,
+    },
+    Discover {
+        generation: u64,
+        address: String,
+        ssrc: u32,
+    },
+    SelectProtocol {
+        generation: u64,
+        mode: Mode,
+        address: String,
+        port: u16,
+    },
+    InitDave {
+        generation: u64,
+        version: u16,
+    },
+    State(Phase),
+    Failed(Failure),
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Input {
+    Join(Target),
+    Cancel,
+    OwnState {
+        generation: u64,
+        guild: u64,
+        channel: Option<u64>,
+        user: u64,
+        session: Secret,
+    },
+    Server {
+        generation: u64,
+        guild: u64,
+        endpoint: String,
+        token: Secret,
+    },
+    Hello {
+        generation: u64,
+        interval_ms: u64,
+    },
+    VoiceReady {
+        generation: u64,
+        ssrc: u32,
+        address: String,
+        modes: Vec<String>,
+    },
+    Discovered {
+        generation: u64,
+        address: String,
+        port: u16,
+    },
+    Description {
+        generation: u64,
+        mode: Mode,
+        key: Secret,
+        dave_version: u16,
+    },
+    DaveReady {
+        generation: u64,
+    },
+    Ack {
+        generation: u64,
+        nonce: u64,
+    },
+    Sequence {
+        generation: u64,
+        seq: u64,
+    },
+    Disconnected {
+        generation: u64,
+        resumable: bool,
+        code: u16,
+    },
+    Resumed {
+        generation: u64,
+    },
+    Tick,
+}
+
+/// All times are caller-provided monotonic milliseconds. The driver must deliver ticks
+/// at or before the next deadline and preserve generation tags for async work.
+pub struct VoiceMachine {
+    generation: u64,
+    phase: Phase,
+    target: Option<Target>,
+    deadline: Option<u64>,
+    timeout: u64,
+    session: Option<Secret>,
+    server: Option<(String, Secret)>,
+    socket: bool,
+    hello: bool,
+    ready: Option<(u32, String, Mode)>,
+    mode: Option<Mode>,
+    heartbeat: Option<(u64, u64)>,
+    pending_ack: Option<u64>,
+    nonce: u64,
+    seq: Option<u64>,
+    last_now: u64,
+}
+impl VoiceMachine {
+    pub fn new(timeout_ms: u64) -> Self {
+        assert!(timeout_ms > 0);
+        Self {
+            generation: 0,
+            phase: Phase::Idle,
+            target: None,
+            deadline: None,
+            timeout: timeout_ms,
+            session: None,
+            server: None,
+            socket: false,
+            hello: false,
+            ready: None,
+            mode: None,
+            heartbeat: None,
+            pending_ack: None,
+            nonce: 0,
+            seq: None,
+            last_now: 0,
+        }
+    }
+    pub fn phase(&self) -> Phase {
+        self.phase
+    }
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+    fn phase_to(&mut self, phase: Phase, now: u64, out: &mut Vec<Effect>) {
+        self.phase = phase;
+        self.deadline = if matches!(phase, Phase::Idle | Phase::Ready | Phase::Failed) {
+            None
+        } else {
+            Some(now.saturating_add(self.timeout))
+        };
+        out.push(Effect::State(phase));
+    }
+    fn clear(&mut self, out: &mut Vec<Effect>, leave: bool) {
+        if self.socket {
+            out.push(Effect::Close);
+        }
+        if leave && let Some(t) = self.target {
+            out.push(Effect::Leave { guild: t.guild });
+        }
+        self.target = None;
+        self.session = None;
+        self.server = None;
+        self.socket = false;
+        self.hello = false;
+        self.ready = None;
+        self.mode = None;
+        self.heartbeat = None;
+        self.pending_ack = None;
+        self.seq = None;
+        self.deadline = None;
+    }
+    fn fail(&mut self, why: Failure, out: &mut Vec<Effect>) {
+        self.clear(out, true);
+        self.phase = Phase::Failed;
+        out.push(Effect::Failed(why));
+        out.push(Effect::State(Phase::Failed));
+    }
+    fn connect_if_complete(&mut self, now: u64, out: &mut Vec<Effect>) {
+        if self.phase == Phase::Joining && self.session.is_some() && self.server.is_some() {
+            let (endpoint, _) = self.server.as_ref().unwrap();
+            self.socket = true;
+            out.push(Effect::Open {
+                generation: self.generation,
+                endpoint: endpoint.clone(),
+            });
+            self.phase_to(Phase::Connecting, now, out);
+        }
+    }
+    fn discover_if_complete(&mut self, now: u64, out: &mut Vec<Effect>) {
+        if self.phase == Phase::Connecting
+            && self.hello
+            && let Some((ssrc, address, mode)) = self.ready.take()
+        {
+            self.mode = Some(mode);
+            out.push(Effect::Discover {
+                generation: self.generation,
+                address,
+                ssrc,
+            });
+            self.phase_to(Phase::Discovering, now, out);
+        }
+    }
+    /// Apply one input. Stale generation-tagged inputs are ignored.
+    pub fn step(&mut self, now: u64, input: Input) -> Vec<Effect> {
+        let mut out = Vec::new();
+        if now < self.last_now {
+            self.fail(Failure::Protocol, &mut out);
+            return out;
+        }
+        self.last_now = now;
+        if self.deadline.is_some_and(|d| now >= d) {
+            self.fail(Failure::Timeout, &mut out);
+        }
+        match input {
+            Input::Join(target) => {
+                self.clear(&mut out, true);
+                self.generation = self
+                    .generation
+                    .checked_add(1)
+                    .expect("generation exhausted");
+                self.target = Some(target);
+                self.phase_to(Phase::Joining, now, &mut out);
+                out.push(Effect::Join {
+                    generation: self.generation,
+                    target,
+                });
+            }
+            Input::Cancel => {
+                self.clear(&mut out, true);
+                self.generation = self
+                    .generation
+                    .checked_add(1)
+                    .expect("generation exhausted");
+                self.phase_to(Phase::Idle, now, &mut out);
+            }
+            Input::OwnState {
+                generation,
+                guild,
+                channel,
+                user,
+                session,
+            } if generation == self.generation && self.phase == Phase::Joining => {
+                if self.target.is_some_and(|t| {
+                    t.guild == guild && t.user == user && channel == Some(t.channel)
+                }) {
+                    self.session = Some(session);
+                    self.connect_if_complete(now, &mut out);
+                }
+            }
+            Input::Server {
+                generation,
+                guild,
+                endpoint,
+                token,
+            } if generation == self.generation && self.phase == Phase::Joining => {
+                if self.target.is_some_and(|t| t.guild == guild)
+                    && !endpoint.is_empty()
+                    && !token.expose().is_empty()
+                {
+                    self.server = Some((endpoint, token));
+                    self.connect_if_complete(now, &mut out);
+                }
+            }
+            Input::Hello {
+                generation,
+                interval_ms,
+            } if generation == self.generation
+                && matches!(self.phase, Phase::Connecting | Phase::Resuming) =>
+            {
+                if interval_ms == 0 || self.hello {
+                    self.fail(Failure::Protocol, &mut out);
+                } else {
+                    self.hello = true;
+                    self.heartbeat = Some((interval_ms, now.saturating_add(interval_ms)));
+                    let t = self.target.unwrap();
+                    let session = self.session.clone().unwrap();
+                    let token = self.server.as_ref().unwrap().1.clone();
+                    if self.phase == Phase::Resuming {
+                        out.push(Effect::Resume {
+                            generation,
+                            guild: t.guild,
+                            session,
+                            token,
+                        });
+                    } else {
+                        out.push(Effect::Identify {
+                            generation,
+                            target: t,
+                            session,
+                            token,
+                        });
+                        self.discover_if_complete(now, &mut out);
+                    }
+                }
+            }
+            Input::VoiceReady {
+                generation,
+                ssrc,
+                address,
+                modes,
+            } if generation == self.generation && self.phase == Phase::Connecting => {
+                if self.ready.is_some() {
+                    self.fail(Failure::Protocol, &mut out);
+                } else if let Some(mode) = Mode::select(&modes) {
+                    self.ready = Some((ssrc, address, mode));
+                    self.discover_if_complete(now, &mut out);
+                } else {
+                    self.fail(Failure::UnsupportedMode, &mut out);
+                }
+            }
+            Input::Discovered {
+                generation,
+                address,
+                port,
+            } if generation == self.generation && self.phase == Phase::Discovering => {
+                out.push(Effect::SelectProtocol {
+                    generation,
+                    mode: self.mode.unwrap(),
+                    address,
+                    port,
+                });
+                self.phase_to(Phase::Describing, now, &mut out);
+            }
+            Input::Description {
+                generation,
+                mode,
+                key,
+                dave_version,
+            } if generation == self.generation && self.phase == Phase::Describing => {
+                if Some(mode) != self.mode || key.expose().len() != 32 {
+                    self.fail(Failure::Protocol, &mut out);
+                } else if !self.target.unwrap().stage && dave_version == 0 {
+                    self.fail(Failure::DaveRequired, &mut out);
+                } else if dave_version > 0 {
+                    out.push(Effect::InitDave {
+                        generation,
+                        version: dave_version,
+                    });
+                    self.phase_to(Phase::Dave, now, &mut out);
+                } else {
+                    self.phase_to(Phase::Ready, now, &mut out);
+                }
+            }
+            Input::DaveReady { generation }
+                if generation == self.generation && self.phase == Phase::Dave =>
+            {
+                self.phase_to(Phase::Ready, now, &mut out)
+            }
+            Input::Ack { generation, nonce } if generation == self.generation && self.socket => {
+                if self.pending_ack == Some(nonce) {
+                    self.pending_ack = None;
+                }
+            }
+            Input::Sequence { generation, seq } if generation == self.generation && self.socket => {
+                if self.seq.is_none_or(|s| seq > s) {
+                    self.seq = Some(seq);
+                }
+            }
+            Input::Disconnected {
+                generation,
+                resumable,
+                code,
+            } if generation == self.generation && self.socket => {
+                out.push(Effect::Close);
+                self.socket = false;
+                self.heartbeat = None;
+                self.pending_ack = None;
+                self.hello = false;
+                if resumable && self.phase == Phase::Ready && code != 4017 {
+                    self.socket = true;
+                    out.push(Effect::Open {
+                        generation,
+                        endpoint: self.server.as_ref().unwrap().0.clone(),
+                    });
+                    self.phase_to(Phase::Resuming, now, &mut out);
+                } else {
+                    self.fail(Failure::Closed(code), &mut out);
+                }
+            }
+            Input::Resumed { generation }
+                if generation == self.generation && self.phase == Phase::Resuming && self.hello =>
+            {
+                self.phase_to(Phase::Ready, now, &mut out)
+            }
+            Input::Tick => {
+                if let Some((interval, due)) = self.heartbeat
+                    && now >= due
+                {
+                    if self.pending_ack.is_some() {
+                        self.fail(Failure::Heartbeat, &mut out);
+                    } else if let Some(nonce) = self.nonce.checked_add(1) {
+                        self.nonce = nonce;
+                        self.pending_ack = Some(nonce);
+                        self.heartbeat = Some((interval, now.saturating_add(interval)));
+                        out.push(Effect::Heartbeat {
+                            generation: self.generation,
+                            nonce,
+                            seq_ack: self.seq,
+                        });
+                    } else {
+                        self.fail(Failure::Protocol, &mut out);
+                    }
+                }
+            }
+            _ => {}
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn target(stage: bool) -> Target {
+        Target {
+            guild: 1,
+            channel: 2,
+            user: 3,
+            stage,
+        }
+    }
+    fn state(generation: u64) -> Input {
+        Input::OwnState {
+            generation,
+            guild: 1,
+            channel: Some(2),
+            user: 3,
+            session: Secret::new("session"),
+        }
+    }
+    fn server(generation: u64, token: &str) -> Input {
+        Input::Server {
+            generation,
+            guild: 1,
+            endpoint: "example".into(),
+            token: Secret::new(token),
+        }
+    }
+    fn hello(generation: u64) -> Input {
+        Input::Hello {
+            generation,
+            interval_ms: 10,
+        }
+    }
+    fn ready(generation: u64) -> Input {
+        Input::VoiceReady {
+            generation,
+            ssrc: 42,
+            address: "example".into(),
+            modes: vec![
+                "aead_xchacha20_poly1305_rtpsize".into(),
+                "aead_aes256_gcm_rtpsize".into(),
+            ],
+        }
+    }
+    fn joining(stage: bool) -> VoiceMachine {
+        let mut m = VoiceMachine::new(100);
+        m.step(0, Input::Join(target(stage)));
+        m
+    }
+    fn connecting(stage: bool) -> VoiceMachine {
+        let mut m = joining(stage);
+        m.step(1, state(1));
+        m.step(2, server(1, "token"));
+        m
+    }
+    fn describing(stage: bool) -> VoiceMachine {
+        let mut m = connecting(stage);
+        m.step(3, hello(1));
+        m.step(4, ready(1));
+        m.step(
+            5,
+            Input::Discovered {
+                generation: 1,
+                address: "127.0.0.1".into(),
+                port: 123,
+            },
+        );
+        m
+    }
+    fn description(version: u16) -> Input {
+        Input::Description {
+            generation: 1,
+            mode: Mode::Aes256GcmRtpSize,
+            key: Secret::new("01234567890123456789012345678901"),
+            dave_version: version,
+        }
+    }
+    #[test]
+    fn event_orders_and_filtering() {
+        for reverse in [false, true] {
+            let mut m = joining(false);
+            m.step(
+                1,
+                Input::OwnState {
+                    generation: 1,
+                    guild: 1,
+                    channel: Some(2),
+                    user: 99,
+                    session: Secret::new("wrong"),
+                },
+            );
+            let (a, b) = if reverse {
+                (server(1, "token"), state(1))
+            } else {
+                (state(1), server(1, "token"))
+            };
+            assert!(
+                !m.step(2, a)
+                    .iter()
+                    .any(|e| matches!(e, Effect::Open { .. }))
+            );
+            assert!(
+                m.step(3, b)
+                    .iter()
+                    .any(|e| matches!(e, Effect::Open { .. }))
+            );
+            let (a, b) = if reverse {
+                (ready(1), hello(1))
+            } else {
+                (hello(1), ready(1))
+            };
+            m.step(4, a);
+            let effects = m.step(5, b);
+            assert!(effects.iter().any(|e| matches!(e, Effect::Discover { .. })));
+            assert_eq!(m.phase(), Phase::Discovering);
+        }
+    }
+    #[test]
+    fn cancel_and_move_reject_old_work_and_use_fresh_token() {
+        let mut m = connecting(false);
+        let effects = m.step(3, Input::Join(target(false)));
+        assert!(effects.contains(&Effect::Close));
+        assert!(effects.contains(&Effect::Leave { guild: 1 }));
+        m.step(4, state(1));
+        m.step(4, server(1, "old"));
+        assert_eq!(m.phase(), Phase::Joining);
+        m.step(5, server(2, "new"));
+        m.step(6, state(2));
+        let effects = m.step(7, hello(2));
+        assert!(
+            effects
+                .iter()
+                .any(|e| matches!(e, Effect::Identify { token, .. } if token.expose() == "new"))
+        );
+        m.step(8, Input::Cancel);
+        m.step(9, ready(2));
+        assert_eq!(m.phase(), Phase::Idle);
+    }
+    #[test]
+    fn timeout_and_heartbeat_ack() {
+        let mut m = joining(false);
+        m.step(1, state(1));
+        assert!(
+            m.step(100, Input::Tick)
+                .contains(&Effect::Failed(Failure::Timeout))
+        );
+        let mut m = describing(true);
+        m.step(6, description(0));
+        m.step(
+            7,
+            Input::Sequence {
+                generation: 1,
+                seq: 7,
+            },
+        );
+        assert!(m.step(13, Input::Tick).contains(&Effect::Heartbeat {
+            generation: 1,
+            nonce: 1,
+            seq_ack: Some(7)
+        }));
+        m.step(
+            14,
+            Input::Ack {
+                generation: 1,
+                nonce: 9,
+            },
+        );
+        assert!(
+            m.step(23, Input::Tick)
+                .contains(&Effect::Failed(Failure::Heartbeat))
+        );
+        let mut m = describing(true);
+        m.step(6, description(0));
+        m.step(13, Input::Tick);
+        m.step(
+            14,
+            Input::Ack {
+                generation: 1,
+                nonce: 1,
+            },
+        );
+        assert!(
+            m.step(23, Input::Tick)
+                .iter()
+                .any(|e| matches!(e, Effect::Heartbeat { nonce: 2, .. }))
+        );
+    }
+    #[test]
+    fn modes_dave_and_description_gate() {
+        let mut m = connecting(false);
+        m.step(3, hello(1));
+        let effects = m.step(
+            4,
+            Input::VoiceReady {
+                generation: 1,
+                ssrc: 1,
+                address: "x".into(),
+                modes: vec!["xsalsa20_poly1305".into()],
+            },
+        );
+        assert!(effects.contains(&Effect::Failed(Failure::UnsupportedMode)));
+        let mut m = describing(false);
+        assert!(
+            m.step(6, description(0))
+                .contains(&Effect::Failed(Failure::DaveRequired))
+        );
+        let mut m = describing(false);
+        m.step(6, description(1));
+        assert_eq!(m.phase(), Phase::Dave);
+        m.step(7, Input::DaveReady { generation: 0 });
+        assert_eq!(m.phase(), Phase::Dave);
+        m.step(8, Input::DaveReady { generation: 1 });
+        assert_eq!(m.phase(), Phase::Ready);
+        let mut m = describing(false);
+        m.step(
+            6,
+            Input::Description {
+                generation: 1,
+                mode: Mode::XChaCha20Poly1305RtpSize,
+                key: Secret::new("01234567890123456789012345678901"),
+                dave_version: 1,
+            },
+        );
+        assert_eq!(m.phase(), Phase::Failed);
+    }
+    #[test]
+    fn resume_and_shutdown_do_not_repeat_selection() {
+        let mut m = describing(false);
+        m.step(6, description(1));
+        m.step(7, Input::DaveReady { generation: 1 });
+        let e = m.step(
+            8,
+            Input::Disconnected {
+                generation: 1,
+                resumable: true,
+                code: 1006,
+            },
+        );
+        assert!(e.contains(&Effect::Close));
+        assert_eq!(m.phase(), Phase::Resuming);
+        let e = m.step(9, hello(1));
+        assert!(e.iter().any(|x| matches!(x, Effect::Resume { .. })));
+        let e = m.step(10, Input::Resumed { generation: 1 });
+        assert!(!e.iter().any(|x| matches!(x, Effect::SelectProtocol { .. })));
+        assert_eq!(m.phase(), Phase::Ready);
+        let e = m.step(
+            11,
+            Input::Disconnected {
+                generation: 1,
+                resumable: true,
+                code: 4017,
+            },
+        );
+        assert!(e.contains(&Effect::Failed(Failure::Closed(4017))));
+        assert!(e.contains(&Effect::Leave { guild: 1 }));
+    }
+    #[test]
+    fn secret_debug_is_redacted() {
+        assert!(!format!("{:?}", server(1, "private-token")).contains("private-token"));
+    }
+}
