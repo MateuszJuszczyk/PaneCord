@@ -53,20 +53,26 @@ private struct VisualAttachment: View {
                 VideoBox(poster: posterRequest, video: attachment.url ?? attachment.proxyURL, natural: natural,
                          maxSize: grid ? CGSize(width: 10_000, height: 10_000) : MediaMetrics.attachmentMax)
             } else if grid {
-                image.contentShape(Rectangle()).onTapGesture(perform: openViewer)
+                imageButton
             } else {
                 AspectFitLayout(natural: natural, maxSize: MediaMetrics.attachmentMax) {
-                    image.contentShape(Rectangle()).onTapGesture(perform: openViewer)
+                    imageButton
                 }
             }
         }
         .id(attachment)
     }
 
-    private var image: some View {
-        RemoteImage(request: request, cornerRadius: MediaMetrics.radius)
-            .help(attachment.altText ?? attachment.filename)
-            .accessibilityLabel(attachment.altText ?? attachment.filename)
+    private var imageButton: some View {
+        Button(action: openViewer) {
+            RemoteImage(request: request, cornerRadius: MediaMetrics.radius)
+                .accessibilityHidden(true)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(source == nil)
+        .help(attachment.altText ?? attachment.filename)
+        .accessibilityLabel("Open image: \(attachment.altText ?? attachment.filename)")
     }
 
     /// Box the image is requested for: the fitted size (or tile) at screen scale.
@@ -413,8 +419,7 @@ private struct EmbedCard: View {
         } else if embed.images.count > 1 {
             MediaGridLayout(maxWidth: MediaMetrics.embedWidth - 28) {
                 ForEach(Array(embed.images.enumerated()), id: \.offset) { _, media in
-                    RemoteImage(request: request(media, box: CGSize(width: 250, height: 250)), cornerRadius: 6)
-                        .contentShape(Rectangle()).onTapGesture { open(media) }
+                    imageButton(media, box: CGSize(width: 250, height: 250), cornerRadius: 6)
                 }
             }
         } else if let image = embed.image {
@@ -437,10 +442,19 @@ private struct EmbedCard: View {
     private func mediaImage(_ media: EmbedMedia, max: CGSize) -> some View {
         let natural = CGSize(width: media.width ?? 400, height: media.height ?? 300)
         return AspectFitLayout(natural: natural, maxSize: max) {
-            RemoteImage(request: request(media, box: AspectFitLayout.fit(natural, in: max)), cornerRadius: MediaMetrics.radius)
-                .contentShape(Rectangle())
-                .onTapGesture { open(media) }
+            imageButton(media, box: AspectFitLayout.fit(natural, in: max), cornerRadius: MediaMetrics.radius)
         }
+    }
+
+    private func imageButton(_ media: EmbedMedia, box: CGSize, cornerRadius: CGFloat) -> some View {
+        Button { open(media) } label: {
+            RemoteImage(request: request(media, box: box), cornerRadius: cornerRadius)
+                .accessibilityHidden(true)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(media.loadURL == nil)
+        .accessibilityLabel("Open image: \(embed.title ?? media.loadURL?.lastPathComponent ?? "image")")
     }
 
     private func request(_ media: EmbedMedia?, box: CGSize) -> MediaRequest? {

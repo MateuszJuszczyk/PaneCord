@@ -516,7 +516,6 @@ struct VideoBox: View {
             }
         }
         .onChange(of: video) { _, _ in playing = false; status = nil }
-        .accessibilityLabel(openExternally != nil ? "Video, click to open" : (canPlay ? "Video, click to play" : "Inline video playback unavailable"))
     }
 }
 
