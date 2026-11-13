@@ -2,6 +2,7 @@
 use std::fmt;
 
 pub mod aead;
+pub mod control;
 pub mod driver;
 pub mod packet;
 pub mod session;
@@ -144,6 +145,7 @@ pub enum Effect {
 pub enum Input {
     Join(Target),
     Cancel,
+    Abort(Failure),
     OwnState {
         generation: u64,
         guild: u64,
@@ -268,6 +270,12 @@ impl VoiceMachine {
     pub fn phase(&self) -> Phase {
         self.phase
     }
+    pub fn next_deadline(&self) -> Option<u64> {
+        self.deadline
+            .into_iter()
+            .chain(self.heartbeat.map(|(_, due)| due))
+            .min()
+    }
     pub fn generation(&self) -> u64 {
         self.generation
     }
@@ -347,10 +355,13 @@ impl VoiceMachine {
             return out;
         }
         self.last_now = now;
-        if self.deadline.is_some_and(|d| now >= d) {
+        if self.deadline.is_some_and(|d| now >= d)
+            && !matches!(&input, Input::Join(_) | Input::Cancel)
+        {
             self.fail(Failure::Timeout, &mut out);
         }
         match input {
+            Input::Abort(reason) => self.fail(reason, &mut out),
             Input::Join(target) => {
                 self.clear(&mut out, true);
                 self.generation = self
@@ -722,6 +733,27 @@ mod tests {
             key: TransportKey(*b"01234567890123456789012345678901"),
             dave_version: version,
         }
+    }
+    #[test]
+    fn explicit_replacement_and_cancel_do_not_emit_old_timeout() {
+        let mut m = joining(false);
+        let replacement = m.step(100, Input::Join(target(false)));
+        assert!(
+            !replacement
+                .iter()
+                .any(|event| matches!(event, Effect::Failed(_)))
+        );
+        assert_eq!(m.phase(), Phase::Joining);
+        assert_eq!(m.generation(), 2);
+        assert_eq!(m.next_deadline(), Some(200));
+        let cancelled = m.step(200, Input::Cancel);
+        assert!(
+            !cancelled
+                .iter()
+                .any(|event| matches!(event, Effect::Failed(_)))
+        );
+        assert_eq!(m.phase(), Phase::Idle);
+        assert_eq!(m.next_deadline(), None);
     }
     #[test]
     fn event_orders_and_filtering() {
