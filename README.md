@@ -20,6 +20,8 @@ A free, open-source, native Discord client for macOS, built with a Rust core and
 
 Search and pinned messages can open a bounded, read-only context around a known destination; returning to latest restores normal composition after a successful refresh. Unknown destinations and missing targets report errors, and forward context pagination is unavailable. See [message navigation](docs/message-jump.md). Conservative unread indicators use known latest and acknowledged IDs; missing data remains unknown. Automatic acknowledgement and complete mention automations are not implemented. See [unread integration](docs/unread-integration.md).
 
+Attachment sending is integrated through the native picker, bounded drafts and multipart transport, with exact retry payloads and a shared pending-file budget; live uploads remain unverified. See [attachment behavior and limits](docs/attachment-integration.md).
+
 Message batches, bounded timeline retention, incremental table updates and media/emoji budgets are implemented with synthetic offline coverage; manual scrolling, accessibility and live-account checks remain pending. See [performance scope](docs/performance.md) and [the current plan](docs/next-steps.md). The B7 Swift channel adapter uses local gateway listings with REST fallback. A conservative Rust VIEW_CHANNEL permission engine is implemented; navigation hides only known Denied channels and keeps Unknown decisions conservative.
 
 ## Requirements

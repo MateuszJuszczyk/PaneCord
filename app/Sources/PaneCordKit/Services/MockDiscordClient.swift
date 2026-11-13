@@ -106,7 +106,9 @@ public actor MockDiscordClient: DiscordClientService {
         }
         let mentioned = world.users.filter { draft.content.contains("<@\($0.id)>") }
         let message = Message(id: SnowflakeCodec.make(date: date, sequence: sendSequence), channelID: channel, author: world.me,
-                              content: draft.content, timestamp: date, reply: reply, mentions: mentioned, nonce: draft.nonce)
+                              content: draft.content, timestamp: date, reply: reply,
+                              attachments: draft.files.enumerated().map { index, file in Attachment(id: UInt64(index + 1), filename: file.filename, width: nil, height: nil, placeholderHue: 0, size: file.data.count) },
+                              mentions: mentioned, nonce: draft.nonce)
         all.append(message)
         messageCache[channel] = all
         return message

@@ -18,6 +18,12 @@ pub use messages::*;
 use messages::{Projector, asset_hash, avatar_url};
 
 #[derive(Clone, uniffi::Record)]
+pub struct UploadFile {
+    pub filename: String,
+    pub bytes: Vec<u8>,
+}
+
+#[derive(Clone, uniffi::Record)]
 pub struct HttpHeader {
     pub name: String,
     pub value: String,
@@ -1103,6 +1109,39 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    pub async fn send_chat_message_with_attachments(
+        &self,
+        channel: u64,
+        content: String,
+        nonce: String,
+        reply_to: Option<u64>,
+        files: Vec<UploadFile>,
+    ) -> Result<MessageView, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        let navigation = self.navigation.clone();
+        let account = self.account.clone();
+        rt().spawn(async move {
+            let files = files
+                .into_iter()
+                .map(|file| pc_http::UploadAttachment {
+                    filename: file.filename,
+                    bytes: file.bytes,
+                })
+                .collect();
+            let message = rest
+                .send_message_with_attachments(channel, content, nonce, reply_to, files)
+                .await
+                .map_err(|error| rest_error(error, &changes))?;
+            Ok(Projector {
+                navigation: &navigation,
+                account: &account,
+            }
+            .project(&message))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     pub async fn edit_chat_message(
         &self,
         channel: u64,
@@ -2116,6 +2155,49 @@ mod tests {
         client.cancel_requests();
         assert!(matches!(request.await.unwrap(), Err(CoreError::Cancelled)));
     }
+    #[tokio::test]
+    async fn upload_bridge_preserves_payload_and_cancellation() {
+        let files = || {
+            vec![UploadFile {
+                filename: "fixture.txt".into(),
+                bytes: b"file bytes".to_vec(),
+            }]
+        };
+        let (client, http, release) = gated_client();
+        let sending = client.clone();
+        let data = files();
+        let request = tokio::spawn(async move {
+            sending
+                .send_chat_message_with_attachments(3, "caption".into(), "99".into(), Some(7), data)
+                .await
+        });
+        http.entered.notified().await;
+        {
+            let guard = http.request.lock().unwrap();
+            let sent = guard.as_ref().unwrap();
+            assert!(sent.url.ends_with("/channels/3/messages"));
+            assert!(sent.headers.iter().any(
+                |h| h.name.eq_ignore_ascii_case("authorization") && h.value == "fixture-token"
+            ));
+            let body = String::from_utf8_lossy(sent.body.as_ref().unwrap());
+            assert!(body.contains("fixture.txt") && body.contains("file bytes"));
+            assert!(body.contains("\"nonce\":\"99\"") && body.contains("\"message_id\":\"7\""));
+        }
+        release.send(br#"{"id":"10","channel_id":"3","content":"caption","author":{"id":"1","username":"fixture"},"timestamp":"2026-11-09T10:00:00Z"}"#.to_vec()).unwrap();
+        assert_eq!(request.await.unwrap().unwrap().content, "caption");
+        let (client, http, _release) = gated_client();
+        let sending = client.clone();
+        let data = files();
+        let request = tokio::spawn(async move {
+            sending
+                .send_chat_message_with_attachments(3, "".into(), "100".into(), None, data)
+                .await
+        });
+        http.entered.notified().await;
+        client.cancel_requests();
+        assert!(matches!(request.await.unwrap(), Err(CoreError::Cancelled)));
+    }
+
     #[tokio::test]
     async fn acknowledgement_auth_success_and_cancel() {
         let (client, http, release) = gated_client();

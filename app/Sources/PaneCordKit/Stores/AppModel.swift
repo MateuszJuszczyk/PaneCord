@@ -264,6 +264,8 @@ public final class AppModel {
         timelineRecency.removeAll { timelines[$0] == nil }
     }
 
+    public func discardUploadPayloads() { for timeline in timelines.values { timeline.discardUploadPayloads() } }
+
     public func handleSessionReset() {
         readStates.reset()
         resetGeneration += 1

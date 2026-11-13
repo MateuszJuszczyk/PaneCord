@@ -250,6 +250,12 @@ private struct MessageBody: View {
                             .tint(accent.color)
                     }
                 }
+                if !message.pendingUploadNames.isEmpty {
+                    if message.delivery == .sending { ProgressView("Uploading attachments…").controlSize(.small) }
+                    ForEach(Array(message.pendingUploadNames.enumerated()), id: \.offset) { _, name in
+                        Label(name, systemImage: "doc").font(.callout).foregroundStyle(.secondary)
+                    }
+                }
                 if !message.attachments.isEmpty { AttachmentsView(attachments: message.attachments) }
                 if !message.stickers.isEmpty { StickersView(stickers: message.stickers) }
                 if !message.embeds.isEmpty { EmbedsView(embeds: message.embeds, sourceContent: message.content, mentions: mentions, emoji: message.customEmoji, accent: accent) }

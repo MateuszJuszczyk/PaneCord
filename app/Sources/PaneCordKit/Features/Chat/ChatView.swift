@@ -150,13 +150,22 @@ struct Composer: View {
     var editState: EditComposerState
     @State private var draft = ""
     @State private var input = ComposerInput()
+    @State private var attachmentDraft = AttachmentDraftStore()
+    @State private var picker: NSOpenPanel?
+    @State private var pickerToken = UUID()
+    @State private var stagingTask: Task<Void, Never>?
+    @State private var isEnqueuing = false
     @FocusState private var focused: Bool
     @Namespace private var glass
 
-    private var canSend: Bool { ComposerInput.canSubmit(activeText, saving: editState.saving) }
+    private var canSend: Bool {
+        !isEnqueuing && !attachmentDraft.isLoading && (ComposerInput.canSubmit(activeText, saving: editState.saving)
+            || (editState.message == nil && !attachmentDraft.attachments.isEmpty))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
+            if editState.message == nil { attachmentBar }
             if editState.message != nil {
                 HStack {
                     Text("Editing message").font(.caption.weight(.semibold))
@@ -178,13 +187,21 @@ struct Composer: View {
         GlassEffectContainer(spacing: 8) {
             HStack(alignment: .bottom, spacing: 8) {
                 HStack(alignment: .bottom, spacing: 8) {
-                    ComposerIcon(symbol: "plus.circle.fill", help: "Upload a file")
+                    Button(action: chooseAttachments) {
+                        Image(systemName: "plus.circle.fill").font(.system(size: 17))
+                            .foregroundStyle(.secondary)
+                            .frame(width: LayoutMetrics.control, height: LayoutMetrics.control)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(editState.message != nil || attachmentDraft.isLoading || isEnqueuing)
+                    .help("Attach files (8 MiB each, 9 MiB total)")
+                    .accessibilityLabel("Attach files")
                     TextField(placeholder, text: activeDraft, selection: activeSelection, axis: .vertical)
                         .textFieldStyle(.plain)
                         .font(.system(size: 14.5))
                         .lineLimit(1...6)
                         .focused($focused)
-                        .disabled(editState.saving)
+                        .disabled(editState.saving || isEnqueuing)
                         .padding(.vertical, 10)
                         .onKeyPress(.return, phases: .down) { press in
                             switch ComposerInput.returnAction(
@@ -255,8 +272,61 @@ struct Composer: View {
             replyState.cancel()
             return .handled
         }
-        .onAppear { focused = true }
-        .onChange(of: channelID) { input.reset(); draft = ""; focused = true }
+        .onAppear { attachmentDraft.selectChannel(String(channelID)); focused = true }
+        .onDisappear { discardAttachmentDraft() }
+        .onChange(of: channelID) {
+            discardAttachmentDraft()
+            attachmentDraft.selectChannel(String(channelID))
+            input.reset(); draft = ""; focused = true
+        }
+    }
+
+    @ViewBuilder private var attachmentBar: some View {
+        if attachmentDraft.isLoading { ProgressView("Preparing attachments…").controlSize(.small).padding(.horizontal, 14) }
+        ForEach(attachmentDraft.attachments) { file in
+            HStack {
+                Label(file.filename, systemImage: "doc").lineLimit(1)
+                Text(ByteCountFormatter.string(fromByteCount: Int64(file.data.count), countStyle: .file)).foregroundStyle(.secondary)
+                Spacer()
+                Button { attachmentDraft.remove(id: file.id) } label: { Image(systemName: "xmark") }
+                    .buttonStyle(.plain).accessibilityLabel("Remove \(file.filename)")
+            }.font(.caption).padding(.horizontal, 14)
+        }
+        if let failure = attachmentDraft.failure {
+            Text(attachmentError(failure)).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 14)
+        }
+    }
+    private func attachmentError(_ failure: AttachmentDraftStore.Failure) -> String {
+        switch failure {
+        case .tooManyFiles: "Choose at most 10 files."
+        case .fileTooLarge: "A file exceeds the 8 MiB limit."
+        case .totalTooLarge: "Attachments exceed the 9 MiB draft limit."
+        case .duplicate: "That file is already attached."
+        case .invalidURL, .unreadable: "The file could not be read. Choose a regular file and retry."
+        }
+    }
+    private func discardAttachmentDraft() {
+        pickerToken = UUID(); picker?.cancel(nil); picker = nil
+        stagingTask?.cancel(); stagingTask = nil
+        attachmentDraft.selectChannel(nil)
+        isEnqueuing = false
+    }
+    private func chooseAttachments() {
+        guard editState.message == nil, !isEnqueuing, model.selectedTimeline?.contextTarget == nil else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false; panel.canChooseFiles = true; panel.allowsMultipleSelection = true
+        panel.prompt = "Attach"
+        let channel = channelID
+        let token = UUID(); pickerToken = token; picker = panel
+        panel.begin { response in
+            Task { @MainActor in
+                guard pickerToken == token, model.selectedChannelID == channel, attachmentDraft.channelID == String(channel) else { return }
+                picker = nil
+                guard response == .OK else { return }
+                let urls = panel.urls
+                stagingTask = Task { await attachmentDraft.stage(urls) }
+            }
+        }
     }
 
     private var inputContext: String {
@@ -299,14 +369,21 @@ struct Composer: View {
         let text = draft
         let timeline = model.timeline(for: channelID)
         guard let author = model.currentUser else { return }
-        input.reset()
-        draft = ""
+        let files = attachmentDraft.attachments.map { MessageUpload(filename: $0.filename, data: $0.data) }
+        let owner = pickerToken
+        let fileIDs = attachmentDraft.attachments.map(\.id)
+        isEnqueuing = true
         let token = replyState.generation
         let replyID = replyState.reply?.messageID
         Task {
-            if await timeline.send(text, author: author, replyTo: replyID) {
-                replyState.complete(generation: token, channelID: channelID)
-            }
+            let success = await timeline.send(text, author: author, replyTo: replyID, files: files, onEnqueued: {
+                guard pickerToken == owner, model.selectedChannelID == channelID else { return }
+                isEnqueuing = false
+                guard draft == text, attachmentDraft.attachments.map(\.id) == fileIDs else { return }
+                input.reset(); draft = ""; attachmentDraft.clear()
+            })
+            if pickerToken == owner { isEnqueuing = false }
+            if success { replyState.complete(generation: token, channelID: channelID) }
         }
     }
 }

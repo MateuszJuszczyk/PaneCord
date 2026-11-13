@@ -41,6 +41,9 @@ public final class ChannelTimeline {
     @ObservationIgnored private var isLoadingInitial = false
     @ObservationIgnored private var generation: UInt64 = 0
     @ObservationIgnored private var confirmedNonces: Set<String> = []
+    @ObservationIgnored private var pendingUploads: [String: RetainedUpload] = [:]
+    @ObservationIgnored private let uploadBudget: UploadRetentionBudget
+    @ObservationIgnored private var uploadGeneration: UInt64 = 0
     @ObservationIgnored private var localSequence: UInt64 = 0
     // Retain deletions only while older snapshots or sends can still complete.
     @ObservationIgnored private(set) var outstandingSnapshots = 0
@@ -55,11 +58,21 @@ public final class ChannelTimeline {
 
     public init(channelID: Snowflake, service: any DiscordClientService, pageSize: Int = 50, calendar: Calendar = .current, messageLimit: Int = 1_500) {
         precondition(messageLimit > 0 && pageSize > 0)
+        self.uploadBudget = .shared
         self.messageLimit = messageLimit
         self.channelID = channelID
         self.service = service
         self.pageSize = pageSize
         self.calendar = calendar
+    }
+
+    init(channelID: Snowflake, service: any DiscordClientService, uploadBudget: UploadRetentionBudget) {
+        self.channelID = channelID; self.service = service; self.uploadBudget = uploadBudget
+        self.pageSize = 50; self.messageLimit = 1_500; self.calendar = .current
+    }
+    public func discardUploadPayloads() {
+        uploadGeneration &+= 1
+        pendingUploads.removeAll()
     }
 
     /// Context is a separate bounded window. Unrelated live arrivals cannot bridge its gap.
@@ -217,9 +230,19 @@ public final class ChannelTimeline {
     /// Optimistic send: the message appears immediately as `.sending`, then is replaced by
     /// the server copy (matched by nonce) or marked `.failed`.
     @discardableResult
-    public func send(_ text: String, author: User, replyTo: Snowflake? = nil) async -> Bool {
+    public func send(_ text: String, author: User, replyTo: Snowflake? = nil, files: [MessageUpload] = [], onEnqueued: (() -> Void)? = nil) async -> Bool {
         let content = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !isRetired, contextTarget == nil, !content.isEmpty else { return false }
+        guard !isRetired, contextTarget == nil, !content.isEmpty || !files.isEmpty else { return false }
+        var lease: UploadByteLease?
+        if !files.isEmpty {
+            guard files.count <= 10, files.allSatisfy({ $0.data.count <= 8 * 1024 * 1024 }),
+                  files.reduce(0, { $0 + $1.data.count }) <= 9 * 1024 * 1024 else {
+                lastError = "Attachments exceed the local upload limit."; return false
+            }
+            lease = uploadBudget.reserve(files.reduce(0) { $0 + $1.data.count })
+            guard lease != nil else { lastError = "Pending uploads use the memory budget. Remove or finish an earlier upload and retry."; return false }
+        }
+        lastError = nil
         localSequence += 1
         let now = Date()
         let nonce = String(SnowflakeCodec.make(date: now, sequence: localSequence))
@@ -228,19 +251,26 @@ public final class ChannelTimeline {
             messages.first(where: { $0.id == id }).map { ReplyPreview(messageID: id, author: $0.author, excerpt: $0.content, hasMedia: !$0.attachments.isEmpty) }
                 ?? ReplyPreview(messageID: id, author: author, excerpt: "", state: .unknown)
         }
-        let pending = Message(id: localID, channelID: channelID, author: author, content: content, timestamp: now, reply: reply, nonce: nonce, delivery: .sending)
+        var pending = Message(id: localID, channelID: channelID, author: author, content: content, timestamp: now, reply: reply, nonce: nonce, delivery: .sending)
+        pending.pendingUploadNames = files.map(\.filename)
+        let draft = MessageDraft(content: content, nonce: nonce, replyTo: replyTo, files: files)
+        if let lease { pendingUploads[nonce] = RetainedUpload(draft: draft, lease: lease) }
         commit(messages + [pending], change: .append(fromMe: true))
-        return await deliver(MessageDraft(content: content, nonce: nonce, replyTo: replyTo))
+        onEnqueued?()
+        return await deliver(draft, upload: pendingUploads[nonce])
     }
 
     /// Re-sends a failed optimistic message.
     @discardableResult
     public func retry(nonce: String) async -> Bool {
         guard !isRetired, let index = messages.firstIndex(where: { $0.nonce == nonce && $0.delivery == .failed }) else { return false }
+        let upload = pendingUploads[nonce]
+        guard updatedDraftAvailable(message: messages[index], upload: upload) else { return false }
+        lastError = nil
         var updated = messages
         updated[index].delivery = .sending
         commit(updated, change: .update)
-        return await deliver(MessageDraft(content: updated[index].content, nonce: nonce, replyTo: updated[index].reply?.messageID))
+        return await deliver(upload?.draft ?? MessageDraft(content: updated[index].content, nonce: nonce, replyTo: updated[index].reply?.messageID), upload: upload)
     }
 
     @discardableResult
@@ -391,11 +421,20 @@ public final class ChannelTimeline {
         if changed { commit(updated, change: .update) }
     }
 
-    private func deliver(_ draft: MessageDraft) async -> Bool {
+    private func updatedDraftAvailable(message: Message, upload: RetainedUpload?) -> Bool {
+        guard message.pendingUploadNames.isEmpty || upload != nil else {
+            lastError = "This upload is no longer retained. Select the files again."; return false
+        }
+        return true
+    }
+    private func deliver(_ draft: MessageDraft, upload: RetainedUpload? = nil) async -> Bool {
+        let uploadTicket = uploadGeneration
+        defer { withExtendedLifetime(upload) {} }
         beginSnapshot()
         defer { endSnapshot(); confirmedNonces.remove(draft.nonce) }
         do {
             let sent = try await service.sendMessage(channel: channelID, draft: draft)
+            guard upload == nil || uploadTicket == uploadGeneration else { return false }
             if confirmedNonces.contains(draft.nonce) { return true }
             var updated = messages
             if deletedDuringSnapshots.contains(sent.id) {
@@ -414,6 +453,7 @@ public final class ChannelTimeline {
             commit(updated, change: .update)
             return true
         } catch {
+            guard upload == nil || uploadTicket == uploadGeneration else { return false }
             if confirmedNonces.contains(draft.nonce) { return true }
             var updated = messages
             if let index = updated.firstIndex(where: { $0.nonce == draft.nonce && $0.delivery == .sending }) { updated[index].delivery = .failed }
@@ -434,6 +474,8 @@ public final class ChannelTimeline {
             return true
         }.reversed()
         messages = Array(retained)
+        let retainedNonces = Set(messages.filter { $0.delivery != .sent }.compactMap(\.nonce))
+        pendingUploads = pendingUploads.filter { retainedNonces.contains($0.key) }
         // Pruned sent rows are now older remote history, even if a prior page exhausted it.
         if messages.count < newMessages.count { hasMoreOlder = true }
         items = Timeline.build(messages, calendar: calendar)

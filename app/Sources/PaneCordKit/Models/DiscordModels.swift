@@ -378,12 +378,20 @@ public struct Message: Identifiable, Hashable, Sendable {
         self.kind = kind; self.flags = flags; self.systemText = systemText; self.hideContent = hideContent; self.embeds = embeds
         self.stickers = stickers; self.forward = forward; self.mentionRefs = mentionRefs; self.customEmoji = customEmoji; self.components = components
     }
+    public var pendingUploadNames: [String] = []
     public var usesComponentsV2: Bool { flags & MessageFlags.componentsV2 != 0 }
+}
+
+public struct MessageUpload: Hashable, Sendable {
+    public var filename: String
+    public var data: Data
+    public init(filename: String, data: Data) { self.filename = filename; self.data = data }
 }
 
 public struct MessageDraft: Hashable, Sendable {
     public var content: String
     public var nonce: String
     public var replyTo: Snowflake?
-    public init(content: String, nonce: String, replyTo: Snowflake? = nil) { self.content = content; self.nonce = nonce; self.replyTo = replyTo }
+    public var files: [MessageUpload]
+    public init(content: String, nonce: String, replyTo: Snowflake? = nil, files: [MessageUpload] = []) { self.content = content; self.nonce = nonce; self.replyTo = replyTo; self.files = files }
 }
