@@ -35,6 +35,8 @@ pub enum Error {
     Transport,
     #[error("invalid response")]
     InvalidResponse,
+    #[error("invalid or self-targeted user ID")]
+    InvalidUserId,
     #[error("limit must be between 1 and 100")]
     InvalidLimit,
     #[error("search index unavailable; retry after {retry_after_ms} ms")]
@@ -202,6 +204,13 @@ fn encode_query(value: &str) -> String {
         .collect()
 }
 
+fn validate_target(own_id: u64, user_id: u64) -> Result<(), Error> {
+    if own_id == 0 || user_id == 0 || own_id == user_id {
+        return Err(Error::InvalidUserId);
+    }
+    Ok(())
+}
+
 // Exactly one cursor can be represented in a channel message request.
 enum MessageCursor {
     Before(u64),
@@ -281,6 +290,58 @@ impl HttpClient {
     pub async fn private_channels(&self) -> Result<Vec<pc_model::Channel>, Error> {
         self.request("GET", "/users/@me/channels".into(), None)
             .await
+    }
+    /// Send a request to one user. An existing incoming request may be accepted by Discord.
+    pub async fn send_friend_request(&self, own_id: u64, user_id: u64) -> Result<(), Error> {
+        self.put_relationship(own_id, user_id, b"{}").await
+    }
+    /// Accept one incoming request. The caller must establish that it is incoming;
+    /// the server route also creates a request if none exists.
+    pub async fn accept_friend_request(&self, own_id: u64, user_id: u64) -> Result<(), Error> {
+        self.put_relationship(own_id, user_id, b"{}").await
+    }
+    /// Remove a friend, cancel or reject a request, or unblock one user.
+    pub async fn remove_relationship(&self, own_id: u64, user_id: u64) -> Result<(), Error> {
+        validate_target(own_id, user_id)?;
+        self.request(
+            "DELETE",
+            format!("/users/@me/relationships/{user_id}"),
+            None,
+        )
+        .await
+    }
+    /// Block one user.
+    pub async fn block_user(&self, own_id: u64, user_id: u64) -> Result<(), Error> {
+        self.put_relationship(own_id, user_id, br#"{"type":2}"#)
+            .await
+    }
+    async fn put_relationship(&self, own_id: u64, user_id: u64, body: &[u8]) -> Result<(), Error> {
+        validate_target(own_id, user_id)?;
+        self.request(
+            "PUT",
+            format!("/users/@me/relationships/{user_id}"),
+            Some(body.to_vec()),
+        )
+        .await
+    }
+    /// Create or open one DM; no message is sent. Returns the server channel.
+    pub async fn open_dm(&self, own_id: u64, user_id: u64) -> Result<pc_model::Channel, Error> {
+        validate_target(own_id, user_id)?;
+        let channel: pc_model::Channel = self
+            .request(
+                "POST",
+                "/users/@me/channels".into(),
+                Some(
+                    serde_json::json!({"recipient_id": user_id.to_string()})
+                        .to_string()
+                        .into_bytes(),
+                ),
+            )
+            .await?;
+        if channel.id.0 == 0 || channel.kind != pc_model::ChannelType::Dm {
+            return Err(Error::InvalidResponse);
+        }
+        Ok(channel)
     }
     pub async fn guild_channels(&self, id: u64) -> Result<Vec<pc_model::Channel>, Error> {
         self.request("GET", format!("/guilds/{id}/channels"), None)
@@ -1011,6 +1072,99 @@ mod tests {
             requests: StdMutex::new(vec![]),
         });
         (HttpClient::new(fake.clone(), "secret-token".into()), fake)
+    }
+    #[tokio::test]
+    async fn relationship_actions_and_dm_use_expected_wire_contract() {
+        let (client, fake) = client(vec![
+            response(204, json!(null), &[]),
+            response(204, json!(null), &[]),
+            response(204, json!(null), &[]),
+            response(204, json!(null), &[]),
+            response(200, json!({"id":"9","type":1}), &[]),
+        ]);
+        client.send_friend_request(1, 2).await.unwrap();
+        client.accept_friend_request(1, 2).await.unwrap();
+        client.remove_relationship(1, 2).await.unwrap();
+        client.block_user(1, 2).await.unwrap();
+        assert_eq!(client.open_dm(1, 2).await.unwrap().id.0, 9);
+        let requests = fake.requests.lock().unwrap();
+        for (i, (method, path, body)) in [
+            ("PUT", "/users/@me/relationships/2", Some(json!({}))),
+            ("PUT", "/users/@me/relationships/2", Some(json!({}))),
+            ("DELETE", "/users/@me/relationships/2", None),
+            ("PUT", "/users/@me/relationships/2", Some(json!({"type":2}))),
+            (
+                "POST",
+                "/users/@me/channels",
+                Some(json!({"recipient_id":"2"})),
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let request = &requests[i].1;
+            assert_eq!(request.method, method);
+            assert_eq!(request.url, format!("https://discord.com/api/v9{path}"));
+            assert!(
+                request
+                    .headers
+                    .iter()
+                    .any(|h| h.name == "Authorization" && h.value == "secret-token")
+            );
+            assert_eq!(
+                request
+                    .body
+                    .as_ref()
+                    .map(|b| serde_json::from_slice::<serde_json::Value>(b).unwrap()),
+                body
+            );
+        }
+    }
+    #[tokio::test]
+    async fn relationship_validation_errors_and_ambiguous_writes() {
+        let (client, fake) = client(vec![
+            response(403, json!({"code": 42, "message":"denied"}), &[]),
+            Err(TransportError::Timeout),
+            response(200, json!({"id":"9","type":3}), &[]),
+            response(200, json!({"id":"9"}), &[]),
+        ]);
+        for (own, target) in [(0, 2), (1, 0), (1, 1)] {
+            assert!(matches!(
+                client.send_friend_request(own, target).await,
+                Err(Error::InvalidUserId)
+            ));
+            assert!(matches!(
+                client.open_dm(own, target).await,
+                Err(Error::InvalidUserId)
+            ));
+        }
+        assert!(matches!(
+            client.block_user(1, 2).await,
+            Err(Error::Http {
+                status: 403,
+                code: Some(42),
+                ..
+            })
+        ));
+        assert!(matches!(
+            client.remove_relationship(1, 2).await,
+            Err(Error::Transport)
+        ));
+        assert_eq!(fake.requests.lock().unwrap().len(), 2);
+        assert!(matches!(
+            client.open_dm(1, 2).await,
+            Err(Error::InvalidResponse)
+        ));
+        assert!(matches!(
+            client.open_dm(1, 2).await,
+            Err(Error::InvalidResponse)
+        ));
+        client.cancel();
+        assert!(matches!(
+            client.accept_friend_request(1, 2).await,
+            Err(Error::Cancelled)
+        ));
+        assert_eq!(fake.requests.lock().unwrap().len(), 4);
     }
     #[tokio::test]
     async fn search_distinguishes_hits_from_context() {
@@ -1779,6 +1933,20 @@ mod cancellation_tests {
             self.started.notify_one();
             std::future::pending().await
         }
+    }
+    #[tokio::test]
+    async fn relationship_write_cancels_inflight_without_retry() {
+        let transport = Arc::new(Blocking {
+            started: tokio::sync::Notify::new(),
+            count: 0.into(),
+        });
+        let client = Arc::new(HttpClient::new(transport.clone(), "fixture".into()));
+        let request = client.clone();
+        let task = tokio::spawn(async move { request.block_user(1, 2).await });
+        transport.started.notified().await;
+        client.cancel();
+        assert!(matches!(task.await.unwrap(), Err(Error::Cancelled)));
+        assert_eq!(transport.count.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
     #[tokio::test]
     async fn acknowledgement_cancels_inflight_and_queued_requests() {

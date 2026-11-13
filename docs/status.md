@@ -154,3 +154,7 @@ Lista wątków ma zakładki Active, Public archive i Joined private. Archiwa pob
 Rdzeń przechowuje typowane relacje znajomych, blokad i oczekujących zaproszeń oraz łączy je ze znanymi użytkownikami i obecnością. Limit wynosi 10 000 relacji; nie ma jeszcze listy znajomych w interfejsie ani operacji zmieniających relacje. [Kontrakt](relationships-projection.md).
 
 Nowy `pc-voice` to niezależny, testowany offline koordynator sesji: kolejność zdarzeń dołączenia, timeout, heartbeat, wznowienie i bramka gotowości DAVE. Nie jest podłączony do aplikacji, nie implementuje DAVE, szyfrowania, UDP ani audio i nie umożliwia połączeń głosowych. Ograniczenia korelacji i przyszłego sterownika są w [kontrakcie](voice-state-machine.md).
+
+## Operacje HTTP dla relacji i DM
+
+`pc-http` udostępnia pojedyncze jawne operacje: wyślij/zaakceptuj zaproszenie, usuń relację/anuluj/odblokuj, zablokuj i otwórz DM. To prymitywy HTTP, bez przycisków ani adaptera FFI. Akceptacja wymaga potwierdzenia aktualnej relacji incoming przez przyszłego wywołującego; sukces HTTP nie tworzy lokalnego stanu relacji. Błąd transportu ma niejednoznaczny wynik i nie jest automatycznie ponawiany. [Kontrakt i ograniczenia](relationship-http.md).
