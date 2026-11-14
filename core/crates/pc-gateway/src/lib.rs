@@ -2,7 +2,10 @@
 use pc_model::GatewayPayload;
 use pc_transport::{GatewaySender, GatewaySocket, TransportError, WsConnector, WsFrame};
 use serde_json::{Value, json};
-use std::sync::{Arc, Mutex};
+use std::{
+    num::NonZeroU64,
+    sync::{Arc, Mutex},
+};
 use tokio::{
     sync::{mpsc, watch},
     time::{Duration, timeout},
@@ -53,6 +56,40 @@ struct Resume {
     seq: Option<u64>,
 }
 
+/// An explicit guild voice-state update. IDs cannot be zero.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VoiceCommand {
+    pub guild_id: NonZeroU64,
+    pub channel_id: Option<NonZeroU64>,
+    pub self_mute: bool,
+    pub self_deaf: bool,
+}
+
+/// Creates a one-slot, latest-command-wins input. No command is sent on creation.
+pub fn voice_commands() -> (
+    watch::Sender<Option<VoiceCommand>>,
+    watch::Receiver<Option<VoiceCommand>>,
+) {
+    watch::channel(None)
+}
+
+async fn send_voice_command(sender: &GatewaySender, command: VoiceCommand) -> Result<(), Error> {
+    timeout(
+        Duration::from_secs(5),
+        send(
+            sender,
+            json!({"op":4,"d":{
+                "guild_id":command.guild_id.to_string(),
+                "channel_id":command.channel_id.map(|id| id.to_string()),
+                "self_mute":command.self_mute,
+                "self_deaf":command.self_deaf
+            }}),
+        ),
+    )
+    .await
+    .map_err(|_| Error::Reconnect)?
+}
+
 /// One owner runs a session until cancellation or a terminal authentication/configuration error.
 /// Tokens and full payloads are deliberately never logged.
 pub async fn run(
@@ -74,9 +111,28 @@ pub async fn run_with_liveness(
     token: String,
     properties: Value,
     output: mpsc::Sender<Event>,
+    stop: watch::Receiver<bool>,
+    selection: watch::Receiver<Option<(u64, u64)>>,
+    wake: watch::Receiver<u64>,
+) -> Result<(), Error> {
+    let (_commands, commands) = voice_commands();
+    run_with_voice_commands(
+        connector, token, properties, output, stop, selection, wake, commands,
+    )
+    .await
+}
+
+/// Runs the gateway with an explicit, coalescing voice command input.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_with_voice_commands(
+    connector: Arc<dyn WsConnector>,
+    token: String,
+    properties: Value,
+    output: mpsc::Sender<Event>,
     mut stop: watch::Receiver<bool>,
     selection: watch::Receiver<Option<(u64, u64)>>,
     wake: watch::Receiver<u64>,
+    mut commands: watch::Receiver<Option<VoiceCommand>>,
 ) -> Result<(), Error> {
     let mut resume = Resume::default();
     let mut failures = 0u32;
@@ -103,7 +159,7 @@ pub async fn run_with_liveness(
             biased;
             _ = cancelled(&mut stop) => return Ok(()),
             _ = probe_expired(&mut probe) => Err(Error::Reconnect),
-            result = connection(&*connector, &token, &properties, &mut resume, &output, &mut connection_stop, &mut subscription) => result,
+            result = connection(&*connector, &token, &properties, &mut resume, &output, &mut connection_stop, &mut subscription, &mut commands) => result,
         };
         match result {
             Err(Error::AuthInvalid) => return Err(Error::AuthInvalid),
@@ -155,6 +211,7 @@ async fn probe_expired(probe: &mut watch::Receiver<Option<tokio::time::Instant>>
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn connection(
     connector: &dyn WsConnector,
     token: &str,
@@ -163,6 +220,7 @@ async fn connection(
     output: &mpsc::Sender<Event>,
     stop: &mut watch::Receiver<bool>,
     subscription: &mut Subscription,
+    commands: &mut watch::Receiver<Option<VoiceCommand>>,
 ) -> Result<(), Error> {
     let conn = timeout(
         Duration::from_secs(30),
@@ -208,6 +266,7 @@ async fn connection(
     let mut probe_deadline = None;
     let mut ready = false;
     let mut projection: Option<tokio::sync::oneshot::Receiver<()>> = None;
+    let mut commands_open = true;
     loop {
         let payload = tokio::select! {
             biased;
@@ -231,6 +290,19 @@ async fn connection(
                 ready = true;
                 let desired = *subscription.selection.borrow_and_update();
                 update_selection(&inbound.socket.sender(), &mut subscription.sent, desired, true).await?;
+                continue;
+            },
+            changed = commands.changed(), if ready && commands_open => {
+                if changed.is_ok() {
+                    // Mark consumed before awaiting the writer: accepted or ambiguous sends
+                    // must never be replayed on a subsequent connection.
+                    let command = *commands.borrow_and_update();
+                    if let Some(command) = command {
+                        send_voice_command(&inbound.socket.sender(), command).await?;
+                    }
+                } else {
+                    commands_open = false;
+                }
                 continue;
             },
             changed = subscription.selection.changed(), if ready => {
@@ -599,6 +671,163 @@ mod tests {
     async fn input(tx: &Input, value: Value) {
         tx.send(Ok(WsFrame::Text(value.to_string()))).await.unwrap();
     }
+    fn voice(guild: u64, channel: Option<u64>, mute: bool, deaf: bool) -> VoiceCommand {
+        VoiceCommand {
+            guild_id: NonZeroU64::new(guild).unwrap(),
+            channel_id: channel.map(|id| NonZeroU64::new(id).unwrap()),
+            self_mute: mute,
+            self_deaf: deaf,
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stalled_voice_writer_is_bounded() {
+        let (conn, _input, _output) = fake();
+        for _ in 0..32 {
+            conn.outgoing.try_send(json!({"fixture":true})).unwrap();
+        }
+        let socket = GatewaySocket::spawn(conn.clone(), &tokio::runtime::Handle::current());
+        let started = tokio::time::Instant::now();
+        assert!(matches!(
+            send_voice_command(&socket.sender(), voice(1, Some(2), false, false)).await,
+            Err(Error::Reconnect)
+        ));
+        assert_eq!(started.elapsed(), Duration::from_secs(5));
+        drop(socket);
+        assert_eq!(conn.closes.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn voice_commands_wait_coalesce_and_do_not_replay() {
+        let (conn, tx, mut sent) = fake();
+        let (events, mut received) = mpsc::channel(32);
+        let (stop, stop_rx) = watch::channel(false);
+        let (_select, selection) = watch::channel(None);
+        let (_wake, wake) = watch::channel(0);
+        let (commands, command_rx) = voice_commands();
+        let task = tokio::spawn(run_with_voice_commands(
+            Arc::new(Connector(conn)),
+            "fixture".into(),
+            json!({}),
+            events,
+            stop_rx,
+            selection,
+            wake,
+            command_rx,
+        ));
+        input(&tx, json!({"op":10,"d":{"heartbeat_interval":300000}})).await;
+        while sent.recv().await.unwrap()["op"] != 2 {}
+        // Many replacements occupy a single slot, including before READY.
+        for n in 1..=1000 {
+            commands.send_replace(Some(voice(1, Some(n), false, false)));
+        }
+        input(
+            &tx,
+            json!({"op":0,"t":"READY","s":1,"d":{"session_id":"session"}}),
+        )
+        .await;
+        let ack = loop {
+            if let Event::ProjectionReady(ack) = received.recv().await.unwrap() {
+                break ack;
+            }
+        };
+        // Requested heartbeat and a marker prove the decoder remains live at the barrier.
+        input(&tx, json!({"op":1})).await;
+        while sent.recv().await.unwrap()["op"] != 1 {}
+        input(&tx, json!({"op":0,"t":"MARKER","s":2,"d":{}})).await;
+        while !matches!(received.recv().await, Some(Event::Dispatch(p)) if p.t.as_deref() == Some("MARKER"))
+        {
+        }
+        assert!(sent.try_recv().is_err());
+        ack.send(()).unwrap();
+        assert_eq!(
+            sent.recv().await.unwrap(),
+            json!({"op":4,"d":{"guild_id":"1","channel_id":"1000","self_mute":false,"self_deaf":false}})
+        );
+        for (command, expected) in [
+            (
+                voice(1, Some(2), false, false),
+                json!({"op":4,"d":{"guild_id":"1","channel_id":"2","self_mute":false,"self_deaf":false}}),
+            ),
+            (
+                voice(1, Some(2), true, false),
+                json!({"op":4,"d":{"guild_id":"1","channel_id":"2","self_mute":true,"self_deaf":false}}),
+            ),
+            (
+                voice(1, Some(2), true, true),
+                json!({"op":4,"d":{"guild_id":"1","channel_id":"2","self_mute":true,"self_deaf":true}}),
+            ),
+            (
+                voice(1, None, true, true),
+                json!({"op":4,"d":{"guild_id":"1","channel_id":null,"self_mute":true,"self_deaf":true}}),
+            ),
+        ] {
+            commands.send_replace(Some(command));
+            assert_eq!(sent.recv().await.unwrap(), expected);
+        }
+        input(&tx, json!({"op":7})).await;
+        while !matches!(
+            received.recv().await,
+            Some(Event::Connecting { resuming: true })
+        ) {}
+        input(&tx, json!({"op":10,"d":{"heartbeat_interval":300000}})).await;
+        while sent.recv().await.unwrap()["op"] != 6 {}
+        input(&tx, json!({"op":0,"t":"RESUMED","s":3,"d":{}})).await;
+        loop {
+            if let Event::ProjectionReady(ack) = received.recv().await.unwrap() {
+                ack.send(()).unwrap();
+                break;
+            }
+        }
+        input(&tx, json!({"op":1})).await;
+        while sent.recv().await.unwrap()["op"] != 1 {}
+        assert!(sent.try_recv().is_err());
+        stop.send(true).unwrap();
+        task.await.unwrap().unwrap();
+        commands.send_replace(Some(voice(1, None, false, false)));
+        assert!(sent.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn voice_initial_state_and_stop_before_projection_send_nothing() {
+        let (conn, tx, mut sent) = fake();
+        let (events, mut received) = mpsc::channel(32);
+        let (stop, stop_rx) = watch::channel(false);
+        let (_select, selection) = watch::channel(None);
+        let (_wake, wake) = watch::channel(0);
+        let (commands, command_rx) = voice_commands();
+        let task = tokio::spawn(run_with_voice_commands(
+            Arc::new(Connector(conn)),
+            "fixture".into(),
+            json!({}),
+            events,
+            stop_rx,
+            selection,
+            wake,
+            command_rx,
+        ));
+        input(&tx, json!({"op":10,"d":{"heartbeat_interval":300000}})).await;
+        while sent.recv().await.unwrap()["op"] != 2 {}
+        input(
+            &tx,
+            json!({"op":0,"t":"READY","s":1,"d":{"session_id":"session"}}),
+        )
+        .await;
+        let ack = loop {
+            if let Event::ProjectionReady(ack) = received.recv().await.unwrap() {
+                break ack;
+            }
+        };
+        input(&tx, json!({"op":1})).await;
+        while sent.recv().await.unwrap()["op"] != 1 {}
+        assert!(sent.try_recv().is_err());
+        commands.send_replace(Some(voice(1, Some(2), false, false)));
+        stop.send(true).unwrap();
+        drop(ack);
+        task.await.unwrap().unwrap();
+        assert!(sent.try_recv().is_err());
+    }
+
     #[tokio::test]
     async fn cancelled_decode_retains_frame_and_stream() {
         use std::io::Write;

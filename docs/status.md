@@ -177,8 +177,12 @@ Po integracji akcji Friends i poprawce projekcji DM pełny zestaw aplikacji prze
 
 Transportowe prymitywy głosu walidują adres WSS, ograniczają discovery do 10 sekund i 16 obcych datagramów oraz nie ujawniają kopert DAVE w Debug. Zestaw `pc-voice` ma 22 przechodzące testy offline. Pełny asynchroniczny właściciel sesji nadal jest do napisania. [Zakres](voice-driver.md).
 
-Samodzielny pakiet audio korzysta z aktualnego stabilnego libopus 1.6.1 (zweryfikowany SHA-256) i przeszedł 3 testy rzeczywistego kodowania/dekodowania syntetycznego PCM. Adapter DAVE przeszedł 3 testy cyklu życia i błędnych sygnałów; negocjacja dwóch uczestników i media pozostają niewdrożone, a podłączenie biblioteki do aplikacji blokuje niewspierana zależność OpenSSL. [Opus](opus-native.md), [DAVE](dave-negotiation.md).
+Samodzielny pakiet audio korzysta z aktualnego stabilnego libopus 1.6.1 (zweryfikowany SHA-256) i przeszedł 3 testy rzeczywistego kodowania/dekodowania syntetycznego PCM. Adapter DAVE przeszedł 3 testy cyklu życia i błędnych sygnałów; negocjacja dwóch uczestników i media pozostają niewdrożone, a media i podłączenie biblioteki do aplikacji pozostają do zrobienia. [Opus](opus-native.md), [DAVE](dave-negotiation.md).
 
 `SocketSession` jest rzeczywistym właścicielem transportu WSS z niezależnym odczytem i zapisem, kolejkami po 32 ramki i kontrolą epoki. Pięć testów transportu obejmuje m.in. zablokowaną wysyłkę i przepełnienia; cały `pc-voice` ma 27 testów offline. Nie jest to jeszcze pełny sterownik koordynatora ani działające audio. [Kontrakt](voice-session.md).
 
 Koordynator i transport WebSocket są teraz spięte przez `Control`: dokładne terminy heartbeat, anulowane łączenie, wznowienie, zachowanie numerów sekwencji i bramka DAVE. Sześć nowych scenariuszy ze skryptowanym transportem oraz regresja zmiany intencji dają 34 przechodzące testy `pc-voice`. Adapter DAVE w tych testach jest jawnie syntetyczny. Main gateway, realne media i interfejs połączenia pozostają do podłączenia. [Kontrakt](voice-control.md).
+
+Pakiet DAVE został przełączony na build z OpenSSL 3.5.9 LTS. Na tym archiwum przeszło 9 upstreamowych testów C (w tym negocjacja dwóch uczestników i encrypt/decrypt Opus) oraz 3 testy wrappera Swift. Test C nie zastępuje brakujących wrapperów mediów Swift ani testu z Discordem. [Weryfikacja](dave-two-peer.md).
+
+Gateway ma jawną, jednopozycyjną kolejkę/coalescing join/leave opcode 4: brak domyślnego leave/join i brak automatycznego odtwarzania wysłanej komendy po reconnect. Limit oczekiwania na writer to 5 sekund; błąd niejednoznaczny nie odtwarza komendy. 13 testów crate’u przeszło. FFI/UI nadal nie steruje tym wejściem. [Kontrakt](gateway-voice-commands.md).
