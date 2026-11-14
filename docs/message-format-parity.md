@@ -1,0 +1,5 @@
+# Message formatting
+
+The connected Swift renderer uses Foundation inline Markdown, with Discord mention, custom emoji and timestamp substitution. Inline code and escaped tokens remain literal; links use the shared external URL router. Spoilers retain the existing concealment and lazy presentation rules. Headings, subtext, quotes, fenced code and simple unordered list markers are rendered as blocks or text. Ordered list markers remain visible. This is not a full Discord Markdown parser: nested block structures, exact delimiter rules, language highlighting and relative timestamp refresh are not implemented. No account or visual verification was performed.
+
+Syntax reference: Discord's [message formatting documentation](https://discord.com/developers/docs/reference#message-formatting) and [Markdown help](https://support.discord.com/hc/en-us/articles/210298617-Markdown-Text-101-Chat-Formatting-Bold-Italic-Underline). The implementation uses Foundation's Markdown parser; no third-party parser code was copied.

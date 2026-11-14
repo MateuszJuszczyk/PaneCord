@@ -280,13 +280,23 @@ enum MessageContentRenderer {
                     flushParagraph()
                     result.append(level == 0 ? .subtext(rich(text, mentions, emoji, accent)) : .heading(rich(text, mentions, emoji, accent), level: level))
                 } else {
-                    paragraph.append(line)
+                    paragraph.append(listLine(line))
                 }
             }
             flushParagraph(); flushQuote()
         }
         cache[key] = result
         return result
+    }
+
+    /// Turn Discord list markers into display bullets while preserving indentation.
+    private static func listLine(_ line: String) -> String {
+        let indent = line.prefix { $0 == " " }
+        let body = line.dropFirst(indent.count)
+        if body.hasPrefix("- ") || body.hasPrefix("* ") {
+            return String(indent) + "• " + body.dropFirst(2)
+        }
+        return line
     }
 
     private static func heading(_ line: String) -> (Int, String)? {
@@ -315,12 +325,31 @@ enum MessageContentRenderer {
         var replacements: [AttributedString] = []
         var emoji: [CustomEmoji] = []
         var rest = Substring(raw)
-        while let open = rest.firstIndex(of: "<") {
-            source += rest[..<open]
-            guard let close = rest[open...].firstIndex(of: ">"), rest.distance(from: open, to: close) <= 100 else {
-                source += "<"; rest = rest[rest.index(after: open)...]; continue
+        while !rest.isEmpty {
+            // Code spans and escaped characters are opaque to Discord token substitution.
+            if rest.first == "\\", !rest.dropFirst().isEmpty {
+                source.append(rest.removeFirst())
+                source.append(rest.removeFirst())
+                continue
             }
-            let inner = String(rest[rest.index(after: open)..<close])
+            if rest.first == "`" {
+                let ticks = rest.prefix { $0 == "`" }.count
+                let delimiter = String(repeating: "`", count: ticks)
+                let after = rest.index(rest.startIndex, offsetBy: ticks)
+                if let close = rest[after...].range(of: delimiter) {
+                    source += rest[..<close.upperBound]
+                    rest = rest[close.upperBound...]
+                    continue
+                }
+                source += delimiter
+                rest = rest[after...]
+                continue
+            }
+            guard rest.first == "<" else { source.append(rest.removeFirst()); continue }
+            guard let close = rest.prefix(101).firstIndex(of: ">") else {
+                source.append(rest.removeFirst()); continue
+            }
+            let inner = String(rest[rest.index(after: rest.startIndex)..<close])
             if let token = Token(inner) {
                 switch token {
                 case .emoji(let name, let id, let animated):
@@ -337,7 +366,6 @@ enum MessageContentRenderer {
             }
             rest = rest[rest.index(after: close)...]
         }
-        source += rest
 
         var attributed = (try? AttributedString(markdown: source, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(source)
         let plain = String(attributed.characters)
@@ -347,7 +375,7 @@ enum MessageContentRenderer {
                       let lower = AttributedString.Index(range.lowerBound, within: attributed),
                       let upper = AttributedString.Index(range.upperBound, within: attributed) else { continue }
                 // Do not overwrite a markdown destination with a detector match in its label.
-                guard !attributed[lower..<upper].runs.contains(where: { $0.link != nil }) else { continue }
+                guard !attributed[lower..<upper].runs.contains(where: { $0.link != nil || ($0.inlinePresentationIntent?.contains(.code) ?? false) }) else { continue }
                 attributed[lower..<upper].link = url
             }
         }
