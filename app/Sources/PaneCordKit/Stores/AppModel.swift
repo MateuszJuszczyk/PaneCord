@@ -65,8 +65,9 @@ public final class AppModel {
     /// Toolbar message search and its results panel.
     public let search: MessageSearchModel
     public var typingUsers: [Snowflake: [User]] = [:]
-    public var micMuted = false
-    public var deafened = false
+    let voice: VoiceController
+    public var micMuted: Bool { voice.muted }
+    public var deafened: Bool { voice.deafened }
     public var appearance: AppearanceSettings {
         didSet {
             guard persistsAppearance else { return }
@@ -254,6 +255,7 @@ public final class AppModel {
 
     public init(service: any DiscordClientService = MockDiscordClient(), persistsAppearance: Bool = true, typingLifetime: Duration = .seconds(9)) {
         self.service = service
+        self.voice = VoiceController(service: service as? any VoiceClientService)
         self.typingState = TypingStateStore(lifetime: typingLifetime)
         self.search = MessageSearchModel(service: service)
         self.persistsAppearance = persistsAppearance
@@ -462,6 +464,7 @@ public final class AppModel {
     public func discardUploadPayloads() { for timeline in timelines.values { timeline.discardUploadPayloads() } }
 
     public func handleSessionReset() {
+        voice.stop()
         resetFriends()
         beginNavigationIntent()
         stopAutoRead()

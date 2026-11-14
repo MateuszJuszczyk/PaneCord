@@ -630,24 +630,52 @@ private struct ComponentButton: View {
 
 struct PollView: View {
     let poll: Poll
+    var canEnd = false
+    var vote: (@MainActor ([UInt64]) async throws -> Void)? = nil
+    var end: (@MainActor () async throws -> Void)? = nil
+    @State private var selected: Set<UInt64> = []
+    @State private var initialized = false
+    @State private var pending = false
+    @State private var error: String?
+    private var ended: Bool {
+        if poll.results?.isFinalized == true { return true }
+        guard let expiry = poll.expiry else { return false }
+        let formatter = ISO8601DateFormatter()
+        let date = formatter.date(from: expiry) ?? { formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return formatter.date(from: expiry) }()
+        return date.map { $0 <= Date() } == true
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text([poll.question.emoji?.name, poll.question.text].compactMap { $0 }.joined(separator: " ")).font(.headline)
-            Text(poll.layoutType == 1 ? (poll.allowMultiselect ? "Multiple answers" : "Single answer") : "Poll layout \(poll.layoutType)")
-                .font(.caption).foregroundStyle(.secondary)
+            Text(poll.layoutType == 1 ? (poll.allowMultiselect ? "Multiple answers" : "Single answer") : "Poll layout \(poll.layoutType)").font(.caption).foregroundStyle(.secondary)
             ForEach(poll.answers, id: \.answerID) { answer in
-                HStack {
-                    Text([answer.media.emoji?.name, answer.media.text].compactMap { $0 }.joined(separator: " "))
-                    Spacer()
-                    if let count = poll.count(for: answer) {
-                        if count.meVoted { Image(systemName: "checkmark.circle.fill").accessibilityLabel("You voted") }
-                        Text("\(count.count)").monospacedDigit()
-                    } else { Text("Results unavailable").foregroundStyle(.secondary) }
-                }.padding(8).background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+                Button {
+                    if poll.allowMultiselect { if !selected.insert(answer.answerID).inserted { selected.remove(answer.answerID) } }
+                    else { selected = [answer.answerID] }
+                } label: {
+                    HStack {
+                        if vote != nil && !ended { Image(systemName: selected.contains(answer.answerID) ? "checkmark.circle.fill" : "circle") }
+                        Text([answer.media.emoji?.name, answer.media.text].compactMap { $0 }.joined(separator: " "))
+                        Spacer()
+                        if let count = poll.count(for: answer) { if count.meVoted { Image(systemName: "checkmark.circle.fill").accessibilityLabel("You voted") }; Text("\(count.count)").monospacedDigit() }
+                        else { Text("Results unavailable").foregroundStyle(.secondary) }
+                    }.padding(8).background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+                }.buttonStyle(.plain).disabled(vote == nil || ended || pending || poll.layoutType != 1)
             }
-            if poll.results?.isFinalized == true { Text("Poll ended") }
-            else if let expiry = poll.expiry { Text("Expires: \(expiry)") }
-            Text("Voting is unavailable").foregroundStyle(.secondary)
+            if ended { Text("Poll ended") } else if let expiry = poll.expiry { Text("Expires: \(expiry)") }
+            if let vote, !ended, poll.layoutType == 1 {
+                HStack {
+                    Button("Vote") { perform { try await vote(selected.sorted()) } }.disabled(selected.isEmpty || pending)
+                    if poll.results?.answerCounts.contains(where: \.meVoted) == true { Button("Withdraw vote") { perform { try await vote([]); selected.removeAll() } }.disabled(pending) }
+                    if canEnd, let end { Button("End poll", role: .destructive) { perform { try await end() } }.disabled(pending) }
+                }
+            }
+            if let error { Text(error).foregroundStyle(.red) }
         }.font(.callout).frame(maxWidth: 400, alignment: .leading)
+        .onAppear { if !initialized { selected = Set(poll.results?.answerCounts.filter(\.meVoted).map(\.id) ?? []); initialized = true } }
+    }
+    private func perform(_ action: @escaping @MainActor () async throws -> Void) {
+        pending = true; error = nil
+        Task { do { try await action() } catch { self.error = ServiceErrorMessage.text(error) }; pending = false }
     }
 }

@@ -831,6 +831,10 @@ pub enum GatewayEvent {
         ids: Vec<Snowflake>,
         channel_id: Snowflake,
     },
+    PollVote {
+        channel_id: Snowflake,
+        message_id: Snowflake,
+    },
     ReactionAdd(ReactionEvent),
     ReactionRemove(ReactionEvent),
     ReactionRemoveAll {
@@ -884,6 +888,13 @@ impl GatewayEvent {
                     channel_id: v.channel_id,
                 })
             }
+            "MESSAGE_POLL_VOTE_ADD" | "MESSAGE_POLL_VOTE_REMOVE" => {
+                let v: Target = serde_json::from_value(d)?;
+                Ok(Self::PollVote {
+                    channel_id: v.channel_id,
+                    message_id: v.message_id,
+                })
+            }
             "MESSAGE_REACTION_ADD" => serde_json::from_value(d).map(Self::ReactionAdd),
             "MESSAGE_REACTION_REMOVE" => serde_json::from_value(d).map(Self::ReactionRemove),
             "MESSAGE_REACTION_REMOVE_ALL" => {
@@ -911,6 +922,7 @@ impl GatewayEvent {
             Self::MessageUpdate(m) => m.channel_id,
             Self::MessageDelete { channel_id, .. }
             | Self::MessageDeleteBulk { channel_id, .. }
+            | Self::PollVote { channel_id, .. }
             | Self::ReactionRemoveAll { channel_id, .. }
             | Self::ReactionRemoveEmoji { channel_id, .. } => *channel_id,
             Self::ReactionAdd(r) | Self::ReactionRemove(r) => r.channel_id,

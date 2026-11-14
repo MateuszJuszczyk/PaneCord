@@ -2,10 +2,10 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 work="$root/build/opus-native"
-sdk=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk
+sdk="${OPUS_SDKROOT:-$(xcrun --sdk macosx --show-sdk-path)}"
 version=1.6.1
 sha=6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1
-[[ "$(uname -m)" == arm64 && -d "$sdk" ]] || { echo 'Requires macOS arm64 and SDK 26.5' >&2; exit 1; }
+[[ "$(uname -m)" == arm64 && -d "$sdk" ]] || { echo 'Requires macOS arm64 and a macOS SDK' >&2; exit 1; }
 mkdir -p "$work"
 archive="$work/opus-$version.tar.gz"
 if [[ ! -f "$archive" ]]; then

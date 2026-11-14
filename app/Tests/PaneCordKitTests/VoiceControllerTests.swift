@@ -1,0 +1,71 @@
+import Foundation
+import Testing
+@testable import PaneCordKit
+
+private actor FakeVoiceService: VoiceClientService {
+    var joins = 0
+    var leaves = 0
+    var submitted = 0
+    var state = VoiceSessionState(generation: 1, guild: nil, channel: nil, phase: "idle", muted: false, deafened: false)
+    func joinVoice(guild: UInt64, channel: UInt64) async throws {
+        joins += 1; state.guild = guild; state.channel = channel; state.phase = "connected"
+    }
+    func leaveVoice() async { leaves += 1; state.channel = nil; state.phase = "idle" }
+    func setVoiceControls(muted: Bool, deafened: Bool) async throws { state.muted = muted; state.deafened = deafened }
+    func voiceState() async -> VoiceSessionState { state }
+    func submitVoicePCM(generation: UInt64, samples: [Int16]) async throws { submitted += 1 }
+    func receiveVoicePCM(generation: UInt64) async -> [Int16]? { nil }
+}
+private actor VoicePermissionGate {
+    var continuation: CheckedContinuation<Bool, Never>?
+    func request() async -> Bool { await withCheckedContinuation { continuation = $0 } }
+    func waiting() -> Bool { continuation != nil }
+    func allow() { continuation?.resume(returning: true); continuation = nil }
+}
+@MainActor private final class FakeVoiceAudio: VoiceAudioDevice {
+    var starts = 0
+    var stops = 0
+    func start() throws { starts += 1 }
+    func stop() { stops += 1 }
+    func clearPlayback() {}
+    func enqueuePlayback(_ samples: [Int16]) {}
+}
+
+@Suite @MainActor struct VoiceControllerTests {
+    @Test func deniedPermissionDoesNotJoinOrStartAudio() async throws {
+        let service = FakeVoiceService(), audio = FakeVoiceAudio()
+        let controller = VoiceController(service: service, permission: { false }, makeAudio: { _ in audio })
+        controller.join(guild: 1, channel: 2, name: "General")
+        for _ in 0..<100 where controller.error == nil { try await Task.sleep(for: .milliseconds(2)) }
+        #expect(controller.error != nil)
+        #expect(!controller.isActive)
+        #expect(await service.joins == 0)
+        #expect(audio.starts == 0)
+    }
+
+    @Test func permissionResultAfterDisconnectCannotJoin() async throws {
+        let gate = VoicePermissionGate(), service = FakeVoiceService(), audio = FakeVoiceAudio()
+        let controller = VoiceController(service: service, permission: { await gate.request() }, makeAudio: { _ in audio })
+        controller.join(guild: 1, channel: 2, name: "General")
+        for _ in 0..<100 { if await gate.waiting() { break }; try await Task.sleep(for: .milliseconds(2)) }
+        #expect(await gate.waiting())
+        controller.stop()
+        await gate.allow()
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(await service.joins == 0)
+        #expect(audio.starts == 0)
+        #expect(!controller.isActive)
+    }
+
+    @Test func readyCallStartsAudioAndDisconnectStopsIt() async throws {
+        let service = FakeVoiceService(), audio = FakeVoiceAudio()
+        let controller = VoiceController(service: service, permission: { true }, makeAudio: { _ in audio })
+        controller.join(guild: 1, channel: 2, name: "General")
+        for _ in 0..<100 where audio.starts == 0 { try await Task.sleep(for: .milliseconds(2)) }
+        #expect(audio.starts == 1)
+        #expect(await service.joins == 1)
+        controller.stop()
+        #expect(audio.stops == 1)
+        #expect(!controller.isActive)
+    }
+}

@@ -1,15 +1,15 @@
 # Stan implementacji
 
-Aktualizacja: **2026-11-14**. Dokument obejmuje bieżącą partię integracji po bazie `0be120b`. PaneCord **nie jest** kompletnym klientem Discorda. Starsze sekcje opisują wcześniejsze etapy; poniższy skrót i dedykowane kontrakty określają najnowszy zakres.
+Aktualizacja: **2026-11-14**. Dokument obejmuje bieżącą partię integracji po bazie `937325d`. PaneCord **nie jest** kompletnym klientem Discorda. Starsze sekcje opisują wcześniejsze etapy; poniższy skrót i dedykowane kontrakty określają najnowszy zakres.
 
 ## Bieżąca partia integracji
 
-- **Ankiety read-only:** dane przechodzą przez model, cache, FFI i Core/Mock do widoku zwykłej oraz przekazanej wiadomości. Brak wyniku jest odróżniany od zera. Nie ma głosowania, tworzenia, kończenia ani osobnej projekcji eventów głosowania; wyniki mogą być nieaktualne do kolejnego snapshotu wiadomości. [Kontrakt](polls.md).
-- **Wątki:** operacje tworzenia, join/leave, rename, archive i lock są dostępne w bibliotece HTTP, z walidacją oraz bez automatycznego ponawiania po 429. FFI, UI i synchronizacja tych operacji pozostają niepodłączone. [Kontrakt](thread-actions.md).
-- **Voice:** Swift testuje rzeczywiste usunięcie członka MLS i odrzucenie nowych mediów przez usuniętego uczestnika. Rust ma rzeczywiste discovery UDP oraz samodzielny transport AEAD z kolejkami po 32 ramki, ograniczonymi odbiorcami, replay protection i zachowywaniem historii kluczy. Transport nie jest spięty z Control, DAVE/Opus, FFI ani urządzeniami; aplikacja nadal nie umożliwia rozmowy. [Raport](voice-integration-progress.md).
+- **Ankiety:** tworzenie, głosowanie i zmiana wyboru, wycofanie głosu oraz kończenie przez autora przechodzą przez HTTP, FFI, Core/Mock i natywne UI. Zdarzenia gateway unieważniają wyniki i uruchamiają ograniczony worker odświeżania; snapshoty sprzed zmiany nie przywracają starych liczników. Błędy odświeżania pozostawiają jawnie nieznane wyniki; przepełnienie kolejki wymaga kolejnego snapshotu. Mutacje są jednokrotne. Zgodność na koncie pozostaje niesprawdzona. [Kontrakt](polls.md).
+- **Wątki:** join/leave, rename, archive/unarchive oraz tworzenie z załadowanej wiadomości są podłączone przez HTTP, FFI, Core/Mock i UI. Mutacje nie ponawiają się automatycznie po 429. Samodzielne tworzenie i lock pozostają na poziomie HTTP. [Kontrakt](thread-actions.md).
+- **Voice:** nowy tor aplikacji używa sterownika Songbird 0.6.1 (DAVE przez davey), zamiast składać własne prymitywy transportowe. Dołączanie do znanego kanału guild voice przechodzi przez main gateway, koordynator FFI, sterownik, ograniczone kolejki PCM i natywny AVAudioEngine. UI ma Join/Leave, mute/deafen i stan/błędy; reset konta zatrzymuje lokalne audio. Obsługa Stage, rozmów DM, video i screenshare nadal pozostaje do wykonania. Zgodność rozmowy z oficjalnym klientem Discorda i rzeczywiste urządzenia nie zostały zweryfikowane. [Aktualny kontrakt](voice-oss-integration.md).
 - **Mostek:** `build-core.sh` respektuje `CARGO_TARGET_DIR`, używając tej samej biblioteki do generowania bindings i kopiowania do pakietu Swift.
 
-Testy są offline; nie uruchamiano aplikacji na koncie ani nie dotykano Pęku kluczy. Nie zweryfikowano wizualnie nowych widoków.
+Weryfikacja bieżącej partii: 210 testów Rust workspace, 259 testów aplikacji Swift, strict Clippy dla wszystkich targetów i features, formatowanie i whitespace przeszły. `build-core.sh` wygenerował bindingi z nowej biblioteki; pełne testy Swift zlinkowały także aplikację. Testy są offline; nie uruchamiano aplikacji na koncie, urządzeń audio ani nie dotykano Pęku kluczy. Nie zweryfikowano wizualnie nowych widoków.
 
 Dokument opisuje stan kodu. Plan długoterminowy jest w [`plan.md`](plan.md), a opis faktycznej architektury w [`architecture.md`](architecture.md) (EN).
 

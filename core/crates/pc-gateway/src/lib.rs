@@ -129,10 +129,82 @@ pub async fn run_with_voice_commands(
     token: String,
     properties: Value,
     output: mpsc::Sender<Event>,
+    stop: watch::Receiver<bool>,
+    selection: watch::Receiver<Option<(u64, u64)>>,
+    wake: watch::Receiver<u64>,
+    commands: watch::Receiver<Option<VoiceCommand>>,
+) -> Result<(), Error> {
+    run_with_command_input(
+        connector,
+        token,
+        properties,
+        output,
+        stop,
+        selection,
+        wake,
+        VoiceInput::Latest(commands),
+    )
+    .await
+}
+
+/// Runs the gateway with bounded, ordered voice command batches. Batches are consumed once.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_with_voice_queue(
+    connector: Arc<dyn WsConnector>,
+    token: String,
+    properties: Value,
+    output: mpsc::Sender<Event>,
+    stop: watch::Receiver<bool>,
+    selection: watch::Receiver<Option<(u64, u64)>>,
+    wake: watch::Receiver<u64>,
+    commands: mpsc::Receiver<Vec<VoiceCommand>>,
+) -> Result<(), Error> {
+    run_with_command_input(
+        connector,
+        token,
+        properties,
+        output,
+        stop,
+        selection,
+        wake,
+        VoiceInput::Queue(commands),
+    )
+    .await
+}
+
+enum VoiceInput {
+    Latest(watch::Receiver<Option<VoiceCommand>>),
+    Queue(mpsc::Receiver<Vec<VoiceCommand>>),
+}
+impl VoiceInput {
+    async fn next(&mut self) -> Option<Vec<VoiceCommand>> {
+        match self {
+            Self::Latest(receiver) => {
+                receiver.changed().await.ok()?;
+                Some(receiver.borrow_and_update().iter().copied().collect())
+            }
+            Self::Queue(receiver) => receiver.recv().await,
+        }
+    }
+    fn discard(&mut self) {
+        match self {
+            Self::Latest(receiver) => {
+                receiver.borrow_and_update();
+            }
+            Self::Queue(receiver) => while receiver.try_recv().is_ok() {},
+        }
+    }
+}
+#[allow(clippy::too_many_arguments)]
+async fn run_with_command_input(
+    connector: Arc<dyn WsConnector>,
+    token: String,
+    properties: Value,
+    output: mpsc::Sender<Event>,
     mut stop: watch::Receiver<bool>,
     selection: watch::Receiver<Option<(u64, u64)>>,
     wake: watch::Receiver<u64>,
-    mut commands: watch::Receiver<Option<VoiceCommand>>,
+    mut commands: VoiceInput,
 ) -> Result<(), Error> {
     let mut resume = Resume::default();
     let mut failures = 0u32;
@@ -170,6 +242,7 @@ pub async fn run_with_voice_commands(
         if matches!(result, Err(Error::SessionExpired)) {
             resume = Resume::default();
         }
+        commands.discard();
         emit(&output, Event::Disconnected, &mut stop).await?;
         if matches!(result, Err(Error::InvalidSession)) {
             emit(&output, Event::SessionInvalid, &mut stop).await?;
@@ -188,6 +261,7 @@ pub async fn run_with_voice_commands(
             _ = cancelled(&mut stop) => return Ok(()),
             _ = tokio::time::sleep(delay) => {}
         }
+        commands.discard();
     }
 }
 
@@ -220,7 +294,7 @@ async fn connection(
     output: &mpsc::Sender<Event>,
     stop: &mut watch::Receiver<bool>,
     subscription: &mut Subscription,
-    commands: &mut watch::Receiver<Option<VoiceCommand>>,
+    commands: &mut VoiceInput,
 ) -> Result<(), Error> {
     let conn = timeout(
         Duration::from_secs(30),
@@ -292,17 +366,10 @@ async fn connection(
                 update_selection(&inbound.socket.sender(), &mut subscription.sent, desired, true).await?;
                 continue;
             },
-            changed = commands.changed(), if ready && commands_open => {
-                if changed.is_ok() {
-                    // Mark consumed before awaiting the writer: accepted or ambiguous sends
-                    // must never be replayed on a subsequent connection.
-                    let command = *commands.borrow_and_update();
-                    if let Some(command) = command {
-                        send_voice_command(&inbound.socket.sender(), command).await?;
-                    }
-                } else {
-                    commands_open = false;
-                }
+            batch = commands.next(), if ready && commands_open => {
+                if let Some(batch) = batch {
+                    for command in batch { send_voice_command(&inbound.socket.sender(), command).await?; }
+                } else { commands_open = false; }
                 continue;
             },
             changed = subscription.selection.changed(), if ready => {
@@ -678,6 +745,77 @@ mod tests {
             self_mute: mute,
             self_deaf: deaf,
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn queued_voice_commands_are_ordered_and_discarded_on_reconnect() {
+        let (conn, tx, mut sent) = fake();
+        let (events, mut received) = mpsc::channel(32);
+        let (stop, stop_rx) = watch::channel(false);
+        let (_select, selection) = watch::channel(None);
+        let (_wake, wake) = watch::channel(0);
+        let (commands, command_rx) = mpsc::channel(16);
+        let task = tokio::spawn(run_with_voice_queue(
+            Arc::new(Connector(conn)),
+            "fixture".into(),
+            json!({}),
+            events,
+            stop_rx,
+            selection,
+            wake,
+            command_rx,
+        ));
+        input(&tx, json!({"op":10,"d":{"heartbeat_interval":300000}})).await;
+        while sent.recv().await.unwrap()["op"] != 2 {}
+        commands
+            .try_send(vec![voice(1, Some(2), false, false)])
+            .unwrap();
+        commands
+            .try_send(vec![
+                voice(1, None, false, false),
+                voice(3, Some(4), false, false),
+            ])
+            .unwrap();
+        input(
+            &tx,
+            json!({"op":0,"t":"READY","s":1,"d":{"session_id":"session"}}),
+        )
+        .await;
+        loop {
+            if let Event::ProjectionReady(ack) = received.recv().await.unwrap() {
+                ack.send(()).unwrap();
+                break;
+            }
+        }
+        for (guild, channel) in [("1", Some("2")), ("1", None), ("3", Some("4"))] {
+            let frame = sent.recv().await.unwrap();
+            assert_eq!(frame["op"], 4);
+            assert_eq!(frame["d"]["guild_id"], guild);
+            assert_eq!(frame["d"]["channel_id"].as_str(), channel);
+        }
+        input(&tx, json!({"op":7})).await;
+        while !matches!(received.recv().await, Some(Event::Disconnected)) {}
+        commands
+            .try_send(vec![voice(3, None, false, false)])
+            .unwrap();
+        while !matches!(
+            received.recv().await,
+            Some(Event::Connecting { resuming: true })
+        ) {}
+        input(&tx, json!({"op":10,"d":{"heartbeat_interval":300000}})).await;
+        while sent.recv().await.unwrap()["op"] != 6 {}
+        input(&tx, json!({"op":0,"t":"RESUMED","s":2,"d":{}})).await;
+        loop {
+            if let Event::ProjectionReady(ack) = received.recv().await.unwrap() {
+                ack.send(()).unwrap();
+                break;
+            }
+        }
+        input(&tx, json!({"op":1})).await;
+        while sent.recv().await.unwrap()["op"] != 1 {}
+        assert!(sent.try_recv().is_err());
+        stop.send(true).unwrap();
+        task.await.unwrap().unwrap();
     }
 
     #[tokio::test(start_paused = true)]

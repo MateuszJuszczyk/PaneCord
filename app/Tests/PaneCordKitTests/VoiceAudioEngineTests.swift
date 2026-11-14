@@ -1,0 +1,81 @@
+@preconcurrency import AVFoundation
+import Foundation
+import Testing
+@testable import PaneCordKit
+
+@Suite struct VoiceAudioEngineTests {
+    @Test func assemblerPreservesPartialAndMultipleFrames() {
+        var assembler = VoiceFrameAssembler()
+        #expect(assembler.append(Array(repeating: 1, count: 100)).isEmpty)
+        let frames = assembler.append(Array(repeating: 2, count: 3_900))
+        #expect(frames.count == 2)
+        #expect(frames[0].count == 1_920)
+        #expect(frames[0].prefix(100).allSatisfy { $0 == 1 })
+        #expect(frames[1].allSatisfy { $0 == 2 })
+        let tail = assembler.append(Array(repeating: 3, count: 1_760))
+        #expect(tail.count == 1)
+        #expect(tail[0].prefix(160).allSatisfy { $0 == 2 })
+    }
+
+    @Test func converterProducesStereoTwentyMillisecondFrames() throws {
+        let inputFormat = try #require(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1))
+        let outputFormat = try #require(AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 48_000, channels: 2, interleaved: true))
+        let converter = try #require(AVAudioConverter(from: inputFormat, to: outputFormat))
+        let input = try #require(AVAudioPCMBuffer(pcmFormat: inputFormat, frameCapacity: 4_410))
+        input.frameLength = 4_410
+        let channel = try #require(input.floatChannelData?[0])
+        for index in 0..<4_410 { channel[index] = 0.25 }
+        let received = CapturedVoiceFrames()
+        let processor = CaptureProcessor(converter: converter, outputFormat: outputFormat) { received.append($0) }
+        processor.process(input)
+        let frames = received.snapshot()
+        #expect(frames.count >= 4)
+        #expect(frames.allSatisfy { $0.count == 1_920 })
+        #expect(frames.flatMap { $0 }.contains { $0 != 0 })
+    }
+
+    @Test func playbackDropsOldestFramesAndPadsSilence() {
+        let queue = VoiceSampleQueue(capacity: 4)
+        queue.append([1, 2, 3, 4])
+        queue.append([5, 6, 7]) // incomplete stereo frame is ignored
+        var left = [Float](repeating: -1, count: 3)
+        var right = [Float](repeating: -1, count: 3)
+        left.withUnsafeMutableBufferPointer { l in
+            right.withUnsafeMutableBufferPointer { r in
+                queue.read(left: l.baseAddress!, right: r.baseAddress!, frames: 3)
+            }
+        }
+        #expect(left == [3.0 / 32768, 5.0 / 32768, 0])
+        #expect(right == [4.0 / 32768, 6.0 / 32768, 0])
+    }
+
+    @Test func oversizedPlaybackKeepsNewestAndClearEmpties() {
+        let queue = VoiceSampleQueue(capacity: 4)
+        queue.append([1, 2, 3, 4, 5, 6])
+        var left = [Float](repeating: 0, count: 2)
+        var right = [Float](repeating: 0, count: 2)
+        left.withUnsafeMutableBufferPointer { l in
+            right.withUnsafeMutableBufferPointer { r in
+                queue.read(left: l.baseAddress!, right: r.baseAddress!, frames: 2)
+            }
+        }
+        #expect(left == [3.0 / 32768, 5.0 / 32768])
+        #expect(right == [4.0 / 32768, 6.0 / 32768])
+        queue.append([1, 2])
+        queue.clear()
+        left.withUnsafeMutableBufferPointer { l in
+            right.withUnsafeMutableBufferPointer { r in
+                queue.read(left: l.baseAddress!, right: r.baseAddress!, frames: 2)
+            }
+        }
+        #expect(left == [0, 0])
+        #expect(right == [0, 0])
+    }
+}
+
+private final class CapturedVoiceFrames: @unchecked Sendable {
+    private let lock = NSLock()
+    private var frames: [[Int16]] = []
+    func append(_ frame: [Int16]) { lock.lock(); defer { lock.unlock() }; frames.append(frame) }
+    func snapshot() -> [[Int16]] { lock.lock(); defer { lock.unlock() }; return frames }
+}

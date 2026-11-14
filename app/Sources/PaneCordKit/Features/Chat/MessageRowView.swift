@@ -27,6 +27,8 @@ final class RowActions {
     var reply: (Message) -> Void = { _ in }
     var edit: (Message) -> Void = { _ in }
     var delete: (Message) -> Void = { _ in }
+    var pollVote: (@MainActor (Message, [UInt64]) async throws -> Void)?
+    var pollEnd: (@MainActor (Message) async throws -> Void)?
     var createThread: ((Message) -> Void)?
     var canCreateThread: (Message) -> Bool = { _ in false }
 }
@@ -272,7 +274,7 @@ private struct MessageBody: View {
                 if !message.stickers.isEmpty { StickersView(stickers: message.stickers) }
                 if !message.embeds.isEmpty { EmbedsView(embeds: message.embeds, sourceContent: message.content, mentions: mentions, emoji: message.customEmoji, accent: accent) }
             }
-            if let poll = message.poll { PollView(poll: poll) }
+            if let poll = message.poll { PollMessageView(poll: poll, message: message, meID: context.meID, actions: actions) }
             if let forward = message.forward { ForwardedView(forward: forward, mentions: mentions, emoji: message.customEmoji, accent: accent) }
             if !message.reactions.isEmpty { ReactionsRow(reactions: message.reactions, accent: accent.color, onToggle: actions?.react == nil ? nil : { actions?.react?(message, $0) }, isPending: { actions?.reactionPending(message, $0) == true }) }
             if message.delivery == .failed, let nonce = message.nonce {
@@ -356,5 +358,23 @@ private struct SystemMessageRow: View {
         case 8, 9, 10, 11: .pink
         default: .secondary
         }
+    }
+}
+
+private struct PollMessageView: View {
+    let poll: Poll
+    let message: Message
+    let meID: Snowflake?
+    let actions: RowActions?
+    private var vote: (@MainActor ([UInt64]) async throws -> Void)? {
+        guard let action = actions?.pollVote else { return nil }
+        return { ids in try await action(message, ids) }
+    }
+    private var end: (@MainActor () async throws -> Void)? {
+        guard let action = actions?.pollEnd else { return nil }
+        return { try await action(message) }
+    }
+    var body: some View {
+        PollView(poll: poll, canEnd: message.author.id == meID, vote: vote, end: end)
     }
 }

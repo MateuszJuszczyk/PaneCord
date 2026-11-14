@@ -31,6 +31,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>$bundle_id</string>
+<key>NSMicrophoneUsageDescription</key><string>PaneCord uses your microphone when you join a voice channel.</string>
 <key>CFBundleName</key><string>PaneCord</string>
 <key>CFBundleDisplayName</key><string>PaneCord</string>
 <key>CFBundleExecutable</key><string>PaneCord</string>
@@ -44,6 +45,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>PaneCordBuildConfiguration</key><string>$configuration</string>
 </dict></plist>
 PLIST
+cp THIRD_PARTY_VOICE_NOTICES.txt "$app/Contents/Resources/"
 # Replace the executable atomically (new inode), so a running copy is never modified in place.
 cp "$bin_dir/PaneCord" "$app/Contents/MacOS/.PaneCord.new"
 mv -f "$app/Contents/MacOS/.PaneCord.new" "$app/Contents/MacOS/PaneCord"

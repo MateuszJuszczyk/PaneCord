@@ -103,6 +103,22 @@ struct ChatView: View {
                         guard model?.canCreateThread(from: message) == true else { return }
                         creation.wrappedValue = message
                     }
+                    actions.pollVote = { [weak pollModel = model, weak pollTimeline = timeline, channel = channelID] message, ids in
+                        guard let model = pollModel, let timeline = pollTimeline, model.selectedChannelID == channel, message.channelID == channel, let polls = model.service as? any PollClientService else { throw DiscordServiceError.unknownChannel }
+                        try await polls.votePoll(channel: channel, message: message.id, answers: ids)
+                        guard let baseline = timeline.messages.first(where: { $0.id == message.id }) else { return }
+                        let page = try await model.service.messagesAround(channel: channel, message: message.id, limit: 1)
+                        guard model.selectedChannelID == channel, model.selectedTimeline === timeline, timeline.messages.first(where: { $0.id == message.id }) == baseline else { return }
+                        if let updated = page.first(where: { $0.id == message.id && $0.channelID == channel }) { timeline.receive(updated) }
+                    }
+                    actions.pollEnd = { [weak pollModel = model, weak pollTimeline = timeline, channel = channelID] message in
+                        guard let model = pollModel, let timeline = pollTimeline, model.selectedChannelID == channel, message.channelID == channel, message.author.id == model.currentUser?.id, let polls = model.service as? any PollClientService else { throw DiscordServiceError.unknownChannel }
+                        try await polls.endPoll(channel: channel, message: message.id)
+                        guard let baseline = timeline.messages.first(where: { $0.id == message.id }) else { return }
+                        let page = try await model.service.messagesAround(channel: channel, message: message.id, limit: 1)
+                        guard model.selectedChannelID == channel, model.selectedTimeline === timeline, timeline.messages.first(where: { $0.id == message.id }) == baseline else { return }
+                        if let updated = page.first(where: { $0.id == message.id && $0.channelID == channel }) { timeline.receive(updated) }
+                    }
                     actions.react = { [weak model, weak timeline, channel = channelID] message, reaction in
                         guard let model, let timeline, model.selectedChannelID == channel, message.channelID == channel else { return }
                         Task { await timeline.toggleReaction(message: message.id, reaction: reaction) }
@@ -129,6 +145,22 @@ struct ChatView: View {
                     actions.createThread = { [weak model] message in
                         guard model?.canCreateThread(from: message) == true else { return }
                         creation.wrappedValue = message
+                    }
+                    actions.pollVote = { [weak pollModel = model, weak pollTimeline = timeline, channel = channelID] message, ids in
+                        guard let model = pollModel, let timeline = pollTimeline, model.selectedChannelID == channel, message.channelID == channel, let polls = model.service as? any PollClientService else { throw DiscordServiceError.unknownChannel }
+                        try await polls.votePoll(channel: channel, message: message.id, answers: ids)
+                        guard let baseline = timeline.messages.first(where: { $0.id == message.id }) else { return }
+                        let page = try await model.service.messagesAround(channel: channel, message: message.id, limit: 1)
+                        guard model.selectedChannelID == channel, model.selectedTimeline === timeline, timeline.messages.first(where: { $0.id == message.id }) == baseline else { return }
+                        if let updated = page.first(where: { $0.id == message.id && $0.channelID == channel }) { timeline.receive(updated) }
+                    }
+                    actions.pollEnd = { [weak pollModel = model, weak pollTimeline = timeline, channel = channelID] message in
+                        guard let model = pollModel, let timeline = pollTimeline, model.selectedChannelID == channel, message.channelID == channel, message.author.id == model.currentUser?.id, let polls = model.service as? any PollClientService else { throw DiscordServiceError.unknownChannel }
+                        try await polls.endPoll(channel: channel, message: message.id)
+                        guard let baseline = timeline.messages.first(where: { $0.id == message.id }) else { return }
+                        let page = try await model.service.messagesAround(channel: channel, message: message.id, limit: 1)
+                        guard model.selectedChannelID == channel, model.selectedTimeline === timeline, timeline.messages.first(where: { $0.id == message.id }) == baseline else { return }
+                        if let updated = page.first(where: { $0.id == message.id && $0.channelID == channel }) { timeline.receive(updated) }
                     }
                     actions.react = { [weak model, weak timeline, channel = channelID] message, reaction in
                         guard let model, let timeline, model.selectedChannelID == channel, message.channelID == channel else { return }
@@ -196,6 +228,7 @@ struct Composer: View {
     @State private var pickerToken = UUID()
     @State private var stagingTask: Task<Void, Never>?
     @State private var isEnqueuing = false
+    @State private var creatingPoll = false
     @FocusState private var focused: Bool
     @Namespace private var glass
 
@@ -237,6 +270,10 @@ struct Composer: View {
                     .disabled(editState.message != nil || attachmentDraft.isLoading || isEnqueuing)
                     .help("Attach files (8 MiB each, 9 MiB total)")
                     .accessibilityLabel("Attach files")
+                    if model.service is any PollClientService, editState.message == nil {
+                        Button { creatingPoll = true } label: { Image(systemName: "chart.bar.doc.horizontal").frame(width: LayoutMetrics.control, height: LayoutMetrics.control) }
+                            .buttonStyle(.plain).help("Create poll").accessibilityLabel("Create poll")
+                    }
                     TextField(placeholder, text: activeDraft, selection: activeSelection, axis: .vertical)
                         .textFieldStyle(.plain)
                         .font(.system(size: 14.5))
@@ -305,6 +342,14 @@ struct Composer: View {
             .animation(.smooth(duration: 0.25), value: canSend)
         }
         }
+        .sheet(isPresented: $creatingPoll) {
+            PollComposerView { draft in
+                guard model.selectedChannelID == channelID, let polls = model.service as? any PollClientService else { throw DiscordServiceError.unknownChannel }
+                try await polls.createPoll(channel: channelID, draft: draft)
+                guard model.selectedChannelID == channelID else { return }
+                await model.timeline(for: channelID).refreshLatest()
+            }
+        }
         .onChange(of: editState.generation) { input.reset(); if editState.message != nil { focused = true } }
         .onChange(of: replyState.generation) { if replyState.reply != nil { focused = true } }
         .onKeyPress(.escape) {
@@ -316,6 +361,7 @@ struct Composer: View {
         .onAppear { attachmentDraft.selectChannel(String(channelID)); focused = true }
         .onDisappear { discardAttachmentDraft() }
         .onChange(of: channelID) {
+            creatingPoll = false
             discardAttachmentDraft()
             attachmentDraft.selectChannel(String(channelID))
             input.reset(); draft = ""; focused = true

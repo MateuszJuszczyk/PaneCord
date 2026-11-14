@@ -13,11 +13,12 @@ pc-auth = { path = "../pc-auth" }
 pc-http = { path = "../pc-http" }
 time = { version = "0.3", features = ["parsing"] }
 pc-gateway = { path = "../pc-gateway" }
+pc-voice = { path = "../pc-voice" }
 serde_json = "1"
 url = "2"
 base64 = "0.22"
 uniffi = { version = "0.32", features = ["tokio"] }
-tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time"] }
 thiserror = "2"
 pc-model = { path = "../pc-model" }
 async-trait = "0.1"

@@ -294,3 +294,12 @@ The standalone native audio package now has a bounded single-stream jitter selec
 Message-origin thread creation now crosses HTTP/FFI/Core/Mock into the context-menu name sheet. It uses a currently loaded sent source in a confirmed text/announcement parent, suppresses duplicate pending/confirmed creation and fences late results by session, selection and source lifetime. Returned server context is validated. Opening is separate and no implicit membership mutation is made. [Creation boundary](thread-create-ffi.md).
 
 Native `VoiceStreamAdapter` serializes one SSRC/epoch jitter buffer and receiver. Insert/wait validate native DAVE generation; playout dispatches packet decoding or guarded PLC, and crypto failures propagate rather than becoming concealed audio. The external owner must still authenticate transport and SSRC, schedule ticks and enforce Control readiness. [Adapter contract](voice-jitter-buffer.md).
+
+
+### Application voice runtime (2026-11-14)
+
+The application now uses `pc_voice::runtime::VoiceRuntime`, backed by Songbird 0.6.1, rather than the standalone `Control`/`TransportOwner` prototypes described above. Songbird owns the voice WebSocket, UDP, transport encryption, DAVE via davey, and Opus. The prior native libdave wrapper remains a separately tested package; it is not also applied to the live Songbird media stream.
+
+`PaneClient` coordinates explicit main-gateway voice state commands and its own state/server dispatches. Commands use a bounded FIFO with atomic leave/join batches; reconnect discards queued intents, resets media, and requires explicit rejoin. Gateway projection must be ready before joining a known type-2 channel. Session generation fences PCM, pending connection results, logout and reset. Main-gateway credentials never cross into the audio adapter.
+
+Swift `VoiceController` owns permission, call ticket, bounded capture stream and playback task. `VoiceAudioEngine` converts capture to 48 kHz stereo Int16, 20 ms frames and uses a bounded playback queue. FFI receives mixed speaker frames per tick. Native audio starts only on explicit Join after permission and transport readiness. Stop/reset removes the tap and detaches playback. The bundle declares microphone usage and ships the additional voice dependency notices; core builds use the existing pinned static Opus archive. Offline tests do not establish real Discord interoperability, microphone quality, echo cancellation, or route-change recovery.

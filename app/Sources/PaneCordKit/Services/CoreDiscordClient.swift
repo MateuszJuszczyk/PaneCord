@@ -361,3 +361,15 @@ extension CoreDiscordClient {
         return SearchResultsPage(totalResults: Int(clamping: page.totalResults), messages: page.messages.map(Self.message), consumedCount: Int(page.consumedCount))
     }
 }
+
+extension CoreDiscordClient: PollClientService {
+    public func createPoll(channel: Snowflake, draft: PollDraft) async throws {
+        _ = try await client.createPoll(channel: channel, question: draft.question, answers: draft.answers, duration: draft.duration, multiselect: draft.multiselect)
+    }
+    public func votePoll(channel: Snowflake, message: Snowflake, answers: [UInt64]) async throws {
+        try await client.votePoll(channel: channel, message: message, answerIds: answers)
+    }
+    public func endPoll(channel: Snowflake, message: Snowflake) async throws {
+        _ = try await client.endPoll(channel: channel, message: message)
+    }
+}

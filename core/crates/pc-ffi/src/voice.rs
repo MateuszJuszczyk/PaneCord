@@ -1,0 +1,508 @@
+use crate::{CoreError, PaneClient, rt};
+use pc_voice::runtime::{ConnectionInfo, VoiceRuntime};
+use std::num::NonZeroU64;
+use std::sync::{Arc, Mutex};
+
+#[derive(Clone, uniffi::Record)]
+pub struct VoiceSnapshot {
+    pub generation: u64,
+    pub guild: Option<u64>,
+    pub channel: Option<u64>,
+    pub phase: String,
+    pub muted: bool,
+    pub deafened: bool,
+    pub error: Option<String>,
+}
+#[derive(Clone, uniffi::Record)]
+pub struct VoicePcmFrame {
+    pub generation: u64,
+    pub samples: Vec<i16>,
+}
+
+#[derive(Default)]
+struct State {
+    generation: u64,
+    target: Option<(u64, u64, u64)>,
+    session: Option<pc_voice::Secret>,
+    server: Option<(String, pc_voice::Secret)>,
+    connecting: bool,
+    runtime: Option<VoiceRuntime>,
+    muted: bool,
+    deafened: bool,
+    error: Option<String>,
+    task: Option<tokio::task::JoinHandle<()>>,
+}
+#[derive(Default)]
+pub(crate) struct VoiceCoordinator {
+    state: Mutex<State>,
+}
+impl VoiceCoordinator {
+    fn clear(s: &mut State) {
+        if let Some(task) = s.task.take() {
+            task.abort();
+        }
+        if let Some(mut runtime) = s.runtime.take() {
+            runtime.shutdown();
+        }
+        s.generation = s.generation.wrapping_add(1);
+        s.target = None;
+        s.session = None;
+        s.server = None;
+        s.connecting = false;
+        s.error = None;
+    }
+    pub(crate) fn reset(&self) {
+        Self::clear(&mut self.state.lock().unwrap());
+    }
+    fn join(self: &Arc<Self>, guild: u64, channel: u64, user: u64) {
+        let mut s = self.state.lock().unwrap();
+        Self::clear(&mut s);
+        s.target = Some((guild, channel, user));
+        let generation = s.generation;
+        let owner = Arc::downgrade(self);
+        s.task = Some(rt().spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+            if let Some(owner) = owner.upgrade() {
+                let mut s = owner.state.lock().unwrap();
+                if s.generation == generation && s.runtime.is_none() {
+                    s.connecting = false;
+                    s.session = None;
+                    s.server = None;
+                    s.error = Some("Voice connection timed out".into());
+                }
+            }
+        }));
+    }
+    pub(crate) fn dispatch(self: &Arc<Self>, kind: &str, d: &serde_json::Value) {
+        self.dispatch_inner(kind, d, true);
+    }
+    fn dispatch_inner(self: &Arc<Self>, kind: &str, d: &serde_json::Value, connect: bool) {
+        fn id(v: &serde_json::Value, key: &str) -> Option<u64> {
+            v.get(key)?.as_str()?.parse().ok()
+        }
+        let mut s = self.state.lock().unwrap();
+        let Some((guild, channel, user)) = s.target else {
+            return;
+        };
+        if kind == "VOICE_STATE_UPDATE"
+            && id(d, "guild_id") == Some(guild)
+            && id(d, "user_id") == Some(user)
+            && id(d, "channel_id") != Some(channel)
+            && (s.session.is_some() || s.connecting || s.runtime.is_some())
+        {
+            Self::clear(&mut s);
+            return;
+        }
+        if s.connecting || s.runtime.is_some() || s.error.is_some() {
+            return;
+        }
+        match kind {
+            "VOICE_STATE_UPDATE"
+                if id(d, "guild_id") == Some(guild)
+                    && id(d, "user_id") == Some(user)
+                    && id(d, "channel_id") == Some(channel) =>
+            {
+                if let Some(session) = d
+                    .get("session_id")
+                    .and_then(|v| v.as_str())
+                    .filter(|v| !v.is_empty())
+                {
+                    s.session = Some(pc_voice::Secret::new(session));
+                }
+            }
+            "VOICE_SERVER_UPDATE" if id(d, "guild_id") == Some(guild) => {
+                if let (Some(endpoint), Some(token)) = (
+                    d.get("endpoint")
+                        .and_then(|v| v.as_str())
+                        .filter(|v| !v.is_empty()),
+                    d.get("token")
+                        .and_then(|v| v.as_str())
+                        .filter(|v| !v.is_empty()),
+                ) {
+                    s.server = Some((endpoint.to_owned(), pc_voice::Secret::new(token)));
+                }
+            }
+            _ => return,
+        }
+        let (Some(session), Some((endpoint, token))) = (s.session.clone(), s.server.clone()) else {
+            return;
+        };
+        s.connecting = true;
+        if !connect {
+            return;
+        }
+        if let Some(task) = s.task.take() {
+            task.abort();
+        }
+        let generation = s.generation;
+        let owner = Arc::clone(self);
+        s.task = Some(rt().spawn(async move {
+            let result = tokio::time::timeout(
+                std::time::Duration::from_secs(20),
+                VoiceRuntime::connect(ConnectionInfo {
+                    guild,
+                    channel,
+                    user,
+                    session,
+                    endpoint,
+                    token,
+                }),
+            )
+            .await;
+            let mut s = owner.state.lock().unwrap();
+            if s.generation != generation {
+                if let Ok(Ok(mut runtime)) = result {
+                    runtime.shutdown();
+                }
+                return;
+            }
+            s.connecting = false;
+            match result {
+                Ok(Ok(mut runtime)) => {
+                    runtime.mute(s.muted || s.deafened);
+                    s.runtime = Some(runtime);
+                }
+                _ => s.error = Some("Voice connection failed".into()),
+            }
+        }));
+    }
+    fn snapshot(&self) -> VoiceSnapshot {
+        let s = self.state.lock().unwrap();
+        VoiceSnapshot {
+            generation: s.generation,
+            guild: s.target.map(|t| t.0),
+            channel: s.target.map(|t| t.1),
+            phase: if s.error.is_some() {
+                "failed"
+            } else if let Some(runtime) = &s.runtime {
+                match runtime.status() {
+                    pc_voice::runtime::Status::Connected => "ready",
+                    pc_voice::runtime::Status::Connecting => "connecting",
+                    pc_voice::runtime::Status::Disconnected | pc_voice::runtime::Status::Failed => {
+                        "failed"
+                    }
+                }
+            } else if s.connecting {
+                "connecting"
+            } else if s.target.is_some() {
+                "joining"
+            } else {
+                "idle"
+            }
+            .into(),
+            muted: s.muted,
+            deafened: s.deafened,
+            error: s.error.clone().or_else(|| {
+                s.runtime.as_ref().and_then(|r| {
+                    if matches!(
+                        r.status(),
+                        pc_voice::runtime::Status::Disconnected | pc_voice::runtime::Status::Failed
+                    ) {
+                        Some("Voice connection lost".into())
+                    } else {
+                        None
+                    }
+                })
+            }),
+        }
+    }
+}
+fn invalid(message: &str) -> CoreError {
+    CoreError::InvalidState {
+        message: message.into(),
+    }
+}
+fn command(
+    guild: u64,
+    channel: Option<u64>,
+    muted: bool,
+    deafened: bool,
+) -> pc_gateway::VoiceCommand {
+    pc_gateway::VoiceCommand {
+        guild_id: NonZeroU64::new(guild).unwrap(),
+        channel_id: channel.and_then(NonZeroU64::new),
+        self_mute: muted,
+        self_deaf: deafened,
+    }
+}
+fn validate_channel(
+    nav: &pc_store::NavigationSnapshot,
+    guild: u64,
+    channel: u64,
+) -> Result<(), CoreError> {
+    if guild == 0
+        || channel == 0
+        || !nav.guilds.iter().any(|g| g.id == guild)
+        || !nav
+            .channels
+            .iter()
+            .any(|c| c.id == channel && c.guild_id == Some(guild) && c.kind == 2)
+    {
+        return Err(invalid("Unknown guild voice channel"));
+    }
+    Ok(())
+}
+#[uniffi::export(async_runtime = "tokio")]
+impl PaneClient {
+    pub fn join_voice(&self, guild: u64, channel: u64) -> Result<(), CoreError> {
+        let lifecycle = self.lifecycle.lock().unwrap();
+        let session = lifecycle
+            .session
+            .as_ref()
+            .ok_or_else(|| invalid("Gateway is not running"))?;
+        let nav = self.navigation.snapshot();
+        let user = nav
+            .user_id
+            .filter(|u| *u != 0)
+            .ok_or_else(|| invalid("Account is not ready"))?;
+        validate_channel(&nav, guild, channel)?;
+        if !self
+            .gateway_ready
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return Err(invalid("Gateway is not ready"));
+        }
+        let state = self.voice.snapshot();
+        let mut batch = Vec::with_capacity(2);
+        if let Some(old_guild) = state.guild.filter(|old| *old != guild) {
+            batch.push(command(old_guild, None, state.muted, state.deafened));
+        }
+        batch.push(command(guild, Some(channel), state.muted, state.deafened));
+        let permit = session
+            .voice_commands
+            .try_reserve()
+            .map_err(|_| invalid("Voice command queue unavailable"))?;
+        self.voice.join(guild, channel, user);
+        permit.send(batch);
+        Ok(())
+    }
+    pub async fn leave_voice(&self) -> Result<(), CoreError> {
+        let sender = {
+            let lifecycle = self.lifecycle.lock().unwrap();
+            lifecycle.session.as_ref().map(|s| s.voice_commands.clone())
+        };
+        let Some(sender) = sender else {
+            self.voice.reset();
+            return Ok(());
+        };
+        let permit = sender
+            .reserve()
+            .await
+            .map_err(|_| invalid("Voice command queue unavailable"))?;
+        let lifecycle = self.lifecycle.lock().unwrap();
+        let snapshot = self.voice.snapshot();
+        if let (Some(session), Some(guild)) = (&lifecycle.session, snapshot.guild)
+            && session.voice_commands.same_channel(&sender)
+        {
+            permit.send(vec![command(
+                guild,
+                None,
+                snapshot.muted,
+                snapshot.deafened,
+            )]);
+        }
+        self.voice.reset();
+        Ok(())
+    }
+    pub fn set_voice_controls(&self, muted: bool, deafened: bool) -> Result<(), CoreError> {
+        let lifecycle = self.lifecycle.lock().unwrap();
+        let session = lifecycle
+            .session
+            .as_ref()
+            .ok_or_else(|| invalid("Gateway is not running"))?;
+        let mut s = self.voice.state.lock().unwrap();
+        if let Some((guild, channel, _)) = s.target {
+            session
+                .voice_commands
+                .try_send(vec![command(guild, Some(channel), muted, deafened)])
+                .map_err(|_| invalid("Voice command queue unavailable"))?;
+        }
+        if s.deafened
+            && !deafened
+            && let Some(runtime) = &mut s.runtime
+        {
+            while runtime.try_receive_pcm().is_some() {}
+        }
+        s.muted = muted;
+        s.deafened = deafened;
+        if let Some(runtime) = &mut s.runtime {
+            runtime.mute(muted || deafened);
+        }
+        Ok(())
+    }
+    pub fn voice_snapshot(&self) -> VoiceSnapshot {
+        self.voice.snapshot()
+    }
+    pub fn submit_voice_pcm(&self, generation: u64, samples: Vec<i16>) -> Result<(), CoreError> {
+        if samples.len() != 1920 {
+            return Err(invalid("Expected 1920 interleaved PCM samples"));
+        }
+        let s = self.voice.state.lock().unwrap();
+        if generation != s.generation || s.muted || s.deafened {
+            return Err(invalid("Voice session is inactive or muted"));
+        }
+        s.runtime
+            .as_ref()
+            .ok_or_else(|| invalid("Voice session is not ready"))?
+            .send_pcm(&samples)
+            .map_err(|_| invalid("Voice audio queue unavailable"))
+    }
+    pub async fn receive_voice_pcm(&self, generation: u64) -> Option<VoicePcmFrame> {
+        loop {
+            {
+                let mut s = self.voice.state.lock().unwrap();
+                if generation != s.generation || s.target.is_none() || s.error.is_some() {
+                    return None;
+                }
+                if s.runtime.as_ref().is_some_and(|r| {
+                    matches!(
+                        r.status(),
+                        pc_voice::runtime::Status::Disconnected | pc_voice::runtime::Status::Failed
+                    )
+                }) {
+                    return None;
+                }
+                let deafened = s.deafened;
+                if let Some(frame) = s.runtime.as_mut().and_then(|r| r.try_receive_pcm()) {
+                    if !deafened {
+                        return Some(VoicePcmFrame {
+                            generation,
+                            samples: frame.samples,
+                        });
+                    }
+                    continue;
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn handshake_filters_and_accepts_either_order_then_cancel_fences() {
+        for reverse in [false, true] {
+            let c = Arc::new(VoiceCoordinator::default());
+            c.join(1, 2, 3);
+            let generation = c.snapshot().generation;
+            let state =
+                json!({"guild_id":"1","channel_id":"2","user_id":"3","session_id":"session"});
+            let server = json!({"guild_id":"1","endpoint":"invalid.example","token":"secret"});
+            c.dispatch_inner(
+                "VOICE_STATE_UPDATE",
+                &json!({"guild_id":"1","channel_id":"2","user_id":"4","session_id":"wrong"}),
+                false,
+            );
+            c.dispatch_inner(
+                "VOICE_SERVER_UPDATE",
+                &json!({"guild_id":"9","endpoint":"bad","token":"bad"}),
+                false,
+            );
+            assert!(c.state.lock().unwrap().session.is_none());
+            assert!(c.state.lock().unwrap().server.is_none());
+            let events = if reverse {
+                [
+                    ("VOICE_SERVER_UPDATE", &server),
+                    ("VOICE_STATE_UPDATE", &state),
+                ]
+            } else {
+                [
+                    ("VOICE_STATE_UPDATE", &state),
+                    ("VOICE_SERVER_UPDATE", &server),
+                ]
+            };
+            c.dispatch_inner(events[0].0, events[0].1, false);
+            assert!(!c.state.lock().unwrap().connecting);
+            c.dispatch_inner(events[1].0, events[1].1, false);
+            assert!(c.state.lock().unwrap().connecting);
+            c.reset();
+            c.dispatch_inner("VOICE_STATE_UPDATE", &state, false);
+            c.dispatch_inner("VOICE_SERVER_UPDATE", &server, false);
+            let snapshot = c.snapshot();
+            assert_ne!(snapshot.generation, generation);
+            assert_eq!(snapshot.phase, "idle");
+        }
+    }
+    #[test]
+    fn validates_known_guild_voice_channel() {
+        let mut nav = pc_store::NavigationSnapshot::default();
+        nav.guilds.push(pc_store::GuildSummary {
+            id: 1,
+            name: "g".into(),
+        });
+        nav.channels.push(pc_store::ChannelSummary {
+            id: 2,
+            guild_id: Some(1),
+            name: "voice".into(),
+            kind: 2,
+        });
+        nav.channels.push(pc_store::ChannelSummary {
+            id: 3,
+            guild_id: Some(1),
+            name: "stage".into(),
+            kind: 13,
+        });
+        assert!(validate_channel(&nav, 1, 2).is_ok());
+        for (g, c) in [(0, 2), (1, 0), (1, 3), (9, 2), (1, 9)] {
+            assert!(validate_channel(&nav, g, c).is_err());
+        }
+    }
+    #[test]
+    fn own_leave_cancels_pending_handshake() {
+        let c = Arc::new(VoiceCoordinator::default());
+        c.join(1, 2, 3);
+        let generation = c.snapshot().generation;
+        c.dispatch_inner(
+            "VOICE_STATE_UPDATE",
+            &json!({"guild_id":"1","channel_id":"2","user_id":"3","session_id":"current"}),
+            false,
+        );
+        c.dispatch_inner(
+            "VOICE_STATE_UPDATE",
+            &json!({"guild_id":"1","channel_id":null,"user_id":"3"}),
+            false,
+        );
+        assert_eq!(c.snapshot().phase, "idle");
+        assert_ne!(c.snapshot().generation, generation);
+        c.dispatch_inner(
+            "VOICE_SERVER_UPDATE",
+            &json!({"guild_id":"1","endpoint":"example","token":"old"}),
+            false,
+        );
+        assert!(c.state.lock().unwrap().server.is_none());
+    }
+    #[test]
+    fn stale_own_leave_before_new_state_does_not_cancel_join() {
+        for server_first in [false, true] {
+            let c = Arc::new(VoiceCoordinator::default());
+            c.join(1, 2, 3);
+            let generation = c.snapshot().generation;
+            let server = json!({"guild_id":"1","endpoint":"example","token":"token"});
+            if server_first {
+                c.dispatch_inner("VOICE_SERVER_UPDATE", &server, false);
+            }
+            for channel in [serde_json::Value::Null, json!("9")] {
+                c.dispatch_inner(
+                    "VOICE_STATE_UPDATE",
+                    &json!({"guild_id":"1","channel_id":channel,"user_id":"3"}),
+                    false,
+                );
+                assert_eq!(c.snapshot().generation, generation);
+                assert_eq!(c.snapshot().phase, "joining");
+            }
+            c.dispatch_inner(
+                "VOICE_STATE_UPDATE",
+                &json!({"guild_id":"1","channel_id":"2","user_id":"3","session_id":"new"}),
+                false,
+            );
+            if !server_first {
+                c.dispatch_inner("VOICE_SERVER_UPDATE", &server, false);
+            }
+            assert_eq!(c.snapshot().phase, "connecting");
+            c.reset();
+        }
+    }
+}

@@ -14,6 +14,10 @@ fn rt() -> &'static tokio::runtime::Runtime {
 uniffi::setup_scaffolding!();
 
 mod messages;
+mod voice;
+pub use voice::{VoicePcmFrame, VoiceSnapshot};
+mod poll_actions;
+mod poll_refresh;
 pub use messages::*;
 use messages::{Projector, asset_hash, avatar_url};
 
@@ -410,6 +414,8 @@ pub struct PaneClient {
     next_channel_generation: std::sync::atomic::AtomicU64,
     messages: Arc<Mutex<pc_store::MessageCache>>,
     narrow_account: Arc<std::sync::atomic::AtomicBool>,
+    voice: Arc<voice::VoiceCoordinator>,
+    gateway_ready: Arc<std::sync::atomic::AtomicBool>,
 }
 #[derive(Default)]
 struct Lifecycle {
@@ -419,6 +425,7 @@ struct Lifecycle {
 struct SessionTask {
     stop: tokio::sync::watch::Sender<bool>,
     task: tokio::task::JoinHandle<()>,
+    voice_commands: tokio::sync::mpsc::Sender<Vec<pc_gateway::VoiceCommand>>,
 }
 impl Drop for PaneClient {
     fn drop(&mut self) {
@@ -428,6 +435,7 @@ impl Drop for PaneClient {
         if let Some(session) = self.lifecycle.get_mut().unwrap().session.take() {
             let _ = session.stop.send(true);
         }
+        self.voice.reset();
         self.hub.shutdown();
     }
 }
@@ -560,6 +568,8 @@ impl PaneClient {
             next_channel_generation: std::sync::atomic::AtomicU64::new(1),
             messages: Arc::new(Mutex::new(pc_store::MessageCache::default())),
             narrow_account: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            voice: Arc::new(voice::VoiceCoordinator::default()),
+            gateway_ready: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         })
     }
     pub fn start(&self, token: String) -> Result<(), CoreError> {
@@ -589,12 +599,17 @@ impl PaneClient {
         let narrow_account = self.narrow_account.clone();
         let session_rest = self.rest.lock().unwrap().clone().unwrap();
         let mut settings_stop = receiver.clone();
+        let (voice_commands, voice_receiver) = tokio::sync::mpsc::channel(16);
+        let voice = self.voice.clone();
+        let gateway_ready = self.gateway_ready.clone();
         let task = rt().spawn(async move {
             let (settings_tx, mut settings_rx) = tokio::sync::mpsc::channel(1);
             let mut settings_task: Option<tokio::task::JoinHandle<()>> = None;
+            let poll_refresh = poll_refresh::PollRefresher::new(session_rest.clone(), message_cache.clone(), open_channels.clone(), hub.clone());
+            let mut projection_valid = false;
             let (tx, mut rx) = tokio::sync::mpsc::channel(64);
             // Honest client identity until browser properties are configured by the platform.
-            let gateway = rt().spawn(pc_gateway::run_with_liveness(
+            let gateway = rt().spawn(pc_gateway::run_with_voice_queue(
                 ws,
                 token,
                 serde_json::json!({"os":"Mac OS X","browser":"PaneCord","device":"PaneCord"}),
@@ -602,6 +617,7 @@ impl PaneClient {
                 receiver,
                 selection,
                 wake,
+                voice_receiver,
             ));
             loop {
                 let event = tokio::select! {
@@ -634,14 +650,19 @@ impl PaneClient {
                     Event::Ready => hub.push(pc_store::Change::Connection {
                         state: pc_store::ConnectionState::Connected,
                     }),
-                    Event::Disconnected => hub.push(pc_store::Change::Connection {
-                        state: pc_store::ConnectionState::Reconnecting,
-                    }),
-                    Event::SessionInvalid => {}
+                    Event::Disconnected => {
+                        gateway_ready.store(false, std::sync::atomic::Ordering::Release);
+                        voice.reset();
+                        hub.push(pc_store::Change::Connection { state: pc_store::ConnectionState::Reconnecting });
+                    }
+                    Event::SessionInvalid => { gateway_ready.store(false, std::sync::atomic::Ordering::Release); voice.reset(); }
                     Event::ProjectionReady(ack) => {
+                        gateway_ready.store(projection_valid, std::sync::atomic::Ordering::Release);
                         let _ = ack.send(());
                     }
                     Event::Dispatch(payload) if payload.t.as_deref() == Some("READY") => {
+                        voice.reset();
+                        projection_valid = false;
                         let store = navigation.clone();
                         let changes = hub.clone();
                         let projection = account.clone();
@@ -660,6 +681,7 @@ impl PaneClient {
                             .await
                         {
                             Ok(Ok(_)) => {
+                                projection_valid = true;
                                 if let Some(task) = settings_task.take() { task.abort(); }
                                 let snapshot = account.snapshot();
                                 if snapshot.guild_folders.is_empty() && !snapshot.guilds.is_empty() {
@@ -684,6 +706,7 @@ impl PaneClient {
                     }
                     Event::Dispatch(payload) => {
                         if let Some(kind) = payload.t.as_deref() {
+                            voice.dispatch(kind, &payload.d);
                             let changed_guild = channel_change_guild(&account, kind, &payload.d);
                             let narrow = account_delta(&account, kind, &payload.d);
                             let applied = account.apply_dispatch(kind, payload.d.clone()).is_ok();
@@ -739,17 +762,24 @@ impl PaneClient {
                             && let Some(channel) = event.channel_id().map(|c| c.0)
                             && open_channels.lock().unwrap().contains_key(&channel)
                         {
+                            let poll_message = match &event { pc_model::GatewayEvent::PollVote {message_id, ..} => Some(message_id.0), _ => None };
                             let ops = message_cache
                                 .lock()
                                 .unwrap()
                                 .apply(event, navigation.user_id());
                             if !ops.is_empty() {
                                 hub.push(pc_store::Change::Messages { channel, ops });
+                                if let Some(message) = poll_message
+                                    && let Some(incarnation) = open_channels.lock().unwrap().get(&channel).copied() {
+                                    poll_refresh.request(channel, message, incarnation);
+                                }
                             }
                         }
                     }
                 }
             }
+            gateway_ready.store(false, std::sync::atomic::Ordering::Release);
+            voice.reset();
             if let Some(task) = settings_task {
                 task.abort();
                 let _ = task.await;
@@ -769,7 +799,11 @@ impl PaneClient {
                 state: pc_store::ConnectionState::Disconnected,
             });
         });
-        lifecycle.session = Some(SessionTask { stop, task });
+        lifecycle.session = Some(SessionTask {
+            stop,
+            task,
+            voice_commands,
+        });
         Ok(())
     }
     pub fn select_member_list(&self, guild_id: u64, channel_id: u64) {
@@ -1585,6 +1619,9 @@ impl PaneClient {
             }
             (lifecycle.session.take(), rest)
         };
+        self.gateway_ready
+            .store(false, std::sync::atomic::Ordering::Release);
+        self.voice.reset();
         let hub = self.hub.clone();
         let _ = rt()
             .spawn(async move {

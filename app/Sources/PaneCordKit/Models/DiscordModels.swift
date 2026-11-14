@@ -316,7 +316,11 @@ public struct Poll: Hashable, Sendable, Decodable {
     public var layoutType: UInt64
     public var results: Results?
     enum CodingKeys: String, CodingKey { case question, answers, expiry, results, allowMultiselect = "allow_multiselect", layoutType = "layout_type" }
-    func count(for answer: Answer) -> Count? { results?.answerCounts.first { $0.id == answer.answerID } }
+    func count(for answer: Answer) -> Count? {
+        guard let results else { return nil }
+        return results.answerCounts.first { $0.id == answer.answerID }
+            ?? Count(id: answer.answerID, count: 0, meVoted: false)
+    }
 }
 
 /// Forwarded copy (`message_snapshots[0]`).

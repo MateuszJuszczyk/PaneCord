@@ -57,6 +57,13 @@ pub enum Event {
         socket_epoch: u64,
         frame: DaveEnvelope,
     },
+    Speaking {
+        generation: u64,
+        socket_epoch: u64,
+        user_id: u64,
+        ssrc: u32,
+        speaking: u64,
+    },
     InitDave {
         generation: u64,
         dave_epoch: u64,
@@ -281,6 +288,19 @@ impl Control {
                         } else {
                             self.apply(Input::Abort(Failure::Protocol));
                         }
+                    }
+                    wire::Event::Speaking {
+                        user_id,
+                        ssrc,
+                        speaking,
+                    } => {
+                        self.emit(Event::Speaking {
+                            generation,
+                            socket_epoch: epoch,
+                            user_id,
+                            ssrc,
+                            speaking,
+                        })?;
                     }
                     wire::Event::Description {
                         mode,

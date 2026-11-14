@@ -231,6 +231,16 @@ impl MessageCache {
                 })
                 .collect(),
 
+            // Vote dispatches do not carry an authoritative total. Invalidate rather than
+            // incrementing a potentially duplicated or out-of-order event.
+            GatewayEvent::PollVote {
+                channel_id,
+                message_id,
+            } => self.modify(channel_id.0, message_id.0, |m| {
+                if let Some(poll) = &mut m.poll {
+                    poll.results = Some(None);
+                }
+            }),
             GatewayEvent::ReactionAdd(r) => {
                 let me = r.user_id.map(|u| u.0) == self_id && self_id.is_some();
                 let burst = r.is_burst();
@@ -265,6 +275,29 @@ impl MessageCache {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn poll_vote_invalidates_counts_and_fences_old_snapshot() {
+        let mut cache = MessageCache::default();
+        let mut message = msg(10, 1);
+        message.poll = Some(serde_json::from_value(json!({"question":{"text":"Pick"},"answers":[{"answer_id":7,"poll_media":{"text":"A"}}],"expiry":null,"allow_multiselect":false,"layout_type":1,"results":{"is_finalized":false,"answer_counts":[{"id":7,"count":4,"me_voted":false}]}})).unwrap());
+        cache.insert(message.clone());
+        let ticket = cache.begin_snapshot(1);
+        for name in [
+            "MESSAGE_POLL_VOTE_ADD",
+            "MESSAGE_POLL_VOTE_ADD",
+            "MESSAGE_POLL_VOTE_REMOVE",
+        ] {
+            let event = GatewayEvent::from_dispatch(
+                name,
+                json!({"channel_id":"1","message_id":"10","user_id":"5","answer_id":7}),
+            )
+            .unwrap();
+            assert_eq!(event.channel_id().unwrap().0, 1);
+            cache.apply(event, Some(5));
+        }
+        let merged = cache.merge_snapshot(ticket, vec![message], true);
+        assert_eq!(merged[0].poll.as_ref().unwrap().results, Some(None));
+    }
     fn msg(id: u64, channel: u64) -> Message {
         serde_json::from_value(json!({"id":id.to_string(),"channel_id":channel.to_string(),"author":{"id":"5","username":"a"},"content":"https://example.com","timestamp":"2026-11-09T10:00:00Z"})).unwrap()
     }

@@ -1,5 +1,7 @@
 //! Authenticated Discord REST client over an injected transport.
+pub mod poll_actions;
 pub mod thread_actions;
+
 use pc_transport::{Http, HttpHeader, HttpRequest, HttpResponse};
 use serde::de::DeserializeOwned;
 use std::{

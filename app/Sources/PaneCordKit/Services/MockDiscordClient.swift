@@ -497,3 +497,44 @@ extension MockDiscordClient {
         return SearchResultsPage(totalResults: matches.count, messages: Array(matches[start..<min(start + SearchQuery.pageSize, matches.count)]))
     }
 }
+
+extension MockDiscordClient: PollClientService {
+    public func createPoll(channel: Snowflake, draft: PollDraft) async throws {
+        guard !draft.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              draft.question.count <= 300, (2...10).contains(draft.answers.count),
+              draft.answers.allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.count <= 55 }),
+              (1...768).contains(draft.duration) else { throw DiscordServiceError.sendFailed("Invalid poll") }
+        let message = try await sendMessage(channel: channel, draft: MessageDraft(content: "", nonce: UUID().uuidString))
+        guard var all = messageCache[channel], let index = all.firstIndex(where: { $0.id == message.id }) else { throw DiscordServiceError.unknownChannel }
+        let answers = draft.answers.enumerated().map { Poll.Answer(answerID: UInt64($0.offset + 1), media: Poll.Media(text: $0.element, emoji: nil)) }
+        let expiry = ISO8601DateFormatter().string(from: Date().addingTimeInterval(Double(draft.duration) * 3600))
+        all[index].poll = Poll(question: Poll.Media(text: draft.question, emoji: nil), answers: answers, expiry: expiry, allowMultiselect: draft.multiselect, layoutType: 1, results: Poll.Results(isFinalized: false, answerCounts: []))
+        messageCache[channel] = all
+    }
+    public func votePoll(channel: Snowflake, message: Snowflake, answers: [UInt64]) async throws {
+        try await delay()
+        var all = try history(channel)
+        guard let index = all.firstIndex(where: { $0.id == message }), var poll = all[index].poll,
+              poll.results?.isFinalized != true, (poll.allowMultiselect || answers.count <= 1),
+              Set(answers).count == answers.count, answers.allSatisfy({ id in poll.answers.contains { $0.answerID == id } }) else { throw DiscordServiceError.sendFailed("Invalid poll vote") }
+        var counts = poll.results?.answerCounts ?? []
+        for answer in poll.answers {
+            let old = counts.first(where: { $0.id == answer.answerID }) ?? Poll.Count(id: answer.answerID, count: 0, meVoted: false)
+            let selected = answers.contains(answer.answerID)
+            let count = old.meVoted == selected ? old.count : (selected ? old.count + 1 : old.count.saturatingSubtract(1))
+            counts.removeAll { $0.id == answer.answerID }
+            counts.append(Poll.Count(id: answer.answerID, count: count, meVoted: selected))
+        }
+        poll.results = Poll.Results(isFinalized: false, answerCounts: counts); all[index].poll = poll; messageCache[channel] = all
+    }
+    public func endPoll(channel: Snowflake, message: Snowflake) async throws {
+        try await delay()
+        var all = try history(channel)
+        guard let index = all.firstIndex(where: { $0.id == message && $0.author.id == world.me.id }), var poll = all[index].poll, poll.results?.isFinalized != true else { throw DiscordServiceError.sendFailed("Cannot end poll") }
+        poll.results = Poll.Results(isFinalized: true, answerCounts: poll.results?.answerCounts ?? [])
+        all[index].poll = poll; messageCache[channel] = all
+    }
+}
+private extension UInt64 {
+    func saturatingSubtract(_ value: UInt64) -> UInt64 { self >= value ? self - value : 0 }
+}

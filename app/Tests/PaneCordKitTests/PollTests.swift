@@ -12,7 +12,8 @@ import PaneCordCore
     let known = try #require(CoreDiscordClient.poll(base + #", "results":{"is_finalized":true,"answer_counts":[{"id":1,"count":0,"me_voted":true}]}}"#))
     #expect(known.count(for: known.answers[0])?.count == 0)
     #expect(known.count(for: known.answers[0])?.meVoted == true)
-    #expect(known.count(for: known.answers[1]) == nil)
+    #expect(known.count(for: known.answers[1])?.count == 0)
+    #expect(known.count(for: known.answers[1])?.meVoted == false)
     #expect(known.results?.isFinalized == true)
     #expect(known.answers[0].media.emoji?.name == "👍")
 }

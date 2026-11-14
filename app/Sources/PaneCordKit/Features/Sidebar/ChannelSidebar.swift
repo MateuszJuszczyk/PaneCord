@@ -19,6 +19,7 @@ struct SidebarView: View {
                 case .home: DirectMessageList()
                 case .guild(let id): ChannelList(guildID: id)
                 }
+                VoiceConnectionPanel()
                 UserPanel().padding(8)
             }
         }
@@ -152,6 +153,10 @@ private struct ChannelRow: View {
         let selected = model.selectedChannelID == channel.id
         let emphasized = selected || channel.hasUnread
         Button {
+            if channel.kind == .voice {
+                model.voice.join(guild: channel.guildID, channel: channel.id, name: channel.name)
+                return
+            }
             guard channel.kind.isMessageable else { return }
             Task { await model.select(channel: channel.id) }
         } label: {
@@ -245,8 +250,8 @@ struct UserPanel: View {
             }
             Spacer(minLength: 0)
             HStack(spacing: 0) {
-                PanelButton(symbol: model.micMuted ? "mic.slash.fill" : "mic.fill", active: model.micMuted, help: model.micMuted ? "Unmute" : "Mute") {}.disabled(true).help("Microphone — Not available yet")
-                PanelButton(symbol: model.deafened ? "headphones.slash" : "headphones", active: model.deafened, help: model.deafened ? "Undeafen" : "Deafen") {}.disabled(true).help("Deafen — Not available yet")
+                PanelButton(symbol: model.micMuted ? "mic.slash.fill" : "mic.fill", active: model.micMuted, help: model.micMuted ? "Unmute" : "Mute") { model.voice.setControls(muted: !model.micMuted, deafened: model.deafened) }.disabled(!model.voice.isActive)
+                PanelButton(symbol: model.deafened ? "headphones.slash" : "headphones", active: model.deafened, help: model.deafened ? "Undeafen" : "Deafen") { model.voice.setControls(muted: model.micMuted, deafened: !model.deafened) }.disabled(!model.voice.isActive)
                 PanelButton(symbol: "gearshape.fill", active: false, help: "Settings") { openSettings() }
             }
         }

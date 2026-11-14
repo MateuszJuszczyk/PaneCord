@@ -1,0 +1,139 @@
+import AVFoundation
+import Foundation
+import Observation
+
+@MainActor protocol VoiceAudioDevice: AnyObject {
+    func start() throws
+    func stop()
+    func clearPlayback()
+    func enqueuePlayback(_ samples: [Int16])
+}
+extension VoiceAudioEngine: VoiceAudioDevice {}
+
+/// Account-scoped call owner. Capture, playback and delayed results die with the call ticket.
+@MainActor @Observable final class VoiceController {
+    private(set) var channel: UInt64?
+    private(set) var channelName = ""
+    private(set) var phase = "idle"
+    private(set) var error: String?
+    private(set) var muted = false
+    private(set) var deafened = false
+    var isActive: Bool { channel != nil }
+    var isAvailable: Bool { service != nil }
+
+    @ObservationIgnored private let service: (any VoiceClientService)?
+    @ObservationIgnored private let permission: @Sendable () async -> Bool
+    @ObservationIgnored private let makeAudio: @MainActor (@escaping @Sendable ([Int16]) -> Void) -> any VoiceAudioDevice
+    @ObservationIgnored private var audio: (any VoiceAudioDevice)?
+    @ObservationIgnored private var task: Task<Void, Never>?
+    @ObservationIgnored private var captureTask: Task<Void, Never>?
+    @ObservationIgnored private var captureContinuation: AsyncStream<[Int16]>.Continuation?
+    @ObservationIgnored private var playbackTask: Task<Void, Never>?
+    @ObservationIgnored private var leaveTask: Task<Void, Never>?
+    @ObservationIgnored private var ticket = UUID()
+
+    init(service: (any VoiceClientService)?,
+         permission: @escaping @Sendable () async -> Bool = {
+             await AVCaptureDevice.requestAccess(for: .audio)
+         },
+         makeAudio: @escaping @MainActor (@escaping @Sendable ([Int16]) -> Void) -> any VoiceAudioDevice = {
+             VoiceAudioEngine(onCapture: $0)
+         }) {
+        self.service = service; self.permission = permission; self.makeAudio = makeAudio
+    }
+
+    func join(guild: UInt64, channel: UInt64, name: String) {
+        guard let service, self.channel != channel else { return }
+        stop(sendLeave: false)
+        let id = UUID(); ticket = id
+        self.channel = channel; channelName = name; phase = "permission"; error = nil
+        let pendingLeave = leaveTask
+        task = Task { [weak self] in
+            guard let self else { return }
+            await pendingLeave?.value
+            guard ticket == id, !Task.isCancelled else { return }
+            guard await permission(), ticket == id, !Task.isCancelled else {
+                if ticket == id { self.fail("Microphone access is required. Allow it in System Settings.") }
+                return
+            }
+            do {
+                try await service.joinVoice(guild: guild, channel: channel)
+                guard ticket == id, !Task.isCancelled else { return }
+                phase = "connecting"
+                var audioGeneration: UInt64?
+                while !Task.isCancelled, ticket == id {
+                    let state = await service.voiceState()
+                    guard ticket == id, !Task.isCancelled else { return }
+                    phase = state.phase; muted = state.muted; deafened = state.deafened
+                    if let message = state.error { fail(message); return }
+                    if state.channel == nil { stop(sendLeave: false); return }
+                    if state.phase == "connected" || state.phase == "ready" {
+                        if audioGeneration != state.generation {
+                            audio?.stop(); playbackTask?.cancel()
+                            captureContinuation?.finish(); captureTask?.cancel()
+                            let generation = state.generation
+                            // Audio engine invokes capture on a bounded serial worker, never its render callback.
+                            let (frames, continuation) = AsyncStream<[Int16]>.makeStream(bufferingPolicy: .bufferingNewest(4))
+                            captureContinuation = continuation
+                            captureTask = Task {
+                                for await samples in frames {
+                                    guard !Task.isCancelled else { return }
+                                    try? await service.submitVoicePCM(generation: generation, samples: samples)
+                                }
+                            }
+                            let device = makeAudio { samples in continuation.yield(samples) }
+                            try device.start(); audio = device; audioGeneration = generation
+                            playbackTask = Task { [weak self] in
+                                while !Task.isCancelled {
+                                    guard let samples = await service.receiveVoicePCM(generation: generation) else { return }
+                                    guard let self, self.ticket == id, !Task.isCancelled else { return }
+                                    if !self.deafened { self.audio?.enqueuePlayback(samples) }
+                                }
+                            }
+                        }
+                    } else {
+                        audio?.stop(); audio = nil; audioGeneration = nil
+                        captureContinuation?.finish(); captureContinuation = nil
+                        captureTask?.cancel(); captureTask = nil
+                        playbackTask?.cancel(); playbackTask = nil
+                    }
+                    try await Task.sleep(for: .milliseconds(200))
+                }
+            } catch is CancellationError { } catch {
+                guard ticket == id else { return }
+                fail("Voice connection failed. Disconnect and try again.")
+            }
+        }
+    }
+
+    func setControls(muted: Bool, deafened: Bool) {
+        guard let service, isActive else { return }
+        let id = ticket
+        Task { [weak self] in
+            do {
+                try await service.setVoiceControls(muted: muted, deafened: deafened)
+                guard let self, ticket == id else { return }
+                self.muted = muted; self.deafened = deafened
+                if deafened { self.audio?.clearPlayback() }
+            } catch {
+                guard let self, ticket == id else { return }
+                self.error = "Could not update voice controls. Try again."
+            }
+        }
+    }
+
+    func stop(sendLeave: Bool = true) {
+        ticket = UUID(); task?.cancel(); task = nil
+        playbackTask?.cancel(); playbackTask = nil
+        captureContinuation?.finish(); captureContinuation = nil
+        captureTask?.cancel(); captureTask = nil
+        audio?.stop(); audio = nil; channel = nil; phase = "idle"
+        if sendLeave, let service {
+            let previous = leaveTask
+            leaveTask = Task { await previous?.value; await service.leaveVoice() }
+        }
+    }
+    private func fail(_ message: String) {
+        stop(); error = message
+    }
+}

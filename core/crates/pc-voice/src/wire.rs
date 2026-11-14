@@ -44,6 +44,11 @@ pub enum Event {
         nonce: u64,
     },
     Resumed,
+    Speaking {
+        user_id: u64,
+        ssrc: u32,
+        speaking: u64,
+    },
     Unknown {
         opcode: u64,
     },
@@ -129,6 +134,21 @@ pub fn decode_text(text: &str) -> Result<Message, WireError> {
                 mode: string(data.get("mode"), MAX_MODE_LENGTH)?,
                 key: TransportKey(key),
                 dave_version,
+            }
+        }
+        5 => {
+            let data = d.ok_or(WireError::MalformedKnown)?;
+            let user_id = string(data.get("user_id"), 20)?
+                .parse::<u64>()
+                .map_err(|_| WireError::MalformedKnown)?;
+            let ssrc = narrow(data.get("ssrc"))?;
+            if user_id == 0 || ssrc == 0 {
+                return Err(WireError::MalformedKnown);
+            }
+            Event::Speaking {
+                user_id,
+                ssrc,
+                speaking: number(data.get("speaking"))?,
             }
         }
         6 => Event::Ack {
@@ -401,5 +421,30 @@ mod tests {
             Err(WireError::LimitExceeded)
         );
         assert_eq!(decode_text(&json!({"op":2,"d":{"ssrc":1,"ip":"x".repeat(MAX_ADDRESS_LENGTH+1),"port":1,"modes":[]}}).to_string()), Err(WireError::LimitExceeded));
+    }
+}
+
+#[cfg(test)]
+mod speaking_tests {
+    use super::*;
+
+    #[test]
+    fn speaking_maps_user_to_ssrc_and_rejects_invalid_identifiers() {
+        let message =
+            decode_text(r#"{"op":5,"seq":7,"d":{"user_id":"42","ssrc":123,"speaking":1}}"#)
+                .unwrap();
+        assert_eq!(message.sequence, Some(7));
+        assert_eq!(
+            message.event,
+            Event::Speaking {
+                user_id: 42,
+                ssrc: 123,
+                speaking: 1
+            }
+        );
+        assert!(decode_text(r#"{"op":5,"d":{"user_id":"42","ssrc":0,"speaking":1}}"#).is_err());
+        assert!(
+            decode_text(r#"{"op":5,"d":{"user_id":"invalid","ssrc":123,"speaking":1}}"#).is_err()
+        );
     }
 }
