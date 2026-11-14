@@ -22,6 +22,10 @@ public final class DaveSession {
     private var handle: DAVESessionHandle
     private var initialized = false
     private var participants = Set<String>()
+    private var generation: UInt64 = 0
+    private var roster = Set<UInt64>()
+    private var localUserID: String?
+    private var rosterValid = false
     private static let maxMessage = 1_048_576
 
     public static var maximumProtocolVersion: UInt16 { daveMaxSupportedProtocolVersion() }
@@ -58,8 +62,11 @@ public final class DaveSession {
         guard groupID > 0 else { throw DaveError.invalidGroupID }
         try Self.validate(userID)
         lock.lock(); defer { lock.unlock() }
+        generation &+= 1
+        roster.removeAll(); rosterValid = false
         clearParticipants()
         initialized = false
+        localUserID = nil
         // Reset upstream retains its external sender, so start each initialization
         // with a fresh session and its own signaling identity.
         guard let replacement = daveSessionCreate(nil, nil, { _, _, context in
@@ -79,6 +86,7 @@ public final class DaveSession {
         defer { daveFree(bytes) }
         try checkFailure()
         guard bytes != nil, count > 0, count <= Self.maxMessage else { throw DaveError.missingKeyPackage }
+        localUserID = userID
         initialized = true
     }
     private func clearParticipants() {
@@ -87,8 +95,11 @@ public final class DaveSession {
     }
     public func reset() {
         lock.lock(); defer { lock.unlock() }
+        generation &+= 1
+        roster.removeAll(); rosterValid = false
         clearParticipants()
         daveSessionReset(handle)
+        localUserID = nil
         initialized = false
     }
     public func addRecognizedUser(_ id: String) throws {
@@ -102,6 +113,8 @@ public final class DaveSession {
         try Self.validate(id)
         lock.lock(); defer { lock.unlock() }
         try requireInitialized()
+        generation &+= 1
+        roster.removeAll(); rosterValid = false
         id.withCString { daveSessionRemoveRecognizedUser(handle, $0) }
         participants.remove(id)
     }
@@ -109,6 +122,8 @@ public final class DaveSession {
         try checkMessage(data)
         lock.lock(); defer { lock.unlock() }
         try requireInitialized()
+        generation &+= 1
+        roster.removeAll(); rosterValid = false
         data.withUnsafeBytes { daveSessionSetExternalSender(handle, $0.bindMemory(to: UInt8.self).baseAddress, data.count) }
         try checkFailure()
     }
@@ -127,6 +142,8 @@ public final class DaveSession {
         try checkMessage(data)
         lock.lock(); defer { lock.unlock() }
         try requireInitialized()
+        generation &+= 1
+        rosterValid = false
         var bytes: UnsafeMutablePointer<UInt8>?
         var count = 0
         data.withUnsafeBytes { daveSessionProcessProposals(handle, $0.bindMemory(to: UInt8.self).baseAddress, data.count, &bytes, &count) }
@@ -140,6 +157,8 @@ public final class DaveSession {
         try checkMessage(data)
         lock.lock(); defer { lock.unlock() }
         try requireInitialized()
+        generation &+= 1
+        rosterValid = false
         guard let result = data.withUnsafeBytes({ daveSessionProcessCommit(handle, $0.bindMemory(to: UInt8.self).baseAddress, data.count) }) else { throw DaveError.operationFailed }
         defer { daveCommitResultDestroy(result) }
         try checkFailure()
@@ -150,12 +169,24 @@ public final class DaveSession {
         daveCommitResultGetRosterMemberIds(result, &ids, &count)
         defer { daveFree(ids) }
         guard count >= 0, count <= 4096, count == 0 || ids != nil else { throw DaveError.operationFailed }
-        return .applied(ids.map { Array(UnsafeBufferPointer(start: $0, count: count)) } ?? [])
+        let members = ids.map { Array(UnsafeBufferPointer(start: $0, count: count)) } ?? []
+        for id in members {
+            var signature: UnsafeMutablePointer<UInt8>?
+            var length = 0
+            daveCommitResultGetRosterMemberSignature(result, id, &signature, &length)
+            defer { daveFree(signature) }
+            guard length <= Self.maxMessage, length == 0 || signature != nil else { throw DaveError.operationFailed }
+            if length == 0 { roster.remove(id) } else { roster.insert(id) }
+        }
+        rosterValid = true
+        return .applied(Array(roster).sorted())
     }
     public func processWelcome(_ data: Data) throws -> [UInt64] {
         try checkMessage(data)
         lock.lock(); defer { lock.unlock() }
         try requireInitialized()
+        generation &+= 1
+        roster.removeAll(); rosterValid = false
         guard let result = data.withUnsafeBytes({ daveSessionProcessWelcome(handle, $0.bindMemory(to: UInt8.self).baseAddress, data.count) }) else { throw DaveError.operationFailed }
         defer { daveWelcomeResultDestroy(result) }
         try checkFailure()
@@ -164,6 +195,86 @@ public final class DaveSession {
         daveWelcomeResultGetRosterMemberIds(result, &ids, &count)
         defer { daveFree(ids) }
         guard count >= 0, count <= 4096, count == 0 || ids != nil else { throw DaveError.operationFailed }
-        return ids.map { Array(UnsafeBufferPointer(start: $0, count: count)) } ?? []
+        let members = ids.map { Array(UnsafeBufferPointer(start: $0, count: count)) } ?? []
+        roster = Set(members)
+        rosterValid = true
+        return members
+    }
+    /// Each media owner holds its own borrowed ratchet and keeps the session alive.
+    final class OpusMedia {
+        private let session: DaveSession
+        private let generation: UInt64
+        private let ratchet: DAVEKeyRatchetHandle
+        private let encryptor: DAVEEncryptorHandle?
+        private let decryptor: DAVEDecryptorHandle?
+        private let ssrc: UInt32
+
+        fileprivate init(session: DaveSession, generation: UInt64, ratchet: DAVEKeyRatchetHandle,
+                         encryptor: DAVEEncryptorHandle?, decryptor: DAVEDecryptorHandle?, ssrc: UInt32) {
+            self.session = session; self.generation = generation; self.ratchet = ratchet
+            self.encryptor = encryptor; self.decryptor = decryptor; self.ssrc = ssrc
+        }
+        deinit {
+            if let encryptor { daveEncryptorDestroy(encryptor) }
+            if let decryptor { daveDecryptorDestroy(decryptor) }
+            daveKeyRatchetDestroy(ratchet)
+        }
+        private func transform(_ input: Data, encrypt: Bool) throws -> Data {
+            guard !input.isEmpty && input.count <= DaveSession.maxMessage else { throw DaveError.invalidInput }
+            session.lock.lock(); defer { session.lock.unlock() }
+            try session.requireInitialized()
+            guard generation == session.generation else { throw DaveError.notReady }
+            let capacity: Int
+            if encrypt, let encryptor { capacity = daveEncryptorGetMaxCiphertextByteSize(encryptor, DAVE_MEDIA_TYPE_AUDIO, input.count) }
+            else if !encrypt, let decryptor { capacity = daveDecryptorGetMaxPlaintextByteSize(decryptor, DAVE_MEDIA_TYPE_AUDIO, input.count) }
+            else { throw DaveError.invalidInput }
+            guard capacity > 0 && capacity <= DaveSession.maxMessage + 1024 else { throw DaveError.operationFailed }
+            var output = Data(count: capacity)
+            var written = 0
+            let success = input.withUnsafeBytes { source in
+                output.withUnsafeMutableBytes { destination in
+                    if encrypt, let encryptor {
+                        return daveEncryptorEncrypt(encryptor, DAVE_MEDIA_TYPE_AUDIO, ssrc,
+                            source.bindMemory(to: UInt8.self).baseAddress, input.count,
+                            destination.bindMemory(to: UInt8.self).baseAddress, capacity, &written) == DAVE_ENCRYPTOR_RESULT_CODE_SUCCESS
+                    }
+                    guard let decryptor else { return false }
+                    return daveDecryptorDecrypt(decryptor, DAVE_MEDIA_TYPE_AUDIO,
+                        source.bindMemory(to: UInt8.self).baseAddress, input.count,
+                        destination.bindMemory(to: UInt8.self).baseAddress, capacity, &written) == DAVE_DECRYPTOR_RESULT_CODE_SUCCESS
+                }
+            }
+            try session.checkFailure()
+            guard success && written > 0 && written <= capacity else { throw DaveError.operationFailed }
+            output.count = written
+            return output
+        }
+        func encrypt(_ frame: Data) throws -> Data { try transform(frame, encrypt: true) }
+        func decrypt(_ frame: Data) throws -> Data { try transform(frame, encrypt: false) }
+    }
+
+    func opusSender(userID: String, ssrc: UInt32) throws -> OpusMedia {
+        try makeOpusMedia(userID: userID, ssrc: ssrc, sender: true)
+    }
+    func opusReceiver(userID: String) throws -> OpusMedia {
+        try makeOpusMedia(userID: userID, ssrc: 0, sender: false)
+    }
+    private func makeOpusMedia(userID: String, ssrc: UInt32, sender: Bool) throws -> OpusMedia {
+        try Self.validate(userID)
+        guard !sender || ssrc != 0 else { throw DaveError.invalidInput }
+        lock.lock(); defer { lock.unlock() }
+        try requireInitialized()
+        guard rosterValid, let id = UInt64(userID), roster.contains(id), !sender || localUserID == userID else { throw DaveError.notReady }
+        guard let ratchet = userID.withCString({ daveSessionGetKeyRatchet(handle, $0) }) else { throw DaveError.notReady }
+        if sender {
+            guard let encryptor = daveEncryptorCreate() else { daveKeyRatchetDestroy(ratchet); throw DaveError.creationFailed }
+            daveEncryptorSetPassthroughMode(encryptor, false)
+            daveEncryptorAssignSsrcToCodec(encryptor, ssrc, DAVE_CODEC_OPUS)
+            daveEncryptorSetKeyRatchet(encryptor, ratchet)
+            return OpusMedia(session: self, generation: generation, ratchet: ratchet, encryptor: encryptor, decryptor: nil, ssrc: ssrc)
+        }
+        guard let decryptor = daveDecryptorCreate() else { daveKeyRatchetDestroy(ratchet); throw DaveError.creationFailed }
+        daveDecryptorTransitionToKeyRatchet(decryptor, ratchet)
+        return OpusMedia(session: self, generation: generation, ratchet: ratchet, encryptor: nil, decryptor: decryptor, ssrc: 0)
     }
 }

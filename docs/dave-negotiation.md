@@ -1,38 +1,13 @@
-# DAVE native negotiation work in progress
+# Standalone DAVE negotiation and media
 
-The standalone `PaneCordDave` package binds libdave at revision
-`b5463c443df74db75a713c775b09a847621e6d62`. It is not connected to the app,
-a voice socket, or audio. No real account or live service was used. Do not
-advertise DAVE or link this archive into the app on the basis of this work.
+`native/PaneCordDave` binds pinned libdave `b5463c443df74db75a713c775b09a847621e6d62` against the supported OpenSSL 3.5.9 build. It is not linked to the app or voice transport. Its media API remains internal and experimental.
 
-The session wrapper serializes API calls, suppresses the process-global libdave
-log sink (which must not be replaced by another libdave user), validates IDs,
-bounds signaling inputs to 1 MiB and roster outputs to 4096 IDs, copies and
-frees owned C outputs, and tracks recognized users for removal on reset. Each
-initialization replaces the upstream session because upstream reset retains the
-external sender. A key package confirms initialization produced observable
-output; it does not establish an MLS group or media readiness. An MLS failure
-callback poisons the session until reinitialization. Callbacks only set a
-separate flag and never reenter the session lock. Proposal outputs, commits,
-and welcomes are exposed, but have not been exercised through a valid group.
+The Swift test creates two sessions and negotiates a real group through Swift signaling methods, then encrypts and decrypts synthetic Opus through Swift. It checks modified ciphertext rejection, sender identity, an additional member and epoch, stale media invalidation, recognized-user removal and reset. A test-only external sender and proposal/commit splitter derive from the pinned MIT-licensed upstream fixture; see `native/PaneCordDave/THIRD_PARTY_NOTICES`. No test helper participates in session or media operations. A synthetic third member triggers the epoch change; cross-peer media after rekey is tested; actual MLS member removal is not tested.
 
-**Remaining before integration:** implement roster signatures and owned ratchet,
-Opus encryptor and decryptor wrappers, fail-closed epoch/rekey and participant
-removal handling, and a two-local-peer test using a test-only external sender
-adapted from libdave's MIT-licensed `cpp/test/external_sender.*` and
-`cpp/test/capi/external_sender_wrapper.*`, retaining provenance and notices.
-Exercise encryption, decryption, tampering, rekey, removal and reset. Test
-results must not be mistaken for production server identity or live Discord
-interoperability. Upstream's header says both media ratchet inputs are borrowed;
-the pinned implementation copies them, but the wrapper must retain their
-owners according to the published contract. No media API is supplied yet.
-
-## Dependency replacement
-
-The legacy archive used unsupported OpenSSL 3.0.7. The package now selects `build/dave-supported` with pinned OpenSSL 3.5.9 LTS; see [supported build](dave-supported-build.md). Root reran all nine upstream C API tests, including two-peer negotiation and Opus encryption/decryption, against the replacement, then ran all three Swift wrapper tests successfully. This removes the identified old-OpenSSL dependency blocker for the standalone package; it does not complete Swift media wrappers or establish live interoperability. Reassess dependencies before shipping an app binary.
-
-Standalone check (requires the separately built static archive):
+The C header describes commit roster IDs as the roster after the commit, but the pinned implementation `Session::ReplaceState` returns a change map: additions or signature changes carry a nonempty signature and removals an empty signature. The wrapper uses those signatures to update its roster, without exposing or authenticating them as identities. Welcome starts a fresh roster. Signaling that may change state invalidates media conservatively, including failures and ignored commits. Each sender or receiver retains its own borrowed ratchet; senders require the initialized local identity. Handles retain their session, and calls serialize on its lock. Session reset and replacement invalidate prior media.
 
 ```sh
-SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk ./scripts/swiftw test --package-path native/PaneCordDave --scratch-path /tmp/panecord-dave-work
+SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk ./scripts/swiftw test --package-path native/PaneCordDave --scratch-path /tmp/panecord-dave-implementation
 ```
+
+This offline fixture is not a production SFU identity and does not establish live Discord interoperability, identity verification, audio-device behavior, or voice integration. Upstream logging is suppressed process-wide; coordinate the global log sink before integration. See [supported build](dave-supported-build.md) and [two-peer reproduction](dave-two-peer.md).

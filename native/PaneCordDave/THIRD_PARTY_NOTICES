@@ -1,3 +1,9 @@
+Test fixture provenance
+=======================
+Tests/DaveFixture copies the external sender fixture and C wrapper from libdave
+b5463c443df74db75a713c775b09a847621e6d62, cpp/test (MIT, Copyright (c) 2024 Discord).
+The libdave license below also applies to these files.
+
 Runtime source provenance
 =========================
 libdave: b5463c443df74db75a713c775b09a847621e6d62 (MIT).
