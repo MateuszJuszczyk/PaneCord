@@ -31,6 +31,7 @@ pub struct Frame {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     Configuration,
+    NotReady,
     Install(aead::InstallError),
     Stale,
     Size,
@@ -76,8 +77,9 @@ pub struct Config {
 pub struct MediaSession {
     epoch: Epoch,
     local_ssrc: u32,
-    sends: mpsc::Sender<Frame>,
-    received: mpsc::Receiver<Frame>,
+    sends: mpsc::Sender<(u64, Frame)>,
+    received: mpsc::Receiver<(u64, Frame)>,
+    readiness: watch::Sender<(u64, bool)>,
     failure: watch::Receiver<Option<Error>>,
     stop: Option<oneshot::Sender<()>>,
     task: Option<JoinHandle<MediaKeys>>,
@@ -141,10 +143,11 @@ impl MediaSession {
         let (output, received) = mpsc::channel(QUEUE_CAPACITY);
         let (failed, failure) = watch::channel(None);
         let (stop, stop_rx) = oneshot::channel();
+        let (readiness, enabled) = watch::channel((0, true));
         let epoch = config.epoch;
         let local_ssrc = config.local_ssrc;
         let task = tokio::spawn(run(
-            socket, config, owner, receivers, send_rx, output, stop_rx, failed,
+            socket, config, owner, receivers, send_rx, output, stop_rx, failed, enabled,
         ));
         Ok(Self {
             epoch,
@@ -152,11 +155,28 @@ impl MediaSession {
             sends,
             received,
             failure,
+            readiness,
             stop: Some(stop),
             task: Some(task),
         })
     }
+    /// Suspend without destroying nonce/replay state; old queued frames are fenced.
+    pub fn set_enabled(&mut self, enabled: bool) {
+        let (revision, previous) = *self.readiness.borrow();
+        if previous != enabled {
+            if let Some(next) = revision.checked_add(1) {
+                self.readiness.send_replace((next, enabled));
+                while self.received.try_recv().is_ok() {}
+            } else {
+                self.stop();
+            }
+        }
+    }
     pub fn send(&self, frame: Frame) -> Result<(), Error> {
+        let (revision, enabled) = *self.readiness.borrow();
+        if !enabled {
+            return Err(Error::NotReady);
+        }
         if let Some(error) = *self.failure.borrow() {
             return Err(error);
         }
@@ -176,7 +196,7 @@ impl MediaSession {
         if header.ssrc != self.local_ssrc {
             return Err(Error::Configuration);
         }
-        self.sends.try_send(frame).map_err(|e| match e {
+        self.sends.try_send((revision, frame)).map_err(|e| match e {
             mpsc::error::TrySendError::Full(_) => Error::QueueFull,
             mpsc::error::TrySendError::Closed(_) => Error::Closed,
         })
@@ -185,25 +205,43 @@ impl MediaSession {
         if let Some(error) = *self.failure.borrow() {
             return Err(error);
         }
+        if !self.readiness.borrow().1 {
+            return Err(Error::NotReady);
+        }
         let result = self.received.recv().await;
         // Never play buffered frames after a terminal failure.
         if let Some(error) = *self.failure.borrow() {
             return Err(error);
         }
-        result.ok_or(Error::Closed)
+        let (revision, frame) = result.ok_or(Error::Closed)?;
+        if *self.readiness.borrow() != (revision, true) {
+            return Err(Error::NotReady);
+        }
+        Ok(frame)
     }
     pub fn failure(&self) -> Option<Error> {
         *self.failure.borrow()
     }
-    pub async fn shutdown(mut self) -> Result<MediaKeys, Error> {
+    pub fn stop(&mut self) {
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
         }
-        self.task
-            .take()
+        self.readiness.send_modify(|(_, enabled)| *enabled = false);
+    }
+    /// Cancellation-safe while the caller keeps this session in its owner.
+    pub async fn finish(&mut self) -> Result<MediaKeys, Error> {
+        self.stop();
+        let result = self
+            .task
+            .as_mut()
             .ok_or(Error::Closed)?
             .await
-            .map_err(|_| Error::Closed)
+            .map_err(|_| Error::Closed);
+        self.task.take();
+        result
+    }
+    pub async fn shutdown(mut self) -> Result<MediaKeys, Error> {
+        self.finish().await
     }
 }
 impl Drop for MediaSession {
@@ -223,10 +261,11 @@ async fn run(
     config: Config,
     mut owner: MediaKeys,
     mut receivers: BTreeMap<u32, Receiver>,
-    mut sends: mpsc::Receiver<Frame>,
-    output: mpsc::Sender<Frame>,
+    mut sends: mpsc::Receiver<(u64, Frame)>,
+    output: mpsc::Sender<(u64, Frame)>,
     mut stop: oneshot::Receiver<()>,
     failed: watch::Sender<Option<Error>>,
+    mut enabled: watch::Receiver<(u64, bool)>,
 ) -> MediaKeys {
     let mut buffer = vec![0; packet::MAX_PACKET_SIZE + 1];
     let failure = loop {
@@ -234,7 +273,8 @@ async fn run(
         tokio::select! {
             _ = &mut stop => break None,
             frame = sends.recv() => {
-                let Some(frame) = frame else { break None };
+                let Some((revision, frame)) = frame else { break None };
+                if *enabled.borrow_and_update() != (revision, true) { continue; }
                 if frame.epoch != config.epoch { continue; }
                 let Ok(header) = packet::rtp_header(&frame.packet) else { continue };
                 if header.ssrc != config.local_ssrc { continue; }
@@ -245,6 +285,7 @@ async fn run(
                 };
                 let sent = tokio::select! {
                     _ = &mut stop => break None,
+                    _ = enabled.changed() => continue,
                     result = tokio::time::timeout(SEND_TIMEOUT, socket.send_to(&encrypted, config.peer)) => result,
                 };
                 if !matches!(sent, Ok(Ok(n)) if n == encrypted.len()) { break Some(Error::Transport); }
@@ -254,8 +295,9 @@ async fn run(
                 if peer != config.peer || n > packet::MAX_PACKET_SIZE { tokio::task::yield_now().await; continue; }
                 let Ok(header) = packet::rtp_header(&buffer[..n]) else { tokio::task::yield_now().await; continue };
                 let Some(receiver) = receivers.get_mut(&header.ssrc) else { tokio::task::yield_now().await; continue };
+                let (revision, ready) = *enabled.borrow();
                 if let Ok(packet) = receiver.decrypt(&buffer[..n])
-                    && output.try_send(Frame { epoch: config.epoch, packet }).is_err() { break Some(Error::ReceiveOverflow); }
+                    && ready && output.try_send((revision, Frame { epoch: config.epoch, packet })).is_err() { break Some(Error::ReceiveOverflow); }
             }
         }
         tokio::task::yield_now().await;

@@ -201,3 +201,6 @@ Samodzielny pakiet DAVE przeszedł 5 testów Swift, w tym rzeczywistą negocjacj
 ## Bramka integracji 2026-11-14
 
 Przeszło 188 testów Rust workspace oraz ścisły Clippy wszystkich targetów/funkcji, 241 testów aplikacji Swift, 5 testów PaneCordCore (3 opt-in sieciowe pominięte) i 5 testów Swift DAVE. `build-core.sh` z osobnym targetem, formatowanie Rust i `git diff --check` przeszły. Pozostały ostrzeżenia CLT/Testing i istniejące ostrzeżenia deprecacji Swift. Nie wykonano kontroli wizualnej, testów urządzeń ani działań na koncie. Pełna lista pozostałych obszarów: [roadmapa zgodności](feature-parity-roadmap.md).
+
+
+Voice — kolejna partia: `TransportOwner` konsumuje zdarzenia Control, zarządza discovery i sesją UDP oraz bramkuje media przez gotowość natywnego DAVE i fazę Ready. Resume zachowuje licznik/replay state, a zawieszenie odrzuca wcześniej zakolejkowane ramki. 45 testów `pc-voice` i ścisły Clippy crate przeszły. Nadal brakuje zewnętrznego taska łączącego ownera z rzeczywistym adapterem DAVE/Opus, gatewayem, urządzeniami i aplikacją. [Zakres](voice-integration-progress.md).

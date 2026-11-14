@@ -24,3 +24,14 @@ The offline AEAD sender owner preserves nonce counters across resume, rejects cu
 The transport boundary has a real bidirectional localhost test and deterministic tests for tampering, replay, unknown SSRC, wrong peer, truncation, queue limits, stale frames, blocked-send cancellation, receiver overflow, Drop and key-history preservation. It is not wired into `Control`, DAVE/Opus, FFI, devices or UI, and does not prove Discord interoperability. The caller must gate capture/send/playback on real voice and DAVE readiness. Control runs outside this worker; no callback from UDP blocks its heartbeat processing.
 
 Integrated offline gate: 42 `pc-voice` tests passed, including five UDP/media-owner regressions. The full Rust workspace passed 188 tests and strict all-target/all-feature Clippy. The Swift DAVE package passed all five tests, including actual MLS removal. These results do not cover device or Discord interoperability.
+
+
+## Control-event lifecycle owner
+
+`pc_voice::owner::TransportOwner` now consumes ordered Control Join/Discover/Key/InitDave/State/Leave/failure events. Discovery runs in its own cancellable task and returns a tagged `Command::Signal` without blocking Control's heartbeat loop. Media configuration must match the accepted endpoint, local SSRC, mode and transport key; authenticated remote SSRC/key mapping and the counter convention remain explicit caller inputs.
+
+Both native DAVE readiness for the active DAVE epoch and Control's Ready phase are required before send/playback. Native readiness is an assertion boundary, not an implementation of libdave. During resume or DAVE readiness loss the media worker is suspended, preserving sender nonce and receiver replay state. Readiness revisions fence queued frames, discard stale playback and cancel a blocked send without reusing its consumed nonce. New DAVE epochs wait for a new native callback and Control Ready; stale generation/epoch callbacks are rejected.
+
+Leave, failed state and transport faults cancel discovery and stop media. Retirement stays in an owner field until joined, preserving key history even if awaiting cleanup is cancelled. A terminal UDP fault exposes an abort command; the outer owner must poll faults and route abort plus main-gateway Leave. Caller event forwarding and that top-level task are not implemented by this module. Drop ends the history lifetime and must not be followed by reusing old key bytes in a fresh owner.
+
+Lifecycle tests cover discovery cancellation/stale events, endpoint/key mismatch, native-versus-Control readiness, suspended queued frames, resume and DAVE rekey without counter reset, leave/guild fencing, historical-key rejection and short-datagram teardown. `pc-voice` now passes 45 offline tests and strict crate Clippy. Devices, native DAVE/Opus composition, FFI/UI and live Discord interoperability remain unimplemented.
