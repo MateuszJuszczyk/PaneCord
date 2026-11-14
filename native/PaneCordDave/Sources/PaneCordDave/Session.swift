@@ -23,6 +23,7 @@ public final class DaveSession {
     private var initialized = false
     private var participants = Set<String>()
     private var generation: UInt64 = 0
+    private var voiceSenderGeneration: UInt64?
     private var roster = Set<UInt64>()
     private var localUserID: String?
     private var rosterValid = false
@@ -259,12 +260,16 @@ public final class DaveSession {
     func opusReceiver(userID: String) throws -> OpusMedia {
         try makeOpusMedia(userID: userID, ssrc: 0, sender: false)
     }
-    private func makeOpusMedia(userID: String, ssrc: UInt32, sender: Bool) throws -> OpusMedia {
+    func makeOpusMedia(userID: String, ssrc: UInt32, sender: Bool, reserveVoiceSender: Bool = false) throws -> OpusMedia {
         try Self.validate(userID)
         guard !sender || ssrc != 0 else { throw DaveError.invalidInput }
         lock.lock(); defer { lock.unlock() }
         try requireInitialized()
         guard rosterValid, let id = UInt64(userID), roster.contains(id), !sender || localUserID == userID else { throw DaveError.notReady }
+        if reserveVoiceSender {
+            guard voiceSenderGeneration != generation else { throw DaveError.notReady }
+            voiceSenderGeneration = generation
+        }
         guard let ratchet = userID.withCString({ daveSessionGetKeyRatchet(handle, $0) }) else { throw DaveError.notReady }
         if sender {
             guard let encryptor = daveEncryptorCreate() else { daveKeyRatchetDestroy(ratchet); throw DaveError.creationFailed }

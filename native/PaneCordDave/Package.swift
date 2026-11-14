@@ -7,9 +7,10 @@ let package = Package(
     name: "PaneCordDave",
     platforms: [.macOS(.v13)],
     products: [.library(name: "PaneCordDave", targets: ["PaneCordDave"])],
+    dependencies: [.package(path: "../PaneCordAudio")],
     targets: [
         .systemLibrary(name: "CDave"),
-        .target(name: "PaneCordDave", dependencies: ["CDave"],
+        .target(name: "PaneCordDave", dependencies: ["CDave", .product(name: "PaneCordAudio", package: "PaneCordAudio")],
                 swiftSettings: [.unsafeFlags(["-I", build.appendingPathComponent("include").path])],
                 linkerSettings: [.unsafeFlags(["-L", build.appendingPathComponent("lib").path]), .linkedLibrary("PaneCordDaveDependencies"), .linkedLibrary("c++")]),
         .target(name: "DaveFixture", path: "Tests/DaveFixture", publicHeadersPath: "include",

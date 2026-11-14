@@ -93,6 +93,25 @@ private func fixtureData(_ make: (UnsafeMutablePointer<UnsafeMutablePointer<UInt
     #expect(Set(members) == Set([UInt64(aID)!, UInt64(bID)!]))
     #expect(Set(try b.processWelcome(welcome)) == Set(members))
     #expect(throws: DaveError.notReady) { try a.opusSender(userID: bID, ssrc: 1) }
+    let voiceA = try a.voiceSender(userID: aID, ssrc: 1)
+    #expect(throws: DaveError.notReady) { try a.voiceSender(userID: aID, ssrc: 3) }
+    let voiceB = try b.voiceReceiver(userID: aID)
+    let voiceBSender = try b.voiceSender(userID: bID, ssrc: 2)
+    let voiceAReceiver = try a.voiceReceiver(userID: bID)
+    let pcm = (0..<1920).map { Float(sin(Double($0 / 2) * 0.08) * 0.4) }
+    let packet = try voiceA.encode(pcm)
+    var corrupt = packet
+    corrupt[corrupt.count / 2] ^= 1
+    #expect(throws: DaveError.operationFailed) { try voiceB.decode(corrupt) }
+    for decoded in [try voiceB.decode(packet), try voiceAReceiver.decode(voiceBSender.encode(pcm))] {
+        #expect(decoded.count == 1920)
+        let finite = decoded.allSatisfy { $0.isFinite }
+        #expect(finite)
+        #expect(decoded.reduce(0) { $0 + $1 * $1 } > 1)
+    }
+    #expect(throws: (any Error).self) { try voiceA.encode([0]) }
+    #expect(throws: (any Error).self) { try voiceA.encode([Float](repeating: .nan, count: 1920)) }
+    #expect(throws: DaveError.invalidInput) { try voiceB.decode(Data()) }
     let sender = try a.opusSender(userID: aID, ssrc: 1)
     let receiver = try b.opusReceiver(userID: aID)
     let frame = Data([0xf8, 0xff, 0xfe])
@@ -114,6 +133,8 @@ private func fixtureData(_ make: (UnsafeMutablePointer<UnsafeMutablePointer<UInt
     _ = try b.processProposals(addition)
     let nextCommit = try a.processProposals(addition)
     #expect(throws: DaveError.notReady) { try sender.encrypt(frame) }
+    #expect(throws: DaveError.notReady) { try voiceA.encode(pcm) }
+    #expect(throws: DaveError.notReady) { try voiceB.decode(packet) }
     var nextPtr: UnsafeMutablePointer<UInt8>?, unusedPtr: UnsafeMutablePointer<UInt8>?
     var nextCount = 0, unusedCount = 0
     nextCommit.withUnsafeBytes { raw in
@@ -148,5 +169,6 @@ private func fixtureData(_ make: (UnsafeMutablePointer<UnsafeMutablePointer<UInt
     #expect(throws: DaveError.operationFailed) { try nextReceiver.decrypt(protected) }
     #expect(throws: DaveError.notReady) { try nextSender.encrypt(frame) }
     b.reset()
+    #expect(throws: DaveError.notInitialized) { try voiceB.decode(packet) }
     #expect(throws: DaveError.notInitialized) { try receiver.decrypt(ciphertext) }
 }
