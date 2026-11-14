@@ -9,3 +9,6 @@ The existing fixture negotiates two real libdave participants and tests bidirect
 ```
 
 Integration remains to be implemented: a Swift/native owner must retain these handles for the active DAVE generation, coordinate session signaling and replacement, and expose bounded operations and errors through an explicit Rust/FFI bridge. Rust's `TransportOwner` must gate use on Control Ready and the matching native DAVE epoch, authenticate the sender-to-SSRC mapping, send DAVE ciphertext through transport AEAD, and reverse that order on receive. On readiness loss, epoch change, reset or teardown, fence queued work and discard old handles before admitting new frames. Define FFI buffer ownership, cancellation, error mapping, queue limits and threading before wiring it. No devices, UDP, FFI, app runtime or live interoperability are exercised here.
+
+
+`VoiceReceiver.concealLoss()` now provides fixed 20 ms PLC guarded by the receiver lock and the active native DAVE generation under the session lock. Decode keeps DAVE authentication, native generation validation and Opus state mutation inside that same session lock. Reset/rekey cannot interleave between the readiness check and decoder mutation. Control readiness and SSRC authentication remain outer-owner responsibilities; there is still no live playout/device integration.

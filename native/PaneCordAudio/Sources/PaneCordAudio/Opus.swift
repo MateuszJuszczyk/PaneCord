@@ -2,6 +2,7 @@ import COpus
 
 public enum OpusError: Error, Equatable {
     case invalidPCMCount(Int)
+    case invalidPLCFrameCount(Int)
     case nonFinitePCM
     case invalidPacketSize(Int)
     case codec(Int32)
@@ -64,6 +65,16 @@ public final class OpusDecoder {
         }
         guard frames >= 0 else { throw OpusError.codec(frames) }
         return Array(pcm.prefix(Int(frames) * 2))
+    }
+    /// Conceal one 20 ms loss. The session owner must enforce readiness and reset.
+    public func concealLoss(frames: Int = 960) throws -> [Float] {
+        guard frames == 960 else { throw OpusError.invalidPLCFrameCount(frames) }
+        var pcm = [Float](repeating: 0, count: frames * 2)
+        let decoded = pcm.withUnsafeMutableBufferPointer { output in
+            opus_decode_float(state, nil, 0, output.baseAddress!, Int32(frames), 0)
+        }
+        guard decoded == frames else { throw OpusError.codec(decoded) }
+        return pcm
     }
     public func reset() throws {
         let result = pc_opus_decoder_reset(state)

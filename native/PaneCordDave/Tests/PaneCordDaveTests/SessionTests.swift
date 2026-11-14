@@ -109,6 +109,9 @@ private func fixtureData(_ make: (UnsafeMutablePointer<UnsafeMutablePointer<UInt
         #expect(finite)
         #expect(decoded.reduce(0) { $0 + $1 * $1 } > 1)
     }
+    let concealed = try voiceB.concealLoss()
+    #expect(concealed.count == 1920)
+    #expect(concealed.allSatisfy { $0.isFinite })
     #expect(throws: (any Error).self) { try voiceA.encode([0]) }
     #expect(throws: (any Error).self) { try voiceA.encode([Float](repeating: .nan, count: 1920)) }
     #expect(throws: DaveError.invalidInput) { try voiceB.decode(Data()) }
@@ -135,6 +138,7 @@ private func fixtureData(_ make: (UnsafeMutablePointer<UnsafeMutablePointer<UInt
     #expect(throws: DaveError.notReady) { try sender.encrypt(frame) }
     #expect(throws: DaveError.notReady) { try voiceA.encode(pcm) }
     #expect(throws: DaveError.notReady) { try voiceB.decode(packet) }
+    #expect(throws: DaveError.notReady) { try voiceB.concealLoss() }
     var nextPtr: UnsafeMutablePointer<UInt8>?, unusedPtr: UnsafeMutablePointer<UInt8>?
     var nextCount = 0, unusedCount = 0
     nextCommit.withUnsafeBytes { raw in
@@ -170,5 +174,6 @@ private func fixtureData(_ make: (UnsafeMutablePointer<UnsafeMutablePointer<UInt
     #expect(throws: DaveError.notReady) { try nextSender.encrypt(frame) }
     b.reset()
     #expect(throws: DaveError.notInitialized) { try voiceB.decode(packet) }
+    #expect(throws: DaveError.notInitialized) { try voiceB.concealLoss() }
     #expect(throws: DaveError.notInitialized) { try receiver.decrypt(ciphertext) }
 }

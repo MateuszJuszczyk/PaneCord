@@ -288,3 +288,5 @@ Explicit thread membership actions cross HTTP/FFI/Core/Mock and the thread-list 
 
 
 Thread rename and archive/unarchive now share the explicit action pipeline with membership. Wire/channel and archive-list metadata preserve optional `archived` through AccountChannel/Core/Swift; unknown status disables archive mutation. AppModel fences results by session and selection and refreshes lists instead of inventing state. Create/lock remain HTTP-only. [Thread contract](thread-actions.md).
+
+The standalone native audio package now has a bounded single-stream jitter selector and fixed 20 ms Opus PLC. Native VoiceReceiver serializes both DAVE-authenticated decoding and PLC against session generation changes under the same lock order. The selector accepts only caller-authenticated payloads and does not establish identity or Control readiness. Transport scheduling and device composition remain absent. [Jitter boundary](voice-jitter-buffer.md).

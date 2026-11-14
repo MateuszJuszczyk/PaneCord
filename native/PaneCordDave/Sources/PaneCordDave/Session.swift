@@ -220,38 +220,49 @@ public final class DaveSession {
             if let decryptor { daveDecryptorDestroy(decryptor) }
             daveKeyRatchetDestroy(ratchet)
         }
-        private func transform(_ input: Data, encrypt: Bool) throws -> Data {
-            guard !input.isEmpty && input.count <= DaveSession.maxMessage else { throw DaveError.invalidInput }
+        /// Lock order: VoiceReceiver codec lock, then this session lock. Session
+        /// signaling never acquires a receiver lock. Keep generation validation
+        /// and decoder/PLC state mutation atomic with respect to reset/rekey.
+        func withCurrentGeneration<T>(_ operation: () throws -> T) throws -> T {
             session.lock.lock(); defer { session.lock.unlock() }
             try session.requireInitialized()
             guard generation == session.generation else { throw DaveError.notReady }
-            let capacity: Int
-            if encrypt, let encryptor { capacity = daveEncryptorGetMaxCiphertextByteSize(encryptor, DAVE_MEDIA_TYPE_AUDIO, input.count) }
-            else if !encrypt, let decryptor { capacity = daveDecryptorGetMaxPlaintextByteSize(decryptor, DAVE_MEDIA_TYPE_AUDIO, input.count) }
-            else { throw DaveError.invalidInput }
-            guard capacity > 0 && capacity <= DaveSession.maxMessage + 1024 else { throw DaveError.operationFailed }
-            var output = Data(count: capacity)
-            var written = 0
-            let success = input.withUnsafeBytes { source in
-                output.withUnsafeMutableBytes { destination in
-                    if encrypt, let encryptor {
-                        return daveEncryptorEncrypt(encryptor, DAVE_MEDIA_TYPE_AUDIO, ssrc,
-                            source.bindMemory(to: UInt8.self).baseAddress, input.count,
-                            destination.bindMemory(to: UInt8.self).baseAddress, capacity, &written) == DAVE_ENCRYPTOR_RESULT_CODE_SUCCESS
-                    }
-                    guard let decryptor else { return false }
-                    return daveDecryptorDecrypt(decryptor, DAVE_MEDIA_TYPE_AUDIO,
-                        source.bindMemory(to: UInt8.self).baseAddress, input.count,
-                        destination.bindMemory(to: UInt8.self).baseAddress, capacity, &written) == DAVE_DECRYPTOR_RESULT_CODE_SUCCESS
-                }
-            }
-            try session.checkFailure()
-            guard success && written > 0 && written <= capacity else { throw DaveError.operationFailed }
-            output.count = written
-            return output
+            return try operation()
         }
-        func encrypt(_ frame: Data) throws -> Data { try transform(frame, encrypt: true) }
-        func decrypt(_ frame: Data) throws -> Data { try transform(frame, encrypt: false) }
+        private func transform<T>(_ input: Data, encrypt: Bool, finish: (Data) throws -> T) throws -> T {
+            guard !input.isEmpty && input.count <= DaveSession.maxMessage else { throw DaveError.invalidInput }
+            return try withCurrentGeneration {
+                let capacity: Int
+                if encrypt, let encryptor { capacity = daveEncryptorGetMaxCiphertextByteSize(encryptor, DAVE_MEDIA_TYPE_AUDIO, input.count) }
+                else if !encrypt, let decryptor { capacity = daveDecryptorGetMaxPlaintextByteSize(decryptor, DAVE_MEDIA_TYPE_AUDIO, input.count) }
+                else { throw DaveError.invalidInput }
+                guard capacity > 0 && capacity <= DaveSession.maxMessage + 1024 else { throw DaveError.operationFailed }
+                var output = Data(count: capacity)
+                var written = 0
+                let success = input.withUnsafeBytes { source in
+                    output.withUnsafeMutableBytes { destination in
+                        if encrypt, let encryptor {
+                            return daveEncryptorEncrypt(encryptor, DAVE_MEDIA_TYPE_AUDIO, ssrc,
+                                source.bindMemory(to: UInt8.self).baseAddress, input.count,
+                                destination.bindMemory(to: UInt8.self).baseAddress, capacity, &written) == DAVE_ENCRYPTOR_RESULT_CODE_SUCCESS
+                        }
+                        guard let decryptor else { return false }
+                        return daveDecryptorDecrypt(decryptor, DAVE_MEDIA_TYPE_AUDIO,
+                            source.bindMemory(to: UInt8.self).baseAddress, input.count,
+                            destination.bindMemory(to: UInt8.self).baseAddress, capacity, &written) == DAVE_DECRYPTOR_RESULT_CODE_SUCCESS
+                    }
+                }
+                try session.checkFailure()
+                guard success && written > 0 && written <= capacity else { throw DaveError.operationFailed }
+                output.count = written
+                return try finish(output)
+            }
+        }
+        func encrypt(_ frame: Data) throws -> Data { try transform(frame, encrypt: true, finish: { $0 }) }
+        func decrypt(_ frame: Data) throws -> Data { try transform(frame, encrypt: false, finish: { $0 }) }
+        func decrypt<T>(_ frame: Data, using operation: (Data) throws -> T) throws -> T {
+            try transform(frame, encrypt: false, finish: operation)
+        }
     }
 
     func opusSender(userID: String, ssrc: UInt32) throws -> OpusMedia {

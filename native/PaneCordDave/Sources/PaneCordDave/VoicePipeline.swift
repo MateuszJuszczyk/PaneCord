@@ -32,7 +32,13 @@ public final class VoiceReceiver {
 
     public func decode(_ ciphertext: Data) throws -> [Float] {
         lock.lock(); defer { lock.unlock() }
-        return try decoder.decode(Array(media.decrypt(ciphertext)))
+        return try media.decrypt(ciphertext) { try decoder.decode(Array($0)) }
+    }
+    /// Conceal a 20 ms loss only while this native DAVE generation remains valid.
+    /// The caller must additionally gate on Control readiness and authenticate SSRC.
+    public func concealLoss() throws -> [Float] {
+        lock.lock(); defer { lock.unlock() }
+        return try media.withCurrentGeneration { try decoder.concealLoss() }
     }
 }
 
