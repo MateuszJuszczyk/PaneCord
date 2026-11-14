@@ -1,3 +1,15 @@
+Runtime source provenance
+=========================
+libdave: b5463c443df74db75a713c775b09a847621e6d62 (MIT).
+mlspp: 1cc50a124a3bc4e143a787ec934280dc70c1034d (MIT).
+OpenSSL: 3.5.9 (Apache-2.0), supported overlay described in docs/dave-supported-build.md.
+nlohmann-json: 3.11.3 (MIT).
+See scripts/build-dave-supported.sh and native/DaveSupportedBuild for pinned tool, source and archive hashes.
+The following license texts are copied from the verified build's runtime notices.
+
+
+libdave
+-------
 MIT License
 
 Copyright (c) 2024 Discord
@@ -20,12 +32,38 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-Source provenance and transitive dependencies
----------------------------------------------
-libdave: https://github.com/discord/libdave, commit b5463c443df74db75a713c775b09a847621e6d62 (MIT, above).
-vcpkg submodule: 16c71a39e5a0fc0bdb3fad03beef8f38ee00ee3b; upstream manifest baseline d07689ef165f033de5c0710e4f67c193a85373e1.
-mlspp: 1cc50a124a3bc4e143a787ec934280dc70c1034d; source SHA-512 5d37631e2c47daae1133ef074e60cc09ca2d395f9e11c416f829060e374051cf219d2d7fe98dae49d1d045292e07d6a09f4814a5f16e6cc05e67e7cd96f146c4.
-The vcpkg port files at the pinned baseline specify and verify SHA-512 hashes for OpenSSL 3.0.7, nlohmann-json 3.11.3#1 and other downloaded sources. The build tool pkgconf is 2.4.3#1 from the pinned vcpkg tree. CMake 3.31.6 wheel SHA-256: da9d4fd9abd571fd016ddb27da0428b10277010b23bb21e3678f8b9e96e1686e. Generated build artifacts are not checked in.
+
+mlspp
+=====
+BSD 2-Clause License
+
+Copyright (c) 2018, Cisco Systems
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this
+  list of conditions and the following disclaimer.
+
+* Redistributions in binary form must reproduce the above copyright notice,
+  this list of conditions and the following disclaimer in the documentation
+  and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+
+openssl
+-------
 
                                  Apache License
                            Version 2.0, January 2004
@@ -203,6 +241,10 @@ The vcpkg port files at the pinned baseline specify and verify SHA-512 hashes fo
       of your accepting any such warranty or additional liability.
 
    END OF TERMS AND CONDITIONS
+
+
+nlohmann-json
+=============
 MIT License 
 
 Copyright (c) 2013-2022 Niels Lohmann
@@ -224,32 +266,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-BSD 2-Clause License
-
-Copyright (c) 2018, Cisco Systems
-All rights reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are met:
-
-* Redistributions of source code must retain the above copyright notice, this
-  list of conditions and the following disclaimer.
-
-* Redistributions in binary form must reproduce the above copyright notice,
-  this list of conditions and the following disclaimer in the documentation
-  and/or other materials provided with the distribution.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
-AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
-IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
-DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
-FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
-DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
-SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
-CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
-OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
-OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-
-Verified source archive SHA-512 values from the pinned vcpkg ports:
-OpenSSL 3.0.7: 27dd3ef0c1827a74ec880d20232acb818c7d05e004ad7389c355e200a01e899f1b1ba5c34dcce44ecf7c8767c5e1bfbb2c795e3fa5461346087e7e3b95c8a51f
-nlohmann-json 3.11.3: 7df19b621de34f08d5d5c0a25e8225975980841ef2e48536abcf22526ed7fb99f88ad954a2cb823115db59ccc88d1dbe74fe6c281b5644b976b33fb78db9d717

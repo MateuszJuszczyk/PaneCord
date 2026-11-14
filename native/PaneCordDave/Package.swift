@@ -2,7 +2,7 @@
 import PackageDescription
 import Foundation
 let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-let build = root.appendingPathComponent("build/dave-native")
+let build = root.appendingPathComponent("build/dave-supported")
 let package = Package(
     name: "PaneCordDave",
     platforms: [.macOS(.v13)],

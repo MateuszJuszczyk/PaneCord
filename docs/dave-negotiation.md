@@ -27,18 +27,9 @@ interoperability. Upstream's header says both media ratchet inputs are borrowed;
 the pinned implementation copies them, but the wrapper must retain their
 owners according to the published contract. No media API is supplied yet.
 
-## Dependency blocker
+## Dependency replacement
 
-The pinned vcpkg baseline installs OpenSSL 3.0.7 (released 2022-11-01), with
-numerous later fixes missing. [OpenSSL ended public support for the 3.0 series
-on 2026-09-07](https://openssl-library.org/post/2026-09-16-eol30/). A supported,
-patched, reproducibly pinned replacement and compatibility/build/test evidence
-have not been established. OpenSSL identifies 3.5 as an LTS series supported to
-2030; merely changing a version is not proof of compatibility. Before app
-linkage, pin and verify a supported release and its source hash, audit the other
-transitive dependencies and licenses, rebuild the complete archive, and rerun
-real negotiation and media tests. Existing notices record libdave's MIT license
-and the current transitive license material in `native/PaneCordDave/THIRD_PARTY_NOTICES`.
+The legacy archive used unsupported OpenSSL 3.0.7. The package now selects `build/dave-supported` with pinned OpenSSL 3.5.9 LTS; see [supported build](dave-supported-build.md). Root reran all nine upstream C API tests, including two-peer negotiation and Opus encryption/decryption, against the replacement, then ran all three Swift wrapper tests successfully. This removes the identified old-OpenSSL dependency blocker for the standalone package; it does not complete Swift media wrappers or establish live interoperability. Reassess dependencies before shipping an app binary.
 
 Standalone check (requires the separately built static archive):
 
