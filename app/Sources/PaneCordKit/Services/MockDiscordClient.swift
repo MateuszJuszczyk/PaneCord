@@ -44,20 +44,40 @@ public actor MockDiscordClient: DiscordClientService {
     public func setThreadMembership(_ thread: Channel, parent: Snowflake, guild: Snowflake, join: Bool) async throws {
         guard thread.threadKind != nil, thread.parentID == parent, thread.guildID == guild, thread.id != parent,
               (world.channels[guild] ?? []).contains(where: { $0.id == parent && $0.kind.isMessageable }),
-              [parent ^ 0x8000000000000000, parent ^ 0x7000000000000000, parent ^ 0x6000000000000000].contains(thread.id) else { throw DiscordServiceError.unknownChannel }
+              mockThreads(guild: guild, parent: parent).contains(where: { $0.id == thread.id }) else { throw DiscordServiceError.unknownChannel }
         try await delay()
         threadMemberships[thread.id] = join
+    }
+    private var createdThreads: [Snowflake: Channel] = [:]
+    public func createThread(from message: Message, parent: Channel, name: String) async throws -> Channel {
+        guard parent.threadKind == nil, parent.kind == .text || parent.kind == .announcement,
+              parent.guildID != 0, (world.channels[parent.guildID] ?? []).contains(where: { $0.id == parent.id }),
+              message.channelID == parent.id, message.delivery == .sent, message.id != 0,
+              messageCache[parent.id]?.contains(where: { $0.id == message.id }) == true,
+              createdThreads[message.id] == nil, (1...100).contains(name.unicodeScalars.count) else { throw DiscordServiceError.unknownChannel }
+        try await delay()
+        guard createdThreads[message.id] == nil else { throw DiscordServiceError.unknownChannel }
+        let thread = Channel(id: message.id, guildID: parent.guildID, name: name, kind: .text, parentID: parent.id, position: 0,
+                             threadKind: parent.kind == .announcement ? .announcement : .public, threadArchived: false)
+        createdThreads[message.id] = thread
+        return thread
     }
     private var threadNames: [Snowflake: String] = [:]
     private var threadArchives: [Snowflake: Bool] = [:]
     private func mockThreads(guild: Snowflake, parent: Snowflake) -> [Channel] {
         guard (world.channels[guild] ?? []).contains(where: { $0.id == parent && $0.kind.isMessageable }) else { return [] }
-        return [(UInt64(0x8000000000000000), "example-thread", ThreadChannelKind.public, false),
+        let baseline = [(UInt64(0x8000000000000000), "example-thread", ThreadChannelKind.public, false),
                 (UInt64(0x7000000000000000), "archived-discussion", .public, true),
                 (UInt64(0x6000000000000000), "joined-private-discussion", .private, true)].map { mask, name, kind, archived in
             let id = parent ^ mask
             return Channel(id: id, guildID: guild, name: threadNames[id] ?? name, kind: .text, parentID: parent, position: 0,
                            threadKind: kind, threadArchived: threadArchives[id] ?? archived)
+        }
+        return (baseline + createdThreads.values.filter { $0.guildID == guild && $0.parentID == parent }.sorted { $0.id < $1.id }).map { channel in
+            var channel = channel
+            channel.name = threadNames[channel.id] ?? channel.name
+            channel.threadArchived = threadArchives[channel.id] ?? channel.threadArchived
+            return channel
         }
     }
     public func editThread(_ thread: Channel, parent: Snowflake, guild: Snowflake, name: String?, archived: Bool?) async throws -> Channel {

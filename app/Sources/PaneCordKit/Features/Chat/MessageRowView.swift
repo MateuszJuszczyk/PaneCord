@@ -27,6 +27,8 @@ final class RowActions {
     var reply: (Message) -> Void = { _ in }
     var edit: (Message) -> Void = { _ in }
     var delete: (Message) -> Void = { _ in }
+    var createThread: ((Message) -> Void)?
+    var canCreateThread: (Message) -> Bool = { _ in false }
 }
 
 struct MessageRowView: View {
@@ -121,6 +123,8 @@ private struct MessageRow: View {
                         Button(emoji) { actions?.react?(message, Reaction(emoji: emoji, count: 0, me: false)) }
                     }
                 }.disabled(actions?.react == nil)
+                Button("Create thread…", systemImage: "number.square") { actions?.createThread?(message) }
+                    .disabled(actions?.canCreateThread(message) != true)
                 Button("Reply", systemImage: "arrowshape.turn.up.left") { actions?.reply(message) }
                     .disabled(actions == nil)
                     .help(actions == nil ? "Not available in this view" : "")

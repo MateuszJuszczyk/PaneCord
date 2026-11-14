@@ -10,6 +10,7 @@ struct ChatView: View {
     @State private var replyState = ReplyComposerState()
     @State private var editState = EditComposerState()
     @State private var deleting: Message?
+    @State private var creatingThread: Message?
 
     var body: some View {
         Group {
@@ -95,6 +96,13 @@ struct ChatView: View {
                     replyState.switchChannel(channelID)
                     editState.switchChannel(channelID)
                     deleting = nil
+                    creatingThread = nil
+                    let creation = $creatingThread
+                    actions.canCreateThread = { [weak model] message in model?.canCreateThread(from: message) == true }
+                    actions.createThread = { [weak model] message in
+                        guard model?.canCreateThread(from: message) == true else { return }
+                        creation.wrappedValue = message
+                    }
                     actions.react = { [weak model, weak timeline, channel = channelID] message, reaction in
                         guard let model, let timeline, model.selectedChannelID == channel, message.channelID == channel else { return }
                         Task { await timeline.toggleReaction(message: message.id, reaction: reaction) }
@@ -115,6 +123,13 @@ struct ChatView: View {
                     replyState.switchChannel(channelID)
                     editState.switchChannel(channelID)
                     deleting = nil
+                    creatingThread = nil
+                    let creation = $creatingThread
+                    actions.canCreateThread = { [weak model] message in model?.canCreateThread(from: message) == true }
+                    actions.createThread = { [weak model] message in
+                        guard model?.canCreateThread(from: message) == true else { return }
+                        creation.wrappedValue = message
+                    }
                     actions.react = { [weak model, weak timeline, channel = channelID] message, reaction in
                         guard let model, let timeline, model.selectedChannelID == channel, message.channelID == channel else { return }
                         Task { await timeline.toggleReaction(message: message.id, reaction: reaction) }
@@ -144,6 +159,8 @@ struct ChatView: View {
         .toolbar(removing: .title)
         // Reading surface: translucent, but much less so than the sidebar.
         .surface(.content)
+        .sheet(item: $creatingThread) { message in ThreadCreationView(message: message) }
+        .onChange(of: model.currentUser?.id) { _, user in if user == nil { creatingThread = nil } }
     }
 
     private var placeholder: String {

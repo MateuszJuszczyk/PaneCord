@@ -78,7 +78,7 @@ public final class AppModel {
     @ObservationIgnored private var accountRefreshGeneration: UInt64 = 0
     @ObservationIgnored private var resetGeneration: UInt64 = 0
     @ObservationIgnored private var selectionGeneration: UInt64 = 0 {
-        didSet { threadActions = [:]; channelReadAction = .idle; autoRead.update(nil); visibleReadTarget = nil; clearTyping() }
+        didSet { threadCreations = [:]; threadActions = [:]; channelReadAction = .idle; autoRead.update(nil); visibleReadTarget = nil; clearTyping() }
     }
     @ObservationIgnored private var searchNavigationGeneration: UInt64 = 0
     @ObservationIgnored private var channelReadGeneration: UInt64 = 0
@@ -655,6 +655,41 @@ public final class AppModel {
         guard loadHistory else { return }
         if timeline.isLoaded && service.loadsChannelsOnDemand { await timeline.refreshLatest() }
         else { await timeline.loadInitial() }
+    }
+
+    enum ThreadCreationStatus: Equatable { case pending, created(Channel), failed(String) }
+    private(set) var threadCreations: [Snowflake: ThreadCreationStatus] = [:]
+    func canCreateThread(from message: Message) -> Bool {
+        guard let parent = selectedChannel, scope == .guild(parent.guildID), parent.threadKind == nil,
+              parent.kind == .text || parent.kind == .announcement, message.channelID == parent.id,
+              message.id != 0, message.delivery == .sent else { return false }
+        return timelines[parent.id]?.messages.contains { $0.id == message.id && $0.delivery == .sent } == true
+    }
+    @discardableResult func createThread(from message: Message, name: String) async -> Channel? {
+        guard canCreateThread(from: message), let parent = selectedChannel,
+              (1...100).contains(name.unicodeScalars.count), threadCreations.count < 500 || threadCreations[message.id] != nil else { return nil }
+        if let status = threadCreations[message.id] {
+            switch status { case .pending, .created: return nil; case .failed: break }
+        }
+        let epoch = resetGeneration, selection = selectionGeneration
+        threadCreations[message.id] = .pending
+        do {
+            let thread = try await service.createThread(from: message, parent: parent, name: name)
+            guard epoch == resetGeneration, selection == selectionGeneration else { return nil }
+            try Task.checkCancellation()
+            guard canCreateThread(from: message) else { threadCreations[message.id] = nil; return nil }
+            guard thread.id != 0, thread.threadKind != nil, thread.parentID == parent.id, thread.guildID == parent.guildID else {
+                throw DiscordServiceError.unknownChannel
+            }
+            threads[thread.id] = thread
+            threadCreations[message.id] = .created(thread)
+            return thread
+        } catch {
+            guard epoch == resetGeneration, selection == selectionGeneration else { return nil }
+            if Task.isCancelled || !canCreateThread(from: message) { threadCreations[message.id] = nil }
+            else { threadCreations[message.id] = .failed(ServiceErrorMessage.text(error)) }
+            return nil
+        }
     }
 
     public enum ThreadActionStatus: Equatable { case pending, accepted, failed(String) }

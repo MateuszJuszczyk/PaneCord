@@ -1187,6 +1187,45 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// Create a thread from a message in a confirmed guild text or announcement parent.
+    pub async fn create_thread_from_message(
+        &self,
+        parent: u64,
+        parent_kind: u32,
+        message: u64,
+        name: String,
+        archive: Option<u16>,
+        slowmode: Option<u32>,
+    ) -> Result<AccountChannel, CoreError> {
+        let kind = match parent_kind {
+            0 => pc_http::thread_actions::ThreadParent::Text,
+            5 => pc_http::thread_actions::ThreadParent::Announcement,
+            _ => {
+                return Err(CoreError::InvalidState {
+                    message: "Expected a text or announcement parent".into(),
+                });
+            }
+        };
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.create_thread_from_message(parent, kind, message, &name, archive, slowmode)
+                .await
+                .map(Into::into)
+                .map_err(|error| match error {
+                    pc_http::thread_actions::ThreadActionError::InvalidInput => {
+                        CoreError::InvalidState {
+                            message: "Invalid thread creation".into(),
+                        }
+                    }
+                    pc_http::thread_actions::ThreadActionError::Http(error) => {
+                        rest_error(error, &changes)
+                    }
+                })
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     /// One explicit edit at a time. Server permissions and response are authoritative.
     pub async fn edit_thread(
         &self,
@@ -2690,6 +2729,63 @@ mod tests {
                 .into();
         assert_eq!(unknown.thread_archived, None);
     }
+    #[tokio::test]
+    async fn create_from_message_bridge_validates_and_sends_partial_body() {
+        let http = Arc::new(ThreadEditHttp {
+            requests: Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        for (parent, kind, message, name, archive, slowmode) in [
+            (0, 0, 2, "ok", None, None),
+            (1, 0, 0, "ok", None, None),
+            (1, 11, 2, "ok", None, None),
+            (1, 15, 2, "ok", None, None),
+            (1, 1, 2, "ok", None, None),
+            (1, 0, 2, "", None, None),
+            (1, 0, 2, "ok", Some(61), None),
+            (1, 0, 2, "ok", None, Some(21601)),
+        ] {
+            assert!(
+                client
+                    .create_thread_from_message(
+                        parent,
+                        kind,
+                        message,
+                        name.into(),
+                        archive,
+                        slowmode
+                    )
+                    .await
+                    .is_err()
+            );
+        }
+        assert!(http.requests.lock().unwrap().is_empty());
+        let result = client
+            .create_thread_from_message(1, 5, 2, "hello".into(), Some(60), None)
+            .await
+            .unwrap();
+        assert_eq!(result.id, 3);
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].method, "POST");
+        assert!(requests[0].url.ends_with("/channels/1/messages/2/threads"));
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].body.as_ref().unwrap())
+                .unwrap(),
+            serde_json::json!({"name":"hello","auto_archive_duration":60})
+        );
+    }
     struct ThreadFailureHttp {
         status: Option<u16>,
         calls: std::sync::atomic::AtomicUsize,
@@ -2712,7 +2808,10 @@ mod tests {
     }
     #[tokio::test]
     async fn thread_membership_errors_are_mapped_redacted_and_never_replayed() {
-        for status in [None, Some(401), Some(403), Some(429)] {
+        for (status, create) in [None, Some(401), Some(403), Some(429)]
+            .into_iter()
+            .flat_map(|status| [false, true].map(|create| (status, create)))
+        {
             let http = Arc::new(ThreadFailureHttp {
                 status,
                 calls: Default::default(),
@@ -2731,7 +2830,15 @@ mod tests {
             )));
             assert!(client.thread_membership(0, 11, true).await.is_err());
             assert_eq!(http.calls.load(std::sync::atomic::Ordering::SeqCst), 0);
-            let error = client.thread_membership(3, 11, true).await.unwrap_err();
+            let error = if create {
+                client
+                    .create_thread_from_message(1, 0, 2, "hello".into(), None, None)
+                    .await
+                    .err()
+                    .unwrap()
+            } else {
+                client.thread_membership(3, 11, true).await.unwrap_err()
+            };
             assert!(!format!("{error:?} {error}").contains("fixture-token"));
             match status {
                 None => assert!(matches!(error, CoreError::Network { .. })),
