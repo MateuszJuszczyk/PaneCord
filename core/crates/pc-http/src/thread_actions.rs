@@ -57,7 +57,29 @@ pub struct ForumDetails {
     #[serde(default)]
     pub available_tags: Vec<ForumTag>,
 }
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct ThreadContext {
+    pub id: pc_model::Snowflake,
+    pub guild_id: Option<pc_model::Snowflake>,
+    pub parent_id: Option<pc_model::Snowflake>,
+    #[serde(rename = "type")]
+    pub kind: u8,
+}
 impl HttpClient {
+    /// Fetch current channel identity before an administrative mutation.
+    pub async fn thread_context(&self, channel: u64) -> Result<ThreadContext, ThreadActionError> {
+        if channel == 0 {
+            return Err(ThreadActionError::InvalidInput);
+        }
+        let result: ThreadContext = self
+            .request("GET", format!("/channels/{channel}"), None)
+            .await?;
+        if result.id.0 != channel {
+            return Err(ThreadActionError::InvalidInput);
+        }
+        Ok(result)
+    }
+
     pub async fn forum_details(&self, channel: u64) -> Result<ForumDetails, ThreadActionError> {
         if channel == 0 {
             return Err(ThreadActionError::InvalidInput);
@@ -216,6 +238,17 @@ mod tests {
     use super::*;
     use crate::tests::{client, response};
     use serde_json::json;
+    #[tokio::test]
+    async fn context_rejects_mismatched_identity() {
+        let (c, f) = client(vec![response(
+            200,
+            json!({"id":"2","guild_id":"3","type":0}),
+            &[],
+        )]);
+        assert!(c.thread_context(1).await.is_err());
+        assert!(c.thread_context(0).await.is_err());
+        assert_eq!(f.requests.lock().unwrap().len(), 1);
+    }
     #[tokio::test]
     async fn wire_contract_and_validation() {
         let channel = json!({"id":"22","type":11});

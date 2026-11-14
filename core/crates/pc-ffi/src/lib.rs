@@ -19,6 +19,7 @@ pub use voice::{VoicePcmFrame, VoiceSnapshot};
 mod forum_actions;
 mod poll_actions;
 mod poll_refresh;
+mod thread_admin;
 pub use messages::*;
 use messages::{Projector, asset_hash, avatar_url};
 

@@ -1,7 +1,7 @@
 import Foundation
 
 /// Deterministic in-memory Discord. Same `seed` + `now` ⇒ identical data.
-public actor MockDiscordClient: DiscordClientService, ForumClientService {
+public actor MockDiscordClient: DiscordClientService, ForumClientService, ThreadAdministrationService {
     public nonisolated let seed: UInt64
     public nonisolated let now: Date
     public nonisolated let messagesPerChannel: Int
@@ -116,6 +116,25 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService {
         createdThreads[id] = post
         messageCache[id] = [Message(id: id, channelID: id, author: world.me, content: content, timestamp: now)]
         return post
+    }
+
+    private var threadLocks: [Snowflake: Bool] = [:]
+    func mockThreadLocked(_ thread: Snowflake) -> Bool? { threadLocks[thread] }
+    public func createStandaloneThread(parent: Channel, name: String, privateThread: Bool, invitable: Bool) async throws -> Channel {
+        guard parent.kind == .text, parent.threadKind == nil, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, name.unicodeScalars.count <= 100,
+              world.channels[parent.guildID]?.contains(where: { $0.id == parent.id && $0.kind == .text }) == true else { throw DiscordServiceError.unknownChannel }
+        try await delay()
+        sendSequence += 1
+        let id = UInt64(0xA000000000000000) + sendSequence
+        let thread = Channel(id: id, guildID: parent.guildID, name: name, kind: .text, parentID: parent.id, position: 0, threadKind: privateThread ? .private : .public, threadArchived: false)
+        createdThreads[id] = thread
+        messageCache[id] = []
+        return thread
+    }
+    public func setThreadLocked(_ thread: Channel, locked: Bool) async throws {
+        guard let parent = thread.parentID, mockThreads(guild: thread.guildID, parent: parent).contains(where: { $0.id == thread.id }) else { throw DiscordServiceError.unknownChannel }
+        try await delay()
+        threadLocks[thread.id] = locked
     }
 
     public func relationships() async -> [RelationshipEntry] {

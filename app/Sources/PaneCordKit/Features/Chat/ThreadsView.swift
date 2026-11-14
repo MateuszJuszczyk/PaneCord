@@ -3,6 +3,7 @@ import SwiftUI
 struct ThreadsView: View {
     @Binding var isPresented: Bool
     @Environment(AppModel.self) private var model
+    @State private var creatingStandalone = false
     @State private var list: ThreadListModel
     @State private var kind: ThreadListKind = .active
     @State private var retry = 0
@@ -20,7 +21,13 @@ struct ThreadsView: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Threads").font(.headline).padding()
+            HStack {
+                Text("Threads").font(.headline)
+                Spacer()
+                if model.selectedChannel?.kind == .text, model.selectedChannel?.threadKind == nil, model.service is any ThreadAdministrationService {
+                    Button("New thread…") { creatingStandalone = true }
+                }
+            }.padding()
             Picker("Thread list", selection: $kind) {
                 ForEach(ThreadListKind.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }.pickerStyle(.segmented).padding(.horizontal).padding(.bottom)
@@ -47,6 +54,10 @@ struct ThreadsView: View {
                                         Button(archived ? "Unarchive thread" : "Archive thread") { changeThread(thread, action: .archive(!archived)) }
                                     } else {
                                         Button("Archive status unavailable") {}.disabled(true)
+                                    }
+                                    if model.service is any ThreadAdministrationService {
+                                        Button("Lock thread") { changeThread(thread, action: .lock(true)) }
+                                        Button("Unlock thread") { changeThread(thread, action: .lock(false)) }
                                     }
                                     Divider()
                                     Button("Join thread") { changeMembership(thread, join: true) }
@@ -108,6 +119,9 @@ struct ThreadsView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("You may need an invitation to rejoin a private thread.")
+        }
+        .sheet(isPresented: $creatingStandalone, onDismiss: { reloadID += 1 }) {
+            if let parent = model.selectedChannel, parent.id == list.parent { StandaloneThreadView(parent: parent) }
         }
         .onChange(of: kind) { _, _ in renaming = nil }
         .onDisappear {

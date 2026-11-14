@@ -705,7 +705,7 @@ public final class AppModel {
             && thread.parentID == parent && thread.guildID == guild
             && visibilityByGuild[guild]?[thread.id] != .denied
     }
-    enum ThreadAction: Equatable { case membership(Bool), rename(String), archive(Bool) }
+    enum ThreadAction: Equatable { case membership(Bool), rename(String), archive(Bool), lock(Bool) }
     /// HTTP acceptance never replaces authoritative thread-list state.
     @discardableResult func performThreadAction(_ action: ThreadAction, thread: Channel, parent: Snowflake, guild: Snowflake) async -> Bool {
         guard canChangeThreadMembership(thread, parent: parent, guild: guild), threadActions[thread.id] != .pending,
@@ -713,7 +713,7 @@ public final class AppModel {
         switch action {
         case .rename(let name): guard (1...100).contains(name.unicodeScalars.count) else { return false }
         case .archive(let archived): guard let current = thread.threadArchived, current != archived else { return false }
-        case .membership: break
+        case .membership, .lock: break
         }
         let epoch = resetGeneration, selection = selectionGeneration
         threadActions[thread.id] = .pending
@@ -722,6 +722,9 @@ public final class AppModel {
             case .membership(let join): try await service.setThreadMembership(thread, parent: parent, guild: guild, join: join)
             case .rename(let name): _ = try await service.editThread(thread, parent: parent, guild: guild, name: name, archived: nil)
             case .archive(let value): _ = try await service.editThread(thread, parent: parent, guild: guild, name: nil, archived: value)
+            case .lock(let value):
+                guard let admin = service as? any ThreadAdministrationService else { throw DiscordServiceError.unknownChannel }
+                try await admin.setThreadLocked(thread, locked: value)
             }
             guard resetGeneration == epoch, selectionGeneration == selection else { return false }
             try Task.checkCancellation()
