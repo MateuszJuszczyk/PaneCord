@@ -1,0 +1,11 @@
+# Songbird DAVE enforcement
+
+PaneCord vendors Songbird 0.6.1 at upstream revision `957e17fcbc687cd88979c90b76bdf79017803b09` under ISC (`core/vendor/songbird/LICENSE`). Cargo patches the registry dependency to this source; `pc-voice` enables `panecord-require-dave`. Without that feature the upstream protocol policy is retained.
+
+The feature rejects zero/unsupported DAVE versions in the initial Session Description and later transition/epoch preparation. Invalid transitions disable media immediately and terminate the voice WebSocket without a resume attempt. Epoch reinitialization failure also terminates it. All passthrough-enabling calls are excluded under this feature. The mixer suppresses packets until an actual MLS session is ready and encrypts audio through davey before transport AEAD. The receive path requires transport authentication and a DAVE envelope before decrypting and decoding audio; davey errors drop the packet. The fixed three-byte Opus silence packet is the protocol exception, matching davey's own behavior; it must still be transport authenticated and use a supported session version. An atomic version change cannot bypass the required encryption/decryption branch.
+
+The unconditional application-level refusal was removed after adding enforcement in the real media paths. This restores the connection path; it does not establish live Discord interoperability or audio-device quality. Stage and direct-message calls remain unsupported, and participant UI/device recovery remain unfinished.
+
+Focused offline vendor tests exercise the actual mixer packet builder for absent/unready sessions and disallowed versions, the receive pre-decode gate for plaintext/unauthenticated/truncated envelopes, and the version policy used by initial and transition handling. These are not a complete two-party Songbird gateway/MLS integration fixture. Existing native libdave tests exercise a separate implementation and do not prove Songbird interoperability. `resources/loop.wav` is a generated synthetic tone solely to compile upstream's test module; no upstream audio recording is copied.
+
+`core/vendor/songbird/PANECORD.patch` records source changes against the pinned registry crate for review. The full corresponding source and license are included in the repository.

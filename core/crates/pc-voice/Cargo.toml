@@ -13,7 +13,7 @@ async-trait = "0.1"
 tokio = { version = "1", features = ["rt", "sync", "time", "macros", "net"] }
 url = "2"
 symphonia-core = "0.5"
-songbird = { version = "=0.6.1", default-features = false, features = ["driver", "gateway", "receive", "rustls", "tungstenite"] }
+songbird = { version = "=0.6.1", default-features = false, features = ["driver", "gateway", "receive", "rustls", "tungstenite", "panecord-require-dave"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["test-util"] }

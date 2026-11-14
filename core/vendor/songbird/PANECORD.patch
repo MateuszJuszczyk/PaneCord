@@ -1,0 +1,174 @@
+--- a/src/config.rs
++++ b/src/config.rs
+@@ -364,0 +365 @@
++    #[allow(dead_code)] // Standalone driver does not instantiate an integration manager.
+@@ -382,0 +384 @@
++    #[allow(dead_code)] // Standalone driver does not instantiate an integration manager.
+--- a/src/driver/connection/mod.rs
++++ b/src/driver/connection/mod.rs
+@@ -375,0 +376,5 @@
++                #[cfg(feature = "panecord-require-dave")]
++                if !crate::driver::dave_version_supported(desc.dave_protocol_version) {
++                    return Err(Error::CryptoModeInvalid);
++                }
++
+--- a/src/driver/mod.rs
++++ b/src/driver/mod.rs
+@@ -357,0 +358,14 @@
++
++#[cfg(feature = "panecord-require-dave")]
++pub(crate) fn dave_version_supported(version: u16) -> bool {
++    version != 0 && version <= davey::DAVE_PROTOCOL_VERSION
++}
++#[cfg(all(test, feature = "panecord-require-dave"))]
++mod panecord_tests {
++    #[test]
++    fn negotiated_and_transition_versions_reject_plaintext_and_unknown() {
++        assert!(!super::dave_version_supported(0));
++        assert!(super::dave_version_supported(davey::DAVE_PROTOCOL_VERSION));
++        assert!(!super::dave_version_supported(davey::DAVE_PROTOCOL_VERSION + 1));
++    }
++}
+--- a/src/driver/scheduler/idle.rs
++++ b/src/driver/scheduler/idle.rs
+@@ -6,2 +5,0 @@
+-
+-use crate::constants::*;
+--- a/src/driver/tasks/mixer/mod.rs
++++ b/src/driver/tasks/mixer/mod.rs
+@@ -647,2 +647,14 @@
+-        if conn.dave_protocol_version.load(Ordering::Relaxed) != 0 {
+-            if let Some(ref mut dave_session) = *conn.dave_session.write().unwrap() {
++        #[cfg(feature = "panecord-require-dave")]
++        if conn.dave_protocol_version.load(Ordering::Relaxed) == 0
++            || conn.dave_protocol_version.load(Ordering::Relaxed) > davey::DAVE_PROTOCOL_VERSION
++        {
++            return Ok(0);
++        }
++
++        if cfg!(feature = "panecord-require-dave") || conn.dave_protocol_version.load(Ordering::Relaxed) != 0 {
++            let mut session_guard = conn.dave_session.write().unwrap();
++            #[cfg(feature = "panecord-require-dave")]
++            if !session_guard.as_ref().is_some_and(|s| s.is_ready()) {
++                return Ok(0);
++            }
++            if let Some(ref mut dave_session) = *session_guard {
+@@ -884,0 +897,18 @@
++
++#[cfg(all(test, feature = "panecord-require-dave"))]
++mod panecord_tests {
++    use super::*;
++    #[tokio::test]
++    async fn actual_packet_builder_suppresses_missing_unready_and_zero_dave() {
++        let (mut mixer, _listeners) = Mixer::mock(tokio::runtime::Handle::current(), false);
++        let mut packet = vec![0; 4096];
++        // A newly created MLS session has no negotiated group and cannot send.
++        assert_eq!(mixer.prep_packet(MixType::Passthrough(3), &mut packet).unwrap(), 0);
++        *mixer.conn_active.as_mut().unwrap().dave_session.write().unwrap() = None;
++        assert_eq!(mixer.prep_packet(MixType::Passthrough(3), &mut packet).unwrap(), 0);
++        for version in [0, u16::MAX] {
++            mixer.conn_active.as_ref().unwrap().dave_protocol_version.store(version, Ordering::Relaxed);
++            assert_eq!(mixer.prep_packet(MixType::Passthrough(3), &mut packet).unwrap(), 0);
++        }
++    }
++}
+--- a/src/driver/tasks/udp_rx/mod.rs
++++ b/src/driver/tasks/udp_rx/mod.rs
+@@ -204,0 +205,5 @@
++                    #[cfg(feature = "panecord-require-dave")]
++                    if !dave_frame_allowed(self.dave_protocol_version.load(Ordering::Acquire), decrypted, body)
++                    {
++                        return;
++                    }
+@@ -206 +211 @@
+-                        && self.dave_protocol_version.load(Ordering::Relaxed) != 0
++                        && (cfg!(feature = "panecord-require-dave") || self.dave_protocol_version.load(Ordering::Relaxed) != 0)
+@@ -358,0 +364,25 @@
++
++#[cfg(feature = "panecord-require-dave")]
++fn dave_frame_allowed(version: u16, authenticated: bool, body: &[u8]) -> bool {
++    crate::driver::dave_version_supported(version) && authenticated && (body == crate::constants::SILENT_FRAME || (body.len() >= 11 && body[body.len() - DAVE_MAGIC_MARKER.len()..] == DAVE_MAGIC_MARKER))
++}
++#[cfg(all(test, feature = "panecord-require-dave"))]
++mod panecord_tests {
++    use super::*;
++    #[test]
++    fn receive_gate_rejects_plain_opus_and_unauthenticated_envelopes() {
++        let mut frame = vec![0; 11];
++        let end = frame.len();
++        frame[end - DAVE_MAGIC_MARKER.len()..].copy_from_slice(&DAVE_MAGIC_MARKER);
++        assert!(dave_frame_allowed(davey::DAVE_PROTOCOL_VERSION, true, &frame));
++        assert!(!dave_frame_allowed(0, true, &frame));
++        assert!(!dave_frame_allowed(u16::MAX, true, &frame));
++        assert!(!dave_frame_allowed(davey::DAVE_PROTOCOL_VERSION, false, &frame));
++        for len in 0..11 { assert!(!dave_frame_allowed(davey::DAVE_PROTOCOL_VERSION, true, &frame[..len])); }
++        assert!(dave_frame_allowed(davey::DAVE_PROTOCOL_VERSION, true, &crate::constants::SILENT_FRAME));
++        assert!(!dave_frame_allowed(davey::DAVE_PROTOCOL_VERSION, false, &crate::constants::SILENT_FRAME));
++        assert!(!dave_frame_allowed(davey::DAVE_PROTOCOL_VERSION, true, &[0xf8,0xff,0xff]));
++        frame[end-1] ^= 1;
++        assert!(!dave_frame_allowed(davey::DAVE_PROTOCOL_VERSION, true, &frame));
++    }
++}
+--- a/src/driver/tasks/ws.rs
++++ b/src/driver/tasks/ws.rs
+@@ -300,0 +301,6 @@
++                #[cfg(feature = "panecord-require-dave")]
++                if !crate::driver::dave_version_supported(ev.protocol_version) {
++                    self.dave_protocol_version.store(0, Ordering::Release);
++                    self.dave_pending_transitions.clear();
++                    return Err(WsError::DaveRequired);
++                }
+@@ -306,0 +313 @@
++                    #[cfg(not(feature = "panecord-require-dave"))]
+@@ -322 +329,8 @@
+-            GatewayEvent::DavePrepareEpoch(ev) if ev.epoch == 1 => {
++            GatewayEvent::DavePrepareEpoch(ev) => {
++                #[cfg(feature = "panecord-require-dave")]
++                if !crate::driver::dave_version_supported(ev.protocol_version) {
++                    self.dave_protocol_version.store(0, Ordering::Release);
++                    self.dave_pending_transitions.clear();
++                    return Err(WsError::DaveRequired);
++                }
++                if ev.epoch != 1 { return Ok(()); }
+@@ -328,0 +343,2 @@
++                        #[cfg(feature = "panecord-require-dave")]
++                        { self.dave_protocol_version.store(0, Ordering::Release); return Err(WsError::DaveRequired); }
+@@ -495,0 +512 @@
++            #[cfg(not(feature = "panecord-require-dave"))]
+@@ -506,0 +524,7 @@
++        #[cfg(feature = "panecord-require-dave")]
++        if !crate::driver::dave_version_supported(new_version) {
++            self.dave_protocol_version.store(0, Ordering::Release);
++            self.dave_pending_transitions.clear();
++            return;
++        }
++        #[cfg(not(feature = "panecord-require-dave"))]
+@@ -512,0 +537 @@
++        #[cfg(not(feature = "panecord-require-dave"))]
+@@ -531,0 +557,2 @@
++        #[cfg(feature = "panecord-require-dave")]
++        WsError::DaveRequired => false,
+@@ -557,0 +585,8 @@
++
++#[cfg(all(test, feature = "panecord-require-dave"))]
++mod panecord_tests {
++    #[test]
++    fn policy_rejection_is_terminal_not_a_resume_request() {
++        assert!(!super::ws_error_is_not_final(&crate::ws::Error::DaveRequired));
++    }
++}
+--- a/src/ws.rs
++++ b/src/ws.rs
+@@ -95,0 +96,2 @@
++    #[cfg(feature = "panecord-require-dave")]
++    DaveRequired,
+@@ -148 +150 @@
+-                    debug!("Unexpected JSON: {e}. Payload: {payload}");
++                    debug!("Unexpected voice JSON (payload omitted): {e}");
+@@ -173 +175 @@
+-                        debug!("Unexpected JSON: {e}. Payload: {text}");
++                        debug!("Unexpected voice JSON (payload omitted): {e}");
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -49,0 +50 @@
++panecord-require-dave = []

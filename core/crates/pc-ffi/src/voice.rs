@@ -54,6 +54,12 @@ impl VoiceCoordinator {
     pub(crate) fn reset(&self) {
         Self::clear(&mut self.state.lock().unwrap());
     }
+    fn reset_if_generation(&self, generation: u64) {
+        let mut state = self.state.lock().unwrap();
+        if state.generation == generation {
+            Self::clear(&mut state);
+        }
+    }
     fn join(self: &Arc<Self>, guild: u64, channel: u64, user: u64) {
         let mut s = self.state.lock().unwrap();
         Self::clear(&mut s);
@@ -277,12 +283,15 @@ impl PaneClient {
         Ok(())
     }
     pub async fn leave_voice(&self) -> Result<(), CoreError> {
-        let sender = {
+        let (sender, generation) = {
             let lifecycle = self.lifecycle.lock().unwrap();
-            lifecycle.session.as_ref().map(|s| s.voice_commands.clone())
+            (
+                lifecycle.session.as_ref().map(|s| s.voice_commands.clone()),
+                self.voice.snapshot().generation,
+            )
         };
         let Some(sender) = sender else {
-            self.voice.reset();
+            self.voice.reset_if_generation(generation);
             return Ok(());
         };
         let permit = sender
@@ -291,6 +300,10 @@ impl PaneClient {
             .map_err(|_| invalid("Voice command queue unavailable"))?;
         let lifecycle = self.lifecycle.lock().unwrap();
         let snapshot = self.voice.snapshot();
+        // A join may have replaced this call while queue capacity was awaited.
+        if snapshot.generation != generation {
+            return Ok(());
+        }
         if let (Some(session), Some(guild)) = (&lifecycle.session, snapshot.guild)
             && session.voice_commands.same_channel(&sender)
         {
@@ -301,7 +314,7 @@ impl PaneClient {
                 snapshot.deafened,
             )]);
         }
-        self.voice.reset();
+        self.voice.reset_if_generation(generation);
         Ok(())
     }
     pub fn set_voice_controls(&self, muted: bool, deafened: bool) -> Result<(), CoreError> {
@@ -425,6 +438,30 @@ mod tests {
             assert_ne!(snapshot.generation, generation);
             assert_eq!(snapshot.phase, "idle");
         }
+    }
+    #[test]
+    fn queued_leave_does_not_clear_replacement_join() {
+        rt().block_on(async {
+            let coordinator = Arc::new(VoiceCoordinator::default());
+            coordinator.join(1, 2, 3);
+            let generation = coordinator.snapshot().generation;
+            let (sender, mut receiver) = tokio::sync::mpsc::channel::<()>(1);
+            sender.send(()).await.unwrap();
+            let pending = sender.reserve();
+            tokio::pin!(pending);
+            assert!(
+                tokio::time::timeout(std::time::Duration::from_millis(10), &mut pending)
+                    .await
+                    .is_err()
+            );
+            coordinator.join(1, 4, 3);
+            receiver.recv().await;
+            let permit = pending.await.unwrap();
+            coordinator.reset_if_generation(generation);
+            drop(permit);
+            assert_eq!(coordinator.snapshot().channel, Some(4));
+            coordinator.reset();
+        });
     }
     #[test]
     fn validates_known_guild_voice_channel() {

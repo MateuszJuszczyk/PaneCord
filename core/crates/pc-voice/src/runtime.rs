@@ -133,6 +133,11 @@ impl VoiceRuntime {
         if info.session.expose().is_empty() || info.token.expose().is_empty() {
             return Err(Error::InvalidConnection);
         }
+        nz(info.guild)?;
+        nz(info.channel)?;
+        nz(info.user)?;
+        // The patched dependency enforces nonzero supported DAVE negotiation and
+        // gates both media paths until a real MLS session is ready.
         let connection = SongbirdInfo {
             guild_id: GuildId(nz(info.guild)?),
             channel_id: ChannelId(nz(info.channel)?),
