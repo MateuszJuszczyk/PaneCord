@@ -666,14 +666,24 @@ public final class AppModel {
             && thread.parentID == parent && thread.guildID == guild
             && visibilityByGuild[guild]?[thread.id] != .denied
     }
-    /// HTTP acceptance does not establish membership; the list refreshes from the server.
-    @discardableResult func setThreadMembership(_ thread: Channel, parent: Snowflake, guild: Snowflake, join: Bool) async -> Bool {
+    enum ThreadAction: Equatable { case membership(Bool), rename(String), archive(Bool) }
+    /// HTTP acceptance never replaces authoritative thread-list state.
+    @discardableResult func performThreadAction(_ action: ThreadAction, thread: Channel, parent: Snowflake, guild: Snowflake) async -> Bool {
         guard canChangeThreadMembership(thread, parent: parent, guild: guild), threadActions[thread.id] != .pending,
               threadActions.count < 500 || threadActions[thread.id] != nil else { return false }
+        switch action {
+        case .rename(let name): guard (1...100).contains(name.unicodeScalars.count) else { return false }
+        case .archive(let archived): guard let current = thread.threadArchived, current != archived else { return false }
+        case .membership: break
+        }
         let epoch = resetGeneration, selection = selectionGeneration
         threadActions[thread.id] = .pending
         do {
-            try await service.setThreadMembership(thread, parent: parent, guild: guild, join: join)
+            switch action {
+            case .membership(let join): try await service.setThreadMembership(thread, parent: parent, guild: guild, join: join)
+            case .rename(let name): _ = try await service.editThread(thread, parent: parent, guild: guild, name: name, archived: nil)
+            case .archive(let value): _ = try await service.editThread(thread, parent: parent, guild: guild, name: nil, archived: value)
+            }
             guard resetGeneration == epoch, selectionGeneration == selection else { return false }
             try Task.checkCancellation()
             threadActions[thread.id] = .accepted
@@ -684,6 +694,9 @@ public final class AppModel {
             else { threadActions[thread.id] = .failed(ServiceErrorMessage.text(error)) }
             return false
         }
+    }
+    @discardableResult func setThreadMembership(_ thread: Channel, parent: Snowflake, guild: Snowflake, join: Bool) async -> Bool {
+        await performThreadAction(.membership(join), thread: thread, parent: parent, guild: guild)
     }
 
     public func openThread(_ thread: Channel, parent: Snowflake, guild: Snowflake) async {

@@ -125,6 +125,7 @@ public enum ThreadChannelKind: UInt32, Hashable, Sendable {
 
 public struct Channel: Identifiable, Hashable, Sendable {
     public var threadKind: ThreadChannelKind? = nil
+    public var threadArchived: Bool? = nil
     public let id: Snowflake
     public var guildID: Snowflake
     public var name: String
@@ -136,8 +137,8 @@ public struct Channel: Identifiable, Hashable, Sendable {
     public var mentionCount: Int
     public var isNSFW: Bool
     public var latestMessageID: Snowflake? = nil
-    public init(id: Snowflake, guildID: Snowflake, name: String, kind: ChannelKind, parentID: Snowflake? = nil, position: Int, topic: String? = nil, hasUnread: Bool = false, mentionCount: Int = 0, isNSFW: Bool = false, threadKind: ThreadChannelKind? = nil) {
-        self.threadKind = threadKind
+    public init(id: Snowflake, guildID: Snowflake, name: String, kind: ChannelKind, parentID: Snowflake? = nil, position: Int, topic: String? = nil, hasUnread: Bool = false, mentionCount: Int = 0, isNSFW: Bool = false, threadKind: ThreadChannelKind? = nil, threadArchived: Bool? = nil) {
+        self.threadKind = threadKind; self.threadArchived = threadArchived
         self.id = id; self.guildID = guildID; self.name = name; self.kind = kind; self.parentID = parentID
         self.position = position; self.topic = topic; self.hasUnread = hasUnread; self.mentionCount = mentionCount; self.isNSFW = isNSFW
     }

@@ -182,6 +182,8 @@ pub struct ArchivedThread {
 #[derive(Debug, serde::Deserialize)]
 pub struct ArchivedThreadMetadata {
     #[serde(default)]
+    pub archived: Option<bool>,
+    #[serde(default)]
     pub archive_timestamp: Option<String>,
 }
 

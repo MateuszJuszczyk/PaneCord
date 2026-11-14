@@ -97,6 +97,7 @@ public actor CoreDiscordClient: DiscordClientService {
                                   parentID: value.parentId, position: value.position.map { Int(clamping: $0) } ?? Int.max,
                                   topic: value.topic, isNSFW: value.nsfw ?? false)
             channel.threadKind = value.kind.flatMap { ThreadChannelKind(rawValue: UInt32(clamping: $0)) }
+            channel.threadArchived = value.threadMetadata?.archived
             channel.latestMessageID = value.lastMessageId
             if isThread { threads.append(channel) } else { channels.append(channel) }
         }
@@ -132,8 +133,18 @@ public actor CoreDiscordClient: DiscordClientService {
         }
         return ArchivedThreadPage(threads: page.threads.map { entry in
             let c = entry.channel
-            return ArchivedThreadEntry(channel: Channel(id: c.id, guildID: guild, name: c.name, kind: .text, parentID: c.parentId, position: Int(c.position), topic: c.topic, threadKind: ThreadChannelKind(rawValue: UInt32(c.kind))), archiveTimestamp: entry.archiveTimestamp)
+            return ArchivedThreadEntry(channel: Channel(id: c.id, guildID: guild, name: c.name, kind: .text, parentID: c.parentId, position: Int(c.position), topic: c.topic, threadKind: ThreadChannelKind(rawValue: UInt32(c.kind)), threadArchived: c.threadArchived), archiveTimestamp: entry.archiveTimestamp)
         }, hasMore: page.hasMore)
+    }
+    public func editThread(_ thread: Channel, parent: Snowflake, guild: Snowflake, name: String?, archived: Bool?) async throws -> Channel {
+        guard parent != 0, guild != 0, thread.id != parent, thread.id != 0,
+              thread.guildID == guild, thread.parentID == parent, let kind = thread.threadKind,
+              (name != nil) != (archived != nil) else { throw DiscordServiceError.unknownChannel }
+        let c = try await client.editThread(thread: thread.id, kind: kind.rawValue, name: name, archived: archived)
+        guard c.id == thread.id, [10,11,12].contains(c.kind), c.parentId == nil || c.parentId == parent,
+              c.guildId == nil || c.guildId == guild else { throw DiscordServiceError.unknownChannel }
+        return Channel(id: c.id, guildID: guild, name: c.name, kind: .text, parentID: c.parentId ?? parent,
+                       position: Int(c.position), topic: c.topic, threadKind: ThreadChannelKind(rawValue: UInt32(c.kind)), threadArchived: c.threadArchived)
     }
     public func setThreadMembership(_ thread: Channel, parent: Snowflake, guild: Snowflake, join: Bool) async throws {
         guard parent != 0, guild != 0, thread.id != parent, thread.id != 0,
@@ -142,7 +153,7 @@ public actor CoreDiscordClient: DiscordClientService {
     }
     public func activeThreads(guild: Snowflake, parent: Snowflake) async throws -> [Channel] {
         try await client.activeThreads(guild: guild, parent: parent).map { c in
-            Channel(id: c.id, guildID: guild, name: c.name, kind: .text, parentID: c.parentId, position: Int(c.position), topic: c.topic, threadKind: ThreadChannelKind(rawValue: UInt32(c.kind)))
+            Channel(id: c.id, guildID: guild, name: c.name, kind: .text, parentID: c.parentId, position: Int(c.position), topic: c.topic, threadKind: ThreadChannelKind(rawValue: UInt32(c.kind)), threadArchived: c.threadArchived)
         }
     }
     public func relationships() async -> [RelationshipEntry] {

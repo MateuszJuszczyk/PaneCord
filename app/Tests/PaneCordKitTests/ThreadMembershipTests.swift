@@ -19,6 +19,12 @@ private actor MembershipFixture: DiscordClientService {
         if fail { throw DiscordServiceError.sendFailed("Request failed; membership may be unchanged.") }
         try await base.setThreadMembership(thread, parent: parent, guild: guild, join: join)
     }
+    func editThread(_ thread: Channel, parent: Snowflake, guild: Snowflake, name: String?, archived: Bool?) async throws -> Channel {
+        calls += 1
+        if hold { await withCheckedContinuation { held = $0; entered?.resume(); entered = nil } }
+        if fail { throw DiscordServiceError.sendFailed("Request failed; thread may be unchanged.") }
+        return try await base.editThread(thread, parent: parent, guild: guild, name: name, archived: archived)
+    }
     func activeThreads(guild: Snowflake, parent: Snowflake) async throws -> [Channel] { try await base.activeThreads(guild: guild, parent: parent) }
     func currentUser() async throws -> User { try await base.currentUser() }
     func guilds() async throws -> [GuildNode] { try await base.guilds() }
@@ -68,20 +74,59 @@ private actor MembershipFixture: DiscordClientService {
         #expect(await service.base.mockThreadMembership(thread.id) == nil)
     }
     @Test func lateCompletionCannotPublishAfterResetSelectionOrCancellation() async throws {
-        for reason in ["reset", "selection", "cancel"] {
+        for action: AppModel.ThreadAction in [.membership(true), .rename("updated"), .archive(true)] {
+            for reason in ["reset", "selection", "cancel"] {
+                let service = MembershipFixture()
+                let (model, parent, thread) = try await setup(service)
+                await service.setup(hold: true)
+                let task = Task { await model.performThreadAction(action, thread: thread, parent: parent.id, guild: parent.guildID) }
+                await service.wait()
+                switch reason {
+                case "reset": model.handleSessionReset()
+                case "selection": await model.select(scope: .home)
+                default: task.cancel()
+                }
+                await service.release()
+                #expect(await task.value == false)
+                #expect(model.threadActions[thread.id] == nil)
+            }
+        }
+    }
+    @Test func renameArchiveAndUnarchiveRefreshFromMockWithoutOptimisticMutation() async throws {
+        let service = MembershipFixture()
+        let (model, parent, thread) = try await setup(service)
+        #expect(thread.threadArchived == false)
+        for invalid in ["", String(repeating: "x", count: 101), String(repeating: "e\u{301}", count: 51)] {
+            #expect(await model.performThreadAction(.rename(invalid), thread: thread, parent: parent.id, guild: parent.guildID) == false)
+        }
+        var unknown = thread; unknown.threadArchived = nil
+        #expect(await model.performThreadAction(.archive(true), thread: unknown, parent: parent.id, guild: parent.guildID) == false)
+        #expect(await service.count() == 0)
+        #expect(await model.performThreadAction(.rename("New name"), thread: thread, parent: parent.id, guild: parent.guildID))
+        let renamed = try #require(try await service.activeThreads(guild: parent.guildID, parent: parent.id).first)
+        #expect(renamed.name == "New name")
+        #expect(thread.name == "example-thread")
+        #expect(await model.performThreadAction(.archive(true), thread: renamed, parent: parent.id, guild: parent.guildID))
+        #expect(try await service.activeThreads(guild: parent.guildID, parent: parent.id).isEmpty)
+        let archive = try await service.base.archivedThreads(guild: parent.guildID, parent: parent.id, kind: .publicArchive, before: nil, limit: 50)
+        let archived = try #require(archive.threads.first { $0.channel.id == thread.id }?.channel)
+        #expect(archived.threadArchived == true)
+        #expect(await model.performThreadAction(.archive(false), thread: archived, parent: parent.id, guild: parent.guildID))
+        let active = try #require(try await service.activeThreads(guild: parent.guildID, parent: parent.id).first)
+        #expect(active.threadArchived == false)
+        #expect(active.name == "New name")
+        #expect(await service.count() == 3)
+    }
+    @Test func editFailureIsVisibleAndNeverRetried() async throws {
+        for action: AppModel.ThreadAction in [.rename("updated"), .archive(true)] {
             let service = MembershipFixture()
             let (model, parent, thread) = try await setup(service)
-            await service.setup(hold: true)
-            let task = Task { await model.setThreadMembership(thread, parent: parent.id, guild: parent.guildID, join: true) }
-            await service.wait()
-            switch reason {
-            case "reset": model.handleSessionReset()
-            case "selection": await model.select(scope: .home)
-            default: task.cancel()
-            }
-            await service.release()
-            #expect(await task.value == false)
-            #expect(model.threadActions[thread.id] == nil)
+            await service.setup(fail: true)
+            #expect(await model.performThreadAction(action, thread: thread, parent: parent.id, guild: parent.guildID) == false)
+            guard case .failed = model.threadActions[thread.id] else { Issue.record("Expected edit error"); continue }
+            #expect(await service.count() == 1)
+            let current = try #require(try await service.activeThreads(guild: parent.guildID, parent: parent.id).first)
+            #expect(current == thread)
         }
     }
     @Test func mockJoinedPrivateArchiveRefreshReflectsLeave() async throws {

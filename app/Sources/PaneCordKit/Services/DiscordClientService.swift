@@ -26,6 +26,7 @@ public protocol DiscordClientService: Sendable {
     func archivedThreads(guild: Snowflake, parent: Snowflake, kind: ThreadListKind, before: String?, limit: Int) async throws -> ArchivedThreadPage
     func activeThreads(guild: Snowflake, parent: Snowflake) async throws -> [Channel]
     func setThreadMembership(_ thread: Channel, parent: Snowflake, guild: Snowflake, join: Bool) async throws
+    func editThread(_ thread: Channel, parent: Snowflake, guild: Snowflake, name: String?, archived: Bool?) async throws -> Channel
     func readChannelNotifications(guild: Snowflake, channel: Snowflake) async throws -> ChannelNotificationSettings
     func updateChannelNotifications(guild: Snowflake, channel: Snowflake, messageNotifications: UInt64?, muted: Bool?) async throws -> ChannelNotificationSettings
     func pins(channel: Snowflake) async throws -> [Message]
@@ -57,6 +58,7 @@ public extension DiscordClientService {
     func archivedThreads(guild: Snowflake, parent: Snowflake, kind: ThreadListKind, before: String?, limit: Int) async throws -> ArchivedThreadPage { throw MessageSearchError.notImplemented }
     func activeThreads(guild: Snowflake, parent: Snowflake) async throws -> [Channel] { [] }
     func setThreadMembership(_ thread: Channel, parent: Snowflake, guild: Snowflake, join: Bool) async throws { throw MessageSearchError.notImplemented }
+    func editThread(_ thread: Channel, parent: Snowflake, guild: Snowflake, name: String?, archived: Bool?) async throws -> Channel { throw MessageSearchError.notImplemented }
     func pins(channel: Snowflake) async throws -> [Message] { throw MessageSearchError.notImplemented }
     func accountPresentation() async -> AccountPresentation? { nil }
     func knownUsers(ids: [Snowflake]) async -> [User] { [] }

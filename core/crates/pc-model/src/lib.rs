@@ -78,6 +78,8 @@ pub struct Guild {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Channel {
+    #[serde(default)]
+    pub thread_metadata: Option<ChannelThreadMetadata>,
     pub id: Snowflake,
     #[serde(rename = "type")]
     pub kind: ChannelType,
@@ -93,6 +95,11 @@ pub struct Channel {
     pub topic: Option<String>,
     #[serde(default)]
     pub recipients: Vec<User>,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChannelThreadMetadata {
+    #[serde(default)]
+    pub archived: Option<bool>,
 }
 /// Lists that skip elements which fail to parse, so one unknown shape never drops a whole message.
 pub mod lenient {

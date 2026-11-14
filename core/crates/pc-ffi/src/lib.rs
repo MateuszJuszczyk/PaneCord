@@ -1187,6 +1187,41 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// One explicit edit at a time. Server permissions and response are authoritative.
+    pub async fn edit_thread(
+        &self,
+        thread: u64,
+        kind: u32,
+        name: Option<String>,
+        archived: Option<bool>,
+    ) -> Result<AccountChannel, CoreError> {
+        if thread == 0 || ![10, 11, 12].contains(&kind) || name.is_some() == archived.is_some() {
+            return Err(CoreError::InvalidState {
+                message: "Expected one edit for a thread".into(),
+            });
+        }
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            let result = match (name, archived) {
+                (Some(name), None) => rest.rename_thread(thread, &name).await,
+                (None, Some(value)) => rest.archive_thread(thread, value).await,
+                _ => unreachable!(),
+            };
+            result.map(Into::into).map_err(|error| match error {
+                pc_http::thread_actions::ThreadActionError::InvalidInput => {
+                    CoreError::InvalidState {
+                        message: "Invalid thread edit".into(),
+                    }
+                }
+                pc_http::thread_actions::ThreadActionError::Http(error) => {
+                    rest_error(error, &changes)
+                }
+            })
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     pub async fn active_threads(
         &self,
         guild: u64,
@@ -2050,11 +2085,15 @@ impl From<pc_http::ArchivedThreadsPage> for ArchivedThreadPageView {
             threads: page
                 .threads
                 .into_iter()
-                .map(|thread| ArchivedThreadView {
-                    channel: thread.channel.into(),
-                    archive_timestamp: thread
-                        .thread_metadata
-                        .and_then(|metadata| metadata.archive_timestamp),
+                .map(|thread| {
+                    let mut channel: AccountChannel = thread.channel.into();
+                    if let Some(metadata) = thread.thread_metadata.as_ref() {
+                        channel.thread_archived = metadata.archived.or(channel.thread_archived);
+                    }
+                    ArchivedThreadView {
+                        channel,
+                        archive_timestamp: thread.thread_metadata.and_then(|m| m.archive_timestamp),
+                    }
                 })
                 .collect(),
         }
@@ -2062,6 +2101,7 @@ impl From<pc_http::ArchivedThreadsPage> for ArchivedThreadPageView {
 }
 #[derive(Clone, uniffi::Record)]
 pub struct AccountChannel {
+    pub thread_archived: Option<bool>,
     pub last_message_id: Option<u64>,
     pub id: u64,
     pub guild_id: Option<u64>,
@@ -2075,6 +2115,7 @@ pub struct AccountChannel {
 impl From<pc_model::Channel> for AccountChannel {
     fn from(v: pc_model::Channel) -> Self {
         Self {
+            thread_archived: v.thread_metadata.and_then(|m| m.archived),
             last_message_id: None,
             id: v.id.0,
             guild_id: v.guild_id.map(|v| v.0),
@@ -2207,6 +2248,7 @@ fn project_account(snapshot: &pc_account::AccountSnapshot) -> AccountProjection 
         .iter()
         .filter_map(|c| {
             Some(AccountChannel {
+                thread_archived: None,
                 last_message_id: c.last_message_id.as_ref().and_then(|id| id.parse().ok()),
                 id: c.id.parse().ok()?,
                 guild_id: None,
@@ -2551,6 +2593,102 @@ mod tests {
                 .await,
             Err(CoreError::InvalidState { .. })
         ));
+    }
+    struct ThreadEditHttp {
+        requests: Mutex<Vec<HttpRequest>>,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for ThreadEditHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            let body: serde_json::Value =
+                serde_json::from_slice(request.body.as_ref().unwrap()).unwrap();
+            let name = body
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("original");
+            let archived = body
+                .get("archived")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            self.requests.lock().unwrap().push(request);
+            Ok(HttpResponse { status: 200, headers: vec![], body: serde_json::to_vec(&serde_json::json!({"id":"3","parent_id":"1","guild_id":"2","type":11,"name":name,"thread_metadata":{"archived":archived}})).unwrap() })
+        }
+    }
+    #[tokio::test]
+    async fn thread_edit_bridge_validates_partial_payloads_and_projects_archive_state() {
+        let http = Arc::new(ThreadEditHttp {
+            requests: Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        for (id, kind, name, archived) in [
+            (0, 11, Some("x".into()), None),
+            (3, 0, Some("x".into()), None),
+            (3, 11, None, None),
+            (3, 11, Some("x".into()), Some(true)),
+            (3, 11, Some("".into()), None),
+        ] {
+            assert!(client.edit_thread(id, kind, name, archived).await.is_err());
+        }
+        assert!(http.requests.lock().unwrap().is_empty());
+        let result = client
+            .edit_thread(3, 11, Some("renamed".into()), None)
+            .await
+            .unwrap();
+        assert_eq!(result.name, "renamed");
+        assert_eq!(result.thread_archived, Some(false));
+        assert_eq!(
+            client
+                .edit_thread(3, 11, None, Some(true))
+                .await
+                .unwrap()
+                .thread_archived,
+            Some(true)
+        );
+        assert_eq!(
+            client
+                .edit_thread(3, 11, None, Some(false))
+                .await
+                .unwrap()
+                .thread_archived,
+            Some(false)
+        );
+        {
+            let requests = http.requests.lock().unwrap();
+            assert_eq!(requests.len(), 3);
+            for (request, expected) in requests.iter().zip([
+                serde_json::json!({"name":"renamed"}),
+                serde_json::json!({"archived":true}),
+                serde_json::json!({"archived":false}),
+            ]) {
+                assert_eq!(request.method, "PATCH");
+                assert!(request.url.ends_with("/channels/3"));
+                assert_eq!(
+                    serde_json::from_slice::<serde_json::Value>(request.body.as_ref().unwrap())
+                        .unwrap(),
+                    expected
+                );
+            }
+        }
+        client.shutdown(false).await;
+        let page: pc_http::ArchivedThreadsPage = serde_json::from_value(serde_json::json!({"threads":[{"id":"3","type":11,"thread_metadata":{"archived":true,"archive_timestamp":"2026-01-01"}}],"has_more":false})).unwrap();
+        let view: ArchivedThreadPageView = page.into();
+        assert_eq!(view.threads[0].channel.thread_archived, Some(true));
+        let unknown: AccountChannel =
+            serde_json::from_value::<pc_model::Channel>(serde_json::json!({"id":"3","type":11}))
+                .unwrap()
+                .into();
+        assert_eq!(unknown.thread_archived, None);
     }
     struct ThreadFailureHttp {
         status: Option<u16>,

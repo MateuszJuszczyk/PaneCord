@@ -10,6 +10,9 @@ struct ThreadsView: View {
     @State private var membershipTasks: [Snowflake: Task<Void, Never>] = [:]
     @State private var leaving: Channel?
     @State private var confirmLeave = false
+    @State private var renaming: Channel?
+    @State private var renameDraft = ""
+    @FocusState private var renameFocused: Bool
 
     init(guild: Snowflake, parent: Snowflake, service: any DiscordClientService, isPresented: Binding<Bool>) {
         _isPresented = isPresented
@@ -36,9 +39,16 @@ struct ThreadsView: View {
                                     isPresented = false
                                 }.buttonStyle(.plain).frame(maxWidth: .infinity, alignment: .leading)
                                 if model.threadActions[thread.id] == .pending {
-                                    ProgressView().controlSize(.mini).accessibilityLabel("Updating thread membership")
+                                    ProgressView().controlSize(.mini).accessibilityLabel("Updating thread")
                                 }
                                 Menu {
+                                    Button("Rename thread…") { renaming = thread; renameDraft = thread.name; renameFocused = true }
+                                    if let archived = thread.threadArchived {
+                                        Button(archived ? "Unarchive thread" : "Archive thread") { changeThread(thread, action: .archive(!archived)) }
+                                    } else {
+                                        Button("Archive status unavailable") {}.disabled(true)
+                                    }
+                                    Divider()
                                     Button("Join thread") { changeMembership(thread, join: true) }
                                     Button("Leave thread…") { leaving = thread; confirmLeave = true }
                                 } label: { Image(systemName: "ellipsis") }
@@ -46,11 +56,23 @@ struct ThreadsView: View {
                                 .accessibilityLabel("Actions for \(thread.name)")
                                 .disabled(list.loading || membershipTasks[thread.id] != nil || model.threadActions[thread.id] == .pending || !model.canChangeThreadMembership(thread, parent: list.parent, guild: list.guild))
                             }
+                            if renaming?.id == thread.id {
+                                TextField("Thread name", text: $renameDraft)
+                                    .textFieldStyle(.roundedBorder).focused($renameFocused)
+                                    .accessibilityLabel("New thread name")
+                                    .onSubmit { saveName(thread) }
+                                HStack {
+                                    Button("Cancel") { renaming = nil }
+                                    Spacer()
+                                    Button("Save name") { saveName(thread) }
+                                        .disabled(!validName || membershipTasks[thread.id] != nil || !model.canChangeThreadMembership(thread, parent: list.parent, guild: list.guild))
+                                }
+                            }
                             if let status = model.threadActions[thread.id] {
                                 switch status {
                                 case .pending: EmptyView()
                                 case .accepted:
-                                    Text("Request accepted. Membership is updated by the server.").font(.caption).foregroundStyle(.secondary)
+                                    Text("Request accepted. Showing server state.").font(.caption).foregroundStyle(.secondary)
                                 case .failed(let error):
                                     Text(error).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                                 }
@@ -87,17 +109,28 @@ struct ThreadsView: View {
         } message: {
             Text("You may need an invitation to rejoin a private thread.")
         }
+        .onChange(of: kind) { _, _ in renaming = nil }
         .onDisappear {
             list.cancel()
             for task in membershipTasks.values { task.cancel() }
             membershipTasks = [:]
         }
     }
+    private var validName: Bool { (1...100).contains(renameDraft.unicodeScalars.count) }
+    private func saveName(_ thread: Channel) {
+        guard validName, membershipTasks[thread.id] == nil, model.canChangeThreadMembership(thread, parent: list.parent, guild: list.guild) else { return }
+        let name = renameDraft
+        renaming = nil
+        changeThread(thread, action: .rename(name))
+    }
     private func changeMembership(_ thread: Channel, join: Bool) {
+        changeThread(thread, action: .membership(join))
+    }
+    private func changeThread(_ thread: Channel, action: AppModel.ThreadAction) {
         guard membershipTasks[thread.id] == nil else { return }
         let requestedKind = kind
         membershipTasks[thread.id] = Task {
-            let accepted = await model.setThreadMembership(thread, parent: list.parent, guild: list.guild, join: join)
+            let accepted = await model.performThreadAction(action, thread: thread, parent: list.parent, guild: list.guild)
             guard !Task.isCancelled else { return }
             if accepted && kind == requestedKind { await list.reload(requestedKind) }
             membershipTasks[thread.id] = nil

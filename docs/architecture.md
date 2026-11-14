@@ -285,3 +285,6 @@ Thread mutation HTTP helpers use the shared cancellation/rate-limit gates with a
 Explicit thread membership actions cross HTTP/FFI/Core/Mock and the thread-list menu. Swift preserves wire thread kind, checks parent/guild/current selection, bounds per-selection action state and fences completion by reset/selection. HTTP acceptance triggers a list refresh without inventing a joined flag. Other thread mutations remain HTTP-only. [Contract](thread-actions.md).
 
 `PaneCordDave` locally depends on `PaneCordAudio` and exposes role-specific `VoiceSender`/`VoiceReceiver` owning codec state and retained DAVE media. One public sender is reserved per session generation; native signaling invalidates old handles. Synthetic two-peer PCM roundtrips are tested. No native device or Rust/FFI composition is implied. [Pipeline contract](native-voice-pipeline.md).
+
+
+Thread rename and archive/unarchive now share the explicit action pipeline with membership. Wire/channel and archive-list metadata preserve optional `archived` through AccountChannel/Core/Swift; unknown status disables archive mutation. AppModel fences results by session and selection and refreshes lists instead of inventing state. Create/lock remain HTTP-only. [Thread contract](thread-actions.md).

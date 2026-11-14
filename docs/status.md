@@ -211,3 +211,8 @@ Kolejna partia: Join/Leave wątków przechodzi przez FFI, Core/Mock i menu listy
 Natywny adapter ma publiczny pipeline PCM → Opus → DAVE i odwrotnie, z pojedynczym właścicielem nadawcy na generację. Pięć testów DAVE obejmuje rzeczywistą dwustronną wymianę syntetycznego PCM, manipulację, ograniczenia wejścia i nieważność starych uchwytów. Urządzenia, transport/FFI i aplikacja nie są jeszcze połączone. [Zakres](native-voice-pipeline.md).
 
 Bramka po integracji Join/Leave i pipeline'u natywnego: 193 testy Rust workspace, ścisły Clippy wszystkich targetów/funkcji, 245 testów aplikacji Swift i ponowne 4 testy członkostwa po ostatnich warunkach UI, 5 testów natywnego DAVE. Regeneracja mostka, formatowanie i whitespace checks przeszły. Mechaniczny detector UI nie zgłosił uwag; nie zastępuje to kontroli wizualnej. Zdalne CI nadal nie startuje z powodu rozliczenia/limitu GitHub Actions.
+
+
+Zmiana nazwy i Archive/Unarchive wątków są podłączone przez HTTP/FFI/Core/Mock do listy wątków. Nazwa jest edytowana inline, archiwizacja wymaga znanego stanu i odświeża listę z serwera po akceptacji. Brak danych nie staje się `false`. Tworzenie i lock pozostają HTTP-only. [Zakres i testy](thread-actions.md).
+
+Bramka rename/archive: 194 testy Rust workspace, ścisły Clippy wszystkich targetów/funkcji, 247 testów aplikacji oraz ponownie 6 testów akcji wątków po końcowych bramkach UI — wszystko przeszło. Mostek został zregenerowany. Kontrola wizualna i działania na koncie nie były wykonywane.
