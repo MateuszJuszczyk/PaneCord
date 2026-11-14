@@ -1,4 +1,5 @@
 //! Authenticated Discord REST client over an injected transport.
+pub mod thread_actions;
 use pc_transport::{Http, HttpHeader, HttpRequest, HttpResponse};
 use serde::de::DeserializeOwned;
 use std::{
@@ -700,6 +701,26 @@ impl HttpClient {
         body: Option<Vec<u8>>,
         content_type: &str,
     ) -> Result<T, Error> {
+        self.request_with_retry_policy(method, path, body, content_type, true)
+            .await
+    }
+    async fn request_once<T: DeserializeOwned>(
+        &self,
+        method: &str,
+        path: String,
+        body: Option<Vec<u8>>,
+    ) -> Result<T, Error> {
+        self.request_with_retry_policy(method, path, body, "application/json", false)
+            .await
+    }
+    async fn request_with_retry_policy<T: DeserializeOwned>(
+        &self,
+        method: &str,
+        path: String,
+        body: Option<Vec<u8>>,
+        content_type: &str,
+        retry_rate_limit: bool,
+    ) -> Result<T, Error> {
         let mut cancelled = self.cancelled.subscribe();
         if *cancelled.borrow() {
             return Err(Error::Cancelled);
@@ -707,7 +728,7 @@ impl HttpClient {
         tokio::select! {
             biased;
             _ = cancelled.wait_for(|cancelled| *cancelled) => Err(Error::Cancelled),
-            result = self.request_active(method,path,body,content_type) => result,
+            result = self.request_active(method,path,body,content_type,retry_rate_limit) => result,
         }
     }
     async fn request_active<T: DeserializeOwned>(
@@ -716,6 +737,7 @@ impl HttpClient {
         path: String,
         body: Option<Vec<u8>>,
         content_type: &str,
+        retry_rate_limit: bool,
     ) -> Result<T, Error> {
         let route = route_key(method, &path);
         let major = major_resource(&path);
@@ -767,7 +789,7 @@ impl HttpClient {
                 .await
                 .map_err(|_| Error::Transport)?;
             self.rates.lock().await.observe(&route, &major, &response);
-            if response.status == 429 && attempt < 3 {
+            if response.status == 429 && attempt < 3 && retry_rate_limit {
                 let delay = retry_delay(&response).unwrap_or(Duration::from_secs(1));
                 if delay <= Duration::from_secs(10) {
                     continue;
