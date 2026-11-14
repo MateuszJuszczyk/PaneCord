@@ -1,7 +1,7 @@
 import Foundation
 
 /// Deterministic in-memory Discord. Same `seed` + `now` ⇒ identical data.
-public actor MockDiscordClient: DiscordClientService {
+public actor MockDiscordClient: DiscordClientService, ForumClientService {
     public nonisolated let seed: UInt64
     public nonisolated let now: Date
     public nonisolated let messagesPerChannel: Int
@@ -43,7 +43,7 @@ public actor MockDiscordClient: DiscordClientService {
     func mockThreadMembership(_ id: Snowflake) -> Bool? { threadMemberships[id] }
     public func setThreadMembership(_ thread: Channel, parent: Snowflake, guild: Snowflake, join: Bool) async throws {
         guard thread.threadKind != nil, thread.parentID == parent, thread.guildID == guild, thread.id != parent,
-              (world.channels[guild] ?? []).contains(where: { $0.id == parent && $0.kind.isMessageable }),
+              (world.channels[guild] ?? []).contains(where: { $0.id == parent && ($0.kind.isMessageable || $0.kind == .forum) }),
               mockThreads(guild: guild, parent: parent).contains(where: { $0.id == thread.id }) else { throw DiscordServiceError.unknownChannel }
         try await delay()
         threadMemberships[thread.id] = join
@@ -65,7 +65,7 @@ public actor MockDiscordClient: DiscordClientService {
     private var threadNames: [Snowflake: String] = [:]
     private var threadArchives: [Snowflake: Bool] = [:]
     private func mockThreads(guild: Snowflake, parent: Snowflake) -> [Channel] {
-        guard (world.channels[guild] ?? []).contains(where: { $0.id == parent && $0.kind.isMessageable }) else { return [] }
+        guard (world.channels[guild] ?? []).contains(where: { $0.id == parent && ($0.kind.isMessageable || $0.kind == .forum) }) else { return [] }
         let baseline = [(UInt64(0x8000000000000000), "example-thread", ThreadChannelKind.public, false),
                 (UInt64(0x7000000000000000), "archived-discussion", .public, true),
                 (UInt64(0x6000000000000000), "joined-private-discussion", .private, true)].map { mask, name, kind, archived in
@@ -100,6 +100,22 @@ public actor MockDiscordClient: DiscordClientService {
     public func activeThreads(guild: Snowflake, parent: Snowflake) async throws -> [Channel] {
         try await delay()
         return mockThreads(guild: guild, parent: parent).filter { $0.threadArchived == false }
+    }
+
+    public func forumDetails(guild: UInt64, channel: UInt64) async throws -> ForumDetails {
+        try await delay()
+        guard world.channels[guild]?.contains(where: { $0.id == channel && $0.kind == .forum }) == true else { throw DiscordServiceError.unknownChannel }
+        return ForumDetails(channel: channel, guild: guild, requireTag: true, tags: [ForumTag(id: 1, name: "Discussion", moderated: false), ForumTag(id: 2, name: "Announcement", moderated: true)])
+    }
+    public func createForumPost(parent: Channel, title: String, content: String, tags: Set<UInt64>) async throws -> Channel {
+        let details = try await forumDetails(guild: parent.guildID, channel: parent.id)
+        guard details.valid(title: title, content: content, selected: tags) else { throw DiscordServiceError.unknownChannel }
+        sendSequence += 1
+        let id = UInt64(0x9000000000000000) + sendSequence
+        let post = Channel(id: id, guildID: parent.guildID, name: title, kind: .text, parentID: parent.id, position: 0, threadKind: .public, threadArchived: false)
+        createdThreads[id] = post
+        messageCache[id] = [Message(id: id, channelID: id, author: world.me, content: content, timestamp: now)]
+        return post
     }
 
     public func relationships() async -> [RelationshipEntry] {

@@ -86,7 +86,7 @@ public struct RootView: View {
                             }
                         }
                     Button("Pinned Messages", systemImage: "pin") { showingPins = true }
-                        .disabled(model.selectedChannelID == nil)
+                        .disabled(model.selectedChannelID == nil || model.selectedChannel?.kind == .forum)
                         .popover(isPresented: $showingPins, arrowEdge: .bottom) {
                             if let channel = model.selectedChannelID {
                                 PinnedMessagesView(channel: channel, service: model.service)

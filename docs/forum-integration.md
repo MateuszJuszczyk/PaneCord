@@ -1,0 +1,11 @@
+# Forum integration
+
+The sidebar opens guild forums in a dedicated post list rather than attempting to fetch message history from the parent. Active posts and the public archive use the existing bounded thread pager (500 entries, advancing archive cursors). Opening a post registers the returned thread with AppModel and displays its messages through the existing chat pipeline.
+
+The text-only composer loads the current channel metadata through HTTP/FFI, displays available tags, enforces REQUIRE_TAG, and supports up to five non-moderator tags. The bridge re-fetches metadata before mutation and validates the guild, parent type and tag set. Creation sends the title, first message and tags in one single-attempt POST; mentions are disabled in that initial message. The returned public thread must match the requested parent and guild before it is exposed to Swift. After acceptance the active list reloads and an explicit Open post action is shown. Errors advise refreshing before another attempt because ambiguous writes are never automatically replayed.
+
+The lifecycle owner deduplicates pending creation and rejects results after view cancellation. List pages and metadata loads have independent request fences. The mock stores new posts in its thread list and stores the actual first message in the thread history. Existing rename/archive/join/leave actions also accept a forum as parent.
+
+Protocol references: [Discord channel API](https://docs.discord.com/developers/resources/channel), including Start Thread in Forum or Media Channel, Forum Tag and Channel Flags; cross-checked against discord.py-self `discord/http.py` at revision `2ba64a9a997e151a9c259984e0a179b1fdf4aff4`. Official bot documentation alone does not establish user-account interoperability.
+
+Remaining: attachment-first/media channel creation, editing applied tags, tag filtering and previews/counts in the post list, moderator-tag selection based on effective permissions, standalone thread creation and explicit lock controls. Native UI appearance and real Discord account interoperability were not tested. The restricted composer intentionally does not offer moderator tags, even to moderators, until that permission path is implemented.

@@ -39,7 +39,72 @@ fn options(name: &str, archive: Option<u16>, slowmode: Option<u32>) -> serde_jso
     }
     body
 }
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct ForumTag {
+    pub id: pc_model::Snowflake,
+    pub name: String,
+    #[serde(default)]
+    pub moderated: bool,
+}
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct ForumDetails {
+    pub id: pc_model::Snowflake,
+    pub guild_id: pc_model::Snowflake,
+    #[serde(rename = "type")]
+    pub kind: u8,
+    #[serde(default)]
+    pub flags: u64,
+    #[serde(default)]
+    pub available_tags: Vec<ForumTag>,
+}
 impl HttpClient {
+    pub async fn forum_details(&self, channel: u64) -> Result<ForumDetails, ThreadActionError> {
+        if channel == 0 {
+            return Err(ThreadActionError::InvalidInput);
+        }
+        let details: ForumDetails = self
+            .request("GET", format!("/channels/{channel}"), None)
+            .await?;
+        if details.id.0 != channel || details.kind != 15 || details.guild_id.0 == 0 {
+            return Err(ThreadActionError::InvalidInput);
+        }
+        Ok(details)
+    }
+
+    /// Creates a text-only forum post. The initial message is part of the same
+    /// non-retried mutation as the thread itself.
+    pub async fn create_forum_post(
+        &self,
+        parent: u64,
+        name: &str,
+        content: &str,
+        tags: &[u64],
+    ) -> Result<pc_model::Channel, ThreadActionError> {
+        if !valid_options(parent, name, None, None)
+            || content.trim().is_empty()
+            || content.chars().count() > 2000
+            || tags.len() > 5
+            || tags.contains(&0)
+            || tags
+                .iter()
+                .enumerate()
+                .any(|(i, tag)| tags[..i].contains(tag))
+        {
+            return Err(ThreadActionError::InvalidInput);
+        }
+        let body = serde_json::json!({
+            "name": name,
+            "message": {"content": content, "allowed_mentions": {"parse": []}},
+            "applied_tags": tags.iter().map(u64::to_string).collect::<Vec<_>>()
+        });
+        Ok(self
+            .request_once(
+                "POST",
+                format!("/channels/{parent}/threads"),
+                Some(body.to_string().into_bytes()),
+            )
+            .await?)
+    }
     pub async fn create_thread_from_message(
         &self,
         parent: u64,
@@ -249,6 +314,36 @@ mod tests {
         assert_eq!(body(4), json!({"name":"new"}));
         assert_eq!(body(5), json!({"archived":false}));
         assert_eq!(body(6), json!({"locked":true}));
+    }
+    #[tokio::test]
+    async fn forum_post_sends_message_and_tags_once() {
+        let (c, f) = client(vec![response(200, json!({"id":"22","type":11}), &[])]);
+        c.create_forum_post(1, "Topic", "Hello", &[2, 3])
+            .await
+            .unwrap();
+        assert!(c.create_forum_post(1, "Topic", " ", &[]).await.is_err());
+        assert!(
+            c.create_forum_post(1, "Topic", "Hi", &[2, 2])
+                .await
+                .is_err()
+        );
+        assert!(
+            c.create_forum_post(1, "Topic", "Hi", &[1, 2, 3, 4, 5, 6])
+                .await
+                .is_err()
+        );
+        let req = f.requests.lock().unwrap();
+        assert_eq!(req.len(), 1);
+        assert_eq!(
+            req[0].1.url,
+            "https://discord.com/api/v9/channels/1/threads"
+        );
+        let body: serde_json::Value =
+            serde_json::from_slice(req[0].1.body.as_ref().unwrap()).unwrap();
+        assert_eq!(
+            body,
+            json!({"name":"Topic", "message":{"content":"Hello", "allowed_mentions":{"parse":[]}}, "applied_tags":["2", "3"]})
+        );
     }
     #[tokio::test]
     async fn errors_are_redacted_and_not_retried() {

@@ -157,7 +157,7 @@ private struct ChannelRow: View {
                 model.voice.join(guild: channel.guildID, channel: channel.id, name: channel.name)
                 return
             }
-            guard channel.kind.isMessageable else { return }
+            guard channel.kind.isMessageable || channel.kind == .forum else { return }
             Task { await model.select(channel: channel.id) }
         } label: {
             HStack(spacing: 8) {

@@ -16,6 +16,7 @@ uniffi::setup_scaffolding!();
 mod messages;
 mod voice;
 pub use voice::{VoicePcmFrame, VoiceSnapshot};
+mod forum_actions;
 mod poll_actions;
 mod poll_refresh;
 pub use messages::*;

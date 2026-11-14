@@ -17,7 +17,7 @@ public final class AppModel {
     public enum ChannelReadAction: Equatable { case idle, pending, accepted, failed }
     public private(set) var channelReadAction: ChannelReadAction = .idle
     public var canMarkSelectedChannelRead: Bool {
-        guard service.supportsReadStates, channelReadAction != .pending,
+        guard selectedChannel?.kind != .forum, service.supportsReadStates, channelReadAction != .pending,
               let id = selectedChannelID,
               let latest = selectedChannel?.latestMessageID ?? selectedPrivateChannel?.latestMessageID,
               let state = readStates.states[id], state.known,
@@ -653,6 +653,7 @@ public final class AppModel {
         guard selectionGeneration == generation else { return }
         lastChannelByScope[scope] = id
         if !service.supportsReadStates { markRead(id) }
+        guard selectedChannel?.kind != .forum else { return }
         startTypingSimulation(channel: id)
         let timeline = timeline(for: id)
         guard loadHistory else { return }
@@ -699,7 +700,7 @@ public final class AppModel {
     public private(set) var threadActions: [Snowflake: ThreadActionStatus] = [:]
 
     func canChangeThreadMembership(_ thread: Channel, parent: Snowflake, guild: Snowflake) -> Bool {
-        scope == .guild(guild) && selectedChannelID == parent && selectedChannel?.kind.isMessageable == true
+        scope == .guild(guild) && selectedChannelID == parent && (selectedChannel?.kind.isMessageable == true || selectedChannel?.kind == .forum)
             && thread.id != 0 && thread.id != parent && thread.threadKind != nil
             && thread.parentID == parent && thread.guildID == guild
             && visibilityByGuild[guild]?[thread.id] != .denied
