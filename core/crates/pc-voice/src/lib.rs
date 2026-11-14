@@ -4,6 +4,7 @@ use std::fmt;
 pub mod aead;
 pub mod control;
 pub mod driver;
+pub mod media;
 pub mod packet;
 pub mod session;
 pub mod wire;

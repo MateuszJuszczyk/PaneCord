@@ -49,6 +49,37 @@ pub trait Datagram: Send + Sync {
     async fn recv_from(&self, data: &mut [u8]) -> Result<(usize, SocketAddr), TransportError>;
 }
 
+/// Real, cancellation-safe UDP adapter. Own one socket per voice generation.
+pub struct UdpDatagram(tokio::net::UdpSocket);
+impl UdpDatagram {
+    pub async fn bind(address: SocketAddr) -> Result<Self, TransportError> {
+        tokio::net::UdpSocket::bind(address)
+            .await
+            .map(Self)
+            .map_err(udp_error)
+    }
+    pub fn local_addr(&self) -> Result<SocketAddr, TransportError> {
+        self.0.local_addr().map_err(udp_error)
+    }
+}
+fn udp_error(error: std::io::Error) -> TransportError {
+    TransportError::Network {
+        message: error.kind().to_string(),
+    }
+}
+#[async_trait::async_trait]
+impl Datagram for UdpDatagram {
+    async fn send_to(&self, data: &[u8], peer: SocketAddr) -> Result<usize, TransportError> {
+        if data.len() > packet::MAX_PACKET_SIZE {
+            return Err(TransportError::TooLarge);
+        }
+        self.0.send_to(data, peer).await.map_err(udp_error)
+    }
+    async fn recv_from(&self, data: &mut [u8]) -> Result<(usize, SocketAddr), TransportError> {
+        self.0.recv_from(data).await.map_err(udp_error)
+    }
+}
+
 /// One bounded discovery exchange. Dropping the future cancels the exchange;
 /// callers must not reuse its socket concurrently with another generation.
 pub async fn discover(
@@ -256,5 +287,35 @@ mod tests {
             flood.0.load(std::sync::atomic::Ordering::Relaxed),
             MAX_FOREIGN_DATAGRAMS
         );
+    }
+}
+
+#[cfg(test)]
+mod udp_tests {
+    use super::*;
+    #[tokio::test]
+    async fn loopback_discovery_uses_real_socket() {
+        let client = UdpDatagram::bind("127.0.0.1:0".parse().unwrap())
+            .await
+            .unwrap();
+        let server = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let peer = server.local_addr().unwrap();
+        let task = tokio::spawn(async move {
+            let mut request = [0; 74];
+            let (n, source) = server.recv_from(&mut request).await.unwrap();
+            assert_eq!(&request[..n], &packet::discovery_request(42));
+            let mut response = [0; 74];
+            response[1] = 2;
+            response[3] = 70;
+            response[4..8].copy_from_slice(&42u32.to_be_bytes());
+            response[8..17].copy_from_slice(b"127.0.0.1");
+            response[72..].copy_from_slice(&1234u16.to_be_bytes());
+            server.send_to(&response, source).await.unwrap();
+        });
+        let result = discover(&client, peer, 42, Duration::from_secs(2))
+            .await
+            .unwrap();
+        assert_eq!(result.port, 1234);
+        task.await.unwrap();
     }
 }

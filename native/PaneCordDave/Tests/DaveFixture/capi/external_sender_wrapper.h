@@ -27,6 +27,8 @@ DAVE_EXPORT void daveExternalSenderSplitCommitWelcome(DAVEExternalSenderHandle e
                                                       uint8_t** welcome,
                                                       size_t* welcomeLength);
 
+DAVE_EXPORT void daveExternalSenderProposeRemove(DAVEExternalSenderHandle, uint32_t, uint32_t, uint8_t**, size_t*);
+
 #ifdef __cplusplus
 }
 #endif

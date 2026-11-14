@@ -130,7 +130,22 @@ private func fixtureData(_ make: (UnsafeMutablePointer<UnsafeMutablePointer<UInt
     let nextReceiver = try b.opusReceiver(userID: aID)
     #expect(try nextReceiver.decrypt(nextSender.encrypt(frame)) == frame)
     #expect(throws: DaveError.notReady) { try sender.encrypt(frame) }
-    try a.removeRecognizedUser(bID)
+    // B occupied leaf 1 in the initial add; remove it from MLS epoch 2.
+    let removal = try fixtureData { daveExternalSenderProposeRemove(fixture, 2, 1, $0, $1) }
+    let removedCommit = try a.processProposals(removal)
+    #expect(throws: DaveError.notReady) { try nextSender.encrypt(frame) }
+    var removePtr: UnsafeMutablePointer<UInt8>?, removeWelcome: UnsafeMutablePointer<UInt8>?
+    var removeCount = 0, removeWelcomeCount = 0
+    removedCommit.withUnsafeBytes { raw in
+        daveExternalSenderSplitCommitWelcome(fixture, UnsafeMutablePointer(mutating: raw.bindMemory(to: UInt8.self).baseAddress), removedCommit.count, &removePtr, &removeCount, &removeWelcome, &removeWelcomeCount)
+    }
+    defer { free(removePtr); free(removeWelcome) }
+    let removeBytes = Data(bytes: try #require(removePtr), count: removeCount)
+    guard case .applied(let roster) = try a.processCommit(removeBytes) else { Issue.record("Removal commit ignored"); return }
+    #expect(Set(roster) == Set([UInt64(aID)!, UInt64(cID)!]))
+    let afterRemoval = try a.opusSender(userID: aID, ssrc: 1)
+    let protected = try afterRemoval.encrypt(frame)
+    #expect(throws: DaveError.operationFailed) { try nextReceiver.decrypt(protected) }
     #expect(throws: DaveError.notReady) { try nextSender.encrypt(frame) }
     b.reset()
     #expect(throws: DaveError.notInitialized) { try receiver.decrypt(ciphertext) }

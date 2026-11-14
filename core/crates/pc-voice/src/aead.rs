@@ -82,7 +82,7 @@ pub struct Sender {
     encoding: CounterEncoding,
 }
 impl Sender {
-    pub fn new(mode: Mode, key: TransportKey, encoding: CounterEncoding) -> Self {
+    fn new(mode: Mode, key: TransportKey, encoding: CounterEncoding) -> Self {
         Self {
             cipher: Cipher::new(mode, key),
             next: Some(0),
@@ -113,6 +113,57 @@ impl Sender {
         Ok(out)
     }
 }
+/// Maximum distinct keys retained for the lifetime of an owner.
+pub const KEY_HISTORY_CAPACITY: usize = 256;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InstallError {
+    ReusedKey,
+    HistoryFull,
+    StaleGeneration,
+}
+
+/// Owns sender nonce state across resumes and generation changes.
+/// Keep this owner alive while keys might recur. Dropping it loses its history;
+/// external code or another owner can reconstruct the same raw key. Resume borrows
+/// the sender instead of reinstalling the key. Failed installs preserve the sender.
+#[derive(Default)]
+pub struct SenderOwner {
+    history: Vec<TransportKey>,
+    current: Option<(u64, Sender)>,
+}
+impl SenderOwner {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Generation fences stale work; it does not establish key uniqueness.
+    pub fn install(
+        &mut self,
+        generation: u64,
+        mode: Mode,
+        key: TransportKey,
+        encoding: CounterEncoding,
+    ) -> Result<(), InstallError> {
+        if self.history.contains(&key) {
+            return Err(InstallError::ReusedKey);
+        }
+        if self.current.as_ref().is_some_and(|(g, _)| generation < *g) {
+            return Err(InstallError::StaleGeneration);
+        }
+        if self.history.len() == KEY_HISTORY_CAPACITY {
+            return Err(InstallError::HistoryFull);
+        }
+        self.history.push(key.clone());
+        self.current = Some((generation, Sender::new(mode, key, encoding)));
+        Ok(())
+    }
+    /// Borrow the same sender after resume, fenced by generation.
+    pub fn sender(&mut self, generation: u64) -> Option<&mut Sender> {
+        self.current
+            .as_mut()
+            .and_then(|(g, sender)| (*g == generation).then_some(sender))
+    }
+}
+
 /// Receiver for one sender/SSRC and key, with a bounded 64-packet replay window.
 pub struct Receiver {
     cipher: Cipher,
@@ -184,6 +235,87 @@ mod tests {
             0xb0, 0x78, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0xbe, 0xde, 0, 1, 1, 2, 3, 4, 0x55, 0, 2,
         ]
     }
+    #[test]
+    fn owner_resume_rekey_and_exhaustion() {
+        let mut o = SenderOwner::new();
+        let mode = Mode::Aes256GcmRtpSize;
+        let enc = CounterEncoding::LittleEndian;
+        o.install(1, mode, key(), enc).unwrap();
+        let first = o.sender(1).unwrap().encrypt(&packet()).unwrap();
+        assert_eq!(&first[first.len() - 4..], &[0, 0, 0, 0]);
+        assert_eq!(o.install(1, mode, key(), enc), Err(InstallError::ReusedKey));
+        assert_eq!(
+            o.install(
+                2,
+                Mode::XChaCha20Poly1305RtpSize,
+                key(),
+                CounterEncoding::BigEndian
+            ),
+            Err(InstallError::ReusedKey)
+        );
+        let resumed = o.sender(1).unwrap().encrypt(&packet()).unwrap();
+        assert_eq!(&resumed[resumed.len() - 4..], &[1, 0, 0, 0]);
+        o.install(2, mode, TransportKey([1; 32]), enc).unwrap();
+        assert!(o.sender(1).is_none());
+        assert_eq!(o.install(2, mode, key(), enc), Err(InstallError::ReusedKey));
+        assert_eq!(
+            o.install(1, mode, TransportKey([2; 32]), enc),
+            Err(InstallError::StaleGeneration)
+        );
+        let fresh = o.sender(2).unwrap().encrypt(&packet()).unwrap();
+        assert_eq!(&fresh[fresh.len() - 4..], &[0, 0, 0, 0]);
+        o.sender(2).unwrap().next = Some(u32::MAX);
+        o.sender(2).unwrap().encrypt(&packet()).unwrap();
+        assert_eq!(
+            o.sender(2).unwrap().encrypt(&packet()),
+            Err(Error::Exhausted)
+        );
+        assert_eq!(
+            o.install(3, mode, TransportKey([1; 32]), enc),
+            Err(InstallError::ReusedKey)
+        );
+        assert_eq!(
+            o.sender(2).unwrap().encrypt(&packet()),
+            Err(Error::Exhausted)
+        );
+    }
+    #[test]
+    fn owner_capacity_fails_closed() {
+        let mut o = SenderOwner::new();
+        for i in 0..KEY_HISTORY_CAPACITY {
+            let mut bytes = [0; 32];
+            bytes[..8].copy_from_slice(&(i as u64).to_le_bytes());
+            o.install(
+                1,
+                Mode::Aes256GcmRtpSize,
+                TransportKey(bytes),
+                CounterEncoding::LittleEndian,
+            )
+            .unwrap();
+        }
+        o.sender(1).unwrap().encrypt(&packet()).unwrap();
+        assert_eq!(
+            o.install(
+                2,
+                Mode::Aes256GcmRtpSize,
+                TransportKey([255; 32]),
+                CounterEncoding::LittleEndian
+            ),
+            Err(InstallError::HistoryFull)
+        );
+        assert_eq!(
+            o.install(
+                2,
+                Mode::Aes256GcmRtpSize,
+                key(),
+                CounterEncoding::LittleEndian
+            ),
+            Err(InstallError::ReusedKey)
+        );
+        let next = o.sender(1).unwrap().encrypt(&packet()).unwrap();
+        assert_eq!(&next[next.len() - 4..], &[1, 0, 0, 0]);
+    }
+
     #[test]
     fn published_vectors() {
         // NIST GCM test case: AES-256, zero key and 96-bit zero IV, empty input.
