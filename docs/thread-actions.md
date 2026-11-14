@@ -12,6 +12,15 @@ Official source: [Discord Channels Resource](https://docs.discord.com/developers
 
 ## Remaining integration and scope
 
-Root must map `ThreadActionError` through FFI without exposing response secrets, add typed context and result handling, propagate gateway changes and reconcile uncertain outcomes, then build UI controls with permission/error states. Forum/media creation needs the distinct initial-message endpoint, tags and attachments; do not send it through these routes. Server management, thread member moderation, forum management and broader moderation remain separate work. No live or account tests were run.
+Join/leave are now wired through FFI, Core/Mock and the thread-list menu. Creation, rename, archive and lock still need FFI, permission/context handling and UI. Gateway membership projection and uncertain-outcome reconciliation remain incomplete. Forum/media creation needs the distinct initial-message endpoint, tags and attachments; do not send it through these routes. Server management, thread member moderation, forum management and broader moderation remain separate work. No live or account tests were run.
 
 Integrated verification: all 41 `pc-http` tests passed, including both thread-action tests; full Rust workspace (188 tests) and strict all-target/all-feature Clippy passed with the module registered and its no-replay policy. No FFI/UI or live thread-action checks were performed.
+
+
+## Explicit Join/Leave
+
+`ThreadChannelKind` preserves the actual announcement/public/private thread type instead of treating every text-like channel as a thread. Core validates nonzero IDs and parent/guild context before calling the typed bridge; AppModel additionally checks the current selected parent and known Denied visibility. Unknown membership is not inferred from a partial list: both explicit actions are available in valid thread context, and server permissions remain authoritative. Leave asks for confirmation because private-thread access may require another invitation.
+
+The model bounds action state to 500 rows per selection and suppresses duplicate pending requests. Completion is fenced by session/reset and selection generations. Cancellation or a stale completion cannot publish status or navigate. HTTP acceptance is displayed as acceptance, not proof of joined membership. The popover refreshes its active/archive list on success, preserving the requested tab and showing load errors separately; it performs no automatic mutation retry. Mock state supports join/leave and authoritative removal from its joined-private archive.
+
+Tests cover FFI routes/invalid input plus 401/403/429/transport mapping, redaction and no replay; Swift covers explicit join/leave, invalid context, duplicate pending action, failure, reset/selection/cancellation races and private-archive refresh. The app suite passed 245 tests and native DAVE passed five tests. No runtime, visual or live account verification was performed.

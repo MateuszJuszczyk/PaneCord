@@ -1153,6 +1153,40 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// Explicit membership mutation; callers must validate the thread's guild and parent context.
+    pub async fn thread_membership(
+        &self,
+        thread: u64,
+        kind: u32,
+        join: bool,
+    ) -> Result<(), CoreError> {
+        if thread == 0 || ![10, 11, 12].contains(&kind) {
+            return Err(CoreError::InvalidState {
+                message: "Expected a thread".into(),
+            });
+        }
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            let result = if join {
+                rest.join_thread(thread).await
+            } else {
+                rest.leave_thread(thread).await
+            };
+            result.map_err(|error| match error {
+                pc_http::thread_actions::ThreadActionError::InvalidInput => {
+                    CoreError::InvalidState {
+                        message: "Invalid thread".into(),
+                    }
+                }
+                pc_http::thread_actions::ThreadActionError::Http(error) => {
+                    rest_error(error, &changes)
+                }
+            })
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     pub async fn active_threads(
         &self,
         guild: u64,
@@ -2281,6 +2315,7 @@ mod tests {
             if !request.url.contains("/messages")
                 && !request.url.contains("/threads/archived/")
                 && !request.url.contains("/relationships/")
+                && !request.url.contains("/thread-members/@me")
                 && !request.url.ends_with("/users/@me/channels")
             {
                 return Ok(HttpResponse {
@@ -2516,6 +2551,84 @@ mod tests {
                 .await,
             Err(CoreError::InvalidState { .. })
         ));
+    }
+    struct ThreadFailureHttp {
+        status: Option<u16>,
+        calls: std::sync::atomic::AtomicUsize,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for ThreadFailureHttp {
+        async fn send(&self, _: HttpRequest) -> Result<HttpResponse, TransportError> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let Some(status) = self.status else {
+                return Err(TransportError::Network {
+                    message: "fixture-token".into(),
+                });
+            };
+            Ok(HttpResponse {
+                status,
+                headers: vec![],
+                body: br#"{"message":"fixture-token","retry_after":0}"#.to_vec(),
+            })
+        }
+    }
+    #[tokio::test]
+    async fn thread_membership_errors_are_mapped_redacted_and_never_replayed() {
+        for status in [None, Some(401), Some(403), Some(429)] {
+            let http = Arc::new(ThreadFailureHttp {
+                status,
+                calls: Default::default(),
+            });
+            let client = PaneClient::new(
+                ClientConfig {
+                    locale: "en".into(),
+                    cache_dir: "".into(),
+                },
+                http.clone(),
+                Arc::new(Ws),
+            );
+            *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+                client.http.clone(),
+                "fixture-token".into(),
+            )));
+            assert!(client.thread_membership(0, 11, true).await.is_err());
+            assert_eq!(http.calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+            let error = client.thread_membership(3, 11, true).await.unwrap_err();
+            assert!(!format!("{error:?} {error}").contains("fixture-token"));
+            match status {
+                None => assert!(matches!(error, CoreError::Network { .. })),
+                Some(401) => assert!(matches!(error, CoreError::AuthInvalid)),
+                Some(403) => assert!(matches!(error, CoreError::Http { status: 403, .. })),
+                Some(429) => assert!(matches!(error, CoreError::RateLimited { .. })),
+                _ => unreachable!(),
+            }
+            assert_eq!(http.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+            client.shutdown(false).await;
+        }
+    }
+    #[tokio::test]
+    async fn thread_membership_bridge_routes_and_rejects_non_threads() {
+        for join in [true, false] {
+            let (client, http, release) = gated_client();
+            assert!(matches!(
+                client.thread_membership(3, 0, join).await,
+                Err(CoreError::InvalidState { .. })
+            ));
+            let caller = client.clone();
+            let request = tokio::spawn(async move { caller.thread_membership(3, 11, join).await });
+            tokio::time::timeout(std::time::Duration::from_secs(2), http.entered.notified())
+                .await
+                .unwrap();
+            {
+                let held = http.request.lock().unwrap();
+                let req = held.as_ref().unwrap();
+                assert!(req.url.ends_with("/channels/3/thread-members/@me"));
+                assert_eq!(req.method, if join { "PUT" } else { "DELETE" });
+            }
+            release.send(b"null".to_vec()).unwrap();
+            request.await.unwrap().unwrap();
+            client.shutdown(false).await;
+        }
     }
     #[tokio::test]
     async fn archived_thread_bridge_preserves_order_metadata_and_routes() {

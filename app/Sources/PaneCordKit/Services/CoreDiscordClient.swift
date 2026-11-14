@@ -96,6 +96,7 @@ public actor CoreDiscordClient: DiscordClientService {
             var channel = Channel(id: value.id, guildID: listing.guildId, name: name, kind: kind,
                                   parentID: value.parentId, position: value.position.map { Int(clamping: $0) } ?? Int.max,
                                   topic: value.topic, isNSFW: value.nsfw ?? false)
+            channel.threadKind = value.kind.flatMap { ThreadChannelKind(rawValue: UInt32(clamping: $0)) }
             channel.latestMessageID = value.lastMessageId
             if isThread { threads.append(channel) } else { channels.append(channel) }
         }
@@ -131,12 +132,17 @@ public actor CoreDiscordClient: DiscordClientService {
         }
         return ArchivedThreadPage(threads: page.threads.map { entry in
             let c = entry.channel
-            return ArchivedThreadEntry(channel: Channel(id: c.id, guildID: guild, name: c.name, kind: .text, parentID: c.parentId, position: Int(c.position), topic: c.topic), archiveTimestamp: entry.archiveTimestamp)
+            return ArchivedThreadEntry(channel: Channel(id: c.id, guildID: guild, name: c.name, kind: .text, parentID: c.parentId, position: Int(c.position), topic: c.topic, threadKind: ThreadChannelKind(rawValue: UInt32(c.kind))), archiveTimestamp: entry.archiveTimestamp)
         }, hasMore: page.hasMore)
+    }
+    public func setThreadMembership(_ thread: Channel, parent: Snowflake, guild: Snowflake, join: Bool) async throws {
+        guard parent != 0, guild != 0, thread.id != parent, thread.id != 0,
+              thread.guildID == guild, thread.parentID == parent, let kind = thread.threadKind else { throw DiscordServiceError.unknownChannel }
+        try await client.threadMembership(thread: thread.id, kind: kind.rawValue, join: join)
     }
     public func activeThreads(guild: Snowflake, parent: Snowflake) async throws -> [Channel] {
         try await client.activeThreads(guild: guild, parent: parent).map { c in
-            Channel(id: c.id, guildID: guild, name: c.name, kind: .text, parentID: c.parentId, position: Int(c.position), topic: c.topic)
+            Channel(id: c.id, guildID: guild, name: c.name, kind: .text, parentID: c.parentId, position: Int(c.position), topic: c.topic, threadKind: ThreadChannelKind(rawValue: UInt32(c.kind)))
         }
     }
     public func relationships() async -> [RelationshipEntry] {

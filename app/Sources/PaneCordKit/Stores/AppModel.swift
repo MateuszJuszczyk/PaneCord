@@ -78,7 +78,7 @@ public final class AppModel {
     @ObservationIgnored private var accountRefreshGeneration: UInt64 = 0
     @ObservationIgnored private var resetGeneration: UInt64 = 0
     @ObservationIgnored private var selectionGeneration: UInt64 = 0 {
-        didSet { channelReadAction = .idle; autoRead.update(nil); visibleReadTarget = nil; clearTyping() }
+        didSet { threadActions = [:]; channelReadAction = .idle; autoRead.update(nil); visibleReadTarget = nil; clearTyping() }
     }
     @ObservationIgnored private var searchNavigationGeneration: UInt64 = 0
     @ObservationIgnored private var channelReadGeneration: UInt64 = 0
@@ -655,6 +655,35 @@ public final class AppModel {
         guard loadHistory else { return }
         if timeline.isLoaded && service.loadsChannelsOnDemand { await timeline.refreshLatest() }
         else { await timeline.loadInitial() }
+    }
+
+    public enum ThreadActionStatus: Equatable { case pending, accepted, failed(String) }
+    public private(set) var threadActions: [Snowflake: ThreadActionStatus] = [:]
+
+    func canChangeThreadMembership(_ thread: Channel, parent: Snowflake, guild: Snowflake) -> Bool {
+        scope == .guild(guild) && selectedChannelID == parent && selectedChannel?.kind.isMessageable == true
+            && thread.id != 0 && thread.id != parent && thread.threadKind != nil
+            && thread.parentID == parent && thread.guildID == guild
+            && visibilityByGuild[guild]?[thread.id] != .denied
+    }
+    /// HTTP acceptance does not establish membership; the list refreshes from the server.
+    @discardableResult func setThreadMembership(_ thread: Channel, parent: Snowflake, guild: Snowflake, join: Bool) async -> Bool {
+        guard canChangeThreadMembership(thread, parent: parent, guild: guild), threadActions[thread.id] != .pending,
+              threadActions.count < 500 || threadActions[thread.id] != nil else { return false }
+        let epoch = resetGeneration, selection = selectionGeneration
+        threadActions[thread.id] = .pending
+        do {
+            try await service.setThreadMembership(thread, parent: parent, guild: guild, join: join)
+            guard resetGeneration == epoch, selectionGeneration == selection else { return false }
+            try Task.checkCancellation()
+            threadActions[thread.id] = .accepted
+            return true
+        } catch {
+            guard resetGeneration == epoch, selectionGeneration == selection else { return false }
+            if Task.isCancelled { threadActions[thread.id] = nil }
+            else { threadActions[thread.id] = .failed(ServiceErrorMessage.text(error)) }
+            return false
+        }
     }
 
     public func openThread(_ thread: Channel, parent: Snowflake, guild: Snowflake) async {

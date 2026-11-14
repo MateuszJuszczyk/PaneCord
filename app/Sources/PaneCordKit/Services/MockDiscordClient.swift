@@ -39,16 +39,26 @@ public actor MockDiscordClient: DiscordClientService {
         return world.channels[guild] ?? []
     }
 
+    private var threadMemberships: [Snowflake: Bool] = [:]
+    func mockThreadMembership(_ id: Snowflake) -> Bool? { threadMemberships[id] }
+    public func setThreadMembership(_ thread: Channel, parent: Snowflake, guild: Snowflake, join: Bool) async throws {
+        guard thread.threadKind != nil, thread.parentID == parent, thread.guildID == guild, thread.id != parent,
+              (world.channels[guild] ?? []).contains(where: { $0.id == parent && $0.kind.isMessageable }),
+              [parent ^ 0x8000000000000000, parent ^ 0x7000000000000000, parent ^ 0x6000000000000000].contains(thread.id) else { throw DiscordServiceError.unknownChannel }
+        try await delay()
+        threadMemberships[thread.id] = join
+    }
     public func archivedThreads(guild: Snowflake, parent: Snowflake, kind: ThreadListKind, before: String?, limit: Int) async throws -> ArchivedThreadPage {
         try await delay()
         guard before == nil, kind != .active else { return ArchivedThreadPage(threads: [], hasMore: false) }
-        let channel = Channel(id: parent ^ (kind == .publicArchive ? 0x7000000000000000 : 0x6000000000000000), guildID: guild, name: kind == .publicArchive ? "archived-discussion" : "joined-private-discussion", kind: .text, parentID: parent, position: 0)
+        let channel = Channel(id: parent ^ (kind == .publicArchive ? 0x7000000000000000 : 0x6000000000000000), guildID: guild, name: kind == .publicArchive ? "archived-discussion" : "joined-private-discussion", kind: .text, parentID: parent, position: 0, threadKind: kind == .publicArchive ? .public : .private)
+        if kind == .joinedPrivateArchive && threadMemberships[channel.id] == false { return ArchivedThreadPage(threads: [], hasMore: false) }
         return ArchivedThreadPage(threads: [ArchivedThreadEntry(channel: channel, archiveTimestamp: "2026-01-01T00:00:00Z")], hasMore: false)
     }
     public func activeThreads(guild: Snowflake, parent: Snowflake) async throws -> [Channel] {
         try await delay()
         guard (world.channels[guild] ?? []).contains(where: { $0.id == parent && $0.kind.isMessageable }) else { return [] }
-        return [Channel(id: parent ^ 0x8000000000000000, guildID: guild, name: "example-thread", kind: .text, parentID: parent, position: 0)]
+        return [Channel(id: parent ^ 0x8000000000000000, guildID: guild, name: "example-thread", kind: .text, parentID: parent, position: 0, threadKind: .public)]
     }
 
     public func relationships() async -> [RelationshipEntry] {
