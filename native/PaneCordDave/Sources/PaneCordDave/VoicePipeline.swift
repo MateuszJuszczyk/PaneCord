@@ -30,6 +30,11 @@ public final class VoiceReceiver {
         self.decoder = try OpusDecoder()
     }
 
+    fileprivate func withCurrentGeneration<T>(_ operation: () throws -> T) throws -> T {
+        lock.lock(); defer { lock.unlock() }
+        return try media.withCurrentGeneration(operation)
+    }
+
     public func decode(_ ciphertext: Data) throws -> [Float] {
         lock.lock(); defer { lock.unlock() }
         return try media.decrypt(ciphertext) { try decoder.decode(Array($0)) }
@@ -49,5 +54,63 @@ extension DaveSession {
 
     public func voiceReceiver(userID: String) throws -> VoiceReceiver {
         try VoiceReceiver(media: opusReceiver(userID: userID))
+    }
+}
+
+/// Serialized selector and decoder for one authenticated SSRC and DAVE generation.
+public final class VoiceStreamAdapter {
+    public enum InsertResult: Equatable {
+        case accepted, duplicate, tooOld, tooFar, capacity, staleEpoch, invalidPayload, wrongSSRC
+    }
+    public enum Playout {
+        case wait
+        case pcm(sequence: UInt16, samples: [Float], concealed: Bool)
+    }
+    private let lock = NSLock()
+    private let receiver: VoiceReceiver
+    private let epoch: UInt64
+    private let ssrc: UInt32
+    private var buffer: VoiceJitterBuffer
+
+    public init(epoch: UInt64, expectedSSRC: UInt32, receiver: VoiceReceiver,
+                maxPackets: Int, maxBytes: Int, reorderWindow: UInt16, initialDelay: UInt64) {
+        self.epoch = epoch; self.ssrc = expectedSSRC; self.receiver = receiver
+        self.buffer = VoiceJitterBuffer(epoch: epoch, maxPackets: maxPackets, maxBytes: maxBytes,
+                                        reorderWindow: reorderWindow, initialDelay: initialDelay)
+    }
+
+    /// Payload and SSRC must already be authenticated by the transport owner.
+    public func insert(epoch: UInt64, ssrc: UInt32, sequence: UInt16,
+                       authenticatedPayload: Data, tick: UInt64) throws -> InsertResult {
+        lock.lock(); defer { lock.unlock() }
+        return try receiver.withCurrentGeneration {
+            guard epoch == self.epoch else { return .staleEpoch }
+            guard ssrc == self.ssrc else { return .wrongSSRC }
+            guard authenticatedPayload.count <= buffer.maxBytes else { return .capacity }
+            switch buffer.insert(epoch: epoch, sequence: sequence, payload: Array(authenticatedPayload), tick: tick) {
+            case .accepted: return .accepted
+            case .duplicate: return .duplicate
+            case .tooOld: return .tooOld
+            case .tooFar: return .tooFar
+            case .capacity: return .capacity
+            case .staleEpoch: return .staleEpoch
+            case .invalidPayload: return .invalidPayload
+            }
+        }
+    }
+
+    public func playout(epoch: UInt64, tick: UInt64) throws -> Playout {
+        lock.lock(); defer { lock.unlock() }
+        let selected = try receiver.withCurrentGeneration { () throws -> VoiceJitterBuffer.Playout in
+            guard epoch == self.epoch else { throw DaveError.notReady }
+            return buffer.playout(tick: tick)
+        }
+        switch selected {
+        case .wait: return .wait
+        case .packet(let sequence, let payload):
+            return .pcm(sequence: sequence, samples: try receiver.decode(Data(payload)), concealed: false)
+        case .loss(let sequence):
+            return .pcm(sequence: sequence, samples: try receiver.concealLoss(), concealed: true)
+        }
     }
 }

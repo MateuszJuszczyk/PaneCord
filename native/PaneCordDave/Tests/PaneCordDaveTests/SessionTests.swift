@@ -109,6 +109,29 @@ private func fixtureData(_ make: (UnsafeMutablePointer<UnsafeMutablePointer<UInt
         #expect(finite)
         #expect(decoded.reduce(0) { $0 + $1 * $1 } > 1)
     }
+    let stream = VoiceStreamAdapter(epoch: 7, expectedSSRC: 1, receiver: voiceB,
+                                    maxPackets: 2, maxBytes: 4096, reorderWindow: 8, initialDelay: 2)
+    let p10 = try voiceA.encode(pcm)
+    _ = try voiceA.encode(pcm) // Encoded packet 11 is lost in transit.
+    let p12 = try voiceA.encode(pcm), p13 = try voiceA.encode(pcm)
+    #expect(try stream.insert(epoch: 6, ssrc: 1, sequence: 10, authenticatedPayload: p10, tick: 0) == .staleEpoch)
+    #expect(try stream.insert(epoch: 7, ssrc: 2, sequence: 10, authenticatedPayload: p10, tick: 0) == .wrongSSRC)
+    #expect(try stream.insert(epoch: 7, ssrc: 1, sequence: 12, authenticatedPayload: p12, tick: 0) == .accepted)
+    #expect(try stream.insert(epoch: 7, ssrc: 1, sequence: 10, authenticatedPayload: p10, tick: 0) == .accepted)
+    #expect(try stream.insert(epoch: 7, ssrc: 1, sequence: 13, authenticatedPayload: p13, tick: 0) == .capacity)
+    if case .wait = try stream.playout(epoch: 7, tick: 1) {} else { Issue.record("Expected wait") }
+    #expect(throws: DaveError.notReady) { try stream.playout(epoch: 6, tick: 2) }
+    for (tick, sequence, concealed) in [(2, 10, false), (3, 11, true), (4, 12, false)] {
+        guard case .pcm(let actual, let samples, let isConcealed) = try stream.playout(epoch: 7, tick: UInt64(tick)) else {
+            Issue.record("Expected PCM"); return
+        }
+        #expect(actual == UInt16(sequence)); #expect(isConcealed == concealed)
+        #expect(samples.count == 1920 && samples.allSatisfy { $0.isFinite })
+    }
+    #expect(try stream.insert(epoch: 7, ssrc: 1, sequence: 13, authenticatedPayload: p13, tick: 4) == .accepted)
+    if case .pcm = try stream.playout(epoch: 7, tick: 5) {} else { Issue.record("Expected packet") }
+    #expect(try stream.insert(epoch: 7, ssrc: 1, sequence: 14, authenticatedPayload: corrupt, tick: 5) == .accepted)
+    #expect(throws: DaveError.operationFailed) { try stream.playout(epoch: 7, tick: 6) }
     let concealed = try voiceB.concealLoss()
     #expect(concealed.count == 1920)
     #expect(concealed.allSatisfy { $0.isFinite })
@@ -139,6 +162,8 @@ private func fixtureData(_ make: (UnsafeMutablePointer<UnsafeMutablePointer<UInt
     #expect(throws: DaveError.notReady) { try voiceA.encode(pcm) }
     #expect(throws: DaveError.notReady) { try voiceB.decode(packet) }
     #expect(throws: DaveError.notReady) { try voiceB.concealLoss() }
+    #expect(throws: DaveError.notReady) { try stream.playout(epoch: 7, tick: 0) }
+    #expect(throws: DaveError.notReady) { try stream.insert(epoch: 7, ssrc: 1, sequence: 14, authenticatedPayload: p13, tick: 0) }
     var nextPtr: UnsafeMutablePointer<UInt8>?, unusedPtr: UnsafeMutablePointer<UInt8>?
     var nextCount = 0, unusedCount = 0
     nextCommit.withUnsafeBytes { raw in
@@ -175,5 +200,7 @@ private func fixtureData(_ make: (UnsafeMutablePointer<UnsafeMutablePointer<UInt
     b.reset()
     #expect(throws: DaveError.notInitialized) { try voiceB.decode(packet) }
     #expect(throws: DaveError.notInitialized) { try voiceB.concealLoss() }
+    #expect(throws: DaveError.notInitialized) { try stream.playout(epoch: 7, tick: 0) }
+    #expect(throws: DaveError.notInitialized) { try stream.insert(epoch: 7, ssrc: 1, sequence: 14, authenticatedPayload: p13, tick: 0) }
     #expect(throws: DaveError.notInitialized) { try receiver.decrypt(ciphertext) }
 }
