@@ -2,6 +2,10 @@
 
 Stan uzgodniony z committed `main` na `8303ad8`. Ten plik opisuje pozostałą pracę i granice integracji; [status.md](status.md) opisuje funkcje, a [architecture.md](architecture.md) aktualne kontrakty. [Review z 2026-11-11](review-2026-11-11.md) zachowuje historyczne hipotezy P01–P24 i lokalizacje z wcześniejszego kodu; nie są one aktualnym wykazem błędów ani numerami linii. Obowiązują [CONTRIBUTING.md](../CONTRIBUTING.md), [DESIGN.md](../DESIGN.md) i [development.md](development.md).
 
+## Najnowsza partia — 2026-11-14
+
+Ankiety mają read-only pion model/cache/FFI/Swift. Mutacje i eventy głosowania pozostają otwarte. Wątki mają nowe operacje HTTP, ale wymagają FFI, rekoncyliacji i UI. Voice ma test usuwania MLS, realne discovery UDP i samodzielny bounded transport AEAD z historią kluczy; następna granica to integracja z Control, DAVE/Opus i lifecycle sesji, potem urządzenia i UI. Testy offline nie potwierdzają działania na koncie. Szczegóły: [ankiety](polls.md), [wątki](thread-actions.md), [voice](voice-integration-progress.md). Poniższe historyczne punkty B0–B10 nie zastępują tego zakresu.
+
 ## Aktualizacje po bazie planu
 
 Zintegrowano już archiwa wątków, listę Friends i jawne pojedyncze akcje relacji/otwierania DM, opcjonalne akcenty Glass/Opaque oraz konserwatywne automatyczne ack. Dalsze priorytety: rzeczywista negocjacja i media DAVE, sterownik głosowy/UDP i Opus/audio, potem integracja w aplikacji. Moduły koordynatora, wire/packet/AEAD i samodzielny natywny adapter cyklu życia libdave są testowane offline, ale nie umożliwiają jeszcze rozmowy. [Mapa aktualnych źródeł](open-source-reference-map.md) zawiera przypięte implementacje do wykorzystania. Poniższa tabela zachowuje historyczną bazę `8303ad8`; bieżący [status](status.md) i kontrakty mają pierwszeństwo.

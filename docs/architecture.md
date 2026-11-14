@@ -268,3 +268,12 @@ The standalone `PaneCordAudio` package links pinned libopus 1.6.1 and owns bound
 `pc_voice::control::Control` composes machine deadlines/effects with SocketSession and bounded commands/events, including mode/version policy, tagged discovery, binary sequence delivery, ACK/resume and DAVE-loss control. Event saturation is terminal; the future owner must leave main-gateway voice state on error/drop even if no final event can be delivered. AEAD/real-DAVE/media remain external. See [control contract](voice-control.md).
 
 The standalone DAVE package now points to the supported build; the nine upstream C API peer/media tests and three Swift lifecycle/signaling tests pass against it. A separate Swift test now exercises negotiation and Opus media, tamper rejection, and epoch/reset invalidation. `run_with_voice_commands` provides a compatible optional gateway entry point with explicit coalesced opcode4 commands, no implicit replay and a five-second write-ack deadline. Control-to-FFI/gateway routing remains to be connected.
+
+
+## November 14 integration boundaries
+
+Poll data now crosses model/cache/FFI and Swift message/forward presentation. Missing and explicit-null results retain separate wire semantics; snapshot tickets fence late REST updates and reset. The view is read-only; vote-event projection and mutations remain absent. See [poll contract](polls.md).
+
+Thread mutation HTTP helpers use the shared cancellation/rate-limit gates with a dedicated no-replay policy on 429. Existing operations retain their prior policy. FFI and UI thread actions remain unconnected. See [thread actions](thread-actions.md).
+
+`pc_voice::media` is an independent UDP RTP-size AEAD owner with fixed generation/key epoch, 32-frame queues, at most 64 SSRC receivers and per-receiver replay windows. It authenticates before delivery and fails closed on receive overflow, crypto exhaustion or send failure. Explicit shutdown returns bounded send/receive key history for fresh-key replacement; WebSocket resume must preserve the existing session. Control, DAVE/Opus and device readiness must be composed by a future owner before app integration. See [voice progress](voice-integration-progress.md).

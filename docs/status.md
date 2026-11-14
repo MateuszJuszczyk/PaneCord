@@ -1,6 +1,15 @@
 # Stan implementacji
 
-Aktualizacja: **2026-11-13**, stan uzgodniony z zapisanym `main` na `8303ad8`. To wersja rozwojowa. PaneCord **nie jest** kompletnym klientem Discorda i nie dorównuje oficjalnej aplikacji pod względem funkcji.
+Aktualizacja: **2026-11-14**. Dokument obejmuje bieżącą partię integracji po bazie `0be120b`. PaneCord **nie jest** kompletnym klientem Discorda. Starsze sekcje opisują wcześniejsze etapy; poniższy skrót i dedykowane kontrakty określają najnowszy zakres.
+
+## Bieżąca partia integracji
+
+- **Ankiety read-only:** dane przechodzą przez model, cache, FFI i Core/Mock do widoku zwykłej oraz przekazanej wiadomości. Brak wyniku jest odróżniany od zera. Nie ma głosowania, tworzenia, kończenia ani osobnej projekcji eventów głosowania; wyniki mogą być nieaktualne do kolejnego snapshotu wiadomości. [Kontrakt](polls.md).
+- **Wątki:** operacje tworzenia, join/leave, rename, archive i lock są dostępne w bibliotece HTTP, z walidacją oraz bez automatycznego ponawiania po 429. FFI, UI i synchronizacja tych operacji pozostają niepodłączone. [Kontrakt](thread-actions.md).
+- **Voice:** Swift testuje rzeczywiste usunięcie członka MLS i odrzucenie nowych mediów przez usuniętego uczestnika. Rust ma rzeczywiste discovery UDP oraz samodzielny transport AEAD z kolejkami po 32 ramki, ograniczonymi odbiorcami, replay protection i zachowywaniem historii kluczy. Transport nie jest spięty z Control, DAVE/Opus, FFI ani urządzeniami; aplikacja nadal nie umożliwia rozmowy. [Raport](voice-integration-progress.md).
+- **Mostek:** `build-core.sh` respektuje `CARGO_TARGET_DIR`, używając tej samej biblioteki do generowania bindings i kopiowania do pakietu Swift.
+
+Testy są offline; nie uruchamiano aplikacji na koncie ani nie dotykano Pęku kluczy. Nie zweryfikowano wizualnie nowych widoków.
 
 Dokument opisuje stan kodu. Plan długoterminowy jest w [`plan.md`](plan.md), a opis faktycznej architektury w [`architecture.md`](architecture.md) (EN).
 
@@ -188,3 +197,7 @@ Pakiet DAVE został przełączony na build z OpenSSL 3.5.9 LTS. Na tym archiwum 
 Gateway ma jawną, jednopozycyjną kolejkę/coalescing join/leave opcode 4: brak domyślnego leave/join i brak automatycznego odtwarzania wysłanej komendy po reconnect. Limit oczekiwania na writer to 5 sekund; błąd niejednoznaczny nie odtwarza komendy. 13 testów crate’u przeszło. FFI/UI nadal nie steruje tym wejściem. [Kontrakt](gateway-voice-commands.md).
 
 Samodzielny pakiet DAVE przeszedł 5 testów Swift, w tym rzeczywistą negocjację dwóch uczestników i roundtrip syntetycznego Opus przed i po rekey, odrzucanie zmodyfikowanego ciphertextu oraz unieważnianie mediów przy zmianie epoki i resecie. Nadawca wymaga lokalnej tożsamości; każdy uchwyt mediów zachowuje własny ratchet. API mediów pozostaje wewnętrzne. Rzeczywiste usunięcie członka MLS, integracja voice i zgodność z Discordem pozostają niezweryfikowane. [Kontrakt](dave-negotiation.md).
+
+## Bramka integracji 2026-11-14
+
+Przeszło 188 testów Rust workspace oraz ścisły Clippy wszystkich targetów/funkcji, 241 testów aplikacji Swift, 5 testów PaneCordCore (3 opt-in sieciowe pominięte) i 5 testów Swift DAVE. `build-core.sh` z osobnym targetem, formatowanie Rust i `git diff --check` przeszły. Pozostały ostrzeżenia CLT/Testing i istniejące ostrzeżenia deprecacji Swift. Nie wykonano kontroli wizualnej, testów urządzeń ani działań na koncie. Pełna lista pozostałych obszarów: [roadmapa zgodności](feature-parity-roadmap.md).
