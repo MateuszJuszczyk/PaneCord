@@ -204,3 +204,10 @@ Przeszło 188 testów Rust workspace oraz ścisły Clippy wszystkich targetów/f
 
 
 Voice — kolejna partia: `TransportOwner` konsumuje zdarzenia Control, zarządza discovery i sesją UDP oraz bramkuje media przez gotowość natywnego DAVE i fazę Ready. Resume zachowuje licznik/replay state, a zawieszenie odrzuca wcześniej zakolejkowane ramki. 45 testów `pc-voice` i ścisły Clippy crate przeszły. Nadal brakuje zewnętrznego taska łączącego ownera z rzeczywistym adapterem DAVE/Opus, gatewayem, urządzeniami i aplikacją. [Zakres](voice-integration-progress.md).
+
+
+Kolejna partia: Join/Leave wątków przechodzi przez FFI, Core/Mock i menu listy wątków. Model zachowuje rzeczywisty rodzaj wątku, sprawdza kontekst, blokuje duplikaty i odrzuca spóźnione odpowiedzi po zmianie sesji/selekcji. Po akceptacji odświeża listę z serwera bez optymistycznego ogłaszania członkostwa. Suite aplikacji przeszedł 245 testów. [Kontrakt](thread-actions.md).
+
+Natywny adapter ma publiczny pipeline PCM → Opus → DAVE i odwrotnie, z pojedynczym właścicielem nadawcy na generację. Pięć testów DAVE obejmuje rzeczywistą dwustronną wymianę syntetycznego PCM, manipulację, ograniczenia wejścia i nieważność starych uchwytów. Urządzenia, transport/FFI i aplikacja nie są jeszcze połączone. [Zakres](native-voice-pipeline.md).
+
+Bramka po integracji Join/Leave i pipeline'u natywnego: 193 testy Rust workspace, ścisły Clippy wszystkich targetów/funkcji, 245 testów aplikacji Swift i ponowne 4 testy członkostwa po ostatnich warunkach UI, 5 testów natywnego DAVE. Regeneracja mostka, formatowanie i whitespace checks przeszły. Mechaniczny detector UI nie zgłosił uwag; nie zastępuje to kontroli wizualnej. Zdalne CI nadal nie startuje z powodu rozliczenia/limitu GitHub Actions.

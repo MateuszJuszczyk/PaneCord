@@ -280,3 +280,8 @@ Thread mutation HTTP helpers use the shared cancellation/rate-limit gates with a
 
 
 `pc_voice::owner::TransportOwner` consumes ordered Control events to own discovery, configured UDP media, generation/key fencing and readiness suspension. It preserves nonce/replay state across resume and native-DAVE readiness loss. It returns discovery/native assertion commands and terminal fault aborts for an outer session task; the actual native adapter, gateway routing and devices are still caller boundaries. See [voice lifecycle scope](voice-integration-progress.md).
+
+
+Explicit thread membership actions cross HTTP/FFI/Core/Mock and the thread-list menu. Swift preserves wire thread kind, checks parent/guild/current selection, bounds per-selection action state and fences completion by reset/selection. HTTP acceptance triggers a list refresh without inventing a joined flag. Other thread mutations remain HTTP-only. [Contract](thread-actions.md).
+
+`PaneCordDave` locally depends on `PaneCordAudio` and exposes role-specific `VoiceSender`/`VoiceReceiver` owning codec state and retained DAVE media. One public sender is reserved per session generation; native signaling invalidates old handles. Synthetic two-peer PCM roundtrips are tested. No native device or Rust/FFI composition is implied. [Pipeline contract](native-voice-pipeline.md).
