@@ -121,7 +121,7 @@ impl MessageCache {
             return vec![];
         }
         let mut merged = vec![];
-        for message in page {
+        for mut message in page {
             let id = message.id.0;
             let mutations = &self.mutations[&ticket.channel];
             if mutations.tombstones.contains(&id) {
@@ -136,6 +136,13 @@ impl MessageCache {
                     merged.push(current.clone());
                 }
                 continue;
+            }
+            if let (Some(current), Some(incoming)) = (
+                self.get(ticket.channel, id).and_then(|m| m.poll.as_ref()),
+                message.poll.as_mut(),
+            ) && incoming.results.is_none()
+            {
+                incoming.results = current.results.clone();
             }
             if is_open {
                 self.insert(message.clone());
@@ -264,6 +271,63 @@ mod tests {
     fn event(t: &str, d: serde_json::Value) -> GatewayEvent {
         GatewayEvent::from_dispatch(t, d).unwrap()
     }
+    #[test]
+    fn poll_snapshots_preserve_unknown_results_and_fence_gateway_reset() {
+        let mut cache = MessageCache::default();
+        let poll = |count| json!({"question":{"text":"Pick"},"answers":[{"answer_id":7,"poll_media":{"text":"A"}}],"expiry":null,"allow_multiselect":false,"layout_type":1,"results":{"is_finalized":false,"answer_counts":[{"id":7,"count":count,"me_voted":false}]}});
+        let mut message = msg(10, 1);
+        message.poll = Some(serde_json::from_value(poll(4)).unwrap());
+        cache.insert(message.clone());
+        let ticket = cache.begin_snapshot(1);
+        let mut omitted = message.clone();
+        omitted.poll.as_mut().unwrap().results = None;
+        let page = cache.merge_snapshot(ticket, vec![omitted], true);
+        assert_eq!(page[0].poll, message.poll);
+        let ticket = cache.begin_snapshot(1);
+        cache.apply(
+            event(
+                "MESSAGE_UPDATE",
+                json!({"id":"10","channel_id":"1","poll":poll(8)}),
+            ),
+            None,
+        );
+        let page = cache.merge_snapshot(ticket, vec![message.clone()], true);
+        assert_eq!(
+            page[0]
+                .poll
+                .as_ref()
+                .unwrap()
+                .results
+                .as_ref()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .answer_counts[0]
+                .count,
+            8
+        );
+        cache.apply(
+            event(
+                "MESSAGE_UPDATE",
+                json!({"id":"10","channel_id":"1","content":"preserve poll"}),
+            ),
+            None,
+        );
+        assert!(cache.get(1, 10).unwrap().poll.is_some());
+        cache.apply(
+            event(
+                "MESSAGE_UPDATE",
+                json!({"id":"10","channel_id":"1","poll":null}),
+            ),
+            None,
+        );
+        assert!(cache.get(1, 10).unwrap().poll.is_none());
+        let ticket = cache.begin_snapshot(1);
+        cache.reset();
+        assert!(cache.merge_snapshot(ticket, vec![message], true).is_empty());
+        assert!(cache.is_empty());
+    }
+
     #[test]
     fn partial_update_merges_embeds_into_cached_message() {
         let mut cache = MessageCache::default();

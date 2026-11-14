@@ -489,6 +489,7 @@ struct ForwardedView: View {
                 if !forward.content.isEmpty {
                     MarkdownBlocks(blocks: MessageContentRenderer.blocks(forward.content, mentions: mentions, emoji: emoji, accent: accent))
                 }
+                if let poll = forward.poll { PollView(poll: poll) }
                 if !forward.attachments.isEmpty { AttachmentsView(attachments: forward.attachments) }
                 if !forward.stickers.isEmpty { StickersView(stickers: forward.stickers) }
                 if !forward.embeds.isEmpty { EmbedsView(embeds: forward.embeds, sourceContent: forward.content, mentions: mentions, emoji: emoji, accent: accent) }
@@ -623,5 +624,30 @@ private struct ComponentButton: View {
             Button(label) {}.buttonStyle(.bordered).disabled(true)
                 .help("Interactions are not supported yet")
         }
+    }
+}
+
+
+struct PollView: View {
+    let poll: Poll
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text([poll.question.emoji?.name, poll.question.text].compactMap { $0 }.joined(separator: " ")).font(.headline)
+            Text(poll.layoutType == 1 ? (poll.allowMultiselect ? "Multiple answers" : "Single answer") : "Poll layout \(poll.layoutType)")
+                .font(.caption).foregroundStyle(.secondary)
+            ForEach(poll.answers, id: \.answerID) { answer in
+                HStack {
+                    Text([answer.media.emoji?.name, answer.media.text].compactMap { $0 }.joined(separator: " "))
+                    Spacer()
+                    if let count = poll.count(for: answer) {
+                        if count.meVoted { Image(systemName: "checkmark.circle.fill").accessibilityLabel("You voted") }
+                        Text("\(count.count)").monospacedDigit()
+                    } else { Text("Results unavailable").foregroundStyle(.secondary) }
+                }.padding(8).background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+            }
+            if poll.results?.isFinalized == true { Text("Poll ended") }
+            else if let expiry = poll.expiry { Text("Expires: \(expiry)") }
+            Text("Voting is unavailable").foregroundStyle(.secondary)
+        }.font(.callout).frame(maxWidth: 400, alignment: .leading)
     }
 }

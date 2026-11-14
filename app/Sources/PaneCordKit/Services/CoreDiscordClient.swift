@@ -233,7 +233,7 @@ public actor CoreDiscordClient: DiscordClientService {
                                    avatarURL: r.authorAvatarUrl.flatMap(URL.init(string:)))
             return ReplyPreview(messageID: r.messageId ?? 0, author: replyAuthor, excerpt: r.excerpt, state: state, hasMedia: r.hasMedia)
         }
-        return Message(
+        var message = Message(
             id: value.id, channelID: value.channelId, author: author, content: value.content, timestamp: date(value.timestampMs),
             editedAt: value.editedMs.map(date), reply: reply,
             reactions: value.reactions.map { r in
@@ -246,8 +246,8 @@ public actor CoreDiscordClient: DiscordClientService {
             kind: Int(value.kind), flags: value.flags, systemText: value.systemText, hideContent: value.hideContent,
             embeds: value.embeds.map(embed), stickers: value.stickers.map(sticker),
             forward: value.forward.map { f in
-                ForwardedMessage(content: f.content, timestamp: f.timestampMs.map(date), attachments: f.attachments.map(attachment),
-                                 embeds: f.embeds.map(embed), stickers: f.stickers.map(sticker))
+                { var forward = ForwardedMessage(content: f.content, timestamp: f.timestampMs.map(date), attachments: f.attachments.map(attachment),
+                                 embeds: f.embeds.map(embed), stickers: f.stickers.map(sticker)); forward.poll = poll(f.pollJson); return forward }()
             },
             mentionRefs: value.mentions.map { m in
                 let kind: MentionRef.Kind = switch m.kind { case .user: .user; case .role: .role; case .channel: .channel }
@@ -264,7 +264,10 @@ public actor CoreDiscordClient: DiscordClientService {
                                  divider: c.divider, spacing: Int(c.spacing), label: c.label, url: c.url.flatMap(URL.init(string:)), style: Int(c.style),
                                  attachmentIndex: c.attachmentIndex.map(Int.init))
             })
+        message.poll = poll(value.pollJson)
+        return message
     }
+    nonisolated static func poll(_ json: String?) -> Poll? { json.flatMap { try? JSONDecoder().decode(Poll.self, from: Data($0.utf8)) } }
     nonisolated private static func date(_ ms: Int64) -> Date { Date(timeIntervalSince1970: Double(ms) / 1000) }
     nonisolated static func attachment(_ a: AttachmentView) -> Attachment {
         Attachment(id: a.id, filename: a.filename, width: a.width.map(Int.init), height: a.height.map(Int.init), placeholderHue: 0,

@@ -280,8 +280,41 @@ public struct ReplyPreview: Hashable, Sendable {
     }
 }
 
+public struct Poll: Hashable, Sendable, Decodable {
+    public struct Media: Hashable, Sendable, Decodable {
+        public struct Emoji: Hashable, Sendable, Decodable { public var name: String? }
+        public var text: String?
+        public var emoji: Emoji?
+    }
+    public struct Answer: Hashable, Sendable, Decodable {
+        public var answerID: UInt64
+        public var media: Media
+        enum CodingKeys: String, CodingKey { case answerID = "answer_id", media = "poll_media" }
+    }
+    public struct Count: Hashable, Sendable, Decodable {
+        public var id: UInt64
+        public var count: UInt64
+        public var meVoted: Bool
+        enum CodingKeys: String, CodingKey { case id, count, meVoted = "me_voted" }
+    }
+    public struct Results: Hashable, Sendable, Decodable {
+        public var isFinalized: Bool
+        public var answerCounts: [Count]
+        enum CodingKeys: String, CodingKey { case isFinalized = "is_finalized", answerCounts = "answer_counts" }
+    }
+    public var question: Media
+    public var answers: [Answer]
+    public var expiry: String?
+    public var allowMultiselect: Bool
+    public var layoutType: UInt64
+    public var results: Results?
+    enum CodingKeys: String, CodingKey { case question, answers, expiry, results, allowMultiselect = "allow_multiselect", layoutType = "layout_type" }
+    func count(for answer: Answer) -> Count? { results?.answerCounts.first { $0.id == answer.answerID } }
+}
+
 /// Forwarded copy (`message_snapshots[0]`).
 public struct ForwardedMessage: Hashable, Sendable {
+    public var poll: Poll? = nil
     public var content: String
     public var timestamp: Date?
     public var attachments: [Attachment]
@@ -341,6 +374,7 @@ public enum MessageFlags {
 }
 
 public struct Message: Identifiable, Hashable, Sendable {
+    public var poll: Poll? = nil
     public let id: Snowflake
     public var channelID: Snowflake
     public var author: User

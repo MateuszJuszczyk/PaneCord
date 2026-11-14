@@ -377,8 +377,13 @@ extension MockDiscordClient {
                     }
                 }
                 let edited = rng.chance(0.04) ? time.addingTimeInterval(120) : nil
-                result.append(Message(id: messageID, channelID: channel, author: author, content: content, timestamp: time, editedAt: edited,
-                                      reply: reply, reactions: reactions, attachments: attachments, mentions: mentions, mentionsMe: mentionsMe))
+                var message = Message(id: messageID, channelID: channel, author: author, content: content, timestamp: time, editedAt: edited,
+                                      reply: reply, reactions: reactions, attachments: attachments, mentions: mentions, mentionsMe: mentionsMe)
+                if result.isEmpty {
+                    let sample = #"{"question":{"text":"What should we discuss?"},"answers":[{"answer_id":1,"poll_media":{"text":"Design"}},{"answer_id":2,"poll_media":{"text":"Development"}}],"expiry":null,"allow_multiselect":false,"layout_type":1}"#
+                    message.poll = CoreDiscordClient.poll(sample)
+                }
+                result.append(message)
             }
             return result + showcase(channel: channel, after: result, now: now)
         }

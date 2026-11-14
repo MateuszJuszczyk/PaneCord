@@ -268,6 +268,7 @@ private struct MessageBody: View {
                 if !message.stickers.isEmpty { StickersView(stickers: message.stickers) }
                 if !message.embeds.isEmpty { EmbedsView(embeds: message.embeds, sourceContent: message.content, mentions: mentions, emoji: message.customEmoji, accent: accent) }
             }
+            if let poll = message.poll { PollView(poll: poll) }
             if let forward = message.forward { ForwardedView(forward: forward, mentions: mentions, emoji: message.customEmoji, accent: accent) }
             if !message.reactions.isEmpty { ReactionsRow(reactions: message.reactions, accent: accent.color, onToggle: actions?.react == nil ? nil : { actions?.react?(message, $0) }, isPending: { actions?.reactionPending(message, $0) == true }) }
             if message.delivery == .failed, let nonce = message.nonce {

@@ -125,6 +125,7 @@ pub struct ReplyView {
 }
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct ForwardView {
+    pub poll_json: Option<String>,
     pub content: String,
     pub timestamp_ms: Option<i64>,
     pub edited: bool,
@@ -181,6 +182,7 @@ pub struct ComponentView {
 }
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct MessageView {
+    pub poll_json: Option<String>,
     pub id: u64,
     pub channel_id: u64,
     pub guild_id: Option<u64>,
@@ -453,6 +455,7 @@ impl Projector<'_> {
             .map(|s| {
                 let s = &s.message;
                 ForwardView {
+                    poll_json: s.poll.as_ref().and_then(|p| serde_json::to_string(p).ok()),
                     content: s.content.clone(),
                     timestamp_ms: s.timestamp.as_deref().and_then(timestamp_ms),
                     edited: s.edited_timestamp.is_some(),
@@ -525,6 +528,10 @@ impl Projector<'_> {
             &mut components,
         );
         MessageView {
+            poll_json: message
+                .poll
+                .as_ref()
+                .and_then(|p| serde_json::to_string(p).ok()),
             id: message.id.0,
             channel_id: message.channel_id.0,
             guild_id: message.guild_id.map(|g| g.0),
@@ -1065,5 +1072,18 @@ mod tests {
         assert!(p.project(&m).system_text.unwrap().contains("pinned"));
         m.kind = MessageType::Default;
         assert!(p.project(&m).system_text.is_none());
+    }
+}
+
+#[cfg(test)]
+mod poll_bridge_tests {
+    #[test]
+    fn poll_json_preserves_unknown_and_zero_results() {
+        let input = r#"{"question":{"text":"Pick"},"answers":[{"answer_id":1,"poll_media":{"text":"A"}}],"expiry":null,"allow_multiselect":false,"layout_type":1,"results":{"is_finalized":false,"answer_counts":[{"id":1,"count":0,"me_voted":true}]}}"#;
+        let poll: pc_model::Poll = serde_json::from_str(input).unwrap();
+        let json = serde_json::to_string(&poll).unwrap();
+        let decoded: pc_model::Poll = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded, poll);
+        assert_eq!(decoded.results.unwrap().unwrap().answer_counts[0].count, 0);
     }
 }

@@ -432,9 +432,57 @@ pub struct Component {
     #[serde(default)]
     pub disabled: bool,
 }
+/// Poll data carried by a message. Missing results are distinct from null and zero.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PollMedia {
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub emoji: Option<Emoji>,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PollAnswer {
+    pub answer_id: u64,
+    pub poll_media: PollMedia,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PollAnswerCount {
+    pub id: u64,
+    pub count: u64,
+    pub me_voted: bool,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PollResults {
+    pub is_finalized: bool,
+    pub answer_counts: Vec<PollAnswerCount>,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Poll {
+    pub question: PollMedia,
+    pub answers: Vec<PollAnswer>,
+    pub expiry: Option<String>,
+    pub allow_multiselect: bool,
+    pub layout_type: u64,
+    #[serde(
+        default,
+        with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub results: Option<Option<PollResults>>,
+}
+impl Poll {
+    pub fn merge_snapshot(&mut self, mut incoming: Self) {
+        if incoming.results.is_none() {
+            incoming.results = self.results.take();
+        }
+        *self = incoming;
+    }
+}
 /// The forwarded copy inside `message_snapshots[].message`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SnapshotMessage {
+    #[serde(default)]
+    pub poll: Option<Poll>,
     #[serde(default)]
     pub content: String,
     #[serde(default)]
@@ -465,6 +513,8 @@ pub struct MessageSnapshot {
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Message {
+    #[serde(default)]
+    pub poll: Option<Poll>,
     pub id: Snowflake,
     pub channel_id: Snowflake,
     #[serde(default)]
@@ -533,6 +583,12 @@ pub mod double_option {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MessageUpdate {
+    #[serde(
+        default,
+        with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub poll: Option<Option<Poll>>,
     pub id: Snowflake,
     pub channel_id: Snowflake,
     #[serde(default)]
@@ -620,6 +676,12 @@ impl Message {
             sticker_items,
             components
         );
+        if let Some(poll) = u.poll {
+            match (self.poll.as_mut(), poll) {
+                (Some(current), Some(incoming)) => current.merge_snapshot(incoming),
+                (_, incoming) => self.poll = incoming,
+            }
+        }
         if u.member.is_some() {
             self.member = u.member;
         }
@@ -690,6 +752,7 @@ impl MessageUpdate {
         let author = self.author.clone()?;
         let timestamp = self.timestamp.clone()?;
         let mut message = Message {
+            poll: None,
             id: self.id,
             channel_id: self.channel_id,
             guild_id: None,
@@ -1077,5 +1140,36 @@ mod tests {
             panic!()
         };
         assert_eq!(ids.len(), 2);
+    }
+}
+
+#[cfg(test)]
+mod poll_regression_tests {
+    use super::*;
+
+    #[test]
+    fn missing_results_preserve_counts_and_null_clears_them() {
+        let json = r#"{"question":{"text":"Pick"},"answers":[{"answer_id":7,"poll_media":{"text":"A"}}],"expiry":null,"allow_multiselect":false,"layout_type":99,"results":{"is_finalized":false,"answer_counts":[{"id":7,"count":0,"me_voted":false}]}}"#;
+        let mut poll: Poll = serde_json::from_str(json).unwrap();
+        let mut missing = poll.clone();
+        missing.results = None;
+        poll.merge_snapshot(missing);
+        assert_eq!(
+            poll.results
+                .as_ref()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .answer_counts[0]
+                .count,
+            0
+        );
+        let mut cleared = poll.clone();
+        cleared.results = Some(None);
+        poll.merge_snapshot(cleared);
+        assert_eq!(poll.results, Some(None));
+        let decoded: Poll = serde_json::from_str(&serde_json::to_string(&poll).unwrap()).unwrap();
+        assert_eq!(decoded.results, Some(None));
+        assert_eq!(decoded.layout_type, 99);
     }
 }
