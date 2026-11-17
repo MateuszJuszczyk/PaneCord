@@ -192,7 +192,7 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
 
     public func guildRoles(guild: Snowflake) async throws -> [Role] {
         try await delay()
-        return world.roles[guild] ?? []
+        return roles(guild: guild) ?? []
     }
 
     public func readChannelNotifications(guild: Snowflake, channel: Snowflake) async throws -> ChannelNotificationSettings {
@@ -445,6 +445,63 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         }
         return AuditLogPage(entries: entries, users: actors)
     }
+    /// Role mutations layered over the seeded world, so a create, edit, delete or
+    /// reorder stays observable through `guildRoles`.
+    private var roleOverrides: [Snowflake: [Role]] = [:]
+    private var nextRoleID: Snowflake = 0x0BAD_0000_0000_0001
+    private func roles(guild: Snowflake) -> [Role]? { roleOverrides[guild] ?? world.roles[guild] }
+    public func createGuildRole(guild: Snowflake, name: String?, color: UInt32?, hoist: Bool?, mentionable: Bool?) async throws -> Role {
+        try await delay()
+        guard guild != 0, var list = roles(guild: guild) else { throw DiscordServiceError.unknownChannel }
+        nextRoleID += 1
+        // New roles sit just above @everyone, so push everything else up one step.
+        let position = 1
+        list = list.map { role in
+            var role = role
+            if role.position >= position { role.position += 1 }
+            return role
+        }
+        let role = Role(id: nextRoleID, name: name ?? "new role", color: color.flatMap { $0 == 0 ? nil : $0 },
+                        position: position, isHoisted: hoist ?? false, isMentionable: mentionable ?? false)
+        list.append(role)
+        roleOverrides[guild] = list
+        return role
+    }
+    public func modifyGuildRole(guild: Snowflake, role: Snowflake, name: String?, color: UInt32?, hoist: Bool?, mentionable: Bool?) async throws -> Role {
+        try await delay()
+        guard guild != 0, role != 0, var list = roles(guild: guild),
+              let index = list.firstIndex(where: { $0.id == role }), !list[index].isManaged else {
+            throw DiscordServiceError.unknownChannel
+        }
+        if let name { list[index].name = name }
+        if let color { list[index].color = color == 0 ? nil : color }
+        if let hoist { list[index].isHoisted = hoist }
+        if let mentionable { list[index].isMentionable = mentionable }
+        roleOverrides[guild] = list
+        return list[index]
+    }
+    public func deleteGuildRole(guild: Snowflake, role: Snowflake) async throws {
+        try await delay()
+        guard guild != 0, role != 0, role != guild, var list = roles(guild: guild),
+              let index = list.firstIndex(where: { $0.id == role }), !list[index].isManaged else {
+            throw DiscordServiceError.unknownChannel
+        }
+        list.remove(at: index)
+        roleOverrides[guild] = list
+    }
+    public func modifyGuildRolePositions(guild: Snowflake, positions: [(role: Snowflake, position: Int)]) async throws -> [Role] {
+        try await delay()
+        guard guild != 0, !positions.isEmpty, var list = roles(guild: guild) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        for entry in positions {
+            guard entry.role != 0, let index = list.firstIndex(where: { $0.id == entry.role }),
+                  !list[index].isManaged else { throw DiscordServiceError.unknownChannel }
+            list[index].position = entry.position
+        }
+        roleOverrides[guild] = list
+        return list.sorted { $0.position > $1.position }
+    }
     public func editChannel(_ channel: Channel, name: String?, topic: String?, clearTopic: Bool, slowmode: Int?, nsfw: Bool?) async throws -> Channel {
         try await delay()
         if let slowmode, slowmode < 0 || slowmode > 21_600 { throw DiscordServiceError.unknownChannel }
@@ -622,7 +679,9 @@ extension MockDiscordClient {
                     Role(id: id(), name: "Moderator", color: 0x23_A55A, position: 4, isHoisted: true),
                     Role(id: id(), name: "Core Team", color: 0x58_65F2, position: 3, isHoisted: true),
                     Role(id: id(), name: "Contributor", color: 0xEB_459E, position: 2, isHoisted: false),
-                    Role(id: id(), name: "Bots", color: 0xF0_B232, position: 1, isHoisted: true),
+                    Role(id: id(), name: "Bots", color: 0xF0_B232, position: 1, isHoisted: true, isManaged: true),
+                    // @everyone shares the guild ID and always sits at the bottom.
+                    Role(id: guild.id, name: "@everyone", color: nil, position: 0, isHoisted: false),
                 ]
                 var guildMembers = [Member(user: me, roles: [roles[2], roles[3]])]
                 for (index, user) in users.enumerated() {

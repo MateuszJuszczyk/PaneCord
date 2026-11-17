@@ -67,12 +67,14 @@ private struct SidebarMoreMenu: View {
         case channel(Snowflake)
         case bans(Snowflake)
         case audit(Snowflake)
+        case roles(Snowflake)
         var id: String {
             switch self {
             case .group: "group"
             case .channel(let id): "channel-\(id)"
             case .bans(let id): "bans-\(id)"
             case .audit(let id): "audit-\(id)"
+            case .roles(let id): "roles-\(id)"
             }
         }
     }
@@ -105,6 +107,7 @@ private struct SidebarMoreMenu: View {
                 Button("Create Channel…", systemImage: "plus") { sheet = .channel(id) }
                 Button("Banned Members…", systemImage: "hand.raised") { sheet = .bans(id) }
                 Button("Audit Log…", systemImage: "list.bullet.rectangle") { sheet = .audit(id) }
+                Button("Roles…", systemImage: "shield.lefthalf.filled") { sheet = .roles(id) }
                 // TODO(guild actions): invites, notification settings and leaving need core endpoints.
                 Button("Invite People", systemImage: "person.badge.plus") {}
                     .disabled(true).help("Not available yet")
@@ -161,6 +164,8 @@ private struct SidebarMoreMenu: View {
                 BannedMembersView(guild: guild)
             case .audit(let guild):
                 AuditLogView(guild: guild)
+            case .roles(let guild):
+                RolesView(guild: guild)
             }
         }
     }

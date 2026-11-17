@@ -50,8 +50,13 @@ public struct Role: Identifiable, Hashable, Sendable {
     public var color: UInt32?
     public var position: Int
     public var isHoisted: Bool
-    public init(id: Snowflake, name: String, color: UInt32?, position: Int, isHoisted: Bool) {
+    public var isMentionable: Bool
+    /// Owned by an integration, so the guild cannot rename, recolour, delete or reorder it.
+    public var isManaged: Bool
+    public init(id: Snowflake, name: String, color: UInt32?, position: Int, isHoisted: Bool,
+                isMentionable: Bool = false, isManaged: Bool = false) {
         self.id = id; self.name = name; self.color = color; self.position = position; self.isHoisted = isHoisted
+        self.isMentionable = isMentionable; self.isManaged = isManaged
     }
 }
 
