@@ -404,6 +404,23 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         let banned = world.users.filter { $0.id % 11 == 0 }.prefix(max(0, limit))
         return banned.map { GuildBan(user: $0, reason: $0.id % 22 == 0 ? "Repeated spam" : nil) }
     }
+    public func guildAuditLog(guild: Snowflake, limit: Int, before: Snowflake?) async throws -> AuditLogPage {
+        try await delay()
+        guard guild != 0 else { throw DiscordServiceError.unknownChannel }
+        let actors = world.users.filter { $0.id % 7 == 0 }
+        guard !actors.isEmpty else { return AuditLogPage(entries: [], users: []) }
+        let actions: [UInt64] = [10, 20, 22, 72, 80, 25]
+        let count = min(max(0, limit), 24)
+        let entries = (0..<count).map { index -> AuditLogEntry in
+            let actor = actors[index % actors.count]
+            let id = before.map { $0 > UInt64(index + 1) ? $0 - UInt64(index + 1) : 0 } ?? (9_000_000_000_000_000 - UInt64(index))
+            return AuditLogEntry(id: id, actionType: actions[index % actions.count],
+                                 userID: actor.id,
+                                 targetID: index % 3 == 0 ? String(actor.id) : nil,
+                                 reason: index % 4 == 0 ? "Routine cleanup" : nil)
+        }
+        return AuditLogPage(entries: entries, users: actors)
+    }
     public func editChannel(_ channel: Channel, name: String?, topic: String?, clearTopic: Bool, slowmode: Int?, nsfw: Bool?) async throws -> Channel {
         try await delay()
         var value = channel

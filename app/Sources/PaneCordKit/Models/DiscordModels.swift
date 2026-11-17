@@ -190,6 +190,34 @@ public struct GuildBan: Identifiable, Hashable, Sendable {
     }
 }
 
+/// One guild audit log entry. `changes` is not projected; the viewer shows the
+/// action, actor, target and reason.
+public struct AuditLogEntry: Identifiable, Hashable, Sendable {
+    public var id: Snowflake
+    public var actionType: UInt64
+    public var userID: Snowflake?
+    public var targetID: String?
+    public var reason: String?
+    public init(id: Snowflake, actionType: UInt64, userID: Snowflake?, targetID: String?, reason: String?) {
+        self.id = id; self.actionType = actionType; self.userID = userID
+        self.targetID = targetID; self.reason = reason
+    }
+
+    /// Discord snowflakes encode the creation time in the high bits.
+    public var timestamp: Date {
+        Date(timeIntervalSince1970: Double((id >> 22) + 1_420_070_400_000) / 1000)
+    }
+}
+
+/// One page of the audit log plus the users it references.
+public struct AuditLogPage: Hashable, Sendable {
+    public var entries: [AuditLogEntry]
+    public var users: [User]
+    public init(entries: [AuditLogEntry], users: [User]) {
+        self.entries = entries; self.users = users
+    }
+}
+
 /// A resolved invite. Counts and inviter are optional because Discord omits them
 /// for expired or partially visible invites.
 public struct InvitePreview: Hashable, Sendable {

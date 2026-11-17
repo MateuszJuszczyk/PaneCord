@@ -48,6 +48,7 @@ New `PaneClient` methods: `send_typing`, `set_message_pin`, `forward_message`,
 `edit_group_dm`, `add_group_recipient`, `remove_group_recipient`, `leave_channel`,
 `guild_member`, `search_guild_members`, `modify_guild_member`, `kick_guild_member`,
 `timeout_guild_member`, `ban_guild_member`, `unban_guild_member`, `guild_bans`,
+`guild_audit_log`,
 `edit_channel`, `create_guild_channel`, `delete_channel`.
 
 Group DM create/edit/leave and channel create/edit/delete update the local account
@@ -183,6 +184,12 @@ invalid changes; the sheet only validates local shape.
 The server menu also opens **Banned Members…**, which pages `GET /guilds/{guild}/bans`
 100 at a time with the last user ID as the cursor and unbans one row at a time after a
 confirmation. A full page offers **Load More**; a short page ends the list.
+
+The server menu also opens **Audit Log…**, which pages `GET /guilds/{guild}/audit-logs`
+100 entries at a time with the last entry ID as the cursor. Each row shows the action
+name, the actor, the target and the reason, with the timestamp derived from the entry
+snowflake. Only the action, actor, target and reason are projected — per-field change
+diffs are not — and unknown action numbers fall back to `Action N`.
 
 Offline tests cover the AppModel calls and the fixture service counters. Live
 permission behavior and visuals remain unverified.

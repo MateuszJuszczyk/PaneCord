@@ -64,6 +64,8 @@ public protocol DiscordClientService: Sendable {
     func unbanGuildMember(guild: Snowflake, user: Snowflake) async throws
     /// One page of guild bans, newest first. `before` is the last user ID of the previous page.
     func guildBans(guild: Snowflake, limit: Int, before: Snowflake?) async throws -> [GuildBan]
+    /// One page of the guild audit log, newest first. `before` is the last entry ID of the previous page.
+    func guildAuditLog(guild: Snowflake, limit: Int, before: Snowflake?) async throws -> AuditLogPage
     func editChannel(_ channel: Channel, name: String?, topic: String?, clearTopic: Bool, slowmode: Int?, nsfw: Bool?) async throws -> Channel
     func createGuildChannel(guild: Snowflake, name: String, kind: ChannelKind, parent: Snowflake?, topic: String?) async throws -> Channel
     func deleteChannel(_ channel: Snowflake) async throws
@@ -234,6 +236,7 @@ public extension DiscordClientService {
     func banGuildMember(guild: Snowflake, user: Snowflake, deleteMessageSeconds: Int?) async throws { throw MessageSearchError.notImplemented }
     func unbanGuildMember(guild: Snowflake, user: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func guildBans(guild: Snowflake, limit: Int, before: Snowflake?) async throws -> [GuildBan] { throw MessageSearchError.notImplemented }
+    func guildAuditLog(guild: Snowflake, limit: Int, before: Snowflake?) async throws -> AuditLogPage { throw MessageSearchError.notImplemented }
     func editChannel(_ channel: Channel, name: String?, topic: String?, clearTopic: Bool, slowmode: Int?, nsfw: Bool?) async throws -> Channel { throw MessageSearchError.notImplemented }
     func createGuildChannel(guild: Snowflake, name: String, kind: ChannelKind, parent: Snowflake?, topic: String?) async throws -> Channel { throw MessageSearchError.notImplemented }
     func deleteChannel(_ channel: Snowflake) async throws { throw MessageSearchError.notImplemented }

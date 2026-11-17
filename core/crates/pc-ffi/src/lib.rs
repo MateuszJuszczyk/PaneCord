@@ -2006,6 +2006,38 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// One page of the guild audit log, newest first. `before` is the last entry ID
+    /// of the previous page.
+    pub async fn guild_audit_log(
+        &self,
+        guild: u64,
+        limit: u32,
+        before: Option<u64>,
+    ) -> Result<AuditLogPageView, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.guild_audit_log(guild, limit, before)
+                .await
+                .map(|page| AuditLogPageView {
+                    entries: page
+                        .audit_log_entries
+                        .into_iter()
+                        .map(|entry| AuditLogEntryView {
+                            id: entry.id.0,
+                            action_type: entry.action_type,
+                            user_id: entry.user_id.map(|id| id.0),
+                            target_id: entry.target_id,
+                            reason: entry.reason,
+                        })
+                        .collect(),
+                    users: page.users.into_iter().map(Into::into).collect(),
+                })
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     /// Edit one guild channel's basic settings. `clear_topic` removes the topic.
     pub async fn edit_channel(
         &self,
@@ -2968,6 +3000,19 @@ fn project_relationships(snapshot: &pc_account::AccountSnapshot) -> Vec<AccountR
 pub struct GuildBanView {
     pub user: AccountUser,
     pub reason: Option<String>,
+}
+#[derive(Clone, uniffi::Record)]
+pub struct AuditLogEntryView {
+    pub id: u64,
+    pub action_type: u64,
+    pub user_id: Option<u64>,
+    pub target_id: Option<String>,
+    pub reason: Option<String>,
+}
+#[derive(Clone, uniffi::Record)]
+pub struct AuditLogPageView {
+    pub entries: Vec<AuditLogEntryView>,
+    pub users: Vec<AccountUser>,
 }
 #[derive(Clone, uniffi::Record)]
 pub struct AccountUser {

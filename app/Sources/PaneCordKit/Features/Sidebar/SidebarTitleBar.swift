@@ -66,11 +66,13 @@ private struct SidebarMoreMenu: View {
         case group
         case channel(Snowflake)
         case bans(Snowflake)
+        case audit(Snowflake)
         var id: String {
             switch self {
             case .group: "group"
             case .channel(let id): "channel-\(id)"
             case .bans(let id): "bans-\(id)"
+            case .audit(let id): "audit-\(id)"
             }
         }
     }
@@ -102,6 +104,7 @@ private struct SidebarMoreMenu: View {
                     .disabled(!model.canMarkScopeRead || !(model.channelsByGuild[id] ?? []).contains { $0.hasUnread })
                 Button("Create Channel…", systemImage: "plus") { sheet = .channel(id) }
                 Button("Banned Members…", systemImage: "hand.raised") { sheet = .bans(id) }
+                Button("Audit Log…", systemImage: "list.bullet.rectangle") { sheet = .audit(id) }
                 // TODO(guild actions): invites, notification settings and leaving need core endpoints.
                 Button("Invite People", systemImage: "person.badge.plus") {}
                     .disabled(true).help("Not available yet")
@@ -156,6 +159,8 @@ private struct SidebarMoreMenu: View {
                 ChannelEditView(mode: .create(guild: guild, parent: nil))
             case .bans(let guild):
                 BannedMembersView(guild: guild)
+            case .audit(let guild):
+                AuditLogView(guild: guild)
             }
         }
     }

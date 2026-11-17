@@ -299,6 +299,29 @@ pub struct GuildBan {
     pub reason: Option<String>,
 }
 
+/// One entry of `GET /guilds/{guild}/audit-logs`. `changes` is deliberately not
+/// projected: the viewer shows the action, actor, target and reason.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct AuditLogEntry {
+    pub id: pc_model::Snowflake,
+    pub action_type: u64,
+    #[serde(default)]
+    pub user_id: Option<pc_model::Snowflake>,
+    #[serde(default)]
+    pub target_id: Option<String>,
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+/// One page of the audit log plus the users it references.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct AuditLogPage {
+    #[serde(default)]
+    pub audit_log_entries: Vec<AuditLogEntry>,
+    #[serde(default)]
+    pub users: Vec<pc_model::User>,
+}
+
 /// The profile payload used by the native profile card.
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct UserProfileResponse {
@@ -1052,6 +1075,26 @@ impl HttpClient {
             return Err(Error::InvalidLimit);
         }
         let mut path = format!("/guilds/{guild}/bans?limit={limit}");
+        if let Some(before) = before {
+            validate_id(before)?;
+            path.push_str(&format!("&before={before}"));
+        }
+        self.request("GET", path, None).await
+    }
+
+    /// One page of the guild audit log, newest first. `before` is the last entry ID
+    /// of the previous page.
+    pub async fn guild_audit_log(
+        &self,
+        guild: u64,
+        limit: u32,
+        before: Option<u64>,
+    ) -> Result<AuditLogPage, Error> {
+        validate_id(guild)?;
+        if !(1..=100).contains(&limit) {
+            return Err(Error::InvalidLimit);
+        }
+        let mut path = format!("/guilds/{guild}/audit-logs?limit={limit}");
         if let Some(before) = before {
             validate_id(before)?;
             path.push_str(&format!("&before={before}"));
@@ -3489,6 +3532,50 @@ mod protection_tests {
         ));
         assert!(matches!(
             client.guild_bans(5, 100, Some(0)).await,
+            Err(Error::InvalidId)
+        ));
+    }
+
+    #[tokio::test]
+    async fn audit_log_pages_with_a_before_cursor_and_projects_users() {
+        let page = json!({
+            "audit_log_entries":[
+                {"id":"900","action_type":20,"user_id":"2","target_id":"7","reason":"spam"},
+                {"id":"899","action_type":10,"user_id":"3","target_id":"8"}
+            ],
+            "users":[{"id":"2","username":"two"},{"id":"3","username":"three"}],
+            "webhooks":[],"integrations":[],"threads":[]
+        });
+        let (client, fake) = client(vec![response(200, page, &[])]);
+        let log = client.guild_audit_log(5, 50, Some(901)).await.unwrap();
+        assert_eq!(log.audit_log_entries.len(), 2);
+        assert_eq!(log.audit_log_entries[0].action_type, 20);
+        assert_eq!(log.audit_log_entries[0].user_id.map(|id| id.0), Some(2));
+        assert_eq!(log.audit_log_entries[0].target_id.as_deref(), Some("7"));
+        assert_eq!(log.audit_log_entries[0].reason.as_deref(), Some("spam"));
+        assert_eq!(log.audit_log_entries[1].reason, None);
+        assert_eq!(log.users.len(), 2);
+        {
+            let requests = fake.requests.lock().unwrap();
+            assert_eq!(
+                requests[0].1.url,
+                "https://discord.com/api/v9/guilds/5/audit-logs?limit=50&before=901"
+            );
+        }
+        assert!(matches!(
+            client.guild_audit_log(5, 0, None).await,
+            Err(Error::InvalidLimit)
+        ));
+        assert!(matches!(
+            client.guild_audit_log(5, 101, None).await,
+            Err(Error::InvalidLimit)
+        ));
+        assert!(matches!(
+            client.guild_audit_log(0, 50, None).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client.guild_audit_log(5, 50, Some(0)).await,
             Err(Error::InvalidId)
         ));
     }
