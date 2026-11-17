@@ -454,6 +454,14 @@ enum MessageCursor {
     Around(u64),
 }
 
+/// One channel override's mute window. `end_time` is an ISO 8601 timestamp;
+/// `None` clears the window while keeping the override.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ChannelMuteConfig {
+    pub selected_time_window: u64,
+    pub end_time: Option<String>,
+}
+
 pub struct HttpClient {
     transport: Arc<dyn Http>,
     token: String,
@@ -502,12 +510,16 @@ impl HttpClient {
             .await
     }
     /// Modify only the supplied fields of one channel override. Returns the updated guild settings JSON.
+    #[allow(clippy::too_many_arguments)]
     pub async fn update_channel_notifications(
         &self,
         guild: u64,
         channel: u64,
         message_notifications: Option<pc_account::NotificationLevel>,
         muted: Option<bool>,
+        mute_config: Option<ChannelMuteConfig>,
+        suppress_everyone: Option<bool>,
+        suppress_roles: Option<bool>,
     ) -> Result<serde_json::Value, Error> {
         let mut fields = serde_json::Map::new();
         if let Some(level) = message_notifications {
@@ -515,6 +527,31 @@ impl HttpClient {
         }
         if let Some(value) = muted {
             fields.insert("muted".into(), value.into());
+        }
+        if let Some(config) = mute_config {
+            if config
+                .end_time
+                .as_ref()
+                .is_some_and(|end| end.is_empty() || end.chars().any(char::is_control))
+            {
+                return Err(Error::InvalidChannelSettings);
+            }
+            fields.insert(
+                "mute_config".into(),
+                serde_json::json!({
+                    "selected_time_window": config.selected_time_window,
+                    "end_time": config.end_time,
+                }),
+            );
+        }
+        if let Some(value) = suppress_everyone {
+            fields.insert("suppress_everyone".into(), value.into());
+        }
+        if let Some(value) = suppress_roles {
+            fields.insert("suppress_roles".into(), value.into());
+        }
+        if fields.is_empty() {
+            return Err(Error::InvalidChannelSettings);
         }
         let body = serde_json::json!({"channel_overrides": {channel.to_string(): fields}});
         self.request(
@@ -2105,7 +2142,10 @@ mod tests {
                     5,
                     9,
                     Some(pc_account::NotificationLevel::Mentions),
-                    Some(true)
+                    Some(true),
+                    None,
+                    None,
+                    None,
                 )
                 .await
                 .unwrap(),
@@ -2127,6 +2167,100 @@ mod tests {
             serde_json::from_slice::<serde_json::Value>(req.body.as_ref().unwrap()).unwrap(),
             json!({"channel_overrides":{"9":{"message_notifications":1,"muted":true}}})
         );
+    }
+    #[tokio::test]
+    async fn channel_notification_mute_config_carries_window_and_end_time() {
+        let (client, fake) = client(vec![response(200, json!({"guild_id":"5"}), &[])]);
+        client
+            .update_channel_notifications(
+                5,
+                9,
+                None,
+                None,
+                Some(ChannelMuteConfig {
+                    selected_time_window: 3600,
+                    end_time: Some("2024-05-01T12:00:00+00:00".into()),
+                }),
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].1.body.as_ref().unwrap())
+                .unwrap(),
+            json!({"channel_overrides":{"9":{"mute_config":{"selected_time_window":3600,"end_time":"2024-05-01T12:00:00+00:00"}}}})
+        );
+    }
+    #[tokio::test]
+    async fn channel_notification_cleared_mute_sends_null_end_time() {
+        let (client, fake) = client(vec![response(200, json!({"guild_id":"5"}), &[])]);
+        client
+            .update_channel_notifications(
+                5,
+                9,
+                None,
+                Some(false),
+                Some(ChannelMuteConfig::default()),
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].1.body.as_ref().unwrap())
+                .unwrap(),
+            json!({"channel_overrides":{"9":{"muted":false,"mute_config":{"selected_time_window":0,"end_time":null}}}})
+        );
+    }
+    #[tokio::test]
+    async fn channel_notification_suppress_flags_are_sent() {
+        let (client, fake) = client(vec![response(200, json!({"guild_id":"5"}), &[])]);
+        client
+            .update_channel_notifications(5, 9, None, None, None, Some(true), Some(false))
+            .await
+            .unwrap();
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].1.body.as_ref().unwrap())
+                .unwrap(),
+            json!({"channel_overrides":{"9":{"suppress_everyone":true,"suppress_roles":false}}})
+        );
+    }
+    #[tokio::test]
+    async fn channel_notification_empty_override_is_rejected() {
+        let (client, fake) = client(vec![]);
+        assert!(matches!(
+            client
+                .update_channel_notifications(5, 9, None, None, None, None, None)
+                .await,
+            Err(Error::InvalidChannelSettings)
+        ));
+        assert!(fake.requests.lock().unwrap().is_empty());
+    }
+    #[tokio::test]
+    async fn channel_notification_malformed_mute_end_time_is_rejected() {
+        let (client, fake) = client(vec![]);
+        assert!(matches!(
+            client
+                .update_channel_notifications(
+                    5,
+                    9,
+                    None,
+                    None,
+                    Some(ChannelMuteConfig {
+                        selected_time_window: 60,
+                        end_time: Some("2024-05-01\n12:00".into()),
+                    }),
+                    None,
+                    None,
+                )
+                .await,
+            Err(Error::InvalidChannelSettings)
+        ));
+        assert!(fake.requests.lock().unwrap().is_empty());
     }
     #[tokio::test(start_paused = true)]
     async fn rate_limit_is_retried_after_deadline() {

@@ -76,6 +76,21 @@ pub struct ChannelNotificationSettingsView {
     pub guild_muted: Option<bool>,
 }
 
+/// One channel override's mute window. `end_time` is an ISO 8601 timestamp;
+/// `None` clears the window while keeping the override.
+#[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Record)]
+pub struct ChannelMuteConfig {
+    pub selected_time_window: u64,
+    pub end_time: Option<String>,
+}
+
+fn channel_mute_config(config: ChannelMuteConfig) -> pc_http::ChannelMuteConfig {
+    pc_http::ChannelMuteConfig {
+        selected_time_window: config.selected_time_window,
+        end_time: config.end_time,
+    }
+}
+
 fn project_channel_notifications(
     snapshot: &pc_account::AccountSnapshot,
     guild: u64,
@@ -1363,12 +1378,16 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    #[allow(clippy::too_many_arguments)]
     pub async fn update_channel_notifications(
         &self,
         guild: u64,
         channel: u64,
         message_notifications: Option<u64>,
         muted: Option<bool>,
+        mute_config: Option<ChannelMuteConfig>,
+        suppress_everyone: Option<bool>,
+        suppress_roles: Option<bool>,
     ) -> Result<ChannelNotificationSettingsView, CoreError> {
         if message_notifications.is_some_and(|level| level > 3) {
             return Err(CoreError::InvalidState {
@@ -1385,6 +1404,9 @@ impl PaneClient {
                     channel,
                     message_notifications.map(pc_account::NotificationLevel::from_raw),
                     muted,
+                    mute_config.map(channel_mute_config),
+                    suppress_everyone,
+                    suppress_roles,
                 )
                 .await
                 .map_err(|error| rest_error(error, &changes))?;
@@ -5485,6 +5507,23 @@ mod notification_projection_tests {
         assert_eq!(updated.message_notifications, Some(99));
         assert_eq!(updated.muted, Some(true));
         assert_eq!(updated.guild_muted, Some(false));
+    }
+
+    #[test]
+    fn maps_mute_config_to_the_http_request() {
+        let mapped = channel_mute_config(ChannelMuteConfig {
+            selected_time_window: 3600,
+            end_time: Some("2024-05-01T12:00:00+00:00".into()),
+        });
+        assert_eq!(mapped.selected_time_window, 3600);
+        assert_eq!(
+            mapped.end_time.as_deref(),
+            Some("2024-05-01T12:00:00+00:00")
+        );
+        assert_eq!(
+            channel_mute_config(ChannelMuteConfig::default()),
+            pc_http::ChannelMuteConfig::default()
+        );
     }
 }
 
