@@ -221,9 +221,9 @@ projected `MemberView`. The member context menu gained a **Voice** submenu with
 **Server Mute**, **Server Deafen**, **Remove Server Mute** and **Remove Server
 Deafen**; the two applies ask for a native confirmation and the whole submenu is
 disabled for the current user. `AppModel.setMemberVoiceState` refreshes the directory
-after the call and the row's inline notice names which state changed. Neither
-`MemberView` nor the app's `Member` carries mute or deaf, so the menu cannot show the
-current voice state; it only applies changes.
+after the call and the row's inline notice names which state changed. `MemberView` and
+the app's `Member` now carry the server mute and deafen flags, so the menu shows the
+current state; see the voice participants section below.
 
 `update_channel_notifications` now also takes `mute_config` (a `ChannelMuteConfig`
 record with `selected_time_window` and an ISO 8601 `end_time`), `suppress_everyone`
@@ -281,10 +281,58 @@ The server menu opens **Roles…**, a sheet listing roles highest position first
 `@everyone` pinned last. It creates a role from a name, renames inline, recolours from
 a fixed nine-entry palette (default clears the colour to 0), toggles hoist and
 mentionable, deletes behind a confirmation and moves a role one step up or down by
-swapping positions with its neighbour. Managed roles and `@everyone` are read-only.
+swapping positions with its neighbour. Managed roles are read-only, and `@everyone` keeps
+its name, position and existence but can be recoloured.
 `Role` gained `isMentionable` and `isManaged`, and `CoreDiscordClient` maps
 `GuildRoleView` with colour 0 becoming `nil`. In the real client the list still comes
 from the READY projection, which carries no hoist, mentionable or managed flag, so
 those badges and the managed read-only state only appear on a role after a mutation
 response replaces it. `RoleManagementTests` covers the mock round-trip; the sheet has
 not been checked visually.
+
+## Voice participants, member roles and stickers (2026-11-17)
+
+`pc-account` gained a `VoiceState` record and a `voice_states` map keyed by user id, because
+a user occupies at most one voice channel. READY nests the states under their guild and
+`VOICE_STATE_UPDATE` carries them at the top level; both feed the same merge, which fills only
+the fields the payload supplies. A payload with a null `channel_id` removes the entry instead
+of keeping a half-empty record, and a malformed payload is ignored. `pc-ffi` exposes
+`VoiceStateView { user_id, channel_id, guild_id, session_id, mute, deaf, self_mute, self_deaf,
+suppress }` and `voice_states(guild, channel)`, which returns one channel's participants
+ordered by user id and filtered to the requested guild. `MemberView` gained `mute` and `deaf`,
+`None` when the member payload omits them.
+
+`DiscordClientService` gained `VoiceParticipant` and `voiceParticipants(guild:channel:)`;
+`CoreDiscordClient` maps the FFI record with an unreported flag reading as `false`, and
+`MockDiscordClient` seeds the first voice channel of every guild with two participants plus
+join/leave helpers for tests. `VoiceController` keeps a `participants` list refreshed on join,
+on leave and on demand, fenced by call ticket and channel; a failed refresh keeps the previous
+list and does not set a connection error. `VoiceConnectionPanel` renders one row per
+participant with icons for server mute, server deafen, self mute, self deafen and suppression,
+and says "No one else is here" when the list is empty.
+
+The member context menu gained a **Roles** submenu listing the assignable roles as toggles,
+with a checkmark on the roles the member already holds. `AppModel.assignableRoles(guild:)`
+excludes `@everyone` and managed roles, and `AppModel.setMemberRoles` sends the member's whole
+role set because the service replaces it rather than patching one entry. The submenu is
+disabled for the current user, and the row's inline notice names the role that was added or
+removed.
+
+`pc-http` adds `create_guild_sticker`, `modify_guild_sticker` and `delete_guild_sticker` over
+`POST /guilds/{id}/stickers` and `PATCH`/`DELETE /guilds/{id}/stickers/{sticker}`. A sticker
+name is 2–30 characters, a description at most 100, tags one emoji or one `:shortcode:` of at
+most 32 characters, `image` a non-empty base64 data URI, and a modify call with no fields is
+`Error::InvalidChannelSettings`. `pc-ffi` exposes the three methods returning the existing
+`StickerView`. The server menu opens **Stickers…**, a sheet that lists the guild's stickers,
+uploads PNG, APNG or GIF up to 512 KB as a base64 data URI, edits name, description and tags
+inline and deletes behind a confirmation. The file is type- and size-checked before it is read,
+so a rejected file never reaches the service.
+
+Server mute and deafen are now visible: `Member` carries `isServerMuted` and
+`isServerDeafened`, the member row shows an icon for each, and the **Voice** submenu disables
+the action that is already applied. A deaf-only call no longer clears an existing mute in the
+mock, matching the core, which sends only the supplied flags.
+
+Offline tests cover the projection, the participant refresh, the role toggle and the sticker
+round-trip. Nothing here was verified against a live account, and screen capture is blocked in
+this environment, so no UI change was checked visually.
