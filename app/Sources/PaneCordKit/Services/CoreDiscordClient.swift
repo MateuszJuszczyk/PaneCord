@@ -244,7 +244,17 @@ public actor CoreDiscordClient: DiscordClientService {
         let projectedRoles = roles.filter { ids.contains($0.id) }.map {
             Role(id: $0.id, name: $0.name ?? "Role", color: $0.color.flatMap { UInt32(exactly: $0) }.flatMap { $0 == 0 ? nil : $0 }, position: Int(clamping: $0.position ?? 0), isHoisted: false)
         }
-        return Member(user: user, nickname: value.nick, roles: projectedRoles)
+        return Member(user: user, nickname: value.nick, roles: projectedRoles,
+                      timeoutUntil: value.timeoutUntil.flatMap(Self.isoDate))
+    }
+
+    /// Discord sends ISO 8601 with fractional seconds; accept both forms.
+    nonisolated static func isoDate(_ value: String) -> Date? {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = formatter.date(from: value) { return date }
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.date(from: value)
     }
     public func sendMessage(channel: Snowflake, draft: MessageDraft) async throws -> Message {
         if draft.files.isEmpty {
@@ -495,6 +505,21 @@ extension CoreDiscordClient {
     public func kickGuildMember(guild: Snowflake, user: Snowflake) async throws {
         guard guild != 0, user != 0 else { throw DiscordServiceError.unknownChannel }
         try await client.kickGuildMember(guild: guild, user: user)
+    }
+    public func timeoutGuildMember(guild: Snowflake, user: Snowflake, until: Date?) async throws -> Member {
+        guard guild != 0, user != 0 else { throw DiscordServiceError.unknownChannel }
+        let value = try await client.timeoutGuildMember(guild: guild, user: user,
+                                                        until: until.map(Self.isoString))
+        guard let member = Self.member(value, roles: client.guildMembers(guildId: guild).roles ?? []) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        return member
+    }
+
+    nonisolated static func isoString(_ date: Date) -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter.string(from: date)
     }
     public func banGuildMember(guild: Snowflake, user: Snowflake, deleteMessageSeconds: Int?) async throws {
         guard guild != 0, user != 0 else { throw DiscordServiceError.unknownChannel }

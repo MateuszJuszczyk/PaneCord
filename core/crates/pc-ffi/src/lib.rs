@@ -491,6 +491,9 @@ pub struct MemberView {
     pub nick: Option<String>,
     pub guild_avatar_url: Option<String>,
     pub role_ids: Vec<u64>,
+    /// ISO 8601 deadline from a member response. The gateway projection does not carry
+    /// it, so a directory member reports `None` even when it is timed out.
+    pub timeout_until: Option<String>,
 }
 #[derive(Clone, uniffi::Record)]
 pub struct MemberRole {
@@ -591,6 +594,7 @@ fn project_fetched_member(guild: u64, value: pc_http::GuildMember) -> Option<Mem
                 )
             }),
         role_ids: value.roles.into_iter().map(|id| id.0).collect(),
+        timeout_until: value.communication_disabled_until,
     })
 }
 fn project_profile(value: pc_http::UserProfileResponse) -> UserProfileView {
@@ -690,6 +694,9 @@ fn private_channel_payload(channel: &pc_model::Channel) -> serde_json::Value {
     payload
 }
 #[derive(Clone, uniffi::Enum)]
+// A slot is either a full member projection or a group header; boxing the member would
+// change the generated Swift shape for no measurable gain.
+#[allow(clippy::large_enum_variant)]
 pub enum MemberSlotItem {
     Member { member: MemberView },
     Group { id: String, count: u64 },
@@ -724,7 +731,8 @@ fn project_member(s: &pc_account::AccountSnapshot, guild: u64, id: &str) -> Opti
     Some(MemberView { user_id, user: s.users.get(id).and_then(project_user),
         nick: m.and_then(|m| m.nick.clone()),
         guild_avatar_url: m.and_then(|m| m.avatar.as_deref()).filter(|h| asset_hash(h)).map(|h| format!("https://cdn.discordapp.com/guilds/{guild}/users/{user_id}/avatars/{h}.webp?size=128")),
-        role_ids: m.map(|m| m.roles.iter().filter_map(|r| r.parse().ok()).collect()).unwrap_or_default() })
+        role_ids: m.map(|m| m.roles.iter().filter_map(|r| r.parse().ok()).collect()).unwrap_or_default(),
+        timeout_until: None })
 }
 fn project_member_list(s: &pc_account::AccountSnapshot) -> Option<MemberListSnapshot> {
     let list = s.selected_member_list.as_ref()?;
@@ -1901,6 +1909,27 @@ impl PaneClient {
         rt().spawn(async move {
             let member = rest
                 .modify_guild_member(guild, user, nick, roles)
+                .await
+                .map_err(|error| rest_error(error, &changes))?;
+            project_fetched_member(guild, member).ok_or_else(|| CoreError::InvalidState {
+                message: "The member response did not include a user".into(),
+            })
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Time a member out until `until` (ISO 8601), or clear the timeout with `None`.
+    pub async fn timeout_guild_member(
+        &self,
+        guild: u64,
+        user: u64,
+        until: Option<String>,
+    ) -> Result<MemberView, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            let member = rest
+                .timeout_guild_member(guild, user, until)
                 .await
                 .map_err(|error| rest_error(error, &changes))?;
             project_fetched_member(guild, member).ok_or_else(|| CoreError::InvalidState {

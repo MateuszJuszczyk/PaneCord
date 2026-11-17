@@ -1007,6 +1007,20 @@ public final class AppModel {
         }
     }
 
+    /// Time a member out until `until`, or clear the timeout with nil.
+    @discardableResult
+    public func timeoutMember(_ member: Member, until: Date?) async -> Bool {
+        guard case .guild(let guild) = scope, member.id != 0, member.id != currentUser?.id else { return false }
+        do {
+            _ = try await service.timeoutGuildMember(guild: guild, user: member.id, until: until)
+            await refreshMembers()
+            return true
+        } catch {
+            memberLoadError = ServiceErrorMessage.text(error)
+            return false
+        }
+    }
+
     @discardableResult
     public func editChannel(_ channel: Channel, name: String?, topic: String?, clearTopic: Bool,
                             slowmode: Int?, nsfw: Bool?) async -> Bool {

@@ -116,6 +116,7 @@ private struct MemberRow: View {
     @State private var nickname = ""
     @State private var confirmingKick = false
     @State private var confirmingBan = false
+    @State private var timeoutNotice: String?
 
     var body: some View {
         HStack(spacing: 8) {
@@ -137,6 +138,10 @@ private struct MemberRow: View {
                 if member.user.status == .dnd {
                     Text(member.user.status.label).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                 }
+                if let until = member.timeoutUntil, until > Date() {
+                    Text("Timed out until \(until.formatted(date: .abbreviated, time: .shortened))")
+                        .font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1)
+                }
             }
             Spacer(minLength: 0)
         }
@@ -151,6 +156,15 @@ private struct MemberRow: View {
                 nickname = member.nickname ?? ""
                 renaming = true
             }
+            Divider()
+            Menu("Timeout") {
+                ForEach(MemberTimeoutOption.all) { option in
+                    Button(option.title) { applyTimeout(option) }
+                }
+                Divider()
+                Button("Remove Timeout") { applyTimeout(nil) }
+            }
+            .disabled(member.id == model.currentUser?.id)
             Divider()
             Button("Kick Member", systemImage: "person.badge.minus", role: .destructive) {
                 confirmingKick = true
@@ -203,4 +217,35 @@ private struct MemberRow: View {
             _ = await model.modifyMember(member, nick: value.isEmpty ? nil : value, clearNick: value.isEmpty)
         }
     }
+
+    private func applyTimeout(_ option: MemberTimeoutOption?) {
+        timeoutNotice = nil
+        Task {
+            let until = option?.deadline(from: Date())
+            guard await model.timeoutMember(member, until: until) else {
+                timeoutNotice = model.memberLoadError ?? "The timeout could not be applied."
+                return
+            }
+            timeoutNotice = option.map { "Timed out for \($0.title.lowercased())." } ?? "Timeout removed."
+        }
+    }
+}
+
+/// Discord caps a timeout at 28 days; these are the durations the client offers.
+struct MemberTimeoutOption: Identifiable, Hashable {
+    let id: String
+    let title: String
+    let seconds: TimeInterval
+
+    static let all: [MemberTimeoutOption] = [
+        .init(id: "60", title: "60 seconds", seconds: 60),
+        .init(id: "300", title: "5 minutes", seconds: 300),
+        .init(id: "600", title: "10 minutes", seconds: 600),
+        .init(id: "3600", title: "1 hour", seconds: 3600),
+        .init(id: "86400", title: "1 day", seconds: 86_400),
+        .init(id: "604800", title: "1 week", seconds: 604_800),
+        .init(id: "2419200", title: "4 weeks", seconds: 2_419_200),
+    ]
+
+    func deadline(from now: Date) -> Date { now.addingTimeInterval(seconds) }
 }

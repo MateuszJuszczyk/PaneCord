@@ -82,6 +82,8 @@ pub enum Error {
     NotAGuildInvite,
     #[error("invalid ban timeout")]
     InvalidBanTimeout,
+    #[error("invalid member timeout")]
+    InvalidTimeout,
 }
 
 /// Local safety limits; Discord may enforce lower limits for a particular request.
@@ -1137,6 +1139,32 @@ impl HttpClient {
             .request("DELETE", format!("/guilds/{guild}/bans/{user}"), None)
             .await?;
         Ok(())
+    }
+
+    /// Time a member out until `until` (ISO 8601), or clear the timeout with `None`.
+    /// Discord caps a timeout at 28 days; the caller owns the duration choice.
+    pub async fn timeout_guild_member(
+        &self,
+        guild: u64,
+        user: u64,
+        until: Option<String>,
+    ) -> Result<GuildMember, Error> {
+        validate_id(guild)?;
+        validate_id(user)?;
+        if let Some(value) = &until
+            && (value.is_empty()
+                || value.chars().count() > 64
+                || value.chars().any(char::is_control))
+        {
+            return Err(Error::InvalidTimeout);
+        }
+        let body = serde_json::json!({ "communication_disabled_until": until });
+        self.request(
+            "PATCH",
+            format!("/guilds/{guild}/members/{user}"),
+            Some(body.to_string().into_bytes()),
+        )
+        .await
     }
 
     /// Read one user's profile, optionally scoped to a guild for server-specific
@@ -3342,6 +3370,61 @@ mod protection_tests {
         assert!(matches!(
             client.ban_guild_member(5, 2, Some(604_801)).await,
             Err(Error::InvalidBanTimeout)
+        ));
+    }
+
+    #[tokio::test]
+    async fn member_timeout_sends_the_iso_deadline_and_clears_with_null() {
+        let member = json!({
+            "nick":"nick",
+            "roles":["7"],
+            "communication_disabled_until":"2026-01-01T00:00:00Z",
+            "user":{"id":"2","username":"two"}
+        });
+        let (client, fake) = client(vec![
+            response(200, member.clone(), &[]),
+            response(200, member, &[]),
+        ]);
+        let timed = client
+            .timeout_guild_member(5, 2, Some("2026-01-01T00:00:00Z".into()))
+            .await
+            .unwrap();
+        assert_eq!(
+            timed.communication_disabled_until.as_deref(),
+            Some("2026-01-01T00:00:00Z")
+        );
+        client.timeout_guild_member(5, 2, None).await.unwrap();
+        {
+            let requests = fake.requests.lock().unwrap();
+            assert_eq!(requests[0].1.method, "PATCH");
+            assert_eq!(
+                requests[0].1.url,
+                "https://discord.com/api/v9/guilds/5/members/2"
+            );
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(requests[0].1.body.as_ref().unwrap())
+                    .unwrap(),
+                json!({"communication_disabled_until":"2026-01-01T00:00:00Z"})
+            );
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(requests[1].1.body.as_ref().unwrap())
+                    .unwrap(),
+                json!({"communication_disabled_until":null})
+            );
+        }
+        assert!(matches!(
+            client.timeout_guild_member(0, 2, None).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client.timeout_guild_member(5, 2, Some(String::new())).await,
+            Err(Error::InvalidTimeout)
+        ));
+        assert!(matches!(
+            client
+                .timeout_guild_member(5, 2, Some("a".repeat(65)))
+                .await,
+            Err(Error::InvalidTimeout)
         ));
     }
 

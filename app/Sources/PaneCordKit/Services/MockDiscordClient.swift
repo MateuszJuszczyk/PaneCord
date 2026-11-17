@@ -388,6 +388,14 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         return member
     }
     public func kickGuildMember(guild: Snowflake, user: Snowflake) async throws { try await delay() }
+    public func timeoutGuildMember(guild: Snowflake, user: Snowflake, until: Date?) async throws -> Member {
+        try await delay()
+        guard var member = world.members[guild]?.first(where: { $0.id == user }) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        member.timeoutUntil = until
+        return member
+    }
     public func banGuildMember(guild: Snowflake, user: Snowflake, deleteMessageSeconds: Int?) async throws { try await delay() }
     public func unbanGuildMember(guild: Snowflake, user: Snowflake) async throws { try await delay() }
     public func editChannel(_ channel: Channel, name: String?, topic: String?, clearTopic: Bool, slowmode: Int?, nsfw: Bool?) async throws -> Channel {

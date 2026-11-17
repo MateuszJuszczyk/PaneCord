@@ -61,8 +61,12 @@ public struct Member: Identifiable, Hashable, Sendable {
     public var nickname: String?
     /// Sorted by position, highest first.
     public var roles: [Role]
-    public init(user: User, nickname: String? = nil, roles: [Role]) {
+    /// Set while the member is timed out. Only a member response carries it, so a
+    /// directory projection reports nil even for a timed-out member.
+    public var timeoutUntil: Date?
+    public init(user: User, nickname: String? = nil, roles: [Role], timeoutUntil: Date? = nil) {
         self.user = user; self.nickname = nickname; self.roles = roles.sorted { $0.position > $1.position }
+        self.timeoutUntil = timeoutUntil
     }
     public var displayName: String { nickname ?? user.displayName }
     public var colorRole: Role? { roles.first { $0.color != nil } }

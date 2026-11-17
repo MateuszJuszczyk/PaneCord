@@ -26,6 +26,7 @@ cancellation flag. Mutations are attempted once; transport ambiguity is not retr
 | Member search | `GET /guilds/{guild}/members/search` | query 1–100 chars, limit 1–1000 |
 | Member modify | `PATCH /guilds/{guild}/members/{user}` | nick ≤ 32 chars, roles non-zero |
 | Kick | `DELETE /guilds/{guild}/members/{user}` | non-zero IDs |
+| Member timeout | `PATCH /guilds/{guild}/members/{user}` (`communication_disabled_until`) | ISO 8601, 1–64 chars, no control characters |
 | Ban / unban | `PUT`/`DELETE /guilds/{guild}/bans/{user}` | timeout ≤ 604 800 s |
 | Channel edit | `PATCH /channels/{id}` | name, topic ≤ 4096, slowmode ≤ 21 600 |
 | Channel create | `POST /guilds/{guild}/channels` | ordinary text/voice/category/announcement/forum kinds |
@@ -45,8 +46,8 @@ New `PaneClient` methods: `send_typing`, `set_message_pin`, `forward_message`,
 `invite_preview`, `join_invite`, `leave_guild`, `user_profile`, `create_group_dm`,
 `edit_group_dm`, `add_group_recipient`, `remove_group_recipient`, `leave_channel`,
 `guild_member`, `search_guild_members`, `modify_guild_member`, `kick_guild_member`,
-`ban_guild_member`, `unban_guild_member`, `edit_channel`, `create_guild_channel`,
-`delete_channel`.
+`timeout_guild_member`, `ban_guild_member`, `unban_guild_member`, `edit_channel`,
+`create_guild_channel`, `delete_channel`.
 
 Group DM create/edit/leave and channel create/edit/delete update the local account
 projection and emit `PrivateChannelsChanged` or `ChannelsChanged`. Recipient
@@ -93,6 +94,8 @@ Audit fixes:
 - Member search is capped at Discord's 100 results and the Swift caller fences
   late results by scope and generation.
 - Ban timeouts above 604 800 seconds are rejected instead of silently clamped.
+- A member timeout sends `communication_disabled_until` as ISO 8601 and clears it with
+  an explicit `null`; an empty or oversized deadline is rejected locally.
 - Forwarding includes `flags: 0`; channel creation accepts only ordinary
   text/voice/category/announcement/forum kinds.
 - Recipient add/remove and guild leave apply projection changes only inside the
@@ -162,9 +165,12 @@ step.
 
 ## Moderation and channel management UI (2026-11-17)
 
-Member rows expose a context menu with **Change Nickname…**, **Kick Member** and
-**Ban Member**; kick/ban are disabled for the current user and require a native
-confirmation. The nickname sheet clears the server nickname when saved empty.
+Member rows expose a context menu with **Change Nickname…**, **Timeout** (60 s to 4
+weeks, plus **Remove Timeout**), **Kick Member** and **Ban Member**; all of them are
+disabled for the current user and kick/ban require a native confirmation. The nickname
+sheet clears the server nickname when saved empty. A timed-out member shows the deadline
+under the name, but only right after the action: the gateway member projection does not
+carry `communication_disabled_until`, so a reloaded directory reports no timeout.
 
 Channel rows expose **Edit Channel…** and **Delete Channel** with confirmation.
 The server menu and category headers expose **Create Channel…**; the sheet
