@@ -64,6 +64,8 @@ public protocol DiscordClientService: Sendable {
     func timeoutGuildMember(guild: Snowflake, user: Snowflake, until: Date?) async throws -> Member
     /// Server-mute or server-deafen a member. At least one of `mute`/`deaf` must be set.
     func setMemberVoiceState(guild: Snowflake, user: Snowflake, mute: Bool?, deaf: Bool?) async throws -> Member
+    /// Members currently connected to one guild voice channel.
+    func voiceParticipants(guild: Snowflake, channel: Snowflake) async throws -> [VoiceParticipant]
     func banGuildMember(guild: Snowflake, user: Snowflake, deleteMessageSeconds: Int?) async throws
     func unbanGuildMember(guild: Snowflake, user: Snowflake) async throws
     /// One page of guild bans, newest first. `before` is the last user ID of the previous page.
@@ -99,6 +101,22 @@ public enum DiscordServiceError: Error, Equatable, Sendable {
     case sendFailed(String)
 }
 
+/// One member connected to a voice channel. A flag the core does not report reads as false.
+public struct VoiceParticipant: Identifiable, Equatable, Sendable {
+    public var user: Snowflake
+    public var muted: Bool
+    public var deafened: Bool
+    public var selfMuted: Bool
+    public var selfDeafened: Bool
+    public var suppressed: Bool
+    public var id: Snowflake { user }
+    public init(user: Snowflake, muted: Bool = false, deafened: Bool = false,
+                selfMuted: Bool = false, selfDeafened: Bool = false, suppressed: Bool = false) {
+        self.user = user; self.muted = muted; self.deafened = deafened
+        self.selfMuted = selfMuted; self.selfDeafened = selfDeafened; self.suppressed = suppressed
+    }
+}
+
 public struct AccountPresentation: Sendable {
     public let user: User?
     public let guilds: [GuildNode]
@@ -115,6 +133,7 @@ public extension DiscordClientService {
     func createThread(from message: Message, parent: Channel, name: String) async throws -> Channel { throw MessageSearchError.notImplemented }
     func pins(channel: Snowflake) async throws -> [Message] { throw MessageSearchError.notImplemented }
     func setMemberVoiceState(guild: Snowflake, user: Snowflake, mute: Bool?, deaf: Bool?) async throws -> Member { throw MessageSearchError.notImplemented }
+    func voiceParticipants(guild: Snowflake, channel: Snowflake) async throws -> [VoiceParticipant] { throw MessageSearchError.notImplemented }
     func createGuildRole(guild: Snowflake, name: String?, color: UInt32?, hoist: Bool?, mentionable: Bool?) async throws -> Role { throw MessageSearchError.notImplemented }
     func modifyGuildRole(guild: Snowflake, role: Snowflake, name: String?, color: UInt32?, hoist: Bool?, mentionable: Bool?) async throws -> Role { throw MessageSearchError.notImplemented }
     func deleteGuildRole(guild: Snowflake, role: Snowflake) async throws { throw MessageSearchError.notImplemented }

@@ -18,6 +18,12 @@ protocol VoiceClientService: Sendable {
     func voiceState() async -> VoiceSessionState
     func submitVoicePCM(generation: UInt64, samples: [Int16]) async throws
     func receiveVoicePCM(generation: UInt64) async -> [Int16]?
+    func voiceParticipants(guild: UInt64, channel: UInt64) async throws -> [VoiceParticipant]
+}
+
+extension VoiceClientService {
+    /// Services without a voice roster simply report nobody.
+    func voiceParticipants(guild: UInt64, channel: UInt64) async throws -> [VoiceParticipant] { [] }
 }
 
 extension CoreDiscordClient: VoiceClientService {

@@ -18,6 +18,7 @@ extension VoiceAudioEngine: VoiceAudioDevice {}
     private(set) var error: String?
     private(set) var muted = false
     private(set) var deafened = false
+    private(set) var participants: [VoiceParticipant] = []
     var isActive: Bool { channel != nil }
     var isAvailable: Bool { service != nil }
 
@@ -30,6 +31,8 @@ extension VoiceAudioEngine: VoiceAudioDevice {}
     @ObservationIgnored private var captureContinuation: AsyncStream<[Int16]>.Continuation?
     @ObservationIgnored private var playbackTask: Task<Void, Never>?
     @ObservationIgnored private var leaveTask: Task<Void, Never>?
+    @ObservationIgnored private var participantsTask: Task<Void, Never>?
+    @ObservationIgnored private var guild: UInt64?
     @ObservationIgnored private var ticket = UUID()
 
     init(service: (any VoiceClientService)?,
@@ -47,6 +50,7 @@ extension VoiceAudioEngine: VoiceAudioDevice {}
         stop(sendLeave: false)
         let id = UUID(); ticket = id
         self.channel = channel; channelName = name; phase = "permission"; error = nil
+        self.guild = guild
         let pendingLeave = leaveTask
         task = Task { [weak self] in
             guard let self else { return }
@@ -60,6 +64,7 @@ extension VoiceAudioEngine: VoiceAudioDevice {}
                 try await service.joinVoice(guild: guild, channel: channel)
                 guard ticket == id, !Task.isCancelled else { return }
                 phase = "connecting"
+                refreshParticipants()
                 var audioGeneration: UInt64?
                 while !Task.isCancelled, ticket == id {
                     let state = await service.voiceState()
@@ -127,10 +132,22 @@ extension VoiceAudioEngine: VoiceAudioDevice {}
         playbackTask?.cancel(); playbackTask = nil
         captureContinuation?.finish(); captureContinuation = nil
         captureTask?.cancel(); captureTask = nil
-        audio?.stop(); audio = nil; channel = nil; phase = "idle"
+        audio?.stop(); audio = nil; channel = nil; guild = nil; phase = "idle"
+        refreshParticipants()
         if sendLeave, let service {
             let previous = leaveTask
             leaveTask = Task { await previous?.value; await service.leaveVoice() }
+        }
+    }
+    /// Reloads the channel's participants. A failed refresh keeps the previous list and stays silent.
+    func refreshParticipants() {
+        participantsTask?.cancel(); participantsTask = nil
+        guard let service, let guild, let channel else { participants = []; return }
+        let id = ticket
+        participantsTask = Task { [weak self] in
+            guard let list = try? await service.voiceParticipants(guild: guild, channel: channel) else { return }
+            guard let self, self.ticket == id, self.channel == channel else { return }
+            self.participants = list
         }
     }
     private func fail(_ message: String) {
