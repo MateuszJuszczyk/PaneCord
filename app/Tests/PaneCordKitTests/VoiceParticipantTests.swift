@@ -1,0 +1,112 @@
+import Foundation
+import Testing
+@testable import PaneCordKit
+
+/// A voice service whose roster can be made to fail, so the controller's silent refresh is reachable.
+private actor RosterVoiceService: VoiceClientService {
+    private var roster: [VoiceParticipant]
+    private var fails = false
+    private var state = VoiceSessionState(generation: 1, guild: nil, channel: nil, phase: "idle", muted: false, deafened: false)
+
+    init(roster: [VoiceParticipant]) { self.roster = roster }
+
+    func joinVoice(guild: UInt64, channel: UInt64) async throws {
+        state.guild = guild; state.channel = channel; state.phase = "connected"
+    }
+    func leaveVoice() async { state.channel = nil; state.phase = "idle" }
+    func setVoiceControls(muted: Bool, deafened: Bool) async throws {}
+    func voiceState() async -> VoiceSessionState { state }
+    func submitVoicePCM(generation: UInt64, samples: [Int16]) async throws {}
+    func receiveVoicePCM(generation: UInt64) async -> [Int16]? { nil }
+    func voiceParticipants(guild: UInt64, channel: UInt64) async throws -> [VoiceParticipant] {
+        if fails { throw DiscordServiceError.unknownChannel }
+        return roster
+    }
+    func setFails(_ value: Bool) { fails = value }
+}
+
+@MainActor private final class RosterAudio: VoiceAudioDevice {
+    func start() throws {}
+    func stop() {}
+    func clearPlayback() {}
+    func enqueuePlayback(_ samples: [Int16]) {}
+}
+
+@MainActor @Suite struct VoiceParticipantTests {
+    private func voiceChannel(_ mock: MockDiscordClient) async throws -> (guild: Snowflake, channel: Snowflake)? {
+        for node in try await mock.guilds() {
+            guard case .guild(let guild) = node,
+                  let channel = try await mock.channels(guild: guild.id).first(where: { $0.kind == .voice }) else { continue }
+            return (guild.id, channel.id)
+        }
+        return nil
+    }
+
+    @Test func mockReturnsSeededParticipants() async throws {
+        let mock = MockDiscordClient()
+        guard let target = try await voiceChannel(mock) else { Issue.record("mock account has no voice channel"); return }
+
+        let participants = try await mock.voiceParticipants(guild: target.guild, channel: target.channel)
+        #expect(participants.count == 2)
+        #expect(participants[0].muted)
+        #expect(!participants[0].selfMuted)
+        #expect(participants[1].selfMuted)
+        #expect(participants[1].selfDeafened)
+        #expect(Set(participants.map(\.user)).count == 2)
+
+        await #expect(throws: DiscordServiceError.unknownChannel) {
+            try await mock.voiceParticipants(guild: target.guild, channel: 0)
+        }
+    }
+
+    @Test func mockJoinAndLeaveChangeTheList() async throws {
+        let mock = MockDiscordClient()
+        guard let target = try await voiceChannel(mock) else { Issue.record("mock account has no voice channel"); return }
+        let seeded = try await mock.voiceParticipants(guild: target.guild, channel: target.channel)
+        guard let newcomer = try await mock.members(guild: target.guild).first(where: { member in
+            !seeded.contains { $0.user == member.id }
+        }) else { Issue.record("mock guild has no other member"); return }
+
+        await mock.mockJoinVoice(channel: target.channel, user: newcomer.id)
+        let joined = try await mock.voiceParticipants(guild: target.guild, channel: target.channel)
+        #expect(joined.count == 3)
+        #expect(joined.contains { $0.user == newcomer.id })
+
+        await mock.mockLeaveVoice(channel: target.channel, user: seeded[0].user)
+        let left = try await mock.voiceParticipants(guild: target.guild, channel: target.channel)
+        #expect(left.count == 2)
+        #expect(!left.contains { $0.user == seeded[0].user })
+    }
+
+    @Test func joinLoadsTheRosterAndLeaveClearsIt() async throws {
+        let roster = [VoiceParticipant(user: 11, muted: true), VoiceParticipant(user: 12, selfDeafened: true)]
+        let service = RosterVoiceService(roster: roster)
+        let controller = VoiceController(service: service, permission: { true }, makeAudio: { _ in RosterAudio() })
+
+        controller.join(guild: 1, channel: 2, name: "Lounge")
+        for _ in 0..<100 where controller.participants.isEmpty { try await Task.sleep(for: .milliseconds(2)) }
+        #expect(controller.participants == roster)
+        #expect(controller.error == nil)
+
+        controller.stop()
+        #expect(controller.participants.isEmpty)
+        #expect(!controller.isActive)
+    }
+
+    @Test func failedRefreshKeepsThePreviousList() async throws {
+        let roster = [VoiceParticipant(user: 11, muted: true), VoiceParticipant(user: 12, suppressed: true)]
+        let service = RosterVoiceService(roster: roster)
+        let controller = VoiceController(service: service, permission: { true }, makeAudio: { _ in RosterAudio() })
+
+        controller.join(guild: 1, channel: 2, name: "Lounge")
+        for _ in 0..<100 where controller.participants.isEmpty { try await Task.sleep(for: .milliseconds(2)) }
+        #expect(controller.participants == roster)
+
+        await service.setFails(true)
+        controller.refreshParticipants()
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(controller.participants == roster)
+        #expect(controller.error == nil)
+        #expect(controller.isActive)
+    }
+}

@@ -20,6 +20,23 @@ struct VoiceConnectionPanel: View {
                             .accessibilityLabel("Disconnect from voice")
                     }
                 }
+                if voice.isActive {
+                    if voice.participants.isEmpty {
+                        Text("No one else is here").font(.system(size: 11)).foregroundStyle(.secondary)
+                    } else {
+                        ForEach(voice.participants) { participant in
+                            HStack(spacing: 4) {
+                                Text(name(participant.user)).font(.system(size: 11)).lineLimit(1)
+                                Spacer(minLength: 0)
+                                if participant.suppressed { flag("speaker.zzz.fill", "Suppressed") }
+                                if participant.muted { flag("mic.slash.fill", "Server muted") }
+                                if participant.deafened { flag("speaker.slash.fill", "Server deafened") }
+                                if participant.selfMuted { flag("mic.slash", "Muted") }
+                                if participant.selfDeafened { flag("speaker.slash", "Deafened") }
+                            }
+                        }
+                    }
+                }
                 if let error = voice.error {
                     Text(error).font(.system(size: 11)).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
                 }
@@ -27,6 +44,13 @@ struct VoiceConnectionPanel: View {
             .padding(.horizontal, 16).padding(.vertical, 8)
             .accessibilityElement(children: .contain)
         }
+    }
+    private func name(_ user: Snowflake) -> String {
+        model.member(user)?.displayName ?? model.knownUser(user)?.displayName ?? String(user)
+    }
+    private func flag(_ symbol: String, _ label: String) -> some View {
+        Image(systemName: symbol).font(.system(size: 10)).foregroundStyle(.secondary)
+            .help(label).accessibilityLabel(label)
     }
     private func status(_ phase: String) -> String {
         switch phase {

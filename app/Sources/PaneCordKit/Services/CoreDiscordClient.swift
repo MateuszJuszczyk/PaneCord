@@ -538,6 +538,15 @@ extension CoreDiscordClient {
         return member
     }
 
+    public func voiceParticipants(guild: Snowflake, channel: Snowflake) async throws -> [VoiceParticipant] {
+        guard guild != 0, channel != 0 else { throw DiscordServiceError.unknownChannel }
+        return client.voiceStates(guild: guild, channel: channel).map {
+            VoiceParticipant(user: $0.userId, muted: $0.mute ?? false, deafened: $0.deaf ?? false,
+                             selfMuted: $0.selfMute ?? false, selfDeafened: $0.selfDeaf ?? false,
+                             suppressed: $0.suppress ?? false)
+        }
+    }
+
     nonisolated static func isoString(_ date: Date) -> String {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]

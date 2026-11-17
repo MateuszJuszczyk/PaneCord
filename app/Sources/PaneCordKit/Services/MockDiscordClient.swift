@@ -420,6 +420,36 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         voiceStates[user] = MockVoiceState(mute: mute, deaf: deaf)
         return member
     }
+    /// Voice occupancy per channel. The first voice channel of every guild starts with two
+    /// participants so the panel has something to show; the join and leave helpers mutate it.
+    private var voiceOccupancy: [Snowflake: [VoiceParticipant]] = [:]
+    private func seededVoiceOccupancy(_ channel: Snowflake) -> [VoiceParticipant] {
+        guard world.users.count >= 2,
+              let guild = world.channels.first(where: { $0.value.contains { $0.id == channel && $0.kind == .voice } })?.key,
+              world.channels[guild]?.first(where: { $0.kind == .voice })?.id == channel else { return [] }
+        return [VoiceParticipant(user: world.users[0].id, muted: true),
+                VoiceParticipant(user: world.users[1].id, selfMuted: true, selfDeafened: true)]
+    }
+    private func occupancy(_ channel: Snowflake) -> [VoiceParticipant] {
+        voiceOccupancy[channel] ?? seededVoiceOccupancy(channel)
+    }
+    public func voiceParticipants(guild: Snowflake, channel: Snowflake) async throws -> [VoiceParticipant] {
+        try await delay()
+        guard guild != 0, channel != 0,
+              world.channels[guild]?.contains(where: { $0.id == channel && $0.kind == .voice }) == true else {
+            throw DiscordServiceError.unknownChannel
+        }
+        return occupancy(channel)
+    }
+    /// Simulates a member joining the channel, so a test can watch the list grow.
+    func mockJoinVoice(channel: Snowflake, user: Snowflake) {
+        guard !occupancy(channel).contains(where: { $0.user == user }) else { return }
+        voiceOccupancy[channel] = occupancy(channel) + [VoiceParticipant(user: user)]
+    }
+    /// Simulates a member leaving the channel, so a test can watch the list shrink.
+    func mockLeaveVoice(channel: Snowflake, user: Snowflake) {
+        voiceOccupancy[channel] = occupancy(channel).filter { $0.user != user }
+    }
     public func banGuildMember(guild: Snowflake, user: Snowflake, deleteMessageSeconds: Int?) async throws { try await delay() }
     public func unbanGuildMember(guild: Snowflake, user: Snowflake) async throws { try await delay() }
     public func guildBans(guild: Snowflake, limit: Int, before: Snowflake?) async throws -> [GuildBan] {
