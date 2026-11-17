@@ -56,6 +56,7 @@ Step-by-step builds, tests, the Command Line Tools workaround and troubleshootin
 | [`docs/offline-cache.md`](docs/offline-cache.md) | Bounded SQLite cache, cold start, retention and clearing |
 | [`docs/emoji-stickers.md`](docs/emoji-stickers.md) | Server emoji and sticker picker, token insertion and sticker sending |
 | [`docs/composer-autocomplete.md`](docs/composer-autocomplete.md) | `@` member and `#` channel autocomplete, ranking and keyboard rules |
+| [`docs/mention-inbox.md`](docs/mention-inbox.md) | Toolbar mention inbox: candidacy, ordering, read state and backfill |
 | [`docs/plan.md`](docs/plan.md) | Long-term plan and design decisions (PL) |
 | [`docs/research.md`](docs/research.md) | Protocol and ecosystem research with sources (PL) |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | How to contribute |

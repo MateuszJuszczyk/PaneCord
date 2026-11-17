@@ -1,0 +1,138 @@
+import SwiftUI
+
+/// Toolbar inbox: the newest mentions across every channel, newest first.
+struct MentionInboxView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var openError: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("Inbox").font(.headline)
+                Spacer()
+                if model.inbox.unreadCount > 0 {
+                    Button("Mark All Read") { model.inbox.markAllRead() }
+                        .buttonStyle(.plain)
+                        .font(.caption)
+                        .foregroundStyle(model.appearance.accent.color)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            Divider()
+            if model.inbox.entries.isEmpty {
+                Text("No mentions yet. Messages that mention you appear here.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(12)
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ForEach(model.inbox.entries) { entry in
+                            row(entry)
+                        }
+                    }
+                    .padding(6)
+                }
+                .frame(height: 320)
+            }
+            if let openError {
+                Text(openError).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 12)
+            }
+            Divider()
+            HStack {
+                Text("\(model.inbox.entries.count) of \(MentionInboxStore.limit)")
+                Spacer()
+                Button("Clear") { model.inbox.clear() }
+                    .buttonStyle(.plain)
+                    .disabled(model.inbox.entries.isEmpty)
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+        }
+        .frame(width: 340)
+    }
+
+    private func row(_ entry: MentionInboxEntry) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            AvatarView(user: user(for: entry), size: 26)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(entry.authorName)
+                        .font(.system(size: 12.5, weight: entry.isUnread ? .semibold : .regular))
+                        .lineLimit(1)
+                    Text(channelName(entry))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    Text(entry.timestamp.formatted(.relative(presentation: .named)))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                }
+                Text(entry.preview.isEmpty ? "Sent an attachment" : entry.preview)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+            if entry.isUnread {
+                Circle()
+                    .fill(model.appearance.accent.color)
+                    .frame(width: 6, height: 6)
+                    .padding(.top, 5)
+                    .accessibilityLabel("Unread mention")
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.clear))
+        .contentShape(Rectangle())
+        .onTapGesture { open(entry) }
+        .contextMenu {
+            Button("Open") { open(entry) }
+            Button("Dismiss", role: .destructive) { model.inbox.dismiss(entry.message) }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+    }
+
+    private func open(_ entry: MentionInboxEntry) {
+        openError = nil
+        Task { @MainActor in
+            await model.open(channel: entry.channel)
+            guard model.selectedChannelID == entry.channel else {
+                openError = "That channel is no longer available."
+                return
+            }
+            await model.timeline(for: entry.channel).jump(to: entry.message)
+            dismiss()
+        }
+    }
+
+    private func channelName(_ entry: MentionInboxEntry) -> String {
+        if let guild = entry.guild,
+           let channel = model.channelsByGuild[guild]?.first(where: { $0.id == entry.channel }) {
+            return "#\(channel.name)"
+        }
+        if let dm = model.privateChannels.first(where: { $0.id == entry.channel }) {
+            return dm.displayName
+        }
+        return "Unknown channel"
+    }
+
+    /// The author may sit outside the current scope, so fall back to a placeholder
+    /// that still renders initials and a stable hue.
+    private func user(for entry: MentionInboxEntry) -> User {
+        model.knownUser(entry.authorID) ?? User(
+            id: entry.authorID,
+            username: entry.authorName,
+            displayName: entry.authorName,
+            avatarHue: Double(entry.authorID % 360) / 360
+        )
+    }
+}

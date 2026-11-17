@@ -1,0 +1,141 @@
+import Foundation
+import Observation
+
+/// One mention the account received. Message IDs are globally unique, so they
+/// identify a row without a channel-qualified key.
+public struct MentionInboxEntry: Identifiable, Hashable, Codable, Sendable {
+    public var channel: Snowflake
+    public var message: Snowflake
+    public var guild: Snowflake?
+    public var authorID: Snowflake
+    public var authorName: String
+    public var preview: String
+    public var isUnread: Bool
+    public var id: Snowflake { message }
+
+    /// Discord snowflakes encode the creation time in the high bits.
+    public var timestamp: Date {
+        Date(timeIntervalSince1970: Double((message >> 22) + 1_420_070_400_000) / 1000)
+    }
+}
+
+/// Bounded list of mentions for the inbox panel. The core decides which messages
+/// are mention candidates; this store only keeps the newest ones and their read
+/// state. DMs are excluded because the sidebar already carries their unread state.
+@MainActor @Observable
+public final class MentionInboxStore {
+    public static let limit = 100
+    public static let key = "PaneCordMentionInboxV1"
+    public static let previewLimit = 140
+
+    public private(set) var entries: [MentionInboxEntry] = []
+    @ObservationIgnored private let defaults: UserDefaults?
+
+    /// `nil` disables persistence, which is how tests keep the real defaults clean.
+    public init(defaults: UserDefaults? = nil) {
+        self.defaults = defaults
+        load()
+    }
+
+    public var unreadCount: Int { entries.reduce(0) { $0 + ($1.isUnread ? 1 : 0) } }
+
+    /// Records a mention candidate. Non-mentions, DMs and duplicates are ignored.
+    public func record(_ event: IncomingNotification) {
+        guard event.mentionsMe, !event.isDM, event.message != 0, event.channel != 0 else { return }
+        guard !entries.contains(where: { $0.message == event.message }) else { return }
+        insert(MentionInboxEntry(
+            channel: event.channel,
+            message: event.message,
+            guild: event.guild,
+            authorID: event.authorID,
+            authorName: event.authorName,
+            preview: Self.preview(event.content),
+            isUnread: true
+        ))
+        save()
+    }
+
+    /// Adds mentions already present in a loaded timeline as read rows, so history
+    /// never inflates the unread badge.
+    public func backfill(_ messages: [Message], channel: Snowflake, guild: Snowflake?) {
+        var added = false
+        for message in messages where message.mentionsMe && message.id != 0 {
+            guard !entries.contains(where: { $0.message == message.id }) else { continue }
+            insert(MentionInboxEntry(
+                channel: channel,
+                message: message.id,
+                guild: guild,
+                authorID: message.author.id,
+                authorName: message.author.displayName,
+                preview: Self.preview(message.content),
+                isUnread: false
+            ))
+            added = true
+        }
+        if added { save() }
+    }
+
+    /// Opening a channel clears its rows. Returns whether anything changed.
+    @discardableResult
+    public func markRead(channel: Snowflake) -> Bool {
+        var changed = false
+        for index in entries.indices where entries[index].channel == channel && entries[index].isUnread {
+            entries[index].isUnread = false
+            changed = true
+        }
+        if changed { save() }
+        return changed
+    }
+
+    @discardableResult
+    public func markAllRead() -> Bool {
+        guard unreadCount > 0 else { return false }
+        for index in entries.indices { entries[index].isUnread = false }
+        save()
+        return true
+    }
+
+    public func dismiss(_ message: Snowflake) {
+        guard let index = entries.firstIndex(where: { $0.message == message }) else { return }
+        entries.remove(at: index)
+        save()
+    }
+
+    public func clear() {
+        guard !entries.isEmpty else { return }
+        entries.removeAll()
+        save()
+    }
+
+    /// Newest first. A snowflake orders chronologically, so the insert position is
+    /// the first row older than the new one. Callers persist once per batch.
+    private func insert(_ entry: MentionInboxEntry) {
+        let index = entries.firstIndex { $0.message < entry.message } ?? entries.count
+        entries.insert(entry, at: index)
+        if entries.count > Self.limit { entries.removeLast(entries.count - Self.limit) }
+    }
+
+    public static func preview(_ content: String) -> String {
+        let collapsed = content
+            .split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
+        return String(collapsed.prefix(previewLimit))
+    }
+
+    private func load() {
+        guard let defaults, let data = defaults.data(forKey: Self.key),
+              let decoded = try? JSONDecoder().decode([MentionInboxEntry].self, from: data) else { return }
+        entries = Array(decoded.prefix(Self.limit))
+    }
+
+    private func save() {
+        guard let defaults else { return }
+        if entries.isEmpty {
+            defaults.removeObject(forKey: Self.key)
+            return
+        }
+        if let data = try? JSONEncoder().encode(entries) {
+            defaults.set(data, forKey: Self.key)
+        }
+    }
+}

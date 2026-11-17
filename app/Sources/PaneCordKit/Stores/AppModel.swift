@@ -64,6 +64,8 @@ public final class AppModel {
     public var isQuickSwitcherPresented = false
     /// Toolbar message search and its results panel.
     public let search: MessageSearchModel
+    /// Mentions received while the session is open, newest first.
+    public let inbox: MentionInboxStore
     public var typingUsers: [Snowflake: [User]] = [:]
     let voice: VoiceController
     public var micMuted: Bool { voice.muted }
@@ -265,6 +267,9 @@ public final class AppModel {
         self.voice = VoiceController(service: service as? any VoiceClientService)
         self.typingState = TypingStateStore(lifetime: typingLifetime)
         self.search = MessageSearchModel(service: service)
+        // `persistsAppearance` is the flag that says this model owns persistent local
+        // state; tests set it to false so they never touch the real defaults.
+        self.inbox = MentionInboxStore(defaults: persistsAppearance ? .standard : nil)
         self.persistsAppearance = persistsAppearance
         self.persistsDrafts = persistsDrafts
         self.appearance = persistsAppearance ? .load() : AppearanceSettings()
@@ -456,6 +461,19 @@ public final class AppModel {
 
     public func member(_ userID: Snowflake) -> Member? {
         currentMembers.first { $0.user.id == userID }
+    }
+
+    /// Best-effort lookup for a user outside the current scope, used by the inbox
+    /// where the author may belong to another guild or a DM.
+    public func knownUser(_ userID: Snowflake) -> User? {
+        if let own = currentUser, own.id == userID { return own }
+        for members in membersByGuild.values {
+            if let user = members.first(where: { $0.user.id == userID })?.user { return user }
+        }
+        for channel in privateChannels {
+            if let user = channel.recipients.first(where: { $0.id == userID }) { return user }
+        }
+        return nil
     }
 
     /// Channels the composer can mention: the selected guild's channels plus its loaded threads.
@@ -675,6 +693,7 @@ public final class AppModel {
             }
         }
         selectedChannelID = id
+        inbox.markRead(channel: id)
         await service.activate(channel: id)
         guard selectionGeneration == generation else { return }
         typingSelectionReady = true
@@ -698,6 +717,7 @@ public final class AppModel {
         guard loadHistory else { return }
         if timeline.isLoaded && service.loadsChannelsOnDemand { await timeline.refreshLatest() }
         else { await timeline.loadInitial() }
+        inbox.backfill(timeline.messages, channel: id, guild: selectedChannel?.guildID)
     }
 
     enum ThreadCreationStatus: Equatable { case pending, created(Channel), failed(String) }
@@ -875,6 +895,8 @@ public final class AppModel {
     }
     /// Explicit sign-out is the only path that discards persisted drafts.
     public func clearLocalDrafts() { clearDrafts() }
+    /// Sign-out also discards the persisted inbox.
+    public func clearLocalInbox() { inbox.clear() }
 
     /// At most one typing request per channel every eight seconds; Discord expires
     /// the indicator after ten. Failures are silent because typing is best effort.
@@ -1151,6 +1173,7 @@ public final class AppModel {
     /// Called for every core notification candidate. Foreground suppression and
     /// the local enable switch are applied by `NotificationService`.
     public func handleNotification(_ event: IncomingNotification) {
+        inbox.record(event)
         NotificationService.shared.post(event, selectedChannel: selectedChannelID)
     }
 

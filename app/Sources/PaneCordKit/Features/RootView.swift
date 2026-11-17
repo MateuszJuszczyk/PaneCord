@@ -6,6 +6,7 @@ public struct RootView: View {
     @State private var isSearchFocused = false
     @State private var isSearchExpanded = false
     @State private var showingNotifications = false
+    @State private var showingInbox = false
     @State private var showingPins = false
     @State private var showingThreads = false
     public init() {}
@@ -80,6 +81,14 @@ public struct RootView: View {
         .toolbar {
             ToolbarItem(id: "channelActions", placement: .primaryAction) {
                 HStack(spacing: 12) {
+                    Button("Inbox", systemImage: "tray") { showingInbox = true }
+                        .help(model.inbox.unreadCount > 0 ? "Inbox (\(model.inbox.unreadCount) unread mentions)" : "Inbox")
+                        .overlay(alignment: .topTrailing) {
+                            if model.inbox.unreadCount > 0 {
+                                MentionBadge(count: model.inbox.unreadCount).offset(x: 8, y: -6)
+                            }
+                        }
+                        .popover(isPresented: $showingInbox, arrowEdge: .bottom) { MentionInboxView() }
                     Button("Threads", systemImage: "number.square") { showingThreads = true }
                         .disabled(model.selectedChannel == nil || model.selectedChannel?.parentID.flatMap { parent in model.channelsByGuild[model.selectedChannel!.guildID]?.first { $0.id == parent && $0.kind != .category } } != nil)
                         .popover(isPresented: $showingThreads, arrowEdge: .bottom) {
