@@ -402,6 +402,21 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         member.timeoutUntil = until
         return member
     }
+    /// The last voice state the mock applied, so tests can observe the call.
+    struct MockVoiceState: Equatable, Sendable {
+        var mute: Bool?
+        var deaf: Bool?
+    }
+    private var voiceStates: [Snowflake: MockVoiceState] = [:]
+    func mockVoiceState(_ user: Snowflake) -> MockVoiceState? { voiceStates[user] }
+    public func setMemberVoiceState(guild: Snowflake, user: Snowflake, mute: Bool?, deaf: Bool?) async throws -> Member {
+        try await delay()
+        guard let member = world.members[guild]?.first(where: { $0.id == user }) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        voiceStates[user] = MockVoiceState(mute: mute, deaf: deaf)
+        return member
+    }
     public func banGuildMember(guild: Snowflake, user: Snowflake, deleteMessageSeconds: Int?) async throws { try await delay() }
     public func unbanGuildMember(guild: Snowflake, user: Snowflake) async throws { try await delay() }
     public func guildBans(guild: Snowflake, limit: Int, before: Snowflake?) async throws -> [GuildBan] {

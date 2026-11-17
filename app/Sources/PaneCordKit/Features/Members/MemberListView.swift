@@ -116,6 +116,8 @@ private struct MemberRow: View {
     @State private var nickname = ""
     @State private var confirmingKick = false
     @State private var confirmingBan = false
+    @State private var confirmingServerMute = false
+    @State private var confirmingServerDeafen = false
     @State private var timeoutNotice: String?
 
     var body: some View {
@@ -138,7 +140,9 @@ private struct MemberRow: View {
                 if member.user.status == .dnd {
                     Text(member.user.status.label).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                 }
-                if let until = member.timeoutUntil, until > Date() {
+                if let notice = timeoutNotice {
+                    Text(notice).font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1)
+                } else if let until = member.timeoutUntil, until > Date() {
                     Text("Timed out until \(until.formatted(date: .abbreviated, time: .shortened))")
                         .font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -163,6 +167,11 @@ private struct MemberRow: View {
                 }
                 Divider()
                 Button("Remove Timeout") { applyTimeout(nil) }
+            }
+            .disabled(member.id == model.currentUser?.id)
+            Menu("Voice") {
+                Button("Server Mute") { confirmingServerMute = true }
+                Button("Server Deafen") { confirmingServerDeafen = true }
             }
             .disabled(member.id == model.currentUser?.id)
             Divider()
@@ -207,6 +216,22 @@ private struct MemberRow: View {
         } message: {
             Text("They will be removed and blocked from rejoining until unbanned.")
         }
+        .confirmationDialog("Server mute \(member.displayName)?", isPresented: $confirmingServerMute, titleVisibility: .visible) {
+            Button("Server Mute", role: .destructive) {
+                Task { await applyVoiceState(mute: true, deaf: nil) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("They stay in voice channels but cannot speak until unmuted.")
+        }
+        .confirmationDialog("Server deafen \(member.displayName)?", isPresented: $confirmingServerDeafen, titleVisibility: .visible) {
+            Button("Server Deafen", role: .destructive) {
+                Task { await applyVoiceState(mute: nil, deaf: true) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("They stay in voice channels but cannot hear anyone until undeafened.")
+        }
         .accessibilityElement(children: .contain)
     }
 
@@ -228,6 +253,15 @@ private struct MemberRow: View {
             }
             timeoutNotice = option.map { "Timed out for \($0.title.lowercased())." } ?? "Timeout removed."
         }
+    }
+
+    private func applyVoiceState(mute: Bool?, deaf: Bool?) async {
+        timeoutNotice = nil
+        guard await model.setMemberVoiceState(member, mute: mute, deaf: deaf) else {
+            timeoutNotice = model.memberLoadError ?? "The voice state could not be changed."
+            return
+        }
+        timeoutNotice = mute == true ? "Server muted." : "Server deafened."
     }
 }
 

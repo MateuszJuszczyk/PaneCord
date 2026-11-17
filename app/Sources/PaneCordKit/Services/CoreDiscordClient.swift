@@ -520,6 +520,14 @@ extension CoreDiscordClient {
         }
         return member
     }
+    public func setMemberVoiceState(guild: Snowflake, user: Snowflake, mute: Bool?, deaf: Bool?) async throws -> Member {
+        guard guild != 0, user != 0, mute != nil || deaf != nil else { throw DiscordServiceError.unknownChannel }
+        let value = try await client.setMemberVoiceState(guild: guild, user: user, mute: mute, deaf: deaf)
+        guard let member = Self.member(value, roles: client.guildMembers(guildId: guild).roles ?? []) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        return member
+    }
 
     nonisolated static func isoString(_ date: Date) -> String {
         let formatter = ISO8601DateFormatter()
