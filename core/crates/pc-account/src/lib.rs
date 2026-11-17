@@ -1406,6 +1406,10 @@ impl AccountState {
     pub fn snapshot(&self) -> AccountSnapshot {
         self.inner.read().expect("account lock poisoned").clone()
     }
+    /// Replaces the projection from a validated cache snapshot. No change is emitted.
+    pub fn restore(&self, snapshot: AccountSnapshot) {
+        *self.inner.write().expect("account lock poisoned") = snapshot;
+    }
 }
 
 #[cfg(test)]

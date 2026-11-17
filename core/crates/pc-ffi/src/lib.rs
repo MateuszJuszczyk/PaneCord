@@ -437,6 +437,8 @@ pub struct PaneClient {
     voice: Arc<voice::VoiceCoordinator>,
     gateway_ready: Arc<std::sync::atomic::AtomicBool>,
     member_nonce: std::sync::atomic::AtomicU64,
+    cache: Option<Arc<pc_cache::CacheStore>>,
+    cached_startup: bool,
 }
 #[derive(Default)]
 struct Lifecycle {
@@ -764,13 +766,35 @@ impl PaneClient {
         http: Arc<dyn HttpTransport>,
         ws: Arc<dyn WsTransport>,
     ) -> Arc<Self> {
+        let cache = if config.cache_dir.trim().is_empty() {
+            None
+        } else {
+            pc_cache::CacheStore::open(&config.cache_dir)
+                .ok()
+                .map(Arc::new)
+        };
+        let navigation = Arc::new(pc_store::NavigationStore::default());
+        let account = Arc::new(pc_account::AccountState::default());
+        if let Some(cache) = &cache {
+            if let Some(json) = cache.get_snapshot("navigation")
+                && let Ok(snapshot) = serde_json::from_str(&json)
+            {
+                navigation.restore(snapshot);
+            }
+            if let Some(json) = cache.get_snapshot("account")
+                && let Ok(value) = serde_json::from_str(&json)
+            {
+                let _ = account.apply_ready(value);
+            }
+        }
+        let cached_startup = navigation.snapshot().user_id.is_some();
         Arc::new(Self {
             _config: config,
             hub: Arc::new(pc_store::ChangeHub::default()),
             http: Arc::new(ForeignHttp(http)),
             ws: Arc::new(ForeignWs(ws)),
-            navigation: Arc::new(pc_store::NavigationStore::default()),
-            account: Arc::new(pc_account::AccountState::default()),
+            navigation,
+            account,
             projection_barrier: Arc::new(Mutex::new(())),
             lifecycle: Mutex::new(Lifecycle::default()),
             selection: tokio::sync::watch::channel(None).0,
@@ -784,6 +808,8 @@ impl PaneClient {
             voice: Arc::new(voice::VoiceCoordinator::default()),
             gateway_ready: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             member_nonce: std::sync::atomic::AtomicU64::new(1),
+            cache,
+            cached_startup,
         })
     }
     pub fn start(&self, token: String) -> Result<(), CoreError> {
@@ -795,6 +821,16 @@ impl PaneClient {
         }
         if token.trim().is_empty() {
             return Err(CoreError::AuthInvalid);
+        }
+        if let Some(cache) = &self.cache {
+            let hash = token_hash(&token);
+            if cache.account_hash().as_deref() != Some(hash.as_str()) {
+                let _ = cache.clear();
+                let _ = cache.set_account_hash(&hash);
+                self.navigation.restore(Default::default());
+                self.account.restore(Default::default());
+                self.messages.lock().unwrap().reset();
+            }
         }
         *self.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
             self.http.clone(),
@@ -811,6 +847,7 @@ impl PaneClient {
         let open_channels = self.open_channels.clone();
         let message_cache = self.messages.clone();
         let narrow_account = self.narrow_account.clone();
+        let cache = self.cache.clone();
         let session_rest = self.rest.lock().unwrap().clone().unwrap();
         let mut settings_stop = receiver.clone();
         let (voice_commands, voice_receiver) = tokio::sync::mpsc::channel(16);
@@ -886,6 +923,8 @@ impl PaneClient {
                         let projection = account.clone();
                         let barrier = projection_barrier.clone();
                         let ready_messages = message_cache.clone();
+                        let ready_cache = cache.clone();
+                        let ready_json = payload.d.clone();
                         match rt()
                             .spawn_blocking(move || {
                                 let _barrier = barrier.lock().unwrap();
@@ -900,6 +939,14 @@ impl PaneClient {
                         {
                             Ok(Ok(_)) => {
                                 projection_valid = true;
+                                if let Some(cache) = &ready_cache {
+                                    if let Ok(json) = serde_json::to_string(&ready_json) {
+                                        let _ = cache.put_snapshot("account", &json);
+                                    }
+                                    if let Ok(json) = serde_json::to_string(&navigation.snapshot()) {
+                                        let _ = cache.put_snapshot("navigation", &json);
+                                    }
+                                }
                                 if let Some(task) = settings_task.take() { task.abort(); }
                                 let snapshot = account.snapshot();
                                 if snapshot.guild_folders.is_empty() && !snapshot.guilds.is_empty() {
@@ -1008,6 +1055,25 @@ impl PaneClient {
                                 .unwrap()
                                 .apply(event, navigation.user_id());
                             if !ops.is_empty() {
+                                if let Some(cache) = &cache {
+                                    for op in &ops {
+                                        match op {
+                                            pc_store::MessageOp::Upsert { message } => {
+                                                if let Ok(json) = serde_json::to_string(message.as_ref()) {
+                                                    let _ = cache.upsert_message(
+                                                        channel,
+                                                        message.id.0,
+                                                        &json,
+                                                    );
+                                                }
+                                            }
+                                            pc_store::MessageOp::Remove { id } => {
+                                                let _ = cache.delete_message(channel, *id);
+                                            }
+                                            _ => {}
+                                        }
+                                    }
+                                }
                                 hub.push(pc_store::Change::Messages { channel, ops });
                                 if let Some(message) = poll_message
                                     && let Some(incarnation) = open_channels.lock().unwrap().get(&channel).copied() {
@@ -2409,14 +2475,20 @@ impl PaneClient {
             .store(false, std::sync::atomic::Ordering::Release);
         self.voice.reset();
         let hub = self.hub.clone();
+        let cache = self.cache.clone();
         let _ = rt()
             .spawn(async move {
                 if let Some(session) = session {
                     let _ = session.stop.send(true);
                     let _ = session.task.await;
                 }
-                if logout && let Some(rest) = rest {
-                    rest.logout().await;
+                if logout {
+                    if let Some(rest) = rest {
+                        rest.logout().await;
+                    }
+                    if let Some(cache) = &cache {
+                        let _ = cache.clear();
+                    }
                 }
                 hub.shutdown();
             })
@@ -2472,6 +2544,10 @@ impl PaneClient {
     }
     pub fn version(&self) -> String {
         env!("CARGO_PKG_VERSION").to_owned()
+    }
+    /// True when this client restored account/navigation data from the cache.
+    pub fn has_cached_startup(&self) -> bool {
+        self.cached_startup
     }
     pub async fn debug_gateway_hello(&self) -> Result<u64, CoreError> {
         let ws = self.ws.clone();
@@ -2603,20 +2679,46 @@ impl PaneClient {
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
         let cache = self.messages.clone();
+        let disk_cache = self.cache.clone();
         let navigation = self.navigation.clone();
         let account = self.account.clone();
         let open_channels = self.open_channels.clone();
         let ticket = cache.lock().unwrap().begin_snapshot(channel);
         rt().spawn(async move {
-            let page = match cursor {
-                MessageCursor::Before(before) => rest.messages(channel, before, limit).await,
-                MessageCursor::Around(around) => rest.messages_around(channel, around, limit).await,
-            }
-            .map_err(|error| rest_error(error, &changes))?;
             let projector = Projector {
                 navigation: &navigation,
                 account: &account,
             };
+            let page = match cursor {
+                MessageCursor::Before(before) => rest.messages(channel, before, limit).await,
+                MessageCursor::Around(around) => rest.messages_around(channel, around, limit).await,
+            };
+            let page = match page {
+                Ok(page) => page,
+                Err(pc_http::Error::Transport) => {
+                    if let Some(disk) = &disk_cache {
+                        let cached: Vec<pc_model::Message> = disk
+                            .messages(channel, limit as usize)
+                            .into_iter()
+                            .filter_map(|(_, json)| serde_json::from_str(&json).ok())
+                            .collect();
+                        if !cached.is_empty() {
+                            return Ok(cached.iter().map(|m| projector.project(m)).collect());
+                        }
+                    }
+                    return Err(CoreError::Network {
+                        message: "Request could not be completed".into(),
+                    });
+                }
+                Err(error) => return Err(rest_error(error, &changes)),
+            };
+            if let Some(disk) = &disk_cache {
+                for message in &page {
+                    if let Ok(json) = serde_json::to_string(message) {
+                        let _ = disk.upsert_message(channel, message.id.0, &json);
+                    }
+                }
+            }
             // Match close_channel lock order; keep membership stable through merge.
             let open = open_channels.lock().unwrap();
             let page =
@@ -2672,6 +2774,12 @@ impl PaneClient {
                 message: "Not signed in".into(),
             })
     }
+}
+fn token_hash(token: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(token.as_bytes());
+    format!("{:x}", hasher.finalize())
 }
 fn rest_error(error: pc_http::Error, changes: &pc_store::ChangeHub) -> CoreError {
     match error {
@@ -4296,6 +4404,74 @@ mod tests {
             })
         }
     }
+    struct FailingHttp;
+    #[async_trait::async_trait]
+    impl HttpTransport for FailingHttp {
+        async fn send(&self, _: HttpRequest) -> Result<HttpResponse, TransportError> {
+            Err(TransportError::Timeout)
+        }
+    }
+    #[tokio::test]
+    async fn cold_start_reads_cached_account_navigation_and_messages() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let dir = std::env::temp_dir().join(format!(
+            "panecord-ffi-cache-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ready = serde_json::json!({
+            "user":{"id":"1","username":"me"},
+            "guilds":[{"id":"5","name":"Server","channels":[{"id":"10","name":"general","type":0}]}],
+            "private_channels":[]
+        });
+        let message = serde_json::json!({
+            "id":"100","channel_id":"10","author":{"id":"1","username":"me"},
+            "content":"cached","timestamp":"2026-01-01T00:00:00Z"
+        });
+        {
+            let client = PaneClient::new(
+                ClientConfig {
+                    locale: "en".into(),
+                    cache_dir: dir.to_string_lossy().into_owned(),
+                },
+                Arc::new(FailingHttp),
+                Arc::new(Ws),
+            );
+            client.account.apply_ready(ready.clone()).unwrap();
+            client
+                .navigation
+                .apply_ready(ready.clone(), &client.hub)
+                .unwrap();
+            let cache = client.cache.as_ref().unwrap();
+            cache.put_snapshot("account", &ready.to_string()).unwrap();
+            cache
+                .put_snapshot(
+                    "navigation",
+                    &serde_json::to_string(&client.navigation.snapshot()).unwrap(),
+                )
+                .unwrap();
+            cache.set_account_hash(&token_hash("token")).unwrap();
+            cache.upsert_message(10, 100, &message.to_string()).unwrap();
+        }
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: dir.to_string_lossy().into_owned(),
+            },
+            Arc::new(FailingHttp),
+            Arc::new(Ws),
+        );
+        assert_eq!(client.account_projection().guilds.len(), 1);
+        assert_eq!(client.navigation_snapshot().guilds.len(), 1);
+        client.start("token".into()).unwrap();
+        let messages = client.channel_messages(10, None, 50).await.unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].content, "cached");
+        client.shutdown(false).await;
+        let _ = std::fs::remove_dir_all(dir);
+    }
     #[tokio::test]
     async fn typing_and_pin_bridge_use_the_authenticated_client() {
         let http = Arc::new(Http);
@@ -4565,6 +4741,51 @@ mod tests {
             client.start("again".into()),
             Err(CoreError::InvalidState { .. })
         ));
+    }
+    #[tokio::test]
+    async fn ready_writes_cache_for_offline_start() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let dir = std::env::temp_dir().join(format!(
+            "panecord-ffi-ready-cache-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: dir.to_string_lossy().into_owned(),
+            },
+            Arc::new(Http),
+            Arc::new(ReadyTransport),
+        );
+        client.start("fixture-token".into()).unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            loop {
+                let batch = client.next_changes().await.unwrap();
+                if batch.changes.contains(&Change::GuildListInvalidated) {
+                    break;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        let cache = client.cache.as_ref().unwrap();
+        assert!(cache.get_snapshot("account").is_some());
+        assert!(cache.get_snapshot("navigation").is_some());
+        client.shutdown(false).await;
+        let restored = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: dir.to_string_lossy().into_owned(),
+            },
+            Arc::new(Http),
+            Arc::new(Ws),
+        );
+        assert!(!restored.account_projection().guilds.is_empty());
+        assert!(!restored.navigation_snapshot().guilds.is_empty());
+        let _ = std::fs::remove_dir_all(dir);
     }
     struct MessageFlowTransport;
     #[async_trait::async_trait]

@@ -17,6 +17,8 @@ public final class AppSession {
     @ObservationIgnored var mediaPipeline = MediaPipeline.shared
     @ObservationIgnored private let lifecycle: SessionLifecycle
     @ObservationIgnored private var client: PaneClient?
+    @ObservationIgnored private var sessionToken: String?
+    @ObservationIgnored private var mediaStarted = false
     @ObservationIgnored private var qrLogin: QrLogin?
     @ObservationIgnored private var loginTask: Task<Void, Never>?
     @ObservationIgnored private var changesTask: Task<Void, Never>?
@@ -101,6 +103,8 @@ public final class AppSession {
     @discardableResult private func resetAttempt(logout: Bool = false) -> UUID {
         lifecycle.stop()
         mediaPipeline.endAccount()
+        mediaStarted = false
+        sessionToken = nil
         EmojiStore.shared.clear()
         MediaViewer.shared.dismiss()
         model?.voice.stop()
@@ -143,7 +147,14 @@ public final class AppSession {
         defer { timeout.cancel() }
         do {
             try core.start(token: token)
+            sessionToken = token
             lifecycle.start { [weak core] event in core?.systemEvent(event: event) }
+            // A validated cache can render the account before the gateway reaches READY.
+            if core.hasCachedStartup(), core.accountProjection().user != nil {
+                startMedia(core: core)
+                install(core: core, generation: generation, offline: true)
+                return
+            }
             _ = try await core.accountUser()
             var ready = false
             while let batch = await core.nextChanges() {
@@ -159,23 +170,8 @@ public final class AppSession {
             do { try credentials.save(token) }
             catch { sessionWarning = Self.persistenceWarning }
             if credentials.requiresLoginAfterRestart { sessionWarning = Self.persistenceWarning }
-            mediaPipeline.beginAccount()
-            mediaPipeline.urlRefresher = { [weak core] urls in
-                guard let core, let pairs = try? await core.refreshAttachmentUrls(urls: urls.map(\.absoluteString)) else { return [:] }
-                return Dictionary(pairs.compactMap { p in URL(string: p.original).flatMap { o in URL(string: p.refreshed).map { (o, $0) } } }, uniquingKeysWith: { a, _ in a })
-            }
-            let model = AppModel(service: CoreDiscordClient(client: core))
-            model.isMemberListVisible = false
-            self.model = model
-            isBusy = false
-            qrCode = nil
-            connectionStatus = nil
-            changesTask = Task { [weak self] in
-                while let batch = await core.nextChanges() {
-                    guard let self, self.attempt == generation, !Task.isCancelled else { return }
-                    self.consume(batch, model: model)
-                }
-            }
+            startMedia(core: core)
+            install(core: core, generation: generation, offline: false)
         } catch {
             if attempt == generation { lifecycle.stop() }
             await core.shutdown(logout: false)
@@ -194,6 +190,12 @@ public final class AppSession {
             projectionTask?.cancel()
             projectionTask = nil
             model.handleSessionReset()
+            if let token = sessionToken {
+                do { try credentials.save(token) }
+                catch { sessionWarning = Self.persistenceWarning }
+            }
+            if let client { startMedia(core: client) }
+            connectionStatus = nil
         }
         changeEpoch = batch.epoch
         var userIDs: Set<Snowflake> = []
@@ -275,8 +277,34 @@ public final class AppSession {
         qrCode = nil
         status = "Nie udało się zalogować"
     }
+    private func startMedia(core: PaneClient) {
+        guard !mediaStarted else { return }
+        mediaStarted = true
+        mediaPipeline.beginAccount()
+        mediaPipeline.urlRefresher = { [weak core] urls in
+            guard let core, let pairs = try? await core.refreshAttachmentUrls(urls: urls.map(\.absoluteString)) else { return [:] }
+            return Dictionary(pairs.compactMap { p in URL(string: p.original).flatMap { o in URL(string: p.refreshed).map { (o, $0) } } }, uniquingKeysWith: { a, _ in a })
+        }
+    }
+    private func install(core: PaneClient, generation: UUID, offline: Bool) {
+        let model = AppModel(service: CoreDiscordClient(client: core))
+        model.isMemberListVisible = false
+        self.model = model
+        isBusy = false
+        qrCode = nil
+        connectionStatus = offline ? "Offline — pokazuję zapisane dane" : nil
+        changesTask = Task { [weak self] in
+            while let batch = await core.nextChanges() {
+                guard let self, self.attempt == generation, !Task.isCancelled else { return }
+                self.consume(batch, model: model)
+            }
+        }
+    }
     private static func makeClient() -> PaneClient {
-        PaneClient(config: ClientConfig(locale: Locale.current.identifier, cacheDir: ""), http: URLSessionHttpTransport(), ws: URLSessionWsTransport())
+        let cacheDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("app.panecord.PaneCord/Core-v1", isDirectory: true).path ?? ""
+        return PaneClient(config: ClientConfig(locale: Locale.current.identifier, cacheDir: cacheDir),
+                          http: URLSessionHttpTransport(), ws: URLSessionWsTransport())
     }
     private static func qrImage(_ url: String) -> NSImage? {
         let filter = CIFilter.qrCodeGenerator()

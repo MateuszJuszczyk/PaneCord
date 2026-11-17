@@ -32,7 +32,7 @@ private final class AccountConnection: WsConnection, @unchecked Sendable {
     private let lock = NSLock()
     private var frames = [
         #"{"op":10,"d":{"heartbeat_interval":41250}}"#,
-        #"{"op":0,"s":1,"t":"READY","d":{"session_id":"fixture","user":{"id":"1"},"relationships":[{"id":"4","type":1,"user":{"id":"4","username":"friend"}}],"guilds":[{"id":"2","name":"Fixture Guild"}]}}"#
+        #"{"op":0,"s":1,"t":"READY","d":{"session_id":"fixture","user":{"id":"1","username":"fixture","global_name":"Fixture User"},"relationships":[{"id":"4","type":1,"user":{"id":"4","username":"friend"}}],"guilds":[{"id":"2","name":"Fixture Guild"}]}}"#
     ]
     private var pending: CheckedContinuation<WsFrame, any Error>?
     private var closed = false
@@ -125,11 +125,53 @@ private final class OfflineOnce: HttpTransport, @unchecked Sendable {
         return try await AccountHttp().send(request: request)
     }
 }
+private final class OfflineOnceWs: WsTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var offline = true
+    func connect(url: String, headers: [HttpHeader], maxMessageBytes: UInt32) async throws -> WsConnectionHandle {
+        let fail = lock.withLock { let value = offline; offline = false; return value }
+        if fail { throw TransportError.Network(message: "offline fixture") }
+        return try await AccountWs().connect(url: url, headers: headers, maxMessageBytes: maxMessageBytes)
+    }
+}
+private final class AlwaysFailingHttp: HttpTransport, @unchecked Sendable {
+    func send(request: HttpRequest) async throws -> HttpResponse {
+        throw TransportError.Network(message: "offline fixture")
+    }
+}
+private final class AlwaysFailingWs: WsTransport, @unchecked Sendable {
+    func connect(url: String, headers: [HttpHeader], maxMessageBytes: UInt32) async throws -> WsConnectionHandle {
+        throw TransportError.Network(message: "offline fixture")
+    }
+}
+@MainActor @Test func cachedAccountStartsWithoutNetwork() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("panecord-cache-\(UUID().uuidString)", isDirectory: true)
+    let seed = PaneClient(config: ClientConfig(locale: "en", cacheDir: dir.path), http: AccountHttp(), ws: AccountWs())
+    try seed.start(token: "fixture-session")
+    while let batch = await seed.nextChanges() {
+        if batch.changes.contains(where: { if case .guildListInvalidated = $0 { return true }; return false }) { break }
+    }
+    await seed.shutdown(logout: false)
+    let session = AppSession(credentials: MemoryCredentials(), clientFactory: {
+        PaneClient(config: ClientConfig(locale: "en", cacheDir: dir.path), http: AlwaysFailingHttp(), ws: AlwaysFailingWs())
+    })
+    session.mediaPipeline = MediaPipeline(diskCache: false)
+    session.restore()
+    var deadline = Date().addingTimeInterval(5)
+    while session.model == nil && session.error == nil && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(session.model != nil)
+    #expect(session.error == nil)
+    if let model = session.model { await model.bootstrap() }
+    #expect(session.model?.guildNodes.contains { $0.allGuilds.contains { $0.name == "Fixture Guild" } } == true)
+    session.signOut()
+    try? FileManager.default.removeItem(at: dir)
+}
+
 @MainActor @Test func offlineRestoreRetriesStoredTokenWithoutQr() async throws {
     let credentials = MemoryCredentials()
     let http = OfflineOnce()
     let session = AppSession(credentials: credentials, clientFactory: {
-        PaneClient(config: ClientConfig(locale: "en", cacheDir: ""), http: http, ws: AccountWs())
+        PaneClient(config: ClientConfig(locale: "en", cacheDir: ""), http: http, ws: OfflineOnceWs())
     })
     session.mediaPipeline = MediaPipeline(diskCache: false)
     session.restore()

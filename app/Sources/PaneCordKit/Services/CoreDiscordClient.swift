@@ -217,7 +217,8 @@ public actor CoreDiscordClient: DiscordClientService {
             return MemberPresentation(members: members, isLoading: false, isPartial: false)
         }
         guard let list = client.memberList(), list.guildId == guild, list.channelId == channel else {
-            return MemberPresentation(members: [], isLoading: true, isPartial: true)
+            let cached = snapshot.knownMembers.compactMap { Self.member($0, roles: roles) }
+            return MemberPresentation(members: cached, isLoading: false, isPartial: true)
         }
         var seen: Set<Snowflake> = []
         let members = list.slots.compactMap { slot -> Member? in

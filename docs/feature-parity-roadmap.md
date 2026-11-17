@@ -17,7 +17,7 @@ Updated 2026-11-17. This is an execution backlog, not a claim of parity. A featu
 11. **Apps/bots/Activities:** next: slash and context commands, options/autocomplete, components/modals/ephemeral responses, installation/OAuth, directory and isolated Activities hosting.
 12. **Account/security:** QR login/session ownership exist. Next: profile/account/preferences, multi-account isolation, supported MFA/passkey/challenge flows, sessions/authorized apps and privacy settings. Do not request or capture credentials in logs.
 13. **Premium/platform services:** represent actual server-granted Nitro/boost entitlements, purchased cosmetics and supported service flows. Local themes can be free; client changes cannot grant server entitlements, boosts or upload quotas. Shop/quests/Orbs and billing need explicit later scope and confirmed contracts.
-14. **Native quality/distribution:** next: SQLite/cache window ownership, long-session performance, keyboard/VoiceOver/IME, localization, multiwindow/deep links, signing/notarization/installer/updates. Do not change established Liquid Glass values as an unrelated refactor.
+14. **Native quality/distribution:** a bounded SQLite cache now restores account, navigation and recent messages before READY. Next: full Rust-owned message-window ownership, long-session performance, keyboard/VoiceOver/IME, localization, multiwindow/deep links, signing/notarization/installer/updates. Do not change established Liquid Glass values as an unrelated refactor.
 
 ## Delegation and integration
 

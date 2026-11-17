@@ -467,7 +467,7 @@ mod tests {
 }
 
 /// Atomic navigation projection. It is replaced only after the whole READY is validated.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct NavigationSnapshot {
     pub epoch: u32,
     pub seq: u64,
@@ -477,18 +477,18 @@ pub struct NavigationSnapshot {
     /// Guild roles from READY (id → name/color), used to resolve `<@&id>` mentions.
     pub roles: std::collections::BTreeMap<u64, RoleSummary>,
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RoleSummary {
     pub name: String,
     /// 0xRRGGBB; 0 means "no color".
     pub color: u32,
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct GuildSummary {
     pub id: u64,
     pub name: String,
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ChannelSummary {
     pub id: u64,
     pub guild_id: Option<u64>,
@@ -500,6 +500,10 @@ pub struct NavigationStore(std::sync::RwLock<NavigationSnapshot>);
 impl NavigationStore {
     pub fn snapshot(&self) -> NavigationSnapshot {
         self.0.read().unwrap().clone()
+    }
+    /// Replaces the projection from a validated cache snapshot. No change is emitted.
+    pub fn restore(&self, snapshot: NavigationSnapshot) {
+        *self.0.write().unwrap() = snapshot;
     }
     pub fn user_id(&self) -> Option<u64> {
         self.0.read().unwrap().user_id

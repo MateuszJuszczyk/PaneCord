@@ -314,3 +314,9 @@ Presence updates use gateway opcode 3 through a coalescing `watch` input owned b
 Full guild member synchronization uses a one-slot opcode-8 request input in the gateway, re-sent after READY and reconnect. `pc-account` merges `GUILD_MEMBERS_CHUNK` members and presences, fences chunks by nonce, tracks chunk completion and bounds one guild to 10 000 members. `PaneClient.request_guild_members` starts a fresh nonce; `guild_members` reports `partial = false` only after all chunks arrive and no truncation occurred. `MembersChanged { guild, complete }` refreshes the Swift inspector. The opcode-37 first-100 window remains the fallback while chunks are pending.
 
 `pc-markdown` now provides a bounded Discord markdown AST and `plain_text()`. Notification previews use it; the Swift message renderer still uses its own minimal parser.
+
+### Offline cache (2026-11-17)
+
+`pc-cache` is a bounded SQLite store opened from `ClientConfig.cache_dir`. It keeps an opaque READY snapshot, a navigation snapshot, at most 16 recently written channels and 1 500 messages per channel (64 KiB per message). Schema version 1 is tracked with `PRAGMA user_version`; an unknown version drops the disposable tables and recreates them. The cache stores a SHA-256 token hash, never the token.
+
+`PaneClient::new` restores the account and navigation snapshots before network work. `start(token)` clears the cache when the token hash changes. `channel_messages` falls back to the cached newest page only on transport failure. Swift installs the model immediately when a cached navigation user exists and keeps the gateway connecting in the background; a later READY resets and refreshes the projection. Explicit sign-out clears the cache.
