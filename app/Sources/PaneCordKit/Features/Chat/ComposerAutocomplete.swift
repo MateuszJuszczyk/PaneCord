@@ -2,7 +2,7 @@ import Foundation
 
 /// One autocomplete candidate for the composer.
 struct ComposerSuggestion: Identifiable, Hashable, Sendable {
-    enum Kind: Hashable, Sendable { case member, channel }
+    enum Kind: Hashable, Sendable { case member, role, channel, emoji }
     let id: String
     let kind: Kind
     let title: String
@@ -14,11 +14,11 @@ struct ComposerSuggestion: Identifiable, Hashable, Sendable {
     let symbol: String
 }
 
-/// Detects the `@`/`#` token at the caret and ranks candidates. Pure and synchronous so the
-/// composer can recompute it on every keystroke without touching the network.
+/// Detects the `@`/`#`/`:` token at the caret and ranks candidates. Pure and synchronous so
+/// the composer can recompute it on every keystroke without touching the network.
 enum ComposerAutocomplete {
     struct Token: Equatable, Sendable {
-        enum Kind: Equatable, Sendable { case member, channel }
+        enum Kind: Equatable, Sendable { case member, channel, emoji }
         let kind: Kind
         let query: String
         /// UTF-16 offsets of the whole token, including the sigil.
@@ -29,9 +29,11 @@ enum ComposerAutocomplete {
     static let limit = 8
     /// Longer words are ordinary text, not a query; scanning them would only cost time.
     static let maxQueryLength = 32
+    /// Emoji names are short, and a single letter after `:` is usually punctuation.
+    static let minEmojiQueryLength = 2
 
-    /// The token under the caret, or nil when the caret is not inside an `@`/`#` word.
-    /// The sigil must open the word, so `mail@example` never triggers.
+    /// The token under the caret, or nil when the caret is not inside an `@`/`#`/`:` word.
+    /// The sigil must open the word, so `mail@example` and `https://` never trigger.
     static func token(in text: String, caret: Int) -> Token? {
         let units = Array(text.utf16)
         guard caret > 0, caret <= units.count else { return nil }
@@ -42,21 +44,29 @@ enum ComposerAutocomplete {
         switch units[start] {
         case 0x40: kind = .member
         case 0x23: kind = .channel
+        case 0x3A: kind = .emoji
         default: return nil
         }
         let queryStart = start + 1
         guard caret - queryStart <= maxQueryLength else { return nil }
         let query = String(decoding: units[queryStart..<caret], as: UTF16.self)
         // A second sigil means the user is typing a new token, not extending this one.
-        guard !query.contains("@"), !query.contains("#") else { return nil }
+        guard !query.contains("@"), !query.contains("#"), !query.contains(":") else { return nil }
+        if kind == .emoji, query.count < minEmojiQueryLength { return nil }
         return Token(kind: kind, query: query, start: start, end: caret)
     }
 
-    static func suggestions(for token: Token, members: [Member], channels: [Channel]) -> [ComposerSuggestion] {
+    static func suggestions(
+        for token: Token,
+        members: [Member],
+        channels: [Channel],
+        roles: [Role] = [],
+        emojis: [CustomEmoji] = []
+    ) -> [ComposerSuggestion] {
         let query = token.query.lowercased()
         switch token.kind {
         case .member:
-            return rank(members.map { member in
+            let memberEntries = members.map { member in
                 (ComposerSuggestion(id: "member:\(member.id)", kind: .member,
                                     title: member.displayName,
                                     subtitle: "@\(member.user.username)",
@@ -65,7 +75,20 @@ enum ComposerAutocomplete {
                                     color: member.colorRole?.color,
                                     symbol: "person.fill"),
                  [member.displayName, member.user.username])
-            }, query: query)
+            }
+            // Roles share the `@` list, so a role whose name matches the query outranks a
+            // member that only contains it.
+            let roleEntries = roles.map { role in
+                (ComposerSuggestion(id: "role:\(role.id)", kind: .role,
+                                    title: role.name,
+                                    subtitle: "Role",
+                                    insert: "<@&\(role.id)>",
+                                    avatarURL: nil,
+                                    color: role.color,
+                                    symbol: "person.3.fill"),
+                 [role.name])
+            }
+            return rank(memberEntries + roleEntries, query: query)
         case .channel:
             return rank(channels.filter { $0.kind != .category }.map { channel in
                 (ComposerSuggestion(id: "channel:\(channel.id)", kind: .channel,
@@ -76,6 +99,18 @@ enum ComposerAutocomplete {
                                     color: nil,
                                     symbol: channel.kind == .voice ? "speaker.wave.2.fill" : "number"),
                  [channel.name])
+            }, query: query)
+        case .emoji:
+            // Unavailable emoji stay out of the list: Discord rejects sending them.
+            return rank(emojis.filter(\.available).map { emoji in
+                (ComposerSuggestion(id: "emoji:\(emoji.id)", kind: .emoji,
+                                    title: emoji.name,
+                                    subtitle: emoji.animated ? "Animated" : nil,
+                                    insert: emoji.token,
+                                    avatarURL: emoji.url,
+                                    color: nil,
+                                    symbol: "face.smiling"),
+                 [emoji.name])
             }, query: query)
         }
     }
@@ -112,12 +147,20 @@ final class ComposerAutocompleteModel {
 
     var isVisible: Bool { !suggestions.isEmpty }
 
-    func update(text: String, caret: Int?, members: [Member], channels: [Channel]) {
+    func update(
+        text: String,
+        caret: Int?,
+        members: [Member],
+        channels: [Channel],
+        roles: [Role] = [],
+        emojis: [CustomEmoji] = []
+    ) {
         guard let caret, let token = ComposerAutocomplete.token(in: text, caret: caret) else {
             clear()
             return
         }
-        let next = ComposerAutocomplete.suggestions(for: token, members: members, channels: channels)
+        let next = ComposerAutocomplete.suggestions(for: token, members: members, channels: channels,
+                                                    roles: roles, emojis: emojis)
         let previous = suggestions.indices.contains(selected) ? suggestions[selected].id : nil
         self.token = token
         suggestions = next

@@ -265,6 +265,8 @@ struct Composer: View {
     @State private var creatingPoll = false
     @State private var showsEmojiPicker = false
     @State private var autocomplete = ComposerAutocompleteModel()
+    /// Server emoji for `:name:` autocomplete. The picker popover owns its own instance.
+    @State private var emojiAutocomplete = EmojiPickerModel()
     @FocusState private var focused: Bool
     @Namespace private var glass
 
@@ -561,8 +563,24 @@ struct Composer: View {
     private func refreshAutocomplete() {
         // Editing an existing message has no autocomplete; the draft is the only source.
         guard editState.message == nil else { autocomplete.dismiss(); return }
-        autocomplete.update(text: activeText, caret: caretOffset ?? activeText.utf16.count,
-                            members: model.currentMembers, channels: model.mentionableChannels)
+        let caret = caretOffset ?? activeText.utf16.count
+        let token = ComposerAutocomplete.token(in: activeText, caret: caret)
+        // Emoji names come from the guild, so load them only when a `:` token appears.
+        if token?.kind == .emoji {
+            emojiAutocomplete.load(guild: model.selectedChannel?.guildID, service: model.service)
+        }
+        autocomplete.update(text: activeText, caret: caret,
+                            members: model.currentMembers, channels: model.mentionableChannels,
+                            roles: model.mentionableRoles, emojis: emojiAutocomplete.emojis)
+    }
+
+    private func accessibilityLabel(for suggestion: ComposerSuggestion) -> String {
+        switch suggestion.kind {
+        case .member: "Mention \(suggestion.title)"
+        case .role: "Role \(suggestion.title)"
+        case .channel: "Channel \(suggestion.title)"
+        case .emoji: "Emoji \(suggestion.title)"
+        }
     }
 
     private func acceptSuggestion() {
@@ -582,6 +600,9 @@ struct Composer: View {
                             AvatarView(user: User(id: 0, username: suggestion.title, displayName: suggestion.title,
                                                   avatarHue: 0, status: .unknown, avatarURL: suggestion.avatarURL),
                                        size: 18)
+                        } else if suggestion.kind == .emoji, let url = suggestion.avatarURL {
+                            MediaImage(url: url, size: 18, initials: "")
+                                .frame(width: 18, height: 18)
                         } else {
                             Image(systemName: suggestion.symbol)
                                 .font(.system(size: 11, weight: .semibold))
@@ -604,7 +625,7 @@ struct Composer: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(suggestion.kind == .member ? "Mention \(suggestion.title)" : "Channel \(suggestion.title)")
+                .accessibilityLabel(accessibilityLabel(for: suggestion))
             }
         }
         .frame(maxWidth: 340, alignment: .leading)

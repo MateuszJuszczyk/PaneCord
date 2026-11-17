@@ -32,6 +32,8 @@ public protocol DiscordClientService: Sendable {
     func updateChannelNotifications(guild: Snowflake, channel: Snowflake, messageNotifications: UInt64?, muted: Bool?) async throws -> ChannelNotificationSettings
     func pins(channel: Snowflake) async throws -> [Message]
     func members(guild: Snowflake) async throws -> [Member]
+    /// Every role the guild knows, highest position first. Used by `@` autocomplete.
+    func guildRoles(guild: Snowflake) async throws -> [Role]
     func selectMembers(guild: Snowflake?, channel: Snowflake?) async
     func memberPresentation(guild: Snowflake, channel: Snowflake) async throws -> MemberPresentation
     func sendMessage(channel: Snowflake, draft: MessageDraft) async throws -> Message
@@ -132,6 +134,8 @@ public extension DiscordClientService {
     func memberPresentation(guild: Snowflake, channel: Snowflake) async throws -> MemberPresentation {
         MemberPresentation(members: try await members(guild: guild))
     }
+    /// Services without a guild role list simply offer no role suggestions.
+    func guildRoles(guild: Snowflake) async throws -> [Role] { [] }
 }
 
 public enum ChannelVisibilityState: Sendable, Equatable {

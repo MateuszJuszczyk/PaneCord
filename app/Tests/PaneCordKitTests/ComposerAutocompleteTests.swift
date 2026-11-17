@@ -100,6 +100,89 @@ private func channel(_ id: Snowflake, _ name: String, kind: ChannelKind = .text,
     }
 }
 
+@Suite struct ComposerAutocompleteRoleAndEmojiTests {
+    private let members = [member(1, "Jordan Lee", username: "jordan"), member(2, "Moderator Bot", username: "modbot")]
+    private let roles = [
+        Role(id: 50, name: "Moderator", color: 0x23A55A, position: 4, isHoisted: true),
+        Role(id: 51, name: "Contributor", color: nil, position: 2, isHoisted: false),
+    ]
+    private let emojis = [
+        CustomEmoji(id: 900, name: "blobheart", animated: false, url: nil),
+        CustomEmoji(id: 901, name: "partyblob", animated: true, url: nil),
+        CustomEmoji(id: 902, name: "gone", animated: false, url: nil, available: false),
+    ]
+
+    private func suggestions(_ text: String) -> [ComposerSuggestion] {
+        guard let token = ComposerAutocomplete.token(in: text, caret: text.utf16.count) else { return [] }
+        return ComposerAutocomplete.suggestions(for: token, members: members, channels: [],
+                                                roles: roles, emojis: emojis)
+    }
+
+    @Test func rolesShareTheAtListAndInsertTheRoleToken() {
+        let result = suggestions("@mod")
+        #expect(result.map(\.title) == ["Moderator Bot", "Moderator"], "members keep their order, then roles")
+        let role = result.first { $0.kind == .role }
+        #expect(role?.insert == "<@&50>")
+        #expect(role?.subtitle == "Role")
+        #expect(role?.color == 0x23A55A)
+    }
+
+    @Test func roleWithoutAColorStillAppears() {
+        let result = suggestions("@contrib")
+        #expect(result.map(\.title) == ["Contributor"])
+        #expect(result.first?.color == nil)
+    }
+
+    @Test func emojiTokenNeedsTwoCharactersAndRejectsASecondColon() {
+        #expect(ComposerAutocomplete.token(in: ":b", caret: 2) == nil)
+        #expect(ComposerAutocomplete.token(in: ":bl", caret: 3) == .init(kind: .emoji, query: "bl", start: 0, end: 3))
+        #expect(ComposerAutocomplete.token(in: ":blob:", caret: 6) == nil, "the closing colon ends the token")
+        #expect(ComposerAutocomplete.token(in: "https://x", caret: 9) == nil, "the sigil must open the word")
+        #expect(ComposerAutocomplete.token(in: "12:30", caret: 5) == nil)
+    }
+
+    @Test func emojiSuggestionsSkipUnavailableAndInsertTheToken() {
+        let result = suggestions(":bl")
+        #expect(result.map(\.title) == ["blobheart", "partyblob"], "prefix first, then the substring match")
+        #expect(result.first?.insert == "<:blobheart:900>")
+        #expect(suggestions(":party").first?.insert == "<a:partyblob:901>")
+        #expect(suggestions(":party").first?.subtitle == "Animated")
+        #expect(suggestions(":gone").isEmpty, "unavailable emoji cannot be sent")
+    }
+
+    @Test func emojiPrefixRanksBeforeSubstring() {
+        let result = suggestions(":blob")
+        #expect(result.map(\.title) == ["blobheart", "partyblob"])
+    }
+}
+
+@MainActor @Suite struct ComposerAutocompleteRoleLoadingTests {
+    @Test func openingAGuildChannelLoadsRolesHighestFirst() async {
+        let model = AppModel(service: MockDiscordClient(), persistsAppearance: false)
+        await model.bootstrap()
+        guard let guild = model.guildNodes.compactMap({ node -> Snowflake? in
+            if case .guild(let value) = node { return value.id }
+            return nil
+        }).first,
+              let channel = model.channelsByGuild[guild]?.first(where: { $0.kind == .text }) else {
+            Issue.record("mock account has no guild text channel")
+            return
+        }
+        await model.open(channel: channel.id)
+        let roles = model.mentionableRoles
+        #expect(!roles.isEmpty)
+        #expect(roles.map(\.position) == roles.map(\.position).sorted(by: >))
+        #expect(roles.contains { $0.name == "Moderator" })
+    }
+
+    @Test func homeScopeHasNoRoles() async {
+        let model = AppModel(service: MockDiscordClient(), persistsAppearance: false)
+        await model.bootstrap()
+        await model.select(scope: .home)
+        #expect(model.mentionableRoles.isEmpty)
+    }
+}
+
 @MainActor @Suite struct ComposerAutocompleteModelTests {
     private let members = [member(1, "Jordan Lee"), member(2, "Jo Quinn")]
     private let channels = [channel(10, "general")]

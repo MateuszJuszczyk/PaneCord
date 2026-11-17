@@ -185,6 +185,11 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         return world.members[guild] ?? []
     }
 
+    public func guildRoles(guild: Snowflake) async throws -> [Role] {
+        try await delay()
+        return world.roles[guild] ?? []
+    }
+
     public func readChannelNotifications(guild: Snowflake, channel: Snowflake) async throws -> ChannelNotificationSettings {
         try await delay()
         return notificationSettings[guild]?[channel] ?? ChannelNotificationSettings(known: true, messageNotifications: nil, muted: nil, guildMessageNotifications: 1, guildMuted: false)
@@ -483,6 +488,8 @@ extension MockDiscordClient {
         let nodes: [GuildNode]
         let channels: [Snowflake: [Channel]]
         let members: [Snowflake: [Member]]
+        /// Every role per guild, highest position first.
+        let roles: [Snowflake: [Role]]
         let dms: [PrivateChannel]
         let messageableChannels: Set<Snowflake>
         /// Who talks in a channel (guild members or DM recipients + me).
@@ -522,6 +529,7 @@ extension MockDiscordClient {
 
             var channels: [Snowflake: [Channel]] = [:]
             var members: [Snowflake: [Member]] = [:]
+            var rolesByGuild: [Snowflake: [Role]] = [:]
             var participants: [Snowflake: [User]] = [:]
             var messageable = Set<Snowflake>()
             let layout: [(String, [(String, ChannelKind)])] = [
@@ -569,6 +577,7 @@ extension MockDiscordClient {
                     guildMembers.append(Member(user: user, roles: assigned))
                 }
                 members[guild.id] = guildMembers
+                rolesByGuild[guild.id] = roles
                 let humans = users.filter { !$0.isBot }
                 var talkers = [me] + (0..<12).map { _ in rng.pick(humans) }
                 talkers = talkers.reduce(into: [User]()) { if !$0.contains($1) { $0.append($1) } }
@@ -587,6 +596,7 @@ extension MockDiscordClient {
 
             self.channels = channels
             self.members = members
+            self.roles = rolesByGuild
             self.dms = dms
             self.messageableChannels = messageable
             self.participants = participants

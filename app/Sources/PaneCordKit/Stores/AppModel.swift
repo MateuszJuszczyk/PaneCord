@@ -48,6 +48,7 @@ public final class AppModel {
     public private(set) var privateChannels: [PrivateChannel] = []
     public private(set) var channelsByGuild: [Snowflake: [Channel]] = [:]
     public private(set) var membersByGuild: [Snowflake: [Member]] = [:]
+    private var rolesByGuild: [Snowflake: [Role]] = [:]
     public private(set) var memberPresentation: MemberPresentation?
     public private(set) var memberLoadError: String?
     public var scope: SidebarScope = .home
@@ -482,6 +483,20 @@ public final class AppModel {
         return (channelsByGuild[gid] ?? []) + threads.values.filter { $0.guildID == gid }
     }
 
+    /// Roles the composer can mention in the selected guild, highest position first.
+    public var mentionableRoles: [Role] {
+        guard case .guild(let gid) = scope else { return [] }
+        return rolesByGuild[gid] ?? []
+    }
+
+    /// Loads one guild's role list once. A failure leaves it unloaded so the next
+    /// selection retries instead of caching an empty list.
+    public func loadRoles(guild: Snowflake) async {
+        guard rolesByGuild[guild] == nil else { return }
+        guard let roles = try? await service.guildRoles(guild: guild) else { return }
+        rolesByGuild[guild] = roles.sorted { $0.position > $1.position }
+    }
+
     /// Categories in order, each with its visible children. Uncategorized channels use a nil category.
     public func sidebarSections(guild: Snowflake) -> [(category: Channel?, channels: [Channel])] {
         let all = (channelsByGuild[guild] ?? []).sorted { $0.position < $1.position }
@@ -704,6 +719,7 @@ public final class AppModel {
             membersByGuild[guild] = []
             await service.selectMembers(guild: guild, channel: id)
             await requestMemberSync(guild: guild)
+            await loadRoles(guild: guild)
         case .home: await service.selectMembers(guild: nil, channel: nil)
         }
         guard selectionGeneration == generation else { return }

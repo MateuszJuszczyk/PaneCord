@@ -209,6 +209,15 @@ public actor CoreDiscordClient: DiscordClientService {
         let snapshot = client.guildMembers(guildId: guild)
         return snapshot.knownMembers.compactMap { Self.member($0, roles: snapshot.roles ?? []) }
     }
+    /// The core projects the guild role list from READY; hoisting is not part of that
+    /// projection, so every role reports `isHoisted == false`.
+    public func guildRoles(guild: Snowflake) async throws -> [Role] {
+        (client.guildMembers(guildId: guild).roles ?? []).compactMap { role in
+            guard let name = role.name else { return nil }
+            return Role(id: role.id, name: name, color: role.color.map(UInt32.init(clamping:)),
+                        position: Int(clamping: role.position ?? 0), isHoisted: false)
+        }
+    }
     public func memberPresentation(guild: Snowflake, channel: Snowflake) async throws -> MemberPresentation {
         let snapshot = client.guildMembers(guildId: guild)
         let roles = snapshot.roles ?? []
