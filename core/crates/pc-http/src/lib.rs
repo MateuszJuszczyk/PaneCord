@@ -72,6 +72,16 @@ pub enum Error {
     InvalidChannelSettings,
     #[error("invalid nonce")]
     InvalidNonce,
+    #[error("CAPTCHA required")]
+    CaptchaRequired {
+        sitekey: String,
+        rqdata: Option<String>,
+        rqtoken: Option<String>,
+    },
+    #[error("the invite does not point to a guild")]
+    NotAGuildInvite,
+    #[error("invalid ban timeout")]
+    InvalidBanTimeout,
 }
 
 /// Local safety limits; Discord may enforce lower limits for a particular request.
@@ -247,6 +257,17 @@ pub struct InviteChannel {
     pub name: Option<String>,
     #[serde(rename = "type", default)]
     pub kind: Option<u8>,
+}
+
+/// `POST /invites/{code}` returns the invite object, not a bare guild.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct JoinInviteResponse {
+    #[serde(default)]
+    pub guild: Option<InviteGuild>,
+    #[serde(default)]
+    pub channel: Option<InviteChannel>,
+    #[serde(default)]
+    pub new_member: Option<bool>,
 }
 
 /// One guild member as returned by member fetch/search/modify routes.
@@ -920,6 +941,7 @@ impl HttpClient {
             "content": "",
             "nonce": nonce,
             "enforce_nonce": true,
+            "flags": 0,
             "message_reference": reference,
         });
         self.request(
@@ -942,10 +964,18 @@ impl HttpClient {
     }
 
     /// Join one guild through an invite. The response is the joined guild.
+    /// Join one guild through an invite. Discord responds with the invite object;
+    /// only its nested guild is a successful guild join.
     pub async fn join_invite(&self, code: &str) -> Result<pc_model::Guild, Error> {
         validate_invite_code(code)?;
-        self.request("POST", format!("/invites/{code}"), Some(b"{}".to_vec()))
-            .await
+        let response: JoinInviteResponse = self
+            .request("POST", format!("/invites/{code}"), Some(b"{}".to_vec()))
+            .await?;
+        let guild = response.guild.ok_or(Error::NotAGuildInvite)?;
+        Ok(pc_model::Guild {
+            id: guild.id,
+            name: guild.name,
+        })
     }
 
     /// Leave one guild. This never deletes the guild for other members.
@@ -973,7 +1003,7 @@ impl HttpClient {
         limit: u32,
     ) -> Result<Vec<GuildMember>, Error> {
         validate_id(guild)?;
-        if query.trim().is_empty() || query.chars().count() > 100 || !(1..=1000).contains(&limit) {
+        if query.trim().is_empty() || query.chars().count() > 100 || !(1..=100).contains(&limit) {
             return Err(Error::InvalidLimit);
         }
         self.request(
@@ -1049,8 +1079,11 @@ impl HttpClient {
     ) -> Result<(), Error> {
         validate_id(guild)?;
         validate_id(user)?;
+        if delete_message_seconds.is_some_and(|seconds| seconds > 604_800) {
+            return Err(Error::InvalidBanTimeout);
+        }
         let body = delete_message_seconds
-            .map(|seconds| serde_json::json!({"delete_message_seconds": seconds.min(604_800)}))
+            .map(|seconds| serde_json::json!({"delete_message_seconds": seconds}))
             .unwrap_or_else(|| serde_json::json!({}));
         let _: serde_json::Value = self
             .request(
@@ -1097,7 +1130,7 @@ impl HttpClient {
         recipients: &[u64],
     ) -> Result<pc_model::Channel, Error> {
         validate_id(own_id)?;
-        if recipients.is_empty() || recipients.len() > 9 {
+        if recipients.len() < 2 || recipients.len() > 9 {
             return Err(Error::InvalidGroupDm);
         }
         let mut seen = std::collections::HashSet::new();
@@ -1254,7 +1287,7 @@ impl HttpClient {
     ) -> Result<pc_model::Channel, Error> {
         validate_id(guild)?;
         validate_name(&name)?;
-        if !matches!(kind, 0 | 2 | 4 | 5 | 13 | 15 | 16) {
+        if !matches!(kind, 0 | 2 | 4 | 5 | 15) {
             return Err(Error::InvalidChannelSettings);
         }
         let mut body = serde_json::json!({"name": name, "type": kind});
@@ -1411,6 +1444,20 @@ impl HttpClient {
                 let v: serde_json::Value =
                     serde_json::from_slice(&response.body).unwrap_or_default();
                 let code = v.get("code").and_then(serde_json::Value::as_i64);
+                if let Some(sitekey) = v.get("captcha_sitekey").and_then(serde_json::Value::as_str)
+                {
+                    return Err(Error::CaptchaRequired {
+                        sitekey: sitekey.to_owned(),
+                        rqdata: v
+                            .get("captcha_rqdata")
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::to_owned),
+                        rqtoken: v
+                            .get("captcha_rqtoken")
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::to_owned),
+                    });
+                }
                 let message = v
                     .get("message")
                     .and_then(serde_json::Value::as_str)
@@ -2981,6 +3028,7 @@ mod protection_tests {
                     "content":"",
                     "nonce":"nonce-1",
                     "enforce_nonce":true,
+                    "flags":0,
                     "message_reference":{
                         "type":1,
                         "message_id":"20",
@@ -3018,7 +3066,11 @@ mod protection_tests {
         });
         let (client, fake) = client(vec![
             response(200, invite, &[]),
-            response(200, json!({"id":"5","name":"Server"}), &[]),
+            response(
+                200,
+                json!({"code":"abc-DEF_1","guild":{"id":"5","name":"Server"},"new_member":true}),
+                &[],
+            ),
             response(204, json!(null), &[]),
         ]);
         let info = client.invite_info("abc-DEF_1").await.unwrap();
@@ -3051,6 +3103,29 @@ mod protection_tests {
                 Err(Error::InvalidInviteCode)
             ));
         }
+    }
+
+    #[tokio::test]
+    async fn invite_join_rejects_non_guild_invites_and_surfaces_captcha() {
+        let (dm_client, _) = client(vec![response(
+            200,
+            json!({"code":"dm-invite","channel":{"id":"9","type":3},"new_member":true}),
+            &[],
+        )]);
+        assert!(matches!(
+            dm_client.join_invite("dm-invite").await,
+            Err(Error::NotAGuildInvite)
+        ));
+        let (captcha_client, _) = client(vec![response(
+            400,
+            json!({"captcha_key":["captcha-required"],"captcha_sitekey":"site","captcha_rqdata":"rq","captcha_rqtoken":"token"}),
+            &[],
+        )]);
+        assert!(matches!(
+            captcha_client.join_invite("abc").await,
+            Err(Error::CaptchaRequired { sitekey, rqdata, rqtoken })
+                if sitekey == "site" && rqdata.as_deref() == Some("rq") && rqtoken.as_deref() == Some("token")
+        ));
     }
 
     #[tokio::test]
@@ -3097,6 +3172,7 @@ mod protection_tests {
         }
         for (own, recipients) in [
             (1, vec![]),
+            (1, vec![2]),
             (1, vec![1]),
             (1, vec![0]),
             (1, vec![2, 2]),
@@ -3222,8 +3298,16 @@ mod protection_tests {
             Err(Error::InvalidLimit)
         ));
         assert!(matches!(
+            client.search_guild_members(5, "x", 101).await,
+            Err(Error::InvalidLimit)
+        ));
+        assert!(matches!(
             client.modify_guild_member(5, 2, None, None).await,
             Err(Error::InvalidChannelSettings)
+        ));
+        assert!(matches!(
+            client.ban_guild_member(5, 2, Some(604_801)).await,
+            Err(Error::InvalidBanTimeout)
         ));
     }
 

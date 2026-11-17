@@ -79,3 +79,37 @@ Presence/status updates (gateway opcode 3), macOS notifications, mention counter
 and inbox, durable drafts, mention/emoji/GIF/sticker autocomplete and pickers,
 Rust markdown AST (`pc-markdown` is still empty), persistent SQLite cache, full
 guild member synchronization, and live-account verification of every route above.
+
+## Follow-up batch (2026-11-17)
+
+Audit fixes:
+
+- `POST /invites/{code}` is parsed as the invite object and only its nested
+  `guild` is a successful guild join. A group-DM invite returns a clear
+  "not a guild invite" error, and a REST CAPTCHA response is surfaced as
+  `CoreError.CaptchaRequired` instead of a generic failure.
+- Group DM creation requires 2–9 recipients; one recipient is a normal DM and
+  is rejected before the request.
+- Member search is capped at Discord's 100 results and the Swift caller fences
+  late results by scope and generation.
+- Ban timeouts above 604 800 seconds are rejected instead of silently clamped.
+- Forwarding includes `flags: 0`; channel creation accepts only ordinary
+  text/voice/category/announcement/forum kinds.
+- Recipient add/remove and guild leave apply projection changes only inside the
+  original navigation epoch and a live session.
+
+New:
+
+- **Presence:** gateway opcode 3 with `online`, `idle`, `dnd`, `invisible` and a
+  custom-status text. The latest value is re-sent after READY and reconnect.
+  The user panel exposes a status menu and a custom-status sheet.
+- **Mention counters:** known read-state mention counts now drive channel, DM
+  and guild badges instead of being forced to zero.
+- **Durable drafts:** per-channel composer drafts are bounded to 200 channels and
+  4 000 characters, persisted in `UserDefaults`, restored on channel switch and
+  cleared on sign-out. Typing calls back off globally for 60 seconds after a
+  failure instead of retrying on every keystroke.
+
+Still open: macOS notifications (needs a core event for messages outside the open
+channel), full member synchronization, Rust markdown AST, SQLite cache, and UI for
+channel management/moderation.

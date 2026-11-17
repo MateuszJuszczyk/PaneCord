@@ -69,11 +69,12 @@ struct NewGroupDMView: View {
                 Text(error).font(.caption).foregroundStyle(.red)
             }
             HStack {
-                Text("\(selected.count) selected").font(.caption).foregroundStyle(.secondary)
+                Text(selected.count < 2 ? "Select at least 2 friends" : "\(selected.count) selected")
+                    .font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button(creating ? "Creating…" : "Create Group") { create() }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(selected.isEmpty || selected.count > 9 || creating)
+                    .disabled(selected.count < 2 || selected.count > 9 || creating)
             }
         }
         .padding(18)
@@ -82,7 +83,7 @@ struct NewGroupDMView: View {
     }
 
     private func create() {
-        guard !selected.isEmpty, selected.count <= 9, !creating else { return }
+        guard selected.count >= 2, selected.count <= 9, !creating else { return }
         creating = true
         error = nil
         Task {

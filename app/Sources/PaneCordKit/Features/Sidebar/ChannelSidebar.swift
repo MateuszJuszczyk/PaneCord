@@ -238,15 +238,43 @@ struct DirectMessageList: View {
 struct UserPanel: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openSettings) private var openSettings
+    @State private var showingStatusEditor = false
+    @State private var customStatus = ""
+
+    private static let statusOptions: [(String, PresenceStatus)] = [
+        ("Online", .online), ("Idle", .idle), ("Do Not Disturb", .dnd), ("Invisible", .offline),
+    ]
 
     var body: some View {
         HStack(spacing: 8) {
             if let me = model.currentUser {
-                AvatarView(user: me, size: LayoutMetrics.sidebarAvatar, showsStatus: true, statusRing: .clear)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(me.displayName).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                    Text(me.activities.first ?? me.status.label).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                Menu {
+                    ForEach(Array(Self.statusOptions.enumerated()), id: \.offset) { _, option in
+                        Button(option.0) {
+                            Task { await model.setPresence(option.1, customStatus: nil) }
+                        }
+                    }
+                    Divider()
+                    Button("Set Custom Status…") {
+                        customStatus = me.activities.first ?? ""
+                        showingStatusEditor = true
+                    }
+                    Button("Clear Custom Status") {
+                        Task { await model.setPresence(me.status, customStatus: nil) }
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        AvatarView(user: me, size: LayoutMetrics.sidebarAvatar, showsStatus: true, statusRing: .clear)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(me.displayName).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                            Text(me.activities.first ?? me.status.label).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
                 }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("Set status")
             }
             Spacer(minLength: 0)
             HStack(spacing: 0) {
@@ -261,6 +289,30 @@ struct UserPanel: View {
         .frame(height: LayoutMetrics.bottomBarHeight)
         .background(Capsule(style: .continuous).fill(.primary.opacity(0.07)))
         .overlay(Capsule(style: .continuous).strokeBorder(.primary.opacity(0.06), lineWidth: 0.5))
+        .sheet(isPresented: $showingStatusEditor) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Custom Status").font(.headline)
+                TextField("What's happening?", text: $customStatus)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit(saveCustomStatus)
+                HStack {
+                    Spacer()
+                    Button("Cancel") { showingStatusEditor = false }.keyboardShortcut(.cancelAction)
+                    Button("Save") { saveCustomStatus() }.keyboardShortcut(.defaultAction)
+                }
+            }
+            .padding(18)
+            .frame(width: 340)
+        }
+    }
+
+    private func saveCustomStatus() {
+        let value = customStatus.trimmingCharacters(in: .whitespacesAndNewlines)
+        showingStatusEditor = false
+        Task {
+            await model.setPresence(model.currentUser?.status ?? .online,
+                                    customStatus: value.isEmpty ? nil : value)
+        }
     }
 }
 

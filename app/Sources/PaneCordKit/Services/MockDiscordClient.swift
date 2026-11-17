@@ -17,6 +17,8 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     private var friendOverrides: [Snowflake: UInt64] = [:]
     private var removedFriends: Set<Snowflake> = []
     private var groupDMs: [PrivateChannel] = []
+    private var presenceOverride: PresenceStatus?
+    private var customStatusOverride: String?
 
     public init(seed: UInt64 = 0x5EED_CAFE, now: Date = Date(), messagesPerChannel: Int = 300, latency: Duration = .zero) {
         self.seed = seed
@@ -32,7 +34,15 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
 
     // MARK: DiscordClientService
 
-    public func currentUser() async throws -> User { try await delay(); return world.me }
+    public func currentUser() async throws -> User {
+        try await delay()
+        var user = world.me
+        if let presenceOverride { user.status = presenceOverride }
+        if let customStatusOverride {
+            user.activities = customStatusOverride.isEmpty ? [] : [customStatusOverride]
+        }
+        return user
+    }
     public func guilds() async throws -> [GuildNode] { try await delay(); return world.nodes }
 
     public func channels(guild: Snowflake) async throws -> [Channel] {
@@ -306,7 +316,7 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     public func createGroupDM(recipients: [Snowflake]) async throws -> PrivateChannel {
         try await delay()
         let users = recipients.compactMap { id in world.users.first { $0.id == id } }
-        guard users.count == recipients.count, (1...9).contains(users.count) else { throw DiscordServiceError.unknownChannel }
+        guard users.count == recipients.count, (2...9).contains(users.count) else { throw DiscordServiceError.unknownChannel }
         sendSequence += 1
         let channel = PrivateChannel(id: SnowflakeCodec.make(date: now, sequence: sendSequence), recipients: users)
         groupDMs.append(channel)
@@ -391,6 +401,11 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
                        kind: kind, parentID: parent, position: 0, topic: topic)
     }
     public func deleteChannel(_ channel: Snowflake) async throws { try await delay() }
+    public func setPresence(status: PresenceStatus, customStatus: String?) async throws {
+        try await delay()
+        presenceOverride = status
+        customStatusOverride = customStatus
+    }
 
     // MARK: Private
 

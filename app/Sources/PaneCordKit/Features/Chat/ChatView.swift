@@ -137,13 +137,13 @@ struct ChatView: View {
                         guard model.selectedChannelID == channelID, message.channelID == channelID, message.author.id == model.currentUser?.id else { return }
                         deleting = message
                     }
-                    actions.pin = { [weak model, weak timeline] message, pinned in
-                        guard let model, model.selectedChannelID == channelID, message.channelID == channelID else { return }
+                    actions.pin = { message, pinned in
+                        guard model.selectedChannelID == channelID, message.channelID == channelID else { return }
                         Task {
                             guard await model.setPin(message, pinned: pinned) else { return }
-                            timeline?.setPinned(id: message.id, pinned: pinned)
+                            timeline.setPinned(id: message.id, pinned: pinned)
                             if let pins = try? await model.service.pins(channel: channelID) {
-                                timeline?.applyPinState(Set(pins.map(\.id)))
+                                timeline.applyPinState(Set(pins.map(\.id)))
                             }
                         }
                     }
@@ -151,7 +151,7 @@ struct ChatView: View {
                         guard model.selectedChannelID == channelID, message.channelID == channelID, message.delivery == .sent else { return }
                         forwarding = message
                     }
-                    actions.loadProfile = { [weak model] id in await model?.loadProfile(user: id) }
+                    actions.loadProfile = { id in await model.loadProfile(user: id) }
                 }
                 .onChange(of: channelID) {
                     replyState.switchChannel(channelID)
@@ -195,13 +195,13 @@ struct ChatView: View {
                         guard model.selectedChannelID == channelID, message.channelID == channelID, message.author.id == model.currentUser?.id else { return }
                         deleting = message
                     }
-                    actions.pin = { [weak model, weak timeline] message, pinned in
-                        guard let model, model.selectedChannelID == channelID, message.channelID == channelID else { return }
+                    actions.pin = { message, pinned in
+                        guard model.selectedChannelID == channelID, message.channelID == channelID else { return }
                         Task {
                             guard await model.setPin(message, pinned: pinned) else { return }
-                            timeline?.setPinned(id: message.id, pinned: pinned)
+                            timeline.setPinned(id: message.id, pinned: pinned)
                             if let pins = try? await model.service.pins(channel: channelID) {
-                                timeline?.applyPinState(Set(pins.map(\.id)))
+                                timeline.applyPinState(Set(pins.map(\.id)))
                             }
                         }
                     }
@@ -209,7 +209,7 @@ struct ChatView: View {
                         guard model.selectedChannelID == channelID, message.channelID == channelID, message.delivery == .sent else { return }
                         forwarding = message
                     }
-                    actions.loadProfile = { [weak model] id in await model?.loadProfile(user: id) }
+                    actions.loadProfile = { id in await model.loadProfile(user: id) }
                 }
             } else {
                 ContentUnavailableView("No channel selected", systemImage: "bubble.left.and.bubble.right", description: Text("Pick a channel from the sidebar."))
@@ -387,6 +387,7 @@ struct Composer: View {
         .onChange(of: editState.generation) { input.reset(); if editState.message != nil { focused = true } }
         .onChange(of: replyState.generation) { if replyState.reply != nil { focused = true } }
         .onChange(of: draft) { _, value in
+            model.setDraft(value, for: channelID)
             guard editState.message == nil, !value.isEmpty,
                   model.selectedChannelID == channelID, model.selectedTimeline?.contextTarget == nil else { return }
             Task { await model.sendTyping(channel: channelID) }
@@ -397,13 +398,19 @@ struct Composer: View {
             replyState.cancel()
             return .handled
         }
-        .onAppear { attachmentDraft.selectChannel(String(channelID)); focused = true }
+        .onAppear {
+            attachmentDraft.selectChannel(String(channelID))
+            draft = model.draft(for: channelID)
+            focused = true
+        }
         .onDisappear { discardAttachmentDraft() }
         .onChange(of: channelID) {
             creatingPoll = false
             discardAttachmentDraft()
             attachmentDraft.selectChannel(String(channelID))
-            input.reset(); draft = ""; focused = true
+            input.reset()
+            draft = model.draft(for: channelID)
+            focused = true
         }
     }
 

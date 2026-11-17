@@ -76,3 +76,27 @@ import Testing
     timeline.setPinned(id: 999_999, pinned: true)
     #expect(timeline.messages.contains { $0.id == 999_999 } == false)
 }
+
+@Test func mockPresenceAndCustomStatusUpdateTheCurrentUser() async throws {
+    let client = MockDiscordClient(now: Date(timeIntervalSince1970: 1_700_000_000), messagesPerChannel: 2)
+    try await client.setPresence(status: .dnd, customStatus: "busy")
+    let busy = try await client.currentUser()
+    #expect(busy.status == .dnd)
+    #expect(busy.activities == ["busy"])
+    try await client.setPresence(status: .online, customStatus: nil)
+    let online = try await client.currentUser()
+    #expect(online.status == .online)
+    #expect(online.activities.isEmpty)
+}
+
+@Test @MainActor func draftsAreBoundedAndChannelScoped() {
+    let model = AppModel(service: MockDiscordClient(), persistsAppearance: false, persistsDrafts: false)
+    model.setDraft("hello", for: 1)
+    model.setDraft("world", for: 2)
+    #expect(model.draft(for: 1) == "hello")
+    #expect(model.draft(for: 2) == "world")
+    model.setDraft("", for: 1)
+    #expect(model.draft(for: 1).isEmpty)
+    model.setDraft(String(repeating: "x", count: 5_000), for: 3)
+    #expect(model.draft(for: 3).count == 4_000)
+}

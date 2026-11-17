@@ -4,7 +4,7 @@ Stan uzgodniony z committed `main` na `8303ad8`. Ten plik opisuje pozostałą pr
 
 ## Najnowsza partia — 2026-11-17
 
-Podstawowe akcje konta są podłączone: wpisywanie, pin/unpin, forward, pełny profil, grupowe DM (utwórz/zmień/dodaj/usuń/opuść), zaproszenia i opuszczanie serwera, wyszukiwanie członków oraz prymitywy edycji kanałów i moderacji. UI obejmuje wpisywanie, pin/unpin, forward, profil, grupowe DM, Add Server/Leave Server i wyszukiwanie członków; edycja kanałów, tworzenie/usuwanie kanałów oraz moderacja pozostają bez UI. Wszystko ma testy offline; brak weryfikacji na koncie. [Kontrakt](basic-actions.md). Kolejne podstawowe luki: presence/status (opcode 3), powiadomienia macOS, liczniki wzmianek, trwałe szkice, autouzupełnianie i pickery, parser markdown w Rust, SQLite i pełna synchronizacja członków.
+Podstawowe akcje konta są podłączone: wpisywanie, pin/unpin, forward, pełny profil, grupowe DM (utwórz/zmień/dodaj/usuń/opuść), zaproszenia i opuszczanie serwera, wyszukiwanie członków oraz prymitywy edycji kanałów i moderacji. UI obejmuje wpisywanie, pin/unpin, forward, profil, grupowe DM, Add Server/Leave Server i wyszukiwanie członków; edycja kanałów, tworzenie/usuwanie kanałów oraz moderacja pozostają bez UI. Presence/status (op 3), znane liczniki wzmianek i trwałe szkice są podłączone; typing ma globalny backoff, a `join_invite` parsuje rzeczywistą odpowiedź zaproszenia i zgłasza CAPTCHA. Wszystko ma testy offline; brak weryfikacji na koncie. [Kontrakt](basic-actions.md). Kolejne podstawowe luki: powiadomienia macOS, inbox wzmianek, autouzupełnianie i pickery, parser markdown w Rust, SQLite i pełna synchronizacja członków.
 
 ## Najnowsza partia — 2026-11-14
 

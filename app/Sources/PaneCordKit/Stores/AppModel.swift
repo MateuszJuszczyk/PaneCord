@@ -95,6 +95,11 @@ public final class AppModel {
     @ObservationIgnored private var typingTask: Task<Void, Never>?
     @ObservationIgnored private var typingLookup: Task<Void, Never>?
     @ObservationIgnored private var typingSentAt: [Snowflake: Date] = [:]
+    @ObservationIgnored private var typingBackoffUntil: Date?
+    @ObservationIgnored private var memberSearchGeneration: UInt64 = 0
+    @ObservationIgnored private var drafts: [Snowflake: String] = [:]
+    @ObservationIgnored private let persistsDrafts: Bool
+    private static let draftsKey = "PaneCordDraftsV1"
     @ObservationIgnored private let typingState: TypingStateStore
     @ObservationIgnored private var typingSelectionReady = false
     @ObservationIgnored private var typingRevision: UInt64 = 0
@@ -254,13 +259,21 @@ public final class AppModel {
         await refreshFriends()
     }
 
-    public init(service: any DiscordClientService = MockDiscordClient(), persistsAppearance: Bool = true, typingLifetime: Duration = .seconds(9)) {
+    public init(service: any DiscordClientService = MockDiscordClient(), persistsAppearance: Bool = true, persistsDrafts: Bool = true, typingLifetime: Duration = .seconds(9)) {
         self.service = service
         self.voice = VoiceController(service: service as? any VoiceClientService)
         self.typingState = TypingStateStore(lifetime: typingLifetime)
         self.search = MessageSearchModel(service: service)
         self.persistsAppearance = persistsAppearance
+        self.persistsDrafts = persistsDrafts
         self.appearance = persistsAppearance ? .load() : AppearanceSettings()
+        if persistsDrafts,
+           let data = UserDefaults.standard.data(forKey: Self.draftsKey),
+           let decoded = try? JSONDecoder().decode([String: String].self, from: data) {
+            self.drafts = Dictionary(uniqueKeysWithValues: decoded.compactMap { key, value in
+                UInt64(key).map { ($0, value) }
+            })
+        }
     }
 
     /// Applies the Light/Dark/System override app-wide. The `-PaneCordAppearance light|dark`
@@ -810,16 +823,49 @@ public final class AppModel {
         await timeline.send(text, author: me)
     }
 
+    /// Per-channel composer draft. Bounded to 200 channels and 4000 characters each.
+    public func draft(for channel: Snowflake) -> String { drafts[channel] ?? "" }
+    public func setDraft(_ text: String, for channel: Snowflake) {
+        guard channel != 0 else { return }
+        if text.isEmpty {
+            drafts.removeValue(forKey: channel)
+        } else {
+            if drafts[channel] == nil, drafts.count >= 200, let oldest = drafts.keys.first {
+                drafts.removeValue(forKey: oldest)
+            }
+            drafts[channel] = String(text.prefix(4000))
+        }
+        saveDrafts()
+    }
+    private func saveDrafts() {
+        guard persistsDrafts else { return }
+        let encoded = Dictionary(uniqueKeysWithValues: drafts.map { (String($0.key), $0.value) })
+        if let data = try? JSONEncoder().encode(encoded) {
+            UserDefaults.standard.set(data, forKey: Self.draftsKey)
+        }
+    }
+    private func clearDrafts() {
+        drafts.removeAll()
+        saveDrafts()
+    }
+    /// Explicit sign-out is the only path that discards persisted drafts.
+    public func clearLocalDrafts() { clearDrafts() }
+
     /// At most one typing request per channel every eight seconds; Discord expires
     /// the indicator after ten. Failures are silent because typing is best effort.
     public func sendTyping(channel: Snowflake) async {
         guard channel != 0 else { return }
         let now = Date()
+        if let until = typingBackoffUntil, now < until { return }
         if let last = typingSentAt[channel], now.timeIntervalSince(last) < 8 { return }
         if typingSentAt.count > 128 { typingSentAt.removeAll(keepingCapacity: true) }
         typingSentAt[channel] = now
         do { try await service.sendTyping(channel: channel) }
-        catch { typingSentAt[channel] = nil }
+        catch {
+            // A denied or rate-limited typing call must not turn every keystroke into
+            // another request. Keep the per-channel throttle and pause globally.
+            typingBackoffUntil = now.addingTimeInterval(60)
+        }
     }
 
     /// Pin or unpin one message. The pin list is refreshed from the server by the caller.
@@ -939,8 +985,16 @@ public final class AppModel {
     /// Search the guild member index on demand. Empty queries return no remote result.
     public func searchMembers(_ query: String) async -> [Member] {
         guard case .guild(let guild) = scope else { return [] }
-        do { return try await service.searchGuildMembers(guild: guild, query: query, limit: 50) }
-        catch {
+        memberSearchGeneration &+= 1
+        let generation = memberSearchGeneration
+        do {
+            let result = try await service.searchGuildMembers(guild: guild, query: query, limit: 100)
+            guard generation == memberSearchGeneration,
+                  case .guild(let current) = scope, current == guild else { return [] }
+            return result
+        } catch {
+            guard generation == memberSearchGeneration,
+                  case .guild(let current) = scope, current == guild else { return [] }
             memberLoadError = ServiceErrorMessage.text(error)
             return []
         }
@@ -954,6 +1008,24 @@ public final class AppModel {
         catch {
             loadError = ServiceErrorMessage.text(error)
             return nil
+        }
+    }
+
+    /// Update the authenticated user's presence. The gateway keeps the latest value
+    /// and re-sends it after reconnect.
+    public func setPresence(_ status: PresenceStatus, customStatus: String?) async {
+        do {
+            try await service.setPresence(status: status, customStatus: customStatus)
+            guard var user = currentUser else { return }
+            user.status = status
+            if let customStatus {
+                user.activities = customStatus.isEmpty ? [] : [customStatus]
+            } else {
+                user.activities = []
+            }
+            currentUser = user
+        } catch {
+            loadError = ServiceErrorMessage.text(error)
         }
     }
 
@@ -990,21 +1062,22 @@ public final class AppModel {
         for index in privateChannels.indices {
             let channel = privateChannels[index]
             privateChannels[index].hasUnread = readStates.states[channel.id]?.unread(latest: channel.latestMessageID) == true
-            privateChannels[index].mentionCount = 0
+            privateChannels[index].mentionCount = Int(clamping: readStates.states[channel.id]?.projectedMentionCount ?? 0)
         }
         for guild in Array(channelsByGuild.keys) {
             for index in channelsByGuild[guild, default: []].indices {
                 let channel = channelsByGuild[guild]![index]
                 channelsByGuild[guild]![index].hasUnread = readStates.states[channel.id]?.unread(latest: channel.latestMessageID) == true
-                channelsByGuild[guild]![index].mentionCount = 0
+                channelsByGuild[guild]![index].mentionCount = Int(clamping: readStates.states[channel.id]?.projectedMentionCount ?? 0)
             }
         }
         let channelSnapshot = channelsByGuild
         guildNodes = guildNodes.map { node in
             func project(_ value: Guild) -> Guild {
                 var value = value
-                value.hasUnread = (channelSnapshot[value.id] ?? []).contains { $0.hasUnread }
-                value.mentionCount = 0
+                let channels = channelSnapshot[value.id] ?? []
+                value.hasUnread = channels.contains { $0.hasUnread }
+                value.mentionCount = channels.reduce(0) { $0 + $1.mentionCount }
                 return value
             }
             switch node {

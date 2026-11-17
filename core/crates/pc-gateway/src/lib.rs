@@ -90,6 +90,39 @@ async fn send_voice_command(sender: &GatewaySender, command: VoiceCommand) -> Re
     .map_err(|_| Error::Reconnect)?
 }
 
+/// One explicit presence update. `status` is validated by the caller.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PresenceCommand {
+    pub status: String,
+    pub activities: Vec<Value>,
+    pub afk: bool,
+}
+
+/// Creates a one-slot, latest-command-wins presence input. No command is sent on creation.
+pub fn presence_commands() -> (
+    watch::Sender<Option<PresenceCommand>>,
+    watch::Receiver<Option<PresenceCommand>>,
+) {
+    watch::channel(None)
+}
+
+async fn send_presence(sender: &GatewaySender, command: &PresenceCommand) -> Result<(), Error> {
+    timeout(
+        Duration::from_secs(5),
+        send(
+            sender,
+            json!({"op":3,"d":{
+                "status":command.status,
+                "since":0,
+                "activities":command.activities,
+                "afk":command.afk
+            }}),
+        ),
+    )
+    .await
+    .map_err(|_| Error::Reconnect)?
+}
+
 /// One owner runs a session until cancellation or a terminal authentication/configuration error.
 /// Tokens and full payloads are deliberately never logged.
 pub async fn run(
@@ -134,6 +167,7 @@ pub async fn run_with_voice_commands(
     wake: watch::Receiver<u64>,
     commands: watch::Receiver<Option<VoiceCommand>>,
 ) -> Result<(), Error> {
+    let (_presence, presence) = presence_commands();
     run_with_command_input(
         connector,
         token,
@@ -143,6 +177,7 @@ pub async fn run_with_voice_commands(
         selection,
         wake,
         VoiceInput::Latest(commands),
+        presence,
     )
     .await
 }
@@ -159,6 +194,26 @@ pub async fn run_with_voice_queue(
     wake: watch::Receiver<u64>,
     commands: mpsc::Receiver<Vec<VoiceCommand>>,
 ) -> Result<(), Error> {
+    let (_presence, presence) = presence_commands();
+    run_with_voice_queue_and_presence(
+        connector, token, properties, output, stop, selection, wake, commands, presence,
+    )
+    .await
+}
+
+/// Runs the gateway with bounded voice batches and a coalescing presence input.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_with_voice_queue_and_presence(
+    connector: Arc<dyn WsConnector>,
+    token: String,
+    properties: Value,
+    output: mpsc::Sender<Event>,
+    stop: watch::Receiver<bool>,
+    selection: watch::Receiver<Option<(u64, u64)>>,
+    wake: watch::Receiver<u64>,
+    commands: mpsc::Receiver<Vec<VoiceCommand>>,
+    presence: watch::Receiver<Option<PresenceCommand>>,
+) -> Result<(), Error> {
     run_with_command_input(
         connector,
         token,
@@ -168,6 +223,7 @@ pub async fn run_with_voice_queue(
         selection,
         wake,
         VoiceInput::Queue(commands),
+        presence,
     )
     .await
 }
@@ -205,6 +261,7 @@ async fn run_with_command_input(
     selection: watch::Receiver<Option<(u64, u64)>>,
     wake: watch::Receiver<u64>,
     mut commands: VoiceInput,
+    mut presence: watch::Receiver<Option<PresenceCommand>>,
 ) -> Result<(), Error> {
     let mut resume = Resume::default();
     let mut failures = 0u32;
@@ -231,7 +288,7 @@ async fn run_with_command_input(
             biased;
             _ = cancelled(&mut stop) => return Ok(()),
             _ = probe_expired(&mut probe) => Err(Error::Reconnect),
-            result = connection(&*connector, &token, &properties, &mut resume, &output, &mut connection_stop, &mut subscription, &mut commands) => result,
+            result = connection(&*connector, &token, &properties, &mut resume, &output, &mut connection_stop, &mut subscription, &mut commands, &mut presence) => result,
         };
         match result {
             Err(Error::AuthInvalid) => return Err(Error::AuthInvalid),
@@ -295,6 +352,7 @@ async fn connection(
     stop: &mut watch::Receiver<bool>,
     subscription: &mut Subscription,
     commands: &mut VoiceInput,
+    presence: &mut watch::Receiver<Option<PresenceCommand>>,
 ) -> Result<(), Error> {
     let conn = timeout(
         Duration::from_secs(30),
@@ -364,12 +422,24 @@ async fn connection(
                 ready = true;
                 let desired = *subscription.selection.borrow_and_update();
                 update_selection(&inbound.socket.sender(), &mut subscription.sent, desired, true).await?;
+                let command = presence.borrow_and_update().clone();
+                if let Some(command) = command {
+                    send_presence(&inbound.socket.sender(), &command).await?;
+                }
                 continue;
             },
             batch = commands.next(), if ready && commands_open => {
                 if let Some(batch) = batch {
                     for command in batch { send_voice_command(&inbound.socket.sender(), command).await?; }
                 } else { commands_open = false; }
+                continue;
+            },
+            changed = presence.changed(), if ready => {
+                if changed.is_err() { return Err(Error::Cancelled); }
+                let command = presence.borrow_and_update().clone();
+                if let Some(command) = command {
+                    send_presence(&inbound.socket.sender(), &command).await?;
+                }
                 continue;
             },
             changed = subscription.selection.changed(), if ready => {
@@ -745,6 +815,69 @@ mod tests {
             self_mute: mute,
             self_deaf: deaf,
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn presence_is_sent_after_ready_and_on_change() {
+        let (conn, tx, mut sent) = fake();
+        let (events, mut received) = mpsc::channel(32);
+        let (stop, stop_rx) = watch::channel(false);
+        let (_select, selection) = watch::channel(None);
+        let (_wake, wake) = watch::channel(0);
+        let (_commands, command_rx) = mpsc::channel(16);
+        let (presence, presence_rx) = presence_commands();
+        let task = tokio::spawn(run_with_voice_queue_and_presence(
+            Arc::new(Connector(conn)),
+            "fixture".into(),
+            json!({}),
+            events,
+            stop_rx,
+            selection,
+            wake,
+            command_rx,
+            presence_rx,
+        ));
+        input(&tx, json!({"op":10,"d":{"heartbeat_interval":300000}})).await;
+        while sent.recv().await.unwrap()["op"] != 2 {}
+        presence.send_replace(Some(PresenceCommand {
+            status: "idle".into(),
+            activities: vec![json!({"type":4,"state":"testing","name":"Custom Status"})],
+            afk: false,
+        }));
+        input(
+            &tx,
+            json!({"op":0,"t":"READY","s":1,"d":{"session_id":"session"}}),
+        )
+        .await;
+        let ack = loop {
+            if let Event::ProjectionReady(ack) = received.recv().await.unwrap() {
+                break ack;
+            }
+        };
+        ack.send(()).unwrap();
+        let first = loop {
+            let value = sent.recv().await.unwrap();
+            if value["op"] == 3 {
+                break value;
+            }
+        };
+        assert_eq!(first["d"]["status"], "idle");
+        assert_eq!(first["d"]["activities"][0]["state"], "testing");
+        presence.send_replace(Some(PresenceCommand {
+            status: "dnd".into(),
+            activities: vec![],
+            afk: false,
+        }));
+        let second = loop {
+            let value = sent.recv().await.unwrap();
+            if value["op"] == 3 {
+                break value;
+            }
+        };
+        assert_eq!(second["d"]["status"], "dnd");
+        assert_eq!(second["d"]["activities"], json!([]));
+        stop.send(true).unwrap();
+        task.await.unwrap().unwrap();
     }
 
     #[tokio::test(start_paused = true)]

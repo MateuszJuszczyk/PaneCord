@@ -428,6 +428,7 @@ struct SessionTask {
     stop: tokio::sync::watch::Sender<bool>,
     task: tokio::task::JoinHandle<()>,
     voice_commands: tokio::sync::mpsc::Sender<Vec<pc_gateway::VoiceCommand>>,
+    presence_commands: tokio::sync::watch::Sender<Option<pc_gateway::PresenceCommand>>,
 }
 impl Drop for PaneClient {
     fn drop(&mut self) {
@@ -792,6 +793,7 @@ impl PaneClient {
         let session_rest = self.rest.lock().unwrap().clone().unwrap();
         let mut settings_stop = receiver.clone();
         let (voice_commands, voice_receiver) = tokio::sync::mpsc::channel(16);
+        let (presence_commands, presence_receiver) = pc_gateway::presence_commands();
         let voice = self.voice.clone();
         let gateway_ready = self.gateway_ready.clone();
         let task = rt().spawn(async move {
@@ -801,7 +803,7 @@ impl PaneClient {
             let mut projection_valid = false;
             let (tx, mut rx) = tokio::sync::mpsc::channel(64);
             // Honest client identity until browser properties are configured by the platform.
-            let gateway = rt().spawn(pc_gateway::run_with_voice_queue(
+            let gateway = rt().spawn(pc_gateway::run_with_voice_queue_and_presence(
                 ws,
                 token,
                 serde_json::json!({"os":"Mac OS X","browser":"PaneCord","device":"PaneCord"}),
@@ -810,6 +812,7 @@ impl PaneClient {
                 selection,
                 wake,
                 voice_receiver,
+                presence_receiver,
             ));
             loop {
                 let event = tokio::select! {
@@ -995,6 +998,7 @@ impl PaneClient {
             stop,
             task,
             voice_commands,
+            presence_commands,
         });
         Ok(())
     }
@@ -1475,21 +1479,26 @@ impl PaneClient {
     }
     /// Leave one guild.
     pub async fn leave_guild(&self, guild: u64) -> Result<(), CoreError> {
+        let epoch = self.navigation.snapshot().epoch;
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
-        let account = self.account.clone();
-        let hub = self.hub.clone();
         rt().spawn(async move {
             rest.leave_guild(guild)
                 .await
-                .map_err(|error| rest_error(error, &changes))?;
-            let _ = account
-                .apply_dispatch("GUILD_DELETE", serde_json::json!({"id": guild.to_string()}));
-            hub.push(pc_store::Change::GuildListInvalidated);
-            Ok(())
+                .map_err(|error| rest_error(error, &changes))
         })
         .await
-        .map_err(|_| CoreError::Cancelled)?
+        .map_err(|_| CoreError::Cancelled)??;
+        let _barrier = self.projection_barrier.lock().unwrap();
+        let lifecycle = self.lifecycle.lock().unwrap();
+        if lifecycle.closed || self.navigation.snapshot().epoch != epoch {
+            return Err(CoreError::Cancelled);
+        }
+        let _ = self
+            .account
+            .apply_dispatch("GUILD_DELETE", serde_json::json!({"id": guild.to_string()}));
+        self.hub.push(pc_store::Change::GuildListInvalidated);
+        Ok(())
     }
     /// Read a user's profile, optionally scoped to one guild.
     pub async fn user_profile(
@@ -1600,6 +1609,7 @@ impl PaneClient {
     }
     /// Add one recipient to a group conversation.
     pub async fn add_group_recipient(&self, channel: u64, user: u64) -> Result<(), CoreError> {
+        let epoch = self.navigation.snapshot().epoch;
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
         rt().spawn(async move {
@@ -1609,11 +1619,14 @@ impl PaneClient {
         })
         .await
         .map_err(|_| CoreError::Cancelled)??;
-        self.apply_recipient_change(channel, user, true);
+        if !self.apply_recipient_change(channel, user, true, epoch) {
+            return Err(CoreError::Cancelled);
+        }
         Ok(())
     }
     /// Remove one recipient from a group conversation.
     pub async fn remove_group_recipient(&self, channel: u64, user: u64) -> Result<(), CoreError> {
+        let epoch = self.navigation.snapshot().epoch;
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
         rt().spawn(async move {
@@ -1623,7 +1636,9 @@ impl PaneClient {
         })
         .await
         .map_err(|_| CoreError::Cancelled)??;
-        self.apply_recipient_change(channel, user, false);
+        if !self.apply_recipient_change(channel, user, false, epoch) {
+            return Err(CoreError::Cancelled);
+        }
         Ok(())
     }
     /// Leave a group conversation or close a one-to-one DM.
@@ -2327,6 +2342,48 @@ impl PaneClient {
             })
             .await;
     }
+    /// Set the authenticated user's presence. `custom_status` replaces the custom
+    /// status activity; `None` clears it. The gateway sends the latest value on READY
+    /// and after every reconnect.
+    pub fn set_presence(
+        &self,
+        status: String,
+        custom_status: Option<String>,
+    ) -> Result<(), CoreError> {
+        if !matches!(status.as_str(), "online" | "idle" | "dnd" | "invisible") {
+            return Err(CoreError::InvalidState {
+                message: "invalid presence status".into(),
+            });
+        }
+        let activities = match custom_status {
+            Some(text) => {
+                let text = text.trim();
+                if text.is_empty() {
+                    Vec::new()
+                } else {
+                    if text.chars().count() > 128 || text.chars().any(char::is_control) {
+                        return Err(CoreError::InvalidState {
+                            message: "custom status must be 1–128 printable characters".into(),
+                        });
+                    }
+                    vec![serde_json::json!({"type":4,"state":text,"name":"Custom Status"})]
+                }
+            }
+            None => Vec::new(),
+        };
+        let lifecycle = self.lifecycle.lock().unwrap();
+        let session = lifecycle.session.as_ref().ok_or(CoreError::InvalidState {
+            message: "Not connected".into(),
+        })?;
+        session
+            .presence_commands
+            .send_replace(Some(pc_gateway::PresenceCommand {
+                status,
+                activities,
+                afk: false,
+            }));
+        Ok(())
+    }
     pub fn system_event(&self, event: SystemEvent) {
         if matches!(event, SystemEvent::DidWake | SystemEvent::NetworkChanged) {
             self.wake
@@ -2492,7 +2549,12 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
-    fn apply_recipient_change(&self, channel: u64, user: u64, added: bool) {
+    fn apply_recipient_change(&self, channel: u64, user: u64, added: bool, epoch: u32) -> bool {
+        let _barrier = self.projection_barrier.lock().unwrap();
+        let lifecycle = self.lifecycle.lock().unwrap();
+        if lifecycle.closed || self.navigation.snapshot().epoch != epoch {
+            return false;
+        }
         let mut payload = serde_json::json!({
             "channel_id": channel.to_string(),
             "user": {"id": user.to_string()},
@@ -2519,6 +2581,7 @@ impl PaneClient {
         };
         let _ = self.account.apply_dispatch(kind, payload);
         self.hub.push(pc_store::Change::PrivateChannelsChanged);
+        true
     }
     fn rest_client(&self) -> Result<Arc<pc_http::HttpClient>, CoreError> {
         self.rest
@@ -2537,6 +2600,15 @@ fn rest_error(error: pc_http::Error, changes: &pc_store::ChangeHub) -> CoreError
             CoreError::AuthInvalid
         }
         pc_http::Error::Cancelled => CoreError::Cancelled,
+        pc_http::Error::CaptchaRequired {
+            sitekey,
+            rqdata,
+            rqtoken,
+        } => CoreError::CaptchaRequired {
+            sitekey,
+            rqdata,
+            rqtoken,
+        },
         pc_http::Error::RateLimited {
             retry_after_ms,
             global,

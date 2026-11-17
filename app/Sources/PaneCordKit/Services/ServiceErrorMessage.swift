@@ -5,6 +5,8 @@ enum ServiceErrorMessage {
     static func text(_ error: Error) -> String {
         switch error {
         case CoreError.AuthInvalid: return "Sesja wygasła. Zaloguj się ponownie."
+        case CoreError.CaptchaRequired:
+            return "Discord wymaga rozwiązania CAPTCHA. Dokończ logowanie w oficjalnej aplikacji i spróbuj ponownie."
         case CoreError.Http(let status, _, _) where status == 403:
             return "Nie masz dostępu do tego kanału lub uprawnień do tej czynności."
         case CoreError.RateLimited(let milliseconds, _):

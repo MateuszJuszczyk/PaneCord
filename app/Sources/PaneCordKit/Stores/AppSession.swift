@@ -88,6 +88,7 @@ public final class AppSession {
     }
 
     public func signOut() {
+        model?.clearLocalDrafts()
         _ = resetAttempt(logout: true)
         model = nil
         connectionStatus = nil

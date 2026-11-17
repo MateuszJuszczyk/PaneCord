@@ -414,7 +414,7 @@ extension CoreDiscordClient {
     public func createGroupDM(recipients: [Snowflake]) async throws -> PrivateChannel {
         guard let own = client.accountProjection().user?.id else { throw DiscordServiceError.unknownChannel }
         let unique = Array(Set(recipients)).sorted()
-        guard (1...9).contains(unique.count), !unique.contains(own), !unique.contains(0) else {
+        guard (2...9).contains(unique.count), !unique.contains(own), !unique.contains(0) else {
             throw DiscordServiceError.unknownChannel
         }
         let channel = try await client.createGroupDm(recipients: unique)
@@ -519,6 +519,17 @@ extension CoreDiscordClient {
     public func deleteChannel(_ channel: Snowflake) async throws {
         guard channel != 0 else { throw DiscordServiceError.unknownChannel }
         try await client.deleteChannel(channel: channel)
+    }
+    public func setPresence(status: PresenceStatus, customStatus: String?) async throws {
+        let wire: String
+        switch status {
+        case .online: wire = "online"
+        case .idle: wire = "idle"
+        case .dnd: wire = "dnd"
+        case .offline: wire = "invisible"
+        case .unknown: throw DiscordServiceError.unknownChannel
+        }
+        try client.setPresence(status: wire, customStatus: customStatus)
     }
     nonisolated static func channelKind(_ kind: UInt8) -> ChannelKind? {
         switch kind {
