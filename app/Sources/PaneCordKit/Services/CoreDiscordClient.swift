@@ -664,6 +664,25 @@ extension CoreDiscordClient {
         guard channel != 0 else { throw DiscordServiceError.unknownChannel }
         try await client.deleteChannel(channel: channel)
     }
+    public func channelPermissionOverwrites(channel: Snowflake) async throws -> [PermissionOverwrite] {
+        guard channel != 0 else { throw DiscordServiceError.unknownChannel }
+        return client.channelPermissionOverwrites(channel: channel).map(Self.permissionOverwrite)
+    }
+    /// A nil or unparseable bitfield carries no known bits, so it reads as 0.
+    nonisolated static func permissionOverwrite(_ value: PermissionOverwriteView) -> PermissionOverwrite {
+        PermissionOverwrite(target: value.target, isRole: value.kind == 0,
+                            allow: value.allow.flatMap { UInt64($0) } ?? 0,
+                            deny: value.deny.flatMap { UInt64($0) } ?? 0)
+    }
+    public func setChannelPermissionOverwrite(channel: Snowflake, target: Snowflake, isRole: Bool, allow: UInt64, deny: UInt64) async throws {
+        guard channel != 0, target != 0 else { throw DiscordServiceError.unknownChannel }
+        try await client.setChannelPermissionOverwrite(channel: channel, target: target, kind: isRole ? 0 : 1,
+                                                       allow: String(allow), deny: String(deny))
+    }
+    public func deleteChannelPermissionOverwrite(channel: Snowflake, target: Snowflake) async throws {
+        guard channel != 0, target != 0 else { throw DiscordServiceError.unknownChannel }
+        try await client.deleteChannelPermissionOverwrite(channel: channel, target: target)
+    }
     public func setPresence(status: PresenceStatus, customStatus: String?) async throws {
         let wire: String
         switch status {

@@ -559,6 +559,40 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
                        kind: kind, parentID: parent, position: 0, topic: topic)
     }
     public func deleteChannel(_ channel: Snowflake) async throws { try await delay() }
+
+    /// Permission overwrite mutations layered over the seeded world, so a set and a
+    /// delete stay observable through `channelPermissionOverwrites`.
+    private var overwriteOverrides: [Snowflake: [PermissionOverwrite]] = [:]
+    private func overwrites(channel: Snowflake) -> [PermissionOverwrite]? {
+        overwriteOverrides[channel] ?? seededOverwrites(channel)
+    }
+    /// The guild's moderator role may manage messages here and one member may not send
+    /// them, so the editor has both kinds of overwrite to show.
+    private func seededOverwrites(_ channel: Snowflake) -> [PermissionOverwrite]? {
+        guard let guild = world.channels.first(where: { $0.value.contains { $0.id == channel } })?.key,
+              let moderator = roles(guild: guild)?.first(where: { $0.name == "Moderator" }),
+              let member = world.members[guild]?.first(where: { !$0.user.isBot && $0.user.id != world.me.id }) else { return nil }
+        return [PermissionOverwrite(target: moderator.id, isRole: true, allow: PermissionFlag.manageMessages.bit, deny: 0),
+                PermissionOverwrite(target: member.id, isRole: false, allow: 0, deny: PermissionFlag.sendMessages.bit)]
+    }
+    public func channelPermissionOverwrites(channel: Snowflake) async throws -> [PermissionOverwrite] {
+        try await delay()
+        guard channel != 0, let list = overwrites(channel: channel) else { throw DiscordServiceError.unknownChannel }
+        return list
+    }
+    public func setChannelPermissionOverwrite(channel: Snowflake, target: Snowflake, isRole: Bool, allow: UInt64, deny: UInt64) async throws {
+        try await delay()
+        guard channel != 0, target != 0, var list = overwrites(channel: channel) else { throw DiscordServiceError.unknownChannel }
+        let value = PermissionOverwrite(target: target, isRole: isRole, allow: allow, deny: deny)
+        if let index = list.firstIndex(where: { $0.target == target }) { list[index] = value } else { list.append(value) }
+        overwriteOverrides[channel] = list
+    }
+    public func deleteChannelPermissionOverwrite(channel: Snowflake, target: Snowflake) async throws {
+        try await delay()
+        guard channel != 0, target != 0, var list = overwrites(channel: channel) else { throw DiscordServiceError.unknownChannel }
+        list.removeAll { $0.target == target }
+        overwriteOverrides[channel] = list
+    }
     public func setPresence(status: PresenceStatus, customStatus: String?) async throws {
         try await delay()
         presenceOverride = status

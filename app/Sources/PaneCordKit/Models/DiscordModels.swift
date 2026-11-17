@@ -607,3 +607,72 @@ public struct MessageDraft: Hashable, Sendable {
     public var files: [MessageUpload]
     public init(content: String, nonce: String, replyTo: Snowflake? = nil, files: [MessageUpload] = []) { self.content = content; self.nonce = nonce; self.replyTo = replyTo; self.files = files }
 }
+
+/// One channel permission overwrite: a role or a member, with the bits it grants and denies.
+public struct PermissionOverwrite: Identifiable, Hashable, Sendable {
+    public var id: Snowflake { target }
+    public var target: Snowflake
+    public var isRole: Bool
+    public var allow: UInt64
+    public var deny: UInt64
+    public init(target: Snowflake, isRole: Bool, allow: UInt64, deny: UInt64) {
+        self.target = target; self.isRole = isRole; self.allow = allow; self.deny = deny
+    }
+
+    /// Inherit leaves the bit out of both fields, so the roles decide.
+    public func state(of flag: PermissionFlag) -> PermissionState {
+        if allow & flag.bit != 0 { return .allow }
+        if deny & flag.bit != 0 { return .deny }
+        return .inherit
+    }
+
+    public mutating func setState(_ state: PermissionState, for flag: PermissionFlag) {
+        allow &= ~flag.bit
+        deny &= ~flag.bit
+        switch state {
+        case .inherit: break
+        case .allow: allow |= flag.bit
+        case .deny: deny |= flag.bit
+        }
+    }
+}
+
+/// How one permission is set on an overwrite.
+public enum PermissionState: Hashable, Sendable, CaseIterable {
+    case inherit, allow, deny
+}
+
+/// One permission the channel overwrite editor offers. `bit` is the Discord
+/// permission bit, so it can be tested against an overwrite's allow/deny pair.
+public struct PermissionFlag: Identifiable, Hashable, Sendable {
+    public var id: UInt64 { bit }
+    public let bit: UInt64
+    public let name: String
+    public let explanation: String
+    public init(bit: UInt64, name: String, explanation: String) {
+        self.bit = bit; self.name = name; self.explanation = explanation
+    }
+
+    public static let viewChannel = PermissionFlag(bit: 1 << 10, name: "View Channel", explanation: "See the channel and open its messages.")
+    public static let sendMessages = PermissionFlag(bit: 1 << 11, name: "Send Messages", explanation: "Post new messages in the channel.")
+    public static let readMessageHistory = PermissionFlag(bit: 1 << 16, name: "Read Message History", explanation: "Read messages sent before joining.")
+    public static let attachFiles = PermissionFlag(bit: 1 << 15, name: "Attach Files", explanation: "Upload files and images.")
+    public static let addReactions = PermissionFlag(bit: 1 << 6, name: "Add Reactions", explanation: "React to messages with emoji.")
+    public static let embedLinks = PermissionFlag(bit: 1 << 14, name: "Embed Links", explanation: "Post links that expand into previews.")
+    public static let manageMessages = PermissionFlag(bit: 1 << 13, name: "Manage Messages", explanation: "Delete and pin other members' messages.")
+    public static let manageChannels = PermissionFlag(bit: 1 << 4, name: "Manage Channels", explanation: "Rename, edit and delete this channel.")
+    public static let manageRoles = PermissionFlag(bit: 1 << 28, name: "Manage Roles", explanation: "Change this channel's permission overwrites.")
+    public static let createInvite = PermissionFlag(bit: 1 << 0, name: "Create Invite", explanation: "Invite others to this channel.")
+    public static let connect = PermissionFlag(bit: 1 << 20, name: "Connect", explanation: "Join the voice channel.")
+    public static let speak = PermissionFlag(bit: 1 << 21, name: "Speak", explanation: "Talk in the voice channel.")
+    public static let muteMembers = PermissionFlag(bit: 1 << 22, name: "Mute Members", explanation: "Server-mute others in the voice channel.")
+    public static let deafenMembers = PermissionFlag(bit: 1 << 23, name: "Deafen Members", explanation: "Server-deafen others in the voice channel.")
+    public static let moveMembers = PermissionFlag(bit: 1 << 24, name: "Move Members", explanation: "Move others between voice channels.")
+
+    /// Every permission the editor offers, in display order.
+    public static let all: [PermissionFlag] = [
+        .viewChannel, .sendMessages, .readMessageHistory, .attachFiles, .addReactions, .embedLinks,
+        .manageMessages, .manageChannels, .manageRoles, .createInvite,
+        .connect, .speak, .muteMembers, .deafenMembers, .moveMembers,
+    ]
+}
