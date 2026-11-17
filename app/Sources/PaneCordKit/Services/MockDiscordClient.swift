@@ -581,11 +581,54 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     public func guildStickers(guild: Snowflake) async throws -> [Sticker] {
         try await delay()
         guard world.channels[guild] != nil else { throw DiscordServiceError.unknownChannel }
+        return stickers(guild: guild)
+    }
+
+    /// Sticker mutations layered over the seeded world, so an upload, rename or delete
+    /// stays observable through `guildStickers`.
+    private var stickerOverrides: [Snowflake: [Sticker]] = [:]
+    private var nextStickerID: Snowflake = 0x0E00_0000_0000_0101
+    private func stickers(guild: Snowflake) -> [Sticker] {
+        if let override = stickerOverrides[guild] { return override }
         return Self.mockStickerNames.enumerated().map { index, name in
             let format: Sticker.Format = index == 1 ? .gif : .png
             return Sticker(id: guild &+ UInt64(100 + index), name: name, format: format,
-                           url: MockMedia.url("sticker", name, ["hue": "\(Double(index) / 4)", "animated": format == .gif ? "1" : "0"]))
+                           url: MockMedia.url("sticker", name, ["hue": "\(Double(index) / 4)", "animated": format == .gif ? "1" : "0"]),
+                           description: "\(name) sticker", tags: name.lowercased())
         }
+    }
+    public func createGuildSticker(guild: Snowflake, name: String, description: String, tags: String, image: String) async throws -> Sticker {
+        try await delay()
+        guard guild != 0, world.channels[guild] != nil, !name.isEmpty, !image.isEmpty else {
+            throw DiscordServiceError.unknownChannel
+        }
+        nextStickerID += 1
+        let format: Sticker.Format = image.hasPrefix("data:image/gif") ? .gif
+            : image.hasPrefix("data:image/apng") ? .apng : .png
+        let sticker = Sticker(id: nextStickerID, name: name, format: format,
+                              url: MockMedia.url("sticker", name, ["hue": "0.5", "animated": format == .gif ? "1" : "0"]),
+                              description: description, tags: tags)
+        stickerOverrides[guild] = stickers(guild: guild) + [sticker]
+        return sticker
+    }
+    public func modifyGuildSticker(guild: Snowflake, sticker: Snowflake, name: String?, description: String?, tags: String?) async throws -> Sticker {
+        try await delay()
+        guard guild != 0, sticker != 0, world.channels[guild] != nil else { throw DiscordServiceError.unknownChannel }
+        var list = stickers(guild: guild)
+        guard let index = list.firstIndex(where: { $0.id == sticker }) else { throw DiscordServiceError.unknownChannel }
+        if let name { list[index].name = name }
+        if let description { list[index].description = description }
+        if let tags { list[index].tags = tags }
+        stickerOverrides[guild] = list
+        return list[index]
+    }
+    public func deleteGuildSticker(guild: Snowflake, sticker: Snowflake) async throws {
+        try await delay()
+        guard guild != 0, sticker != 0, world.channels[guild] != nil else { throw DiscordServiceError.unknownChannel }
+        var list = stickers(guild: guild)
+        guard let index = list.firstIndex(where: { $0.id == sticker }) else { throw DiscordServiceError.unknownChannel }
+        list.remove(at: index)
+        stickerOverrides[guild] = list
     }
 
     public func sendSticker(channel: Snowflake, sticker: Snowflake, nonce: String) async throws -> Message {

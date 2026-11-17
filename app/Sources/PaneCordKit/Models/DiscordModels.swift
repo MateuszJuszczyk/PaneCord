@@ -421,7 +421,14 @@ public struct Sticker: Hashable, Sendable, Identifiable {
     public var name: String
     public var format: Format
     public var url: URL?
-    public init(id: Snowflake, name: String, format: Format, url: URL?) { self.id = id; self.name = name; self.format = format; self.url = url }
+    /// Empty when the transport did not report one.
+    public var description: String
+    /// Comma-separated search tags. Discord requires at least one.
+    public var tags: String
+    public init(id: Snowflake, name: String, format: Format, url: URL?, description: String = "", tags: String = "") {
+        self.id = id; self.name = name; self.format = format; self.url = url
+        self.description = description; self.tags = tags
+    }
 }
 
 public struct ReplyPreview: Hashable, Sendable {
