@@ -97,6 +97,7 @@ public final class AppModel {
     @ObservationIgnored private var typingSentAt: [Snowflake: Date] = [:]
     @ObservationIgnored private var typingBackoffUntil: Date?
     @ObservationIgnored private var memberSearchGeneration: UInt64 = 0
+    @ObservationIgnored private var memberSyncRequests: Set<Snowflake> = []
     @ObservationIgnored private var drafts: [Snowflake: String] = [:]
     @ObservationIgnored private let persistsDrafts: Bool
     private static let draftsKey = "PaneCordDraftsV1"
@@ -409,6 +410,21 @@ public final class AppModel {
         }
     }
 
+    /// Requests the complete opcode-8 member directory once per guild per session.
+    private func requestMemberSync(guild: Snowflake) async {
+        guard !memberSyncRequests.contains(guild) else { return }
+        memberSyncRequests.insert(guild)
+        do { try await service.requestMembers(guild: guild) }
+        catch { memberSyncRequests.remove(guild) }
+    }
+
+    /// Chunk completion refreshes the inspector from the merged account projection.
+    public func handleMembersChanged(guild: Snowflake, complete: Bool) async {
+        guard complete else { return }
+        guard case .guild(let selected) = scope, selected == guild else { return }
+        await refreshMembers()
+    }
+
     // MARK: Lookups
 
     public var allGuilds: [Guild] { guildNodes.flatMap(\.allGuilds) }
@@ -481,6 +497,7 @@ public final class AppModel {
     public func handleSessionReset() {
         voice.stop()
         resetFriends()
+        memberSyncRequests.removeAll()
         beginNavigationIntent()
         stopAutoRead()
         readStates.reset()
@@ -661,6 +678,7 @@ public final class AppModel {
         case .guild(let guild):
             membersByGuild[guild] = []
             await service.selectMembers(guild: guild, channel: id)
+            await requestMemberSync(guild: guild)
         case .home: await service.selectMembers(guild: nil, channel: nil)
         }
         guard selectionGeneration == generation else { return }

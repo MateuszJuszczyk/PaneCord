@@ -128,3 +128,34 @@ active. The body is spoiler-redacted. Clicking a notification opens the channel
 and jumps to the message. Settings → Notifications exposes the enable switch.
 Authorization is requested once after login; tests without an app bundle skip
 the system notification center.
+
+## Full guild member synchronization (2026-11-17)
+
+`pc-gateway` owns a one-slot, latest-request-wins opcode-8 input. The request is
+sent after READY and re-sent after reconnect. `pc-account` merges
+`GUILD_MEMBERS_CHUNK` members and presences, tracks `chunk_index`/`chunk_count`
+per nonce, ignores chunks from an older nonce, and marks the sync complete only
+when every chunk arrived. Guild deletion clears the sync state.
+
+`PaneClient.request_guild_members(guild)` creates a fresh nonce, marks the
+account sync as requested and sends the gateway request. `guild_members` reports
+`partial = false` only after completion; the inspector falls back to the opcode-37
+first-100 window while chunks are still arriving. `MembersChanged { guild,
+complete }` refreshes the inspector on completion. Limits: one guild request at a
+time, no chunk payload over the gateway's normal size bound, and members are
+retained in the existing bounded account projection.
+
+## Rust markdown AST (2026-11-17)
+
+`pc-markdown` now parses Discord message markdown into a bounded AST:
+paragraphs, headings, blockquotes, unordered/ordered lists, fenced code blocks,
+horizontal rules, inline code, bold/italic/underline/strikethrough, spoilers,
+links, bare URLs, escapes, user/role/channel mentions, custom emoji and
+timestamps. Input is capped at 32 KiB, inline nesting at 16 and blockquote
+nesting at 4; malformed or unclosed constructs remain literal. `plain_text()`
+flattens the AST and redacts spoilers to `[spoiler]`.
+
+The notification preview now uses `plain_text()`, so markdown markers are
+stripped and spoilers do not leak. The Swift message renderer still uses its
+existing minimal parser; replacing it with the Rust AST is the next rendering
+step.

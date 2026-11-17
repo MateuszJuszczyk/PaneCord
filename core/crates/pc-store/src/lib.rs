@@ -79,6 +79,10 @@ pub enum Change {
     ChannelsChanged {
         guild: u64,
     },
+    MembersChanged {
+        guild: u64,
+        complete: bool,
+    },
     Badges {
         entries: Vec<Badge>,
     },
@@ -215,7 +219,9 @@ impl ChangeHub {
                     s.pending.push(change);
                 }
             }
-            Change::ChannelListInvalidated { .. } | Change::ChannelsChanged { .. } => {
+            Change::ChannelListInvalidated { .. }
+            | Change::ChannelsChanged { .. }
+            | Change::MembersChanged { .. } => {
                 if !s.pending.contains(&change) {
                     s.pending.push(change);
                 }

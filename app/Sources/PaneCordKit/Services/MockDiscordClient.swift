@@ -406,6 +406,7 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         presenceOverride = status
         customStatusOverride = customStatus
     }
+    public func requestMembers(guild: Snowflake) async throws { try await delay() }
 
     // MARK: Private
 

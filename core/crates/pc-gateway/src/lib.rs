@@ -123,6 +123,40 @@ async fn send_presence(sender: &GatewaySender, command: &PresenceCommand) -> Res
     .map_err(|_| Error::Reconnect)?
 }
 
+/// One explicit opcode-8 guild member request. `limit == 0` means all members.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemberRequest {
+    pub guild_id: NonZeroU64,
+    pub query: String,
+    pub limit: u32,
+    pub nonce: String,
+}
+
+/// Creates a one-slot, latest-request-wins member input.
+pub fn member_requests() -> (
+    watch::Sender<Option<MemberRequest>>,
+    watch::Receiver<Option<MemberRequest>>,
+) {
+    watch::channel(None)
+}
+
+async fn send_member_request(sender: &GatewaySender, request: &MemberRequest) -> Result<(), Error> {
+    timeout(
+        Duration::from_secs(5),
+        send(
+            sender,
+            json!({"op":8,"d":{
+                "guild_id":request.guild_id.to_string(),
+                "query":request.query,
+                "limit":request.limit,
+                "nonce":request.nonce
+            }}),
+        ),
+    )
+    .await
+    .map_err(|_| Error::Reconnect)?
+}
+
 /// One owner runs a session until cancellation or a terminal authentication/configuration error.
 /// Tokens and full payloads are deliberately never logged.
 pub async fn run(
@@ -168,6 +202,7 @@ pub async fn run_with_voice_commands(
     commands: watch::Receiver<Option<VoiceCommand>>,
 ) -> Result<(), Error> {
     let (_presence, presence) = presence_commands();
+    let (_members, members) = member_requests();
     run_with_command_input(
         connector,
         token,
@@ -178,6 +213,7 @@ pub async fn run_with_voice_commands(
         wake,
         VoiceInput::Latest(commands),
         presence,
+        members,
     )
     .await
 }
@@ -214,6 +250,27 @@ pub async fn run_with_voice_queue_and_presence(
     commands: mpsc::Receiver<Vec<VoiceCommand>>,
     presence: watch::Receiver<Option<PresenceCommand>>,
 ) -> Result<(), Error> {
+    let (_members, members) = member_requests();
+    run_with_voice_queue_presence_and_members(
+        connector, token, properties, output, stop, selection, wake, commands, presence, members,
+    )
+    .await
+}
+
+/// Runs the gateway with voice, presence and a coalescing opcode-8 member request.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_with_voice_queue_presence_and_members(
+    connector: Arc<dyn WsConnector>,
+    token: String,
+    properties: Value,
+    output: mpsc::Sender<Event>,
+    stop: watch::Receiver<bool>,
+    selection: watch::Receiver<Option<(u64, u64)>>,
+    wake: watch::Receiver<u64>,
+    commands: mpsc::Receiver<Vec<VoiceCommand>>,
+    presence: watch::Receiver<Option<PresenceCommand>>,
+    members: watch::Receiver<Option<MemberRequest>>,
+) -> Result<(), Error> {
     run_with_command_input(
         connector,
         token,
@@ -224,6 +281,7 @@ pub async fn run_with_voice_queue_and_presence(
         wake,
         VoiceInput::Queue(commands),
         presence,
+        members,
     )
     .await
 }
@@ -262,6 +320,7 @@ async fn run_with_command_input(
     wake: watch::Receiver<u64>,
     mut commands: VoiceInput,
     mut presence: watch::Receiver<Option<PresenceCommand>>,
+    mut members: watch::Receiver<Option<MemberRequest>>,
 ) -> Result<(), Error> {
     let mut resume = Resume::default();
     let mut failures = 0u32;
@@ -288,7 +347,7 @@ async fn run_with_command_input(
             biased;
             _ = cancelled(&mut stop) => return Ok(()),
             _ = probe_expired(&mut probe) => Err(Error::Reconnect),
-            result = connection(&*connector, &token, &properties, &mut resume, &output, &mut connection_stop, &mut subscription, &mut commands, &mut presence) => result,
+            result = connection(&*connector, &token, &properties, &mut resume, &output, &mut connection_stop, &mut subscription, &mut commands, &mut presence, &mut members) => result,
         };
         match result {
             Err(Error::AuthInvalid) => return Err(Error::AuthInvalid),
@@ -353,6 +412,7 @@ async fn connection(
     subscription: &mut Subscription,
     commands: &mut VoiceInput,
     presence: &mut watch::Receiver<Option<PresenceCommand>>,
+    members: &mut watch::Receiver<Option<MemberRequest>>,
 ) -> Result<(), Error> {
     let conn = timeout(
         Duration::from_secs(30),
@@ -426,6 +486,10 @@ async fn connection(
                 if let Some(command) = command {
                     send_presence(&inbound.socket.sender(), &command).await?;
                 }
+                let request = members.borrow_and_update().clone();
+                if let Some(request) = request {
+                    send_member_request(&inbound.socket.sender(), &request).await?;
+                }
                 continue;
             },
             batch = commands.next(), if ready && commands_open => {
@@ -439,6 +503,14 @@ async fn connection(
                 let command = presence.borrow_and_update().clone();
                 if let Some(command) = command {
                     send_presence(&inbound.socket.sender(), &command).await?;
+                }
+                continue;
+            },
+            changed = members.changed(), if ready => {
+                if changed.is_err() { return Err(Error::Cancelled); }
+                let request = members.borrow_and_update().clone();
+                if let Some(request) = request {
+                    send_member_request(&inbound.socket.sender(), &request).await?;
                 }
                 continue;
             },
@@ -815,6 +887,76 @@ mod tests {
             self_mute: mute,
             self_deaf: deaf,
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn member_request_is_sent_after_ready_and_on_change() {
+        let (conn, tx, mut sent) = fake();
+        let (events, mut received) = mpsc::channel(32);
+        let (stop, stop_rx) = watch::channel(false);
+        let (_select, selection) = watch::channel(None);
+        let (_wake, wake) = watch::channel(0);
+        let (_commands, command_rx) = mpsc::channel(16);
+        let (_presence, presence_rx) = presence_commands();
+        let (members, members_rx) = member_requests();
+        let task = tokio::spawn(run_with_voice_queue_presence_and_members(
+            Arc::new(Connector(conn)),
+            "fixture".into(),
+            json!({}),
+            events,
+            stop_rx,
+            selection,
+            wake,
+            command_rx,
+            presence_rx,
+            members_rx,
+        ));
+        input(&tx, json!({"op":10,"d":{"heartbeat_interval":300000}})).await;
+        while sent.recv().await.unwrap()["op"] != 2 {}
+        members.send_replace(Some(MemberRequest {
+            guild_id: NonZeroU64::new(5).unwrap(),
+            query: String::new(),
+            limit: 0,
+            nonce: "5-1".into(),
+        }));
+        input(
+            &tx,
+            json!({"op":0,"t":"READY","s":1,"d":{"session_id":"session"}}),
+        )
+        .await;
+        let ack = loop {
+            if let Event::ProjectionReady(ack) = received.recv().await.unwrap() {
+                break ack;
+            }
+        };
+        ack.send(()).unwrap();
+        let first = loop {
+            let value = sent.recv().await.unwrap();
+            if value["op"] == 8 {
+                break value;
+            }
+        };
+        assert_eq!(first["d"]["guild_id"], "5");
+        assert_eq!(first["d"]["query"], "");
+        assert_eq!(first["d"]["limit"], 0);
+        assert_eq!(first["d"]["nonce"], "5-1");
+        members.send_replace(Some(MemberRequest {
+            guild_id: NonZeroU64::new(5).unwrap(),
+            query: "ana".into(),
+            limit: 100,
+            nonce: "5-2".into(),
+        }));
+        let second = loop {
+            let value = sent.recv().await.unwrap();
+            if value["op"] == 8 {
+                break value;
+            }
+        };
+        assert_eq!(second["d"]["query"], "ana");
+        assert_eq!(second["d"]["limit"], 100);
+        assert_eq!(second["d"]["nonce"], "5-2");
+        stop.send(true).unwrap();
+        task.await.unwrap().unwrap();
     }
 
     #[tokio::test(start_paused = true)]

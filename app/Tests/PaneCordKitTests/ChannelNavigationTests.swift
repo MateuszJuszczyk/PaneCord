@@ -7,6 +7,8 @@ private actor ChannelNavigationService: DiscordClientService {
     nonisolated let loadsChannelsOnDemand = true
     var listing: ChannelNavigationListing?
     var calls = 0
+    var memberRequests = 0
+    var memberPresentations = 0
     var held = false
     var waiter: CheckedContinuation<ChannelNavigationListing?, Never>?
     func pause() { held = true }
@@ -23,6 +25,11 @@ private actor ChannelNavigationService: DiscordClientService {
     func guilds() async throws -> [GuildNode] { [.guild(Guild(id: 100, name: "Synthetic", iconHue: 0))] }
     func privateChannels() async throws -> [PrivateChannel] { [] }
     func members(guild: Snowflake) async throws -> [Member] { [] }
+    func requestMembers(guild: Snowflake) async throws { memberRequests += 1 }
+    func memberPresentation(guild: Snowflake, channel: Snowflake) async throws -> MemberPresentation {
+        memberPresentations += 1
+        return MemberPresentation(members: [], isLoading: false, isPartial: true)
+    }
     func messages(channel: Snowflake, before: Snowflake?, limit: Int) async throws -> [Message] { [] }
     func sendMessage(channel: Snowflake, draft: MessageDraft) async throws -> Message { throw DiscordServiceError.unknownChannel }
 }
@@ -102,4 +109,21 @@ private actor ChannelNavigationService: DiscordClientService {
     await model.refreshProjectedChannels(guild: 100, reset: true)
     #expect(model.selectedChannelID == 101)
     #expect(await service.calls == 0)
+}
+
+@Test @MainActor func memberSyncRequestsOnceAndRefreshesOnCompletion() async {
+    let service = ChannelNavigationService()
+    await service.set(ChannelNavigationListing(received: true, channels: [ChannelNavigationService.channel], knownIDs: [101]))
+    let model = AppModel(service: service, persistsAppearance: false)
+    await model.bootstrap()
+    #expect(await service.memberRequests == 1)
+    let initial = await service.memberPresentations
+    #expect(initial >= 1)
+    await model.handleMembersChanged(guild: 100, complete: false)
+    #expect(await service.memberPresentations == initial)
+    await model.handleMembersChanged(guild: 100, complete: true)
+    #expect(await service.memberPresentations == initial + 1)
+    // A second channel selection in the same guild does not re-request the directory.
+    await model.select(channel: 101)
+    #expect(await service.memberRequests == 1)
 }

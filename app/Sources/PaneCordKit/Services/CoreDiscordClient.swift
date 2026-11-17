@@ -210,10 +210,15 @@ public actor CoreDiscordClient: DiscordClientService {
         return snapshot.knownMembers.compactMap { Self.member($0, roles: snapshot.roles ?? []) }
     }
     public func memberPresentation(guild: Snowflake, channel: Snowflake) async throws -> MemberPresentation {
+        let snapshot = client.guildMembers(guildId: guild)
+        let roles = snapshot.roles ?? []
+        if !snapshot.partial {
+            let members = snapshot.knownMembers.compactMap { Self.member($0, roles: roles) }
+            return MemberPresentation(members: members, isLoading: false, isPartial: false)
+        }
         guard let list = client.memberList(), list.guildId == guild, list.channelId == channel else {
             return MemberPresentation(members: [], isLoading: true, isPartial: true)
         }
-        let roles = client.guildMembers(guildId: guild).roles ?? []
         var seen: Set<Snowflake> = []
         let members = list.slots.compactMap { slot -> Member? in
             guard case .member(let value) = slot.item, seen.insert(value.userId).inserted else { return nil }
@@ -530,6 +535,10 @@ extension CoreDiscordClient {
         case .unknown: throw DiscordServiceError.unknownChannel
         }
         try client.setPresence(status: wire, customStatus: customStatus)
+    }
+    public func requestMembers(guild: Snowflake) async throws {
+        guard guild != 0 else { throw DiscordServiceError.unknownChannel }
+        try client.requestGuildMembers(guildId: guild)
     }
     nonisolated static func channelKind(_ kind: UInt8) -> ChannelKind? {
         switch kind {

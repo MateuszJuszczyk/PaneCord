@@ -175,8 +175,24 @@ pub struct MemberList {
     pub member_count: Option<u64>,
     pub online_count: Option<u64>,
 }
+/// Progress of one opcode-8 guild member request.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MemberSync {
+    pub nonce: Option<String>,
+    pub chunk_count: Option<u64>,
+    pub received: std::collections::BTreeSet<u64>,
+    pub complete: bool,
+    pub truncated: bool,
+}
+impl MemberSync {
+    pub fn received_count(&self) -> usize {
+        self.received.len()
+    }
+}
 /// Maximum number of relationships retained per READY generation.
 pub const MAX_RELATIONSHIPS: usize = 10_000;
+/// Safety bound for one guild's synchronized member directory.
+pub const MAX_GUILD_MEMBERS: usize = 10_000;
 
 /// Relationship type as received from the user gateway.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -305,6 +321,7 @@ pub struct AccountSnapshot {
     pub users: BTreeMap<String, User>,
     pub guilds: BTreeMap<String, Guild>,
     pub members: BTreeMap<String, BTreeMap<String, Member>>,
+    pub member_syncs: BTreeMap<String, MemberSync>,
     pub selected_member_list: Option<MemberList>,
     pub guild_notifications: BTreeMap<String, GuildNotificationSettings>,
     pub private_channels: Vec<PrivateChannel>,
@@ -534,6 +551,56 @@ fn list_item(s: &mut AccountSnapshot, guild: &str, v: &Value) -> Option<MemberLi
         count: g.get("count")?.as_u64()?,
     })
 }
+fn member_chunk(s: &mut AccountSnapshot, v: &Value) {
+    let Some(guild) = field(v, "guild_id") else {
+        return;
+    };
+    let nonce = field(v, "nonce");
+    {
+        let sync = s.member_syncs.entry(guild.clone()).or_default();
+        if let (Some(current), Some(incoming)) = (&sync.nonce, &nonce)
+            && current != incoming
+        {
+            // A chunk from an older request must not extend the current sync.
+            return;
+        }
+        if sync.nonce.is_none() {
+            sync.nonce = nonce;
+        }
+    }
+    let mut truncated = false;
+    if let Some(members) = v.get("members").and_then(Value::as_array) {
+        for m in members {
+            let id = m
+                .get("user")
+                .and_then(|u| field(u, "id"))
+                .or_else(|| field(m, "user_id"));
+            let exists = id
+                .as_ref()
+                .is_some_and(|id| s.members.get(&guild).is_some_and(|g| g.contains_key(id)));
+            if !exists && s.members.get(&guild).map_or(0, |g| g.len()) >= MAX_GUILD_MEMBERS {
+                truncated = true;
+                continue;
+            }
+            member(s, &guild, m);
+        }
+    }
+    if let Some(p) = v.get("presences") {
+        presences(s, p);
+    }
+    let sync = s.member_syncs.entry(guild).or_default();
+    sync.truncated |= truncated;
+    if let Some(index) = v.get("chunk_index").and_then(Value::as_u64) {
+        sync.received.insert(index);
+    }
+    if let Some(count) = v.get("chunk_count").and_then(Value::as_u64) {
+        sync.chunk_count = Some(count);
+        if count == 0 || (0..count).all(|index| sync.received.contains(&index)) {
+            sync.complete = true;
+        }
+    }
+}
+
 fn member_list_update(s: &mut AccountSnapshot, v: &Value) {
     let Some(guild) = field(v, "guild_id") else {
         return;
@@ -1060,6 +1127,7 @@ impl AccountState {
                 }
             }
             "GUILD_MEMBER_LIST_UPDATE" => member_list_update(&mut s, &v),
+            "GUILD_MEMBERS_CHUNK" => member_chunk(&mut s, &v),
             "GUILD_MEMBER_ADD" | "GUILD_MEMBER_UPDATE" => {
                 if let Some(guild) = field(&v, "guild_id") {
                     member(&mut s, &guild, &v);
@@ -1142,6 +1210,7 @@ impl AccountState {
                 {
                     s.guilds.remove(&id);
                     s.members.remove(&id);
+                    s.member_syncs.remove(&id);
                     if let Some(channels) = s.guild_channels.remove(&id) {
                         for channel_id in channels.keys() {
                             s.read_states.remove(channel_id);
@@ -1310,6 +1379,21 @@ impl AccountState {
             }
         }
         result
+    }
+    /// Progress of the last opcode-8 member request for one guild.
+    pub fn member_sync(&self, guild_id: &str) -> Option<MemberSync> {
+        self.inner.read().ok()?.member_syncs.get(guild_id).cloned()
+    }
+    /// Resets progress before a new opcode-8 request. The nonce fences stale chunks.
+    pub fn mark_member_sync_requested(&self, guild_id: &str, nonce: String) {
+        let mut s = self.inner.write().expect("account lock poisoned");
+        s.member_syncs.insert(
+            guild_id.to_owned(),
+            MemberSync {
+                nonce: Some(nonce),
+                ..Default::default()
+            },
+        );
     }
     pub fn has_private_channel(&self, id: &str) -> bool {
         self.inner
@@ -1965,5 +2049,52 @@ mod read_state_projection_tests {
             .apply_dispatch("CHANNEL_RECIPIENT_ADD", json!({"user":{"id":"4"}}))
             .unwrap();
         assert_eq!(state.private_channel_snapshot().private_channels.len(), 1);
+    }
+
+    #[test]
+    fn member_chunks_merge_and_track_completion_with_nonce_fencing() {
+        let state = AccountState::default();
+        state.apply_ready(json!({"guilds":[{"id":"g"}]})).unwrap();
+        state.mark_member_sync_requested("g", "n1".into());
+        state
+            .apply_dispatch(
+                "GUILD_MEMBERS_CHUNK",
+                json!({
+                    "guild_id":"g","nonce":"n1","chunk_index":0,"chunk_count":2,
+                    "members":[{"user":{"id":"1","username":"one"},"roles":["r"]}],
+                    "presences":[{"user_id":"1","status":"online"}]
+                }),
+            )
+            .unwrap();
+        let sync = state.member_sync("g").unwrap();
+        assert!(!sync.complete);
+        assert_eq!(sync.received_count(), 1);
+        // A chunk from an older request is ignored.
+        state
+            .apply_dispatch(
+                "GUILD_MEMBERS_CHUNK",
+                json!({
+                    "guild_id":"g","nonce":"old","chunk_index":1,"chunk_count":2,
+                    "members":[{"user":{"id":"9","username":"nine"}}]
+                }),
+            )
+            .unwrap();
+        assert!(!state.member_sync("g").unwrap().complete);
+        assert!(!state.snapshot().members["g"].contains_key("9"));
+        state
+            .apply_dispatch(
+                "GUILD_MEMBERS_CHUNK",
+                json!({
+                    "guild_id":"g","nonce":"n1","chunk_index":1,"chunk_count":2,
+                    "members":[{"user":{"id":"2","username":"two"}}]
+                }),
+            )
+            .unwrap();
+        let sync = state.member_sync("g").unwrap();
+        assert!(sync.complete);
+        assert_eq!(sync.received_count(), 2);
+        let snapshot = state.snapshot();
+        assert_eq!(snapshot.members["g"].len(), 2);
+        assert_eq!(snapshot.users["1"].status.as_deref(), Some("online"));
     }
 }

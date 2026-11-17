@@ -187,6 +187,10 @@ pub enum Change {
     ChannelsChanged {
         guild: u64,
     },
+    MembersChanged {
+        guild: u64,
+        complete: bool,
+    },
     Badges {
         entries: Vec<Badge>,
     },
@@ -432,6 +436,7 @@ pub struct PaneClient {
     narrow_account: Arc<std::sync::atomic::AtomicBool>,
     voice: Arc<voice::VoiceCoordinator>,
     gateway_ready: Arc<std::sync::atomic::AtomicBool>,
+    member_nonce: std::sync::atomic::AtomicU64,
 }
 #[derive(Default)]
 struct Lifecycle {
@@ -443,6 +448,7 @@ struct SessionTask {
     task: tokio::task::JoinHandle<()>,
     voice_commands: tokio::sync::mpsc::Sender<Vec<pc_gateway::VoiceCommand>>,
     presence_commands: tokio::sync::watch::Sender<Option<pc_gateway::PresenceCommand>>,
+    member_requests: tokio::sync::watch::Sender<Option<pc_gateway::MemberRequest>>,
 }
 impl Drop for PaneClient {
     fn drop(&mut self) {
@@ -777,6 +783,7 @@ impl PaneClient {
             narrow_account: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             voice: Arc::new(voice::VoiceCoordinator::default()),
             gateway_ready: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            member_nonce: std::sync::atomic::AtomicU64::new(1),
         })
     }
     pub fn start(&self, token: String) -> Result<(), CoreError> {
@@ -808,6 +815,7 @@ impl PaneClient {
         let mut settings_stop = receiver.clone();
         let (voice_commands, voice_receiver) = tokio::sync::mpsc::channel(16);
         let (presence_commands, presence_receiver) = pc_gateway::presence_commands();
+        let (member_requests, member_receiver) = pc_gateway::member_requests();
         let voice = self.voice.clone();
         let gateway_ready = self.gateway_ready.clone();
         let task = rt().spawn(async move {
@@ -817,7 +825,7 @@ impl PaneClient {
             let mut projection_valid = false;
             let (tx, mut rx) = tokio::sync::mpsc::channel(64);
             // Honest client identity until browser properties are configured by the platform.
-            let gateway = rt().spawn(pc_gateway::run_with_voice_queue_and_presence(
+            let gateway = rt().spawn(pc_gateway::run_with_voice_queue_presence_and_members(
                 ws,
                 token,
                 serde_json::json!({"os":"Mac OS X","browser":"PaneCord","device":"PaneCord"}),
@@ -827,6 +835,7 @@ impl PaneClient {
                 wake,
                 voice_receiver,
                 presence_receiver,
+                member_receiver,
             ));
             loop {
                 let event = tokio::select! {
@@ -937,6 +946,18 @@ impl PaneClient {
                                 }
                                 for change in narrow { hub.push(change); }
                             }
+                            if kind == "GUILD_MEMBERS_CHUNK"
+                                && let Some(guild) = payload
+                                    .d
+                                    .get("guild_id")
+                                    .and_then(serde_json::Value::as_str)
+                                    .and_then(|id| id.parse::<u64>().ok())
+                            {
+                                let complete = account
+                                    .member_sync(&guild.to_string())
+                                    .is_some_and(|sync| sync.complete);
+                                hub.push(pc_store::Change::MembersChanged { guild, complete });
+                            }
                             if !represented && (matches!(
                                 kind,
                                 "GUILD_MEMBER_LIST_UPDATE"
@@ -1023,6 +1044,7 @@ impl PaneClient {
             task,
             voice_commands,
             presence_commands,
+            member_requests,
         });
         Ok(())
     }
@@ -1057,11 +1079,45 @@ impl PaneClient {
     pub fn member_list(&self) -> Option<MemberListSnapshot> {
         project_member_list(&self.account.member_list_snapshot())
     }
+    /// Request the complete guild member directory through gateway opcode 8.
+    /// Chunks are merged into the account projection; `guild_members` reports
+    /// `partial` until every chunk arrives.
+    pub fn request_guild_members(&self, guild_id: u64) -> Result<(), CoreError> {
+        if guild_id == 0 {
+            return Err(CoreError::InvalidState {
+                message: "Expected a guild ID".into(),
+            });
+        }
+        let lifecycle = self.lifecycle.lock().unwrap();
+        let session = lifecycle.session.as_ref().ok_or(CoreError::InvalidState {
+            message: "Not connected".into(),
+        })?;
+        let nonce = format!(
+            "{guild_id}-{}",
+            self.member_nonce
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        );
+        self.account
+            .mark_member_sync_requested(&guild_id.to_string(), nonce.clone());
+        session
+            .member_requests
+            .send_replace(Some(pc_gateway::MemberRequest {
+                guild_id: std::num::NonZeroU64::new(guild_id).unwrap(),
+                query: String::new(),
+                limit: 0,
+                nonce,
+            }));
+        Ok(())
+    }
     pub fn guild_members(&self, guild_id: u64) -> GuildMembersSnapshot {
         let s = self.account.snapshot();
+        let complete = s
+            .member_syncs
+            .get(&guild_id.to_string())
+            .is_some_and(|sync| sync.complete && !sync.truncated);
         GuildMembersSnapshot {
             guild_id,
-            partial: true,
+            partial: !complete,
             known_members: s
                 .members
                 .get(&guild_id.to_string())
@@ -2850,15 +2906,17 @@ fn notification_event(
             .get("mentions")
             .and_then(serde_json::Value::as_array)
             .is_some_and(|users| users.iter().any(|user| id(user, "id") == own));
-    let content: String = data
-        .get("content")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or("")
-        .chars()
-        .map(|c| if c == '\n' || c == '\r' { ' ' } else { c })
-        .filter(|c| !c.is_control())
-        .take(200)
-        .collect();
+    let content: String = pc_markdown::parse(
+        data.get("content")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or(""),
+    )
+    .plain_text()
+    .chars()
+    .map(|c| if c == '\n' || c == '\r' { ' ' } else { c })
+    .filter(|c| !c.is_control())
+    .take(200)
+    .collect();
     Some(pc_store::Notification {
         channel,
         message,
@@ -4261,6 +4319,40 @@ mod tests {
             Err(CoreError::InvalidState { .. })
         ));
     }
+    #[test]
+    fn guild_members_reports_partial_until_sync_completes() {
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            Arc::new(Http),
+            Arc::new(Ws),
+        );
+        client
+            .account
+            .apply_ready(serde_json::json!({"guilds":[{"id":"5"}]}))
+            .unwrap();
+        assert!(client.guild_members(5).partial);
+        client
+            .account
+            .mark_member_sync_requested("5", "nonce".into());
+        assert!(client.guild_members(5).partial);
+        client
+            .account
+            .apply_dispatch(
+                "GUILD_MEMBERS_CHUNK",
+                serde_json::json!({
+                    "guild_id":"5","nonce":"nonce","chunk_index":0,"chunk_count":1,
+                    "members":[{"user":{"id":"2","username":"two"}}]
+                }),
+            )
+            .unwrap();
+        let snapshot = client.guild_members(5);
+        assert!(!snapshot.partial);
+        assert_eq!(snapshot.known_members.len(), 1);
+        assert_eq!(snapshot.known_members[0].user_id, 2);
+    }
     struct Ws;
     #[async_trait::async_trait]
     impl WsTransport for Ws {
@@ -4841,6 +4933,9 @@ fn convert_change(v: pc_store::Change, p: &Projector<'_>) -> Change {
         pc_store::Change::ReadStatesChanged { ids, all } => Change::ReadStatesChanged { ids, all },
         pc_store::Change::PrivateChannelsChanged => Change::PrivateChannelsChanged,
         pc_store::Change::ChannelsChanged { guild } => Change::ChannelsChanged { guild },
+        pc_store::Change::MembersChanged { guild, complete } => {
+            Change::MembersChanged { guild, complete }
+        }
         pc_store::Change::ChannelListInvalidated { guild } => {
             Change::ChannelListInvalidated { guild }
         }

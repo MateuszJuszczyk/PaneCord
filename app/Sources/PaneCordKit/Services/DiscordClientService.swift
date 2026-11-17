@@ -62,6 +62,7 @@ public protocol DiscordClientService: Sendable {
     func createGuildChannel(guild: Snowflake, name: String, kind: ChannelKind, parent: Snowflake?, topic: String?) async throws -> Channel
     func deleteChannel(_ channel: Snowflake) async throws
     func setPresence(status: PresenceStatus, customStatus: String?) async throws
+    func requestMembers(guild: Snowflake) async throws
 }
 
 public enum DiscordServiceError: Error, Equatable, Sendable {
@@ -222,4 +223,5 @@ public extension DiscordClientService {
     func createGuildChannel(guild: Snowflake, name: String, kind: ChannelKind, parent: Snowflake?, topic: String?) async throws -> Channel { throw MessageSearchError.notImplemented }
     func deleteChannel(_ channel: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func setPresence(status: PresenceStatus, customStatus: String?) async throws { throw MessageSearchError.notImplemented }
+    func requestMembers(guild: Snowflake) async throws { }
 }

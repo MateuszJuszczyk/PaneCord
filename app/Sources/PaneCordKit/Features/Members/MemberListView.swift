@@ -38,7 +38,9 @@ struct MemberListView: View {
                             .padding(10)
                     }
                     if model.memberPresentation?.isPartial == true && results == nil {
-                        Text("Partial member list · first 100 positions")
+                        Text(model.memberPresentation?.isLoading == true
+                             ? "Loading the full member directory…"
+                             : "Partial member list · full directory unavailable")
                             .font(.caption).foregroundStyle(.secondary).padding(10)
                     }
                     if sections.isEmpty && model.memberPresentation?.isLoading == false && model.memberLoadError == nil {
