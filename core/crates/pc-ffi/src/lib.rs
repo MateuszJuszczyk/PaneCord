@@ -2046,6 +2046,80 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// Create one guild role. Every field is optional.
+    pub async fn create_guild_role(
+        &self,
+        guild: u64,
+        name: Option<String>,
+        color: Option<u64>,
+        hoist: Option<bool>,
+        mentionable: Option<bool>,
+    ) -> Result<GuildRoleView, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.create_guild_role(guild, name, color, hoist, mentionable)
+                .await
+                .map(project_guild_role)
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Modify one guild role. At least one field is required.
+    pub async fn modify_guild_role(
+        &self,
+        guild: u64,
+        role: u64,
+        name: Option<String>,
+        color: Option<u64>,
+        hoist: Option<bool>,
+        mentionable: Option<bool>,
+    ) -> Result<GuildRoleView, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.modify_guild_role(guild, role, name, color, hoist, mentionable)
+                .await
+                .map(project_guild_role)
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Delete one guild role.
+    pub async fn delete_guild_role(&self, guild: u64, role: u64) -> Result<(), CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.delete_guild_role(guild, role)
+                .await
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Reorder guild roles. The response is the guild's full role list.
+    pub async fn modify_guild_role_positions(
+        &self,
+        guild: u64,
+        positions: Vec<GuildRolePosition>,
+    ) -> Result<Vec<GuildRoleView>, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            let positions = positions
+                .into_iter()
+                .map(|entry| (entry.id, entry.position))
+                .collect();
+            rest.modify_guild_role_positions(guild, positions)
+                .await
+                .map(|roles| roles.into_iter().map(project_guild_role).collect())
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     /// One page of guild bans, newest first. `before` is the last user ID of the
     /// previous page.
     pub async fn guild_bans(
@@ -3068,6 +3142,34 @@ pub struct GuildBanView {
     pub reason: Option<String>,
 }
 #[derive(Clone, uniffi::Record)]
+pub struct GuildRoleView {
+    pub id: u64,
+    pub name: String,
+    pub color: u64,
+    pub hoist: bool,
+    pub position: i64,
+    pub permissions: String,
+    pub mentionable: bool,
+    pub managed: bool,
+}
+#[derive(Clone, uniffi::Record)]
+pub struct GuildRolePosition {
+    pub id: u64,
+    pub position: i64,
+}
+fn project_guild_role(value: pc_http::GuildRole) -> GuildRoleView {
+    GuildRoleView {
+        id: value.id.0,
+        name: value.name,
+        color: value.color,
+        hoist: value.hoist,
+        position: value.position,
+        permissions: value.permissions,
+        mentionable: value.mentionable,
+        managed: value.managed,
+    }
+}
+#[derive(Clone, uniffi::Record)]
 pub struct AuditLogEntryView {
     pub id: u64,
     pub action_type: u64,
@@ -3619,6 +3721,27 @@ fn project_account(snapshot: &pc_account::AccountSnapshot) -> AccountProjection 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn guild_role_view_maps_ids_and_flags() {
+        let view = project_guild_role(pc_http::GuildRole {
+            id: pc_model::Snowflake(7),
+            name: "Mods".into(),
+            color: 0xFF0000,
+            hoist: true,
+            position: 3,
+            permissions: "8".into(),
+            mentionable: false,
+            managed: true,
+        });
+        assert_eq!(view.id, 7);
+        assert_eq!(view.name, "Mods");
+        assert_eq!(view.color, 0xFF0000);
+        assert!(view.hoist);
+        assert_eq!(view.position, 3);
+        assert_eq!(view.permissions, "8");
+        assert!(!view.mentionable);
+        assert!(view.managed);
+    }
     #[test]
     fn invite_profile_and_member_projections_keep_optional_data_explicit() {
         let user = |id: u64, name: &str| pc_model::User {
