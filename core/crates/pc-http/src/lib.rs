@@ -292,6 +292,10 @@ pub struct GuildMember {
     #[serde(default)]
     pub communication_disabled_until: Option<String>,
     #[serde(default)]
+    pub mute: Option<bool>,
+    #[serde(default)]
+    pub deaf: Option<bool>,
+    #[serde(default)]
     pub user: Option<pc_model::User>,
 }
 
