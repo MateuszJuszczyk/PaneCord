@@ -86,6 +86,30 @@ private struct VoiceFailingService: DiscordClientService {
         #expect(deafened?.deaf == true)
     }
 
+    @Test func removalClearsTheFlagWithoutTouchingTheOther() async {
+        let mock = MockDiscordClient()
+        let model = AppModel(service: mock, persistsAppearance: false)
+        await model.bootstrap()
+        guard let target = guildChannel(model) else { Issue.record("mock account has no guild channel"); return }
+        await model.open(channel: target.channel)
+        guard let member = model.membersByGuild[target.guild]?.first(where: { $0.id != model.currentUser?.id }) else {
+            Issue.record("mock guild has no other member")
+            return
+        }
+
+        #expect(await model.setMemberVoiceState(member, mute: true, deaf: nil))
+        #expect(await model.setMemberVoiceState(member, mute: false, deaf: nil))
+        let unmuted = await mock.mockVoiceState(member.id)
+        #expect(unmuted?.mute == false)
+        #expect(unmuted?.deaf == nil)
+
+        #expect(await model.setMemberVoiceState(member, mute: nil, deaf: true))
+        #expect(await model.setMemberVoiceState(member, mute: nil, deaf: false))
+        let undeafened = await mock.mockVoiceState(member.id)
+        #expect(undeafened?.mute == nil)
+        #expect(undeafened?.deaf == false)
+    }
+
     @Test func selfAndOutsideAGuildAreRefused() async {
         let mock = MockDiscordClient()
         let model = AppModel(service: mock, persistsAppearance: false)

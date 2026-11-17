@@ -172,6 +172,9 @@ private struct MemberRow: View {
             Menu("Voice") {
                 Button("Server Mute") { confirmingServerMute = true }
                 Button("Server Deafen") { confirmingServerDeafen = true }
+                Divider()
+                Button("Remove Server Mute") { Task { await applyVoiceState(mute: false, deaf: nil) } }
+                Button("Remove Server Deafen") { Task { await applyVoiceState(mute: nil, deaf: false) } }
             }
             .disabled(member.id == model.currentUser?.id)
             Divider()
@@ -261,7 +264,12 @@ private struct MemberRow: View {
             timeoutNotice = model.memberLoadError ?? "The voice state could not be changed."
             return
         }
-        timeoutNotice = mute == true ? "Server muted." : "Server deafened."
+        switch (mute, deaf) {
+        case (true, _): timeoutNotice = "Server muted."
+        case (false, _): timeoutNotice = "Server mute removed."
+        case (_, true): timeoutNotice = "Server deafened."
+        default: timeoutNotice = "Server deafen removed."
+        }
     }
 }
 
