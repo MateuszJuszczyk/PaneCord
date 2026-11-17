@@ -31,7 +31,7 @@ public protocol DiscordClientService: Sendable {
     func editThread(_ thread: Channel, parent: Snowflake, guild: Snowflake, name: String?, archived: Bool?) async throws -> Channel
     func createThread(from message: Message, parent: Channel, name: String) async throws -> Channel
     func readChannelNotifications(guild: Snowflake, channel: Snowflake) async throws -> ChannelNotificationSettings
-    func updateChannelNotifications(guild: Snowflake, channel: Snowflake, messageNotifications: UInt64?, muted: Bool?) async throws -> ChannelNotificationSettings
+    func updateChannelNotifications(guild: Snowflake, channel: Snowflake, messageNotifications: UInt64?, muted: Bool?, muteWindow: ChannelMuteWindow?, suppressEveryone: Bool?, suppressRoles: Bool?) async throws -> ChannelNotificationSettings
     func pins(channel: Snowflake) async throws -> [Message]
     func members(guild: Snowflake) async throws -> [Member]
     /// Every role the guild knows, highest position first. Used by `@` autocomplete.
@@ -118,17 +118,37 @@ public extension DiscordClientService {
     }
 }
 
+/// A channel's mute window: the duration the user picked, in seconds, and when it ends.
+/// A window of 0 with no end time means muted until the user turns it back on.
+public struct ChannelMuteWindow: Equatable, Sendable {
+    public var selectedTimeWindow: UInt64
+    public var endTime: Date?
+    public init(selectedTimeWindow: UInt64, endTime: Date?) {
+        self.selectedTimeWindow = selectedTimeWindow; self.endTime = endTime
+    }
+}
+
 public struct ChannelNotificationSettings: Equatable, Sendable {
     public var known: Bool
     public var messageNotifications: UInt64?
     public var muted: Bool?
+    public var muteWindow: ChannelMuteWindow?
+    public var suppressEveryone: Bool?
+    public var suppressRoles: Bool?
     public var guildMessageNotifications: UInt64?
     public var guildMuted: Bool?
+    public init(known: Bool, messageNotifications: UInt64?, muted: Bool?, muteWindow: ChannelMuteWindow? = nil,
+                suppressEveryone: Bool? = nil, suppressRoles: Bool? = nil,
+                guildMessageNotifications: UInt64?, guildMuted: Bool?) {
+        self.known = known; self.messageNotifications = messageNotifications; self.muted = muted
+        self.muteWindow = muteWindow; self.suppressEveryone = suppressEveryone; self.suppressRoles = suppressRoles
+        self.guildMessageNotifications = guildMessageNotifications; self.guildMuted = guildMuted
+    }
 }
 
 public extension DiscordClientService {
     func readChannelNotifications(guild: Snowflake, channel: Snowflake) async throws -> ChannelNotificationSettings { throw MessageSearchError.notImplemented }
-    func updateChannelNotifications(guild: Snowflake, channel: Snowflake, messageNotifications: UInt64?, muted: Bool?) async throws -> ChannelNotificationSettings { throw MessageSearchError.notImplemented }
+    func updateChannelNotifications(guild: Snowflake, channel: Snowflake, messageNotifications: UInt64?, muted: Bool?, muteWindow: ChannelMuteWindow? = nil, suppressEveryone: Bool? = nil, suppressRoles: Bool? = nil) async throws -> ChannelNotificationSettings { throw MessageSearchError.notImplemented }
 }
 
 /// A channel-scoped window, not an assertion that the whole guild is loaded.

@@ -223,10 +223,19 @@ it yet.
 `update_channel_notifications` now also takes `mute_config` (a `ChannelMuteConfig`
 record with `selected_time_window` and an ISO 8601 `end_time`), `suppress_everyone`
 and `suppress_roles`. An empty or control-character `end_time` is rejected locally,
-and `None` clears the window while keeping the override. The account projection still
-parses only `message_notifications` and `muted` back, so
-`ChannelNotificationSettingsView` is unchanged and the settings sheet cannot show or
-set a mute duration yet.
+and `None` clears the window while keeping the override. The account projection
+parses all three back into `ChannelNotificationSettingsView`.
+
+`ChannelNotificationsView` offers the mute durations Discord offers — 15 minutes,
+1 hour, 8 hours, 24 hours and until the user turns it back on — plus a reset that
+drops the channel override. A chosen duration sends its seconds with an `end_time`
+of now plus the window; the indefinite option sends a window of 0 with no end time.
+The core cannot send an explicit null `mute_config`, so the reset unmutes the channel
+and clears the window instead. The sheet shows the current window and its end time,
+and adds `@everyone` and role-mention suppression toggles that stay disabled while
+the channel is not muted. `ChannelMuteWindowTests` covers the mock round-trip, the
+malformed end time and the seconds each duration sends; the layout has not been
+checked visually.
 
 `MessageListPlan.unreadDividerIndex(items:lastRead:hasUnread:)` returns the row index
 of the first message newer than the channel's last-read message, and `nil` when the
