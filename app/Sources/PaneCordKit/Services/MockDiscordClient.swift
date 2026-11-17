@@ -187,7 +187,7 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
 
     public func members(guild: Snowflake) async throws -> [Member] {
         try await delay()
-        return world.members[guild] ?? []
+        return (world.members[guild] ?? []).map(applyingVoiceState)
     }
 
     public func guildRoles(guild: Snowflake) async throws -> [Role] {
@@ -412,13 +412,22 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     }
     private var voiceStates: [Snowflake: MockVoiceState] = [:]
     func mockVoiceState(_ user: Snowflake) -> MockVoiceState? { voiceStates[user] }
+    /// The world is immutable, so an applied voice state is layered on when a member is read.
+    private func applyingVoiceState(_ member: Member) -> Member {
+        guard let state = voiceStates[member.id] else { return member }
+        var member = member
+        if let mute = state.mute { member.isServerMuted = mute }
+        if let deaf = state.deaf { member.isServerDeafened = deaf }
+        return member
+    }
     public func setMemberVoiceState(guild: Snowflake, user: Snowflake, mute: Bool?, deaf: Bool?) async throws -> Member {
         try await delay()
         guard let member = world.members[guild]?.first(where: { $0.id == user }) else {
             throw DiscordServiceError.unknownChannel
         }
-        voiceStates[user] = MockVoiceState(mute: mute, deaf: deaf)
-        return member
+        let previous = voiceStates[user]
+        voiceStates[user] = MockVoiceState(mute: mute ?? previous?.mute, deaf: deaf ?? previous?.deaf)
+        return applyingVoiceState(member)
     }
     /// Voice occupancy per channel. The first voice channel of every guild starts with two
     /// participants so the panel has something to show; the join and leave helpers mutate it.

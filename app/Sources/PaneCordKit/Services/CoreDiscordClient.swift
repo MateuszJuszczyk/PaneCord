@@ -255,7 +255,8 @@ public actor CoreDiscordClient: DiscordClientService {
             Role(id: $0.id, name: $0.name ?? "Role", color: $0.color.flatMap { UInt32(exactly: $0) }.flatMap { $0 == 0 ? nil : $0 }, position: Int(clamping: $0.position ?? 0), isHoisted: $0.hoist ?? false, isMentionable: $0.mentionable ?? false, isManaged: $0.managed ?? false)
         }
         return Member(user: user, nickname: value.nick, roles: projectedRoles,
-                      timeoutUntil: value.timeoutUntil.flatMap(Self.isoDate))
+                      timeoutUntil: value.timeoutUntil.flatMap(Self.isoDate),
+                      isServerMuted: value.mute ?? false, isServerDeafened: value.deaf ?? false)
     }
 
     /// Discord sends ISO 8601 with fractional seconds; accept both forms.

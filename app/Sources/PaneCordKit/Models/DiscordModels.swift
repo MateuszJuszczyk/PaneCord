@@ -69,9 +69,15 @@ public struct Member: Identifiable, Hashable, Sendable {
     /// Set while the member is timed out. Only a member response carries it, so a
     /// directory projection reports nil even for a timed-out member.
     public var timeoutUntil: Date?
-    public init(user: User, nickname: String? = nil, roles: [Role], timeoutUntil: Date? = nil) {
+    /// Server mute and deafen as the member response reports them. A directory
+    /// projection does not carry either, so it reports false.
+    public var isServerMuted: Bool
+    public var isServerDeafened: Bool
+    public init(user: User, nickname: String? = nil, roles: [Role], timeoutUntil: Date? = nil,
+                isServerMuted: Bool = false, isServerDeafened: Bool = false) {
         self.user = user; self.nickname = nickname; self.roles = roles.sorted { $0.position > $1.position }
         self.timeoutUntil = timeoutUntil
+        self.isServerMuted = isServerMuted; self.isServerDeafened = isServerDeafened
     }
     public var displayName: String { nickname ?? user.displayName }
     public var colorRole: Role? { roles.first { $0.color != nil } }

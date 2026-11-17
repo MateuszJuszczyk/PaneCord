@@ -148,6 +148,18 @@ private struct MemberRow: View {
                 }
             }
             Spacer(minLength: 0)
+            if member.isServerMuted {
+                Image(systemName: "mic.slash.fill")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(.secondary)
+                    .help("Server muted")
+            }
+            if member.isServerDeafened {
+                Image(systemName: "ear.badge.waveform")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(.secondary)
+                    .help("Server deafened")
+            }
         }
         .opacity(offline && !hovering ? 0.7 : 1)
         .padding(.horizontal, 8)
@@ -171,10 +183,14 @@ private struct MemberRow: View {
             .disabled(member.id == model.currentUser?.id)
             Menu("Voice") {
                 Button("Server Mute") { confirmingServerMute = true }
+                    .disabled(member.isServerMuted)
                 Button("Server Deafen") { confirmingServerDeafen = true }
+                    .disabled(member.isServerDeafened)
                 Divider()
                 Button("Remove Server Mute") { Task { await applyVoiceState(mute: false, deaf: nil) } }
+                    .disabled(!member.isServerMuted)
                 Button("Remove Server Deafen") { Task { await applyVoiceState(mute: nil, deaf: false) } }
+                    .disabled(!member.isServerDeafened)
             }
             .disabled(member.id == model.currentUser?.id)
             Menu("Roles") {

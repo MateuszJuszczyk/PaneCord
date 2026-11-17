@@ -47,14 +47,15 @@ private struct VoiceFailingService: DiscordClientService {
         }
 
         let returned = try await mock.setMemberVoiceState(guild: guild.id, user: target.id, mute: true, deaf: nil)
-        #expect(returned == target)
+        #expect(returned.id == target.id)
+        #expect(returned.isServerMuted == true)
         let muted = await mock.mockVoiceState(target.id)
         #expect(muted?.mute == true)
         #expect(muted?.deaf == nil)
 
         _ = try await mock.setMemberVoiceState(guild: guild.id, user: target.id, mute: nil, deaf: true)
         let deafened = await mock.mockVoiceState(target.id)
-        #expect(deafened?.mute == nil)
+        #expect(deafened?.mute == true)
         #expect(deafened?.deaf == true)
 
         await #expect(throws: DiscordServiceError.unknownChannel) {
@@ -82,7 +83,8 @@ private struct VoiceFailingService: DiscordClientService {
         #expect(await model.setMemberVoiceState(member, mute: nil, deaf: true))
         #expect(model.memberLoadError == nil)
         let deafened = await mock.mockVoiceState(member.id)
-        #expect(deafened?.mute == nil)
+        // A deaf-only call must not clear the mute that is already applied.
+        #expect(deafened?.mute == true)
         #expect(deafened?.deaf == true)
     }
 
@@ -106,7 +108,8 @@ private struct VoiceFailingService: DiscordClientService {
         #expect(await model.setMemberVoiceState(member, mute: nil, deaf: true))
         #expect(await model.setMemberVoiceState(member, mute: nil, deaf: false))
         let undeafened = await mock.mockVoiceState(member.id)
-        #expect(undeafened?.mute == nil)
+        // The mute was cleared earlier and stays cleared; only the deafen flag moved.
+        #expect(undeafened?.mute == false)
         #expect(undeafened?.deaf == false)
     }
 
@@ -146,4 +149,33 @@ private struct VoiceFailingService: DiscordClientService {
         #expect(await model.setMemberVoiceState(member, mute: true, deaf: nil) == false)
         #expect(model.memberLoadError != nil)
     }
+}
+
+/// The member menu decides which voice actions to offer from these flags, so the mock has to
+/// report the state it just applied.
+@Test func appliedVoiceStateIsVisibleOnTheReturnedMember() async throws {
+    let mock = MockDiscordClient()
+    let me = try await mock.currentUser()
+    guard let guild = try await mock.guilds().flatMap(\.allGuilds).first else {
+        Issue.record("mock account has no guild")
+        return
+    }
+    guard let target = try await mock.members(guild: guild.id).first(where: { $0.id != me.id }) else {
+        Issue.record("mock guild has no other member")
+        return
+    }
+    #expect(target.isServerMuted == false)
+    #expect(target.isServerDeafened == false)
+
+    let muted = try await mock.setMemberVoiceState(guild: guild.id, user: target.id, mute: true, deaf: nil)
+    #expect(muted.isServerMuted == true)
+    #expect(muted.isServerDeafened == false)
+
+    let deafened = try await mock.setMemberVoiceState(guild: guild.id, user: target.id, mute: nil, deaf: true)
+    #expect(deafened.isServerMuted == true)
+    #expect(deafened.isServerDeafened == true)
+
+    let cleared = try await mock.setMemberVoiceState(guild: guild.id, user: target.id, mute: false, deaf: false)
+    #expect(cleared.isServerMuted == false)
+    #expect(cleared.isServerDeafened == false)
 }
