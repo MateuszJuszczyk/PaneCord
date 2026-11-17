@@ -398,6 +398,12 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     }
     public func banGuildMember(guild: Snowflake, user: Snowflake, deleteMessageSeconds: Int?) async throws { try await delay() }
     public func unbanGuildMember(guild: Snowflake, user: Snowflake) async throws { try await delay() }
+    public func guildBans(guild: Snowflake, limit: Int, before: Snowflake?) async throws -> [GuildBan] {
+        try await delay()
+        guard guild != 0 else { throw DiscordServiceError.unknownChannel }
+        let banned = world.users.filter { $0.id % 11 == 0 }.prefix(max(0, limit))
+        return banned.map { GuildBan(user: $0, reason: $0.id % 22 == 0 ? "Repeated spam" : nil) }
+    }
     public func editChannel(_ channel: Channel, name: String?, topic: String?, clearTopic: Bool, slowmode: Int?, nsfw: Bool?) async throws -> Channel {
         try await delay()
         var value = channel

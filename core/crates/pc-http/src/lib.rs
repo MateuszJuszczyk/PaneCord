@@ -291,6 +291,14 @@ pub struct GuildMember {
     pub user: Option<pc_model::User>,
 }
 
+/// One entry of `GET /guilds/{guild}/bans`.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct GuildBan {
+    pub user: pc_model::User,
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
 /// The profile payload used by the native profile card.
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct UserProfileResponse {
@@ -1029,6 +1037,26 @@ impl HttpClient {
         validate_id(user)?;
         self.request("GET", format!("/guilds/{guild}/members/{user}"), None)
             .await
+    }
+
+    /// One page of guild bans, newest first. `before` is the last user ID of the
+    /// previous page.
+    pub async fn guild_bans(
+        &self,
+        guild: u64,
+        limit: u32,
+        before: Option<u64>,
+    ) -> Result<Vec<GuildBan>, Error> {
+        validate_id(guild)?;
+        if !(1..=1000).contains(&limit) {
+            return Err(Error::InvalidLimit);
+        }
+        let mut path = format!("/guilds/{guild}/bans?limit={limit}");
+        if let Some(before) = before {
+            validate_id(before)?;
+            path.push_str(&format!("&before={before}"));
+        }
+        self.request("GET", path, None).await
     }
 
     /// Search guild members by name. Discord caps the result at 1000.
@@ -3425,6 +3453,43 @@ mod protection_tests {
                 .timeout_guild_member(5, 2, Some("a".repeat(65)))
                 .await,
             Err(Error::InvalidTimeout)
+        ));
+    }
+
+    #[tokio::test]
+    async fn guild_bans_page_with_a_before_cursor_and_validate_the_limit() {
+        let bans = json!([
+            {"user":{"id":"2","username":"two","global_name":"Two"},"reason":"spam"},
+            {"user":{"id":"3","username":"three"}}
+        ]);
+        let (client, fake) = client(vec![response(200, bans, &[])]);
+        let page = client.guild_bans(5, 100, Some(9)).await.unwrap();
+        assert_eq!(page.len(), 2);
+        assert_eq!(page[0].user.id.0, 2);
+        assert_eq!(page[0].reason.as_deref(), Some("spam"));
+        assert_eq!(page[1].reason, None);
+        {
+            let requests = fake.requests.lock().unwrap();
+            assert_eq!(
+                requests[0].1.url,
+                "https://discord.com/api/v9/guilds/5/bans?limit=100&before=9"
+            );
+        }
+        assert!(matches!(
+            client.guild_bans(5, 0, None).await,
+            Err(Error::InvalidLimit)
+        ));
+        assert!(matches!(
+            client.guild_bans(5, 1001, None).await,
+            Err(Error::InvalidLimit)
+        ));
+        assert!(matches!(
+            client.guild_bans(0, 100, None).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client.guild_bans(5, 100, Some(0)).await,
+            Err(Error::InvalidId)
         ));
     }
 

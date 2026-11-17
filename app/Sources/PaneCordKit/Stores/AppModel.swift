@@ -1007,13 +1007,25 @@ public final class AppModel {
         }
     }
 
-    /// Time a member out until `until`, or clear the timeout with nil.
-    @discardableResult
+    /// Time a member out until `until`, or clear the timeout with nil.    @discardableResult
     public func timeoutMember(_ member: Member, until: Date?) async -> Bool {
         guard case .guild(let guild) = scope, member.id != 0, member.id != currentUser?.id else { return false }
         do {
             _ = try await service.timeoutGuildMember(guild: guild, user: member.id, until: until)
             await refreshMembers()
+            return true
+        } catch {
+            memberLoadError = ServiceErrorMessage.text(error)
+            return false
+        }
+    }
+
+    /// Removes one ban. The caller owns the ban list, so this only reports success.
+    @discardableResult
+    public func unbanMember(guild: Snowflake, user: Snowflake) async -> Bool {
+        guard guild != 0, user != 0 else { return false }
+        do {
+            try await service.unbanGuildMember(guild: guild, user: user)
             return true
         } catch {
             memberLoadError = ServiceErrorMessage.text(error)

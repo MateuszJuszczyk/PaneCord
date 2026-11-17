@@ -530,6 +530,11 @@ extension CoreDiscordClient {
         guard guild != 0, user != 0 else { throw DiscordServiceError.unknownChannel }
         try await client.unbanGuildMember(guild: guild, user: user)
     }
+    public func guildBans(guild: Snowflake, limit: Int, before: Snowflake?) async throws -> [GuildBan] {
+        guard guild != 0 else { throw DiscordServiceError.unknownChannel }
+        let bans = try await client.guildBans(guild: guild, limit: UInt32(clamping: limit), before: before)
+        return bans.map { GuildBan(user: Self.user($0.user), reason: $0.reason) }
+    }
     public func editChannel(_ channel: Channel, name: String?, topic: String?, clearTopic: Bool, slowmode: Int?, nsfw: Bool?) async throws -> Channel {
         guard channel.id != 0, channel.guildID != 0, !(topic != nil && clearTopic),
               name != nil || topic != nil || clearTopic || slowmode != nil || nsfw != nil else {

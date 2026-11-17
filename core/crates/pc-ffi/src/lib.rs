@@ -1980,6 +1980,32 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// One page of guild bans, newest first. `before` is the last user ID of the
+    /// previous page.
+    pub async fn guild_bans(
+        &self,
+        guild: u64,
+        limit: u32,
+        before: Option<u64>,
+    ) -> Result<Vec<GuildBanView>, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.guild_bans(guild, limit, before)
+                .await
+                .map(|bans| {
+                    bans.into_iter()
+                        .map(|ban| GuildBanView {
+                            user: ban.user.into(),
+                            reason: ban.reason,
+                        })
+                        .collect()
+                })
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     /// Edit one guild channel's basic settings. `clear_topic` removes the topic.
     pub async fn edit_channel(
         &self,
@@ -2938,6 +2964,11 @@ fn project_relationships(snapshot: &pc_account::AccountSnapshot) -> Vec<AccountR
     result
 }
 
+#[derive(Clone, uniffi::Record)]
+pub struct GuildBanView {
+    pub user: AccountUser,
+    pub reason: Option<String>,
+}
 #[derive(Clone, uniffi::Record)]
 pub struct AccountUser {
     pub id: u64,

@@ -28,6 +28,7 @@ cancellation flag. Mutations are attempted once; transport ambiguity is not retr
 | Kick | `DELETE /guilds/{guild}/members/{user}` | non-zero IDs |
 | Member timeout | `PATCH /guilds/{guild}/members/{user}` (`communication_disabled_until`) | ISO 8601, 1–64 chars, no control characters |
 | Ban / unban | `PUT`/`DELETE /guilds/{guild}/bans/{user}` | timeout ≤ 604 800 s |
+| Ban list | `GET /guilds/{guild}/bans` | limit 1–1000, `before` non-zero |
 | Channel edit | `PATCH /channels/{id}` | name, topic ≤ 4096, slowmode ≤ 21 600 |
 | Channel create | `POST /guilds/{guild}/channels` | ordinary text/voice/category/announcement/forum kinds |
 | Channel delete | `DELETE /channels/{id}` | non-zero channel |
@@ -46,8 +47,8 @@ New `PaneClient` methods: `send_typing`, `set_message_pin`, `forward_message`,
 `invite_preview`, `join_invite`, `leave_guild`, `user_profile`, `create_group_dm`,
 `edit_group_dm`, `add_group_recipient`, `remove_group_recipient`, `leave_channel`,
 `guild_member`, `search_guild_members`, `modify_guild_member`, `kick_guild_member`,
-`timeout_guild_member`, `ban_guild_member`, `unban_guild_member`, `edit_channel`,
-`create_guild_channel`, `delete_channel`.
+`timeout_guild_member`, `ban_guild_member`, `unban_guild_member`, `guild_bans`,
+`edit_channel`, `create_guild_channel`, `delete_channel`.
 
 Group DM create/edit/leave and channel create/edit/delete update the local account
 projection and emit `PrivateChannelsChanged` or `ChannelsChanged`. Recipient
@@ -178,6 +179,10 @@ supports text, announcement, forum, voice and category kinds plus a category
 parent. Editing covers name, topic and NSFW; slowmode is left untouched because
 the projection does not carry it. The core/FFI enforce permissions and reject
 invalid changes; the sheet only validates local shape.
+
+The server menu also opens **Banned Members…**, which pages `GET /guilds/{guild}/bans`
+100 at a time with the last user ID as the cursor and unbans one row at a time after a
+confirmation. A full page offers **Load More**; a short page ends the list.
 
 Offline tests cover the AppModel calls and the fixture service counters. Live
 permission behavior and visuals remain unverified.

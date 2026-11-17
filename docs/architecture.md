@@ -340,3 +340,7 @@ Full guild member synchronization uses a one-slot opcode-8 request input in the 
 ### Member timeout (2026-11-17)
 
 `pc-http::timeout_guild_member` sends `PATCH /guilds/{guild}/members/{user}` with `communication_disabled_until` as ISO 8601, or an explicit `null` to clear it; an empty or oversized deadline is rejected locally as `Error::InvalidTimeout`. `pc-ffi` exposes `timeout_guild_member` and returns the projected `MemberView`, whose new `timeout_until` field is filled from the member response. The gateway member projection does not carry the field, so a directory member reports `None` even while timed out. `CoreDiscordClient` parses both ISO forms (with and without fractional seconds) into `Member.timeoutUntil`, `AppModel.timeoutMember` refreshes the directory after the call, and the member context menu offers 60 s to 4 weeks plus **Remove Timeout**.
+
+### Guild ban list (2026-11-17)
+
+`pc-http::guild_bans` reads `GET /guilds/{guild}/bans` with a 1–1000 limit and an optional `before` user ID, rejecting a zero cursor as `Error::InvalidId`. `pc-ffi` exposes `guild_bans` returning `GuildBanView { user, reason }`, and `CoreDiscordClient.guildBans` projects it into `GuildBan`. `BannedMembersView` pages 100 rows at a time, appends only unseen user IDs, and unbans one row at a time through `AppModel.unbanMember`, which removes the row on success and surfaces `memberLoadError` otherwise.

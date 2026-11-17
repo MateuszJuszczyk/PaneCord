@@ -180,6 +180,16 @@ public struct IncomingNotification: Hashable, Sendable {
     }
 }
 
+/// One entry of a guild's ban list.
+public struct GuildBan: Identifiable, Hashable, Sendable {
+    public var id: Snowflake { user.id }
+    public var user: User
+    public var reason: String?
+    public init(user: User, reason: String?) {
+        self.user = user; self.reason = reason
+    }
+}
+
 /// A resolved invite. Counts and inviter are optional because Discord omits them
 /// for expired or partially visible invites.
 public struct InvitePreview: Hashable, Sendable {
