@@ -1238,6 +1238,34 @@ impl HttpClient {
         .await
     }
 
+    /// Server-mute and/or server-deafen one member. At least one flag is required.
+    pub async fn set_member_voice_state(
+        &self,
+        guild: u64,
+        user: u64,
+        mute: Option<bool>,
+        deaf: Option<bool>,
+    ) -> Result<GuildMember, Error> {
+        validate_id(guild)?;
+        validate_id(user)?;
+        let mut body = serde_json::Map::new();
+        if let Some(mute) = mute {
+            body.insert("mute".into(), mute.into());
+        }
+        if let Some(deaf) = deaf {
+            body.insert("deaf".into(), deaf.into());
+        }
+        if body.is_empty() {
+            return Err(Error::InvalidChannelSettings);
+        }
+        self.request(
+            "PATCH",
+            format!("/guilds/{guild}/members/{user}"),
+            Some(serde_json::Value::Object(body).to_string().into_bytes()),
+        )
+        .await
+    }
+
     /// Read one user's profile, optionally scoped to a guild for server-specific
     /// nick, roles and bio. Mutual data is requested explicitly.
     pub async fn user_profile(
@@ -3496,6 +3524,69 @@ mod protection_tests {
                 .timeout_guild_member(5, 2, Some("a".repeat(65)))
                 .await,
             Err(Error::InvalidTimeout)
+        ));
+    }
+
+    #[tokio::test]
+    async fn member_voice_state_patches_only_the_supplied_flags() {
+        let member = json!({
+            "nick":"nick",
+            "roles":["7"],
+            "user":{"id":"2","username":"two"}
+        });
+        let (client, fake) = client(vec![
+            response(200, member.clone(), &[]),
+            response(200, member.clone(), &[]),
+            response(200, member, &[]),
+        ]);
+        client
+            .set_member_voice_state(5, 2, Some(true), None)
+            .await
+            .unwrap();
+        client
+            .set_member_voice_state(5, 2, None, Some(false))
+            .await
+            .unwrap();
+        let both = client
+            .set_member_voice_state(5, 2, Some(true), Some(true))
+            .await
+            .unwrap();
+        assert_eq!(both.user.as_ref().unwrap().id.0, 2);
+        {
+            let requests = fake.requests.lock().unwrap();
+            for (index, body) in [
+                json!({"mute":true}),
+                json!({"deaf":false}),
+                json!({"mute":true,"deaf":true}),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                assert_eq!(requests[index].1.method, "PATCH");
+                assert_eq!(
+                    requests[index].1.url,
+                    "https://discord.com/api/v9/guilds/5/members/2"
+                );
+                assert_eq!(
+                    serde_json::from_slice::<serde_json::Value>(
+                        requests[index].1.body.as_ref().unwrap()
+                    )
+                    .unwrap(),
+                    body
+                );
+            }
+        }
+        assert!(matches!(
+            client.set_member_voice_state(5, 2, None, None).await,
+            Err(Error::InvalidChannelSettings)
+        ));
+        assert!(matches!(
+            client.set_member_voice_state(0, 2, Some(true), None).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client.set_member_voice_state(5, 0, Some(true), None).await,
+            Err(Error::InvalidId)
         ));
     }
 

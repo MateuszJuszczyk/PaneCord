@@ -1950,6 +1950,28 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// Server-mute and/or server-deafen one member. At least one flag is required.
+    pub async fn set_member_voice_state(
+        &self,
+        guild: u64,
+        user: u64,
+        mute: Option<bool>,
+        deaf: Option<bool>,
+    ) -> Result<MemberView, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            let member = rest
+                .set_member_voice_state(guild, user, mute, deaf)
+                .await
+                .map_err(|error| rest_error(error, &changes))?;
+            project_fetched_member(guild, member).ok_or_else(|| CoreError::InvalidState {
+                message: "The member response did not include a user".into(),
+            })
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     /// Remove one member from a guild.
     pub async fn kick_guild_member(&self, guild: u64, user: u64) -> Result<(), CoreError> {
         let rest = self.rest_client()?;
