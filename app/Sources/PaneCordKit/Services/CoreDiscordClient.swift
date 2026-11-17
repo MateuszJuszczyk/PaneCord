@@ -351,6 +351,10 @@ public actor CoreDiscordClient: DiscordClientService {
     nonisolated static func sticker(_ s: StickerView) -> Sticker {
         Sticker(id: s.id, name: s.name, format: Sticker.Format(rawValue: Int(s.format)) ?? .unknown, url: s.url.flatMap(URL.init(string:)))
     }
+    nonisolated static func emoji(_ value: GuildEmojiView) -> CustomEmoji {
+        CustomEmoji(id: value.id, name: value.name, animated: value.animated,
+                    url: value.url.flatMap(URL.init(string:)), available: value.available)
+    }
 }
 
 extension CoreDiscordClient {
@@ -583,6 +587,18 @@ extension CoreDiscordClient {
         let values = positions.map { GuildRolePosition(id: $0.role, position: Int64($0.position)) }
         return try await client.modifyGuildRolePositions(guild: guild, positions: values).map(Self.role)
     }
+    public func createGuildEmoji(guild: Snowflake, name: String, image: String, roles: [Snowflake]?) async throws -> CustomEmoji {
+        guard guild != 0, !name.isEmpty, !image.isEmpty else { throw DiscordServiceError.unknownChannel }
+        return Self.emoji(try await client.createGuildEmoji(guild: guild, name: name, image: image, roles: roles))
+    }
+    public func modifyGuildEmoji(guild: Snowflake, emoji: Snowflake, name: String?, roles: [Snowflake]?) async throws -> CustomEmoji {
+        guard guild != 0, emoji != 0 else { throw DiscordServiceError.unknownChannel }
+        return Self.emoji(try await client.modifyGuildEmoji(guild: guild, emoji: emoji, name: name, roles: roles))
+    }
+    public func deleteGuildEmoji(guild: Snowflake, emoji: Snowflake) async throws {
+        guard guild != 0, emoji != 0 else { throw DiscordServiceError.unknownChannel }
+        try await client.deleteGuildEmoji(guild: guild, emoji: emoji)
+    }
     /// The core reports colour 0 for "no colour", which `Role` spells as nil.
     nonisolated static func role(_ value: GuildRoleView) -> Role {
         Role(id: value.id, name: value.name, color: value.color == 0 ? nil : UInt32(clamping: value.color),
@@ -638,10 +654,7 @@ extension CoreDiscordClient {
     }
     public func guildEmojis(guild: Snowflake) async throws -> [CustomEmoji] {
         guard guild != 0 else { throw DiscordServiceError.unknownChannel }
-        return try await client.guildEmojis(guild: guild).map { emoji in
-            CustomEmoji(id: emoji.id, name: emoji.name, animated: emoji.animated,
-                        url: emoji.url.flatMap(URL.init(string:)), available: emoji.available)
-        }
+        return try await client.guildEmojis(guild: guild).map(Self.emoji)
     }
     public func guildStickers(guild: Snowflake) async throws -> [Sticker] {
         guard guild != 0 else { throw DiscordServiceError.unknownChannel }

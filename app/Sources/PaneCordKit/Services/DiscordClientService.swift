@@ -77,6 +77,11 @@ public protocol DiscordClientService: Sendable {
     func deleteGuildRole(guild: Snowflake, role: Snowflake) async throws
     /// Reorder roles. The response is the guild's full role list.
     func modifyGuildRolePositions(guild: Snowflake, positions: [(role: Snowflake, position: Int)]) async throws -> [Role]
+    /// Upload one guild emoji. `image` is a base64 data URI.
+    func createGuildEmoji(guild: Snowflake, name: String, image: String, roles: [Snowflake]?) async throws -> CustomEmoji
+    /// Rename one guild emoji. At least one field must be set.
+    func modifyGuildEmoji(guild: Snowflake, emoji: Snowflake, name: String?, roles: [Snowflake]?) async throws -> CustomEmoji
+    func deleteGuildEmoji(guild: Snowflake, emoji: Snowflake) async throws
     func editChannel(_ channel: Channel, name: String?, topic: String?, clearTopic: Bool, slowmode: Int?, nsfw: Bool?) async throws -> Channel
     func createGuildChannel(guild: Snowflake, name: String, kind: ChannelKind, parent: Snowflake?, topic: String?) async throws -> Channel
     func deleteChannel(_ channel: Snowflake) async throws
@@ -114,6 +119,9 @@ public extension DiscordClientService {
     func modifyGuildRole(guild: Snowflake, role: Snowflake, name: String?, color: UInt32?, hoist: Bool?, mentionable: Bool?) async throws -> Role { throw MessageSearchError.notImplemented }
     func deleteGuildRole(guild: Snowflake, role: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func modifyGuildRolePositions(guild: Snowflake, positions: [(role: Snowflake, position: Int)]) async throws -> [Role] { throw MessageSearchError.notImplemented }
+    func createGuildEmoji(guild: Snowflake, name: String, image: String, roles: [Snowflake]?) async throws -> CustomEmoji { throw MessageSearchError.notImplemented }
+    func modifyGuildEmoji(guild: Snowflake, emoji: Snowflake, name: String?, roles: [Snowflake]?) async throws -> CustomEmoji { throw MessageSearchError.notImplemented }
+    func deleteGuildEmoji(guild: Snowflake, emoji: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func accountPresentation() async -> AccountPresentation? { nil }
     func knownUsers(ids: [Snowflake]) async -> [User] { [] }
     var loadsChannelsOnDemand: Bool { false }

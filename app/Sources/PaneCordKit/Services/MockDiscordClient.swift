@@ -532,12 +532,50 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     public func guildEmojis(guild: Snowflake) async throws -> [CustomEmoji] {
         try await delay()
         guard world.channels[guild] != nil else { throw DiscordServiceError.unknownChannel }
+        return emojis(guild: guild)
+    }
+
+    /// Emoji mutations layered over the seeded world, so an upload, rename or delete
+    /// stays observable through `guildEmojis`.
+    private var emojiOverrides: [Snowflake: [CustomEmoji]] = [:]
+    private var nextEmojiID: Snowflake = 0x0E00_0000_0000_0001
+    private func emojis(guild: Snowflake) -> [CustomEmoji] {
+        if let override = emojiOverrides[guild] { return override }
         return Self.mockEmojiNames.enumerated().map { index, name in
             let animated = index % 2 == 1
             return CustomEmoji(id: guild &+ UInt64(index + 1), name: name, animated: animated,
                                url: MockMedia.url("emoji", name, ["hue": "\(Double(index) / 6)", "animated": animated ? "1" : "0"]),
                                available: index != 2)
         }
+    }
+    public func createGuildEmoji(guild: Snowflake, name: String, image: String, roles: [Snowflake]?) async throws -> CustomEmoji {
+        try await delay()
+        guard guild != 0, world.channels[guild] != nil, !name.isEmpty, !image.isEmpty else {
+            throw DiscordServiceError.unknownChannel
+        }
+        nextEmojiID += 1
+        let animated = image.hasPrefix("data:image/gif")
+        let emoji = CustomEmoji(id: nextEmojiID, name: name, animated: animated,
+                                url: MockMedia.url("emoji", name, ["hue": "0.5", "animated": animated ? "1" : "0"]))
+        emojiOverrides[guild] = emojis(guild: guild) + [emoji]
+        return emoji
+    }
+    public func modifyGuildEmoji(guild: Snowflake, emoji: Snowflake, name: String?, roles: [Snowflake]?) async throws -> CustomEmoji {
+        try await delay()
+        guard guild != 0, emoji != 0, world.channels[guild] != nil else { throw DiscordServiceError.unknownChannel }
+        var list = emojis(guild: guild)
+        guard let index = list.firstIndex(where: { $0.id == emoji }) else { throw DiscordServiceError.unknownChannel }
+        if let name { list[index].name = name }
+        emojiOverrides[guild] = list
+        return list[index]
+    }
+    public func deleteGuildEmoji(guild: Snowflake, emoji: Snowflake) async throws {
+        try await delay()
+        guard guild != 0, emoji != 0, world.channels[guild] != nil else { throw DiscordServiceError.unknownChannel }
+        var list = emojis(guild: guild)
+        guard let index = list.firstIndex(where: { $0.id == emoji }) else { throw DiscordServiceError.unknownChannel }
+        list.remove(at: index)
+        emojiOverrides[guild] = list
     }
 
     public func guildStickers(guild: Snowflake) async throws -> [Sticker] {
