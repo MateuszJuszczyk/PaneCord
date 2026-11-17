@@ -562,6 +562,33 @@ extension CoreDiscordClient {
             },
             users: page.users.map(Self.user))
     }
+    public func createGuildRole(guild: Snowflake, name: String?, color: UInt32?, hoist: Bool?, mentionable: Bool?) async throws -> Role {
+        guard guild != 0 else { throw DiscordServiceError.unknownChannel }
+        return Self.role(try await client.createGuildRole(guild: guild, name: name, color: color.map(UInt64.init),
+                                                          hoist: hoist, mentionable: mentionable))
+    }
+    public func modifyGuildRole(guild: Snowflake, role: Snowflake, name: String?, color: UInt32?, hoist: Bool?, mentionable: Bool?) async throws -> Role {
+        guard guild != 0, role != 0 else { throw DiscordServiceError.unknownChannel }
+        return Self.role(try await client.modifyGuildRole(guild: guild, role: role, name: name, color: color.map(UInt64.init),
+                                                          hoist: hoist, mentionable: mentionable))
+    }
+    public func deleteGuildRole(guild: Snowflake, role: Snowflake) async throws {
+        guard guild != 0, role != 0 else { throw DiscordServiceError.unknownChannel }
+        try await client.deleteGuildRole(guild: guild, role: role)
+    }
+    public func modifyGuildRolePositions(guild: Snowflake, positions: [(role: Snowflake, position: Int)]) async throws -> [Role] {
+        guard guild != 0, !positions.isEmpty, positions.allSatisfy({ $0.role != 0 }) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        let values = positions.map { GuildRolePosition(id: $0.role, position: Int64($0.position)) }
+        return try await client.modifyGuildRolePositions(guild: guild, positions: values).map(Self.role)
+    }
+    /// The core reports colour 0 for "no colour", which `Role` spells as nil.
+    nonisolated static func role(_ value: GuildRoleView) -> Role {
+        Role(id: value.id, name: value.name, color: value.color == 0 ? nil : UInt32(clamping: value.color),
+             position: Int(clamping: value.position), isHoisted: value.hoist,
+             isMentionable: value.mentionable, isManaged: value.managed)
+    }
     public func editChannel(_ channel: Channel, name: String?, topic: String?, clearTopic: Bool, slowmode: Int?, nsfw: Bool?) async throws -> Channel {
         guard channel.id != 0, channel.guildID != 0, !(topic != nil && clearTopic),
               name != nil || topic != nil || clearTopic || slowmode != nil || nsfw != nil else {

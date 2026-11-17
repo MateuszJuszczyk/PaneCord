@@ -70,6 +70,13 @@ public protocol DiscordClientService: Sendable {
     func guildBans(guild: Snowflake, limit: Int, before: Snowflake?) async throws -> [GuildBan]
     /// One page of the guild audit log, newest first. `before` is the last entry ID of the previous page.
     func guildAuditLog(guild: Snowflake, limit: Int, before: Snowflake?) async throws -> AuditLogPage
+    /// Create one guild role. Every field is optional.
+    func createGuildRole(guild: Snowflake, name: String?, color: UInt32?, hoist: Bool?, mentionable: Bool?) async throws -> Role
+    /// Modify one guild role. At least one field must be set.
+    func modifyGuildRole(guild: Snowflake, role: Snowflake, name: String?, color: UInt32?, hoist: Bool?, mentionable: Bool?) async throws -> Role
+    func deleteGuildRole(guild: Snowflake, role: Snowflake) async throws
+    /// Reorder roles. The response is the guild's full role list.
+    func modifyGuildRolePositions(guild: Snowflake, positions: [(role: Snowflake, position: Int)]) async throws -> [Role]
     func editChannel(_ channel: Channel, name: String?, topic: String?, clearTopic: Bool, slowmode: Int?, nsfw: Bool?) async throws -> Channel
     func createGuildChannel(guild: Snowflake, name: String, kind: ChannelKind, parent: Snowflake?, topic: String?) async throws -> Channel
     func deleteChannel(_ channel: Snowflake) async throws
@@ -103,6 +110,10 @@ public extension DiscordClientService {
     func createThread(from message: Message, parent: Channel, name: String) async throws -> Channel { throw MessageSearchError.notImplemented }
     func pins(channel: Snowflake) async throws -> [Message] { throw MessageSearchError.notImplemented }
     func setMemberVoiceState(guild: Snowflake, user: Snowflake, mute: Bool?, deaf: Bool?) async throws -> Member { throw MessageSearchError.notImplemented }
+    func createGuildRole(guild: Snowflake, name: String?, color: UInt32?, hoist: Bool?, mentionable: Bool?) async throws -> Role { throw MessageSearchError.notImplemented }
+    func modifyGuildRole(guild: Snowflake, role: Snowflake, name: String?, color: UInt32?, hoist: Bool?, mentionable: Bool?) async throws -> Role { throw MessageSearchError.notImplemented }
+    func deleteGuildRole(guild: Snowflake, role: Snowflake) async throws { throw MessageSearchError.notImplemented }
+    func modifyGuildRolePositions(guild: Snowflake, positions: [(role: Snowflake, position: Int)]) async throws -> [Role] { throw MessageSearchError.notImplemented }
     func accountPresentation() async -> AccountPresentation? { nil }
     func knownUsers(ids: [Snowflake]) async -> [User] { [] }
     var loadsChannelsOnDemand: Bool { false }
