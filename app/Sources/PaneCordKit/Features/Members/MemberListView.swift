@@ -177,6 +177,25 @@ private struct MemberRow: View {
                 Button("Remove Server Deafen") { Task { await applyVoiceState(mute: nil, deaf: false) } }
             }
             .disabled(member.id == model.currentUser?.id)
+            Menu("Roles") {
+                let assignable = model.assignableRoles(guild: guildID)
+                if assignable.isEmpty {
+                    Button("No assignable roles") {}.disabled(true)
+                } else {
+                    ForEach(assignable) { role in
+                        Button {
+                            toggleRole(role)
+                        } label: {
+                            if hasRole(role) {
+                                Label(role.name, systemImage: "checkmark")
+                            } else {
+                                Text(role.name)
+                            }
+                        }
+                    }
+                }
+            }
+            .disabled(member.id == model.currentUser?.id)
             Divider()
             Button("Kick Member", systemImage: "person.badge.minus", role: .destructive) {
                 confirmingKick = true
@@ -236,6 +255,30 @@ private struct MemberRow: View {
             Text("They stay in voice channels but cannot hear anyone until undeafened.")
         }
         .accessibilityElement(children: .contain)
+    }
+
+    private var guildID: Snowflake {
+        if case .guild(let id) = model.scope { id } else { 0 }
+    }
+
+    private func hasRole(_ role: Role) -> Bool {
+        member.roles.contains { $0.id == role.id }
+    }
+
+    /// Adds or removes one role, sending the member's whole set because the service
+    /// replaces it rather than patching a single entry.
+    private func toggleRole(_ role: Role) {
+        timeoutNotice = nil
+        var next = Set(member.roles.map(\.id))
+        let adding = !next.contains(role.id)
+        if adding { next.insert(role.id) } else { next.remove(role.id) }
+        Task {
+            guard await model.setMemberRoles(member, roles: Array(next)) else {
+                timeoutNotice = model.memberLoadError ?? "The roles could not be changed."
+                return
+            }
+            timeoutNotice = adding ? "Added \(role.name)." : "Removed \(role.name)."
+        }
     }
 
     private func saveNickname() {

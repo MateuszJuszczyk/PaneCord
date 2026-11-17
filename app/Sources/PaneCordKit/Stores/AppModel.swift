@@ -508,6 +508,13 @@ public final class AppModel {
         rolesByGuild[guild] = roles.sorted { $0.position > $1.position }
     }
 
+    /// Roles a member can be given: everything except @everyone, which carries the guild
+    /// ID, and integration-managed roles. Reads the cache `loadRoles` fills, so opening
+    /// the member menu never refetches.
+    public func assignableRoles(guild: Snowflake) -> [Role] {
+        (rolesByGuild[guild] ?? []).filter { $0.id != guild && !$0.isManaged }
+    }
+
     /// Categories in order, each with its visible children. Uncategorized channels use a nil category.
     public func sidebarSections(guild: Snowflake) -> [(category: Channel?, channels: [Channel])] {
         let all = (channelsByGuild[guild] ?? []).sorted { $0.position < $1.position }
@@ -1018,6 +1025,30 @@ public final class AppModel {
         do {
             let updated = try await service.modifyGuildMember(guild: guild, user: member.id,
                                                               nick: nick, clearNick: clearNick, roles: nil)
+            if var members = membersByGuild[guild], let index = members.firstIndex(where: { $0.id == updated.id }) {
+                members[index] = updated
+                membersByGuild[guild] = members
+            }
+            if var presentation = memberPresentation,
+               let index = presentation.members.firstIndex(where: { $0.id == updated.id }) {
+                presentation.members[index] = updated
+                memberPresentation = presentation
+            }
+            return true
+        } catch {
+            memberLoadError = ServiceErrorMessage.text(error)
+            return false
+        }
+    }
+
+    /// Replaces a member's role set. The caller passes the whole set, so adding and
+    /// removing a role are the same call.
+    @discardableResult
+    public func setMemberRoles(_ member: Member, roles: [Snowflake]) async -> Bool {
+        guard case .guild(let guild) = scope, member.id != 0, member.id != currentUser?.id else { return false }
+        do {
+            let updated = try await service.modifyGuildMember(guild: guild, user: member.id,
+                                                              nick: nil, clearNick: false, roles: roles)
             if var members = membersByGuild[guild], let index = members.firstIndex(where: { $0.id == updated.id }) {
                 members[index] = updated
                 membersByGuild[guild] = members
