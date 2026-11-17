@@ -223,6 +223,11 @@ public final class AppSession {
             case .typingState(let channel, let generation, let updates):
                 guard client?.channelTypingGeneration(channel: channel) == generation else { continue }
                 model.receiveTypingChanges(channel: channel, started: updates.filter(\.active).map(\.user), stopped: updates.filter { !$0.active }.map(\.user))
+            case .notification(let event):
+                model.handleNotification(IncomingNotification(
+                    channel: event.channel, message: event.message, guild: event.guild,
+                    authorID: event.author, authorName: event.authorName, content: event.content,
+                    mentionsMe: event.mentionsMe, isDM: event.isDm))
             case .messages(let channel, let ops):
                 guard channel == model.selectedChannelID else { continue }
                 model.selectedTimeline?.apply(ops.compactMap { op in

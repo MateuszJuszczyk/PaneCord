@@ -291,6 +291,7 @@ public final class AppModel {
 
     public func bootstrap() async {
         guard !isBootstrapping else { return }
+        NotificationService.shared.requestAuthorization()
         isBootstrapping = true
         loadError = nil
         defer { isBootstrapping = false }
@@ -1027,6 +1028,12 @@ public final class AppModel {
         } catch {
             loadError = ServiceErrorMessage.text(error)
         }
+    }
+
+    /// Called for every core notification candidate. Foreground suppression and
+    /// the local enable switch are applied by `NotificationService`.
+    public func handleNotification(_ event: IncomingNotification) {
+        NotificationService.shared.post(event, selectedChannel: selectedChannelID)
     }
 
     private func markRead(_ channel: Snowflake) {

@@ -43,6 +43,18 @@ pub struct TypingUpdate {
     pub user: u64,
     pub active: bool,
 }
+/// A bounded message notification for the native notification center.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Notification {
+    pub channel: u64,
+    pub message: u64,
+    pub guild: Option<u64>,
+    pub author: u64,
+    pub author_name: String,
+    pub content: String,
+    pub mentions_me: bool,
+    pub is_dm: bool,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Change {
@@ -82,6 +94,9 @@ pub enum Change {
         channel: u64,
         generation: u64,
         updates: Vec<TypingUpdate>,
+    },
+    Notification {
+        event: Notification,
     },
     TokenRefreshed {
         token: String,
@@ -290,6 +305,16 @@ impl ChangeHub {
                         channel,
                         users: unique,
                     });
+                }
+            }
+            Change::Notification { .. } => {
+                if s.pending
+                    .iter()
+                    .filter(|c| matches!(c, Change::Notification { .. }))
+                    .count()
+                    < 64
+                {
+                    s.pending.push(change);
                 }
             }
             Change::TokenRefreshed { .. } => {
@@ -727,5 +752,30 @@ mod typing_state_tests {
         hub.clear_typing(3);
         hub.reset_epoch(|_, _| {});
         assert_eq!(hub.next().await.unwrap().changes, vec![Change::Reset]);
+    }
+
+    #[tokio::test]
+    async fn notifications_are_bounded_and_preserved() {
+        let hub = ChangeHub::default();
+        for id in 0..100 {
+            hub.push(Change::Notification {
+                event: Notification {
+                    channel: 1,
+                    message: id,
+                    guild: None,
+                    author: 2,
+                    author_name: "two".into(),
+                    content: "hi".into(),
+                    mentions_me: true,
+                    is_dm: true,
+                },
+            });
+        }
+        let batch = hub.next().await.unwrap();
+        assert_eq!(batch.changes.len(), 64);
+        assert!(matches!(
+            batch.changes.last(),
+            Some(Change::Notification { event }) if event.message == 63
+        ));
     }
 }

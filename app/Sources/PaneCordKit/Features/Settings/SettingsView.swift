@@ -5,9 +5,26 @@ public struct SettingsView: View {
     public var body: some View {
         TabView {
             Tab("Appearance", systemImage: "paintpalette") { AppearancePane() }
+            Tab("Notifications", systemImage: "bell") { NotificationsPane() }
             Tab("About", systemImage: "info.circle") { AboutPane() }
         }
         .frame(width: 560)
+    }
+}
+
+private struct NotificationsPane: View {
+    @AppStorage("PaneCordDesktopNotifications") private var enabled = true
+
+    var body: some View {
+        Form {
+            Section("Desktop notifications") {
+                Toggle("Show notifications for mentions and direct messages", isOn: $enabled)
+                Text("Notifications are suppressed for the channel you are currently reading while PaneCord is active. Permission is requested from macOS on first launch.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .frame(height: 220)
     }
 }
 

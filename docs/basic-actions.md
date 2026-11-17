@@ -113,3 +113,18 @@ New:
 Still open: macOS notifications (needs a core event for messages outside the open
 channel), full member synchronization, Rust markdown AST, SQLite cache, and UI for
 channel management/moderation.
+
+## Native notifications (2026-11-17)
+
+`pc-store::Change::Notification` carries a bounded event for every incoming
+`MESSAGE_CREATE` that is not authored by the current user: channel, message,
+optional guild, author ID/name, a 200-character control-free content preview,
+`mentions_me` and `is_dm`. The hub keeps at most 64 pending notifications.
+
+Swift maps the event to `IncomingNotification` and `NotificationService` applies
+the policy: desktop notifications must be enabled, the message must be a DM or a
+mention, and the currently selected channel is suppressed while the app is
+active. The body is spoiler-redacted. Clicking a notification opens the channel
+and jumps to the message. Settings → Notifications exposes the enable switch.
+Authorization is requested once after login; tests without an app bundle skip
+the system notification center.

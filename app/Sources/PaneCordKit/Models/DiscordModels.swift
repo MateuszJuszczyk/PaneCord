@@ -159,6 +159,23 @@ public struct PrivateChannel: Identifiable, Hashable, Sendable {
     public var displayName: String { name ?? recipients.map(\.displayName).joined(separator: ", ") }
 }
 
+/// A bounded incoming-message notification from the core.
+public struct IncomingNotification: Hashable, Sendable {
+    public var channel: Snowflake
+    public var message: Snowflake
+    public var guild: Snowflake?
+    public var authorID: Snowflake
+    public var authorName: String
+    public var content: String
+    public var mentionsMe: Bool
+    public var isDM: Bool
+    public init(channel: Snowflake, message: Snowflake, guild: Snowflake?, authorID: Snowflake,
+                authorName: String, content: String, mentionsMe: Bool, isDM: Bool) {
+        self.channel = channel; self.message = message; self.guild = guild; self.authorID = authorID
+        self.authorName = authorName; self.content = content; self.mentionsMe = mentionsMe; self.isDM = isDM
+    }
+}
+
 /// A resolved invite. Counts and inviter are optional because Discord omits them
 /// for expired or partially visible invites.
 public struct InvitePreview: Hashable, Sendable {

@@ -100,3 +100,18 @@ import Testing
     model.setDraft(String(repeating: "x", count: 5_000), for: 3)
     #expect(model.draft(for: 3).count == 4_000)
 }
+
+@Test func notificationPolicyRequiresMentionOrDMAndSuppressesForeground() {
+    let dm = IncomingNotification(channel: 1, message: 10, guild: nil, authorID: 2,
+                                  authorName: "two", content: "hi", mentionsMe: false, isDM: true)
+    #expect(NotificationService.shouldDeliver(dm, selectedChannel: nil, enabled: true, appActive: false))
+    #expect(!NotificationService.shouldDeliver(dm, selectedChannel: 1, enabled: true, appActive: true))
+    #expect(NotificationService.shouldDeliver(dm, selectedChannel: 2, enabled: true, appActive: true))
+    let guild = IncomingNotification(channel: 3, message: 11, guild: 4, authorID: 2,
+                                     authorName: "two", content: "hi", mentionsMe: false, isDM: false)
+    #expect(!NotificationService.shouldDeliver(guild, selectedChannel: nil, enabled: true, appActive: false))
+    let mention = IncomingNotification(channel: 3, message: 11, guild: 4, authorID: 2,
+                                       authorName: "two", content: "hi", mentionsMe: true, isDM: false)
+    #expect(NotificationService.shouldDeliver(mention, selectedChannel: nil, enabled: true, appActive: false))
+    #expect(!NotificationService.shouldDeliver(mention, selectedChannel: nil, enabled: false, appActive: false))
+}

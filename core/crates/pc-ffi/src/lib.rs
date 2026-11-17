@@ -152,6 +152,17 @@ pub struct TypingStateUpdate {
     pub user: u64,
     pub active: bool,
 }
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct NotificationView {
+    pub channel: u64,
+    pub message: u64,
+    pub guild: Option<u64>,
+    pub author: u64,
+    pub author_name: String,
+    pub content: String,
+    pub mentions_me: bool,
+    pub is_dm: bool,
+}
 
 #[derive(Clone, Debug, PartialEq, uniffi::Enum)]
 pub enum Change {
@@ -191,6 +202,9 @@ pub enum Change {
         channel: u64,
         generation: u64,
         updates: Vec<TypingStateUpdate>,
+    },
+    Notification {
+        event: NotificationView,
     },
     TokenRefreshed {
         token: String,
@@ -902,6 +916,16 @@ impl PaneClient {
                     Event::Dispatch(payload) => {
                         if let Some(kind) = payload.t.as_deref() {
                             voice.dispatch(kind, &payload.d);
+                            let is_dm = payload
+                                .d
+                                .get("channel_id")
+                                .and_then(serde_json::Value::as_str)
+                                .is_some_and(|id| account.has_private_channel(id));
+                            if let Some(event) =
+                                notification_event(kind, &payload.d, navigation.user_id(), is_dm)
+                            {
+                                hub.push(pc_store::Change::Notification { event });
+                            }
                             let changed_guild = channel_change_guild(&account, kind, &payload.d);
                             let narrow = account_delta(&account, kind, &payload.d);
                             let applied = account.apply_dispatch(kind, payload.d.clone()).is_ok();
@@ -2790,6 +2814,63 @@ fn account_delta(
     changes
 }
 
+fn notification_event(
+    kind: &str,
+    data: &serde_json::Value,
+    own: Option<u64>,
+    is_dm: bool,
+) -> Option<pc_store::Notification> {
+    if kind != "MESSAGE_CREATE" {
+        return None;
+    }
+    fn id(value: &serde_json::Value, key: &str) -> Option<u64> {
+        value.get(key)?.as_str()?.parse().ok()
+    }
+    let message = id(data, "id")?;
+    let channel = id(data, "channel_id")?;
+    let author = data.get("author")?;
+    let author_id = id(author, "id")?;
+    if own == Some(author_id) {
+        return None;
+    }
+    let author_name: String = author
+        .get("global_name")
+        .and_then(serde_json::Value::as_str)
+        .or_else(|| author.get("username").and_then(serde_json::Value::as_str))
+        .unwrap_or("Unknown user")
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(80)
+        .collect();
+    let mentions_me = data
+        .get("mention_everyone")
+        .and_then(serde_json::Value::as_bool)
+        == Some(true)
+        || data
+            .get("mentions")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|users| users.iter().any(|user| id(user, "id") == own));
+    let content: String = data
+        .get("content")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("")
+        .chars()
+        .map(|c| if c == '\n' || c == '\r' { ' ' } else { c })
+        .filter(|c| !c.is_control())
+        .take(200)
+        .collect();
+    Some(pc_store::Notification {
+        channel,
+        message,
+        guild: id(data, "guild_id"),
+        author: author_id,
+        author_name,
+        content,
+        mentions_me,
+        is_dm,
+    })
+}
+
 fn typing_state_change(
     kind: &str,
     data: &serde_json::Value,
@@ -3985,6 +4066,49 @@ mod tests {
     }
 
     #[test]
+    fn notification_events_skip_self_and_track_dm_and_mentions() {
+        let base = serde_json::json!({
+            "id":"10","channel_id":"20","guild_id":"30",
+            "author":{"id":"2","username":"two"},
+            "content":"hello\nworld",
+            "mentions":[]
+        });
+        let event = notification_event("MESSAGE_CREATE", &base, Some(1), false).unwrap();
+        assert_eq!(
+            (event.channel, event.message, event.guild),
+            (20, 10, Some(30))
+        );
+        assert_eq!(event.author, 2);
+        assert_eq!(event.author_name, "two");
+        assert_eq!(event.content, "hello world");
+        assert!(!event.mentions_me);
+        assert!(!event.is_dm);
+        let mut mention = base.clone();
+        mention["mentions"] = serde_json::json!([{"id":"1"}]);
+        assert!(
+            notification_event("MESSAGE_CREATE", &mention, Some(1), true)
+                .unwrap()
+                .mentions_me
+        );
+        assert!(
+            notification_event("MESSAGE_CREATE", &mention, Some(1), true)
+                .unwrap()
+                .is_dm
+        );
+        let mut everyone = base.clone();
+        everyone["mention_everyone"] = serde_json::json!(true);
+        assert!(
+            notification_event("MESSAGE_CREATE", &everyone, Some(1), false)
+                .unwrap()
+                .mentions_me
+        );
+        let mut own = base.clone();
+        own["author"]["id"] = serde_json::json!("1");
+        assert!(notification_event("MESSAGE_CREATE", &own, Some(1), false).is_none());
+        assert!(notification_event("MESSAGE_UPDATE", &base, Some(1), false).is_none());
+    }
+
+    #[test]
     fn typing_dispatch_distinguishes_create_from_edit_and_excludes_self() {
         let open = std::collections::HashMap::from([(3, 7)]);
         let start = serde_json::json!({"channel_id":"3","user_id":"2"});
@@ -4742,6 +4866,18 @@ fn convert_change(v: pc_store::Change, p: &Projector<'_>) -> Change {
                     active: v.active,
                 })
                 .collect(),
+        },
+        pc_store::Change::Notification { event } => Change::Notification {
+            event: NotificationView {
+                channel: event.channel,
+                message: event.message,
+                guild: event.guild,
+                author: event.author,
+                author_name: event.author_name,
+                content: event.content,
+                mentions_me: event.mentions_me,
+                is_dm: event.is_dm,
+            },
         },
         pc_store::Change::TokenRefreshed { token } => Change::TokenRefreshed { token },
         pc_store::Change::SessionInvalid { reason } => Change::SessionInvalid { reason },
