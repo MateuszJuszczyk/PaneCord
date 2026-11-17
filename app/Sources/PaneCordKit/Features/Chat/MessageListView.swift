@@ -14,6 +14,9 @@ struct MessageListView: NSViewRepresentable {
     var bottomInset: CGFloat
     var actions: RowActions
     var focus: ChannelTimeline.Focus? = nil
+    /// Last-read message id for this channel; nil when read state is unknown.
+    var lastReadID: Snowflake? = nil
+    var hasUnread: Bool = false
     var onNearTop: () -> Void
     var onVisibleNewest: (Snowflake?, NSWindow?) -> Void = { _, _ in }
 
@@ -27,7 +30,7 @@ struct MessageListView: NSViewRepresentable {
         controller.onVisibleNewest = onVisibleNewest
         controller.actions = actions
         controller.actions.spoilers.didReveal = { [weak controller] in controller?.spoilerDidReveal() }
-        controller.update(channelID: channelID, items: items, revision: revision, change: change, rowContext: self.context, topInset: topInset, bottomInset: bottomInset)
+        controller.update(channelID: channelID, items: items, revision: revision, change: change, rowContext: self.context, topInset: topInset, bottomInset: bottomInset, lastReadID: lastReadID, hasUnread: hasUnread)
         controller.focusMessage(focus)
         controller.queueVisibilityReport()
     }
@@ -55,6 +58,8 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     var onVisibleNewest: (Snowflake?, NSWindow?) -> Void = { _, _ in }
 
     private(set) var items: [TimelineItem] = []
+    /// Row that carries the unread divider above its content; nil when there is none.
+    private(set) var dividerIndex: Int?
     private var channelID: Snowflake?
     private var revision = -1
     private var rowContext: RowContext?
@@ -67,7 +72,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     private var isAdjusting = false
     private var isAnimatingToBottom = false
 
-    private struct HeightKey: Hashable { let id: TimelineItem.ID; let revision: Int; let layout: Density; let width: CGFloat }
+    private struct HeightKey: Hashable { let id: TimelineItem.ID; let revision: Int; let layout: Density; let width: CGFloat; let divider: Bool }
     private var rowVersions: [TimelineItem.ID: Int] = [:]
     var retainedHeightCount: Int { heights.count + staleHeights.count }
     private var heights: [TimelineItem.ID: (key: HeightKey, height: CGFloat)] = [:]
@@ -143,12 +148,14 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
 
     // MARK: Updates
 
-    func update(channelID newChannel: Snowflake, items newItems: [TimelineItem], revision newRevision: Int, change: TimelineChange, rowContext newContext: RowContext, topInset newTop: CGFloat, bottomInset newInset: CGFloat) {
+    func update(channelID newChannel: Snowflake, items newItems: [TimelineItem], revision newRevision: Int, change: TimelineChange, rowContext newContext: RowContext, topInset newTop: CGFloat, bottomInset newInset: CGFloat, lastReadID: Snowflake? = nil, hasUnread: Bool = false) {
         let trace = PerformanceTrace.begin(.tableUpdate)
         defer { PerformanceTrace.end(.tableUpdate, trace) }
         let contextChanged = rowContext != newContext
         let layoutChanged = rowContext?.layoutKey != newContext.layoutKey
         rowContext = newContext
+        let divider = MessageListPlan.unreadDividerIndex(items: newItems, lastRead: lastReadID, hasUnread: hasUnread)
+        let dividerChanged = divider != dividerIndex
         if newInset != bottomInset || newTop != topInset {
             bottomInset = newInset
             topInset = newTop
@@ -166,6 +173,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
             channelID = newChannel
             revision = newRevision
             items = newItems
+            dividerIndex = divider
             rowVersions = Dictionary(newItems.map { ($0.id, 0) }, uniquingKeysWith: { first, _ in first })
             heights.removeAll()
             staleHeights.removeAll()
@@ -180,6 +188,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
             if layoutChanged {
                 let atBottom = pinnedToBottom
                 let anchor = captureAnchor()
+                dividerIndex = divider
                 heights.removeAll()
                 staleHeights.removeAll()
                 reloadTable()
@@ -188,10 +197,17 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
             } else if contextChanged {
                 let atBottom = pinnedToBottom
                 let anchor = captureAnchor()
+                dividerIndex = divider
                 heights.removeAll()
                 staleHeights.removeAll()
                 reloadVisibleCells()
                 tableView.noteHeightOfRows(withIndexesChanged: IndexSet(items.indices))
+                applyInsets()
+                if atBottom { scrollToBottom(animated: false) } else { restore(anchor) }
+            } else if dividerChanged {
+                let atBottom = pinnedToBottom
+                let anchor = captureAnchor()
+                setDivider(divider)
                 applyInsets()
                 if atBottom { scrollToBottom(animated: false) } else { restore(anchor) }
             }
@@ -246,6 +262,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         } else {
             reloadTable()
         }
+        if dividerChanged { setDivider(divider) }
         applyInsets()
 
         switch change {
@@ -264,6 +281,29 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         let trace = PerformanceTrace.begin(.tableReload)
         defer { PerformanceTrace.end(.tableReload, trace) }
         tableView.reloadData()
+    }
+
+    /// The divider is drawn inside the first unread row, so only the rows that gained or lost
+    /// it need a fresh height; every other row keeps its cached measurement.
+    private func setDivider(_ index: Int?) {
+        let rows = IndexSet([dividerIndex, index].compactMap { $0 }.filter { $0 < items.count })
+        dividerIndex = index
+        guard !rows.isEmpty else { return }
+        for row in rows { heights.removeValue(forKey: items[row].id) }
+        tableView.noteHeightOfRows(withIndexesChanged: rows)
+    }
+
+    /// A row is its message plus, for the first unread one, the divider above it. Keeping the
+    /// divider inside the row leaves row identity, heights and the scroll anchor untouched.
+    @ViewBuilder private func rowView(_ row: Int, context: RowContext) -> some View {
+        if row == dividerIndex {
+            VStack(spacing: 0) {
+                UnreadDivider(accent: context.accent)
+                MessageRowView(item: items[row], context: context, actions: actions)
+            }
+        } else {
+            MessageRowView(item: items[row], context: context, actions: actions)
+        }
     }
 
     private func reloadVisibleCells() {
@@ -467,11 +507,11 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
             heights.removeAll(keepingCapacity: true)
             measuredWidth = width
         }
-        let key = HeightKey(id: items[row].id, revision: rowVersions[items[row].id] ?? 0, layout: rowContext.layoutKey, width: width)
+        let key = HeightKey(id: items[row].id, revision: rowVersions[items[row].id] ?? 0, layout: rowContext.layoutKey, width: width, divider: row == dividerIndex)
         let uniqueIdentities = rowVersions.count == items.count
         if uniqueIdentities, let cached = heights[key.id], cached.key == key { return cached.height }
         if uniqueIdentities, scrollView.inLiveResize, let stale = staleHeights[key.id], !tableView.rows(in: clip.bounds).contains(row) { return stale }
-        sizer.rootView = AnyView(MessageRowView(item: items[row], context: rowContext, actions: actions))
+        sizer.rootView = AnyView(rowView(row, context: rowContext))
         let trace = PerformanceTrace.begin(.heightCalculation)
         defer { PerformanceTrace.end(.heightCalculation, trace) }
         let height = ceil(sizer.sizeThatFits(in: NSSize(width: width, height: .greatestFiniteMagnitude)).height)
@@ -486,9 +526,9 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard row < items.count, let rowContext else { return nil }
-        let root = MessageRowView(item: items[row], context: rowContext, actions: actions)
+        let root = AnyView(rowView(row, context: rowContext))
         if let cell = tableView.makeView(withIdentifier: Self.cellID, owner: nil) as? HostingCell {
-            cell.host.rootView = AnyView(root)
+            cell.host.rootView = root
             return cell
         }
         let cell = HostingCell(root: root)
@@ -505,11 +545,30 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
 }
 
+/// "New Messages" marker above the first unread row: the day separator's rule-and-label
+/// language, carried in the accent colour so it reads as state rather than as a date.
+private struct UnreadDivider: View {
+    var accent: AccentChoice
+    var body: some View {
+        HStack(spacing: 10) {
+            line
+            Text("New Messages").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(accent.color).fixedSize()
+            line
+        }
+        .padding(.horizontal, LayoutMetrics.columnInset)
+        .padding(.top, 12)
+        .padding(.bottom, 6)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("New messages")
+    }
+    private var line: some View { Rectangle().fill(accent.color.opacity(0.45)).frame(height: 1) }
+}
+
 final class HostingCell: NSTableCellView {
     let host: NSHostingView<AnyView>
 
-    init(root: MessageRowView) {
-        host = NSHostingView(rootView: AnyView(root))
+    init(root: AnyView) {
+        host = NSHostingView(rootView: root)
         super.init(frame: .zero)
         host.sizingOptions = []
         host.translatesAutoresizingMaskIntoConstraints = false
