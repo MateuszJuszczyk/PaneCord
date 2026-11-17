@@ -61,6 +61,9 @@ public actor CoreDiscordClient: DiscordClientService {
     public func channelVisibilities(guild: Snowflake) async -> [Snowflake: ChannelVisibilityState] {
         Self.visibilityPolicy(client.guildChannelVisibilities(guild: guild) ?? [])
     }
+    public func manageableChannels(guild: Snowflake) async -> Set<Snowflake> {
+        Set(client.guildManageableChannels(guild: guild) ?? [])
+    }
     nonisolated static func visibilityPolicy(_ entries: [ChannelVisibilityEntry]) -> [Snowflake: ChannelVisibilityState] {
         entries.reduce(into: [:]) { result, entry in
             switch entry.visibility {

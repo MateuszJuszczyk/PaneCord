@@ -89,6 +89,8 @@ public final class AppModel {
     private var guildReadGenerations: [Snowflake: UInt64] = [:]
     private var unfilteredChannelsByGuild: [Snowflake: [Channel]] = [:]
     private var visibilityByGuild: [Snowflake: [Snowflake: ChannelVisibilityState]] = [:]
+    /// Channels where the current user may delete other members' messages.
+    private var manageableByGuild: [Snowflake: Set<Snowflake>] = [:]
     private var projectedIDs: [Snowflake: Set<Snowflake>] = [:]
     private var threads: [Snowflake: Channel] = [:]
     @ObservationIgnored private var timelines: [Snowflake: ChannelTimeline] = [:]
@@ -319,6 +321,7 @@ public final class AppModel {
                     let raw = try await service.channels(guild: guild.id)
                     guard accountGeneration == accountRefreshGeneration else { continue bootstrapLoop }
                     visibilityByGuild[guild.id] = policy
+                    manageableByGuild[guild.id] = await service.manageableChannels(guild: guild.id)
                     unfilteredChannelsByGuild[guild.id] = raw
                     channelsByGuild[guild.id] = service.visibleChannels(raw, policy: policy)
                 }
@@ -554,6 +557,7 @@ public final class AppModel {
         unfilteredChannelsByGuild = [:]
         projectedIDs = [:]
         visibilityByGuild = [:]
+        manageableByGuild = [:]
         threads = [:]
         let resetScope = scope
         Task { await self.refreshChannelsAfterReset(scope: resetScope) }
@@ -581,6 +585,7 @@ public final class AppModel {
         let listing = await service.projectedChannels(guild: guild)
         guard channelReadGeneration == read, guildReadGenerations[guild] == guildRead else { return }
         visibilityByGuild[guild] = policy
+        manageableByGuild[guild] = await service.manageableChannels(guild: guild)
         channelsByGuild[guild] = unfilteredChannelsByGuild[guild].map { service.visibleChannels($0, policy: policy) }
         for (id, thread) in threads where thread.guildID == guild && policy[id] == .denied { threads.removeValue(forKey: id) }
         guard let listing else {
@@ -738,6 +743,13 @@ public final class AppModel {
 
     enum ThreadCreationStatus: Equatable { case pending, created(Channel), failed(String) }
     private(set) var threadCreations: [Snowflake: ThreadCreationStatus] = [:]
+
+    /// Whether the current user may delete another member's message in this channel.
+    /// An incomplete permission projection never grants it.
+    public func canModerateMessages(in channel: Snowflake) -> Bool {
+        guard case .guild(let guild) = scope else { return false }
+        return manageableByGuild[guild]?.contains(channel) == true
+    }
     func canCreateThread(from message: Message) -> Bool {
         guard let parent = selectedChannel, scope == .guild(parent.guildID), parent.threadKind == nil,
               parent.kind == .text || parent.kind == .announcement, message.channelID == parent.id,

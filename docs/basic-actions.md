@@ -48,7 +48,7 @@ New `PaneClient` methods: `send_typing`, `set_message_pin`, `forward_message`,
 `edit_group_dm`, `add_group_recipient`, `remove_group_recipient`, `leave_channel`,
 `guild_member`, `search_guild_members`, `modify_guild_member`, `kick_guild_member`,
 `timeout_guild_member`, `ban_guild_member`, `unban_guild_member`, `guild_bans`,
-`guild_audit_log`,
+`guild_audit_log`, `guild_manageable_channels`,
 `edit_channel`, `create_guild_channel`, `delete_channel`.
 
 Group DM create/edit/leave and channel create/edit/delete update the local account
@@ -187,6 +187,15 @@ only when it changed. After a successful send the composer starts a local
 cooldown, disables the send button and shows a one-second countdown; the entry
 clears itself at the deadline. Discord enforces the cooldown server-side, so this
 only keeps the composer honest. Editing an existing message is never gated.
+
+Message moderation: the message menu offers **Delete Message** for another
+member's message when the current user holds `MANAGE_MESSAGES` in that channel.
+The core evaluates the bit from the projected roles and channel overwrites and
+returns the manageable channel IDs; a channel whose permission projection is
+incomplete is omitted rather than assumed granted, so the action stays hidden
+instead of failing. The confirmation names the author, and the delete goes
+through `ChannelTimeline.moderateDelete`, which skips the author check because
+the server decides whether the permission applies.
 
 The server menu also opens **Banned Members…**, which pages `GET /guilds/{guild}/bans`
 100 at a time with the last user ID as the cursor and unbans one row at a time after a

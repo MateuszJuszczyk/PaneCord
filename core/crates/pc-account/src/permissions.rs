@@ -8,6 +8,10 @@ pub enum Visibility {
     Denied,
     Unknown,
 }
+/// Discord permission bits this crate evaluates.
+pub const VIEW_CHANNEL: u64 = 1024;
+pub const ADMINISTRATOR: u64 = 8;
+pub const MANAGE_MESSAGES: u64 = 8192;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PermissionOverwrite {
     pub id: String,
@@ -84,7 +88,33 @@ impl AccountSnapshot {
         self.visibility(guild, channel, user)
             .unwrap_or(Visibility::Unknown)
     }
+    /// Whether one user holds a specific permission bit in a channel. `Unknown` means
+    /// the projection is incomplete, so callers must not treat it as granted.
+    pub fn channel_permission(
+        &self,
+        guild: &str,
+        channel: &str,
+        user: &str,
+        bit: u64,
+    ) -> Visibility {
+        match self.permission_bits(guild, channel, user) {
+            Some(bits) if bits & bit != 0 => Visibility::Allowed,
+            Some(_) => Visibility::Denied,
+            None => Visibility::Unknown,
+        }
+    }
     fn visibility(&self, guild: &str, channel: &str, user: &str) -> Option<Visibility> {
+        Some(
+            if self.permission_bits(guild, channel, user)? & VIEW_CHANNEL != 0 {
+                Visibility::Allowed
+            } else {
+                Visibility::Denied
+            },
+        )
+    }
+    /// Final permission bitfield for one user in one channel, or `None` when the
+    /// projection is incomplete. Threads inherit their parent's bits.
+    fn permission_bits(&self, guild: &str, channel: &str, user: &str) -> Option<u64> {
         let g = self.guilds.get(guild)?;
         if g.unavailable {
             return None;
@@ -100,17 +130,18 @@ impl AccountSnapshot {
             if matches!(parent.kind?, 10..=12) {
                 return None;
             }
-            return match self.visibility(guild, &parent.id, user)? {
-                Visibility::Denied => Some(Visibility::Denied),
-                Visibility::Allowed if kind != 12 => Some(Visibility::Allowed),
-                _ => None, // Private membership/manage-thread access is not projected yet.
+            return match self.permission_bits(guild, &parent.id, user)? {
+                bits if bits & VIEW_CHANNEL == 0 => Some(bits),
+                // Private thread membership and manage-thread access are not projected yet.
+                bits if kind != 12 => Some(bits),
+                _ => None,
             };
         }
         if !matches!(kind, 0 | 2 | 4 | 5 | 13 | 14 | 15 | 16) {
             return None;
         }
         if g.owner_id.as_deref() == Some(user) {
-            return Some(Visibility::Allowed);
+            return Some(u64::MAX);
         }
         let roles = g.roles.as_ref()?;
         let member = self.members.get(guild)?.get(user)?;
@@ -120,8 +151,8 @@ impl AccountSnapshot {
             let role = roles.iter().find(|r| r.id == id)?;
             base |= bits(role.permissions.as_deref()?)?;
         }
-        if base & 8 != 0 {
-            return Some(Visibility::Allowed);
+        if base & ADMINISTRATOR != 0 {
+            return Some(u64::MAX);
         }
         g.owner_id.as_ref()?;
         let overwrites = c.permission_overwrites.as_ref()?;
@@ -142,11 +173,7 @@ impl AccountSnapshot {
         for (deny, allow) in stages {
             base = (base & !deny) | allow;
         }
-        Some(if base & 1024 != 0 {
-            Visibility::Allowed
-        } else {
-            Visibility::Denied
-        })
+        Some(base)
     }
 }
 impl AccountState {
@@ -168,6 +195,25 @@ impl AccountState {
                         }),
                     )
                 })
+                .collect(),
+        )
+    }
+
+    /// Channels where the current user holds `MANAGE_MESSAGES`, under one account lock.
+    /// Channels with an incomplete projection are omitted rather than assumed granted.
+    pub fn guild_manageable_channels(&self, guild: &str) -> Option<Vec<String>> {
+        let s = self.inner.read().ok()?;
+        s.guilds.get(guild)?;
+        let user = s.current_user_id.as_deref()?;
+        Some(
+            s.guild_channels
+                .get(guild)
+                .into_iter()
+                .flat_map(|channels| channels.keys())
+                .filter(|id| {
+                    s.channel_permission(guild, id, user, MANAGE_MESSAGES) == Visibility::Allowed
+                })
+                .cloned()
                 .collect(),
         )
     }
@@ -212,6 +258,19 @@ impl AccountState {
         self.inner
             .read()
             .map(|s| s.channel_visibility(guild, channel, user))
+            .unwrap_or(Visibility::Unknown)
+    }
+    /// Narrow read for one permission bit; `Unknown` when the projection is incomplete.
+    pub fn channel_permission(
+        &self,
+        guild: &str,
+        channel: &str,
+        user: &str,
+        bit: u64,
+    ) -> Visibility {
+        self.inner
+            .read()
+            .map(|s| s.channel_permission(guild, channel, user, bit))
             .unwrap_or(Visibility::Unknown)
     }
 }
@@ -403,6 +462,46 @@ mod tests {
             Visibility::Unknown
         );
     }
+    #[test]
+    fn manage_messages_is_granted_only_with_evidence() {
+        let s = fixture();
+        // The fixture's role only carries VIEW_CHANNEL.
+        assert_eq!(
+            s.channel_permission("g", "c", "u", MANAGE_MESSAGES),
+            Visibility::Denied
+        );
+        assert!(s.guild_manageable_channels("g").unwrap().is_empty());
+        s.apply_dispatch(
+            "GUILD_ROLE_UPDATE",
+            json!({"guild_id":"g","role":{"id":"r","permissions":"9216"}}),
+        )
+        .unwrap();
+        assert_eq!(
+            s.channel_permission("g", "c", "u", MANAGE_MESSAGES),
+            Visibility::Allowed
+        );
+        assert_eq!(s.guild_manageable_channels("g").unwrap(), vec!["c"]);
+        // A channel overwrite can take it away again.
+        overwrite(&s, json!([{"id":"r","type":0,"deny":"8192","allow":"0"}]));
+        assert_eq!(
+            s.channel_permission("g", "c", "u", MANAGE_MESSAGES),
+            Visibility::Denied
+        );
+        assert!(s.guild_manageable_channels("g").unwrap().is_empty());
+        // An incomplete projection is unknown, never granted.
+        s.apply_dispatch(
+            "GUILD_MEMBER_REMOVE",
+            json!({"guild_id":"g","user":{"id":"u"}}),
+        )
+        .unwrap();
+        assert_eq!(
+            s.channel_permission("g", "c", "u", MANAGE_MESSAGES),
+            Visibility::Unknown
+        );
+        assert!(s.guild_manageable_channels("g").unwrap().is_empty());
+        assert!(s.guild_manageable_channels("missing").is_none());
+    }
+
     #[test]
     fn threads_require_parent_and_private_access_evidence() {
         let s = fixture();

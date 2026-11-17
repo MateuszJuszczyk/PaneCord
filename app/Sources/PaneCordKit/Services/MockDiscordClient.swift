@@ -50,6 +50,11 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         return world.channels[guild] ?? []
     }
 
+    /// The mock account moderates every messageable channel, so message moderation is reachable.
+    public func manageableChannels(guild: Snowflake) async -> Set<Snowflake> {
+        Set((world.channels[guild] ?? []).filter { $0.kind.isMessageable }.map(\.id))
+    }
+
     private var threadMemberships: [Snowflake: Bool] = [:]
     func mockThreadMembership(_ id: Snowflake) -> Bool? { threadMemberships[id] }
     public func setThreadMembership(_ thread: Channel, parent: Snowflake, guild: Snowflake, join: Bool) async throws {
@@ -262,7 +267,8 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     public func deleteMessage(channel: Snowflake, message: Snowflake) async throws {
         try await delay()
         var all = try history(channel)
-        guard let index = all.firstIndex(where: { $0.id == message && $0.author.id == world.me.id }) else { throw DiscordServiceError.unknownChannel }
+        // The mock account moderates every messageable channel, so it may remove any message there.
+        guard let index = all.firstIndex(where: { $0.id == message }) else { throw DiscordServiceError.unknownChannel }
         all.remove(at: index)
         messageCache[channel] = all
     }

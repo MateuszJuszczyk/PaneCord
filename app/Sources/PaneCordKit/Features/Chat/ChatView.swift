@@ -47,11 +47,19 @@ struct ChatView: View {
                             overlayHeight = $0 + LayoutMetrics.typingIndicatorHeight
                         }
                 }
-                .confirmationDialog("Delete this message?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
+                .confirmationDialog(deleting.map { message in
+                    message.author.id == model.currentUser?.id ? "Delete this message?" : "Delete \(message.author.displayName)'s message?"
+                } ?? "Delete this message?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
                     Button("Delete Message", role: .destructive) {
                         guard let message = deleting, model.selectedChannelID == channelID, let user = model.currentUser else { return }
                         deleting = nil
-                        Task { await timeline.delete(id: message.id, authorID: user.id) }
+                        Task {
+                            if message.author.id == user.id {
+                                await timeline.delete(id: message.id, authorID: user.id)
+                            } else {
+                                await timeline.moderateDelete(id: message.id)
+                            }
+                        }
                     }
                     Button("Cancel", role: .cancel) { deleting = nil }
                 } message: { Text("This cannot be undone.") }
@@ -134,8 +142,12 @@ struct ChatView: View {
                         editState.select(message, channelID: channelID)
                     }
                     actions.delete = { message in
-                        guard model.selectedChannelID == channelID, message.channelID == channelID, message.author.id == model.currentUser?.id else { return }
+                        guard model.selectedChannelID == channelID, message.channelID == channelID,
+                              message.author.id == model.currentUser?.id || model.canModerateMessages(in: channelID) else { return }
                         deleting = message
+                    }
+                    actions.canModerate = { [weak model] message in
+                        message.author.id != model?.currentUser?.id && model?.canModerateMessages(in: channelID) == true
                     }
                     actions.pin = { message, pinned in
                         guard model.selectedChannelID == channelID, message.channelID == channelID else { return }
@@ -192,8 +204,12 @@ struct ChatView: View {
                         editState.select(message, channelID: channelID)
                     }
                     actions.delete = { message in
-                        guard model.selectedChannelID == channelID, message.channelID == channelID, message.author.id == model.currentUser?.id else { return }
+                        guard model.selectedChannelID == channelID, message.channelID == channelID,
+                              message.author.id == model.currentUser?.id || model.canModerateMessages(in: channelID) else { return }
                         deleting = message
+                    }
+                    actions.canModerate = { [weak model] message in
+                        message.author.id != model?.currentUser?.id && model?.canModerateMessages(in: channelID) == true
                     }
                     actions.pin = { message, pinned in
                         guard model.selectedChannelID == channelID, message.channelID == channelID else { return }

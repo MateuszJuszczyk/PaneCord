@@ -34,6 +34,8 @@ final class RowActions {
     var pin: ((Message, Bool) -> Void)?
     var forward: ((Message) -> Void)?
     var canForward: (Message) -> Bool = { _ in true }
+    /// Whether the current user may delete another member's message here.
+    var canModerate: (Message) -> Bool = { _ in false }
     var loadProfile: ((Snowflake) async -> UserProfile?)?
 }
 
@@ -154,6 +156,9 @@ private struct MessageRow: View {
                     .disabled(actions == nil)
                     .help(actions == nil ? "Not available in this view" : "")
                 }
+            } else if message.delivery == .sent && actions?.canModerate(message) == true {
+                Button("Delete Message", systemImage: "trash", role: .destructive) { actions?.delete(message) }
+                    .help("Delete another member's message")
             }
         }
         .accessibilityElement(children: .contain)

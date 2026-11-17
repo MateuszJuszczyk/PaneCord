@@ -17,6 +17,8 @@ public protocol DiscordClientService: Sendable {
     func currentUser() async throws -> User
     func guilds() async throws -> [GuildNode]
     func channelVisibilities(guild: Snowflake) async -> [Snowflake: ChannelVisibilityState]
+    /// Channels where the current user may delete other members' messages.
+    func manageableChannels(guild: Snowflake) async -> Set<Snowflake>
     func projectedChannels(guild: Snowflake) async -> ChannelNavigationListing?
     func channels(guild: Snowflake) async throws -> [Channel]
     func privateChannels() async throws -> [PrivateChannel]
@@ -163,6 +165,7 @@ public struct ChannelNavigationListing: Sendable {
 }
 public extension DiscordClientService {
     func channelVisibilities(guild: Snowflake) async -> [Snowflake: ChannelVisibilityState] { [:] }
+    func manageableChannels(guild: Snowflake) async -> Set<Snowflake> { [] }
     func visibleChannels(_ channels: [Channel], policy: [Snowflake: ChannelVisibilityState]) -> [Channel] {
         channels.filter { policy[$0.id] != .denied }
     }

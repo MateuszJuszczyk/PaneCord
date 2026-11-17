@@ -1234,6 +1234,17 @@ impl PaneClient {
     pub fn guild_channel_visibilities(&self, guild: u64) -> Option<Vec<ChannelVisibilityEntry>> {
         project_channel_visibilities(&self.account, guild)
     }
+    /// Channels where the current user holds MANAGE_MESSAGES. Channels with an
+    /// incomplete permission projection are omitted rather than assumed granted.
+    pub fn guild_manageable_channels(&self, guild: u64) -> Option<Vec<u64>> {
+        Some(
+            self.account
+                .guild_manageable_channels(&guild.to_string())?
+                .iter()
+                .filter_map(|id| id.parse().ok())
+                .collect(),
+        )
+    }
     pub fn projected_user(&self, id: u64) -> Option<AccountUser> {
         self.account
             .user(&id.to_string())

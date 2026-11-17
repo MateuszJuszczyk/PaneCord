@@ -332,6 +332,18 @@ public final class ChannelTimeline {
         catch { lastError = ServiceErrorMessage.text(error); return false }
     }
 
+    /// Delete a message the current user moderates. The author check is skipped because
+    /// the server decides whether MANAGE_MESSAGES applies; local failed sends are not
+    /// reachable here since they always belong to the current user.
+    public func moderateDelete(id: Snowflake) async -> Bool {
+        guard !isRetired, let message = messages.first(where: { $0.id == id }), message.delivery == .sent else { return false }
+        lastError = nil
+        beginSnapshot()
+        defer { endSnapshot() }
+        do { try await service.deleteMessage(channel: channelID, message: id); remove(id: id); return true }
+        catch { lastError = ServiceErrorMessage.text(error); return false }
+    }
+
     private var pendingReactions: Set<String> = []
     public var hasPendingReactions: Bool { !pendingReactions.isEmpty }
     public func isReactionPending(message: Snowflake, reaction: Reaction) -> Bool {
