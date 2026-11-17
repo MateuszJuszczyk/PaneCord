@@ -463,6 +463,28 @@ fn validate_role_color(color: u64) -> Result<(), Error> {
     Ok(())
 }
 
+fn validate_emoji_name(name: &str) -> Result<(), Error> {
+    if !(2..=32).contains(&name.chars().count())
+        || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    {
+        return Err(Error::InvalidName);
+    }
+    Ok(())
+}
+
+/// Emoji role allow-list as a JSON array of snowflake strings.
+fn emoji_roles(roles: Vec<u64>) -> Result<serde_json::Value, Error> {
+    if roles.contains(&0) {
+        return Err(Error::InvalidId);
+    }
+    Ok(serde_json::Value::Array(
+        roles
+            .into_iter()
+            .map(|id| serde_json::json!(id.to_string()))
+            .collect(),
+    ))
+}
+
 fn validate_invite_code(code: &str) -> Result<(), Error> {
     if !(2..=64).contains(&code.len())
         || !code
@@ -663,6 +685,69 @@ impl HttpClient {
     pub async fn guild_emojis(&self, guild: u64) -> Result<Vec<pc_model::GuildEmoji>, Error> {
         self.request("GET", format!("/guilds/{guild}/emojis"), None)
             .await
+    }
+    /// Create one guild emoji. `image` is a base64 data URI.
+    pub async fn create_guild_emoji(
+        &self,
+        guild: u64,
+        name: String,
+        image: String,
+        roles: Option<Vec<u64>>,
+    ) -> Result<pc_model::GuildEmoji, Error> {
+        validate_id(guild)?;
+        validate_emoji_name(&name)?;
+        if image.is_empty() {
+            return Err(Error::InvalidImage);
+        }
+        let mut body = serde_json::Map::new();
+        body.insert("name".into(), name.into());
+        body.insert("image".into(), image.into());
+        if let Some(roles) = roles {
+            body.insert("roles".into(), emoji_roles(roles)?);
+        }
+        self.request(
+            "POST",
+            format!("/guilds/{guild}/emojis"),
+            Some(serde_json::Value::Object(body).to_string().into_bytes()),
+        )
+        .await
+    }
+    /// Modify one guild emoji. At least one field is required.
+    pub async fn modify_guild_emoji(
+        &self,
+        guild: u64,
+        emoji: u64,
+        name: Option<String>,
+        roles: Option<Vec<u64>>,
+    ) -> Result<pc_model::GuildEmoji, Error> {
+        validate_id(guild)?;
+        validate_id(emoji)?;
+        let mut body = serde_json::Map::new();
+        if let Some(name) = name {
+            validate_emoji_name(&name)?;
+            body.insert("name".into(), name.into());
+        }
+        if let Some(roles) = roles {
+            body.insert("roles".into(), emoji_roles(roles)?);
+        }
+        if body.is_empty() {
+            return Err(Error::InvalidChannelSettings);
+        }
+        self.request(
+            "PATCH",
+            format!("/guilds/{guild}/emojis/{emoji}"),
+            Some(serde_json::Value::Object(body).to_string().into_bytes()),
+        )
+        .await
+    }
+    /// Delete one guild emoji.
+    pub async fn delete_guild_emoji(&self, guild: u64, emoji: u64) -> Result<(), Error> {
+        validate_id(guild)?;
+        validate_id(emoji)?;
+        let _: serde_json::Value = self
+            .request("DELETE", format!("/guilds/{guild}/emojis/{emoji}"), None)
+            .await?;
+        Ok(())
     }
     /// Guild stickers. Unavailable stickers are dropped: Discord rejects sending them.
     pub async fn guild_stickers(&self, guild: u64) -> Result<Vec<pc_model::Sticker>, Error> {
@@ -3995,6 +4080,161 @@ mod protection_tests {
         ));
         assert!(matches!(
             client.delete_guild_role(5, 0).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(fake.requests.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn guild_emoji_writes_build_the_expected_bodies() {
+        let emoji = json!({
+            "id":"55",
+            "name":"blob",
+            "animated":true,
+            "available":true,
+            "managed":false
+        });
+        let (client, fake) = client(vec![
+            response(200, emoji.clone(), &[]),
+            response(200, emoji.clone(), &[]),
+            response(200, emoji.clone(), &[]),
+            response(204, json!(null), &[]),
+        ]);
+        let created = client
+            .create_guild_emoji(
+                5,
+                "blob".into(),
+                "data:image/png;base64,AAA".into(),
+                Some(vec![7, 8]),
+            )
+            .await
+            .unwrap();
+        assert_eq!(created.id.0, 55);
+        assert_eq!(created.name, "blob");
+        assert!(created.animated);
+        assert!(created.available);
+        assert!(!created.managed);
+        assert_eq!(created.token(), "<a:blob:55>");
+        let open = client
+            .create_guild_emoji(5, "wave".into(), "data:image/png;base64,BBB".into(), None)
+            .await
+            .unwrap();
+        assert_eq!(open.id.0, 55);
+        let modified = client
+            .modify_guild_emoji(5, 55, Some("wave".into()), Some(vec![9]))
+            .await
+            .unwrap();
+        assert_eq!(modified.id.0, 55);
+        client.delete_guild_emoji(5, 55).await.unwrap();
+        {
+            let requests = fake.requests.lock().unwrap();
+            for (index, (method, path, body)) in [
+                (
+                    "POST",
+                    "/guilds/5/emojis",
+                    Some(json!({"name":"blob","image":"data:image/png;base64,AAA","roles":["7","8"]})),
+                ),
+                (
+                    "POST",
+                    "/guilds/5/emojis",
+                    Some(json!({"name":"wave","image":"data:image/png;base64,BBB"})),
+                ),
+                (
+                    "PATCH",
+                    "/guilds/5/emojis/55",
+                    Some(json!({"name":"wave","roles":["9"]})),
+                ),
+                ("DELETE", "/guilds/5/emojis/55", None),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let request = &requests[index].1;
+                assert_eq!(request.method, method);
+                assert_eq!(request.url, format!("https://discord.com/api/v9{path}"));
+                assert_eq!(
+                    request
+                        .body
+                        .as_ref()
+                        .map(|b| serde_json::from_slice::<serde_json::Value>(b).unwrap()),
+                    body
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn guild_emoji_validation_rejects_bad_input() {
+        let (client, fake) = client(vec![]);
+        let image = || "data:image/png;base64,AAA".to_string();
+        assert!(matches!(
+            client
+                .create_guild_emoji(0, "blob".into(), image(), None)
+                .await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client
+                .create_guild_emoji(5, "a".into(), image(), None)
+                .await,
+            Err(Error::InvalidName)
+        ));
+        assert!(matches!(
+            client
+                .create_guild_emoji(5, "a".repeat(33), image(), None)
+                .await,
+            Err(Error::InvalidName)
+        ));
+        assert!(matches!(
+            client
+                .create_guild_emoji(5, "bad name".into(), image(), None)
+                .await,
+            Err(Error::InvalidName)
+        ));
+        assert!(matches!(
+            client
+                .create_guild_emoji(5, "bad-name".into(), image(), None)
+                .await,
+            Err(Error::InvalidName)
+        ));
+        assert!(matches!(
+            client
+                .create_guild_emoji(5, "blob".into(), String::new(), None)
+                .await,
+            Err(Error::InvalidImage)
+        ));
+        assert!(matches!(
+            client
+                .create_guild_emoji(5, "blob".into(), image(), Some(vec![0]))
+                .await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client
+                .modify_guild_emoji(5, 0, Some("blob".into()), None)
+                .await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client
+                .modify_guild_emoji(5, 55, Some("a".into()), None)
+                .await,
+            Err(Error::InvalidName)
+        ));
+        assert!(matches!(
+            client.modify_guild_emoji(5, 55, None, Some(vec![0])).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client.modify_guild_emoji(5, 55, None, None).await,
+            Err(Error::InvalidChannelSettings)
+        ));
+        assert!(matches!(
+            client.delete_guild_emoji(0, 55).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client.delete_guild_emoji(5, 0).await,
             Err(Error::InvalidId)
         ));
         assert!(fake.requests.lock().unwrap().is_empty());
