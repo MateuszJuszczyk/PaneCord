@@ -92,6 +92,11 @@ public protocol DiscordClientService: Sendable {
     func editChannel(_ channel: Channel, name: String?, topic: String?, clearTopic: Bool, slowmode: Int?, nsfw: Bool?) async throws -> Channel
     func createGuildChannel(guild: Snowflake, name: String, kind: ChannelKind, parent: Snowflake?, topic: String?) async throws -> Channel
     func deleteChannel(_ channel: Snowflake) async throws
+    /// Permission overwrites the core projected for one channel.
+    func channelPermissionOverwrites(channel: Snowflake) async throws -> [PermissionOverwrite]
+    /// Create or replace one channel permission overwrite.
+    func setChannelPermissionOverwrite(channel: Snowflake, target: Snowflake, isRole: Bool, allow: UInt64, deny: UInt64) async throws
+    func deleteChannelPermissionOverwrite(channel: Snowflake, target: Snowflake) async throws
     func setPresence(status: PresenceStatus, customStatus: String?) async throws
     func requestMembers(guild: Snowflake) async throws
     /// Guild custom emoji for the picker, including unavailable ones.
@@ -149,6 +154,9 @@ public extension DiscordClientService {
     func createGuildSticker(guild: Snowflake, name: String, description: String, tags: String, image: String) async throws -> Sticker { throw MessageSearchError.notImplemented }
     func modifyGuildSticker(guild: Snowflake, sticker: Snowflake, name: String?, description: String?, tags: String?) async throws -> Sticker { throw MessageSearchError.notImplemented }
     func deleteGuildSticker(guild: Snowflake, sticker: Snowflake) async throws { throw MessageSearchError.notImplemented }
+    func channelPermissionOverwrites(channel: Snowflake) async throws -> [PermissionOverwrite] { throw MessageSearchError.notImplemented }
+    func setChannelPermissionOverwrite(channel: Snowflake, target: Snowflake, isRole: Bool, allow: UInt64, deny: UInt64) async throws { throw MessageSearchError.notImplemented }
+    func deleteChannelPermissionOverwrite(channel: Snowflake, target: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func accountPresentation() async -> AccountPresentation? { nil }
     func knownUsers(ids: [Snowflake]) async -> [User] { [] }
     var loadsChannelsOnDemand: Bool { false }

@@ -19,6 +19,7 @@ struct ChannelEditView: View {
     @State private var parent: Snowflake?
     @State private var saving = false
     @State private var error: String?
+    @State private var showingPermissions = false
 
     /// Discord only accepts these cooldowns, in seconds.
     private static let slowmodeChoices = [0, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 21600]
@@ -101,6 +102,12 @@ struct ChannelEditView: View {
                 Text(error).font(.caption).foregroundStyle(.red)
             }
             HStack {
+                // A new channel has no id yet, so it has no overwrites to edit.
+                if case .edit = mode {
+                    Button("Permissions…") { showingPermissions = true }
+                        .disabled(saving)
+                        .help("Edit this channel's role and member overwrites")
+                }
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button(saving ? "Saving…" : "Save") { save() }
@@ -110,6 +117,11 @@ struct ChannelEditView: View {
         }
         .padding(18)
         .frame(width: 400)
+        .sheet(isPresented: $showingPermissions) {
+            if case .edit(let channel) = mode {
+                ChannelPermissionsView(channel: channel)
+            }
+        }
     }
 
     /// Cooldown labels match the Discord client: seconds under a minute, then minutes and hours.
