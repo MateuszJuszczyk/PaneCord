@@ -642,6 +642,10 @@ struct Composer: View {
                         } else if suggestion.kind == .emoji, let url = suggestion.avatarURL {
                             MediaImage(url: url, size: 18, initials: "")
                                 .frame(width: 18, height: 18)
+                        } else if let preview = suggestion.preview {
+                            Text(preview)
+                                .font(.system(size: 14))
+                                .frame(width: 18, height: 18)
                         } else {
                             Image(systemName: suggestion.symbol)
                                 .font(.system(size: 11, weight: .semibold))

@@ -143,11 +143,32 @@ private func channel(_ id: Snowflake, _ name: String, kind: ChannelKind = .text,
 
     @Test func emojiSuggestionsSkipUnavailableAndInsertTheToken() {
         let result = suggestions(":bl")
-        #expect(result.map(\.title) == ["blobheart", "partyblob"], "prefix first, then the substring match")
+        #expect(result.first?.title == "blobheart", "server emoji rank ahead of unicode shortcodes")
         #expect(result.first?.insert == "<:blobheart:900>")
         #expect(suggestions(":party").first?.insert == "<a:partyblob:901>")
         #expect(suggestions(":party").first?.subtitle == "Animated")
         #expect(suggestions(":gone").isEmpty, "unavailable emoji cannot be sent")
+    }
+
+    @Test func unicodeShortcodesInsertTheCharacter() {
+        let result = suggestions(":shrug")
+        #expect(result.first?.title == "shrug")
+        #expect(result.first?.insert == "🤷")
+        #expect(result.first?.preview == "🤷")
+        #expect(result.first?.avatarURL == nil)
+        #expect(suggestions(":thumbsup").first?.insert == "👍")
+        #expect(suggestions(":fire").first?.insert == "🔥")
+    }
+
+    @Test func unicodeShortcodesRankPrefixBeforeSubstring() {
+        let result = suggestions(":cat")
+        #expect(result.first?.title == "cat", "an exact prefix outranks `cactus` and the `_cat` names")
+        #expect(result.contains { $0.title == "crying_cat_face" }, "a substring match still appears")
+        #expect(result.count <= ComposerAutocomplete.limit)
+    }
+
+    @Test func unknownShortcodeProducesNoSuggestion() {
+        #expect(suggestions(":zzzznotanemoji").isEmpty)
     }
 
     @Test func emojiPrefixRanksBeforeSubstring() {

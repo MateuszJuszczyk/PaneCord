@@ -12,6 +12,8 @@ struct ComposerSuggestion: Identifiable, Hashable, Sendable {
     let avatarURL: URL?
     let color: UInt32?
     let symbol: String
+    /// A literal character to show instead of `symbol`, used by unicode emoji.
+    var preview: String? = nil
 }
 
 /// Detects the `@`/`#`/`:` token at the caret and ranks candidates. Pure and synchronous so
@@ -101,8 +103,9 @@ enum ComposerAutocomplete {
                  [channel.name])
             }, query: query)
         case .emoji:
-            // Unavailable emoji stay out of the list: Discord rejects sending them.
-            return rank(emojis.filter(\.available).map { emoji in
+            // Unavailable server emoji stay out of the list: Discord rejects sending them.
+            // Server emoji rank ahead of unicode shortcodes because they are server-specific.
+            let serverEntries = emojis.filter(\.available).map { emoji in
                 (ComposerSuggestion(id: "emoji:\(emoji.id)", kind: .emoji,
                                     title: emoji.name,
                                     subtitle: emoji.animated ? "Animated" : nil,
@@ -111,7 +114,19 @@ enum ComposerAutocomplete {
                                     color: nil,
                                     symbol: "face.smiling"),
                  [emoji.name])
-            }, query: query)
+            }
+            let unicodeEntries = UnicodeEmoji.suggestions(for: query, limit: limit).map { entry in
+                (ComposerSuggestion(id: "unicode:\(entry.name)", kind: .emoji,
+                                    title: entry.name,
+                                    subtitle: nil,
+                                    insert: entry.character,
+                                    avatarURL: nil,
+                                    color: nil,
+                                    symbol: "face.smiling",
+                                    preview: entry.character),
+                 [entry.name])
+            }
+            return rank(serverEntries + unicodeEntries, query: query)
         }
     }
 
