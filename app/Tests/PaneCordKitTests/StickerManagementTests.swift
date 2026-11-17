@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import PaneCordCore
 @testable import PaneCordKit
 
 /// A mock account whose sticker calls always fail, so the error path is reachable.
@@ -220,6 +221,25 @@ private struct BareStickerService: DiscordClientService {
         await #expect(throws: MessageSearchError.notImplemented) {
             try await service.deleteGuildSticker(guild: 1, sticker: 2)
         }
+    }
+
+    @Test func coreProjectionCarriesDescriptionAndTags() {
+        let view = StickerView(id: 77, name: "Wave", description: "a wave", tags: "👋",
+                               format: 4, url: "https://media.discordapp.net/stickers/77.gif?size=320")
+        let sticker = CoreDiscordClient.sticker(view)
+        #expect(sticker.id == 77)
+        #expect(sticker.name == "Wave")
+        #expect(sticker.description == "a wave")
+        #expect(sticker.tags == "👋")
+        #expect(sticker.format == .gif)
+        #expect(sticker.url?.absoluteString == "https://media.discordapp.net/stickers/77.gif?size=320")
+
+        let bare = CoreDiscordClient.sticker(
+            StickerView(id: 78, name: "Plain", description: nil, tags: "", format: 1, url: nil))
+        #expect(bare.description.isEmpty, "a missing description becomes an empty string, not a placeholder")
+        #expect(bare.tags.isEmpty)
+        #expect(bare.format == .png)
+        #expect(bare.url == nil)
     }
 
     @Test func serviceFailureSurfacesAnError() async throws {

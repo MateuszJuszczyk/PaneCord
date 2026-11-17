@@ -101,6 +101,10 @@ pub struct ReactionView {
 pub struct StickerView {
     pub id: u64,
     pub name: String,
+    /// None when the sticker has no description.
+    pub description: Option<String>,
+    /// Empty when the sticker has no tags.
+    pub tags: String,
     /// 1 PNG, 2 APNG, 3 Lottie, 4 GIF.
     pub format: u8,
     /// None for Lottie and unknown formats.
@@ -668,6 +672,8 @@ fn sticker(s: &StickerItem) -> StickerView {
     StickerView {
         id: s.id.0,
         name: s.name.clone(),
+        description: None,
+        tags: String::new(),
         format: s.format_type.into(),
         url: sticker_url(s.id.0, s.format_type),
     }
@@ -686,6 +692,8 @@ pub(crate) fn guild_sticker(s: &pc_model::Sticker) -> StickerView {
     StickerView {
         id: s.id.0,
         name: s.name.clone(),
+        description: s.description.clone().filter(|d| !d.is_empty()),
+        tags: s.tags.clone(),
         format: s.format_type.into(),
         url: sticker_url(s.id.0, s.format_type),
     }

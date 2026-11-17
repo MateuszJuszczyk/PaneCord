@@ -5214,6 +5214,8 @@ mod tests {
             .unwrap();
         assert_eq!(created.id, 77);
         assert_eq!(created.name, "Wave");
+        assert_eq!(created.description.as_deref(), Some("a wave"));
+        assert_eq!(created.tags, "👋");
         assert_eq!(created.format, 4);
         assert_eq!(
             created.url.as_deref(),

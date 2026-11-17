@@ -351,7 +351,8 @@ public actor CoreDiscordClient: DiscordClientService {
               thumbnail: media(e.thumbnail), image: media(e.image), video: media(e.video), images: e.images.compactMap { media($0) })
     }
     nonisolated static func sticker(_ s: StickerView) -> Sticker {
-        Sticker(id: s.id, name: s.name, format: Sticker.Format(rawValue: Int(s.format)) ?? .unknown, url: s.url.flatMap(URL.init(string:)))
+        Sticker(id: s.id, name: s.name, format: Sticker.Format(rawValue: Int(s.format)) ?? .unknown,
+                url: s.url.flatMap(URL.init(string:)), description: s.description ?? "", tags: s.tags)
     }
     nonisolated static func emoji(_ value: GuildEmojiView) -> CustomEmoji {
         CustomEmoji(id: value.id, name: value.name, animated: value.animated,
