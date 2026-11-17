@@ -1594,6 +1594,56 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// Create one guild emoji. `image` is a base64 data URI.
+    pub async fn create_guild_emoji(
+        &self,
+        guild: u64,
+        name: String,
+        image: String,
+        roles: Option<Vec<u64>>,
+    ) -> Result<GuildEmojiView, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.create_guild_emoji(guild, name, image, roles)
+                .await
+                .map(|emoji| messages::guild_emoji(&emoji))
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Modify one guild emoji. At least one field is required.
+    pub async fn modify_guild_emoji(
+        &self,
+        guild: u64,
+        emoji: u64,
+        name: Option<String>,
+        roles: Option<Vec<u64>>,
+    ) -> Result<GuildEmojiView, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.modify_guild_emoji(guild, emoji, name, roles)
+                .await
+                .map(|emoji| messages::guild_emoji(&emoji))
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Delete one guild emoji.
+    pub async fn delete_guild_emoji(&self, guild: u64, emoji: u64) -> Result<(), CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.delete_guild_emoji(guild, emoji)
+                .await
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     /// Guild stickers that can be sent. Unavailable stickers are dropped by the transport.
     pub async fn guild_stickers(&self, guild: u64) -> Result<Vec<StickerView>, CoreError> {
         let rest = self.rest_client()?;
@@ -4830,6 +4880,105 @@ mod tests {
             serde_json::from_slice::<serde_json::Value>(requests[2].body.as_ref().unwrap())
                 .unwrap(),
             serde_json::json!({"sticker_ids":["77"],"nonce":"n1","enforce_nonce":true})
+        );
+    }
+    struct EmojiWriteHttp {
+        requests: std::sync::Mutex<Vec<HttpRequest>>,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for EmojiWriteHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            let body = if request.method == "DELETE" {
+                "{}".to_string()
+            } else {
+                r#"{"id":"55","name":"blob","animated":true,"available":true,"managed":false}"#
+                    .to_string()
+            };
+            self.requests.lock().unwrap().push(request);
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: body.into_bytes(),
+            })
+        }
+    }
+    #[tokio::test]
+    async fn guild_emoji_writes_project_the_response_and_map_errors() {
+        let http = Arc::new(EmojiWriteHttp {
+            requests: std::sync::Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        let created = client
+            .create_guild_emoji(
+                5,
+                "blob".into(),
+                "data:image/png;base64,AAA".into(),
+                Some(vec![7]),
+            )
+            .await
+            .unwrap();
+        assert_eq!(created.id, 55);
+        assert_eq!(created.name, "blob");
+        assert!(created.animated);
+        assert!(created.available);
+        assert_eq!(created.token, "<a:blob:55>");
+        assert_eq!(
+            created.url.as_deref(),
+            Some("https://cdn.discordapp.com/emojis/55.webp?size=96&animated=true")
+        );
+        let modified = client
+            .modify_guild_emoji(5, 55, Some("wave".into()), None)
+            .await
+            .unwrap();
+        assert_eq!(modified.id, 55);
+        client.delete_guild_emoji(5, 55).await.unwrap();
+        assert!(matches!(
+            client
+                .create_guild_emoji(5, "a".into(), "data:image/png;base64,AAA".into(), None)
+                .await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(
+            requests.len(),
+            3,
+            "rejected input never reaches the transport"
+        );
+        assert_eq!(requests[0].method, "POST");
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/guilds/5/emojis"
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].body.as_ref().unwrap())
+                .unwrap(),
+            serde_json::json!({"name":"blob","image":"data:image/png;base64,AAA","roles":["7"]})
+        );
+        assert_eq!(requests[1].method, "PATCH");
+        assert_eq!(
+            requests[1].url,
+            "https://discord.com/api/v9/guilds/5/emojis/55"
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[1].body.as_ref().unwrap())
+                .unwrap(),
+            serde_json::json!({"name":"wave"})
+        );
+        assert_eq!(requests[2].method, "DELETE");
+        assert_eq!(
+            requests[2].url,
+            "https://discord.com/api/v9/guilds/5/emojis/55"
         );
     }
     #[tokio::test]
