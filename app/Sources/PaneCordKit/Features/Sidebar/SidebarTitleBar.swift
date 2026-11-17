@@ -68,6 +68,7 @@ private struct SidebarMoreMenu: View {
         case bans(Snowflake)
         case audit(Snowflake)
         case roles(Snowflake)
+        case emoji(Snowflake)
         var id: String {
             switch self {
             case .group: "group"
@@ -75,6 +76,7 @@ private struct SidebarMoreMenu: View {
             case .bans(let id): "bans-\(id)"
             case .audit(let id): "audit-\(id)"
             case .roles(let id): "roles-\(id)"
+            case .emoji(let id): "emoji-\(id)"
             }
         }
     }
@@ -108,6 +110,7 @@ private struct SidebarMoreMenu: View {
                 Button("Banned Members…", systemImage: "hand.raised") { sheet = .bans(id) }
                 Button("Audit Log…", systemImage: "list.bullet.rectangle") { sheet = .audit(id) }
                 Button("Roles…", systemImage: "shield.lefthalf.filled") { sheet = .roles(id) }
+                Button("Emoji…", systemImage: "face.smiling") { sheet = .emoji(id) }
                 // TODO(guild actions): invites, notification settings and leaving need core endpoints.
                 Button("Invite People", systemImage: "person.badge.plus") {}
                     .disabled(true).help("Not available yet")
@@ -166,6 +169,8 @@ private struct SidebarMoreMenu: View {
                 AuditLogView(guild: guild)
             case .roles(let guild):
                 RolesView(guild: guild)
+            case .emoji(let guild):
+                EmojiManagementView(guild: guild)
             }
         }
     }
