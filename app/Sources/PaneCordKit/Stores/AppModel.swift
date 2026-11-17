@@ -94,6 +94,7 @@ public final class AppModel {
     @ObservationIgnored private var lastChannelByScope: [SidebarScope: Snowflake] = [:]
     @ObservationIgnored private var typingTask: Task<Void, Never>?
     @ObservationIgnored private var typingLookup: Task<Void, Never>?
+    @ObservationIgnored private var typingSentAt: [Snowflake: Date] = [:]
     @ObservationIgnored private let typingState: TypingStateStore
     @ObservationIgnored private var typingSelectionReady = false
     @ObservationIgnored private var typingRevision: UInt64 = 0
@@ -807,6 +808,153 @@ public final class AppModel {
     public func send(_ text: String) async {
         guard let timeline = selectedTimeline, let me = currentUser else { return }
         await timeline.send(text, author: me)
+    }
+
+    /// At most one typing request per channel every eight seconds; Discord expires
+    /// the indicator after ten. Failures are silent because typing is best effort.
+    public func sendTyping(channel: Snowflake) async {
+        guard channel != 0 else { return }
+        let now = Date()
+        if let last = typingSentAt[channel], now.timeIntervalSince(last) < 8 { return }
+        if typingSentAt.count > 128 { typingSentAt.removeAll(keepingCapacity: true) }
+        typingSentAt[channel] = now
+        do { try await service.sendTyping(channel: channel) }
+        catch { typingSentAt[channel] = nil }
+    }
+
+    /// Pin or unpin one message. The pin list is refreshed from the server by the caller.
+    @discardableResult
+    public func setPin(_ message: Message, pinned: Bool) async -> Bool {
+        guard message.id != 0, message.channelID != 0 else { return false }
+        do {
+            try await service.setPin(channel: message.channelID, message: message.id, pinned: pinned)
+            return true
+        } catch {
+            loadError = ServiceErrorMessage.text(error)
+            return false
+        }
+    }
+
+    @discardableResult
+    public func forward(_ message: Message, to channel: Snowflake) async -> Bool {
+        guard channel != 0, message.id != 0 else { return false }
+        do {
+            let forwarded = try await service.forwardMessage(message, to: channel)
+            timelines[channel]?.receive(forwarded)
+            return true
+        } catch {
+            loadError = ServiceErrorMessage.text(error)
+            return false
+        }
+    }
+
+    @discardableResult
+    public func createGroupDM(recipients: [Snowflake]) async -> PrivateChannel? {
+        do {
+            let channel = try await service.createGroupDM(recipients: recipients)
+            await refreshAccount()
+            await select(scope: .home)
+            await open(channel: channel.id)
+            return channel
+        } catch {
+            loadError = ServiceErrorMessage.text(error)
+            return nil
+        }
+    }
+
+    @discardableResult
+    public func editGroupDM(_ channel: Snowflake, name: String?, clearName: Bool = false) async -> Bool {
+        do {
+            _ = try await service.editGroupDM(channel: channel, name: name, clearName: clearName, icon: nil, clearIcon: false)
+            await refreshAccount()
+            return true
+        } catch {
+            loadError = ServiceErrorMessage.text(error)
+            return false
+        }
+    }
+
+    @discardableResult
+    public func addGroupRecipient(_ channel: Snowflake, user: Snowflake) async -> Bool {
+        do {
+            try await service.addGroupRecipient(channel: channel, user: user)
+            await refreshAccount()
+            return true
+        } catch {
+            loadError = ServiceErrorMessage.text(error)
+            return false
+        }
+    }
+
+    @discardableResult
+    public func removeGroupRecipient(_ channel: Snowflake, user: Snowflake) async -> Bool {
+        do {
+            try await service.removeGroupRecipient(channel: channel, user: user)
+            await refreshAccount()
+            return true
+        } catch {
+            loadError = ServiceErrorMessage.text(error)
+            return false
+        }
+    }
+
+    @discardableResult
+    public func leaveConversation(_ channel: Snowflake) async -> Bool {
+        do {
+            try await service.leaveChannel(channel)
+            if selectedChannelID == channel { selectedChannelID = nil }
+            await refreshAccount()
+            return true
+        } catch {
+            loadError = ServiceErrorMessage.text(error)
+            return false
+        }
+    }
+
+    @discardableResult
+    public func joinInvite(_ code: String) async -> JoinedGuild? {
+        do {
+            let guild = try await service.joinInvite(code: code)
+            await refreshAccount()
+            return guild
+        } catch {
+            loadError = ServiceErrorMessage.text(error)
+            return nil
+        }
+    }
+
+    @discardableResult
+    public func leaveGuild(_ guild: Snowflake) async -> Bool {
+        do {
+            try await service.leaveGuild(guild)
+            if case .guild(let selected) = scope, selected == guild { await select(scope: .home) }
+            await refreshAccount()
+            return true
+        } catch {
+            loadError = ServiceErrorMessage.text(error)
+            return false
+        }
+    }
+
+    /// Search the guild member index on demand. Empty queries return no remote result.
+    public func searchMembers(_ query: String) async -> [Member] {
+        guard case .guild(let guild) = scope else { return [] }
+        do { return try await service.searchGuildMembers(guild: guild, query: query, limit: 50) }
+        catch {
+            memberLoadError = ServiceErrorMessage.text(error)
+            return []
+        }
+    }
+
+    public func loadProfile(user: Snowflake) async -> UserProfile? {
+        guard user != 0 else { return nil }
+        var guild: Snowflake?
+        if case .guild(let id) = scope { guild = id }
+        do { return try await service.userProfile(user: user, guild: guild) }
+        catch {
+            loadError = ServiceErrorMessage.text(error)
+            return nil
+        }
     }
 
     private func markRead(_ channel: Snowflake) {

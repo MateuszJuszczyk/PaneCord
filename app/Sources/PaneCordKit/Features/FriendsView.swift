@@ -48,7 +48,8 @@ struct FriendsView: View {
                 List(entries) { entry in
                     HStack(spacing: 12) {
                         if let user = entry.user {
-                            UserProfileButton(user: user, size: 36, showsStatus: user.status != .unknown)
+                            UserProfileButton(user: user, size: 36, showsStatus: user.status != .unknown,
+                                              loadProfile: { await model.loadProfile(user: user.id) })
                             VStack(alignment: .leading) {
                                 Text(entry.nickname ?? user.displayName).fontWeight(.medium)
                                 if user.status != .unknown { Text(user.status.label).font(.caption).foregroundStyle(.secondary) }

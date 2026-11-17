@@ -58,6 +58,20 @@ pub enum Error {
     MultipartTooLarge,
     #[error("attachment content collides with multipart boundaries")]
     MultipartBoundaryCollision,
+    #[error("invalid ID")]
+    InvalidId,
+    #[error("invalid invite code")]
+    InvalidInviteCode,
+    #[error("invalid group conversation")]
+    InvalidGroupDm,
+    #[error("invalid name")]
+    InvalidName,
+    #[error("invalid image data")]
+    InvalidImage,
+    #[error("invalid channel settings")]
+    InvalidChannelSettings,
+    #[error("invalid nonce")]
+    InvalidNonce,
 }
 
 /// Local safety limits; Discord may enforce lower limits for a particular request.
@@ -196,6 +210,133 @@ pub struct ArchivedThreadsPage {
     pub has_more: bool,
 }
 
+/// A resolved invite. Counts and inviter are optional because Discord omits them
+/// for expired or partially visible invites.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct InviteInfo {
+    pub code: String,
+    #[serde(default)]
+    pub guild: Option<InviteGuild>,
+    #[serde(default)]
+    pub channel: Option<InviteChannel>,
+    #[serde(default)]
+    pub inviter: Option<pc_model::User>,
+    #[serde(default)]
+    pub approximate_member_count: Option<u64>,
+    #[serde(default)]
+    pub approximate_presence_count: Option<u64>,
+    #[serde(default)]
+    pub expires_at: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct InviteGuild {
+    pub id: pc_model::Snowflake,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub icon: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct InviteChannel {
+    pub id: pc_model::Snowflake,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(rename = "type", default)]
+    pub kind: Option<u8>,
+}
+
+/// One guild member as returned by member fetch/search/modify routes.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct GuildMember {
+    #[serde(default)]
+    pub nick: Option<String>,
+    #[serde(default)]
+    pub avatar: Option<String>,
+    #[serde(default)]
+    pub roles: Vec<pc_model::Snowflake>,
+    #[serde(default)]
+    pub joined_at: Option<String>,
+    #[serde(default)]
+    pub premium_since: Option<String>,
+    #[serde(default)]
+    pub communication_disabled_until: Option<String>,
+    #[serde(default)]
+    pub user: Option<pc_model::User>,
+}
+
+/// The profile payload used by the native profile card.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct UserProfileResponse {
+    pub user: pc_model::User,
+    #[serde(default)]
+    pub user_profile: Option<UserProfileDetails>,
+    #[serde(default)]
+    pub guild_member: Option<ProfileGuildMember>,
+    #[serde(default)]
+    pub guild: Option<InviteGuild>,
+    #[serde(default)]
+    pub mutual_guilds: Option<Vec<MutualGuild>>,
+    #[serde(default)]
+    pub mutual_friends: Option<Vec<pc_model::User>>,
+    #[serde(default)]
+    pub mutual_friends_count: Option<u64>,
+    #[serde(default)]
+    pub connected_accounts: Option<Vec<ConnectedAccount>>,
+}
+
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+pub struct UserProfileDetails {
+    #[serde(default)]
+    pub bio: Option<String>,
+    #[serde(default)]
+    pub pronouns: Option<String>,
+    #[serde(default)]
+    pub accent_color: Option<u64>,
+    #[serde(default)]
+    pub banner: Option<String>,
+    #[serde(default)]
+    pub theme_colors: Option<Vec<u64>>,
+}
+
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+pub struct ProfileGuildMember {
+    #[serde(default)]
+    pub nick: Option<String>,
+    #[serde(default)]
+    pub avatar: Option<String>,
+    #[serde(default)]
+    pub banner: Option<String>,
+    #[serde(default)]
+    pub bio: Option<String>,
+    #[serde(default)]
+    pub roles: Vec<pc_model::Snowflake>,
+    #[serde(default)]
+    pub joined_at: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct MutualGuild {
+    pub id: pc_model::Snowflake,
+    #[serde(default)]
+    pub nick: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct ConnectedAccount {
+    #[serde(rename = "type", default)]
+    pub kind: String,
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub verified: bool,
+}
+
 fn encode_query(value: &str) -> String {
     value
         .bytes()
@@ -212,6 +353,43 @@ fn encode_query(value: &str) -> String {
 fn validate_target(own_id: u64, user_id: u64) -> Result<(), Error> {
     if own_id == 0 || user_id == 0 || own_id == user_id {
         return Err(Error::InvalidUserId);
+    }
+    Ok(())
+}
+
+fn validate_id(id: u64) -> Result<(), Error> {
+    if id == 0 {
+        return Err(Error::InvalidId);
+    }
+    Ok(())
+}
+
+fn validate_name(name: &str) -> Result<(), Error> {
+    if name.is_empty() || name.chars().count() > 100 || name.chars().any(char::is_control) {
+        return Err(Error::InvalidName);
+    }
+    Ok(())
+}
+
+fn validate_invite_code(code: &str) -> Result<(), Error> {
+    if !(2..=64).contains(&code.len())
+        || !code
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    {
+        return Err(Error::InvalidInviteCode);
+    }
+    Ok(())
+}
+
+fn validate_image_data(data: &str) -> Result<(), Error> {
+    // Discord group icons are small data URIs; reject anything that is not a
+    // bounded image payload rather than forwarding arbitrary bytes.
+    if !data.starts_with("data:image/")
+        || data.len() > 256 * 1024
+        || data.chars().any(char::is_control)
+    {
+        return Err(Error::InvalidImage);
     }
     Ok(())
 }
@@ -689,6 +867,424 @@ impl HttpClient {
         }
         Ok(result)
     }
+
+    /// Signal that the authenticated user is typing in one channel.
+    pub async fn send_typing(&self, channel: u64) -> Result<(), Error> {
+        validate_id(channel)?;
+        let _: serde_json::Value = self
+            .request("POST", format!("/channels/{channel}/typing"), None)
+            .await?;
+        Ok(())
+    }
+
+    /// Pin or unpin one message in a channel.
+    pub async fn set_pin(&self, channel: u64, message: u64, pinned: bool) -> Result<(), Error> {
+        validate_id(channel)?;
+        validate_id(message)?;
+        let _: serde_json::Value = self
+            .request(
+                if pinned { "PUT" } else { "DELETE" },
+                format!("/channels/{channel}/pins/{message}"),
+                None,
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Forward one message into another channel. Discord builds the snapshot
+    /// server-side; the reference carries the source channel and optional guild.
+    pub async fn forward_message(
+        &self,
+        target_channel: u64,
+        source_channel: u64,
+        source_message: u64,
+        guild_id: Option<u64>,
+        nonce: String,
+    ) -> Result<pc_model::Message, Error> {
+        validate_id(target_channel)?;
+        validate_id(source_channel)?;
+        validate_id(source_message)?;
+        if nonce.is_empty() || nonce.len() > 64 {
+            return Err(Error::InvalidNonce);
+        }
+        let mut reference = serde_json::json!({
+            "type": 1,
+            "message_id": source_message.to_string(),
+            "channel_id": source_channel.to_string(),
+        });
+        if let Some(guild) = guild_id {
+            validate_id(guild)?;
+            reference["guild_id"] = serde_json::json!(guild.to_string());
+        }
+        let body = serde_json::json!({
+            "content": "",
+            "nonce": nonce,
+            "enforce_nonce": true,
+            "message_reference": reference,
+        });
+        self.request(
+            "POST",
+            format!("/channels/{target_channel}/messages"),
+            Some(body.to_string().into_bytes()),
+        )
+        .await
+    }
+
+    /// Resolve one invite without joining it.
+    pub async fn invite_info(&self, code: &str) -> Result<InviteInfo, Error> {
+        validate_invite_code(code)?;
+        self.request(
+            "GET",
+            format!("/invites/{code}?with_counts=true&with_expiration=true"),
+            None,
+        )
+        .await
+    }
+
+    /// Join one guild through an invite. The response is the joined guild.
+    pub async fn join_invite(&self, code: &str) -> Result<pc_model::Guild, Error> {
+        validate_invite_code(code)?;
+        self.request("POST", format!("/invites/{code}"), Some(b"{}".to_vec()))
+            .await
+    }
+
+    /// Leave one guild. This never deletes the guild for other members.
+    pub async fn leave_guild(&self, guild: u64) -> Result<(), Error> {
+        validate_id(guild)?;
+        let _: serde_json::Value = self
+            .request("DELETE", format!("/users/@me/guilds/{guild}"), None)
+            .await?;
+        Ok(())
+    }
+
+    /// Fetch one guild member, including the user object.
+    pub async fn guild_member(&self, guild: u64, user: u64) -> Result<GuildMember, Error> {
+        validate_id(guild)?;
+        validate_id(user)?;
+        self.request("GET", format!("/guilds/{guild}/members/{user}"), None)
+            .await
+    }
+
+    /// Search guild members by name. Discord caps the result at 1000.
+    pub async fn search_guild_members(
+        &self,
+        guild: u64,
+        query: &str,
+        limit: u32,
+    ) -> Result<Vec<GuildMember>, Error> {
+        validate_id(guild)?;
+        if query.trim().is_empty() || query.chars().count() > 100 || !(1..=1000).contains(&limit) {
+            return Err(Error::InvalidLimit);
+        }
+        self.request(
+            "GET",
+            format!(
+                "/guilds/{guild}/members/search?query={}&limit={limit}",
+                encode_query(query.trim())
+            ),
+            None,
+        )
+        .await
+    }
+
+    /// Modify one member's nickname and/or roles. `Some(None)` clears the nickname.
+    pub async fn modify_guild_member(
+        &self,
+        guild: u64,
+        user: u64,
+        nick: Option<Option<String>>,
+        roles: Option<Vec<u64>>,
+    ) -> Result<GuildMember, Error> {
+        validate_id(guild)?;
+        validate_id(user)?;
+        let mut body = serde_json::Map::new();
+        if let Some(nick) = nick {
+            if let Some(value) = &nick
+                && (value.chars().count() > 32 || value.chars().any(char::is_control))
+            {
+                return Err(Error::InvalidName);
+            }
+            body.insert("nick".into(), nick.into());
+        }
+        if let Some(roles) = roles {
+            if roles.contains(&0) {
+                return Err(Error::InvalidId);
+            }
+            body.insert(
+                "roles".into(),
+                roles
+                    .into_iter()
+                    .map(|id| serde_json::json!(id.to_string()))
+                    .collect::<Vec<_>>()
+                    .into(),
+            );
+        }
+        if body.is_empty() {
+            return Err(Error::InvalidChannelSettings);
+        }
+        self.request(
+            "PATCH",
+            format!("/guilds/{guild}/members/{user}"),
+            Some(serde_json::Value::Object(body).to_string().into_bytes()),
+        )
+        .await
+    }
+
+    /// Remove one member from a guild (kick).
+    pub async fn kick_guild_member(&self, guild: u64, user: u64) -> Result<(), Error> {
+        validate_id(guild)?;
+        validate_id(user)?;
+        let _: serde_json::Value = self
+            .request("DELETE", format!("/guilds/{guild}/members/{user}"), None)
+            .await?;
+        Ok(())
+    }
+
+    /// Ban one user from a guild.
+    pub async fn ban_guild_member(
+        &self,
+        guild: u64,
+        user: u64,
+        delete_message_seconds: Option<u32>,
+    ) -> Result<(), Error> {
+        validate_id(guild)?;
+        validate_id(user)?;
+        let body = delete_message_seconds
+            .map(|seconds| serde_json::json!({"delete_message_seconds": seconds.min(604_800)}))
+            .unwrap_or_else(|| serde_json::json!({}));
+        let _: serde_json::Value = self
+            .request(
+                "PUT",
+                format!("/guilds/{guild}/bans/{user}"),
+                Some(body.to_string().into_bytes()),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Remove a guild ban.
+    pub async fn unban_guild_member(&self, guild: u64, user: u64) -> Result<(), Error> {
+        validate_id(guild)?;
+        validate_id(user)?;
+        let _: serde_json::Value = self
+            .request("DELETE", format!("/guilds/{guild}/bans/{user}"), None)
+            .await?;
+        Ok(())
+    }
+
+    /// Read one user's profile, optionally scoped to a guild for server-specific
+    /// nick, roles and bio. Mutual data is requested explicitly.
+    pub async fn user_profile(
+        &self,
+        user: u64,
+        guild: Option<u64>,
+    ) -> Result<UserProfileResponse, Error> {
+        validate_id(user)?;
+        let mut path = format!(
+            "/users/{user}/profile?with_mutual_guilds=true&with_mutual_friends=true&with_mutual_friends_count=true"
+        );
+        if let Some(guild) = guild {
+            validate_id(guild)?;
+            path.push_str(&format!("&guild_id={guild}"));
+        }
+        self.request("GET", path, None).await
+    }
+
+    /// Create a group DM. `own_id` is validated locally but not sent.
+    pub async fn create_group_dm(
+        &self,
+        own_id: u64,
+        recipients: &[u64],
+    ) -> Result<pc_model::Channel, Error> {
+        validate_id(own_id)?;
+        if recipients.is_empty() || recipients.len() > 9 {
+            return Err(Error::InvalidGroupDm);
+        }
+        let mut seen = std::collections::HashSet::new();
+        for id in recipients {
+            if *id == 0 || *id == own_id || !seen.insert(*id) {
+                return Err(Error::InvalidGroupDm);
+            }
+        }
+        let channel: pc_model::Channel = self
+            .request(
+                "POST",
+                "/users/@me/channels".into(),
+                Some(
+                    serde_json::json!({
+                        "recipients": recipients.iter().map(|id| id.to_string()).collect::<Vec<_>>()
+                    })
+                    .to_string()
+                    .into_bytes(),
+                ),
+            )
+            .await?;
+        if channel.id.0 == 0 || channel.kind != pc_model::ChannelType::GroupDm {
+            return Err(Error::InvalidGroupDm);
+        }
+        Ok(channel)
+    }
+
+    /// Rename a group DM and/or replace its icon. `Some(None)` clears a field.
+    pub async fn edit_group_dm(
+        &self,
+        channel: u64,
+        name: Option<Option<String>>,
+        icon: Option<Option<String>>,
+    ) -> Result<pc_model::Channel, Error> {
+        validate_id(channel)?;
+        let mut body = serde_json::Map::new();
+        if let Some(name) = name {
+            if let Some(value) = &name {
+                validate_name(value)?;
+            }
+            body.insert("name".into(), name.into());
+        }
+        if let Some(icon) = icon {
+            if let Some(value) = &icon {
+                validate_image_data(value)?;
+            }
+            body.insert("icon".into(), icon.into());
+        }
+        if body.is_empty() {
+            return Err(Error::InvalidGroupDm);
+        }
+        let channel: pc_model::Channel = self
+            .request(
+                "PATCH",
+                format!("/channels/{channel}"),
+                Some(serde_json::Value::Object(body).to_string().into_bytes()),
+            )
+            .await?;
+        if channel.id.0 == 0 || channel.kind != pc_model::ChannelType::GroupDm {
+            return Err(Error::InvalidGroupDm);
+        }
+        Ok(channel)
+    }
+
+    /// Add one recipient to a group DM.
+    pub async fn add_group_recipient(&self, channel: u64, user: u64) -> Result<(), Error> {
+        validate_id(channel)?;
+        validate_id(user)?;
+        let _: serde_json::Value = self
+            .request(
+                "PUT",
+                format!("/channels/{channel}/recipients/{user}"),
+                None,
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Remove one recipient from a group DM.
+    pub async fn remove_group_recipient(&self, channel: u64, user: u64) -> Result<(), Error> {
+        validate_id(channel)?;
+        validate_id(user)?;
+        let _: serde_json::Value = self
+            .request(
+                "DELETE",
+                format!("/channels/{channel}/recipients/{user}"),
+                None,
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Leave a group DM or close a one-to-one DM.
+    pub async fn leave_channel(&self, channel: u64) -> Result<(), Error> {
+        validate_id(channel)?;
+        let _: serde_json::Value = self
+            .request("DELETE", format!("/channels/{channel}"), None)
+            .await?;
+        Ok(())
+    }
+
+    /// Edit a guild channel's basic settings. `Some(None)` clears the topic.
+    pub async fn edit_channel(
+        &self,
+        channel: u64,
+        name: Option<String>,
+        topic: Option<Option<String>>,
+        slowmode: Option<u32>,
+        nsfw: Option<bool>,
+    ) -> Result<pc_model::Channel, Error> {
+        validate_id(channel)?;
+        let mut body = serde_json::Map::new();
+        if let Some(name) = name {
+            validate_name(&name)?;
+            body.insert("name".into(), name.into());
+        }
+        if let Some(topic) = topic {
+            if let Some(value) = &topic
+                && (value.chars().count() > 4096 || value.chars().any(char::is_control))
+            {
+                return Err(Error::InvalidName);
+            }
+            body.insert("topic".into(), topic.into());
+        }
+        if let Some(slowmode) = slowmode {
+            if slowmode > 21_600 {
+                return Err(Error::InvalidChannelSettings);
+            }
+            body.insert("rate_limit_per_user".into(), slowmode.into());
+        }
+        if let Some(nsfw) = nsfw {
+            body.insert("nsfw".into(), nsfw.into());
+        }
+        if body.is_empty() {
+            return Err(Error::InvalidChannelSettings);
+        }
+        self.request(
+            "PATCH",
+            format!("/channels/{channel}"),
+            Some(serde_json::Value::Object(body).to_string().into_bytes()),
+        )
+        .await
+    }
+
+    /// Create one guild channel. Only ordinary text/voice/category/forum kinds
+    /// are accepted by this client.
+    pub async fn create_guild_channel(
+        &self,
+        guild: u64,
+        name: String,
+        kind: u8,
+        parent: Option<u64>,
+        topic: Option<String>,
+    ) -> Result<pc_model::Channel, Error> {
+        validate_id(guild)?;
+        validate_name(&name)?;
+        if !matches!(kind, 0 | 2 | 4 | 5 | 13 | 15 | 16) {
+            return Err(Error::InvalidChannelSettings);
+        }
+        let mut body = serde_json::json!({"name": name, "type": kind});
+        if let Some(parent) = parent {
+            validate_id(parent)?;
+            body["parent_id"] = serde_json::json!(parent.to_string());
+        }
+        if let Some(topic) = topic {
+            if topic.chars().count() > 4096 || topic.chars().any(char::is_control) {
+                return Err(Error::InvalidName);
+            }
+            body["topic"] = serde_json::json!(topic);
+        }
+        self.request(
+            "POST",
+            format!("/guilds/{guild}/channels"),
+            Some(body.to_string().into_bytes()),
+        )
+        .await
+    }
+
+    /// Delete one guild channel or thread.
+    pub async fn delete_channel(&self, channel: u64) -> Result<(), Error> {
+        validate_id(channel)?;
+        let _: serde_json::Value = self
+            .request("DELETE", format!("/channels/{channel}"), None)
+            .await?;
+        Ok(())
+    }
+
     async fn request<T: DeserializeOwned>(
         &self,
         method: &str,
@@ -2321,5 +2917,382 @@ mod protection_tests {
             Err(Error::RateLimited { .. })
         ));
         assert!(rates.gates.len() <= MAX_ROUTES);
+    }
+
+    #[tokio::test]
+    async fn typing_and_pin_actions_use_expected_routes() {
+        let (client, fake) = client(vec![
+            response(204, json!(null), &[]),
+            response(204, json!(null), &[]),
+            response(204, json!(null), &[]),
+        ]);
+        client.send_typing(10).await.unwrap();
+        client.set_pin(10, 20, true).await.unwrap();
+        client.set_pin(10, 20, false).await.unwrap();
+        {
+            let requests = fake.requests.lock().unwrap();
+            assert_eq!(requests[0].1.method, "POST");
+            assert_eq!(
+                requests[0].1.url,
+                "https://discord.com/api/v9/channels/10/typing"
+            );
+            assert_eq!(requests[1].1.method, "PUT");
+            assert_eq!(
+                requests[1].1.url,
+                "https://discord.com/api/v9/channels/10/pins/20"
+            );
+            assert_eq!(requests[2].1.method, "DELETE");
+            for (_, request) in requests.iter() {
+                assert!(
+                    request
+                        .headers
+                        .iter()
+                        .any(|h| h.name == "Authorization" && h.value == "secret-token")
+                );
+            }
+        }
+        assert!(matches!(client.send_typing(0).await, Err(Error::InvalidId)));
+        assert!(matches!(
+            client.set_pin(1, 0, true).await,
+            Err(Error::InvalidId)
+        ));
+    }
+
+    #[tokio::test]
+    async fn forwarding_uses_a_type_one_reference_and_nonce() {
+        let message = json!({"id":"30","channel_id":"11","author":{"id":"2"},"timestamp":"2026-01-01T00:00:00Z","content":"","message_reference":{"type":1}});
+        let (client, fake) = client(vec![response(200, message, &[])]);
+        let forwarded = client
+            .forward_message(11, 10, 20, Some(5), "nonce-1".into())
+            .await
+            .unwrap();
+        assert_eq!(forwarded.id.0, 30);
+        {
+            let requests = fake.requests.lock().unwrap();
+            assert_eq!(requests[0].1.method, "POST");
+            assert_eq!(
+                requests[0].1.url,
+                "https://discord.com/api/v9/channels/11/messages"
+            );
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(requests[0].1.body.as_ref().unwrap())
+                    .unwrap(),
+                json!({
+                    "content":"",
+                    "nonce":"nonce-1",
+                    "enforce_nonce":true,
+                    "message_reference":{
+                        "type":1,
+                        "message_id":"20",
+                        "channel_id":"10",
+                        "guild_id":"5"
+                    }
+                })
+            );
+        }
+        for (target, source, message, nonce) in [
+            (0, 10, 20, "n"),
+            (11, 0, 20, "n"),
+            (11, 10, 0, "n"),
+            (11, 10, 20, ""),
+        ] {
+            assert!(
+                client
+                    .forward_message(target, source, message, None, nonce.into())
+                    .await
+                    .is_err()
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn invite_resolution_join_and_leave_use_expected_routes() {
+        let invite = json!({
+            "code":"abc-DEF_1",
+            "guild":{"id":"5","name":"Server","icon":"hash"},
+            "channel":{"id":"6","name":"general","type":0},
+            "inviter":{"id":"7","username":"inviter"},
+            "approximate_member_count":42,
+            "approximate_presence_count":7,
+            "expires_at":"2026-02-01T00:00:00+00:00"
+        });
+        let (client, fake) = client(vec![
+            response(200, invite, &[]),
+            response(200, json!({"id":"5","name":"Server"}), &[]),
+            response(204, json!(null), &[]),
+        ]);
+        let info = client.invite_info("abc-DEF_1").await.unwrap();
+        assert_eq!(info.guild.as_ref().unwrap().name, "Server");
+        assert_eq!(info.channel.as_ref().unwrap().id.0, 6);
+        assert_eq!(info.approximate_member_count, Some(42));
+        let joined = client.join_invite("abc-DEF_1").await.unwrap();
+        assert_eq!(joined.id.0, 5);
+        client.leave_guild(5).await.unwrap();
+        {
+            let requests = fake.requests.lock().unwrap();
+            assert_eq!(
+                requests[0].1.url,
+                "https://discord.com/api/v9/invites/abc-DEF_1?with_counts=true&with_expiration=true"
+            );
+            assert_eq!(requests[1].1.method, "POST");
+            assert_eq!(
+                requests[1].1.url,
+                "https://discord.com/api/v9/invites/abc-DEF_1"
+            );
+            assert_eq!(requests[2].1.method, "DELETE");
+            assert_eq!(
+                requests[2].1.url,
+                "https://discord.com/api/v9/users/@me/guilds/5"
+            );
+        }
+        for code in ["", "a", "bad code", "bad/code", "x".repeat(65).as_str()] {
+            assert!(matches!(
+                client.invite_info(code).await,
+                Err(Error::InvalidInviteCode)
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn group_dm_create_edit_recipients_and_leave_use_expected_wire_contract() {
+        let group = |name: Option<&str>| json!({"id":"9","type":3,"name":name,"recipients":[{"id":"2","username":"two"}]});
+        let (client, fake) = client(vec![
+            response(200, group(Some("Group")), &[]),
+            response(200, group(Some("Renamed")), &[]),
+            response(204, json!(null), &[]),
+            response(204, json!(null), &[]),
+            response(204, json!(null), &[]),
+        ]);
+        let created = client.create_group_dm(1, &[2, 3]).await.unwrap();
+        assert_eq!(created.kind, pc_model::ChannelType::GroupDm);
+        let renamed = client
+            .edit_group_dm(9, Some(Some("Renamed".into())), None)
+            .await
+            .unwrap();
+        assert_eq!(renamed.name.as_deref(), Some("Renamed"));
+        client.add_group_recipient(9, 4).await.unwrap();
+        client.remove_group_recipient(9, 4).await.unwrap();
+        client.leave_channel(9).await.unwrap();
+        {
+            let requests = fake.requests.lock().unwrap();
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(requests[0].1.body.as_ref().unwrap())
+                    .unwrap(),
+                json!({"recipients":["2","3"]})
+            );
+            assert_eq!(requests[1].1.method, "PATCH");
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(requests[1].1.body.as_ref().unwrap())
+                    .unwrap(),
+                json!({"name":"Renamed"})
+            );
+            assert_eq!(requests[2].1.method, "PUT");
+            assert_eq!(
+                requests[2].1.url,
+                "https://discord.com/api/v9/channels/9/recipients/4"
+            );
+            assert_eq!(requests[3].1.method, "DELETE");
+            assert_eq!(requests[4].1.method, "DELETE");
+            assert_eq!(requests[4].1.url, "https://discord.com/api/v9/channels/9");
+        }
+        for (own, recipients) in [
+            (1, vec![]),
+            (1, vec![1]),
+            (1, vec![0]),
+            (1, vec![2, 2]),
+            (1, vec![2, 3, 4, 5, 6, 7, 8, 9, 10, 11]),
+        ] {
+            assert!(matches!(
+                client.create_group_dm(own, &recipients).await,
+                Err(Error::InvalidGroupDm)
+            ));
+        }
+        assert!(matches!(
+            client.create_group_dm(0, &[2]).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client
+                .edit_group_dm(9, Some(Some("bad\nname".into())), None)
+                .await,
+            Err(Error::InvalidName)
+        ));
+        assert!(matches!(
+            client
+                .edit_group_dm(9, None, Some(Some("not-data".into())))
+                .await,
+            Err(Error::InvalidImage)
+        ));
+        assert!(matches!(
+            client.edit_group_dm(9, None, None).await,
+            Err(Error::InvalidGroupDm)
+        ));
+    }
+
+    #[tokio::test]
+    async fn profile_and_member_routes_are_authenticated_and_bounded() {
+        let profile = json!({
+            "user":{"id":"2","username":"two","global_name":"Two"},
+            "user_profile":{"bio":"hello","pronouns":"they/them","accent_color":1193046},
+            "guild_member":{"nick":"nick","roles":["7"],"joined_at":"2025-01-01T00:00:00Z"},
+            "mutual_guilds":[{"id":"5","nick":"there"}],
+            "mutual_friends":[{"id":"3","username":"three"}],
+            "mutual_friends_count":1,
+            "connected_accounts":[{"type":"github","id":"x","name":"x","verified":true}]
+        });
+        let member = json!({"nick":"nick","roles":["7"],"user":{"id":"2","username":"two"}});
+        let (client, fake) = client(vec![
+            response(200, profile, &[]),
+            response(200, member.clone(), &[]),
+            response(200, json!([member.clone()]), &[]),
+            response(200, member, &[]),
+            response(204, json!(null), &[]),
+            response(204, json!(null), &[]),
+            response(204, json!(null), &[]),
+        ]);
+        let profile = client.user_profile(2, Some(5)).await.unwrap();
+        assert_eq!(profile.user.username, "two");
+        assert_eq!(
+            profile.user_profile.as_ref().unwrap().accent_color,
+            Some(1_193_046)
+        );
+        assert_eq!(
+            profile.guild_member.as_ref().unwrap().nick.as_deref(),
+            Some("nick")
+        );
+        assert_eq!(profile.mutual_friends.as_ref().unwrap()[0].id.0, 3);
+        let one = client.guild_member(5, 2).await.unwrap();
+        assert_eq!(one.user.as_ref().unwrap().id.0, 2);
+        let found = client
+            .search_guild_members(5, "two & three", 25)
+            .await
+            .unwrap();
+        assert_eq!(found.len(), 1);
+        client
+            .modify_guild_member(5, 2, Some(None), Some(vec![7, 8]))
+            .await
+            .unwrap();
+        client.kick_guild_member(5, 2).await.unwrap();
+        client.ban_guild_member(5, 2, Some(3600)).await.unwrap();
+        client.unban_guild_member(5, 2).await.unwrap();
+        {
+            let requests = fake.requests.lock().unwrap();
+            assert_eq!(
+                requests[0].1.url,
+                "https://discord.com/api/v9/users/2/profile?with_mutual_guilds=true&with_mutual_friends=true&with_mutual_friends_count=true&guild_id=5"
+            );
+            assert_eq!(
+                requests[2].1.url,
+                "https://discord.com/api/v9/guilds/5/members/search?query=two%20%26%20three&limit=25"
+            );
+            assert_eq!(requests[3].1.method, "PATCH");
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(requests[3].1.body.as_ref().unwrap())
+                    .unwrap(),
+                json!({"nick":null,"roles":["7","8"]})
+            );
+            assert_eq!(requests[4].1.method, "DELETE");
+            assert_eq!(
+                requests[5].1.url,
+                "https://discord.com/api/v9/guilds/5/bans/2"
+            );
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(requests[5].1.body.as_ref().unwrap())
+                    .unwrap(),
+                json!({"delete_message_seconds":3600})
+            );
+            assert_eq!(requests[6].1.method, "DELETE");
+        }
+        for id in [0] {
+            assert!(matches!(
+                client.user_profile(id, None).await,
+                Err(Error::InvalidId)
+            ));
+            assert!(matches!(
+                client.guild_member(id, 2).await,
+                Err(Error::InvalidId)
+            ));
+        }
+        assert!(matches!(
+            client.search_guild_members(5, "", 25).await,
+            Err(Error::InvalidLimit)
+        ));
+        assert!(matches!(
+            client.search_guild_members(5, "x", 0).await,
+            Err(Error::InvalidLimit)
+        ));
+        assert!(matches!(
+            client.modify_guild_member(5, 2, None, None).await,
+            Err(Error::InvalidChannelSettings)
+        ));
+    }
+
+    #[tokio::test]
+    async fn channel_edit_create_and_delete_validate_and_use_expected_routes() {
+        let channel = |name: &str| json!({"id":"10","type":0,"name":name,"guild_id":"5","topic":"topic","position":2});
+        let (client, fake) = client(vec![
+            response(200, channel("renamed"), &[]),
+            response(200, channel("new"), &[]),
+            response(204, json!(null), &[]),
+        ]);
+        let edited = client
+            .edit_channel(
+                10,
+                Some("renamed".into()),
+                Some(None),
+                Some(30),
+                Some(false),
+            )
+            .await
+            .unwrap();
+        assert_eq!(edited.name.as_deref(), Some("renamed"));
+        let created = client
+            .create_guild_channel(5, "new".into(), 0, Some(4), Some("topic".into()))
+            .await
+            .unwrap();
+        assert_eq!(created.id.0, 10);
+        client.delete_channel(10).await.unwrap();
+        {
+            let requests = fake.requests.lock().unwrap();
+            assert_eq!(requests[0].1.method, "PATCH");
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(requests[0].1.body.as_ref().unwrap())
+                    .unwrap(),
+                json!({"name":"renamed","topic":null,"rate_limit_per_user":30,"nsfw":false})
+            );
+            assert_eq!(requests[1].1.method, "POST");
+            assert_eq!(
+                requests[1].1.url,
+                "https://discord.com/api/v9/guilds/5/channels"
+            );
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(requests[1].1.body.as_ref().unwrap())
+                    .unwrap(),
+                json!({"name":"new","type":0,"parent_id":"4","topic":"topic"})
+            );
+            assert_eq!(requests[2].1.method, "DELETE");
+        }
+        assert!(matches!(
+            client.edit_channel(10, None, None, None, None).await,
+            Err(Error::InvalidChannelSettings)
+        ));
+        assert!(matches!(
+            client
+                .edit_channel(10, None, None, Some(21_601), None)
+                .await,
+            Err(Error::InvalidChannelSettings)
+        ));
+        assert!(matches!(
+            client
+                .create_guild_channel(5, "".into(), 0, None, None)
+                .await,
+            Err(Error::InvalidName)
+        ));
+        assert!(matches!(
+            client
+                .create_guild_channel(5, "x".into(), 1, None, None)
+                .await,
+            Err(Error::InvalidChannelSettings)
+        ));
     }
 }

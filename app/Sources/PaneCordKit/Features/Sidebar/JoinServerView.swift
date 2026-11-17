@@ -1,0 +1,142 @@
+import SwiftUI
+
+/// Join a server from an invite link. Resolution and joining are separate explicit steps.
+struct JoinServerView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var input = ""
+    @State private var preview: InvitePreview?
+    @State private var isResolving = false
+    @State private var isJoining = false
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("Join a Server").font(.headline)
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+            }
+            Text("Paste a Discord invite link or code.")
+                .font(.callout).foregroundStyle(.secondary)
+            HStack {
+                TextField("https://discord.gg/…", text: $input)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { resolve() }
+                Button("Look Up") { resolve() }
+                    .disabled(code == nil || isResolving || isJoining)
+            }
+            if isResolving {
+                HStack { ProgressView().controlSize(.small); Text("Resolving invite…").font(.callout) }
+            }
+            if let preview {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 10) {
+                        MediaImage(url: preview.guildIconURL, size: 44, initials: initials(preview.guildName))
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(preview.guildName ?? "Unknown server").font(.headline)
+                            if let channel = preview.channelName {
+                                Text("#\(channel)").font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    if let description = preview.guildDescription, !description.isEmpty {
+                        Text(description).font(.callout).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    HStack(spacing: 14) {
+                        if let members = preview.memberCount {
+                            Label("\(members) members", systemImage: "person.2")
+                        }
+                        if let online = preview.presenceCount {
+                            Label("\(online) online", systemImage: "circle.fill")
+                        }
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
+                    if let inviter = preview.inviter {
+                        Text("Invited by \(inviter.displayName)").font(.caption).foregroundStyle(.secondary)
+                    }
+                    if let expires = preview.expiresAt {
+                        Text("Expires \(expires.formatted(date: .abbreviated, time: .shortened))")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.primary.opacity(0.05)))
+            }
+            if let error {
+                Text(error).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                Spacer()
+                Button(isJoining ? "Joining…" : "Join Server") { join() }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(preview == nil || isJoining || isResolving)
+            }
+        }
+        .padding(18)
+        .frame(width: 420)
+        .onChange(of: input) { _, _ in preview = nil; error = nil }
+    }
+
+    private var code: String? {
+        var value = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { return nil }
+        if let url = URL(string: value), let host = url.host?.lowercased(),
+           host == "discord.gg" || host == "discord.com" || host == "www.discord.com" {
+            let parts = url.pathComponents.filter { $0 != "/" }
+            if host == "discord.gg", let first = parts.first { return first }
+            if parts.count >= 2, parts[0] == "invite" { return parts[1] }
+            return nil
+        }
+        for prefix in ["discord.gg/", "www.discord.gg/", "discord.com/invite/", "www.discord.com/invite/"] {
+            if value.lowercased().hasPrefix(prefix) {
+                value = String(value.dropFirst(prefix.count))
+                break
+            }
+        }
+        if let end = value.firstIndex(where: { $0 == "?" || $0 == "/" }) {
+            value = String(value[..<end])
+        }
+        return value.isEmpty ? nil : value
+    }
+
+    private func initials(_ name: String?) -> String {
+        let words = (name ?? "?").split(separator: " ")
+        return String(words.prefix(2).compactMap(\.first)).uppercased()
+    }
+
+    private func resolve() {
+        guard let code, !isResolving else { return }
+        isResolving = true
+        error = nil
+        Task {
+            do {
+                let value = try await model.service.invitePreview(code: code)
+                preview = value
+                isResolving = false
+            } catch {
+                self.error = ServiceErrorMessage.text(error)
+                isResolving = false
+            }
+        }
+    }
+
+    private func join() {
+        guard let code, !isJoining else { return }
+        isJoining = true
+        error = nil
+        Task {
+            let guild = await model.joinInvite(code)
+            isJoining = false
+            if let guild {
+                await model.select(scope: .guild(guild.id))
+                dismiss()
+            } else {
+                self.error = "Could not join this server. The invite may have expired."
+            }
+        }
+    }
+}

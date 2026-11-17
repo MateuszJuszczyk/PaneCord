@@ -2,42 +2,88 @@ import SwiftUI
 
 struct MemberListView: View {
     @Environment(AppModel.self) private var model
+    @State private var query = ""
+    @State private var results: [Member]?
+    @State private var searching = false
+    @State private var searchTask: Task<Void, Never>?
 
     var body: some View {
-        let sections = Self.sections(model.currentMembers)
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 1, pinnedViews: []) {
-                if let error = model.memberLoadError {
-                    Text(error).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-                    Button("Retry") { Task { await model.refreshMembers() } }
-                } else if model.memberPresentation?.isLoading == true {
-                    HStack { ProgressView().controlSize(.small); Text("Loading members…").font(.caption) }
-                        .padding(10)
-                }
-                if model.memberPresentation?.isPartial == true {
-                    Text("Partial member list · first 100 positions")
-                        .font(.caption).foregroundStyle(.secondary).padding(10)
-                }
-                if sections.isEmpty && model.memberPresentation?.isLoading == false && model.memberLoadError == nil {
-                    Text("No members loaded").font(.caption).foregroundStyle(.secondary).padding(10)
-                }
-                ForEach(sections, id: \.title) { section in
-                    Text("\(section.title.uppercased()) — \(section.members.count)")
-                        .font(.system(size: 11, weight: .semibold))
-                        .tracking(0.4)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 10)
-                        .padding(.top, 16)
-                        .padding(.bottom, 4)
-                    ForEach(section.members) { member in MemberRow(member: member, offline: section.isOffline) }
+        let members = results ?? model.currentMembers
+        let sections = Self.sections(members)
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(.secondary)
+                TextField("Search members", text: $query)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12))
+                if searching { ProgressView().controlSize(.mini) }
+                if !query.isEmpty {
+                    Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
+                        .buttonStyle(.plain).foregroundStyle(.secondary)
+                        .accessibilityLabel("Clear member search")
                 }
             }
+            .padding(.horizontal, 10)
+            .frame(height: 28)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(.primary.opacity(0.06)))
             .padding(.horizontal, 8)
-            .padding(.bottom, 12)
+            .padding(.vertical, 8)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 1, pinnedViews: []) {
+                    if let error = model.memberLoadError {
+                        Text(error).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                        Button("Retry") { Task { await model.refreshMembers() } }
+                    } else if model.memberPresentation?.isLoading == true && results == nil {
+                        HStack { ProgressView().controlSize(.small); Text("Loading members…").font(.caption) }
+                            .padding(10)
+                    }
+                    if model.memberPresentation?.isPartial == true && results == nil {
+                        Text("Partial member list · first 100 positions")
+                            .font(.caption).foregroundStyle(.secondary).padding(10)
+                    }
+                    if sections.isEmpty && model.memberPresentation?.isLoading == false && model.memberLoadError == nil {
+                        Text(results == nil ? "No members loaded" : "No matching members")
+                            .font(.caption).foregroundStyle(.secondary).padding(10)
+                    }
+                    ForEach(sections, id: \.title) { section in
+                        Text("\(section.title.uppercased()) — \(section.members.count)")
+                            .font(.system(size: 11, weight: .semibold))
+                            .tracking(0.4)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 10)
+                            .padding(.top, 16)
+                            .padding(.bottom, 4)
+                        ForEach(section.members) { member in MemberRow(member: member, offline: section.isOffline) }
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.bottom, 12)
+            }
         }
         .scrollEdgeEffectStyle(.soft, for: .vertical)
+        .onChange(of: query) { _, value in scheduleSearch(value) }
+        .onDisappear { searchTask?.cancel() }
         // The inspector container (RootView) draws the `.panel` veil once for both this list and
         // the search panel, so crossfading them never doubles or dips the veil.
+    }
+
+    private func scheduleSearch(_ value: String) {
+        searchTask?.cancel()
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            results = nil
+            searching = false
+            return
+        }
+        searching = true
+        searchTask = Task {
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            let found = await model.searchMembers(trimmed)
+            guard !Task.isCancelled else { return }
+            results = found
+            searching = false
+        }
     }
 
     struct Section { let title: String; let members: [Member]; let isOffline: Bool }
@@ -60,13 +106,16 @@ struct MemberListView: View {
 }
 
 private struct MemberRow: View {
+    @Environment(AppModel.self) private var model
     var member: Member
     var offline: Bool
     @State private var hovering = false
 
     var body: some View {
         HStack(spacing: 8) {
-            UserProfileButton(user: member.user, member: member, size: LayoutMetrics.sidebarAvatar, showsStatus: !offline, statusRing: .clear)
+            UserProfileButton(user: member.user, member: member, size: LayoutMetrics.sidebarAvatar,
+                              showsStatus: !offline, statusRing: .clear,
+                              loadProfile: { await model.loadProfile(user: member.user.id) })
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
                     Text(member.displayName)

@@ -16,6 +16,7 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     private var sendSequence: UInt64 = 0
     private var friendOverrides: [Snowflake: UInt64] = [:]
     private var removedFriends: Set<Snowflake> = []
+    private var groupDMs: [PrivateChannel] = []
 
     public init(seed: UInt64 = 0x5EED_CAFE, now: Date = Date(), messagesPerChannel: Int = 300, latency: Duration = .zero) {
         self.seed = seed
@@ -166,7 +167,7 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         #if DEBUG
         if MockStress.enabled { return [PrivateChannel(id: MockStress.channelID, recipients: [], name: "Synthetic stress")] }
         #endif
-        return world.dms
+        return world.dms + groupDMs
     }
 
     public func members(guild: Snowflake) async throws -> [Member] {
@@ -187,7 +188,9 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     }
     public func pins(channel: Snowflake) async throws -> [Message] {
         try await delay()
-        return Array(try history(channel).suffix(3).reversed())
+        let all = try history(channel)
+        let pinned = all.filter(\.pinned)
+        return pinned.isEmpty ? Array(all.suffix(3).reversed()) : Array(pinned.reversed())
     }
 
     public func messages(channel: Snowflake, before: Snowflake?, limit: Int) async throws -> [Message] {
@@ -262,6 +265,132 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         }
         all[index].reactions = reactions; messageCache[channel] = all
     }
+
+    // MARK: Basic Discord actions
+
+    public func sendTyping(channel: Snowflake) async throws {
+        try await delay()
+        guard channel != 0 else { throw DiscordServiceError.unknownChannel }
+    }
+    public func setPin(channel: Snowflake, message: Snowflake, pinned: Bool) async throws {
+        try await delay()
+        var all = try history(channel)
+        guard let index = all.firstIndex(where: { $0.id == message }) else { throw DiscordServiceError.unknownChannel }
+        all[index].pinned = pinned
+        messageCache[channel] = all
+    }
+    public func forwardMessage(_ message: Message, to channel: Snowflake) async throws -> Message {
+        try await delay()
+        guard message.id != 0, channel != 0 else { throw DiscordServiceError.unknownChannel }
+        var all = try history(channel)
+        sendSequence += 1
+        let date = max(Date(), (all.last?.timestamp ?? now).addingTimeInterval(1))
+        let forwarded = Message(id: SnowflakeCodec.make(date: date, sequence: sendSequence), channelID: channel,
+                                author: world.me, content: "", timestamp: date,
+                                forward: ForwardedMessage(content: message.content, timestamp: message.timestamp,
+                                                          attachments: message.attachments, embeds: message.embeds,
+                                                          stickers: message.stickers))
+        all.append(forwarded)
+        messageCache[channel] = all
+        return forwarded
+    }
+    public func userProfile(user: Snowflake, guild: Snowflake?) async throws -> UserProfile {
+        try await delay()
+        let known = ([world.me] + world.users + world.dms.flatMap(\.recipients)).first { $0.id == user }
+        guard let known else { throw DiscordServiceError.unknownChannel }
+        let mutual = world.dms.flatMap(\.recipients).filter { $0.id != user && $0.id != world.me.id }
+        return UserProfile(user: known, bio: nil, pronouns: nil,
+                           mutualFriends: Array(Set(mutual.map(\.id))).compactMap { id in mutual.first { $0.id == id } },
+                           mutualFriendsCount: Set(mutual.map(\.id)).count)
+    }
+    public func createGroupDM(recipients: [Snowflake]) async throws -> PrivateChannel {
+        try await delay()
+        let users = recipients.compactMap { id in world.users.first { $0.id == id } }
+        guard users.count == recipients.count, (1...9).contains(users.count) else { throw DiscordServiceError.unknownChannel }
+        sendSequence += 1
+        let channel = PrivateChannel(id: SnowflakeCodec.make(date: now, sequence: sendSequence), recipients: users)
+        groupDMs.append(channel)
+        return channel
+    }
+    public func editGroupDM(channel: Snowflake, name: String?, clearName: Bool, icon: String?, clearIcon: Bool) async throws -> PrivateChannel {
+        try await delay()
+        guard let index = groupDMs.firstIndex(where: { $0.id == channel }) else { throw DiscordServiceError.unknownChannel }
+        if clearName { groupDMs[index].name = nil }
+        if let name { groupDMs[index].name = name }
+        return groupDMs[index]
+    }
+    public func addGroupRecipient(channel: Snowflake, user: Snowflake) async throws {
+        try await delay()
+        guard let index = groupDMs.firstIndex(where: { $0.id == channel }),
+              let known = world.users.first(where: { $0.id == user }),
+              !groupDMs[index].recipients.contains(where: { $0.id == user }) else { throw DiscordServiceError.unknownChannel }
+        groupDMs[index].recipients.append(known)
+    }
+    public func removeGroupRecipient(channel: Snowflake, user: Snowflake) async throws {
+        try await delay()
+        guard let index = groupDMs.firstIndex(where: { $0.id == channel }) else { throw DiscordServiceError.unknownChannel }
+        groupDMs[index].recipients.removeAll { $0.id == user }
+    }
+    public func leaveChannel(_ channel: Snowflake) async throws {
+        try await delay()
+        groupDMs.removeAll { $0.id == channel }
+    }
+    public func invitePreview(code: String) async throws -> InvitePreview {
+        try await delay()
+        guard !code.isEmpty else { throw DiscordServiceError.unknownChannel }
+        let guild = world.nodes.flatMap(\.allGuilds).first
+        return InvitePreview(code: code, guildID: guild?.id, guildName: guild?.name,
+                             channelID: world.channels.values.flatMap { $0 }.first?.id,
+                             channelName: world.channels.values.flatMap { $0 }.first?.name,
+                             memberCount: world.members.values.flatMap { $0 }.count)
+    }
+    public func joinInvite(code: String) async throws -> JoinedGuild {
+        try await delay()
+        guard !code.isEmpty, let guild = world.nodes.flatMap(\.allGuilds).first else { throw DiscordServiceError.unknownChannel }
+        return JoinedGuild(id: guild.id, name: guild.name)
+    }
+    public func leaveGuild(_ guild: Snowflake) async throws {
+        try await delay()
+        guard world.nodes.flatMap(\.allGuilds).contains(where: { $0.id == guild }) else { throw DiscordServiceError.unknownChannel }
+    }
+    public func guildMember(guild: Snowflake, user: Snowflake) async throws -> Member? {
+        try await delay()
+        return world.members[guild]?.first { $0.id == user }
+    }
+    public func searchGuildMembers(guild: Snowflake, query: String, limit: Int) async throws -> [Member] {
+        try await delay()
+        let value = query.lowercased()
+        return (world.members[guild] ?? []).filter {
+            $0.displayName.lowercased().contains(value) || $0.user.username.lowercased().contains(value)
+        }.prefix(max(1, limit)).map { $0 }
+    }
+    public func modifyGuildMember(guild: Snowflake, user: Snowflake, nick: String?, clearNick: Bool, roles: [Snowflake]?) async throws -> Member {
+        try await delay()
+        guard var member = world.members[guild]?.first(where: { $0.id == user }) else { throw DiscordServiceError.unknownChannel }
+        if clearNick { member.nickname = nil }
+        if let nick { member.nickname = nick }
+        if let roles { member.roles = member.roles.filter { roles.contains($0.id) } }
+        return member
+    }
+    public func kickGuildMember(guild: Snowflake, user: Snowflake) async throws { try await delay() }
+    public func banGuildMember(guild: Snowflake, user: Snowflake, deleteMessageSeconds: Int?) async throws { try await delay() }
+    public func unbanGuildMember(guild: Snowflake, user: Snowflake) async throws { try await delay() }
+    public func editChannel(_ channel: Channel, name: String?, topic: String?, clearTopic: Bool, slowmode: Int?, nsfw: Bool?) async throws -> Channel {
+        try await delay()
+        var value = channel
+        if let name { value.name = name }
+        if clearTopic { value.topic = nil }
+        if let topic { value.topic = topic }
+        if let nsfw { value.isNSFW = nsfw }
+        return value
+    }
+    public func createGuildChannel(guild: Snowflake, name: String, kind: ChannelKind, parent: Snowflake?, topic: String?) async throws -> Channel {
+        try await delay()
+        sendSequence += 1
+        return Channel(id: SnowflakeCodec.make(date: now, sequence: sendSequence), guildID: guild, name: name,
+                       kind: kind, parentID: parent, position: 0, topic: topic)
+    }
+    public func deleteChannel(_ channel: Snowflake) async throws { try await delay() }
 
     // MARK: Private
 

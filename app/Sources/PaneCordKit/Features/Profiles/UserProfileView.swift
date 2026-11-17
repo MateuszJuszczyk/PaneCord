@@ -8,6 +8,7 @@ struct UserProfileButton: View {
     var size: CGFloat
     var showsStatus = false
     var statusRing: Color = .clear
+    var loadProfile: (() async -> UserProfile?)? = nil
     @State private var isPresented = false
 
     var body: some View {
@@ -20,7 +21,7 @@ struct UserProfileButton: View {
         .accessibilityLabel("Show profile for \(member?.displayName ?? user.displayName)" + (member == nil ? "" : ", \(user.status.label)"))
         .help("Show profile")
         .popover(isPresented: $isPresented, arrowEdge: .trailing) {
-            UserProfileView(user: user, member: member)
+            UserProfileView(user: user, member: member, loadProfile: loadProfile)
         }
         .onChange(of: user.id) { _, _ in isPresented = false }
     }
@@ -29,13 +30,17 @@ struct UserProfileButton: View {
 struct UserProfileView: View {
     var user: User
     var member: Member? = nil
+    var loadProfile: (() async -> UserProfile?)? = nil
+    @State private var profile: UserProfile?
+    @State private var isLoading = false
+    @State private var loadError: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .top, spacing: 12) {
                 AvatarView(user: user, size: 56, showsStatus: true)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(member?.displayName ?? user.displayName)
+                    Text(displayName)
                         .font(.headline)
                         .foregroundStyle(member?.colorRole?.color.map { Color(rgb: $0) } ?? .primary)
                         .textSelection(.enabled)
@@ -50,6 +55,18 @@ struct UserProfileView: View {
                     }
                 }
                 Spacer(minLength: 0)
+            }
+
+            if let profile, let pronouns = profile.pronouns, !pronouns.isEmpty {
+                Text(pronouns).font(.callout).foregroundStyle(.secondary)
+            }
+            if let profile, let bio = profile.bio, !bio.isEmpty {
+                Text(bio).font(.callout).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if isLoading {
+                HStack { ProgressView().controlSize(.small); Text("Loading profile…").font(.caption) }
+            } else if let loadError {
+                Text(loadError).font(.caption).foregroundStyle(.secondary)
             }
 
             if user.status != .unknown || !user.activities.isEmpty {
@@ -87,6 +104,33 @@ struct UserProfileView: View {
                 }
             }
 
+            if let profile {
+                if !profile.mutualGuilds.isEmpty || (profile.mutualFriendsCount ?? 0) > 0 {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Mutuals").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        if let count = profile.mutualFriendsCount, count > 0 {
+                            Text("\(count) mutual friend\(count == 1 ? "" : "s")").font(.callout)
+                        }
+                        ForEach(profile.mutualGuilds.prefix(5), id: \.id) { guild in
+                            Text(guild.name ?? "Server \(guild.id)").font(.callout).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                if !profile.connectedAccounts.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Connections").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        ForEach(profile.connectedAccounts, id: \.self) { account in
+                            HStack(spacing: 4) {
+                                Text(account.name ?? account.id).font(.callout)
+                                if account.verified {
+                                    Image(systemName: "checkmark.seal.fill").font(.caption).foregroundStyle(.blue)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             Divider()
             Button("Copy User ID", systemImage: "doc.on.doc") {
                 NSPasteboard.general.clearContents()
@@ -96,5 +140,20 @@ struct UserProfileView: View {
         }
         .padding(16)
         .frame(width: 280, alignment: .leading)
+        .task { await load() }
+    }
+
+    private var displayName: String {
+        profile?.guildNick ?? member?.displayName ?? user.displayName
+    }
+
+    private func load() async {
+        guard let loadProfile, profile == nil, !isLoading else { return }
+        isLoading = true
+        loadError = nil
+        let value = await loadProfile()
+        isLoading = false
+        if let value { profile = value }
+        else { loadError = "Full profile is unavailable." }
     }
 }

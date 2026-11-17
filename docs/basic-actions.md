@@ -1,0 +1,81 @@
+# Basic Discord actions
+
+Updated 2026-11-17. This batch closes the everyday account actions that were still
+missing from the Rust core. It is implemented and covered by offline tests; none of
+the routes below were exercised against a live account in this batch.
+
+## Transport (`pc-http`)
+
+All calls use the existing authenticated, rate-limited `HttpClient` and the shared
+cancellation flag. Mutations are attempted once; transport ambiguity is not retried.
+
+| Action | Route | Validation |
+|---|---|---|
+| Typing | `POST /channels/{id}/typing` | non-zero channel |
+| Pin / unpin | `PUT`/`DELETE /channels/{id}/pins/{message}` | non-zero IDs |
+| Forward | `POST /channels/{id}/messages` with `message_reference.type = 1` | source/target IDs, nonce 1–64 bytes |
+| Invite lookup | `GET /invites/{code}?with_counts=true&with_expiration=true` | code 2–64 `[A-Za-z0-9_-]` |
+| Join invite | `POST /invites/{code}` | same code validation |
+| Leave guild | `DELETE /users/@me/guilds/{id}` | non-zero guild |
+| Profile | `GET /users/{id}/profile?with_mutual_…&guild_id=` | non-zero user/guild |
+| Group DM create | `POST /users/@me/channels` with 1–9 unique recipients | no self, no zero, no duplicates |
+| Group DM edit | `PATCH /channels/{id}` (`name`, `icon` data URI) | name 1–100 chars, icon `data:image/…` ≤ 256 KiB |
+| Add/remove recipient | `PUT`/`DELETE /channels/{id}/recipients/{user}` | non-zero IDs |
+| Leave/close conversation | `DELETE /channels/{id}` | non-zero channel |
+| Member fetch | `GET /guilds/{guild}/members/{user}` | non-zero IDs |
+| Member search | `GET /guilds/{guild}/members/search` | query 1–100 chars, limit 1–1000 |
+| Member modify | `PATCH /guilds/{guild}/members/{user}` | nick ≤ 32 chars, roles non-zero |
+| Kick | `DELETE /guilds/{guild}/members/{user}` | non-zero IDs |
+| Ban / unban | `PUT`/`DELETE /guilds/{guild}/bans/{user}` | timeout ≤ 604 800 s |
+| Channel edit | `PATCH /channels/{id}` | name, topic ≤ 4096, slowmode ≤ 21 600 |
+| Channel create | `POST /guilds/{guild}/channels` | ordinary text/voice/category/announcement/forum kinds |
+| Channel delete | `DELETE /channels/{id}` | non-zero channel |
+
+Forwarding sends an empty `content` plus the type-1 reference; Discord builds the
+snapshot server-side. Pins are not optimistically inserted into the pin list: the
+authoritative list is re-read after a successful mutation.
+
+## Bridge (`pc-ffi`)
+
+New records: `InvitePreview`, `JoinedGuild`, `UserProfileView`, `MutualGuildView`,
+`ConnectedAccountView`. `MessageView` now carries `pinned`; `guild_id` was already
+present.
+
+New `PaneClient` methods: `send_typing`, `set_message_pin`, `forward_message`,
+`invite_preview`, `join_invite`, `leave_guild`, `user_profile`, `create_group_dm`,
+`edit_group_dm`, `add_group_recipient`, `remove_group_recipient`, `leave_channel`,
+`guild_member`, `search_guild_members`, `modify_guild_member`, `kick_guild_member`,
+`ban_guild_member`, `unban_guild_member`, `edit_channel`, `create_guild_channel`,
+`delete_channel`.
+
+Group DM create/edit/leave and channel create/edit/delete update the local account
+projection and emit `PrivateChannelsChanged` or `ChannelsChanged`. Recipient
+add/remove emits `CHANNEL_RECIPIENT_ADD`/`CHANNEL_RECIPIENT_REMOVE` into
+`pc-account`, which updates `recipient_ids` without inventing unseen profiles.
+Leaving a guild applies `GUILD_DELETE` and invalidates the guild list; joining an
+invite only invalidates it because the gateway `GUILD_CREATE` remains authoritative.
+
+## App (`PaneCordKit`)
+
+- Composer sends a typing pulse at most once per eight seconds per channel while a
+  non-empty draft is being edited. Failures are silent.
+- Message context menu: Pin/Unpin and Forward. Forward opens a destination picker
+  built from DMs and locally projected guild channels; unvisited servers are not
+  fetched in bulk.
+- Avatar profile popovers load the full profile on demand (bio, pronouns, mutuals,
+  connections, server nick/avatar/roles). Projected data is shown immediately.
+- Home menu: New Group DM (friend multi-select). Group DM header context menu:
+  rename and leave.
+- Add Server rail button opens invite lookup + join. Server menu: Leave Server with
+  confirmation.
+- Member inspector: debounced server-side member search; empty query returns to the
+  projected list.
+- Channel edit/create/delete, member moderation and role changes are exposed by the
+  core/bridge but have no UI yet.
+
+## Remaining basic gaps
+
+Presence/status updates (gateway opcode 3), macOS notifications, mention counters
+and inbox, durable drafts, mention/emoji/GIF/sticker autocomplete and pickers,
+Rust markdown AST (`pc-markdown` is still empty), persistent SQLite cache, full
+guild member synchronization, and live-account verification of every route above.

@@ -1181,6 +1181,24 @@ impl AccountState {
                     channel(&mut s, &v);
                 }
             }
+            "CHANNEL_RECIPIENT_ADD" | "CHANNEL_RECIPIENT_REMOVE" => {
+                if let Some(channel_id) = field(&v, "channel_id")
+                    && let Some(recipient) = v.get("user")
+                {
+                    user(&mut s, recipient);
+                    if let Some(user_id) = field(recipient, "id")
+                        && let Some(c) = s.private_channels.iter_mut().find(|c| c.id == channel_id)
+                    {
+                        if name == "CHANNEL_RECIPIENT_ADD" {
+                            if !c.recipient_ids.contains(&user_id) {
+                                c.recipient_ids.push(user_id);
+                            }
+                        } else {
+                            c.recipient_ids.retain(|id| id != &user_id);
+                        }
+                    }
+                }
+            }
             "MESSAGE_ACK" => {
                 if v.get("ack_type").is_none_or(|t| t.as_u64() == Some(0))
                     && let Some(id) = field(&v, "channel_id")
@@ -1906,5 +1924,46 @@ mod read_state_projection_tests {
             .unwrap();
         assert_eq!(state.channel_read_state("d"), None);
         assert!(state.channel_read_state("unknown").is_some());
+    }
+
+    #[test]
+    fn recipient_add_and_remove_update_the_private_channel() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({
+                "private_channels":[{"id":"9","type":3,"recipient_ids":["2"]}]
+            }))
+            .unwrap();
+        state
+            .apply_dispatch(
+                "CHANNEL_RECIPIENT_ADD",
+                json!({"channel_id":"9","user":{"id":"3","username":"three"}}),
+            )
+            .unwrap();
+        let snapshot = state.private_channel_snapshot();
+        assert_eq!(snapshot.private_channels[0].recipient_ids, vec!["2", "3"]);
+        assert_eq!(
+            snapshot.users.get("3").unwrap().username.as_deref(),
+            Some("three")
+        );
+        state
+            .apply_dispatch(
+                "CHANNEL_RECIPIENT_REMOVE",
+                json!({"channel_id":"9","user":{"id":"2"}}),
+            )
+            .unwrap();
+        let snapshot = state.private_channel_snapshot();
+        assert_eq!(snapshot.private_channels[0].recipient_ids, vec!["3"]);
+        // Unknown channels and malformed payloads are ignored.
+        state
+            .apply_dispatch(
+                "CHANNEL_RECIPIENT_ADD",
+                json!({"channel_id":"missing","user":{"id":"4"}}),
+            )
+            .unwrap();
+        state
+            .apply_dispatch("CHANNEL_RECIPIENT_ADD", json!({"user":{"id":"4"}}))
+            .unwrap();
+        assert_eq!(state.private_channel_snapshot().private_channels.len(), 1);
     }
 }

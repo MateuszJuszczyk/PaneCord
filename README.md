@@ -6,7 +6,7 @@ A free, open-source, native Discord client for macOS, built with a Rust core and
 - **Native UI:** SwiftUI and AppKit on macOS 26+, following the system's light/dark appearance.
 - **Free forever:** no paywall, no premium tier, no telemetry. GPL-3.0, so every fork stays open.
 
-> **Status: early development.** PaneCord can sign in to a real account with a QR code and load your servers, channels, DMs and text messages. It is **not** a complete Discord client: voice, complete friend/account management and macOS notifications are missing. Friends lists, explicit relationship actions, opening DMs, attachment sending and normal reaction add/remove are integrated but await live-account verification. CDN inline video/gifv is implemented with synthetic lifetime tests; native playback still needs manual verification. Unavailable controls are disabled with help. See [`docs/status.md`](docs/status.md) for the exact state (in Polish).
+> **Status: early development.** PaneCord can sign in to a real account with a QR code and load your servers, channels, DMs and text messages. It is **not** a complete Discord client: voice, macOS notifications and full account settings are missing. Friends lists, explicit relationship actions, opening DMs, attachment sending and normal reaction add/remove are integrated but await live-account verification. CDN inline video/gifv is implemented with synthetic lifetime tests; native playback still needs manual verification. Basic account actions now include outgoing typing, pin/unpin, forwarding, full profile cards, group DMs, invite join/leave, member search and channel/member management primitives. Unavailable controls are disabled with help. See [`docs/status.md`](docs/status.md) for the exact state (in Polish).
 
 ## What works today
 
@@ -14,6 +14,7 @@ A free, open-source, native Discord client for macOS, built with a Rust core and
 - The session is stored in the **macOS Keychain** and restored on the next launch.
 - Real servers, channels (loaded when you open a server), DMs and paginated text history; new messages arrive live in the open channel.
 - Sending, replying to, editing and deleting your own messages (covered by automated tests; not separately confirmed on a live account).
+- Typing indicators, pin/unpin, message forwarding, full profile cards, group DM create/rename/leave, invite-based server join, leaving servers and member search (offline tests; live-account comparison pending).
 - **Konto → Wyloguj się** removes the local session and attempts to end it on Discord's side.
 
 **Integrated in the current build, awaiting live-account comparison:** server folders from account settings, DM ordering, presence/activity projections, CDN avatars and guild icons, plus native translucent Liquid Glass. Unknown presence stays unknown; missing images fall back to initials.
@@ -51,6 +52,7 @@ Step-by-step builds, tests, the Command Line Tools workaround and troubleshootin
 | [`docs/development.md`](docs/development.md) | Prerequisites, build, tests, CI, troubleshooting |
 | [`docs/architecture.md`](docs/architecture.md) | How the code works today: crates, bridge, runtime, sign-in lifecycle |
 | [`docs/status.md`](docs/status.md) | What works, what is in progress, what is missing (PL) |
+| [`docs/basic-actions.md`](docs/basic-actions.md) | Typing, pins, forwarding, profiles, group DMs, invites, member search and management primitives |
 | [`docs/plan.md`](docs/plan.md) | Long-term plan and design decisions (PL) |
 | [`docs/research.md`](docs/research.md) | Protocol and ecosystem research with sources (PL) |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | How to contribute |

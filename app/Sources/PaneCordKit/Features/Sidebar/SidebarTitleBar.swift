@@ -59,6 +59,8 @@ private struct SidebarTitleRow: View {
 private struct SidebarMoreMenu: View {
     @Environment(AppModel.self) private var model
     @State private var hovering = false
+    @State private var confirmingLeave = false
+    @State private var creatingGroup = false
 
     var body: some View {
         Menu {
@@ -77,6 +79,8 @@ private struct SidebarMoreMenu: View {
             case .home:
                 Button("Mark All as Read", systemImage: "envelope.open") { model.markScopeRead() }
                     .disabled(!model.canMarkScopeRead || !model.privateChannels.contains { $0.hasUnread })
+                Divider()
+                Button("New Group DM…", systemImage: "person.2.badge.plus") { creatingGroup = true }
             case .guild(let id):
                 if let online = onlineCount(id) {
                     Text("\(online) online")
@@ -94,8 +98,9 @@ private struct SidebarMoreMenu: View {
                     NSPasteboard.general.setString(String(id), forType: .string)
                 }
                 Divider()
-                Button("Leave Server", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {}
-                    .disabled(true).help("Not available yet")
+                Button("Leave Server", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
+                    confirmingLeave = true
+                }
             }
         } label: {
             HStack(spacing: 3) {
@@ -118,6 +123,17 @@ private struct SidebarMoreMenu: View {
         .onHover { hovering = $0 }
         .help(model.scope == .home ? "Direct Message Options" : "Server Options")
         .accessibilityLabel(model.scope == .home ? "Direct Message Options" : "Server Options")
+        .confirmationDialog("Leave this server?", isPresented: $confirmingLeave, titleVisibility: .visible) {
+            if case .guild(let id) = model.scope {
+                Button("Leave Server", role: .destructive) {
+                    Task { await model.leaveGuild(id) }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("You will stop receiving its messages. You can rejoin with an invite.")
+        }
+        .sheet(isPresented: $creatingGroup) { NewGroupDMView() }
     }
 
     private func onlineCount(_ guild: Snowflake) -> Int? {

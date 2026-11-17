@@ -159,6 +159,82 @@ public struct PrivateChannel: Identifiable, Hashable, Sendable {
     public var displayName: String { name ?? recipients.map(\.displayName).joined(separator: ", ") }
 }
 
+/// A resolved invite. Counts and inviter are optional because Discord omits them
+/// for expired or partially visible invites.
+public struct InvitePreview: Hashable, Sendable {
+    public var code: String
+    public var guildID: Snowflake?
+    public var guildName: String?
+    public var guildIconURL: URL?
+    public var guildDescription: String?
+    public var channelID: Snowflake?
+    public var channelName: String?
+    public var inviter: User?
+    public var memberCount: Int?
+    public var presenceCount: Int?
+    public var expiresAt: Date?
+    public init(code: String, guildID: Snowflake? = nil, guildName: String? = nil, guildIconURL: URL? = nil,
+                guildDescription: String? = nil, channelID: Snowflake? = nil, channelName: String? = nil,
+                inviter: User? = nil, memberCount: Int? = nil, presenceCount: Int? = nil, expiresAt: Date? = nil) {
+        self.code = code; self.guildID = guildID; self.guildName = guildName; self.guildIconURL = guildIconURL
+        self.guildDescription = guildDescription; self.channelID = channelID; self.channelName = channelName
+        self.inviter = inviter; self.memberCount = memberCount; self.presenceCount = presenceCount; self.expiresAt = expiresAt
+    }
+}
+
+public struct JoinedGuild: Hashable, Sendable {
+    public var id: Snowflake
+    public var name: String
+    public init(id: Snowflake, name: String) { self.id = id; self.name = name }
+}
+
+public struct MutualGuild: Hashable, Sendable {
+    public var id: Snowflake
+    public var name: String?
+    public var nick: String?
+    public init(id: Snowflake, name: String? = nil, nick: String? = nil) { self.id = id; self.name = name; self.nick = nick }
+}
+
+public struct ConnectedAccount: Hashable, Sendable {
+    public var kind: String
+    public var id: String
+    public var name: String?
+    public var verified: Bool
+    public init(kind: String, id: String, name: String? = nil, verified: Bool = false) {
+        self.kind = kind; self.id = id; self.name = name; self.verified = verified
+    }
+}
+
+/// Full profile fetched on demand; the account projection only carries names and avatars.
+public struct UserProfile: Hashable, Sendable {
+    public var user: User
+    public var bio: String?
+    public var pronouns: String?
+    public var accentColor: UInt32?
+    public var bannerURL: URL?
+    public var guildID: Snowflake?
+    public var guildName: String?
+    public var guildNick: String?
+    public var guildAvatarURL: URL?
+    public var guildBio: String?
+    public var guildRoleIDs: [Snowflake]
+    public var mutualGuilds: [MutualGuild]
+    public var mutualFriends: [User]
+    public var mutualFriendsCount: Int?
+    public var connectedAccounts: [ConnectedAccount]
+    public init(user: User, bio: String? = nil, pronouns: String? = nil, accentColor: UInt32? = nil,
+                bannerURL: URL? = nil, guildID: Snowflake? = nil, guildName: String? = nil, guildNick: String? = nil,
+                guildAvatarURL: URL? = nil, guildBio: String? = nil, guildRoleIDs: [Snowflake] = [],
+                mutualGuilds: [MutualGuild] = [], mutualFriends: [User] = [], mutualFriendsCount: Int? = nil,
+                connectedAccounts: [ConnectedAccount] = []) {
+        self.user = user; self.bio = bio; self.pronouns = pronouns; self.accentColor = accentColor
+        self.bannerURL = bannerURL; self.guildID = guildID; self.guildName = guildName; self.guildNick = guildNick
+        self.guildAvatarURL = guildAvatarURL; self.guildBio = guildBio; self.guildRoleIDs = guildRoleIDs
+        self.mutualGuilds = mutualGuilds; self.mutualFriends = mutualFriends
+        self.mutualFriendsCount = mutualFriendsCount; self.connectedAccounts = connectedAccounts
+    }
+}
+
 public struct CustomEmoji: Hashable, Sendable {
     public var id: Snowflake
     public var name: String
@@ -413,15 +489,20 @@ public struct Message: Identifiable, Hashable, Sendable {
     public var mentionRefs: [MentionRef]
     public var customEmoji: [CustomEmoji]
     public var components: [MessageComponent]
+    /// Server pin state when known.
+    public var pinned: Bool = false
+    /// Guild of the source message, when known.
+    public var guildID: Snowflake? = nil
 
     public init(id: Snowflake, channelID: Snowflake, author: User, content: String, timestamp: Date, editedAt: Date? = nil, reply: ReplyPreview? = nil, reactions: [Reaction] = [], attachments: [Attachment] = [], mentions: [User] = [], mentionsMe: Bool = false, nonce: String? = nil, delivery: DeliveryState = .sent,
                 kind: Int = 0, flags: UInt64 = 0, systemText: String? = nil, hideContent: Bool = false, embeds: [Embed] = [], stickers: [Sticker] = [], forward: ForwardedMessage? = nil,
-                mentionRefs: [MentionRef] = [], customEmoji: [CustomEmoji] = [], components: [MessageComponent] = []) {
+                mentionRefs: [MentionRef] = [], customEmoji: [CustomEmoji] = [], components: [MessageComponent] = [], pinned: Bool = false, guildID: Snowflake? = nil) {
         self.id = id; self.channelID = channelID; self.author = author; self.content = content; self.timestamp = timestamp
         self.editedAt = editedAt; self.reply = reply; self.reactions = reactions; self.attachments = attachments
         self.mentions = mentions; self.mentionsMe = mentionsMe; self.nonce = nonce; self.delivery = delivery
         self.kind = kind; self.flags = flags; self.systemText = systemText; self.hideContent = hideContent; self.embeds = embeds
         self.stickers = stickers; self.forward = forward; self.mentionRefs = mentionRefs; self.customEmoji = customEmoji; self.components = components
+        self.pinned = pinned; self.guildID = guildID
     }
     public var pendingUploadNames: [String] = []
     public var usesComponentsV2: Bool { flags & MessageFlags.componentsV2 != 0 }

@@ -11,6 +11,7 @@ struct ChatView: View {
     @State private var editState = EditComposerState()
     @State private var deleting: Message?
     @State private var creatingThread: Message?
+    @State private var forwarding: Message?
 
     var body: some View {
         Group {
@@ -136,6 +137,21 @@ struct ChatView: View {
                         guard model.selectedChannelID == channelID, message.channelID == channelID, message.author.id == model.currentUser?.id else { return }
                         deleting = message
                     }
+                    actions.pin = { [weak model, weak timeline] message, pinned in
+                        guard let model, model.selectedChannelID == channelID, message.channelID == channelID else { return }
+                        Task {
+                            guard await model.setPin(message, pinned: pinned) else { return }
+                            timeline?.setPinned(id: message.id, pinned: pinned)
+                            if let pins = try? await model.service.pins(channel: channelID) {
+                                timeline?.applyPinState(Set(pins.map(\.id)))
+                            }
+                        }
+                    }
+                    actions.forward = { message in
+                        guard model.selectedChannelID == channelID, message.channelID == channelID, message.delivery == .sent else { return }
+                        forwarding = message
+                    }
+                    actions.loadProfile = { [weak model] id in await model?.loadProfile(user: id) }
                 }
                 .onChange(of: channelID) {
                     replyState.switchChannel(channelID)
@@ -179,6 +195,21 @@ struct ChatView: View {
                         guard model.selectedChannelID == channelID, message.channelID == channelID, message.author.id == model.currentUser?.id else { return }
                         deleting = message
                     }
+                    actions.pin = { [weak model, weak timeline] message, pinned in
+                        guard let model, model.selectedChannelID == channelID, message.channelID == channelID else { return }
+                        Task {
+                            guard await model.setPin(message, pinned: pinned) else { return }
+                            timeline?.setPinned(id: message.id, pinned: pinned)
+                            if let pins = try? await model.service.pins(channel: channelID) {
+                                timeline?.applyPinState(Set(pins.map(\.id)))
+                            }
+                        }
+                    }
+                    actions.forward = { message in
+                        guard model.selectedChannelID == channelID, message.channelID == channelID, message.delivery == .sent else { return }
+                        forwarding = message
+                    }
+                    actions.loadProfile = { [weak model] id in await model?.loadProfile(user: id) }
                 }
             } else {
                 ContentUnavailableView("No channel selected", systemImage: "bubble.left.and.bubble.right", description: Text("Pick a channel from the sidebar."))
@@ -194,7 +225,8 @@ struct ChatView: View {
         // Reading surface: translucent, but much less so than the sidebar.
         .surface(.content)
         .sheet(item: $creatingThread) { message in ThreadCreationView(message: message) }
-        .onChange(of: model.currentUser?.id) { _, user in if user == nil { creatingThread = nil } }
+        .sheet(item: $forwarding) { message in ForwardPickerView(message: message) }
+        .onChange(of: model.currentUser?.id) { _, user in if user == nil { creatingThread = nil; forwarding = nil } }
     }
 
     private var placeholder: String {
@@ -354,6 +386,11 @@ struct Composer: View {
         }
         .onChange(of: editState.generation) { input.reset(); if editState.message != nil { focused = true } }
         .onChange(of: replyState.generation) { if replyState.reply != nil { focused = true } }
+        .onChange(of: draft) { _, value in
+            guard editState.message == nil, !value.isEmpty,
+                  model.selectedChannelID == channelID, model.selectedTimeline?.contextTarget == nil else { return }
+            Task { await model.sendTyping(channel: channelID) }
+        }
         .onKeyPress(.escape) {
             if editState.message != nil { editState.cancel(); return .handled }
             guard replyState.reply != nil else { return .ignored }
@@ -555,6 +592,9 @@ private struct TypingDots: View {
 struct ChannelHeaderPill: View {
     @Environment(AppModel.self) private var model
     @State private var showsTopic = false
+    @State private var renamingGroup = false
+    @State private var groupName = ""
+    @State private var confirmingLeave = false
 
     var body: some View {
         ZStack(alignment: .leading) {
@@ -570,6 +610,44 @@ struct ChannelHeaderPill: View {
         .fixedSize(horizontal: true, vertical: false)
         .contentShape(Rectangle())
         .onTapGesture { if topic != nil { showsTopic = true } }
+        .contextMenu {
+            if let dm = model.selectedPrivateChannel, dm.isGroup {
+                Button("Rename Group…", systemImage: "pencil") {
+                    groupName = dm.name ?? ""
+                    renamingGroup = true
+                }
+                Button("Leave Group", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
+                    confirmingLeave = true
+                }
+            }
+        }
+        .sheet(isPresented: $renamingGroup) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Rename Group").font(.headline)
+                TextField("Group name", text: $groupName)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit(saveGroupName)
+                HStack {
+                    Spacer()
+                    Button("Cancel") { renamingGroup = false }.keyboardShortcut(.cancelAction)
+                    Button("Save") { saveGroupName() }
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(groupName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .padding(18)
+            .frame(width: 340)
+        }
+        .confirmationDialog("Leave this group?", isPresented: $confirmingLeave, titleVisibility: .visible) {
+            if let dm = model.selectedPrivateChannel, dm.isGroup {
+                Button("Leave Group", role: .destructive) {
+                    Task { await model.leaveConversation(dm.id) }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("You will stop receiving messages from this group.")
+        }
         .popover(isPresented: $showsTopic, arrowEdge: .bottom) {
             if let topic {
                 Text(topic).font(.callout).textSelection(.enabled).padding(14).frame(maxWidth: 360, alignment: .leading)
@@ -578,6 +656,13 @@ struct ChannelHeaderPill: View {
         }
         .help(topic ?? "")
         .accessibilityElement(children: .combine)
+    }
+
+    private func saveGroupName() {
+        let value = groupName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty, let dm = model.selectedPrivateChannel, dm.isGroup else { return }
+        renamingGroup = false
+        Task { _ = await model.editGroupDM(dm.id, name: value) }
     }
 
     private var topic: String? {

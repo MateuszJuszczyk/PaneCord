@@ -31,6 +31,10 @@ final class RowActions {
     var pollEnd: (@MainActor (Message) async throws -> Void)?
     var createThread: ((Message) -> Void)?
     var canCreateThread: (Message) -> Bool = { _ in false }
+    var pin: ((Message, Bool) -> Void)?
+    var forward: ((Message) -> Void)?
+    var canForward: (Message) -> Bool = { _ in true }
+    var loadProfile: ((Snowflake) async -> UserProfile?)?
 }
 
 struct MessageRowView: View {
@@ -130,6 +134,14 @@ private struct MessageRow: View {
                 Button("Reply", systemImage: "arrowshape.turn.up.left") { actions?.reply(message) }
                     .disabled(actions == nil)
                     .help(actions == nil ? "Not available in this view" : "")
+                Button(message.pinned ? "Unpin Message" : "Pin Message", systemImage: message.pinned ? "pin.slash" : "pin") {
+                    actions?.pin?(message, !message.pinned)
+                }
+                .disabled(actions?.pin == nil)
+                .help(actions?.pin == nil ? "Not available in this view" : "")
+                Button("Forward", systemImage: "arrowshape.turn.up.right") { actions?.forward?(message) }
+                    .disabled(actions == nil || actions?.canForward(message) != true)
+                    .help(actions == nil ? "Not available in this view" : "")
             }
             if message.author.id == context.meID {
                 if message.delivery == .sent && !message.content.isEmpty {
@@ -149,7 +161,8 @@ private struct MessageRow: View {
 
     @ViewBuilder private var gutter: some View {
         if groupStart {
-            UserProfileButton(user: message.author, size: metrics.avatar)
+            UserProfileButton(user: message.author, size: metrics.avatar,
+                              loadProfile: actions?.loadProfile.map { load in { await load(message.author.id) } })
         } else {
             Text(message.timestamp.formatted(date: .omitted, time: .shortened))
                 .font(.system(size: 10, weight: .medium))

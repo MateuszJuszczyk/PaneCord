@@ -464,6 +464,26 @@ public final class ChannelTimeline {
         if changed { commit(updated, change: .update) }
     }
 
+    /// Applies the server's pin set to already loaded rows. Missing rows are not invented.
+    public func applyPinState(_ pinned: Set<Snowflake>) {
+        var updated = messages
+        var changed = false
+        for index in updated.indices {
+            let value = pinned.contains(updated[index].id)
+            if updated[index].pinned != value { updated[index].pinned = value; changed = true }
+        }
+        if changed { commit(updated, change: .update) }
+    }
+
+    /// Updates one row after a confirmed pin mutation, before the list is re-read.
+    public func setPinned(id: Snowflake, pinned: Bool) {
+        var updated = messages
+        guard let index = updated.firstIndex(where: { $0.id == id }),
+              updated[index].pinned != pinned else { return }
+        updated[index].pinned = pinned
+        commit(updated, change: .update)
+    }
+
     private func updatedDraftAvailable(message: Message, upload: RetainedUpload?) -> Bool {
         guard message.pendingUploadNames.isEmpty || upload != nil else {
             lastError = "This upload is no longer retained. Select the files again."; return false

@@ -476,6 +476,196 @@ pub struct MemberRole {
     pub color: Option<u64>,
     pub position: Option<i64>,
 }
+#[derive(Clone, uniffi::Record)]
+pub struct InvitePreview {
+    pub code: String,
+    pub guild_id: Option<u64>,
+    pub guild_name: Option<String>,
+    pub guild_icon_url: Option<String>,
+    pub guild_description: Option<String>,
+    pub channel_id: Option<u64>,
+    pub channel_name: Option<String>,
+    pub inviter: Option<AccountUser>,
+    pub member_count: Option<u64>,
+    pub presence_count: Option<u64>,
+    pub expires_at: Option<String>,
+}
+#[derive(Clone, uniffi::Record)]
+pub struct JoinedGuild {
+    pub id: u64,
+    pub name: String,
+}
+#[derive(Clone, uniffi::Record)]
+pub struct MutualGuildView {
+    pub id: u64,
+    pub name: Option<String>,
+    pub nick: Option<String>,
+}
+#[derive(Clone, uniffi::Record)]
+pub struct ConnectedAccountView {
+    pub kind: String,
+    pub id: String,
+    pub name: Option<String>,
+    pub verified: bool,
+}
+#[derive(Clone, uniffi::Record)]
+pub struct UserProfileView {
+    pub user: AccountUser,
+    pub bio: Option<String>,
+    pub pronouns: Option<String>,
+    pub accent_color: Option<u64>,
+    pub banner_url: Option<String>,
+    pub guild_id: Option<u64>,
+    pub guild_name: Option<String>,
+    pub guild_nick: Option<String>,
+    pub guild_avatar_url: Option<String>,
+    pub guild_bio: Option<String>,
+    pub guild_role_ids: Vec<u64>,
+    pub mutual_guilds: Vec<MutualGuildView>,
+    pub mutual_friends: Vec<AccountUser>,
+    pub mutual_friends_count: Option<u64>,
+    pub connected_accounts: Vec<ConnectedAccountView>,
+}
+fn project_invite(value: pc_http::InviteInfo) -> InvitePreview {
+    InvitePreview {
+        code: value.code,
+        guild_id: value.guild.as_ref().map(|g| g.id.0),
+        guild_name: value.guild.as_ref().map(|g| g.name.clone()),
+        guild_icon_url: value
+            .guild
+            .as_ref()
+            .and_then(|g| g.icon.as_deref())
+            .filter(|hash| asset_hash(hash))
+            .map(|hash| {
+                format!(
+                    "https://cdn.discordapp.com/icons/{}/{hash}.webp?size=128",
+                    value.guild.as_ref().map_or(0, |g| g.id.0)
+                )
+            }),
+        guild_description: value.guild.as_ref().and_then(|g| g.description.clone()),
+        channel_id: value.channel.as_ref().map(|c| c.id.0),
+        channel_name: value.channel.as_ref().and_then(|c| c.name.clone()),
+        inviter: value.inviter.map(Into::into),
+        member_count: value.approximate_member_count,
+        presence_count: value.approximate_presence_count,
+        expires_at: value.expires_at,
+    }
+}
+fn project_fetched_member(guild: u64, value: pc_http::GuildMember) -> Option<MemberView> {
+    let user = value.user?;
+    let user_id = user.id.0;
+    Some(MemberView {
+        user_id,
+        user: Some(user.into()),
+        nick: value.nick,
+        guild_avatar_url: value
+            .avatar
+            .as_deref()
+            .filter(|hash| asset_hash(hash))
+            .map(|hash| {
+                format!(
+                    "https://cdn.discordapp.com/guilds/{guild}/users/{user_id}/avatars/{hash}.webp?size=128"
+                )
+            }),
+        role_ids: value.roles.into_iter().map(|id| id.0).collect(),
+    })
+}
+fn project_profile(value: pc_http::UserProfileResponse) -> UserProfileView {
+    let user_id = value.user.id.0;
+    let details = value.user_profile.unwrap_or_default();
+    let guild_member = value.guild_member.unwrap_or_default();
+    let guild_id = value.guild.as_ref().map(|g| g.id.0);
+    UserProfileView {
+        user: value.user.into(),
+        bio: details.bio,
+        pronouns: details.pronouns,
+        accent_color: details.accent_color,
+        banner_url: details
+            .banner
+            .as_deref()
+            .filter(|hash| asset_hash(hash))
+            .map(|hash| {
+                format!("https://cdn.discordapp.com/banners/{user_id}/{hash}.webp?size=600")
+            }),
+        guild_id,
+        guild_name: value.guild.as_ref().map(|g| g.name.clone()),
+        guild_nick: guild_member.nick,
+        guild_avatar_url: guild_member
+            .avatar
+            .as_deref()
+            .filter(|hash| asset_hash(hash))
+            .and_then(|hash| {
+                guild_id.map(|guild| {
+                    format!(
+                        "https://cdn.discordapp.com/guilds/{guild}/users/{user_id}/avatars/{hash}.webp?size=128"
+                    )
+                })
+            }),
+        guild_bio: guild_member.bio,
+        guild_role_ids: guild_member.roles.into_iter().map(|id| id.0).collect(),
+        mutual_guilds: value
+            .mutual_guilds
+            .unwrap_or_default()
+            .into_iter()
+            .map(|g| MutualGuildView {
+                id: g.id.0,
+                name: None,
+                nick: g.nick,
+            })
+            .collect(),
+        mutual_friends: value
+            .mutual_friends
+            .unwrap_or_default()
+            .into_iter()
+            .map(Into::into)
+            .collect(),
+        mutual_friends_count: value.mutual_friends_count,
+        connected_accounts: value
+            .connected_accounts
+            .unwrap_or_default()
+            .into_iter()
+            .map(|a| ConnectedAccountView {
+                kind: a.kind,
+                id: a.id,
+                name: a.name,
+                verified: a.verified,
+            })
+            .collect(),
+    }
+}
+/// Minimal private-channel payload for the account projection. Only positive
+/// fields are included so previously known recipient profiles survive.
+fn private_channel_payload(channel: &pc_model::Channel) -> serde_json::Value {
+    let mut payload = serde_json::json!({"id": channel.id.0, "type": u8::from(channel.kind)});
+    if let Some(name) = &channel.name {
+        payload["name"] = serde_json::json!(name);
+    }
+    if !channel.recipients.is_empty() {
+        payload["recipients"] = serde_json::Value::Array(
+            channel
+                .recipients
+                .iter()
+                .map(|user| {
+                    let mut value = serde_json::json!({"id": user.id.0});
+                    if !user.username.is_empty() {
+                        value["username"] = serde_json::json!(user.username);
+                    }
+                    if let Some(name) = &user.global_name {
+                        value["global_name"] = serde_json::json!(name);
+                    }
+                    if let Some(avatar) = &user.avatar {
+                        value["avatar"] = serde_json::json!(avatar);
+                    }
+                    if user.bot {
+                        value["bot"] = serde_json::json!(true);
+                    }
+                    value
+                })
+                .collect(),
+        );
+    }
+    payload
+}
 #[derive(Clone, uniffi::Enum)]
 pub enum MemberSlotItem {
     Member { member: MemberView },
@@ -1189,6 +1379,505 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// Signal typing in one channel. The caller owns debouncing.
+    pub async fn send_typing(&self, channel: u64) -> Result<(), CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.send_typing(channel)
+                .await
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Pin or unpin one message. Gateway/history remain authoritative for the pin list.
+    pub async fn set_message_pin(
+        &self,
+        channel: u64,
+        message: u64,
+        pinned: bool,
+    ) -> Result<(), CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.set_pin(channel, message, pinned)
+                .await
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Forward one loaded message into another channel. The server builds the snapshot.
+    pub async fn forward_message(
+        &self,
+        target_channel: u64,
+        source_channel: u64,
+        source_message: u64,
+        guild_id: Option<u64>,
+        nonce: String,
+    ) -> Result<MessageView, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        let navigation = self.navigation.clone();
+        let account = self.account.clone();
+        rt().spawn(async move {
+            let message = rest
+                .forward_message(
+                    target_channel,
+                    source_channel,
+                    source_message,
+                    guild_id,
+                    nonce,
+                )
+                .await
+                .map_err(|error| rest_error(error, &changes))?;
+            Ok(Projector {
+                navigation: &navigation,
+                account: &account,
+            }
+            .project(&message))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Resolve an invite without joining.
+    pub async fn invite_preview(&self, code: String) -> Result<InvitePreview, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.invite_info(&code)
+                .await
+                .map(project_invite)
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Join a guild through an invite. Gateway GUILD_CREATE remains authoritative.
+    pub async fn join_invite(&self, code: String) -> Result<JoinedGuild, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        let hub = self.hub.clone();
+        rt().spawn(async move {
+            let guild = rest
+                .join_invite(&code)
+                .await
+                .map_err(|error| rest_error(error, &changes))?;
+            hub.push(pc_store::Change::GuildListInvalidated);
+            Ok(JoinedGuild {
+                id: guild.id.0,
+                name: guild.name,
+            })
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Leave one guild.
+    pub async fn leave_guild(&self, guild: u64) -> Result<(), CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        let account = self.account.clone();
+        let hub = self.hub.clone();
+        rt().spawn(async move {
+            rest.leave_guild(guild)
+                .await
+                .map_err(|error| rest_error(error, &changes))?;
+            let _ = account
+                .apply_dispatch("GUILD_DELETE", serde_json::json!({"id": guild.to_string()}));
+            hub.push(pc_store::Change::GuildListInvalidated);
+            Ok(())
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Read a user's profile, optionally scoped to one guild.
+    pub async fn user_profile(
+        &self,
+        user: u64,
+        guild: Option<u64>,
+    ) -> Result<UserProfileView, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.user_profile(user, guild)
+                .await
+                .map(project_profile)
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Create a group conversation with 1–9 other users.
+    pub async fn create_group_dm(&self, recipients: Vec<u64>) -> Result<AccountChannel, CoreError> {
+        let (epoch, own_id) = {
+            let _barrier = self.projection_barrier.lock().unwrap();
+            let own_id = self
+                .account
+                .snapshot()
+                .current_user()
+                .and_then(|u| u.id.parse::<u64>().ok())
+                .ok_or_else(|| CoreError::InvalidState {
+                    message: "Authenticated user is unavailable".into(),
+                })?;
+            (self.navigation.snapshot().epoch, own_id)
+        };
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        let channel = rt()
+            .spawn(async move {
+                rest.create_group_dm(own_id, &recipients)
+                    .await
+                    .map_err(|error| rest_error(error, &changes))
+            })
+            .await
+            .map_err(|_| CoreError::Cancelled)??;
+        let _barrier = self.projection_barrier.lock().unwrap();
+        let lifecycle = self.lifecycle.lock().unwrap();
+        if lifecycle.closed || self.navigation.snapshot().epoch != epoch {
+            return Err(CoreError::Cancelled);
+        }
+        self.account
+            .apply_dispatch("CHANNEL_CREATE", private_channel_payload(&channel))
+            .map_err(|_| CoreError::InvalidState {
+                message: "Invalid conversation response".into(),
+            })?;
+        self.hub.push(pc_store::Change::PrivateChannelsChanged);
+        Ok(channel.into())
+    }
+    /// Rename a group conversation and/or replace its icon. `clear_*` removes a field.
+    pub async fn edit_group_dm(
+        &self,
+        channel: u64,
+        name: Option<String>,
+        clear_name: bool,
+        icon: Option<String>,
+        clear_icon: bool,
+    ) -> Result<AccountChannel, CoreError> {
+        if (name.is_some() && clear_name) || (icon.is_some() && clear_icon) {
+            return Err(CoreError::InvalidState {
+                message: "A field cannot be set and cleared at once".into(),
+            });
+        }
+        let name = match (name, clear_name) {
+            (Some(value), false) => Some(Some(value)),
+            (None, true) => Some(None),
+            _ => None,
+        };
+        let icon = match (icon, clear_icon) {
+            (Some(value), false) => Some(Some(value)),
+            (None, true) => Some(None),
+            _ => None,
+        };
+        if name.is_none() && icon.is_none() {
+            return Err(CoreError::InvalidState {
+                message: "No group conversation change was supplied".into(),
+            });
+        }
+        let epoch = self.navigation.snapshot().epoch;
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        let channel = rt()
+            .spawn(async move {
+                rest.edit_group_dm(channel, name, icon)
+                    .await
+                    .map_err(|error| rest_error(error, &changes))
+            })
+            .await
+            .map_err(|_| CoreError::Cancelled)??;
+        let _barrier = self.projection_barrier.lock().unwrap();
+        let lifecycle = self.lifecycle.lock().unwrap();
+        if lifecycle.closed || self.navigation.snapshot().epoch != epoch {
+            return Err(CoreError::Cancelled);
+        }
+        self.account
+            .apply_dispatch("CHANNEL_UPDATE", private_channel_payload(&channel))
+            .map_err(|_| CoreError::InvalidState {
+                message: "Invalid conversation response".into(),
+            })?;
+        self.hub.push(pc_store::Change::PrivateChannelsChanged);
+        Ok(channel.into())
+    }
+    /// Add one recipient to a group conversation.
+    pub async fn add_group_recipient(&self, channel: u64, user: u64) -> Result<(), CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.add_group_recipient(channel, user)
+                .await
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)??;
+        self.apply_recipient_change(channel, user, true);
+        Ok(())
+    }
+    /// Remove one recipient from a group conversation.
+    pub async fn remove_group_recipient(&self, channel: u64, user: u64) -> Result<(), CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.remove_group_recipient(channel, user)
+                .await
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)??;
+        self.apply_recipient_change(channel, user, false);
+        Ok(())
+    }
+    /// Leave a group conversation or close a one-to-one DM.
+    pub async fn leave_channel(&self, channel: u64) -> Result<(), CoreError> {
+        let epoch = self.navigation.snapshot().epoch;
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.leave_channel(channel)
+                .await
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)??;
+        let _barrier = self.projection_barrier.lock().unwrap();
+        let lifecycle = self.lifecycle.lock().unwrap();
+        if lifecycle.closed || self.navigation.snapshot().epoch != epoch {
+            return Err(CoreError::Cancelled);
+        }
+        let _ = self.account.apply_dispatch(
+            "CHANNEL_DELETE",
+            serde_json::json!({"id": channel.to_string()}),
+        );
+        self.hub.push(pc_store::Change::PrivateChannelsChanged);
+        Ok(())
+    }
+    /// Fetch one guild member with the user object.
+    pub async fn guild_member(
+        &self,
+        guild: u64,
+        user: u64,
+    ) -> Result<Option<MemberView>, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.guild_member(guild, user)
+                .await
+                .map(|member| project_fetched_member(guild, member))
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Search guild members by name.
+    pub async fn search_guild_members(
+        &self,
+        guild: u64,
+        query: String,
+        limit: u32,
+    ) -> Result<Vec<MemberView>, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.search_guild_members(guild, &query, limit)
+                .await
+                .map(|members| {
+                    members
+                        .into_iter()
+                        .filter_map(|member| project_fetched_member(guild, member))
+                        .collect()
+                })
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Change one member's nickname and/or roles.
+    pub async fn modify_guild_member(
+        &self,
+        guild: u64,
+        user: u64,
+        nick: Option<String>,
+        clear_nick: bool,
+        roles: Option<Vec<u64>>,
+    ) -> Result<MemberView, CoreError> {
+        if nick.is_some() && clear_nick {
+            return Err(CoreError::InvalidState {
+                message: "A nickname cannot be set and cleared at once".into(),
+            });
+        }
+        let nick = match (nick, clear_nick) {
+            (Some(value), false) => Some(Some(value)),
+            (None, true) => Some(None),
+            _ => None,
+        };
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            let member = rest
+                .modify_guild_member(guild, user, nick, roles)
+                .await
+                .map_err(|error| rest_error(error, &changes))?;
+            project_fetched_member(guild, member).ok_or_else(|| CoreError::InvalidState {
+                message: "The member response did not include a user".into(),
+            })
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Remove one member from a guild.
+    pub async fn kick_guild_member(&self, guild: u64, user: u64) -> Result<(), CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.kick_guild_member(guild, user)
+                .await
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Ban one user from a guild.
+    pub async fn ban_guild_member(
+        &self,
+        guild: u64,
+        user: u64,
+        delete_message_seconds: Option<u32>,
+    ) -> Result<(), CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.ban_guild_member(guild, user, delete_message_seconds)
+                .await
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Remove a guild ban.
+    pub async fn unban_guild_member(&self, guild: u64, user: u64) -> Result<(), CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.unban_guild_member(guild, user)
+                .await
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Edit one guild channel's basic settings. `clear_topic` removes the topic.
+    pub async fn edit_channel(
+        &self,
+        channel: u64,
+        name: Option<String>,
+        topic: Option<String>,
+        clear_topic: bool,
+        slowmode: Option<u32>,
+        nsfw: Option<bool>,
+    ) -> Result<AccountChannel, CoreError> {
+        if topic.is_some() && clear_topic {
+            return Err(CoreError::InvalidState {
+                message: "A topic cannot be set and cleared at once".into(),
+            });
+        }
+        let topic = match (topic, clear_topic) {
+            (Some(value), false) => Some(Some(value)),
+            (None, true) => Some(None),
+            _ => None,
+        };
+        let epoch = self.navigation.snapshot().epoch;
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        let channel = rt()
+            .spawn(async move {
+                rest.edit_channel(channel, name, topic, slowmode, nsfw)
+                    .await
+                    .map_err(|error| rest_error(error, &changes))
+            })
+            .await
+            .map_err(|_| CoreError::Cancelled)??;
+        let guild = channel.guild_id.map(|id| id.0);
+        let _barrier = self.projection_barrier.lock().unwrap();
+        let lifecycle = self.lifecycle.lock().unwrap();
+        if lifecycle.closed || self.navigation.snapshot().epoch != epoch {
+            return Err(CoreError::Cancelled);
+        }
+        if let Some(guild) = guild {
+            let _ = self.account.apply_dispatch(
+                "CHANNEL_UPDATE",
+                serde_json::to_value(&channel).unwrap_or_default(),
+            );
+            self.hub.push(pc_store::Change::ChannelsChanged { guild });
+        }
+        Ok(channel.into())
+    }
+    /// Create one guild channel.
+    pub async fn create_guild_channel(
+        &self,
+        guild: u64,
+        name: String,
+        kind: u32,
+        parent: Option<u64>,
+        topic: Option<String>,
+    ) -> Result<AccountChannel, CoreError> {
+        let kind = u8::try_from(kind).map_err(|_| CoreError::InvalidState {
+            message: "Invalid channel kind".into(),
+        })?;
+        let epoch = self.navigation.snapshot().epoch;
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        let channel = rt()
+            .spawn(async move {
+                rest.create_guild_channel(guild, name, kind, parent, topic)
+                    .await
+                    .map_err(|error| rest_error(error, &changes))
+            })
+            .await
+            .map_err(|_| CoreError::Cancelled)??;
+        let _barrier = self.projection_barrier.lock().unwrap();
+        let lifecycle = self.lifecycle.lock().unwrap();
+        if lifecycle.closed || self.navigation.snapshot().epoch != epoch {
+            return Err(CoreError::Cancelled);
+        }
+        let _ = self.account.apply_dispatch(
+            "CHANNEL_CREATE",
+            serde_json::to_value(&channel).unwrap_or_default(),
+        );
+        self.hub.push(pc_store::Change::ChannelsChanged { guild });
+        Ok(channel.into())
+    }
+    /// Delete one guild channel or thread.
+    pub async fn delete_channel(&self, channel: u64) -> Result<(), CoreError> {
+        let guild = self
+            .account
+            .snapshot()
+            .guild_channels
+            .iter()
+            .find(|(_, channels)| channels.contains_key(&channel.to_string()))
+            .and_then(|(guild, _)| guild.parse::<u64>().ok());
+        let epoch = self.navigation.snapshot().epoch;
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.delete_channel(channel)
+                .await
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)??;
+        let _barrier = self.projection_barrier.lock().unwrap();
+        let lifecycle = self.lifecycle.lock().unwrap();
+        if lifecycle.closed || self.navigation.snapshot().epoch != epoch {
+            return Err(CoreError::Cancelled);
+        }
+        let _ = self.account.apply_dispatch(
+            "CHANNEL_DELETE",
+            serde_json::json!({"id": channel.to_string()}),
+        );
+        if let Some(guild) = guild {
+            self.hub.push(pc_store::Change::ChannelsChanged { guild });
+        }
+        Ok(())
+    }
     /// Explicit membership mutation; callers must validate the thread's guild and parent context.
     pub async fn thread_membership(
         &self,
@@ -1803,6 +2492,34 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    fn apply_recipient_change(&self, channel: u64, user: u64, added: bool) {
+        let mut payload = serde_json::json!({
+            "channel_id": channel.to_string(),
+            "user": {"id": user.to_string()},
+        });
+        if let Some(known) = self.account.user(&user.to_string()) {
+            let entry = payload["user"].as_object_mut().unwrap();
+            if let Some(name) = known.username {
+                entry.insert("username".into(), serde_json::json!(name));
+            }
+            if let Some(name) = known.display_name {
+                entry.insert("global_name".into(), serde_json::json!(name));
+            }
+            if let Some(avatar) = known.avatar {
+                entry.insert("avatar".into(), serde_json::json!(avatar));
+            }
+            if known.bot == Some(true) {
+                entry.insert("bot".into(), serde_json::json!(true));
+            }
+        }
+        let kind = if added {
+            "CHANNEL_RECIPIENT_ADD"
+        } else {
+            "CHANNEL_RECIPIENT_REMOVE"
+        };
+        let _ = self.account.apply_dispatch(kind, payload);
+        self.hub.push(pc_store::Change::PrivateChannelsChanged);
+    }
     fn rest_client(&self) -> Result<Arc<pc_http::HttpClient>, CoreError> {
         self.rest
             .lock()
@@ -2354,6 +3071,154 @@ fn project_account(snapshot: &pc_account::AccountSnapshot) -> AccountProjection 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn invite_profile_and_member_projections_keep_optional_data_explicit() {
+        let user = |id: u64, name: &str| pc_model::User {
+            id: pc_model::Snowflake(id),
+            username: name.into(),
+            global_name: None,
+            avatar: None,
+            bot: false,
+            member: None,
+        };
+        let invite = project_invite(pc_http::InviteInfo {
+            code: "abc".into(),
+            guild: Some(pc_http::InviteGuild {
+                id: pc_model::Snowflake(5),
+                name: "Server".into(),
+                icon: Some("hash_1".into()),
+                description: Some("desc".into()),
+            }),
+            channel: Some(pc_http::InviteChannel {
+                id: pc_model::Snowflake(6),
+                name: Some("general".into()),
+                kind: Some(0),
+            }),
+            inviter: Some(user(7, "inviter")),
+            approximate_member_count: Some(42),
+            approximate_presence_count: None,
+            expires_at: Some("2026-02-01T00:00:00Z".into()),
+        });
+        assert_eq!(invite.guild_id, Some(5));
+        assert_eq!(invite.guild_name.as_deref(), Some("Server"));
+        assert!(
+            invite
+                .guild_icon_url
+                .as_deref()
+                .unwrap()
+                .contains("/icons/5/hash_1.webp")
+        );
+        assert_eq!(invite.inviter.as_ref().unwrap().id, 7);
+        assert_eq!(invite.presence_count, None);
+        let profile = project_profile(pc_http::UserProfileResponse {
+            user: user(2, "two"),
+            user_profile: Some(pc_http::UserProfileDetails {
+                bio: Some("bio".into()),
+                pronouns: Some("they/them".into()),
+                accent_color: Some(0x123456),
+                banner: Some("banner_hash".into()),
+                theme_colors: None,
+            }),
+            guild_member: Some(pc_http::ProfileGuildMember {
+                nick: Some("nick".into()),
+                avatar: Some("guild_hash".into()),
+                banner: None,
+                bio: Some("server bio".into()),
+                roles: vec![pc_model::Snowflake(7)],
+                joined_at: None,
+            }),
+            guild: Some(pc_http::InviteGuild {
+                id: pc_model::Snowflake(5),
+                name: "Server".into(),
+                icon: None,
+                description: None,
+            }),
+            mutual_guilds: Some(vec![pc_http::MutualGuild {
+                id: pc_model::Snowflake(5),
+                nick: Some("there".into()),
+            }]),
+            mutual_friends: Some(vec![user(3, "three")]),
+            mutual_friends_count: Some(1),
+            connected_accounts: Some(vec![pc_http::ConnectedAccount {
+                kind: "github".into(),
+                id: "x".into(),
+                name: Some("x".into()),
+                verified: true,
+            }]),
+        });
+        assert_eq!(profile.user.id, 2);
+        assert_eq!(profile.bio.as_deref(), Some("bio"));
+        assert_eq!(profile.guild_nick.as_deref(), Some("nick"));
+        assert_eq!(profile.guild_role_ids, vec![7]);
+        assert!(
+            profile
+                .banner_url
+                .as_deref()
+                .unwrap()
+                .contains("/banners/2/banner_hash.webp")
+        );
+        assert!(
+            profile
+                .guild_avatar_url
+                .as_deref()
+                .unwrap()
+                .contains("/guilds/5/users/2/avatars/guild_hash.webp")
+        );
+        assert_eq!(profile.mutual_friends.len(), 1);
+        assert!(profile.connected_accounts[0].verified);
+        let member = project_fetched_member(
+            5,
+            pc_http::GuildMember {
+                nick: Some("nick".into()),
+                avatar: Some("guild_hash".into()),
+                roles: vec![pc_model::Snowflake(7), pc_model::Snowflake(8)],
+                joined_at: None,
+                premium_since: None,
+                communication_disabled_until: None,
+                user: Some(user(2, "two")),
+            },
+        )
+        .unwrap();
+        assert_eq!(member.user_id, 2);
+        assert_eq!(member.role_ids, vec![7, 8]);
+        assert!(
+            member
+                .guild_avatar_url
+                .as_deref()
+                .unwrap()
+                .contains("/guilds/5/users/2/avatars/guild_hash.webp")
+        );
+        assert!(
+            project_fetched_member(
+                5,
+                pc_http::GuildMember {
+                    nick: None,
+                    avatar: None,
+                    roles: vec![],
+                    joined_at: None,
+                    premium_since: None,
+                    communication_disabled_until: None,
+                    user: None,
+                }
+            )
+            .is_none()
+        );
+        let payload = private_channel_payload(&pc_model::Channel {
+            thread_metadata: None,
+            id: pc_model::Snowflake(9),
+            kind: pc_model::ChannelType::GroupDm,
+            name: Some("Group".into()),
+            guild_id: None,
+            parent_id: None,
+            position: 0,
+            topic: None,
+            recipients: vec![user(2, "two")],
+        });
+        assert_eq!(payload["id"], 9);
+        assert_eq!(payload["type"], 3);
+        assert_eq!(payload["name"], "Group");
+        assert_eq!(payload["recipients"][0]["id"], 2);
+    }
     #[test]
     fn read_state_projection_and_event_classification() {
         let unknown = project_read_state(3, None);
@@ -3176,6 +4041,29 @@ mod tests {
                 body: vec![],
             })
         }
+    }
+    #[tokio::test]
+    async fn typing_and_pin_bridge_use_the_authenticated_client() {
+        let http = Arc::new(Http);
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http,
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        client.send_typing(3).await.unwrap();
+        client.set_message_pin(3, 10, true).await.unwrap();
+        client.set_message_pin(3, 10, false).await.unwrap();
+        assert!(matches!(
+            client.send_typing(0).await,
+            Err(CoreError::InvalidState { .. })
+        ));
     }
     struct Ws;
     #[async_trait::async_trait]

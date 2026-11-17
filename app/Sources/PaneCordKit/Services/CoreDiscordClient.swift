@@ -291,7 +291,8 @@ public actor CoreDiscordClient: DiscordClientService {
                                  },
                                  divider: c.divider, spacing: Int(c.spacing), label: c.label, url: c.url.flatMap(URL.init(string:)), style: Int(c.style),
                                  attachmentIndex: c.attachmentIndex.map(Int.init))
-            })
+            },
+            pinned: value.pinned, guildID: value.guildId)
         message.poll = poll(value.pollJson)
         return message
     }
@@ -371,5 +372,170 @@ extension CoreDiscordClient: PollClientService {
     }
     public func endPoll(channel: Snowflake, message: Snowflake) async throws {
         _ = try await client.endPoll(channel: channel, message: message)
+    }
+}
+
+extension CoreDiscordClient {
+    public func sendTyping(channel: Snowflake) async throws {
+        guard channel != 0 else { throw DiscordServiceError.unknownChannel }
+        try await client.sendTyping(channel: channel)
+    }
+    public func setPin(channel: Snowflake, message: Snowflake, pinned: Bool) async throws {
+        guard channel != 0, message != 0 else { throw DiscordServiceError.unknownChannel }
+        try await client.setMessagePin(channel: channel, message: message, pinned: pinned)
+    }
+    public func forwardMessage(_ message: Message, to channel: Snowflake) async throws -> Message {
+        guard channel != 0, message.id != 0, message.channelID != 0, message.delivery == .sent else {
+            throw DiscordServiceError.unknownChannel
+        }
+        let view = try await client.forwardMessage(targetChannel: channel, sourceChannel: message.channelID,
+                                                   sourceMessage: message.id, guildId: message.guildID,
+                                                   nonce: UUID().uuidString)
+        return Self.message(view)
+    }
+    public func userProfile(user: Snowflake, guild: Snowflake?) async throws -> UserProfile {
+        guard user != 0 else { throw DiscordServiceError.unknownChannel }
+        let value = try await client.userProfile(user: user, guild: guild)
+        return UserProfile(
+            user: Self.user(value.user),
+            bio: value.bio, pronouns: value.pronouns,
+            accentColor: value.accentColor.flatMap { UInt32(exactly: $0) },
+            bannerURL: value.bannerUrl.flatMap(URL.init(string:)),
+            guildID: value.guildId, guildName: value.guildName, guildNick: value.guildNick,
+            guildAvatarURL: value.guildAvatarUrl.flatMap(URL.init(string:)), guildBio: value.guildBio,
+            guildRoleIDs: value.guildRoleIds,
+            mutualGuilds: value.mutualGuilds.map { MutualGuild(id: $0.id, name: $0.name, nick: $0.nick) },
+            mutualFriends: value.mutualFriends.map(Self.user),
+            mutualFriendsCount: value.mutualFriendsCount.map { Int(clamping: $0) },
+            connectedAccounts: value.connectedAccounts.map {
+                ConnectedAccount(kind: $0.kind, id: $0.id, name: $0.name, verified: $0.verified)
+            })
+    }
+    public func createGroupDM(recipients: [Snowflake]) async throws -> PrivateChannel {
+        guard let own = client.accountProjection().user?.id else { throw DiscordServiceError.unknownChannel }
+        let unique = Array(Set(recipients)).sorted()
+        guard (1...9).contains(unique.count), !unique.contains(own), !unique.contains(0) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        let channel = try await client.createGroupDm(recipients: unique)
+        return Self.privateChannels([channel])[0]
+    }
+    public func editGroupDM(channel: Snowflake, name: String?, clearName: Bool, icon: String?, clearIcon: Bool) async throws -> PrivateChannel {
+        guard channel != 0, !(name != nil && clearName), !(icon != nil && clearIcon), name != nil || clearName || icon != nil || clearIcon else {
+            throw DiscordServiceError.unknownChannel
+        }
+        let value = try await client.editGroupDm(channel: channel, name: name, clearName: clearName, icon: icon, clearIcon: clearIcon)
+        return Self.privateChannels([value])[0]
+    }
+    public func addGroupRecipient(channel: Snowflake, user: Snowflake) async throws {
+        guard channel != 0, user != 0 else { throw DiscordServiceError.unknownChannel }
+        try await client.addGroupRecipient(channel: channel, user: user)
+    }
+    public func removeGroupRecipient(channel: Snowflake, user: Snowflake) async throws {
+        guard channel != 0, user != 0 else { throw DiscordServiceError.unknownChannel }
+        try await client.removeGroupRecipient(channel: channel, user: user)
+    }
+    public func leaveChannel(_ channel: Snowflake) async throws {
+        guard channel != 0 else { throw DiscordServiceError.unknownChannel }
+        try await client.leaveChannel(channel: channel)
+    }
+    public func invitePreview(code: String) async throws -> InvitePreview {
+        let value = try await client.invitePreview(code: code)
+        return InvitePreview(
+            code: value.code, guildID: value.guildId, guildName: value.guildName,
+            guildIconURL: value.guildIconUrl.flatMap(URL.init(string:)), guildDescription: value.guildDescription,
+            channelID: value.channelId, channelName: value.channelName,
+            inviter: value.inviter.map(Self.user),
+            memberCount: value.memberCount.map { Int(clamping: $0) },
+            presenceCount: value.presenceCount.map { Int(clamping: $0) },
+            expiresAt: Self.isoDate(value.expiresAt))
+    }
+    public func joinInvite(code: String) async throws -> JoinedGuild {
+        let value = try await client.joinInvite(code: code)
+        return JoinedGuild(id: value.id, name: value.name)
+    }
+    public func leaveGuild(_ guild: Snowflake) async throws {
+        guard guild != 0 else { throw DiscordServiceError.unknownChannel }
+        try await client.leaveGuild(guild: guild)
+    }
+    public func guildMember(guild: Snowflake, user: Snowflake) async throws -> Member? {
+        guard guild != 0, user != 0 else { throw DiscordServiceError.unknownChannel }
+        let roles = client.guildMembers(guildId: guild).roles ?? []
+        return try await client.guildMember(guild: guild, user: user).flatMap { Self.member($0, roles: roles) }
+    }
+    public func searchGuildMembers(guild: Snowflake, query: String, limit: Int) async throws -> [Member] {
+        guard guild != 0, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
+        let roles = client.guildMembers(guildId: guild).roles ?? []
+        return try await client.searchGuildMembers(guild: guild, query: query, limit: UInt32(clamping: limit))
+            .compactMap { Self.member($0, roles: roles) }
+    }
+    public func modifyGuildMember(guild: Snowflake, user: Snowflake, nick: String?, clearNick: Bool, roles: [Snowflake]?) async throws -> Member {
+        guard guild != 0, user != 0, !(nick != nil && clearNick) else { throw DiscordServiceError.unknownChannel }
+        let value = try await client.modifyGuildMember(guild: guild, user: user, nick: nick, clearNick: clearNick, roles: roles)
+        guard let member = Self.member(value, roles: client.guildMembers(guildId: guild).roles ?? []) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        return member
+    }
+    public func kickGuildMember(guild: Snowflake, user: Snowflake) async throws {
+        guard guild != 0, user != 0 else { throw DiscordServiceError.unknownChannel }
+        try await client.kickGuildMember(guild: guild, user: user)
+    }
+    public func banGuildMember(guild: Snowflake, user: Snowflake, deleteMessageSeconds: Int?) async throws {
+        guard guild != 0, user != 0 else { throw DiscordServiceError.unknownChannel }
+        try await client.banGuildMember(guild: guild, user: user,
+                                        deleteMessageSeconds: deleteMessageSeconds.map { UInt32(clamping: $0) })
+    }
+    public func unbanGuildMember(guild: Snowflake, user: Snowflake) async throws {
+        guard guild != 0, user != 0 else { throw DiscordServiceError.unknownChannel }
+        try await client.unbanGuildMember(guild: guild, user: user)
+    }
+    public func editChannel(_ channel: Channel, name: String?, topic: String?, clearTopic: Bool, slowmode: Int?, nsfw: Bool?) async throws -> Channel {
+        guard channel.id != 0, channel.guildID != 0, !(topic != nil && clearTopic),
+              name != nil || topic != nil || clearTopic || slowmode != nil || nsfw != nil else {
+            throw DiscordServiceError.unknownChannel
+        }
+        let value = try await client.editChannel(channel: channel.id, name: name, topic: topic, clearTopic: clearTopic,
+                                                 slowmode: slowmode.map { UInt32(clamping: $0) }, nsfw: nsfw)
+        guard let kind = Self.channelKind(value.kind) else { throw DiscordServiceError.unknownChannel }
+        return Channel(id: value.id, guildID: channel.guildID, name: value.name, kind: kind,
+                       parentID: value.parentId, position: Int(value.position), topic: value.topic,
+                       isNSFW: channel.isNSFW, threadKind: channel.threadKind, threadArchived: channel.threadArchived)
+    }
+    public func createGuildChannel(guild: Snowflake, name: String, kind: ChannelKind, parent: Snowflake?, topic: String?) async throws -> Channel {
+        guard guild != 0, !name.isEmpty else { throw DiscordServiceError.unknownChannel }
+        let wireKind: UInt32 = switch kind {
+        case .text: 0
+        case .voice: 2
+        case .category: 4
+        case .announcement: 5
+        case .forum: 15
+        }
+        let value = try await client.createGuildChannel(guild: guild, name: name, kind: wireKind, parent: parent, topic: topic)
+        guard let resultKind = Self.channelKind(value.kind) else { throw DiscordServiceError.unknownChannel }
+        return Channel(id: value.id, guildID: guild, name: value.name, kind: resultKind,
+                       parentID: value.parentId, position: Int(value.position), topic: value.topic)
+    }
+    public func deleteChannel(_ channel: Snowflake) async throws {
+        guard channel != 0 else { throw DiscordServiceError.unknownChannel }
+        try await client.deleteChannel(channel: channel)
+    }
+    nonisolated static func channelKind(_ kind: UInt8) -> ChannelKind? {
+        switch kind {
+        case 0: .text
+        case 2, 13: .voice
+        case 4: .category
+        case 5: .announcement
+        case 15, 16: .forum
+        default: nil
+        }
+    }
+    nonisolated static func isoDate(_ value: String?) -> Date? {
+        guard let value else { return nil }
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = formatter.date(from: value) { return date }
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.date(from: value)
     }
 }

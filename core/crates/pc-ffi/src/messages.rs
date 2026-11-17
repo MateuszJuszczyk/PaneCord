@@ -207,6 +207,8 @@ pub struct MessageView {
     pub stickers: Vec<StickerView>,
     pub reply: Option<ReplyView>,
     pub forward: Option<ForwardView>,
+    /// Server pin state when known.
+    pub pinned: bool,
     /// Names for every `<@id>`, `<@&id>` and `<#id>` in content, embeds and the forward.
     pub mentions: Vec<MentionView>,
     /// Every `<:name:id>` / `<a:name:id>` in content, embeds and the forward.
@@ -576,6 +578,7 @@ impl Projector<'_> {
             stickers: message.sticker_items.iter().map(sticker).collect(),
             reply,
             forward,
+            pinned: message.pinned,
             mentions,
             custom_emoji,
             components,

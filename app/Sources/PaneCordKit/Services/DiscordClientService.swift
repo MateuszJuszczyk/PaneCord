@@ -40,6 +40,27 @@ public protocol DiscordClientService: Sendable {
     func setReaction(channel: Snowflake, message: Snowflake, reaction: Reaction, add: Bool) async throws
     /// Discord message search (`GET /guilds/{id}/messages/search` or `/channels/{id}/messages/search`), newest first.
     func searchMessages(_ query: SearchQuery, scope: SearchScope) async throws -> SearchResultsPage
+    func sendTyping(channel: Snowflake) async throws
+    func setPin(channel: Snowflake, message: Snowflake, pinned: Bool) async throws
+    func forwardMessage(_ message: Message, to channel: Snowflake) async throws -> Message
+    func userProfile(user: Snowflake, guild: Snowflake?) async throws -> UserProfile
+    func createGroupDM(recipients: [Snowflake]) async throws -> PrivateChannel
+    func editGroupDM(channel: Snowflake, name: String?, clearName: Bool, icon: String?, clearIcon: Bool) async throws -> PrivateChannel
+    func addGroupRecipient(channel: Snowflake, user: Snowflake) async throws
+    func removeGroupRecipient(channel: Snowflake, user: Snowflake) async throws
+    func leaveChannel(_ channel: Snowflake) async throws
+    func invitePreview(code: String) async throws -> InvitePreview
+    func joinInvite(code: String) async throws -> JoinedGuild
+    func leaveGuild(_ guild: Snowflake) async throws
+    func guildMember(guild: Snowflake, user: Snowflake) async throws -> Member?
+    func searchGuildMembers(guild: Snowflake, query: String, limit: Int) async throws -> [Member]
+    func modifyGuildMember(guild: Snowflake, user: Snowflake, nick: String?, clearNick: Bool, roles: [Snowflake]?) async throws -> Member
+    func kickGuildMember(guild: Snowflake, user: Snowflake) async throws
+    func banGuildMember(guild: Snowflake, user: Snowflake, deleteMessageSeconds: Int?) async throws
+    func unbanGuildMember(guild: Snowflake, user: Snowflake) async throws
+    func editChannel(_ channel: Channel, name: String?, topic: String?, clearTopic: Bool, slowmode: Int?, nsfw: Bool?) async throws -> Channel
+    func createGuildChannel(guild: Snowflake, name: String, kind: ChannelKind, parent: Snowflake?, topic: String?) async throws -> Channel
+    func deleteChannel(_ channel: Snowflake) async throws
 }
 
 public enum DiscordServiceError: Error, Equatable, Sendable {
@@ -175,4 +196,28 @@ public enum FriendAction: Sendable { case add, accept, remove, block }
 public extension DiscordClientService {
     func relationshipAction(_ action: FriendAction, user: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func openDM(user: Snowflake) async throws -> PrivateChannel { throw MessageSearchError.notImplemented }
+}
+
+public extension DiscordClientService {
+    func sendTyping(channel: Snowflake) async throws { throw MessageSearchError.notImplemented }
+    func setPin(channel: Snowflake, message: Snowflake, pinned: Bool) async throws { throw MessageSearchError.notImplemented }
+    func forwardMessage(_ message: Message, to channel: Snowflake) async throws -> Message { throw MessageSearchError.notImplemented }
+    func userProfile(user: Snowflake, guild: Snowflake?) async throws -> UserProfile { throw MessageSearchError.notImplemented }
+    func createGroupDM(recipients: [Snowflake]) async throws -> PrivateChannel { throw MessageSearchError.notImplemented }
+    func editGroupDM(channel: Snowflake, name: String?, clearName: Bool, icon: String?, clearIcon: Bool) async throws -> PrivateChannel { throw MessageSearchError.notImplemented }
+    func addGroupRecipient(channel: Snowflake, user: Snowflake) async throws { throw MessageSearchError.notImplemented }
+    func removeGroupRecipient(channel: Snowflake, user: Snowflake) async throws { throw MessageSearchError.notImplemented }
+    func leaveChannel(_ channel: Snowflake) async throws { throw MessageSearchError.notImplemented }
+    func invitePreview(code: String) async throws -> InvitePreview { throw MessageSearchError.notImplemented }
+    func joinInvite(code: String) async throws -> JoinedGuild { throw MessageSearchError.notImplemented }
+    func leaveGuild(_ guild: Snowflake) async throws { throw MessageSearchError.notImplemented }
+    func guildMember(guild: Snowflake, user: Snowflake) async throws -> Member? { throw MessageSearchError.notImplemented }
+    func searchGuildMembers(guild: Snowflake, query: String, limit: Int) async throws -> [Member] { throw MessageSearchError.notImplemented }
+    func modifyGuildMember(guild: Snowflake, user: Snowflake, nick: String?, clearNick: Bool, roles: [Snowflake]?) async throws -> Member { throw MessageSearchError.notImplemented }
+    func kickGuildMember(guild: Snowflake, user: Snowflake) async throws { throw MessageSearchError.notImplemented }
+    func banGuildMember(guild: Snowflake, user: Snowflake, deleteMessageSeconds: Int?) async throws { throw MessageSearchError.notImplemented }
+    func unbanGuildMember(guild: Snowflake, user: Snowflake) async throws { throw MessageSearchError.notImplemented }
+    func editChannel(_ channel: Channel, name: String?, topic: String?, clearTopic: Bool, slowmode: Int?, nsfw: Bool?) async throws -> Channel { throw MessageSearchError.notImplemented }
+    func createGuildChannel(guild: Snowflake, name: String, kind: ChannelKind, parent: Snowflake?, topic: String?) async throws -> Channel { throw MessageSearchError.notImplemented }
+    func deleteChannel(_ channel: Snowflake) async throws { throw MessageSearchError.notImplemented }
 }

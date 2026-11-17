@@ -271,7 +271,6 @@ The standalone DAVE package now points to the supported build; the nine upstream
 
 
 ## November 14 integration boundaries
-
 Poll data now crosses model/cache/FFI and Swift message/forward presentation. Missing and explicit-null results retain separate wire semantics; snapshot tickets fence late REST updates and reset. The view is read-only; vote-event projection and mutations remain absent. See [poll contract](polls.md).
 
 Thread mutation HTTP helpers use the shared cancellation/rate-limit gates with a dedicated no-replay policy on 429. Existing operations retain their prior policy. FFI and UI thread actions remain unconnected. See [thread actions](thread-actions.md).
@@ -303,3 +302,9 @@ The application now uses `pc_voice::runtime::VoiceRuntime`, backed by Songbird 0
 `PaneClient` coordinates explicit main-gateway voice state commands and its own state/server dispatches. Commands use a bounded FIFO with atomic leave/join batches; reconnect discards queued intents, resets media, and requires explicit rejoin. Gateway projection must be ready before joining a known type-2 channel. Session generation fences PCM, pending connection results, logout and reset. Main-gateway credentials never cross into the audio adapter.
 
 Swift `VoiceController` owns permission, call ticket, bounded capture stream and playback task. `VoiceAudioEngine` converts capture to 48 kHz stereo Int16, 20 ms frames and uses a bounded playback queue. FFI receives mixed speaker frames per tick. Native audio starts only on explicit Join after permission and transport readiness. Stop/reset removes the tap and detaches playback. The bundle declares microphone usage and ships the additional voice dependency notices; core builds use the existing pinned static Opus archive. Offline tests do not establish real Discord interoperability, microphone quality, echo cancellation, or route-change recovery.
+
+### Basic account actions (2026-11-17)
+
+`pc-http` now exposes typing, pin/unpin, forwarding, invite lookup/join, guild leave, profile fetch, group DM lifecycle, member fetch/search/modify, kick/ban/unban, and channel edit/create/delete. Every call uses the existing authenticated, rate-limited client and the no-replay policy for ambiguous mutations. `pc-ffi` projects the results into typed records, updates the account projection for group DMs and channels, and emits `PrivateChannelsChanged`, `ChannelsChanged` or `GuildListInvalidated`. `pc-account` consumes `CHANNEL_RECIPIENT_ADD`/`CHANNEL_RECIPIENT_REMOVE` so recipient changes are visible without a full refresh.
+
+Swift wires outgoing typing, pin/unpin, forwarding, full profile cards, group DM create/rename/leave, invite join, server leave and member search. Channel edit/create/delete and member moderation primitives remain core/bridge-only. See [basic actions](basic-actions.md). Offline tests do not establish live-account interoperability.
