@@ -541,6 +541,20 @@ extension CoreDiscordClient {
         guard guild != 0 else { throw DiscordServiceError.unknownChannel }
         try client.requestGuildMembers(guildId: guild)
     }
+    public func guildEmojis(guild: Snowflake) async throws -> [CustomEmoji] {
+        guard guild != 0 else { throw DiscordServiceError.unknownChannel }
+        return try await client.guildEmojis(guild: guild).map { emoji in
+            CustomEmoji(id: emoji.id, name: emoji.name, animated: emoji.animated,
+                        url: emoji.url.flatMap(URL.init(string:)), available: emoji.available)
+        }
+    }
+    public func guildStickers(guild: Snowflake) async throws -> [Sticker] {
+        guard guild != 0 else { throw DiscordServiceError.unknownChannel }
+        return try await client.guildStickers(guild: guild).map(Self.sticker)
+    }
+    public func sendSticker(channel: Snowflake, sticker: Snowflake, nonce: String) async throws -> Message {
+        Self.message(try await client.sendSticker(channel: channel, sticker: sticker, nonce: nonce))
+    }
     nonisolated static func channelKind(_ kind: UInt8) -> ChannelKind? {
         switch kind {
         case 0: .text

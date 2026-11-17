@@ -265,10 +265,32 @@ public final class ChannelTimeline {
         return await deliver(draft, upload: pendingUploads[nonce])
     }
 
+    /// Sends one sticker. Stickers carry no content, so they bypass the draft and upload path.
+    @discardableResult
+    public func sendSticker(_ sticker: Sticker, author: User) async -> Bool {
+        guard !isRetired, contextTarget == nil else { return false }
+        lastError = nil
+        localSequence += 1
+        let now = Date()
+        let nonce = String(SnowflakeCodec.make(date: now, sequence: localSequence))
+        let localID = SnowflakeCodec.make(date: max(now, (messages.last?.timestamp ?? now).addingTimeInterval(0.001)), sequence: 0x3F_0000 + localSequence)
+        let pending = Message(id: localID, channelID: channelID, author: author, content: "", timestamp: now, nonce: nonce, delivery: .sending, stickers: [sticker])
+        commit(messages + [pending], change: .append(fromMe: true))
+        return await deliverSticker(sticker, nonce: nonce)
+    }
+
     /// Re-sends a failed optimistic message.
     @discardableResult
     public func retry(nonce: String) async -> Bool {
         guard !isRetired, let index = messages.firstIndex(where: { $0.nonce == nonce && $0.delivery == .failed }) else { return false }
+        // A sticker-only message has no draft to resend; replay the sticker instead.
+        if messages[index].content.isEmpty, let sticker = messages[index].stickers.first {
+            lastError = nil
+            var updated = messages
+            updated[index].delivery = .sending
+            commit(updated, change: .update)
+            return await deliverSticker(sticker, nonce: nonce)
+        }
         let upload = pendingUploads[nonce]
         guard updatedDraftAvailable(message: messages[index], upload: upload) else { return false }
         lastError = nil
@@ -520,6 +542,35 @@ public final class ChannelTimeline {
             if confirmedNonces.contains(draft.nonce) { return true }
             var updated = messages
             if let index = updated.firstIndex(where: { $0.nonce == draft.nonce && $0.delivery == .sending }) { updated[index].delivery = .failed }
+            commit(updated, change: .update)
+            lastError = ServiceErrorMessage.text(error)
+            return false
+        }
+    }
+
+    private func deliverSticker(_ sticker: Sticker, nonce: String) async -> Bool {
+        beginSnapshot()
+        defer { endSnapshot(); confirmedNonces.remove(nonce) }
+        do {
+            let sent = try await service.sendSticker(channel: channelID, sticker: sticker.id, nonce: nonce)
+            if confirmedNonces.contains(nonce) { return true }
+            var updated = messages
+            if deletedDuringSnapshots.contains(sent.id) {
+                updated.removeAll { $0.nonce == nonce }
+                commit(updated, change: .update)
+                return true
+            }
+            updated.removeAll { $0.nonce == nonce && $0.delivery != .sent }
+            let insertAt = updated.lastIndex(where: { $0.id <= sent.id && $0.delivery == .sent }).map { $0 + 1 } ?? updated.count
+            if !updated.contains(where: { $0.id == sent.id }) {
+                updated.insert(sent, at: min(insertAt, updated.count))
+            }
+            commit(updated, change: .update)
+            return true
+        } catch {
+            if confirmedNonces.contains(nonce) { return true }
+            var updated = messages
+            if let index = updated.firstIndex(where: { $0.nonce == nonce && $0.delivery == .sending }) { updated[index].delivery = .failed }
             commit(updated, change: .update)
             lastError = ServiceErrorMessage.text(error)
             return false

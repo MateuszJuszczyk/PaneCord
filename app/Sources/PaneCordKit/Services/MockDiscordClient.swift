@@ -408,6 +408,51 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     }
     public func requestMembers(guild: Snowflake) async throws { try await delay() }
 
+    /// Deterministic per-guild emoji. The third one is unavailable so the picker's
+    /// disabled state is exercised without a live account.
+    public func guildEmojis(guild: Snowflake) async throws -> [CustomEmoji] {
+        try await delay()
+        guard world.channels[guild] != nil else { throw DiscordServiceError.unknownChannel }
+        return Self.mockEmojiNames.enumerated().map { index, name in
+            let animated = index % 2 == 1
+            return CustomEmoji(id: guild &+ UInt64(index + 1), name: name, animated: animated,
+                               url: MockMedia.url("emoji", name, ["hue": "\(Double(index) / 6)", "animated": animated ? "1" : "0"]),
+                               available: index != 2)
+        }
+    }
+
+    public func guildStickers(guild: Snowflake) async throws -> [Sticker] {
+        try await delay()
+        guard world.channels[guild] != nil else { throw DiscordServiceError.unknownChannel }
+        return Self.mockStickerNames.enumerated().map { index, name in
+            let format: Sticker.Format = index == 1 ? .gif : .png
+            return Sticker(id: guild &+ UInt64(100 + index), name: name, format: format,
+                           url: MockMedia.url("sticker", name, ["hue": "\(Double(index) / 4)", "animated": format == .gif ? "1" : "0"]))
+        }
+    }
+
+    public func sendSticker(channel: Snowflake, sticker: Snowflake, nonce: String) async throws -> Message {
+        try await delay()
+        if failSends { throw DiscordServiceError.sendFailed("Mock send failure") }
+        guard let guild = world.channels.first(where: { $0.value.contains { $0.id == channel } })?.key else {
+            throw DiscordServiceError.unknownChannel
+        }
+        var all = try history(channel)
+        guard let known = try await guildStickers(guild: guild).first(where: { $0.id == sticker }) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        sendSequence += 1
+        let date = max(Date(), (all.last?.timestamp ?? now).addingTimeInterval(1))
+        let message = Message(id: SnowflakeCodec.make(date: date, sequence: sendSequence), channelID: channel, author: world.me,
+                              content: "", timestamp: date, nonce: nonce, stickers: [known])
+        all.append(message)
+        messageCache[channel] = all
+        return message
+    }
+
+    private static let mockEmojiNames = ["blob", "wave", "party", "rust", "sparkle", "cat"]
+    private static let mockStickerNames = ["Wave", "Rustacean", "Ship It"]
+
     // MARK: Private
 
     private func delay() async throws {

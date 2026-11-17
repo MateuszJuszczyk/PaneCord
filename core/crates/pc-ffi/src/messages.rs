@@ -106,6 +106,19 @@ pub struct StickerView {
     /// None for Lottie and unknown formats.
     pub url: Option<String>,
 }
+/// One guild custom emoji for the picker.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct GuildEmojiView {
+    pub id: u64,
+    pub name: String,
+    pub animated: bool,
+    /// False once the guild lost the boost level; the picker shows it disabled.
+    pub available: bool,
+    /// None when the emoji is unavailable.
+    pub url: Option<String>,
+    /// `<:name:id>` or `<a:name:id>`, the token that sends this emoji.
+    pub token: String,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum ReplyState {
     Present,
@@ -652,6 +665,24 @@ fn attachment(a: &Attachment) -> AttachmentView {
     }
 }
 fn sticker(s: &StickerItem) -> StickerView {
+    StickerView {
+        id: s.id.0,
+        name: s.name.clone(),
+        format: s.format_type.into(),
+        url: sticker_url(s.id.0, s.format_type),
+    }
+}
+pub(crate) fn guild_emoji(e: &pc_model::GuildEmoji) -> GuildEmojiView {
+    GuildEmojiView {
+        id: e.id.0,
+        name: e.name.clone(),
+        animated: e.animated,
+        available: e.available,
+        url: e.available.then(|| emoji_url(e.id.0, e.animated)),
+        token: e.token(),
+    }
+}
+pub(crate) fn guild_sticker(s: &pc_model::Sticker) -> StickerView {
     StickerView {
         id: s.id.0,
         name: s.name.clone(),

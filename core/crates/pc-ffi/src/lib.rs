@@ -1529,6 +1529,32 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// Guild custom emoji for the picker. Unavailable emoji are included but flagged.
+    pub async fn guild_emojis(&self, guild: u64) -> Result<Vec<GuildEmojiView>, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.guild_emojis(guild)
+                .await
+                .map(|emojis| emojis.iter().map(messages::guild_emoji).collect())
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Guild stickers that can be sent. Unavailable stickers are dropped by the transport.
+    pub async fn guild_stickers(&self, guild: u64) -> Result<Vec<StickerView>, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.guild_stickers(guild)
+                .await
+                .map(|stickers| stickers.iter().map(messages::guild_sticker).collect())
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     /// Signal typing in one channel. The caller owns debouncing.
     pub async fn send_typing(&self, channel: u64) -> Result<(), CoreError> {
         let rest = self.rest_client()?;
@@ -2296,6 +2322,31 @@ impl PaneClient {
         rt().spawn(async move {
             let message = rest
                 .send_message(channel, content, nonce, reply_to)
+                .await
+                .map_err(|error| rest_error(error, &changes))?;
+            Ok(Projector {
+                navigation: &navigation,
+                account: &account,
+            }
+            .project(&message))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Send one sticker. Discord rejects content alongside `sticker_ids`.
+    pub async fn send_sticker(
+        &self,
+        channel: u64,
+        sticker: u64,
+        nonce: String,
+    ) -> Result<MessageView, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        let navigation = self.navigation.clone();
+        let account = self.account.clone();
+        rt().spawn(async move {
+            let message = rest
+                .send_sticker(channel, sticker, nonce)
                 .await
                 .map_err(|error| rest_error(error, &changes))?;
             Ok(Projector {
@@ -4410,6 +4461,74 @@ mod tests {
         async fn send(&self, _: HttpRequest) -> Result<HttpResponse, TransportError> {
             Err(TransportError::Timeout)
         }
+    }
+    struct PickerHttp {
+        requests: std::sync::Mutex<Vec<HttpRequest>>,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for PickerHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            let body = if request.url.ends_with("/guilds/5/emojis") {
+                r#"[{"id":"55","name":"blob","animated":true},{"id":"56","name":"wave","available":false}]"#
+            } else if request.url.ends_with("/guilds/5/stickers") {
+                r#"[{"id":"77","name":"Wave","format_type":4,"available":true},{"id":"78","name":"Gone","format_type":1,"available":false}]"#
+            } else {
+                r#"{"id":"100","channel_id":"10","author":{"id":"1","username":"me"},"content":"","timestamp":"2026-01-01T00:00:00Z","sticker_items":[{"id":"77","name":"Wave","format_type":4}]}"#
+            };
+            self.requests.lock().unwrap().push(request);
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: body.as_bytes().to_vec(),
+            })
+        }
+    }
+    #[tokio::test]
+    async fn emoji_and_sticker_picker_bridge_projects_tokens_and_sends_stickers() {
+        let http = Arc::new(PickerHttp {
+            requests: std::sync::Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        let emojis = client.guild_emojis(5).await.unwrap();
+        assert_eq!(emojis.len(), 2);
+        assert_eq!(emojis[0].token, "<a:blob:55>");
+        assert_eq!(
+            emojis[0].url.as_deref(),
+            Some("https://cdn.discordapp.com/emojis/55.webp?size=96&animated=true")
+        );
+        assert!(!emojis[1].available);
+        assert_eq!(emojis[1].url, None, "unavailable emoji has no image");
+        let stickers = client.guild_stickers(5).await.unwrap();
+        assert_eq!(stickers.len(), 1, "unavailable stickers are dropped");
+        assert_eq!(
+            stickers[0].url.as_deref(),
+            Some("https://media.discordapp.net/stickers/77.gif?size=320")
+        );
+        let message = client.send_sticker(10, 77, "n1".into()).await.unwrap();
+        assert_eq!(message.stickers.len(), 1);
+        assert_eq!(message.stickers[0].id, 77);
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(requests[2].method, "POST");
+        assert_eq!(
+            requests[2].url,
+            "https://discord.com/api/v9/channels/10/messages"
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[2].body.as_ref().unwrap())
+                .unwrap(),
+            serde_json::json!({"sticker_ids":["77"],"nonce":"n1","enforce_nonce":true})
+        );
     }
     #[tokio::test]
     async fn cold_start_reads_cached_account_navigation_and_messages() {

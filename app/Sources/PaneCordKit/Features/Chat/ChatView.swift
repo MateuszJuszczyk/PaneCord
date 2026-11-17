@@ -263,6 +263,7 @@ struct Composer: View {
     @State private var stagingTask: Task<Void, Never>?
     @State private var isEnqueuing = false
     @State private var creatingPoll = false
+    @State private var showsEmojiPicker = false
     @FocusState private var focused: Bool
     @Namespace private var glass
 
@@ -331,26 +332,23 @@ struct Composer: View {
                         }
                         .onSubmit(send)
                     ComposerIcon(symbol: "gift", help: "Send a gift")
-                    Menu {
-                        Button("Convert custom emoji to image links") {
-                            if let converted = EmojiLinkConversion.convert(activeText) {
-                                activeDraft.wrappedValue = converted
-                                focused = true
-                            }
-                        }
-                        .disabled(editState.saving || EmojiLinkConversion.convert(activeText) == nil)
-                        Text("Unavailable with code, spoilers or Markdown links.")
-                    } label: {
+                    Button { showsEmojiPicker.toggle() } label: {
                         Image(systemName: "face.smiling")
                             .font(.system(size: 17))
                             .foregroundStyle(.secondary)
                             .frame(width: LayoutMetrics.control, height: LayoutMetrics.control)
                     }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .help("Emoji tools: convert typed custom emoji to image links")
-                    .accessibilityLabel("Emoji tools")
+                    .buttonStyle(.plain)
+                    .disabled(editState.saving || isEnqueuing)
+                    .help("Emoji and stickers")
+                    .accessibilityLabel("Emoji and stickers")
+                    .popover(isPresented: $showsEmojiPicker, arrowEdge: .bottom) {
+                        EmojiPickerView(guild: model.selectedChannel?.guildID,
+                                        onEmoji: insertEmoji,
+                                        onSticker: sendSticker,
+                                        onConvertLinks: convertEmojiLinks,
+                                        canConvertLinks: EmojiLinkConversion.convert(activeText) != nil)
+                    }
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
@@ -518,6 +516,25 @@ struct Composer: View {
             if pickerToken == owner { isEnqueuing = false }
             if success { replyState.complete(generation: token, channelID: channelID) }
         }
+    }
+
+    private func insertEmoji(_ emoji: CustomEmoji) {
+        guard emoji.available else { return }
+        input.insert(emoji.token, compose: &draft, edit: &editState.draft,
+                     editing: editState.message != nil, context: inputContext)
+        focused = true
+    }
+
+    private func convertEmojiLinks() {
+        guard let converted = EmojiLinkConversion.convert(activeText) else { return }
+        activeDraft.wrappedValue = converted
+        focused = true
+    }
+
+    private func sendSticker(_ sticker: Sticker) {
+        guard editState.message == nil, model.selectedChannelID == channelID, let author = model.currentUser else { return }
+        let timeline = model.timeline(for: channelID)
+        Task { _ = await timeline.sendSticker(sticker, author: author) }
     }
 }
 

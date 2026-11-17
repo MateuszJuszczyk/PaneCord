@@ -47,4 +47,29 @@ struct ComposerInput {
         if editing { edit = active } else { compose = active }
         select(TextSelection(insertionPoint: caret), in: active, context: context)
     }
+
+    /// Discord rejects messages over 2 000 characters, so a picker insertion that would
+    /// exceed the limit is refused instead of creating an unsendable draft.
+    static let limit = 2_000
+
+    /// Insert a token at the caret, replacing any selection. Returns false when the result
+    /// would exceed `limit`.
+    @discardableResult
+    mutating func insert(_ token: String, compose: inout String, edit: inout String, editing: Bool, context: String) -> Bool {
+        var active = editing ? edit : compose
+        let range: Range<String.Index>
+        if let selection = selection(in: active, context: context), case let .selection(selected) = selection.indices {
+            range = selected
+        } else {
+            range = active.endIndex..<active.endIndex
+        }
+        let offset = range.lowerBound.utf16Offset(in: active)
+        let replaced = active.replacingCharacters(in: range, with: token)
+        guard replaced.count <= Self.limit else { return false }
+        active = replaced
+        let caret = String.Index(utf16Offset: offset + token.utf16.count, in: active)
+        if editing { edit = active } else { compose = active }
+        select(TextSelection(insertionPoint: caret), in: active, context: context)
+        return true
+    }
 }

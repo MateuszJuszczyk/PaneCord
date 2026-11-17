@@ -257,7 +257,13 @@ public struct CustomEmoji: Hashable, Sendable {
     public var name: String
     public var animated: Bool
     public var url: URL?
-    public init(id: Snowflake, name: String, animated: Bool, url: URL?) { self.id = id; self.name = name; self.animated = animated; self.url = url }
+    /// False once the guild lost the boost level; the picker shows it disabled.
+    public var available: Bool
+    public init(id: Snowflake, name: String, animated: Bool, url: URL?, available: Bool = true) {
+        self.id = id; self.name = name; self.animated = animated; self.url = url; self.available = available
+    }
+    /// The `<:name:id>` or `<a:name:id>` token that sends this emoji.
+    public var token: String { "<\(animated ? "a" : ""):\(name):\(id)>" }
 }
 
 public struct Reaction: Hashable, Sendable {

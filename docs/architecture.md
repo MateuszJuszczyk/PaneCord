@@ -320,3 +320,9 @@ Full guild member synchronization uses a one-slot opcode-8 request input in the 
 `pc-cache` is a bounded SQLite store opened from `ClientConfig.cache_dir`. It keeps an opaque READY snapshot, a navigation snapshot, at most 16 recently written channels and 1 500 messages per channel (64 KiB per message). Schema version 1 is tracked with `PRAGMA user_version`; an unknown version drops the disposable tables and recreates them. The cache stores a SHA-256 token hash, never the token.
 
 `PaneClient::new` restores the account and navigation snapshots before network work. `start(token)` clears the cache when the token hash changes. `channel_messages` falls back to the cached newest page only on transport failure. Swift installs the model immediately when a cached navigation user exists and keeps the gateway connecting in the background; a later READY resets and refreshes the projection. Explicit sign-out clears the cache.
+
+### Emoji and stickers (2026-11-17)
+
+`pc-http` adds `guild_emojis` (`GET /guilds/{id}/emojis`), `guild_stickers` (`GET /guilds/{id}/stickers`, dropping unavailable entries) and `send_sticker` (`POST /channels/{id}/messages` with `sticker_ids` and no content). `pc-model::GuildEmoji::token()` owns the `<:name:id>` / `<a:name:id>` wire format, and `pc-ffi` exposes `GuildEmojiView` with the token and a CDN URL that is `None` for unavailable emoji.
+
+`EmojiPickerModel` loads one guild's emoji and stickers concurrently, caches the last 8 guilds, cancels the previous load on a guild switch and drops a late result for another guild. `ComposerInput.insert` replaces the selection or appends when the stored caret is stale, and refuses an insertion past Discord's 2 000-character limit. `ChannelTimeline.sendSticker` commits an optimistic sticker message and `retry(nonce:)` replays a failed sticker as a sticker rather than an empty message.

@@ -54,6 +54,7 @@ Step-by-step builds, tests, the Command Line Tools workaround and troubleshootin
 | [`docs/status.md`](docs/status.md) | What works, what is in progress, what is missing (PL) |
 | [`docs/basic-actions.md`](docs/basic-actions.md) | Typing, pins, forwarding, profiles, group DMs, invites, member search and management primitives |
 | [`docs/offline-cache.md`](docs/offline-cache.md) | Bounded SQLite cache, cold start, retention and clearing |
+| [`docs/emoji-stickers.md`](docs/emoji-stickers.md) | Server emoji and sticker picker, token insertion and sticker sending |
 | [`docs/plan.md`](docs/plan.md) | Long-term plan and design decisions (PL) |
 | [`docs/research.md`](docs/research.md) | Protocol and ecosystem research with sources (PL) |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | How to contribute |

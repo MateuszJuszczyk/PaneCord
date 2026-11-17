@@ -70,4 +70,49 @@ import Testing
             #expect(ComposerInput.returnAction(modifiers: modifiers, hasMarkedText: false, saving: true) == .native)
         }
     }
+
+    @Test func emojiInsertionReplacesSelectionAndRestoresTheCaret() throws {
+        for editing in [false, true] {
+            for (original, lower, upper, expected, caret) in [
+                ("abcd", 0, 0, "<:blob:1>abcd", 9),
+                ("abcd", 2, 2, "ab<:blob:1>cd", 11),
+                ("abcd", 1, 3, "a<:blob:1>d", 10),
+                ("", 0, 0, "<:blob:1>", 9)
+            ] {
+                var input = ComposerInput()
+                var compose = editing ? "untouched compose" : original
+                var edit = editing ? original : "untouched edit"
+                let start = original.index(original.startIndex, offsetBy: lower)
+                let end = original.index(original.startIndex, offsetBy: upper)
+                input.select(TextSelection(range: start..<end), in: original, context: "session")
+                #expect(input.insert("<:blob:1>", compose: &compose, edit: &edit, editing: editing, context: "session"))
+                #expect((editing ? edit : compose) == expected)
+                #expect((editing ? compose : edit) == (editing ? "untouched compose" : "untouched edit"))
+                let selection = try #require(input.selection(in: expected, context: "session"))
+                guard case let .selection(range) = selection.indices else { Issue.record("Expected caret"); continue }
+                #expect(range.isEmpty)
+                #expect(expected.distance(from: expected.startIndex, to: range.lowerBound) == caret)
+            }
+        }
+    }
+
+    @Test func emojiInsertionRefusesToExceedTheMessageLimit() {
+        var input = ComposerInput()
+        var compose = String(repeating: "a", count: ComposerInput.limit - 9)
+        var edit = ""
+        #expect(input.insert("<:blob:1>", compose: &compose, edit: &edit, editing: false, context: "session"))
+        #expect(compose.count == ComposerInput.limit)
+        #expect(!input.insert("<:blob:1>", compose: &compose, edit: &edit, editing: false, context: "session"))
+        #expect(compose.count == ComposerInput.limit, "a refused insertion leaves the draft untouched")
+    }
+
+    @Test func emojiInsertionIgnoresAStaleSelection() {
+        var input = ComposerInput()
+        let old = "old draft"
+        input.select(TextSelection(insertionPoint: old.startIndex), in: old, context: "channel:compose:0")
+        var compose = "new draft"
+        var edit = ""
+        #expect(input.insert("<:blob:1>", compose: &compose, edit: &edit, editing: false, context: "channel:compose:0"))
+        #expect(compose == "new draft<:blob:1>", "a stale caret appends instead of using an old offset")
+    }
 }

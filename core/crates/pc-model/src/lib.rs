@@ -358,6 +358,47 @@ pub struct StickerItem {
 fn default_sticker_format() -> StickerFormat {
     StickerFormat::Png
 }
+fn default_true() -> bool {
+    true
+}
+/// One guild custom emoji from `GET /guilds/{id}/emojis`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct GuildEmoji {
+    pub id: Snowflake,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub animated: bool,
+    /// `false` once the guild lost the boost level; the emoji cannot be sent.
+    #[serde(default = "default_true")]
+    pub available: bool,
+    #[serde(default)]
+    pub managed: bool,
+}
+impl GuildEmoji {
+    /// The `<:name:id>` or `<a:name:id>` token that sends this emoji.
+    pub fn token(&self) -> String {
+        let prefix = if self.animated { "a" } else { "" };
+        format!("<{prefix}:{}:{}>", self.name, self.id.0)
+    }
+}
+/// One guild sticker from `GET /guilds/{id}/stickers`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Sticker {
+    pub id: Snowflake,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub tags: String,
+    #[serde(default = "default_sticker_format")]
+    pub format_type: StickerFormat,
+    #[serde(default = "default_true")]
+    pub available: bool,
+    #[serde(default)]
+    pub guild_id: Option<Snowflake>,
+}
 /// `message_reference.type`: 0 = reply (default), 1 = forward.
 pub mod reference_kind {
     pub const DEFAULT: u8 = 0;
@@ -1063,6 +1104,28 @@ mod tests {
                 StickerFormat::Unknown(9)
             ]
         );
+    }
+    #[test]
+    fn guild_emoji_tokens_and_sticker_availability() {
+        let emoji: GuildEmoji = serde_json::from_value(serde_json::json!({
+            "id":"55","name":"blob","animated":true
+        }))
+        .unwrap();
+        assert!(emoji.available, "missing `available` means usable");
+        assert_eq!(emoji.token(), "<a:blob:55>");
+        let static_emoji: GuildEmoji = serde_json::from_value(serde_json::json!({
+            "id":"56","name":"wave","available":false
+        }))
+        .unwrap();
+        assert!(!static_emoji.available);
+        assert_eq!(static_emoji.token(), "<:wave:56>");
+        let sticker: Sticker = serde_json::from_value(serde_json::json!({
+            "id":"77","name":"Wave","description":"hi","tags":"wave","format_type":4,"guild_id":"5"
+        }))
+        .unwrap();
+        assert_eq!(sticker.format_type, StickerFormat::Gif);
+        assert_eq!(sticker.guild_id, Some(Snowflake(5)));
+        assert!(sticker.available);
     }
     #[test]
     fn reply_states_and_forward() {

@@ -63,6 +63,11 @@ public protocol DiscordClientService: Sendable {
     func deleteChannel(_ channel: Snowflake) async throws
     func setPresence(status: PresenceStatus, customStatus: String?) async throws
     func requestMembers(guild: Snowflake) async throws
+    /// Guild custom emoji for the picker, including unavailable ones.
+    func guildEmojis(guild: Snowflake) async throws -> [CustomEmoji]
+    /// Guild stickers that can be sent.
+    func guildStickers(guild: Snowflake) async throws -> [Sticker]
+    func sendSticker(channel: Snowflake, sticker: Snowflake, nonce: String) async throws -> Message
 }
 
 public enum DiscordServiceError: Error, Equatable, Sendable {
@@ -224,4 +229,7 @@ public extension DiscordClientService {
     func deleteChannel(_ channel: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func setPresence(status: PresenceStatus, customStatus: String?) async throws { throw MessageSearchError.notImplemented }
     func requestMembers(guild: Snowflake) async throws { }
+    func guildEmojis(guild: Snowflake) async throws -> [CustomEmoji] { [] }
+    func guildStickers(guild: Snowflake) async throws -> [Sticker] { [] }
+    func sendSticker(channel: Snowflake, sticker: Snowflake, nonce: String) async throws -> Message { throw MessageSearchError.notImplemented }
 }

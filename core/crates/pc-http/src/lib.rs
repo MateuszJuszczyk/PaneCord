@@ -551,6 +551,40 @@ impl HttpClient {
         self.request("GET", format!("/guilds/{id}/channels"), None)
             .await
     }
+    /// Guild custom emoji. Unavailable emoji are kept so the picker can show them disabled.
+    pub async fn guild_emojis(&self, guild: u64) -> Result<Vec<pc_model::GuildEmoji>, Error> {
+        self.request("GET", format!("/guilds/{guild}/emojis"), None)
+            .await
+    }
+    /// Guild stickers. Unavailable stickers are dropped: Discord rejects sending them.
+    pub async fn guild_stickers(&self, guild: u64) -> Result<Vec<pc_model::Sticker>, Error> {
+        let stickers: Vec<pc_model::Sticker> = self
+            .request("GET", format!("/guilds/{guild}/stickers"), None)
+            .await?;
+        Ok(stickers
+            .into_iter()
+            .filter(|sticker| sticker.available)
+            .collect())
+    }
+    /// Send one sticker. Discord rejects content alongside `sticker_ids`.
+    pub async fn send_sticker(
+        &self,
+        channel: u64,
+        sticker: u64,
+        nonce: String,
+    ) -> Result<pc_model::Message, Error> {
+        let body = serde_json::json!({
+            "sticker_ids":[sticker.to_string()],
+            "nonce":nonce,
+            "enforce_nonce":true
+        });
+        self.request(
+            "POST",
+            format!("/channels/{channel}/messages"),
+            Some(body.to_string().into_bytes()),
+        )
+        .await
+    }
     /// Active threads visible to the current account in one parent channel.
     pub async fn active_threads(
         &self,
@@ -3378,5 +3412,60 @@ mod protection_tests {
                 .await,
             Err(Error::InvalidChannelSettings)
         ));
+    }
+    #[tokio::test]
+    async fn guild_emoji_and_sticker_lists_use_expected_wire_contract() {
+        let (client, fake) = client(vec![
+            response(
+                200,
+                json!([
+                    {"id":"55","name":"blob","animated":true},
+                    {"id":"56","name":"wave","available":false}
+                ]),
+                &[],
+            ),
+            response(
+                200,
+                json!([
+                    {"id":"77","name":"Wave","format_type":4,"available":true},
+                    {"id":"78","name":"Gone","format_type":1,"available":false}
+                ]),
+                &[],
+            ),
+            response(
+                200,
+                json!({"id":"100","channel_id":"10","author":{"id":"1","username":"me"},"content":"","timestamp":"2026-01-01T00:00:00Z","sticker_items":[{"id":"77","name":"Wave","format_type":4}]}),
+                &[],
+            ),
+        ]);
+        let emojis = client.guild_emojis(5).await.unwrap();
+        assert_eq!(emojis.len(), 2);
+        assert_eq!(emojis[0].token(), "<a:blob:55>");
+        assert!(!emojis[1].available);
+        let stickers = client.guild_stickers(5).await.unwrap();
+        assert_eq!(stickers.len(), 1, "unavailable stickers are dropped");
+        assert_eq!(stickers[0].id.0, 77);
+        let message = client.send_sticker(10, 77, "n1".into()).await.unwrap();
+        assert_eq!(message.sticker_items[0].id.0, 77);
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests[0].1.method, "GET");
+        assert_eq!(
+            requests[0].1.url,
+            "https://discord.com/api/v9/guilds/5/emojis"
+        );
+        assert_eq!(
+            requests[1].1.url,
+            "https://discord.com/api/v9/guilds/5/stickers"
+        );
+        assert_eq!(requests[2].1.method, "POST");
+        assert_eq!(
+            requests[2].1.url,
+            "https://discord.com/api/v9/channels/10/messages"
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[2].1.body.as_ref().unwrap())
+                .unwrap(),
+            json!({"sticker_ids":["77"],"nonce":"n1","enforce_nonce":true})
+        );
     }
 }
