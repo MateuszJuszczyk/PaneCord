@@ -158,6 +158,14 @@ struct RolesView: View {
                         Button(role.isMentionable ? "Disable Mention" : "Allow Mention", systemImage: "at") {
                             modify(role, mentionable: !role.isMentionable)
                         }
+                        Menu("Permissions") {
+                            ForEach(PermissionFlag.all) { flag in
+                                Toggle(flag.name, isOn: Binding(
+                                    get: { role.permissions & flag.bit != 0 },
+                                    set: { _ in togglePermission(role, flag) }
+                                ))
+                            }
+                        }
                         Divider()
                         Button("Delete", systemImage: "trash", role: .destructive) { confirming = role }
                     }
@@ -242,13 +250,18 @@ struct RolesView: View {
         modify(role, color: color ?? 0)
     }
 
-    private func modify(_ role: Role, name: String? = nil, color: UInt32? = nil, hoist: Bool? = nil, mentionable: Bool? = nil) {
+    private func togglePermission(_ role: Role, _ flag: PermissionFlag) {
+        modify(role, permissions: role.permissions ^ flag.bit)
+    }
+
+    private func modify(_ role: Role, name: String? = nil, color: UInt32? = nil, hoist: Bool? = nil, mentionable: Bool? = nil, permissions: UInt64? = nil) {
         busy = role.id
         error = nil
         Task {
             do {
                 let updated = try await model.service.modifyGuildRole(guild: guild, role: role.id, name: name,
-                                                                      color: color, hoist: hoist, mentionable: mentionable)
+                                                                      color: color, hoist: hoist, mentionable: mentionable,
+                                                                      permissions: permissions)
                 replace(updated)
             } catch {
                 if !Task.isCancelled { self.error = ServiceErrorMessage.text(error) }

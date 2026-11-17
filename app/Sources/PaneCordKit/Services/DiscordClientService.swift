@@ -75,7 +75,7 @@ public protocol DiscordClientService: Sendable {
     /// Create one guild role. Every field is optional.
     func createGuildRole(guild: Snowflake, name: String?, color: UInt32?, hoist: Bool?, mentionable: Bool?) async throws -> Role
     /// Modify one guild role. At least one field must be set.
-    func modifyGuildRole(guild: Snowflake, role: Snowflake, name: String?, color: UInt32?, hoist: Bool?, mentionable: Bool?) async throws -> Role
+    func modifyGuildRole(guild: Snowflake, role: Snowflake, name: String?, color: UInt32?, hoist: Bool?, mentionable: Bool?, permissions: UInt64?) async throws -> Role
     func deleteGuildRole(guild: Snowflake, role: Snowflake) async throws
     /// Reorder roles. The response is the guild's full role list.
     func modifyGuildRolePositions(guild: Snowflake, positions: [(role: Snowflake, position: Int)]) async throws -> [Role]
@@ -145,7 +145,7 @@ public extension DiscordClientService {
     func setMemberVoiceState(guild: Snowflake, user: Snowflake, mute: Bool?, deaf: Bool?) async throws -> Member { throw MessageSearchError.notImplemented }
     func voiceParticipants(guild: Snowflake, channel: Snowflake) async throws -> [VoiceParticipant] { throw MessageSearchError.notImplemented }
     func createGuildRole(guild: Snowflake, name: String?, color: UInt32?, hoist: Bool?, mentionable: Bool?) async throws -> Role { throw MessageSearchError.notImplemented }
-    func modifyGuildRole(guild: Snowflake, role: Snowflake, name: String?, color: UInt32?, hoist: Bool?, mentionable: Bool?) async throws -> Role { throw MessageSearchError.notImplemented }
+    func modifyGuildRole(guild: Snowflake, role: Snowflake, name: String?, color: UInt32?, hoist: Bool?, mentionable: Bool?, permissions: UInt64?) async throws -> Role { throw MessageSearchError.notImplemented }
     func deleteGuildRole(guild: Snowflake, role: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func modifyGuildRolePositions(guild: Snowflake, positions: [(role: Snowflake, position: Int)]) async throws -> [Role] { throw MessageSearchError.notImplemented }
     func createGuildEmoji(guild: Snowflake, name: String, image: String, roles: [Snowflake]?) async throws -> CustomEmoji { throw MessageSearchError.notImplemented }

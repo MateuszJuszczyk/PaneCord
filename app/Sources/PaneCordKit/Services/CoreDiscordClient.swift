@@ -582,10 +582,11 @@ extension CoreDiscordClient {
         return Self.role(try await client.createGuildRole(guild: guild, name: name, color: color.map(UInt64.init),
                                                           hoist: hoist, mentionable: mentionable))
     }
-    public func modifyGuildRole(guild: Snowflake, role: Snowflake, name: String?, color: UInt32?, hoist: Bool?, mentionable: Bool?) async throws -> Role {
+    public func modifyGuildRole(guild: Snowflake, role: Snowflake, name: String?, color: UInt32?, hoist: Bool?, mentionable: Bool?, permissions: UInt64?) async throws -> Role {
         guard guild != 0, role != 0 else { throw DiscordServiceError.unknownChannel }
         return Self.role(try await client.modifyGuildRole(guild: guild, role: role, name: name, color: color.map(UInt64.init),
-                                                          hoist: hoist, mentionable: mentionable))
+                                                          hoist: hoist, mentionable: mentionable,
+                                                          permissions: permissions.map(String.init)))
     }
     public func deleteGuildRole(guild: Snowflake, role: Snowflake) async throws {
         guard guild != 0, role != 0 else { throw DiscordServiceError.unknownChannel }
@@ -630,7 +631,8 @@ extension CoreDiscordClient {
     nonisolated static func role(_ value: GuildRoleView) -> Role {
         Role(id: value.id, name: value.name, color: value.color == 0 ? nil : UInt32(clamping: value.color),
              position: Int(clamping: value.position), isHoisted: value.hoist,
-             isMentionable: value.mentionable, isManaged: value.managed)
+             isMentionable: value.mentionable, isManaged: value.managed,
+             permissions: UInt64(value.permissions) ?? 0)
     }
     public func editChannel(_ channel: Channel, name: String?, topic: String?, clearTopic: Bool, slowmode: Int?, nsfw: Bool?) async throws -> Channel {
         guard channel.id != 0, channel.guildID != 0, !(topic != nil && clearTopic),

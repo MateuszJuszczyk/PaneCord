@@ -53,10 +53,12 @@ public struct Role: Identifiable, Hashable, Sendable {
     public var isMentionable: Bool
     /// Owned by an integration, so the guild cannot rename, recolour, delete or reorder it.
     public var isManaged: Bool
+    /// Raw permission bitfield. 0 means the role grants nothing.
+    public var permissions: UInt64
     public init(id: Snowflake, name: String, color: UInt32?, position: Int, isHoisted: Bool,
-                isMentionable: Bool = false, isManaged: Bool = false) {
+                isMentionable: Bool = false, isManaged: Bool = false, permissions: UInt64 = 0) {
         self.id = id; self.name = name; self.color = color; self.position = position; self.isHoisted = isHoisted
-        self.isMentionable = isMentionable; self.isManaged = isManaged
+        self.isMentionable = isMentionable; self.isManaged = isManaged; self.permissions = permissions
     }
 }
 

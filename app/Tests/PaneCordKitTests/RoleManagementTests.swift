@@ -69,7 +69,7 @@ private struct BareService: DiscordClientService {
         #expect(afterCreate.contains { $0.id == created.id })
 
         let edited = try await mock.modifyGuildRole(guild: guild, role: created.id, name: "Helpers 2",
-                                                    color: 0, hoist: false, mentionable: nil)
+                                                    color: 0, hoist: false, mentionable: nil, permissions: nil)
         #expect(edited.name == "Helpers 2")
         #expect(edited.color == nil, "colour 0 clears the colour")
         #expect(edited.isHoisted == false)
@@ -102,7 +102,7 @@ private struct BareService: DiscordClientService {
 
         await #expect(throws: DiscordServiceError.unknownChannel) {
             _ = try await mock.modifyGuildRole(guild: guild, role: managed.id, name: "Renamed",
-                                               color: nil, hoist: nil, mentionable: nil)
+                                               color: nil, hoist: nil, mentionable: nil, permissions: nil)
         }
         await #expect(throws: DiscordServiceError.unknownChannel) {
             try await mock.deleteGuildRole(guild: guild, role: managed.id)
@@ -136,7 +136,7 @@ private struct BareService: DiscordClientService {
             _ = try await mock.createGuildRole(guild: 0, name: "x", color: nil, hoist: nil, mentionable: nil)
         }
         await #expect(throws: DiscordServiceError.unknownChannel) {
-            _ = try await mock.modifyGuildRole(guild: 1, role: 0, name: "x", color: nil, hoist: nil, mentionable: nil)
+            _ = try await mock.modifyGuildRole(guild: 1, role: 0, name: "x", color: nil, hoist: nil, mentionable: nil, permissions: nil)
         }
         await #expect(throws: DiscordServiceError.unknownChannel) {
             try await mock.deleteGuildRole(guild: 1, role: 0)
@@ -152,7 +152,7 @@ private struct BareService: DiscordClientService {
             _ = try await service.createGuildRole(guild: 1, name: "x", color: nil, hoist: nil, mentionable: nil)
         }
         await #expect(throws: MessageSearchError.notImplemented) {
-            _ = try await service.modifyGuildRole(guild: 1, role: 2, name: "x", color: nil, hoist: nil, mentionable: nil)
+            _ = try await service.modifyGuildRole(guild: 1, role: 2, name: "x", color: nil, hoist: nil, mentionable: nil, permissions: nil)
         }
         await #expect(throws: MessageSearchError.notImplemented) {
             try await service.deleteGuildRole(guild: 1, role: 2)
@@ -178,4 +178,31 @@ private struct BareService: DiscordClientService {
         let after = try await service.guildRoles(guild: guild)
         #expect(after == before, "a failed call changes nothing")
     }
+}
+
+/// The role sheet toggles permissions by flipping one bit, so the mock has to keep the
+/// bitfield it was given and the model has to carry it back.
+@Test func rolePermissionsRoundTripThroughTheMock() async throws {
+    let mock = MockDiscordClient()
+    guard let guild = try await mock.guilds().flatMap(\.allGuilds).first else {
+        Issue.record("mock account has no guild")
+        return
+    }
+    let created = try await mock.createGuildRole(guild: guild.id, name: "Helpers", color: nil,
+                                                 hoist: nil, mentionable: nil)
+    #expect(created.permissions == 0)
+
+    let granted = try await mock.modifyGuildRole(guild: guild.id, role: created.id, name: nil, color: nil,
+                                                 hoist: nil, mentionable: nil,
+                                                 permissions: PermissionFlag.viewChannel.bit)
+    #expect(granted.permissions == PermissionFlag.viewChannel.bit)
+
+    let both = try await mock.modifyGuildRole(guild: guild.id, role: created.id, name: nil, color: nil,
+                                              hoist: nil, mentionable: nil,
+                                              permissions: PermissionFlag.viewChannel.bit | PermissionFlag.sendMessages.bit)
+    #expect(both.permissions & PermissionFlag.sendMessages.bit != 0)
+
+    let cleared = try await mock.modifyGuildRole(guild: guild.id, role: created.id, name: nil, color: nil,
+                                                 hoist: nil, mentionable: nil, permissions: 0)
+    #expect(cleared.permissions == 0)
 }

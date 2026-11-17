@@ -506,7 +506,7 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         roleOverrides[guild] = list
         return role
     }
-    public func modifyGuildRole(guild: Snowflake, role: Snowflake, name: String?, color: UInt32?, hoist: Bool?, mentionable: Bool?) async throws -> Role {
+    public func modifyGuildRole(guild: Snowflake, role: Snowflake, name: String?, color: UInt32?, hoist: Bool?, mentionable: Bool?, permissions: UInt64?) async throws -> Role {
         try await delay()
         guard guild != 0, role != 0, var list = roles(guild: guild),
               let index = list.firstIndex(where: { $0.id == role }), !list[index].isManaged else {
@@ -516,6 +516,7 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         if let color { list[index].color = color == 0 ? nil : color }
         if let hoist { list[index].isHoisted = hoist }
         if let mentionable { list[index].isMentionable = mentionable }
+        if let permissions { list[index].permissions = permissions }
         roleOverrides[guild] = list
         return list[index]
     }
