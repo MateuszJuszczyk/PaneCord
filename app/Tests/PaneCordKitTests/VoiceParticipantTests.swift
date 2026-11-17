@@ -26,10 +26,12 @@ private actor RosterVoiceService: VoiceClientService {
 }
 
 @MainActor private final class RosterAudio: VoiceAudioDevice {
+    var deviceError: String?
     func start() throws {}
     func stop() {}
     func clearPlayback() {}
     func enqueuePlayback(_ samples: [Int16]) {}
+    func apply(_ settings: VoiceDeviceSettings) -> String? { deviceError }
 }
 
 @MainActor @Suite struct VoiceParticipantTests {

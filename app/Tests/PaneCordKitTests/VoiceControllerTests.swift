@@ -25,10 +25,12 @@ private actor VoicePermissionGate {
 @MainActor private final class FakeVoiceAudio: VoiceAudioDevice {
     var starts = 0
     var stops = 0
+    var deviceError: String?
     func start() throws { starts += 1 }
     func stop() { stops += 1 }
     func clearPlayback() {}
     func enqueuePlayback(_ samples: [Int16]) {}
+    func apply(_ settings: VoiceDeviceSettings) -> String? { deviceError }
 }
 
 @Suite @MainActor struct VoiceControllerTests {

@@ -7,6 +7,10 @@ import Observation
     func stop()
     func clearPlayback()
     func enqueuePlayback(_ samples: [Int16])
+    /// Applies device and volume settings. Returns a message when a device could not be switched.
+    func apply(_ settings: VoiceDeviceSettings) -> String?
+    /// The last device switch failure, cleared by a successful apply.
+    var deviceError: String? { get }
 }
 extension VoiceAudioEngine: VoiceAudioDevice {}
 
@@ -34,6 +38,7 @@ extension VoiceAudioEngine: VoiceAudioDevice {}
     @ObservationIgnored private var participantsTask: Task<Void, Never>?
     @ObservationIgnored private var guild: UInt64?
     @ObservationIgnored private var ticket = UUID()
+    @ObservationIgnored nonisolated(unsafe) private var deviceObserver: NSObjectProtocol?
 
     init(service: (any VoiceClientService)?,
          permission: @escaping @Sendable () async -> Bool = {
@@ -43,6 +48,16 @@ extension VoiceAudioEngine: VoiceAudioDevice {}
              VoiceAudioEngine(onCapture: $0)
          }) {
         self.service = service; self.permission = permission; self.makeAudio = makeAudio
+        // A saved selection re-applies to the running engine; a disconnected call picks it up on start.
+        deviceObserver = NotificationCenter.default.addObserver(forName: .voiceDeviceSettingsChanged,
+                                                                object: nil,
+                                                                queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.reapplyDeviceSettings() }
+        }
+    }
+
+    deinit {
+        if let deviceObserver { NotificationCenter.default.removeObserver(deviceObserver) }
     }
 
     func join(guild: UInt64, channel: UInt64, name: String) {
@@ -88,6 +103,7 @@ extension VoiceAudioEngine: VoiceAudioDevice {}
                             }
                             let device = makeAudio { samples in continuation.yield(samples) }
                             try device.start(); audio = device; audioGeneration = generation
+                            if let message = device.deviceError { self.error = message }
                             playbackTask = Task { [weak self] in
                                 while !Task.isCancelled {
                                     guard let samples = await service.receiveVoicePCM(generation: generation) else { return }
@@ -149,6 +165,11 @@ extension VoiceAudioEngine: VoiceAudioDevice {}
             guard let self, self.ticket == id, self.channel == channel else { return }
             self.participants = list
         }
+    }
+    /// Re-applies a changed selection to the running engine. A failed switch keeps the previous device.
+    private func reapplyDeviceSettings() {
+        guard let audio else { return }
+        if let message = audio.apply(VoiceDeviceSettings.load()) { error = message }
     }
     private func fail(_ message: String) {
         stop(); error = message
