@@ -527,6 +527,9 @@ pub struct MemberRole {
     pub name: Option<String>,
     pub color: Option<u64>,
     pub position: Option<i64>,
+    pub hoist: Option<bool>,
+    pub mentionable: Option<bool>,
+    pub managed: Option<bool>,
 }
 #[derive(Clone, uniffi::Record)]
 pub struct InvitePreview {
@@ -1237,6 +1240,9 @@ impl PaneClient {
                                 name: r.name.clone(),
                                 color: r.color,
                                 position: r.position,
+                                hoist: r.hoist,
+                                mentionable: r.mentionable,
+                                managed: r.managed,
                             })
                         })
                         .collect()

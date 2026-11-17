@@ -29,6 +29,9 @@ pub struct Role {
     pub name: Option<String>,
     pub color: Option<u64>,
     pub position: Option<i64>,
+    pub hoist: Option<bool>,
+    pub mentionable: Option<bool>,
+    pub managed: Option<bool>,
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Guild {
@@ -483,6 +486,9 @@ fn roles(v: &Value) -> Option<Vec<Role>> {
                     name: field(r, "name"),
                     color: r.get("color").and_then(Value::as_u64),
                     position: r.get("position").and_then(Value::as_i64),
+                    hoist: r.get("hoist").and_then(Value::as_bool),
+                    mentionable: r.get("mentionable").and_then(Value::as_bool),
+                    managed: r.get("managed").and_then(Value::as_bool),
                 })
             })
             .collect()
@@ -2205,5 +2211,41 @@ mod read_state_projection_tests {
         let snapshot = state.snapshot();
         assert_eq!(snapshot.members["g"].len(), 2);
         assert_eq!(snapshot.users["1"].status.as_deref(), Some("online"));
+    }
+}
+
+#[cfg(test)]
+mod role_flag_tests {
+    use super::*;
+    use serde_json::json;
+
+    /// The role sheet decides whether a role is read-only from these flags, so the READY
+    /// projection has to carry them rather than dropping them.
+    #[test]
+    fn ready_roles_keep_hoist_mentionable_and_managed() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({
+                "guilds": [{
+                    "id": "1",
+                    "roles": [
+                        {"id": "2", "name": "Bot", "color": 255, "position": 3,
+                         "hoist": true, "mentionable": false, "managed": true},
+                        {"id": "3", "name": "Plain", "position": 1}
+                    ]
+                }]
+            }))
+            .unwrap();
+        let guild = state.snapshot().guilds.get("1").cloned().unwrap();
+        let roles = guild.roles.unwrap();
+        let bot = roles.iter().find(|r| r.id == "2").unwrap();
+        assert_eq!(bot.hoist, Some(true));
+        assert_eq!(bot.mentionable, Some(false));
+        assert_eq!(bot.managed, Some(true));
+        // An omitted flag stays unknown rather than defaulting to false.
+        let plain = roles.iter().find(|r| r.id == "3").unwrap();
+        assert_eq!(plain.hoist, None);
+        assert_eq!(plain.mentionable, None);
+        assert_eq!(plain.managed, None);
     }
 }

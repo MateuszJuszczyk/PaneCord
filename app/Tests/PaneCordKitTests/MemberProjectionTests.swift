@@ -18,8 +18,10 @@ import PaneCordCore
                                avatarUrl: "https://cdn.discordapp.com/avatars/7/a.webp", status: "idle", activities: ["Activity"])
         let value = MemberView(userId: 7, user: user, nick: "Guild nick",
                                guildAvatarUrl: "https://cdn.discordapp.com/guilds/1/users/7/avatars/b.webp", roleIds: [9], timeoutUntil: nil)
-        let roles = [MemberRole(id: 9, name: "Member", color: 0x123456, position: 2),
-                     MemberRole(id: 10, name: "Other", color: 0xff0000, position: 3)]
+        let roles = [MemberRole(id: 9, name: "Member", color: 0x123456, position: 2,
+                                hoist: nil, mentionable: nil, managed: nil),
+                     MemberRole(id: 10, name: "Other", color: 0xff0000, position: 3,
+                                hoist: nil, mentionable: nil, managed: nil)]
         let member = try #require(CoreDiscordClient.member(value, roles: roles))
         #expect(member.displayName == "Guild nick")
         #expect(member.user.avatarURL?.path.contains("/guilds/1/") == true)

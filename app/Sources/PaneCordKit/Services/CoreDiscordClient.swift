@@ -218,13 +218,14 @@ public actor CoreDiscordClient: DiscordClientService {
         let snapshot = client.guildMembers(guildId: guild)
         return snapshot.knownMembers.compactMap { Self.member($0, roles: snapshot.roles ?? []) }
     }
-    /// The core projects the guild role list from READY; hoisting is not part of that
-    /// projection, so every role reports `isHoisted == false`.
+    /// The core projects the guild role list from READY, which carries the hoist,
+    /// mentionable and managed flags alongside the name, colour and position.
     public func guildRoles(guild: Snowflake) async throws -> [Role] {
         (client.guildMembers(guildId: guild).roles ?? []).compactMap { role in
             guard let name = role.name else { return nil }
             return Role(id: role.id, name: name, color: role.color.map(UInt32.init(clamping:)),
-                        position: Int(clamping: role.position ?? 0), isHoisted: false)
+                        position: Int(clamping: role.position ?? 0), isHoisted: role.hoist ?? false,
+                        isMentionable: role.mentionable ?? false, isManaged: role.managed ?? false)
         }
     }
     public func memberPresentation(guild: Snowflake, channel: Snowflake) async throws -> MemberPresentation {
@@ -251,7 +252,7 @@ public actor CoreDiscordClient: DiscordClientService {
         if let avatar = value.guildAvatarUrl.flatMap(URL.init(string:)) { user.avatarURL = avatar }
         let ids = Set(value.roleIds)
         let projectedRoles = roles.filter { ids.contains($0.id) }.map {
-            Role(id: $0.id, name: $0.name ?? "Role", color: $0.color.flatMap { UInt32(exactly: $0) }.flatMap { $0 == 0 ? nil : $0 }, position: Int(clamping: $0.position ?? 0), isHoisted: false)
+            Role(id: $0.id, name: $0.name ?? "Role", color: $0.color.flatMap { UInt32(exactly: $0) }.flatMap { $0 == 0 ? nil : $0 }, position: Int(clamping: $0.position ?? 0), isHoisted: $0.hoist ?? false, isMentionable: $0.mentionable ?? false, isManaged: $0.managed ?? false)
         }
         return Member(user: user, nickname: value.nick, roles: projectedRoles,
                       timeoutUntil: value.timeoutUntil.flatMap(Self.isoDate))
