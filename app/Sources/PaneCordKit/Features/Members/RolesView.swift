@@ -108,6 +108,8 @@ struct RolesView: View {
 
     private func row(_ role: Role) -> some View {
         let editable = !role.isManaged && role.id != guild
+        // @everyone keeps its name, position and existence, but its colour is editable.
+        let recolorable = !role.isManaged
         return HStack(spacing: 8) {
             Circle()
                 .fill(role.color.map { Color(rgb: $0) } ?? Color.secondary)
@@ -129,30 +131,36 @@ struct RolesView: View {
                 if role.isManaged { badge("Managed") }
             }
             Spacer(minLength: 0)
-            if editable && renaming != role.id {
-                Button { move(role, by: -1) } label: { Image(systemName: "chevron.up") }
-                    .buttonStyle(.plain)
-                    .disabled(busy != nil || !canMove(role, by: -1))
-                    .help("Move up")
-                Button { move(role, by: 1) } label: { Image(systemName: "chevron.down") }
-                    .buttonStyle(.plain)
-                    .disabled(busy != nil || !canMove(role, by: 1))
-                    .help("Move down")
+            if recolorable && renaming != role.id {
+                if editable {
+                    Button { move(role, by: -1) } label: { Image(systemName: "chevron.up") }
+                        .buttonStyle(.plain)
+                        .disabled(busy != nil || !canMove(role, by: -1))
+                        .help("Move up")
+                    Button { move(role, by: 1) } label: { Image(systemName: "chevron.down") }
+                        .buttonStyle(.plain)
+                        .disabled(busy != nil || !canMove(role, by: 1))
+                        .help("Move down")
+                }
                 Menu {
-                    Button("Rename…", systemImage: "pencil") { beginRename(role) }
+                    if editable {
+                        Button("Rename…", systemImage: "pencil") { beginRename(role) }
+                    }
                     Menu("Colour") {
                         ForEach(Self.palette, id: \.name) { entry in
                             Button(entry.name) { setColor(role, to: entry.color) }
                         }
                     }
-                    Button(role.isHoisted ? "Remove Hoist" : "Hoist", systemImage: "arrow.up.to.line") {
-                        modify(role, hoist: !role.isHoisted)
+                    if editable {
+                        Button(role.isHoisted ? "Remove Hoist" : "Hoist", systemImage: "arrow.up.to.line") {
+                            modify(role, hoist: !role.isHoisted)
+                        }
+                        Button(role.isMentionable ? "Disable Mention" : "Allow Mention", systemImage: "at") {
+                            modify(role, mentionable: !role.isMentionable)
+                        }
+                        Divider()
+                        Button("Delete", systemImage: "trash", role: .destructive) { confirming = role }
                     }
-                    Button(role.isMentionable ? "Disable Mention" : "Allow Mention", systemImage: "at") {
-                        modify(role, mentionable: !role.isMentionable)
-                    }
-                    Divider()
-                    Button("Delete", systemImage: "trash", role: .destructive) { confirming = role }
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
