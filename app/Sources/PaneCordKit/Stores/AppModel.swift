@@ -458,6 +458,12 @@ public final class AppModel {
         currentMembers.first { $0.user.id == userID }
     }
 
+    /// Channels the composer can mention: the selected guild's channels plus its loaded threads.
+    public var mentionableChannels: [Channel] {
+        guard case .guild(let gid) = scope else { return [] }
+        return (channelsByGuild[gid] ?? []) + threads.values.filter { $0.guildID == gid }
+    }
+
     /// Categories in order, each with its visible children. Uncategorized channels use a nil category.
     public func sidebarSections(guild: Snowflake) -> [(category: Channel?, channels: [Channel])] {
         let all = (channelsByGuild[guild] ?? []).sorted { $0.position < $1.position }

@@ -56,20 +56,34 @@ struct ComposerInput {
     /// would exceed `limit`.
     @discardableResult
     mutating func insert(_ token: String, compose: inout String, edit: inout String, editing: Bool, context: String) -> Bool {
+        let active = editing ? edit : compose
+        return replace(selectionOffsets(in: active, context: context), with: token,
+                       compose: &compose, edit: &edit, editing: editing, context: context)
+    }
+
+    /// Replace an explicit UTF-16 range and place the caret after the replacement. Autocomplete
+    /// uses this because its token range comes from the text, not from the stored selection.
+    @discardableResult
+    mutating func replace(_ range: Range<Int>, with token: String, compose: inout String, edit: inout String, editing: Bool, context: String) -> Bool {
         var active = editing ? edit : compose
-        let range: Range<String.Index>
-        if let selection = selection(in: active, context: context), case let .selection(selected) = selection.indices {
-            range = selected
-        } else {
-            range = active.endIndex..<active.endIndex
-        }
-        let offset = range.lowerBound.utf16Offset(in: active)
-        let replaced = active.replacingCharacters(in: range, with: token)
+        guard range.lowerBound >= 0, range.lowerBound <= range.upperBound, range.upperBound <= active.utf16.count else { return false }
+        let lower = String.Index(utf16Offset: range.lowerBound, in: active)
+        let upper = String.Index(utf16Offset: range.upperBound, in: active)
+        let replaced = active.replacingCharacters(in: lower..<upper, with: token)
         guard replaced.count <= Self.limit else { return false }
         active = replaced
-        let caret = String.Index(utf16Offset: offset + token.utf16.count, in: active)
+        let caret = String.Index(utf16Offset: range.lowerBound + token.utf16.count, in: active)
         if editing { edit = active } else { compose = active }
         select(TextSelection(insertionPoint: caret), in: active, context: context)
         return true
+    }
+
+    /// The stored selection as UTF-16 offsets, or the end of the buffer when it is stale.
+    private func selectionOffsets(in text: String, context: String) -> Range<Int> {
+        guard let selection = selection(in: text, context: context), case let .selection(range) = selection.indices else {
+            let end = text.utf16.count
+            return end..<end
+        }
+        return range.lowerBound.utf16Offset(in: text)..<range.upperBound.utf16Offset(in: text)
     }
 }

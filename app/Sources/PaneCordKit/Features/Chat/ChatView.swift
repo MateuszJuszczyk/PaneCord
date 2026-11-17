@@ -264,6 +264,7 @@ struct Composer: View {
     @State private var isEnqueuing = false
     @State private var creatingPoll = false
     @State private var showsEmojiPicker = false
+    @State private var autocomplete = ComposerAutocompleteModel()
     @FocusState private var focused: Bool
     @Namespace private var glass
 
@@ -293,6 +294,7 @@ struct Composer: View {
                         .buttonStyle(.plain).help("Cancel reply").accessibilityLabel("Cancel reply")
                 }.padding(.horizontal, 14)
             }
+            if autocomplete.isVisible { suggestionList }
         GlassEffectContainer(spacing: 8) {
             HStack(alignment: .bottom, spacing: 8) {
                 HStack(alignment: .bottom, spacing: 8) {
@@ -326,10 +328,34 @@ struct Composer: View {
                             case .newline:
                                 input.insertNewline(compose: &draft, edit: &editState.draft,
                                                     editing: editState.message != nil, context: inputContext)
-                            case .submit: send()
+                            case .submit:
+                                // A visible suggestion owns Return, so Enter never sends a half-typed mention.
+                                if autocomplete.isVisible { acceptSuggestion() } else { send() }
                             }
                             return .handled
                         }
+                        .onKeyPress(.upArrow) {
+                            guard autocomplete.isVisible else { return .ignored }
+                            autocomplete.move(-1)
+                            return .handled
+                        }
+                        .onKeyPress(.downArrow) {
+                            guard autocomplete.isVisible else { return .ignored }
+                            autocomplete.move(1)
+                            return .handled
+                        }
+                        .onKeyPress(.tab) {
+                            guard autocomplete.isVisible else { return .ignored }
+                            acceptSuggestion()
+                            return .handled
+                        }
+                        .onKeyPress(.escape) {
+                            guard autocomplete.isVisible else { return .ignored }
+                            autocomplete.dismiss()
+                            return .handled
+                        }
+                        .onChange(of: activeText) { refreshAutocomplete() }
+                        .onChange(of: caretOffset) { refreshAutocomplete() }
                         .onSubmit(send)
                     ComposerIcon(symbol: "gift", help: "Send a gift")
                     Button { showsEmojiPicker.toggle() } label: {
@@ -523,6 +549,66 @@ struct Composer: View {
         input.insert(emoji.token, compose: &draft, edit: &editState.draft,
                      editing: editState.message != nil, context: inputContext)
         focused = true
+    }
+
+    /// The caret as a UTF-16 offset, or nil when the stored selection belongs to another buffer.
+    private var caretOffset: Int? {
+        guard let selection = input.selection(in: activeText, context: inputContext),
+              case let .selection(range) = selection.indices else { return nil }
+        return range.lowerBound.utf16Offset(in: activeText)
+    }
+
+    private func refreshAutocomplete() {
+        // Editing an existing message has no autocomplete; the draft is the only source.
+        guard editState.message == nil else { autocomplete.dismiss(); return }
+        autocomplete.update(text: activeText, caret: caretOffset ?? activeText.utf16.count,
+                            members: model.currentMembers, channels: model.mentionableChannels)
+    }
+
+    private func acceptSuggestion() {
+        guard let accepted = autocomplete.accept() else { return }
+        input.replace(accepted.start..<accepted.end, with: accepted.insert,
+                      compose: &draft, edit: &editState.draft,
+                      editing: editState.message != nil, context: inputContext)
+        focused = true
+    }
+
+    private var suggestionList: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(autocomplete.suggestions.enumerated()), id: \.element.id) { index, suggestion in
+                Button { acceptSuggestion() } label: {
+                    HStack(spacing: 8) {
+                        if suggestion.kind == .member {
+                            AvatarView(user: User(id: 0, username: suggestion.title, displayName: suggestion.title,
+                                                  avatarHue: 0, status: .unknown, avatarURL: suggestion.avatarURL),
+                                       size: 18)
+                        } else {
+                            Image(systemName: suggestion.symbol)
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 18, height: 18)
+                        }
+                        Text(suggestion.title)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(suggestion.color.map { Color(rgb: $0) } ?? .primary)
+                            .lineLimit(1)
+                        if let subtitle = suggestion.subtitle {
+                            Text(subtitle).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(index == autocomplete.selected ? Color.accentColor.opacity(0.18) : .clear)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(suggestion.kind == .member ? "Mention \(suggestion.title)" : "Channel \(suggestion.title)")
+            }
+        }
+        .frame(maxWidth: 340, alignment: .leading)
+        .glassEffect(.regular, in: .rect(cornerRadius: 12))
     }
 
     private func convertEmojiLinks() {

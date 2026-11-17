@@ -1,0 +1,148 @@
+import Foundation
+
+/// One autocomplete candidate for the composer.
+struct ComposerSuggestion: Identifiable, Hashable, Sendable {
+    enum Kind: Hashable, Sendable { case member, channel }
+    let id: String
+    let kind: Kind
+    let title: String
+    let subtitle: String?
+    /// The token that replaces the typed query.
+    let insert: String
+    let avatarURL: URL?
+    let color: UInt32?
+    let symbol: String
+}
+
+/// Detects the `@`/`#` token at the caret and ranks candidates. Pure and synchronous so the
+/// composer can recompute it on every keystroke without touching the network.
+enum ComposerAutocomplete {
+    struct Token: Equatable, Sendable {
+        enum Kind: Equatable, Sendable { case member, channel }
+        let kind: Kind
+        let query: String
+        /// UTF-16 offsets of the whole token, including the sigil.
+        let start: Int
+        let end: Int
+    }
+
+    static let limit = 8
+    /// Longer words are ordinary text, not a query; scanning them would only cost time.
+    static let maxQueryLength = 32
+
+    /// The token under the caret, or nil when the caret is not inside an `@`/`#` word.
+    /// The sigil must open the word, so `mail@example` never triggers.
+    static func token(in text: String, caret: Int) -> Token? {
+        let units = Array(text.utf16)
+        guard caret > 0, caret <= units.count else { return nil }
+        var start = caret
+        while start > 0, !isSeparator(units[start - 1]) { start -= 1 }
+        guard start < caret else { return nil }
+        let kind: Token.Kind
+        switch units[start] {
+        case 0x40: kind = .member
+        case 0x23: kind = .channel
+        default: return nil
+        }
+        let queryStart = start + 1
+        guard caret - queryStart <= maxQueryLength else { return nil }
+        let query = String(decoding: units[queryStart..<caret], as: UTF16.self)
+        // A second sigil means the user is typing a new token, not extending this one.
+        guard !query.contains("@"), !query.contains("#") else { return nil }
+        return Token(kind: kind, query: query, start: start, end: caret)
+    }
+
+    static func suggestions(for token: Token, members: [Member], channels: [Channel]) -> [ComposerSuggestion] {
+        let query = token.query.lowercased()
+        switch token.kind {
+        case .member:
+            return rank(members.map { member in
+                (ComposerSuggestion(id: "member:\(member.id)", kind: .member,
+                                    title: member.displayName,
+                                    subtitle: "@\(member.user.username)",
+                                    insert: "<@\(member.id)>",
+                                    avatarURL: member.user.avatarURL,
+                                    color: member.colorRole?.color,
+                                    symbol: "person.fill"),
+                 [member.displayName, member.user.username])
+            }, query: query)
+        case .channel:
+            return rank(channels.filter { $0.kind != .category }.map { channel in
+                (ComposerSuggestion(id: "channel:\(channel.id)", kind: .channel,
+                                    title: channel.name,
+                                    subtitle: channel.threadKind == nil ? nil : "Thread",
+                                    insert: "<#\(channel.id)>",
+                                    avatarURL: nil,
+                                    color: nil,
+                                    symbol: channel.kind == .voice ? "speaker.wave.2.fill" : "number"),
+                 [channel.name])
+            }, query: query)
+        }
+    }
+
+    /// Prefix matches rank before substring matches; the order inside each group is the
+    /// caller's order, so members keep their role order and channels their position order.
+    private static func rank(_ entries: [(ComposerSuggestion, [String])], query: String) -> [ComposerSuggestion] {
+        guard !query.isEmpty else { return entries.prefix(limit).map(\.0) }
+        var prefix: [ComposerSuggestion] = []
+        var contains: [ComposerSuggestion] = []
+        for (suggestion, keys) in entries {
+            let lowered = keys.map { $0.lowercased() }
+            if lowered.contains(where: { $0.hasPrefix(query) }) {
+                prefix.append(suggestion)
+            } else if lowered.contains(where: { $0.contains(query) }) {
+                contains.append(suggestion)
+            }
+        }
+        return Array((prefix + contains).prefix(limit))
+    }
+
+    private static func isSeparator(_ unit: UInt16) -> Bool {
+        unit == 0x20 || unit == 0x09 || unit == 0x0A || unit == 0x0D
+    }
+}
+
+/// Composer-owned autocomplete state. The highlighted row survives a narrowing query so
+/// typing does not move the selection under the user's fingers.
+@MainActor @Observable
+final class ComposerAutocompleteModel {
+    private(set) var suggestions: [ComposerSuggestion] = []
+    private(set) var selected = 0
+    private(set) var token: ComposerAutocomplete.Token?
+
+    var isVisible: Bool { !suggestions.isEmpty }
+
+    func update(text: String, caret: Int?, members: [Member], channels: [Channel]) {
+        guard let caret, let token = ComposerAutocomplete.token(in: text, caret: caret) else {
+            clear()
+            return
+        }
+        let next = ComposerAutocomplete.suggestions(for: token, members: members, channels: channels)
+        let previous = suggestions.indices.contains(selected) ? suggestions[selected].id : nil
+        self.token = token
+        suggestions = next
+        selected = next.firstIndex { $0.id == previous } ?? 0
+    }
+
+    func move(_ delta: Int) {
+        guard !suggestions.isEmpty else { return }
+        selected = (selected + delta + suggestions.count) % suggestions.count
+    }
+
+    /// The token to insert and the UTF-16 range it replaces. Clears the list. A trailing space
+    /// keeps the next keystroke outside the token, matching Discord.
+    func accept() -> (insert: String, start: Int, end: Int)? {
+        guard let token, suggestions.indices.contains(selected) else { return nil }
+        let suggestion = suggestions[selected]
+        clear()
+        return (suggestion.insert + " ", token.start, token.end)
+    }
+
+    func dismiss() { clear() }
+
+    private func clear() {
+        suggestions = []
+        selected = 0
+        token = nil
+    }
+}
