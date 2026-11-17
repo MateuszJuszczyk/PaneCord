@@ -197,6 +197,9 @@ pub struct Member {
     pub nick: Option<String>,
     pub avatar: Option<String>,
     pub roles: Vec<String>,
+    /// Server mute and deafen; None when the member payload omits them.
+    pub mute: Option<bool>,
+    pub deaf: Option<bool>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MemberListItem {
@@ -227,6 +230,64 @@ pub struct MemberSync {
 impl MemberSync {
     pub fn received_count(&self) -> usize {
         self.received.len()
+    }
+}
+/// One user's voice presence. A user occupies at most one channel, so the snapshot
+/// keys these by user id rather than by channel.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct VoiceState {
+    pub user_id: String,
+    pub channel_id: Option<String>,
+    pub guild_id: Option<String>,
+    pub session_id: Option<String>,
+    pub mute: Option<bool>,
+    pub deaf: Option<bool>,
+    pub self_mute: Option<bool>,
+    pub self_deaf: Option<bool>,
+    pub suppress: Option<bool>,
+}
+/// A payload without a channel means the user left voice, so the entry is dropped
+/// instead of kept as a half-empty record. Malformed payloads are ignored.
+fn voice_state(s: &mut AccountSnapshot, guild: Option<&str>, v: &Value) {
+    let Some(user_id) = field(v, "user_id") else {
+        return;
+    };
+    let channel_id = match v.get("channel_id") {
+        None | Some(Value::Null) => None,
+        Some(value) => match string(value) {
+            Some(id) => Some(id),
+            None => return,
+        },
+    };
+    let Some(channel_id) = channel_id else {
+        s.voice_states.remove(&user_id);
+        return;
+    };
+    // READY nests voice states under their guild, so the guild id can be implicit.
+    let guild_id = field(v, "guild_id").or_else(|| guild.map(str::to_owned));
+    let entry = s
+        .voice_states
+        .entry(user_id.clone())
+        .or_insert_with(|| VoiceState {
+            user_id,
+            ..Default::default()
+        });
+    entry.channel_id = Some(channel_id);
+    if guild_id.is_some() {
+        entry.guild_id = guild_id;
+    }
+    assign(&mut entry.session_id, v, "session_id");
+    optional(&mut entry.mute, v, "mute", Value::as_bool);
+    optional(&mut entry.deaf, v, "deaf", Value::as_bool);
+    optional(&mut entry.self_mute, v, "self_mute", Value::as_bool);
+    optional(&mut entry.self_deaf, v, "self_deaf", Value::as_bool);
+    optional(&mut entry.suppress, v, "suppress", Value::as_bool);
+}
+fn project_voice_states(s: &mut AccountSnapshot, guild: Option<&str>, v: &Value) {
+    if let Some(states) = v.as_array() {
+        for state in states {
+            voice_state(s, guild, state);
+        }
     }
 }
 /// Maximum number of relationships retained per READY generation.
@@ -362,6 +423,8 @@ pub struct AccountSnapshot {
     pub guilds: BTreeMap<String, Guild>,
     pub members: BTreeMap<String, BTreeMap<String, Member>>,
     pub member_syncs: BTreeMap<String, MemberSync>,
+    /// Keyed by user id: a user can only occupy one voice channel at a time.
+    pub voice_states: BTreeMap<String, VoiceState>,
     pub selected_member_list: Option<MemberList>,
     pub guild_notifications: BTreeMap<String, GuildNotificationSettings>,
     pub private_channels: Vec<PrivateChannel>,
@@ -402,6 +465,15 @@ impl AccountSnapshot {
 
     pub fn user(&self, id: &str) -> Option<&User> {
         self.users.get(id)
+    }
+    /// Participants of one voice channel. The map is keyed by user id, so the result
+    /// is already ordered by user id.
+    pub fn voice_states(&self, channel_id: &str) -> Vec<VoiceState> {
+        self.voice_states
+            .values()
+            .filter(|state| state.channel_id.as_deref() == Some(channel_id))
+            .cloned()
+            .collect()
     }
     pub fn current_user(&self) -> Option<&User> {
         self.current_user_id.as_deref().and_then(|id| self.user(id))
@@ -571,6 +643,8 @@ fn member(s: &mut AccountSnapshot, guild: &str, v: &Value) -> Option<String> {
         });
     assign(&mut m.nick, v, "nick");
     assign(&mut m.avatar, v, "avatar");
+    optional(&mut m.mute, v, "mute", Value::as_bool);
+    optional(&mut m.deaf, v, "deaf", Value::as_bool);
     if let Some(value) = v.get("roles") {
         m.role_ids = value
             .as_array()
@@ -1076,6 +1150,9 @@ impl AccountState {
                     );
                     guild_channel_lists(&mut s, &id, g);
                     guild_members(&mut s, &id, g);
+                    if let Some(vs) = g.get("voice_states") {
+                        project_voice_states(&mut s, Some(&id), vs);
+                    }
                 }
                 if let Some(p) = g.get("presences") {
                     presences(&mut s, p);
@@ -1158,7 +1235,13 @@ impl AccountState {
                         if let Some(p) = g.get("presences") {
                             presences(&mut s, p);
                         }
+                        if let Some(vs) = g.get("voice_states") {
+                            project_voice_states(&mut s, field(g, "id").as_deref(), vs);
+                        }
                     }
+                }
+                if let Some(vs) = v.get("voice_states") {
+                    project_voice_states(&mut s, None, vs);
                 }
                 if let Some(a) = v.get("lazy_private_channels").and_then(Value::as_array) {
                     for c in a {
@@ -1167,6 +1250,7 @@ impl AccountState {
                 }
             }
             "PRESENCE_UPDATE" => presence(&mut s, &v),
+            "VOICE_STATE_UPDATE" => voice_state(&mut s, None, &v),
             "RELATIONSHIP_ADD" | "RELATIONSHIP_UPDATE" => project_relationship(&mut s, &v),
             "RELATIONSHIP_REMOVE" => {
                 if let Some(id) =
@@ -1359,6 +1443,13 @@ impl AccountState {
     /// Reads only one guild's channel projection without cloning the account snapshot.
     pub fn guild_channels(&self, guild_id: &str) -> Option<Vec<GuildChannel>> {
         self.inner.read().ok()?.guild_channels(guild_id)
+    }
+    /// Participants of one voice channel, ordered by user id.
+    pub fn voice_states(&self, channel_id: &str) -> Vec<VoiceState> {
+        self.inner
+            .read()
+            .expect("account lock poisoned")
+            .voice_states(channel_id)
     }
     /// Narrow read; list_received records supplied arrays, not permission completeness.
     pub fn guild_channel_listing(&self, guild_id: &str) -> Option<(Vec<GuildChannel>, bool)> {
@@ -2247,5 +2338,126 @@ mod role_flag_tests {
         assert_eq!(plain.hoist, None);
         assert_eq!(plain.mentionable, None);
         assert_eq!(plain.managed, None);
+    }
+}
+
+#[cfg(test)]
+mod voice_state_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn ready_seeds_voice_states_per_guild_and_supplemental() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({
+                "guilds": [{
+                    "id": "1",
+                    "voice_states": [
+                        {"user_id": "2", "channel_id": "10", "session_id": "s2",
+                         "mute": false, "deaf": false, "self_mute": true,
+                         "self_deaf": false, "suppress": false},
+                        {"user_id": "3", "channel_id": "11"}
+                    ]
+                }]
+            }))
+            .unwrap();
+        let snapshot = state.snapshot();
+        let two = &snapshot.voice_states["2"];
+        assert_eq!(two.channel_id.as_deref(), Some("10"));
+        assert_eq!(two.guild_id.as_deref(), Some("1"));
+        assert_eq!(two.session_id.as_deref(), Some("s2"));
+        assert_eq!(two.mute, Some(false));
+        assert_eq!(two.deaf, Some(false));
+        assert_eq!(two.self_mute, Some(true));
+        assert_eq!(two.self_deaf, Some(false));
+        assert_eq!(two.suppress, Some(false));
+        assert_eq!(snapshot.voice_states["3"].channel_id.as_deref(), Some("11"));
+        // An omitted flag stays unknown rather than defaulting to false.
+        assert_eq!(snapshot.voice_states["3"].mute, None);
+        state
+            .apply_dispatch(
+                "READY_SUPPLEMENTAL",
+                json!({"guilds": [{"id": "1",
+                    "voice_states": [{"user_id": "4", "channel_id": "10"}]}]}),
+            )
+            .unwrap();
+        let snapshot = state.snapshot();
+        assert_eq!(snapshot.voice_states["4"].guild_id.as_deref(), Some("1"));
+        assert_eq!(snapshot.voice_states.len(), 3);
+    }
+
+    #[test]
+    fn updates_replace_flags_and_leaving_removes_the_entry() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({"guilds": [{"id": "1", "voice_states": [
+                {"user_id": "2", "channel_id": "10", "mute": false, "deaf": false}
+            ]}]}))
+            .unwrap();
+        state
+            .apply_dispatch(
+                "VOICE_STATE_UPDATE",
+                json!({"guild_id": "1", "user_id": "2", "channel_id": "10",
+                       "mute": true, "deaf": true, "self_mute": true}),
+            )
+            .unwrap();
+        let snapshot = state.snapshot();
+        assert_eq!(snapshot.voice_states["2"].mute, Some(true));
+        assert_eq!(snapshot.voice_states["2"].deaf, Some(true));
+        assert_eq!(snapshot.voice_states["2"].self_mute, Some(true));
+        // A null channel means the user left voice, so nothing is retained.
+        state
+            .apply_dispatch(
+                "VOICE_STATE_UPDATE",
+                json!({"guild_id": "1", "user_id": "2", "channel_id": null}),
+            )
+            .unwrap();
+        assert!(state.snapshot().voice_states.is_empty());
+    }
+
+    #[test]
+    fn malformed_payloads_leave_the_previous_entry_intact() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({"guilds": [{"id": "1", "voice_states": [
+                {"user_id": "2", "channel_id": "10", "mute": true}
+            ]}]}))
+            .unwrap();
+        for payload in [
+            json!({"guild_id": "1", "channel_id": "10"}),
+            json!({"guild_id": "1", "user_id": "2", "channel_id": {"id": "10"}}),
+            json!({"guild_id": "1", "user_id": "2", "channel_id": ["10"]}),
+            json!("not an object"),
+        ] {
+            state.apply_dispatch("VOICE_STATE_UPDATE", payload).unwrap();
+        }
+        let snapshot = state.snapshot();
+        assert_eq!(snapshot.voice_states.len(), 1);
+        assert_eq!(snapshot.voice_states["2"].channel_id.as_deref(), Some("10"));
+        assert_eq!(snapshot.voice_states["2"].mute, Some(true));
+    }
+
+    #[test]
+    fn channel_participants_are_filtered_and_ordered_by_user_id() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({"guilds": [{"id": "1", "voice_states": [
+                {"user_id": "30", "channel_id": "10"},
+                {"user_id": "4", "channel_id": "10"},
+                {"user_id": "5", "channel_id": "11"}
+            ]}]}))
+            .unwrap();
+        let snapshot = state.snapshot();
+        assert_eq!(
+            snapshot
+                .voice_states("10")
+                .iter()
+                .map(|s| s.user_id.as_str())
+                .collect::<Vec<_>>(),
+            ["30", "4"]
+        );
+        assert_eq!(snapshot.voice_states("11").len(), 1);
+        assert!(snapshot.voice_states("12").is_empty());
     }
 }

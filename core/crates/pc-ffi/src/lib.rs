@@ -520,6 +520,21 @@ pub struct MemberView {
     /// ISO 8601 deadline from a member response. The gateway projection does not carry
     /// it, so a directory member reports `None` even when it is timed out.
     pub timeout_until: Option<String>,
+    /// Server mute and deafen; `None` when the member payload omits them.
+    pub mute: Option<bool>,
+    pub deaf: Option<bool>,
+}
+#[derive(Clone, uniffi::Record)]
+pub struct VoiceStateView {
+    pub user_id: u64,
+    pub channel_id: Option<u64>,
+    pub guild_id: Option<u64>,
+    pub session_id: Option<String>,
+    pub mute: Option<bool>,
+    pub deaf: Option<bool>,
+    pub self_mute: Option<bool>,
+    pub self_deaf: Option<bool>,
+    pub suppress: Option<bool>,
 }
 #[derive(Clone, uniffi::Record)]
 pub struct MemberRole {
@@ -624,6 +639,8 @@ fn project_fetched_member(guild: u64, value: pc_http::GuildMember) -> Option<Mem
             }),
         role_ids: value.roles.into_iter().map(|id| id.0).collect(),
         timeout_until: value.communication_disabled_until,
+        mute: value.mute,
+        deaf: value.deaf,
     })
 }
 fn project_profile(value: pc_http::UserProfileResponse) -> UserProfileView {
@@ -761,7 +778,22 @@ fn project_member(s: &pc_account::AccountSnapshot, guild: u64, id: &str) -> Opti
         nick: m.and_then(|m| m.nick.clone()),
         guild_avatar_url: m.and_then(|m| m.avatar.as_deref()).filter(|h| asset_hash(h)).map(|h| format!("https://cdn.discordapp.com/guilds/{guild}/users/{user_id}/avatars/{h}.webp?size=128")),
         role_ids: m.map(|m| m.roles.iter().filter_map(|r| r.parse().ok()).collect()).unwrap_or_default(),
-        timeout_until: None })
+        timeout_until: None,
+        mute: m.and_then(|m| m.mute),
+        deaf: m.and_then(|m| m.deaf) })
+}
+fn project_voice_state(state: &pc_account::VoiceState) -> Option<VoiceStateView> {
+    Some(VoiceStateView {
+        user_id: state.user_id.parse().ok()?,
+        channel_id: state.channel_id.as_deref().and_then(|id| id.parse().ok()),
+        guild_id: state.guild_id.as_deref().and_then(|id| id.parse().ok()),
+        session_id: state.session_id.clone(),
+        mute: state.mute,
+        deaf: state.deaf,
+        self_mute: state.self_mute,
+        self_deaf: state.self_deaf,
+        suppress: state.suppress,
+    })
 }
 fn project_member_list(s: &pc_account::AccountSnapshot) -> Option<MemberListSnapshot> {
     let list = s.selected_member_list.as_ref()?;
@@ -1181,6 +1213,16 @@ impl PaneClient {
     }
     pub fn member_list(&self) -> Option<MemberListSnapshot> {
         project_member_list(&self.account.member_list_snapshot())
+    }
+    /// Participants of one voice channel, ordered by user id.
+    pub fn voice_states(&self, guild: u64, channel: u64) -> Vec<VoiceStateView> {
+        let guild = guild.to_string();
+        self.account
+            .voice_states(&channel.to_string())
+            .iter()
+            .filter(|state| state.guild_id.as_deref() == Some(guild.as_str()))
+            .filter_map(project_voice_state)
+            .collect()
     }
     /// Request the complete guild member directory through gateway opcode 8.
     /// Chunks are merged into the account projection; `guild_members` reports
@@ -3902,12 +3944,16 @@ mod tests {
                 joined_at: None,
                 premium_since: None,
                 communication_disabled_until: None,
+                mute: Some(true),
+                deaf: None,
                 user: Some(user(2, "two")),
             },
         )
         .unwrap();
         assert_eq!(member.user_id, 2);
         assert_eq!(member.role_ids, vec![7, 8]);
+        assert_eq!(member.mute, Some(true));
+        assert_eq!(member.deaf, None);
         assert!(
             member
                 .guild_avatar_url
@@ -3925,6 +3971,8 @@ mod tests {
                     joined_at: None,
                     premium_since: None,
                     communication_disabled_until: None,
+                    mute: None,
+                    deaf: None,
                     user: None,
                 }
             )
@@ -5661,6 +5709,61 @@ mod tests {
         ));
         client.shutdown(false).await;
         while client.next_changes().await.is_some() {}
+    }
+    #[test]
+    fn voice_states_project_ids_and_flags_per_channel() {
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            Arc::new(Http),
+            Arc::new(Ws),
+        );
+        client
+            .account
+            .apply_ready(serde_json::json!({"guilds":[{"id":"1","voice_states":[
+                {"user_id":"30","channel_id":"10","session_id":"s30","mute":true,"deaf":false,
+                 "self_mute":false,"self_deaf":true,"suppress":false},
+                {"user_id":"4","channel_id":"10"},
+                {"user_id":"5","channel_id":"11"}
+            ]}]}))
+            .unwrap();
+        let participants = client.voice_states(1, 10);
+        assert_eq!(
+            participants.iter().map(|s| s.user_id).collect::<Vec<_>>(),
+            vec![30, 4]
+        );
+        assert_eq!(participants[0].channel_id, Some(10));
+        assert_eq!(participants[0].guild_id, Some(1));
+        assert_eq!(participants[0].session_id.as_deref(), Some("s30"));
+        assert_eq!(participants[0].mute, Some(true));
+        assert_eq!(participants[0].deaf, Some(false));
+        assert_eq!(participants[0].self_mute, Some(false));
+        assert_eq!(participants[0].self_deaf, Some(true));
+        assert_eq!(participants[0].suppress, Some(false));
+        // An omitted flag stays unknown rather than defaulting to false.
+        assert_eq!(participants[1].mute, None);
+        assert_eq!(client.voice_states(1, 11).len(), 1);
+        assert!(client.voice_states(2, 10).is_empty());
+        assert!(client.voice_states(1, 12).is_empty());
+    }
+    #[test]
+    fn member_view_carries_server_mute_and_deafen() {
+        let state = pc_account::AccountState::default();
+        state
+            .apply_ready(serde_json::json!({"guilds":[{"id":"1","members":[
+                {"user":{"id":"2"},"mute":true,"deaf":false},
+                {"user":{"id":"3"}}
+            ]}]}))
+            .unwrap();
+        let snapshot = state.snapshot();
+        let muted = project_member(&snapshot, 1, "2").unwrap();
+        assert_eq!(muted.mute, Some(true));
+        assert_eq!(muted.deaf, Some(false));
+        let plain = project_member(&snapshot, 1, "3").unwrap();
+        assert_eq!(plain.mute, None);
+        assert_eq!(plain.deaf, None);
     }
 }
 
