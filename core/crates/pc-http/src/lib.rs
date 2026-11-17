@@ -1870,6 +1870,63 @@ impl HttpClient {
         Ok(())
     }
 
+    /// Replace one channel permission overwrite. `kind` is 0 for a role and 1 for
+    /// a member; `allow` and `deny` are raw bitfield strings, and at least one of
+    /// them must be supplied. A supplied `"0"` means "no bits".
+    pub async fn set_channel_permission_overwrite(
+        &self,
+        channel: u64,
+        target: u64,
+        kind: u64,
+        allow: Option<String>,
+        deny: Option<String>,
+    ) -> Result<(), Error> {
+        validate_id(channel)?;
+        validate_id(target)?;
+        if !matches!(kind, 0 | 1) {
+            return Err(Error::InvalidChannelSettings);
+        }
+        if allow.is_none() && deny.is_none() {
+            return Err(Error::InvalidChannelSettings);
+        }
+        let mut body = serde_json::Map::new();
+        body.insert("type".into(), kind.into());
+        for (key, value) in [("allow", allow), ("deny", deny)] {
+            if let Some(value) = value {
+                if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+                    return Err(Error::InvalidChannelSettings);
+                }
+                body.insert(key.into(), value.into());
+            }
+        }
+        let _: serde_json::Value = self
+            .request(
+                "PUT",
+                format!("/channels/{channel}/permissions/{target}"),
+                Some(serde_json::Value::Object(body).to_string().into_bytes()),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Remove one channel permission overwrite.
+    pub async fn delete_channel_permission_overwrite(
+        &self,
+        channel: u64,
+        target: u64,
+    ) -> Result<(), Error> {
+        validate_id(channel)?;
+        validate_id(target)?;
+        let _: serde_json::Value = self
+            .request(
+                "DELETE",
+                format!("/channels/{channel}/permissions/{target}"),
+                None,
+            )
+            .await?;
+        Ok(())
+    }
+
     async fn request<T: DeserializeOwned>(
         &self,
         method: &str,
@@ -3234,6 +3291,88 @@ mod tests {
             &response(429, json!({"retry_after":7,"global":true}), &[]).unwrap(),
         );
         assert!(rates.deadline("GET /channels/2/messages").is_some());
+    }
+    #[tokio::test]
+    async fn channel_permission_overwrites_use_expected_wire_contract() {
+        let (client, fake) = client(vec![
+            response(204, json!(null), &[]),
+            response(204, json!(null), &[]),
+            response(204, json!(null), &[]),
+        ]);
+        client
+            .set_channel_permission_overwrite(5, 7, 0, Some("1024".into()), Some("0".into()))
+            .await
+            .unwrap();
+        client
+            .set_channel_permission_overwrite(5, 7, 1, None, Some("0".into()))
+            .await
+            .unwrap();
+        client
+            .delete_channel_permission_overwrite(5, 7)
+            .await
+            .unwrap();
+        {
+            let requests = fake.requests.lock().unwrap();
+            assert_eq!(requests[0].1.method, "PUT");
+            assert_eq!(
+                requests[0].1.url,
+                "https://discord.com/api/v9/channels/5/permissions/7"
+            );
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(requests[0].1.body.as_ref().unwrap())
+                    .unwrap(),
+                json!({"type":0,"allow":"1024","deny":"0"})
+            );
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(requests[1].1.body.as_ref().unwrap())
+                    .unwrap(),
+                json!({"type":1,"deny":"0"})
+            );
+            assert_eq!(requests[2].1.method, "DELETE");
+            assert_eq!(
+                requests[2].1.url,
+                "https://discord.com/api/v9/channels/5/permissions/7"
+            );
+            assert!(requests[2].1.body.is_none());
+        }
+        for (channel, target) in [(0, 7), (5, 0)] {
+            assert!(matches!(
+                client
+                    .set_channel_permission_overwrite(channel, target, 0, Some("1".into()), None)
+                    .await,
+                Err(Error::InvalidId)
+            ));
+            assert!(matches!(
+                client
+                    .delete_channel_permission_overwrite(channel, target)
+                    .await,
+                Err(Error::InvalidId)
+            ));
+        }
+        for kind in [2, u64::MAX] {
+            assert!(matches!(
+                client
+                    .set_channel_permission_overwrite(5, 7, kind, Some("1".into()), None)
+                    .await,
+                Err(Error::InvalidChannelSettings)
+            ));
+        }
+        for (allow, deny) in [
+            (Some("".to_string()), None),
+            (Some("-1".to_string()), None),
+            (Some("1e3".to_string()), None),
+            (Some(" 1".to_string()), None),
+            (None, Some("0x10".to_string())),
+            (None, None),
+        ] {
+            assert!(matches!(
+                client
+                    .set_channel_permission_overwrite(5, 7, 0, allow, deny)
+                    .await,
+                Err(Error::InvalidChannelSettings)
+            ));
+        }
+        assert_eq!(fake.requests.lock().unwrap().len(), 3);
     }
 }
 

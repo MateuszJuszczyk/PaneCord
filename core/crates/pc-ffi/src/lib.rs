@@ -1308,6 +1308,11 @@ impl PaneClient {
     pub fn guild_channel_visibilities(&self, guild: u64) -> Option<Vec<ChannelVisibilityEntry>> {
         project_channel_visibilities(&self.account, guild)
     }
+    /// Permission overwrites the gateway projected for one channel. An unknown
+    /// channel has no known overwrites, so it reads as an empty list.
+    pub fn channel_permission_overwrites(&self, channel: u64) -> Vec<PermissionOverwriteView> {
+        project_permission_overwrites(&self.account, channel)
+    }
     /// Channels where the current user holds MANAGE_MESSAGES. Channels with an
     /// incomplete permission projection are omitted rather than assumed granted.
     pub fn guild_manageable_channels(&self, guild: u64) -> Option<Vec<u64>> {
@@ -2441,6 +2446,42 @@ impl PaneClient {
             self.hub.push(pc_store::Change::ChannelsChanged { guild });
         }
         Ok(())
+    }
+    /// Replace one channel permission overwrite. `kind` is 0 for a role and 1 for
+    /// a member; at least one of `allow` and `deny` must be supplied.
+    pub async fn set_channel_permission_overwrite(
+        &self,
+        channel: u64,
+        target: u64,
+        kind: u64,
+        allow: Option<String>,
+        deny: Option<String>,
+    ) -> Result<(), CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.set_channel_permission_overwrite(channel, target, kind, allow, deny)
+                .await
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Remove one channel permission overwrite.
+    pub async fn delete_channel_permission_overwrite(
+        &self,
+        channel: u64,
+        target: u64,
+    ) -> Result<(), CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.delete_channel_permission_overwrite(channel, target)
+                .await
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
     }
     /// Explicit membership mutation; callers must validate the thread's guild and parent context.
     pub async fn thread_membership(
@@ -3602,6 +3643,40 @@ fn project_channel_visibilities(
             })
             .collect(),
     )
+}
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct PermissionOverwriteView {
+    pub target: u64,
+    /// 0 for a role, 1 for a member.
+    pub kind: u64,
+    pub allow: Option<String>,
+    pub deny: Option<String>,
+}
+fn project_permission_overwrites(
+    account: &pc_account::AccountState,
+    channel: u64,
+) -> Vec<PermissionOverwriteView> {
+    let snapshot = account.snapshot();
+    let Some(channel) = snapshot
+        .guild_channels
+        .values()
+        .find_map(|channels| channels.get(&channel.to_string()))
+    else {
+        return Vec::new();
+    };
+    channel
+        .permission_overwrites
+        .iter()
+        .flatten()
+        .filter_map(|overwrite| {
+            Some(PermissionOverwriteView {
+                target: overwrite.id.parse().ok()?,
+                kind: overwrite.kind,
+                allow: overwrite.allow.clone(),
+                deny: overwrite.deny.clone(),
+            })
+        })
+        .collect()
 }
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct GuildChannelListing {
@@ -6227,6 +6302,40 @@ mod channel_bridge_tests {
             .apply_ready(json!({"user":{"id":"1"},"guilds":[{"id":"4"}]}))
             .unwrap();
         assert_eq!(account.guild_channel_listing("4"), Some((vec![], false)));
+    }
+
+    #[test]
+    fn permission_overwrite_projection_skips_unparseable_targets() {
+        let account = pc_account::AccountState::default();
+        account
+            .apply_ready(json!({"user":{"id":"1"},"guilds":[{"id":"2","channels":[
+                {"id":"3","type":0,"permission_overwrites":[
+                    {"id":"2","type":0,"allow":"1024","deny":"0"},
+                    {"id":"1","type":1,"deny":"2048"},
+                    {"id":"role","type":0,"allow":"1"}
+                ]},
+                {"id":"4","type":0}
+            ]}]}))
+            .unwrap();
+        assert_eq!(
+            project_permission_overwrites(&account, 3),
+            vec![
+                PermissionOverwriteView {
+                    target: 2,
+                    kind: 0,
+                    allow: Some("1024".into()),
+                    deny: Some("0".into()),
+                },
+                PermissionOverwriteView {
+                    target: 1,
+                    kind: 1,
+                    allow: None,
+                    deny: Some("2048".into()),
+                },
+            ]
+        );
+        assert!(project_permission_overwrites(&account, 4).is_empty());
+        assert!(project_permission_overwrites(&account, 99).is_empty());
     }
 }
 
