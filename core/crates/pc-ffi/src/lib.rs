@@ -2221,7 +2221,9 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
-    /// Modify one guild role. At least one field is required.
+    /// Modify one guild role. At least one field is required. `permissions` is a
+    /// raw bitfield string; a supplied `"0"` means "no bits".
+    #[allow(clippy::too_many_arguments)]
     pub async fn modify_guild_role(
         &self,
         guild: u64,
@@ -2230,11 +2232,12 @@ impl PaneClient {
         color: Option<u64>,
         hoist: Option<bool>,
         mentionable: Option<bool>,
+        permissions: Option<String>,
     ) -> Result<GuildRoleView, CoreError> {
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
         rt().spawn(async move {
-            rest.modify_guild_role(guild, role, name, color, hoist, mentionable)
+            rest.modify_guild_role(guild, role, name, color, hoist, mentionable, permissions)
                 .await
                 .map(project_guild_role)
                 .map_err(|error| rest_error(error, &changes))
@@ -5269,6 +5272,91 @@ mod tests {
         assert_eq!(
             requests[2].url,
             "https://discord.com/api/v9/guilds/5/stickers/77"
+        );
+    }
+    struct RoleWriteHttp {
+        requests: std::sync::Mutex<Vec<HttpRequest>>,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for RoleWriteHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            self.requests.lock().unwrap().push(request);
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: r#"{"id":"7","name":"Staff","color":65280,"hoist":false,"position":3,"permissions":"1024","mentionable":true,"managed":false}"#
+                    .as_bytes()
+                    .to_vec(),
+            })
+        }
+    }
+    #[tokio::test]
+    async fn guild_role_permissions_pass_through_to_the_patch_body() {
+        let http = Arc::new(RoleWriteHttp {
+            requests: std::sync::Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        let modified = client
+            .modify_guild_role(
+                5,
+                7,
+                Some("Staff".into()),
+                Some(0x00FF00),
+                Some(false),
+                Some(true),
+                Some("1024".into()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(modified.id, 7);
+        assert_eq!(modified.permissions, "1024");
+        client
+            .modify_guild_role(5, 7, None, None, None, None, Some("0".into()))
+            .await
+            .unwrap();
+        assert!(matches!(
+            client
+                .modify_guild_role(5, 7, None, None, None, None, Some("nope".into()))
+                .await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(
+            requests.len(),
+            2,
+            "rejected input never reaches the transport"
+        );
+        assert_eq!(requests[0].method, "PATCH");
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/guilds/5/roles/7"
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].body.as_ref().unwrap())
+                .unwrap(),
+            serde_json::json!({
+                "name":"Staff",
+                "color":65280,
+                "hoist":false,
+                "mentionable":true,
+                "permissions":"1024"
+            })
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[1].body.as_ref().unwrap())
+                .unwrap(),
+            serde_json::json!({"permissions":"0"})
         );
     }
     #[tokio::test]
