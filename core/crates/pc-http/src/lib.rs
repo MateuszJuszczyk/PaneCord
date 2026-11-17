@@ -467,6 +467,14 @@ fn validate_role_color(color: u64) -> Result<(), Error> {
     Ok(())
 }
 
+/// A role permission bitfield is a decimal string; `"0"` means "no bits".
+fn validate_role_permissions(permissions: &str) -> Result<(), Error> {
+    if permissions.is_empty() || !permissions.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(Error::InvalidChannelSettings);
+    }
+    Ok(())
+}
+
 fn validate_emoji_name(name: &str) -> Result<(), Error> {
     if !(2..=32).contains(&name.chars().count())
         || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
@@ -1586,7 +1594,9 @@ impl HttpClient {
         .await
     }
 
-    /// Modify one guild role. At least one field is required.
+    /// Modify one guild role. At least one field is required. `permissions` is a
+    /// raw bitfield string; a supplied `"0"` means "no bits".
+    #[allow(clippy::too_many_arguments)]
     pub async fn modify_guild_role(
         &self,
         guild: u64,
@@ -1595,6 +1605,7 @@ impl HttpClient {
         color: Option<u64>,
         hoist: Option<bool>,
         mentionable: Option<bool>,
+        permissions: Option<String>,
     ) -> Result<GuildRole, Error> {
         validate_id(guild)?;
         validate_id(role)?;
@@ -1612,6 +1623,10 @@ impl HttpClient {
         }
         if let Some(mentionable) = mentionable {
             body.insert("mentionable".into(), mentionable.into());
+        }
+        if let Some(permissions) = permissions {
+            validate_role_permissions(&permissions)?;
+            body.insert("permissions".into(), permissions.into());
         }
         if body.is_empty() {
             return Err(Error::InvalidChannelSettings);
@@ -4254,7 +4269,7 @@ mod protection_tests {
         assert!(!created.mentionable);
         assert!(!created.managed);
         let modified = client
-            .modify_guild_role(5, 7, Some("Staff".into()), None, None, Some(true))
+            .modify_guild_role(5, 7, Some("Staff".into()), None, None, Some(true), None)
             .await
             .unwrap();
         assert_eq!(modified.id.0, 7);
@@ -4328,12 +4343,14 @@ mod protection_tests {
         ));
         assert!(matches!(
             client
-                .modify_guild_role(5, 0, Some("x".into()), None, None, None)
+                .modify_guild_role(5, 0, Some("x".into()), None, None, None, None)
                 .await,
             Err(Error::InvalidId)
         ));
         assert!(matches!(
-            client.modify_guild_role(5, 7, None, None, None, None).await,
+            client
+                .modify_guild_role(5, 7, None, None, None, None, None)
+                .await,
             Err(Error::InvalidChannelSettings)
         ));
         assert!(matches!(
@@ -4349,6 +4366,80 @@ mod protection_tests {
             Err(Error::InvalidId)
         ));
         assert!(fake.requests.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn guild_role_permissions_are_written_and_validated() {
+        let role = json!({
+            "id":"7",
+            "name":"Mods",
+            "color":16711680,
+            "hoist":true,
+            "position":3,
+            "permissions":"8",
+            "mentionable":false,
+            "managed":false
+        });
+        let (client, fake) = client(vec![
+            response(200, role.clone(), &[]),
+            response(200, role.clone(), &[]),
+            response(200, role.clone(), &[]),
+        ]);
+        let together = client
+            .modify_guild_role(
+                5,
+                7,
+                Some("Staff".into()),
+                Some(0x00FF00),
+                Some(false),
+                Some(true),
+                Some("1024".into()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(together.permissions, "8");
+        client
+            .modify_guild_role(5, 7, None, None, None, None, Some("2048".into()))
+            .await
+            .unwrap();
+        client
+            .modify_guild_role(5, 7, None, None, None, None, Some("0".into()))
+            .await
+            .unwrap();
+        for bad in ["", " 8", "8 ", "-1", "0x10", "8\n"] {
+            assert!(
+                matches!(
+                    client
+                        .modify_guild_role(5, 7, None, None, None, None, Some(bad.into()))
+                        .await,
+                    Err(Error::InvalidChannelSettings)
+                ),
+                "{bad:?} must be rejected"
+            );
+        }
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(
+            requests.len(),
+            3,
+            "rejected input never reaches the transport"
+        );
+        for (index, body) in [
+            json!({"name":"Staff","color":65280,"hoist":false,"mentionable":true,"permissions":"1024"}),
+            json!({"permissions":"2048"}),
+            json!({"permissions":"0"}),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let request = &requests[index].1;
+            assert_eq!(request.method, "PATCH");
+            assert_eq!(request.url, "https://discord.com/api/v9/guilds/5/roles/7");
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(request.body.as_ref().unwrap())
+                    .unwrap(),
+                body
+            );
+        }
     }
 
     #[tokio::test]
