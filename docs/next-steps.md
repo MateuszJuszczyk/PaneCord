@@ -2,13 +2,29 @@
 
 Stan uzgodniony z committed `main` na `8303ad8`. Ten plik opisuje pozostałą pracę i granice integracji; [status.md](status.md) opisuje funkcje, a [architecture.md](architecture.md) aktualne kontrakty. [Review z 2026-11-11](review-2026-11-11.md) zachowuje historyczne hipotezy P01–P24 i lokalizacje z wcześniejszego kodu; nie są one aktualnym wykazem błędów ani numerami linii. Obowiązują [CONTRIBUTING.md](../CONTRIBUTING.md), [DESIGN.md](../DESIGN.md) i [development.md](development.md).
 
+## Najnowsza partia — uczestnicy głosu, przypisywanie ról i naklejki (2026-11-17)
+
+Głos ma projekcję uczestników: `pc-account` trzyma `VoiceState` i mapę `voice_states` kluczowaną po ID użytkownika, wypełnianą z READY i z `VOICE_STATE_UPDATE`; payload z `channel_id: null` usuwa wpis. `pc-ffi` udostępnia `VoiceStateView` i `voice_states(guild, channel)`, a `MemberView` niesie `mute` i `deaf`. `DiscordClientService` ma `VoiceParticipant` i `voiceParticipants(guild:channel:)`, `VoiceController` odświeża listę przy dołączeniu, przy wyjściu i na żądanie — nieudane odświeżenie zachowuje poprzednią listę i nie ustawia błędu połączenia — a `VoiceConnectionPanel` rysuje wiersz na uczestnika z ikonami wyciszenia i ogłuszenia serwera, własnego oraz wyciszenia przez serwer.
+
+Menu członka ma podmenu **Roles** z rolami do przypisania jako przełącznikami; `AppModel.assignableRoles(guild:)` pomija `@everyone` i role zarządzane, a `AppModel.setMemberRoles` wysyła cały zbiór ról, bo usługa go zastępuje. Podmenu jest wyłączone dla siebie, a komunikat w wierszu nazywa dodaną lub usuniętą rolę.
+
+Naklejki gildii mają rdzeń, mostek i UI: `create_guild_sticker`, `modify_guild_sticker` i `delete_guild_sticker` w `pc-http`/`pc-ffi` oraz arkusz **Stickers…** w menu serwera, który wgrywa PNG, APNG albo GIF do 512 KB jako base64 data URI i pozwala edytować nazwę, opis i tagi. Plik jest sprawdzany pod kątem typu i rozmiaru przed odczytem, więc odrzucony plik nie trafia do usługi.
+
+Stan wyciszenia i ogłuszenia serwera jest widoczny: `Member` niesie `isServerMuted` i `isServerDeafened`, wiersz członka pokazuje ikonę dla każdego z nich, a podmenu **Voice** wyłącza akcję, która już obowiązuje. Wywołanie tylko z ogłuszeniem nie czyści już istniejącego wyciszenia w mocku, co odpowiada rdzeniowi wysyłającemu wyłącznie przekazane flagi.
+
+`@everyone` można przefarbować w arkuszu ról; zmiana nazwy, hoist, mention, usuwanie i kolejność pozostają dla niego wyłączone.
+
+Wszystko ma testy offline; wyglądu nowych widoków nie sprawdzono wizualnie, a zrzuty ekranu są w tym środowisku zablokowane.
+
+Do wykonania: dźwięk per użytkownik i wskaźnik mówienia, wybór i odzyskiwanie urządzeń, rozmowy DM, Stage, video i screenshare, edycja uprawnień ról i nadpisywania uprawnień kanałów, weryfikacja wizualna arkuszy oraz sprawdzenie na żywym koncie.
+
 ## Najnowsza partia — moderacja głosu, role, emoji i separator (2026-11-17)
 
-Moderacja głosu ma UI: menu członka ma podmenu **Voice** z Server Mute, Server Deafen, Remove Server Mute i Remove Server Deafen; Server Mute i Server Deafen wymagają natywnego potwierdzenia, a całe podmenu jest wyłączone dla bieżącego użytkownika. `set_member_voice_state(guild, user, mute, deaf)` wysyła `PATCH /guilds/{guild}/members/{user}` z podanymi flagami i odrzuca wywołanie bez żadnej z nich jako `Error::InvalidChannelSettings`; `CoreDiscordClient`, `MockDiscordClient` i `AppModel.setMemberVoiceState` są podłączone, a po wywołaniu odświeżana jest lista członków. `MemberView` i `Member` nie niosą mute/deaf, więc menu nie pokazuje aktualnego stanu — tylko go zmienia.
+Moderacja głosu ma UI: menu członka ma podmenu **Voice** z Server Mute, Server Deafen, Remove Server Mute i Remove Server Deafen; Server Mute i Server Deafen wymagają natywnego potwierdzenia, a całe podmenu jest wyłączone dla bieżącego użytkownika. `set_member_voice_state(guild, user, mute, deaf)` wysyła `PATCH /guilds/{guild}/members/{user}` z podanymi flagami i odrzuca wywołanie bez żadnej z nich jako `Error::InvalidChannelSettings`; `CoreDiscordClient`, `MockDiscordClient` i `AppModel.setMemberVoiceState` są podłączone, a po wywołaniu odświeżana jest lista członków. `MemberView` i `Member` niosą teraz mute/deaf, więc menu pokazuje aktualny stan i wyłącza akcję, która już obowiązuje.
 
 Okna wyciszenia są w UI: `update_channel_notifications` przyjmuje `mute_config` (`selected_time_window` i ISO 8601 `end_time`), `suppress_everyone` i `suppress_roles`, projekcja konta odczytuje wszystkie trzy pola, a `ChannelNotificationsView` oferuje 15 minut, 1 godzinę, 8 godzin, 24 godziny i wyciszenie do ręcznego wyłączenia oraz przełączniki `@everyone` i wzmianek ról, wyłączone przy niewyciszonym kanale. Stan widoku przeniesiono do `@Observable ChannelNotificationsModel`.
 
-Role gildii mają rdzeń, mostek i UI: `create_guild_role`, `modify_guild_role`, `delete_guild_role` i `modify_guild_role_positions` w `pc-http`/`pc-ffi` oraz arkusz **Roles…** w menu serwera, uporządkowany od najwyższej pozycji z `@everyone` na końcu, z paletą kolorów, przełącznikami hoist i mentionable, usuwaniem za potwierdzeniem i przesuwaniem o jedną pozycję. Role zarządzane i `@everyone` są tylko do odczytu. Lista początkowa pochodzi z projekcji READY, która nie niesie flag hoist/mentionable/managed, więc odznaki i blokada ról zarządzanych pojawiają się dopiero po odpowiedzi mutacji.
+Role gildii mają rdzeń, mostek i UI: `create_guild_role`, `modify_guild_role`, `delete_guild_role` i `modify_guild_role_positions` w `pc-http`/`pc-ffi` oraz arkusz **Roles…** w menu serwera, uporządkowany od najwyższej pozycji z `@everyone` na końcu, z paletą kolorów, przełącznikami hoist i mentionable, usuwaniem za potwierdzeniem i przesuwaniem o jedną pozycję. Role zarządzane są tylko do odczytu, a `@everyone` można przefarbować. Lista początkowa pochodzi z projekcji READY, która nie niesie flag hoist/mentionable/managed, więc odznaki i blokada ról zarządzanych pojawiają się dopiero po odpowiedzi mutacji.
 
 Emoji gildii są tylko w rdzeniu i mostku: `create_guild_emoji`, `modify_guild_emoji` i `delete_guild_emoji` w `pc-http`/`pc-ffi`. `DiscordClientService` nie ma tych metod, więc nie ma UI.
 
@@ -16,7 +32,7 @@ Separator nieprzeczytanych jest zasilany danymi: `AppModel.lastReadID(for:)` zwr
 
 Wszystko ma testy offline; wyglądu nowych widoków nie sprawdzono wizualnie, a zrzuty ekranu są w tym środowisku zablokowane.
 
-Do wykonania: UI zarządzania emoji serwera (rdzeń i mostek gotowe, brak metod w `DiscordClientService`), projekcja mute/deaf w `MemberView`/`Member`, żeby menu pokazywało aktualny stan, uprawnienia ról i nadpisywania uprawnień kanałów oraz weryfikacja wizualna arkuszy.
+Do wykonania: UI zarządzania emoji serwera (rdzeń i mostek gotowe, brak metod w `DiscordClientService`), uprawnienia ról i nadpisywania uprawnień kanałów oraz weryfikacja wizualna arkuszy.
 
 ## Najnowsza partia — 2026-11-17
 
