@@ -84,6 +84,10 @@ pub enum Error {
     InvalidBanTimeout,
     #[error("invalid member timeout")]
     InvalidTimeout,
+    #[error("invalid role color")]
+    InvalidRoleColor,
+    #[error("role position list must not be empty")]
+    InvalidRolePositions,
 }
 
 /// Local safety limits; Discord may enforce lower limits for a particular request.
@@ -291,6 +295,26 @@ pub struct GuildMember {
     pub user: Option<pc_model::User>,
 }
 
+/// One guild role as returned by the role create/modify/position routes.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct GuildRole {
+    pub id: pc_model::Snowflake,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub color: u64,
+    #[serde(default)]
+    pub hoist: bool,
+    #[serde(default)]
+    pub position: i64,
+    #[serde(default)]
+    pub permissions: String,
+    #[serde(default)]
+    pub mentionable: bool,
+    #[serde(default)]
+    pub managed: bool,
+}
+
 /// One entry of `GET /guilds/{guild}/bans`.
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct GuildBan {
@@ -421,6 +445,20 @@ fn validate_id(id: u64) -> Result<(), Error> {
 fn validate_name(name: &str) -> Result<(), Error> {
     if name.is_empty() || name.chars().count() > 100 || name.chars().any(char::is_control) {
         return Err(Error::InvalidName);
+    }
+    Ok(())
+}
+
+fn validate_role_name(name: &str) -> Result<(), Error> {
+    if name.chars().count() > 100 || name.chars().any(char::is_control) {
+        return Err(Error::InvalidName);
+    }
+    Ok(())
+}
+
+fn validate_role_color(color: u64) -> Result<(), Error> {
+    if color > 0xFF_FFFF {
+        return Err(Error::InvalidRoleColor);
     }
     Ok(())
 }
@@ -1299,6 +1337,110 @@ impl HttpClient {
             "PATCH",
             format!("/guilds/{guild}/members/{user}"),
             Some(serde_json::Value::Object(body).to_string().into_bytes()),
+        )
+        .await
+    }
+
+    /// Create one guild role. Every field is optional; Discord fills the rest.
+    pub async fn create_guild_role(
+        &self,
+        guild: u64,
+        name: Option<String>,
+        color: Option<u64>,
+        hoist: Option<bool>,
+        mentionable: Option<bool>,
+    ) -> Result<GuildRole, Error> {
+        validate_id(guild)?;
+        let mut body = serde_json::Map::new();
+        if let Some(name) = name {
+            validate_role_name(&name)?;
+            body.insert("name".into(), name.into());
+        }
+        if let Some(color) = color {
+            validate_role_color(color)?;
+            body.insert("color".into(), color.into());
+        }
+        if let Some(hoist) = hoist {
+            body.insert("hoist".into(), hoist.into());
+        }
+        if let Some(mentionable) = mentionable {
+            body.insert("mentionable".into(), mentionable.into());
+        }
+        self.request(
+            "POST",
+            format!("/guilds/{guild}/roles"),
+            Some(serde_json::Value::Object(body).to_string().into_bytes()),
+        )
+        .await
+    }
+
+    /// Modify one guild role. At least one field is required.
+    pub async fn modify_guild_role(
+        &self,
+        guild: u64,
+        role: u64,
+        name: Option<String>,
+        color: Option<u64>,
+        hoist: Option<bool>,
+        mentionable: Option<bool>,
+    ) -> Result<GuildRole, Error> {
+        validate_id(guild)?;
+        validate_id(role)?;
+        let mut body = serde_json::Map::new();
+        if let Some(name) = name {
+            validate_role_name(&name)?;
+            body.insert("name".into(), name.into());
+        }
+        if let Some(color) = color {
+            validate_role_color(color)?;
+            body.insert("color".into(), color.into());
+        }
+        if let Some(hoist) = hoist {
+            body.insert("hoist".into(), hoist.into());
+        }
+        if let Some(mentionable) = mentionable {
+            body.insert("mentionable".into(), mentionable.into());
+        }
+        if body.is_empty() {
+            return Err(Error::InvalidChannelSettings);
+        }
+        self.request(
+            "PATCH",
+            format!("/guilds/{guild}/roles/{role}"),
+            Some(serde_json::Value::Object(body).to_string().into_bytes()),
+        )
+        .await
+    }
+
+    /// Delete one guild role.
+    pub async fn delete_guild_role(&self, guild: u64, role: u64) -> Result<(), Error> {
+        validate_id(guild)?;
+        validate_id(role)?;
+        let _: serde_json::Value = self
+            .request("DELETE", format!("/guilds/{guild}/roles/{role}"), None)
+            .await?;
+        Ok(())
+    }
+
+    /// Reorder guild roles. The response is the guild's full role list.
+    pub async fn modify_guild_role_positions(
+        &self,
+        guild: u64,
+        positions: Vec<(u64, i64)>,
+    ) -> Result<Vec<GuildRole>, Error> {
+        validate_id(guild)?;
+        if positions.is_empty() {
+            return Err(Error::InvalidRolePositions);
+        }
+        let mut body = Vec::with_capacity(positions.len());
+        for (role, position) in positions {
+            validate_id(role)?;
+            body.push(serde_json::json!({"id": role.to_string(), "position": position}));
+        }
+        self.request(
+            "PATCH",
+            format!("/guilds/{guild}/roles"),
+            Some(serde_json::Value::Array(body).to_string().into_bytes()),
         )
         .await
     }
@@ -3722,6 +3864,140 @@ mod protection_tests {
             client.set_member_voice_state(5, 0, Some(true), None).await,
             Err(Error::InvalidId)
         ));
+    }
+
+    #[tokio::test]
+    async fn guild_role_writes_build_the_expected_bodies() {
+        let role = json!({
+            "id":"7",
+            "name":"Mods",
+            "color":16711680,
+            "hoist":true,
+            "position":3,
+            "permissions":"8",
+            "mentionable":false,
+            "managed":false
+        });
+        let (client, fake) = client(vec![
+            response(200, role.clone(), &[]),
+            response(200, role.clone(), &[]),
+            response(204, json!(null), &[]),
+            response(200, json!([role]), &[]),
+        ]);
+        let created = client
+            .create_guild_role(
+                5,
+                Some("Mods".into()),
+                Some(0xFF0000),
+                Some(true),
+                Some(false),
+            )
+            .await
+            .unwrap();
+        assert_eq!(created.id.0, 7);
+        assert_eq!(created.name, "Mods");
+        assert_eq!(created.color, 0xFF0000);
+        assert!(created.hoist);
+        assert_eq!(created.position, 3);
+        assert_eq!(created.permissions, "8");
+        assert!(!created.mentionable);
+        assert!(!created.managed);
+        let modified = client
+            .modify_guild_role(5, 7, Some("Staff".into()), None, None, Some(true))
+            .await
+            .unwrap();
+        assert_eq!(modified.id.0, 7);
+        client.delete_guild_role(5, 7).await.unwrap();
+        let reordered = client
+            .modify_guild_role_positions(5, vec![(7, 1), (8, 2)])
+            .await
+            .unwrap();
+        assert_eq!(reordered.len(), 1);
+        {
+            let requests = fake.requests.lock().unwrap();
+            for (index, (method, path, body)) in [
+                (
+                    "POST",
+                    "/guilds/5/roles",
+                    Some(json!({"name":"Mods","color":16711680,"hoist":true,"mentionable":false})),
+                ),
+                (
+                    "PATCH",
+                    "/guilds/5/roles/7",
+                    Some(json!({"name":"Staff","mentionable":true})),
+                ),
+                ("DELETE", "/guilds/5/roles/7", None),
+                (
+                    "PATCH",
+                    "/guilds/5/roles",
+                    Some(json!([{"id":"7","position":1},{"id":"8","position":2}])),
+                ),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let request = &requests[index].1;
+                assert_eq!(request.method, method);
+                assert_eq!(request.url, format!("https://discord.com/api/v9{path}"));
+                assert_eq!(
+                    request
+                        .body
+                        .as_ref()
+                        .map(|b| serde_json::from_slice::<serde_json::Value>(b).unwrap()),
+                    body
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn guild_role_validation_rejects_bad_input() {
+        let (client, fake) = client(vec![]);
+        assert!(matches!(
+            client.create_guild_role(0, None, None, None, None).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client
+                .create_guild_role(5, Some("a".repeat(101)), None, None, None)
+                .await,
+            Err(Error::InvalidName)
+        ));
+        assert!(matches!(
+            client
+                .create_guild_role(5, Some("bad\nname".into()), None, None, None)
+                .await,
+            Err(Error::InvalidName)
+        ));
+        assert!(matches!(
+            client
+                .create_guild_role(5, None, Some(0x100_0000), None, None)
+                .await,
+            Err(Error::InvalidRoleColor)
+        ));
+        assert!(matches!(
+            client
+                .modify_guild_role(5, 0, Some("x".into()), None, None, None)
+                .await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client.modify_guild_role(5, 7, None, None, None, None).await,
+            Err(Error::InvalidChannelSettings)
+        ));
+        assert!(matches!(
+            client.modify_guild_role_positions(5, vec![]).await,
+            Err(Error::InvalidRolePositions)
+        ));
+        assert!(matches!(
+            client.modify_guild_role_positions(5, vec![(0, 1)]).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client.delete_guild_role(5, 0).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(fake.requests.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
