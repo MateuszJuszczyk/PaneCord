@@ -6,6 +6,7 @@ public struct SettingsView: View {
         TabView {
             Tab("Appearance", systemImage: "paintpalette") { AppearancePane() }
             Tab("Notifications", systemImage: "bell") { NotificationsPane() }
+            Tab("Voice & Video", systemImage: "waveform") { VoiceVideoPane() }
             Tab("About", systemImage: "info.circle") { AboutPane() }
         }
         .frame(width: 560)

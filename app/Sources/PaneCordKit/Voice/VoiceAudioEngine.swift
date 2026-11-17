@@ -1,4 +1,6 @@
 @preconcurrency import AVFoundation
+import AudioToolbox
+import CoreAudio
 import Foundation
 
 /// Bounded interleaved stereo sample queue. Overflow discards the oldest complete frames.
@@ -80,10 +82,50 @@ public final class VoiceAudioEngine: @unchecked Sendable {
     private var generation = 0
     private var pendingBuffers = 0
     private var source: AVAudioSourceNode?
+    private var devices = VoiceDeviceApplier()
+    /// The last device switch failure. A failed switch keeps the previous device.
+    public private(set) var deviceError: String?
     private let onCapture: @Sendable ([Int16]) -> Void
 
     public init(onCapture: @escaping @Sendable ([Int16]) -> Void) {
         self.onCapture = onCapture
+    }
+
+    /// Applies device and volume settings to the audio units. A device that cannot be switched
+    /// keeps the previous one and the failure is reported through `deviceError`.
+    /// Call from the same control context as start and stop.
+    @discardableResult
+    public func apply(_ settings: VoiceDeviceSettings) -> String? {
+        let message = devices.apply(settings,
+            setInput: { uid in
+                try self.setDevice(uid, on: self.engine.inputNode.audioUnit,
+                                   defaultSelector: kAudioHardwarePropertyDefaultInputDevice)
+            },
+            setOutput: { uid in
+                try self.setDevice(uid, on: self.engine.outputNode.audioUnit,
+                                   defaultSelector: kAudioHardwarePropertyDefaultOutputDevice)
+            })
+        engine.inputNode.volume = Float(devices.applied.inputVolume)
+        engine.mainMixerNode.outputVolume = Float(devices.applied.outputVolume)
+        deviceError = message
+        return message
+    }
+
+    private func setDevice(_ uid: String?,
+                           on unit: AudioUnit?,
+                           defaultSelector: AudioObjectPropertySelector) throws {
+        guard let unit else { throw VoiceAudioError.deviceUnavailable }
+        let selected: AudioDeviceID?
+        if let uid { selected = CoreAudioDevices.deviceID(forUID: uid) }
+        else { selected = CoreAudioDevices.defaultDeviceID(defaultSelector) }
+        guard var device = selected else { throw VoiceAudioError.deviceUnavailable }
+        let status = AudioUnitSetProperty(unit,
+                                          kAudioOutputUnitProperty_CurrentDevice,
+                                          kAudioUnitScope_Global,
+                                          0,
+                                          &device,
+                                          UInt32(MemoryLayout<AudioDeviceID>.size))
+        guard status == noErr else { throw VoiceAudioError.deviceUnavailable }
     }
 
     /// Call start and stop from the same control context.
@@ -119,6 +161,7 @@ public final class VoiceAudioEngine: @unchecked Sendable {
         }
         do {
             engine.prepare()
+            apply(VoiceDeviceSettings.load())
             try engine.start()
         } catch {
             stop()
@@ -170,7 +213,7 @@ public final class VoiceAudioEngine: @unchecked Sendable {
     }
 }
 
-public enum VoiceAudioError: Error { case unsupportedFormat }
+public enum VoiceAudioError: Error { case unsupportedFormat, deviceUnavailable }
 
 final class CaptureProcessor: @unchecked Sendable {
     private let converter: AVAudioConverter
