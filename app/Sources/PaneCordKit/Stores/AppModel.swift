@@ -1065,6 +1065,20 @@ public final class AppModel {
         }
     }
 
+    /// Server-mute or server-deafen a member. At least one flag must be set.
+    @discardableResult
+    public func setMemberVoiceState(_ member: Member, mute: Bool?, deaf: Bool?) async -> Bool {
+        guard case .guild(let guild) = scope, member.id != 0, member.id != currentUser?.id else { return false }
+        do {
+            _ = try await service.setMemberVoiceState(guild: guild, user: member.id, mute: mute, deaf: deaf)
+            await refreshMembers()
+            return true
+        } catch {
+            memberLoadError = ServiceErrorMessage.text(error)
+            return false
+        }
+    }
+
     /// Removes one ban. The caller owns the ban list, so this only reports success.
     @discardableResult
     public func unbanMember(guild: Snowflake, user: Snowflake) async -> Bool {

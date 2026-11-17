@@ -62,6 +62,8 @@ public protocol DiscordClientService: Sendable {
     func kickGuildMember(guild: Snowflake, user: Snowflake) async throws
     /// Time a member out until `until`, or clear the timeout with nil.
     func timeoutGuildMember(guild: Snowflake, user: Snowflake, until: Date?) async throws -> Member
+    /// Server-mute or server-deafen a member. At least one of `mute`/`deaf` must be set.
+    func setMemberVoiceState(guild: Snowflake, user: Snowflake, mute: Bool?, deaf: Bool?) async throws -> Member
     func banGuildMember(guild: Snowflake, user: Snowflake, deleteMessageSeconds: Int?) async throws
     func unbanGuildMember(guild: Snowflake, user: Snowflake) async throws
     /// One page of guild bans, newest first. `before` is the last user ID of the previous page.
@@ -100,6 +102,7 @@ public extension DiscordClientService {
     func editThread(_ thread: Channel, parent: Snowflake, guild: Snowflake, name: String?, archived: Bool?) async throws -> Channel { throw MessageSearchError.notImplemented }
     func createThread(from message: Message, parent: Channel, name: String) async throws -> Channel { throw MessageSearchError.notImplemented }
     func pins(channel: Snowflake) async throws -> [Message] { throw MessageSearchError.notImplemented }
+    func setMemberVoiceState(guild: Snowflake, user: Snowflake, mute: Bool?, deaf: Bool?) async throws -> Member { throw MessageSearchError.notImplemented }
     func accountPresentation() async -> AccountPresentation? { nil }
     func knownUsers(ids: [Snowflake]) async -> [User] { [] }
     var loadsChannelsOnDemand: Bool { false }

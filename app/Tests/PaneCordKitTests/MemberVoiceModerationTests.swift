@@ -1,0 +1,125 @@
+import Foundation
+import Testing
+@testable import PaneCordKit
+
+/// A mock account whose voice moderation always fails, so the model's error path is reachable.
+private struct VoiceFailingService: DiscordClientService {
+    private let base = MockDiscordClient()
+
+    init() {}
+
+    func currentUser() async throws -> User { try await base.currentUser() }
+    func guilds() async throws -> [GuildNode] { try await base.guilds() }
+    func channels(guild: Snowflake) async throws -> [Channel] { try await base.channels(guild: guild) }
+    func privateChannels() async throws -> [PrivateChannel] { try await base.privateChannels() }
+    func messages(channel: Snowflake, before: Snowflake?, limit: Int) async throws -> [Message] {
+        try await base.messages(channel: channel, before: before, limit: limit)
+    }
+    func members(guild: Snowflake) async throws -> [Member] { try await base.members(guild: guild) }
+    func sendMessage(channel: Snowflake, draft: MessageDraft) async throws -> Message {
+        try await base.sendMessage(channel: channel, draft: draft)
+    }
+    func setMemberVoiceState(guild: Snowflake, user: Snowflake, mute: Bool?, deaf: Bool?) async throws -> Member {
+        throw DiscordServiceError.sendFailed("voice moderation unavailable")
+    }
+}
+
+@MainActor @Suite struct MemberVoiceModerationTests {
+    private func guildChannel(_ model: AppModel) -> (guild: Snowflake, channel: Snowflake)? {
+        for node in model.guildNodes {
+            guard case .guild(let guild) = node,
+                  let channel = model.channelsByGuild[guild.id]?.first(where: { $0.kind == .text }) else { continue }
+            return (guild.id, channel.id)
+        }
+        return nil
+    }
+
+    @Test func mockRoundTripsAVoiceStateCall() async throws {
+        let mock = MockDiscordClient()
+        let me = try await mock.currentUser()
+        guard let guild = try await mock.guilds().flatMap(\.allGuilds).first else {
+            Issue.record("mock account has no guild")
+            return
+        }
+        guard let target = try await mock.members(guild: guild.id).first(where: { $0.id != me.id }) else {
+            Issue.record("mock guild has no other member")
+            return
+        }
+
+        let returned = try await mock.setMemberVoiceState(guild: guild.id, user: target.id, mute: true, deaf: nil)
+        #expect(returned == target)
+        let muted = await mock.mockVoiceState(target.id)
+        #expect(muted?.mute == true)
+        #expect(muted?.deaf == nil)
+
+        _ = try await mock.setMemberVoiceState(guild: guild.id, user: target.id, mute: nil, deaf: true)
+        let deafened = await mock.mockVoiceState(target.id)
+        #expect(deafened?.mute == nil)
+        #expect(deafened?.deaf == true)
+
+        await #expect(throws: DiscordServiceError.unknownChannel) {
+            try await mock.setMemberVoiceState(guild: guild.id, user: 0, mute: true, deaf: nil)
+        }
+    }
+
+    @Test func voiceStateAppliesThroughTheModel() async {
+        let mock = MockDiscordClient()
+        let model = AppModel(service: mock, persistsAppearance: false)
+        await model.bootstrap()
+        guard let target = guildChannel(model) else { Issue.record("mock account has no guild channel"); return }
+        await model.open(channel: target.channel)
+        guard let member = model.membersByGuild[target.guild]?.first(where: { $0.id != model.currentUser?.id }) else {
+            Issue.record("mock guild has no other member")
+            return
+        }
+
+        #expect(await model.setMemberVoiceState(member, mute: true, deaf: nil))
+        #expect(model.memberLoadError == nil)
+        let muted = await mock.mockVoiceState(member.id)
+        #expect(muted?.mute == true)
+        #expect(muted?.deaf == nil)
+
+        #expect(await model.setMemberVoiceState(member, mute: nil, deaf: true))
+        #expect(model.memberLoadError == nil)
+        let deafened = await mock.mockVoiceState(member.id)
+        #expect(deafened?.mute == nil)
+        #expect(deafened?.deaf == true)
+    }
+
+    @Test func selfAndOutsideAGuildAreRefused() async {
+        let mock = MockDiscordClient()
+        let model = AppModel(service: mock, persistsAppearance: false)
+        await model.bootstrap()
+        guard let target = guildChannel(model) else { Issue.record("mock account has no guild channel"); return }
+        await model.open(channel: target.channel)
+        guard let own = model.currentUser else { Issue.record("mock account has no user"); return }
+
+        let selfMember = Member(user: own, roles: [])
+        #expect(await model.setMemberVoiceState(selfMember, mute: true, deaf: nil) == false)
+        let stranger = Member(user: User(id: 0, username: "x", displayName: "X", avatarHue: 0), roles: [])
+        #expect(await model.setMemberVoiceState(stranger, mute: true, deaf: nil) == false)
+
+        guard let other = model.membersByGuild[target.guild]?.first(where: { $0.id != own.id }) else {
+            Issue.record("mock guild has no other member")
+            return
+        }
+        guard let direct = model.privateChannels.first else { Issue.record("mock account has no DM"); return }
+        await model.open(channel: direct.id, loadHistory: false)
+        #expect(await model.setMemberVoiceState(other, mute: true, deaf: nil) == false)
+        #expect(await mock.mockVoiceState(other.id) == nil)
+    }
+
+    @Test func serviceFailureSurfacesMemberLoadError() async {
+        let model = AppModel(service: VoiceFailingService(), persistsAppearance: false)
+        await model.bootstrap()
+        guard let target = guildChannel(model) else { Issue.record("mock account has no guild channel"); return }
+        await model.open(channel: target.channel)
+        guard let member = model.membersByGuild[target.guild]?.first(where: { $0.id != model.currentUser?.id }) else {
+            Issue.record("mock guild has no other member")
+            return
+        }
+
+        #expect(await model.setMemberVoiceState(member, mute: true, deaf: nil) == false)
+        #expect(model.memberLoadError != nil)
+    }
+}
