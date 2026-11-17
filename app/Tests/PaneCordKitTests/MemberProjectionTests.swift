@@ -10,14 +10,15 @@ import PaneCordCore
         #expect(sections.map(\.title) == ["Presence unknown"])
     }
     @Test func missingUserIsNotInvented() {
-        let value = MemberView(userId: 7, user: nil, nick: "Nick", guildAvatarUrl: nil, roleIds: [], timeoutUntil: nil)
+        let value = MemberView(userId: 7, user: nil, nick: "Nick", guildAvatarUrl: nil, roleIds: [], timeoutUntil: nil, mute: nil, deaf: nil)
         #expect(CoreDiscordClient.member(value, roles: []) == nil)
     }
     @Test func guildIdentityAndRolesRemainScoped() throws {
         let user = AccountUser(id: 7, username: "name", displayName: "Global", bot: false,
                                avatarUrl: "https://cdn.discordapp.com/avatars/7/a.webp", status: "idle", activities: ["Activity"])
         let value = MemberView(userId: 7, user: user, nick: "Guild nick",
-                               guildAvatarUrl: "https://cdn.discordapp.com/guilds/1/users/7/avatars/b.webp", roleIds: [9], timeoutUntil: nil)
+                               guildAvatarUrl: "https://cdn.discordapp.com/guilds/1/users/7/avatars/b.webp", roleIds: [9], timeoutUntil: nil,
+                               mute: nil, deaf: nil)
         let roles = [MemberRole(id: 9, name: "Member", color: 0x123456, position: 2,
                                 hoist: nil, mentionable: nil, managed: nil),
                      MemberRole(id: 10, name: "Other", color: 0xff0000, position: 3,
