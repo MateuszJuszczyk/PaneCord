@@ -72,6 +72,9 @@ pub struct ChannelNotificationSettingsView {
     pub known: bool,
     pub message_notifications: Option<u64>,
     pub muted: Option<bool>,
+    pub mute_config: Option<ChannelMuteConfig>,
+    pub suppress_everyone: Option<bool>,
+    pub suppress_roles: Option<bool>,
     pub guild_message_notifications: Option<u64>,
     pub guild_muted: Option<bool>,
 }
@@ -103,6 +106,14 @@ fn project_channel_notifications(
         message_notifications: channel_settings
             .and_then(|c| c.message_notifications.map(|v| v.raw())),
         muted: channel_settings.and_then(|c| c.muted),
+        mute_config: channel_settings
+            .and_then(|c| c.mute_config.as_ref())
+            .map(|c| ChannelMuteConfig {
+                selected_time_window: c.selected_time_window,
+                end_time: c.end_time.clone(),
+            }),
+        suppress_everyone: channel_settings.and_then(|c| c.suppress_everyone),
+        suppress_roles: channel_settings.and_then(|c| c.suppress_roles),
         guild_message_notifications: settings
             .and_then(|g| g.message_notifications.map(|v| v.raw())),
         guild_muted: settings.and_then(|g| g.muted),
@@ -5507,6 +5518,31 @@ mod notification_projection_tests {
         assert_eq!(updated.message_notifications, Some(99));
         assert_eq!(updated.muted, Some(true));
         assert_eq!(updated.guild_muted, Some(false));
+    }
+
+    #[test]
+    fn projects_the_channel_mute_window() {
+        let account = pc_account::AccountState::default();
+        account.apply_dispatch("USER_GUILD_SETTINGS_UPDATE", json!({"guild_id":"1","channel_overrides":[{"channel_id":"2","muted":true,"mute_config":{"selected_time_window":3600,"end_time":"2024-05-01T12:00:00+00:00"},"suppress_everyone":true,"suppress_roles":false}]})).unwrap();
+        let view = project_channel_notifications(&account.snapshot(), 1, 2);
+        assert_eq!(
+            view.mute_config,
+            Some(ChannelMuteConfig {
+                selected_time_window: 3600,
+                end_time: Some("2024-05-01T12:00:00+00:00".into()),
+            })
+        );
+        assert_eq!(view.suppress_everyone, Some(true));
+        assert_eq!(view.suppress_roles, Some(false));
+        account.apply_dispatch("USER_GUILD_SETTINGS_UPDATE", json!({"guild_id":"1","channel_overrides":[{"channel_id":"2","mute_config":{"selected_time_window":0,"end_time":null}}]})).unwrap();
+        let cleared = project_channel_notifications(&account.snapshot(), 1, 2);
+        assert_eq!(
+            cleared.mute_config,
+            Some(ChannelMuteConfig {
+                selected_time_window: 0,
+                end_time: None,
+            })
+        );
     }
 
     #[test]

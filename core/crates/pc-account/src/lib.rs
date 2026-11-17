@@ -113,10 +113,20 @@ impl NotificationLevel {
         }
     }
 }
+/// One channel override's mute window. `end_time` is an ISO 8601 timestamp;
+/// `None` clears the window while keeping the override.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ChannelMuteConfig {
+    pub selected_time_window: u64,
+    pub end_time: Option<String>,
+}
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ChannelNotificationSettings {
     pub message_notifications: Option<NotificationLevel>,
     pub muted: Option<bool>,
+    pub mute_config: Option<ChannelMuteConfig>,
+    pub suppress_everyone: Option<bool>,
+    pub suppress_roles: Option<bool>,
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GuildNotificationSettings {
@@ -132,6 +142,31 @@ fn notification_fields(level: &mut Option<NotificationLevel>, muted: &mut Option
         *muted = Some(b);
     }
 }
+/// A mute window needs a numeric `selected_time_window`; `end_time` is a string or null.
+fn mute_config(v: &Value) -> Option<ChannelMuteConfig> {
+    let selected_time_window = v.get("selected_time_window").and_then(Value::as_u64)?;
+    let end_time = match v.get("end_time") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => Some(s.clone()),
+        Some(_) => return None,
+    };
+    Some(ChannelMuteConfig {
+        selected_time_window,
+        end_time,
+    })
+}
+fn channel_notification_fields(entry: &mut ChannelNotificationSettings, v: &Value) {
+    notification_fields(&mut entry.message_notifications, &mut entry.muted, v);
+    if let Some(config) = v.get("mute_config").and_then(mute_config) {
+        entry.mute_config = Some(config);
+    }
+    if let Some(b) = v.get("suppress_everyone").and_then(Value::as_bool) {
+        entry.suppress_everyone = Some(b);
+    }
+    if let Some(b) = v.get("suppress_roles").and_then(Value::as_bool) {
+        entry.suppress_roles = Some(b);
+    }
+}
 fn guild_notification(s: &mut AccountSnapshot, v: &Value) {
     let Some(id) = field(v, "guild_id") else {
         return;
@@ -144,7 +179,7 @@ fn guild_notification(s: &mut AccountSnapshot, v: &Value) {
         for c in overrides {
             if let Some(id) = field(c, "channel_id") {
                 let mut entry = g.channel_overrides.get(&id).cloned().unwrap_or_default();
-                notification_fields(&mut entry.message_notifications, &mut entry.muted, c);
+                channel_notification_fields(&mut entry, c);
                 channels.insert(id, entry);
             }
         }
@@ -1552,6 +1587,66 @@ mod tests {
         state
             .apply_dispatch("USER_GUILD_SETTINGS_UPDATE", json!({"guild_id":null}))
             .unwrap();
+    }
+    #[test]
+    fn channel_mute_config_windows() {
+        let state = AccountState::default();
+        state.apply_dispatch("USER_GUILD_SETTINGS_UPDATE", json!({"guild_id":"1","channel_overrides":[{"channel_id":"2","mute_config":{"selected_time_window":3600,"end_time":"2024-05-01T12:00:00+00:00"}}]})).unwrap();
+        let snapshot = state.snapshot();
+        assert_eq!(
+            snapshot.guild_notifications["1"].channel_overrides["2"].mute_config,
+            Some(ChannelMuteConfig {
+                selected_time_window: 3600,
+                end_time: Some("2024-05-01T12:00:00+00:00".into()),
+            })
+        );
+        state.apply_dispatch("USER_GUILD_SETTINGS_UPDATE", json!({"guild_id":"1","channel_overrides":[{"channel_id":"2","mute_config":{"selected_time_window":0,"end_time":null}}]})).unwrap();
+        let snapshot = state.snapshot();
+        assert_eq!(
+            snapshot.guild_notifications["1"].channel_overrides["2"].mute_config,
+            Some(ChannelMuteConfig {
+                selected_time_window: 0,
+                end_time: None,
+            })
+        );
+        // A malformed window is ignored, so the previous value survives.
+        state.apply_dispatch("USER_GUILD_SETTINGS_UPDATE", json!({"guild_id":"1","channel_overrides":[{"channel_id":"2","mute_config":{"selected_time_window":"soon","end_time":7}}]})).unwrap();
+        let snapshot = state.snapshot();
+        assert_eq!(
+            snapshot.guild_notifications["1"].channel_overrides["2"].mute_config,
+            Some(ChannelMuteConfig {
+                selected_time_window: 0,
+                end_time: None,
+            })
+        );
+        state
+            .apply_dispatch(
+                "USER_GUILD_SETTINGS_UPDATE",
+                json!({"guild_id":"1","channel_overrides":[{"channel_id":"2","mute_config":null}]}),
+            )
+            .unwrap();
+        assert_eq!(
+            state.snapshot().guild_notifications["1"].channel_overrides["2"].mute_config,
+            Some(ChannelMuteConfig {
+                selected_time_window: 0,
+                end_time: None,
+            })
+        );
+    }
+    #[test]
+    fn channel_suppression_flags() {
+        let state = AccountState::default();
+        state.apply_dispatch("USER_GUILD_SETTINGS_UPDATE", json!({"guild_id":"1","channel_overrides":[{"channel_id":"2","suppress_everyone":true,"suppress_roles":false}]})).unwrap();
+        let snapshot = state.snapshot();
+        let entry = &snapshot.guild_notifications["1"].channel_overrides["2"];
+        assert_eq!(entry.suppress_everyone, Some(true));
+        assert_eq!(entry.suppress_roles, Some(false));
+        // Omitted flags keep their previous values.
+        state.apply_dispatch("USER_GUILD_SETTINGS_UPDATE", json!({"guild_id":"1","channel_overrides":[{"channel_id":"2","suppress_roles":true}]})).unwrap();
+        let snapshot = state.snapshot();
+        let entry = &snapshot.guild_notifications["1"].channel_overrides["2"];
+        assert_eq!(entry.suppress_everyone, Some(true));
+        assert_eq!(entry.suppress_roles, Some(true));
     }
     #[test]
     fn legacy_folders_keep_order() {
