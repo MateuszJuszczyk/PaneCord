@@ -112,6 +112,10 @@ private struct MemberRow: View {
     var member: Member
     var offline: Bool
     @State private var hovering = false
+    @State private var renaming = false
+    @State private var nickname = ""
+    @State private var confirmingKick = false
+    @State private var confirmingBan = false
 
     var body: some View {
         HStack(spacing: 8) {
@@ -142,6 +146,61 @@ private struct MemberRow: View {
         .background(RoundedRectangle(cornerRadius: LayoutMetrics.rowRadius, style: .continuous).fill(.primary.opacity(hovering ? 0.06 : 0)))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
+        .contextMenu {
+            Button("Change Nickname…", systemImage: "pencil") {
+                nickname = member.nickname ?? ""
+                renaming = true
+            }
+            Divider()
+            Button("Kick Member", systemImage: "person.badge.minus", role: .destructive) {
+                confirmingKick = true
+            }
+            .disabled(member.id == model.currentUser?.id)
+            Button("Ban Member", systemImage: "hand.raised", role: .destructive) {
+                confirmingBan = true
+            }
+            .disabled(member.id == model.currentUser?.id)
+        }
+        .sheet(isPresented: $renaming) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Change Nickname").font(.headline)
+                TextField("Nickname", text: $nickname)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit(saveNickname)
+                Text("Leave empty to clear the server nickname.").font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    Spacer()
+                    Button("Cancel") { renaming = false }.keyboardShortcut(.cancelAction)
+                    Button("Save") { saveNickname() }.keyboardShortcut(.defaultAction)
+                }
+            }
+            .padding(18)
+            .frame(width: 340)
+        }
+        .confirmationDialog("Kick \(member.displayName)?", isPresented: $confirmingKick, titleVisibility: .visible) {
+            Button("Kick Member", role: .destructive) {
+                Task { _ = await model.kickMember(member) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("They will be removed from the server and can rejoin with an invite.")
+        }
+        .confirmationDialog("Ban \(member.displayName)?", isPresented: $confirmingBan, titleVisibility: .visible) {
+            Button("Ban Member", role: .destructive) {
+                Task { _ = await model.banMember(member) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("They will be removed and blocked from rejoining until unbanned.")
+        }
         .accessibilityElement(children: .contain)
+    }
+
+    private func saveNickname() {
+        let value = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
+        renaming = false
+        Task {
+            _ = await model.modifyMember(member, nick: value.isEmpty ? nil : value, clearNick: value.isEmpty)
+        }
     }
 }

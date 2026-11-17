@@ -913,6 +913,100 @@ public final class AppModel {
         }
     }
 
+    // MARK: Moderation and channel management
+
+    @discardableResult
+    public func modifyMember(_ member: Member, nick: String?, clearNick: Bool) async -> Bool {
+        guard case .guild(let guild) = scope, member.id != 0 else { return false }
+        do {
+            let updated = try await service.modifyGuildMember(guild: guild, user: member.id,
+                                                              nick: nick, clearNick: clearNick, roles: nil)
+            if var members = membersByGuild[guild], let index = members.firstIndex(where: { $0.id == updated.id }) {
+                members[index] = updated
+                membersByGuild[guild] = members
+            }
+            if var presentation = memberPresentation,
+               let index = presentation.members.firstIndex(where: { $0.id == updated.id }) {
+                presentation.members[index] = updated
+                memberPresentation = presentation
+            }
+            return true
+        } catch {
+            memberLoadError = ServiceErrorMessage.text(error)
+            return false
+        }
+    }
+
+    @discardableResult
+    public func kickMember(_ member: Member) async -> Bool {
+        guard case .guild(let guild) = scope, member.id != 0, member.id != currentUser?.id else { return false }
+        do {
+            try await service.kickGuildMember(guild: guild, user: member.id)
+            await refreshMembers()
+            return true
+        } catch {
+            memberLoadError = ServiceErrorMessage.text(error)
+            return false
+        }
+    }
+
+    @discardableResult
+    public func banMember(_ member: Member) async -> Bool {
+        guard case .guild(let guild) = scope, member.id != 0, member.id != currentUser?.id else { return false }
+        do {
+            try await service.banGuildMember(guild: guild, user: member.id, deleteMessageSeconds: nil)
+            await refreshMembers()
+            return true
+        } catch {
+            memberLoadError = ServiceErrorMessage.text(error)
+            return false
+        }
+    }
+
+    @discardableResult
+    public func editChannel(_ channel: Channel, name: String?, topic: String?, clearTopic: Bool,
+                            slowmode: Int?, nsfw: Bool?) async -> Bool {
+        guard channel.id != 0, channel.guildID != 0 else { return false }
+        do {
+            _ = try await service.editChannel(channel, name: name, topic: topic, clearTopic: clearTopic,
+                                              slowmode: slowmode, nsfw: nsfw)
+            await refreshProjectedChannels(guild: channel.guildID)
+            return true
+        } catch {
+            loadError = ServiceErrorMessage.text(error)
+            return false
+        }
+    }
+
+    @discardableResult
+    public func createChannel(guild: Snowflake, name: String, kind: ChannelKind,
+                              parent: Snowflake?, topic: String?) async -> Channel? {
+        guard guild != 0 else { return nil }
+        do {
+            let channel = try await service.createGuildChannel(guild: guild, name: name, kind: kind,
+                                                               parent: parent, topic: topic)
+            await refreshProjectedChannels(guild: guild)
+            return channel
+        } catch {
+            loadError = ServiceErrorMessage.text(error)
+            return nil
+        }
+    }
+
+    @discardableResult
+    public func deleteChannel(_ channel: Channel) async -> Bool {
+        guard channel.id != 0, channel.guildID != 0 else { return false }
+        do {
+            try await service.deleteChannel(channel.id)
+            if selectedChannelID == channel.id { selectedChannelID = nil }
+            await refreshProjectedChannels(guild: channel.guildID)
+            return true
+        } catch {
+            loadError = ServiceErrorMessage.text(error)
+            return false
+        }
+    }
+
     @discardableResult
     public func createGroupDM(recipients: [Snowflake]) async -> PrivateChannel? {
         do {

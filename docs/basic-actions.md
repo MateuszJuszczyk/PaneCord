@@ -159,3 +159,19 @@ The notification preview now uses `plain_text()`, so markdown markers are
 stripped and spoilers do not leak. The Swift message renderer still uses its
 existing minimal parser; replacing it with the Rust AST is the next rendering
 step.
+
+## Moderation and channel management UI (2026-11-17)
+
+Member rows expose a context menu with **Change Nickname…**, **Kick Member** and
+**Ban Member**; kick/ban are disabled for the current user and require a native
+confirmation. The nickname sheet clears the server nickname when saved empty.
+
+Channel rows expose **Edit Channel…** and **Delete Channel** with confirmation.
+The server menu and category headers expose **Create Channel…**; the sheet
+supports text, announcement, forum, voice and category kinds plus a category
+parent. Editing covers name, topic and NSFW; slowmode is left untouched because
+the projection does not carry it. The core/FFI enforce permissions and reject
+invalid changes; the sheet only validates local shape.
+
+Offline tests cover the AppModel calls and the fixture service counters. Live
+permission behavior and visuals remain unverified.

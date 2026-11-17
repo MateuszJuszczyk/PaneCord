@@ -9,6 +9,12 @@ private actor ChannelNavigationService: DiscordClientService {
     var calls = 0
     var memberRequests = 0
     var memberPresentations = 0
+    var memberEdits = 0
+    var kicks = 0
+    var bans = 0
+    var channelEdits = 0
+    var channelCreates = 0
+    var channelDeletes = 0
     var held = false
     var waiter: CheckedContinuation<ChannelNavigationListing?, Never>?
     func pause() { held = true }
@@ -30,6 +36,26 @@ private actor ChannelNavigationService: DiscordClientService {
         memberPresentations += 1
         return MemberPresentation(members: [], isLoading: false, isPartial: true)
     }
+    func modifyGuildMember(guild: Snowflake, user: Snowflake, nick: String?, clearNick: Bool, roles: [Snowflake]?) async throws -> Member {
+        memberEdits += 1
+        let value = User(id: user, username: "fixture", displayName: "Fixture", avatarHue: 0)
+        return Member(user: value, nickname: clearNick ? nil : nick, roles: [])
+    }
+    func kickGuildMember(guild: Snowflake, user: Snowflake) async throws { kicks += 1 }
+    func banGuildMember(guild: Snowflake, user: Snowflake, deleteMessageSeconds: Int?) async throws { bans += 1 }
+    func editChannel(_ channel: Channel, name: String?, topic: String?, clearTopic: Bool, slowmode: Int?, nsfw: Bool?) async throws -> Channel {
+        channelEdits += 1
+        var value = channel
+        if let name { value.name = name }
+        if clearTopic { value.topic = nil }
+        if let topic { value.topic = topic }
+        return value
+    }
+    func createGuildChannel(guild: Snowflake, name: String, kind: ChannelKind, parent: Snowflake?, topic: String?) async throws -> Channel {
+        channelCreates += 1
+        return Channel(id: 999, guildID: guild, name: name, kind: kind, parentID: parent, position: 0, topic: topic)
+    }
+    func deleteChannel(_ channel: Snowflake) async throws { channelDeletes += 1 }
     func messages(channel: Snowflake, before: Snowflake?, limit: Int) async throws -> [Message] { [] }
     func sendMessage(channel: Snowflake, draft: MessageDraft) async throws -> Message { throw DiscordServiceError.unknownChannel }
 }
@@ -126,4 +152,25 @@ private actor ChannelNavigationService: DiscordClientService {
     // A second channel selection in the same guild does not re-request the directory.
     await model.select(channel: 101)
     #expect(await service.memberRequests == 1)
+}
+
+@Test @MainActor func moderationAndChannelActionsCallTheService() async {
+    let service = ChannelNavigationService()
+    await service.set(ChannelNavigationListing(received: true, channels: [ChannelNavigationService.channel], knownIDs: [101]))
+    let model = AppModel(service: service, persistsAppearance: false)
+    await model.bootstrap()
+    let member = Member(user: User(id: 2, username: "two", displayName: "Two", avatarHue: 0), nickname: nil, roles: [])
+    #expect(await model.modifyMember(member, nick: "nick", clearNick: false))
+    #expect(await service.memberEdits == 1)
+    #expect(await model.kickMember(member))
+    #expect(await service.kicks == 1)
+    #expect(await model.banMember(member))
+    #expect(await service.bans == 1)
+    #expect(await model.editChannel(ChannelNavigationService.channel, name: "renamed", topic: nil,
+                                     clearTopic: false, slowmode: nil, nsfw: nil))
+    #expect(await service.channelEdits == 1)
+    #expect(await model.createChannel(guild: 100, name: "new", kind: .text, parent: nil, topic: nil) != nil)
+    #expect(await service.channelCreates == 1)
+    #expect(await model.deleteChannel(ChannelNavigationService.channel))
+    #expect(await service.channelDeletes == 1)
 }

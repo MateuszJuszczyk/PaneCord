@@ -99,6 +99,7 @@ private struct CategoryHeader: View {
     @Environment(AppModel.self) private var model
     var category: Channel
     var collapsed: Bool
+    @State private var creating = false
 
     var body: some View {
         Button {
@@ -120,6 +121,12 @@ private struct CategoryHeader: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .contextMenu {
+            Button("Create Channel…", systemImage: "plus") { creating = true }
+        }
+        .sheet(isPresented: $creating) {
+            ChannelEditView(mode: .create(guild: category.guildID, parent: category.id))
+        }
         .accessibilityLabel("\(category.name), \(collapsed ? "collapsed" : "expanded")")
     }
 }
@@ -148,6 +155,8 @@ private struct ChannelRow: View {
     @Environment(AppModel.self) private var model
     var channel: Channel
     var height: CGFloat
+    @State private var editing = false
+    @State private var confirmingDelete = false
 
     var body: some View {
         let selected = model.selectedChannelID == channel.id
@@ -180,6 +189,23 @@ private struct ChannelRow: View {
             }
         }
         .buttonStyle(.plain)
+        .contextMenu {
+            Button("Edit Channel…", systemImage: "pencil") { editing = true }
+            Button("Delete Channel", systemImage: "trash", role: .destructive) {
+                confirmingDelete = true
+            }
+        }
+        .sheet(isPresented: $editing) {
+            ChannelEditView(mode: .edit(channel))
+        }
+        .confirmationDialog("Delete #\(channel.name)?", isPresented: $confirmingDelete, titleVisibility: .visible) {
+            Button("Delete Channel", role: .destructive) {
+                Task { _ = await model.deleteChannel(channel) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This cannot be undone.")
+        }
         .accessibilityLabel("\(channel.name) \(channel.kind.rawValue) channel" + (channel.mentionCount > 0 ? ", \(channel.mentionCount) mentions" : channel.hasUnread ? ", unread" : ""))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }

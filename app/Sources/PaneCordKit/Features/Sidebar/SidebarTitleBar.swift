@@ -60,7 +60,18 @@ private struct SidebarMoreMenu: View {
     @Environment(AppModel.self) private var model
     @State private var hovering = false
     @State private var confirmingLeave = false
-    @State private var creatingGroup = false
+    @State private var sheet: SidebarSheet?
+
+    private enum SidebarSheet: Identifiable {
+        case group
+        case channel(Snowflake)
+        var id: String {
+            switch self {
+            case .group: "group"
+            case .channel(let id): "channel-\(id)"
+            }
+        }
+    }
 
     var body: some View {
         Menu {
@@ -80,13 +91,14 @@ private struct SidebarMoreMenu: View {
                 Button("Mark All as Read", systemImage: "envelope.open") { model.markScopeRead() }
                     .disabled(!model.canMarkScopeRead || !model.privateChannels.contains { $0.hasUnread })
                 Divider()
-                Button("New Group DM…", systemImage: "person.2.badge.plus") { creatingGroup = true }
+                Button("New Group DM…", systemImage: "person.2.badge.plus") { sheet = .group }
             case .guild(let id):
                 if let online = onlineCount(id) {
                     Text("\(online) online")
                 }
                 Button("Mark as Read", systemImage: "envelope.open") { model.markScopeRead() }
                     .disabled(!model.canMarkScopeRead || !(model.channelsByGuild[id] ?? []).contains { $0.hasUnread })
+                Button("Create Channel…", systemImage: "plus") { sheet = .channel(id) }
                 // TODO(guild actions): invites, notification settings and leaving need core endpoints.
                 Button("Invite People", systemImage: "person.badge.plus") {}
                     .disabled(true).help("Not available yet")
@@ -133,7 +145,14 @@ private struct SidebarMoreMenu: View {
         } message: {
             Text("You will stop receiving its messages. You can rejoin with an invite.")
         }
-        .sheet(isPresented: $creatingGroup) { NewGroupDMView() }
+        .sheet(item: $sheet) { value in
+            switch value {
+            case .group:
+                NewGroupDMView()
+            case .channel(let guild):
+                ChannelEditView(mode: .create(guild: guild, parent: nil))
+            }
+        }
     }
 
     private func onlineCount(_ guild: Snowflake) -> Int? {
