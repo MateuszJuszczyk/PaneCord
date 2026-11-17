@@ -74,8 +74,8 @@ invite only invalidates it because the gateway `GUILD_CREATE` remains authoritat
   confirmation.
 - Member inspector: debounced server-side member search; empty query returns to the
   projected list.
-- Channel edit/create/delete, member moderation and role changes are exposed by the
-  core/bridge but have no UI yet.
+- Channel edit/create/delete and member moderation are exposed by the core/bridge; their
+  UI is described in the later sections.
 
 ## Remaining basic gaps
 
@@ -217,8 +217,13 @@ permission behavior and visuals remain unverified.
 `mute` and/or `deaf` and rejects a call where both are `None` as
 `Error::InvalidChannelSettings`, so an empty PATCH never reaches the server.
 `pc-ffi` exposes `set_member_voice_state(guild, user, mute, deaf)` returning the
-projected `MemberView`. The bridge is the only consumer: no member menu entry calls
-it yet.
+projected `MemberView`. The member context menu gained a **Voice** submenu with
+**Server Mute**, **Server Deafen**, **Remove Server Mute** and **Remove Server
+Deafen**; the two applies ask for a native confirmation and the whole submenu is
+disabled for the current user. `AppModel.setMemberVoiceState` refreshes the directory
+after the call and the row's inline notice names which state changed. Neither
+`MemberView` nor the app's `Member` carries mute or deaf, so the menu cannot show the
+current voice state; it only applies changes.
 
 `update_channel_notifications` now also takes `mute_config` (a `ChannelMuteConfig`
 record with `selected_time_window` and an ISO 8601 `end_time`), `suppress_everyone`
@@ -233,15 +238,53 @@ of now plus the window; the indefinite option sends a window of 0 with no end ti
 The core cannot send an explicit null `mute_config`, so the reset unmutes the channel
 and clears the window instead. The sheet shows the current window and its end time,
 and adds `@everyone` and role-mention suppression toggles that stay disabled while
-the channel is not muted. `ChannelMuteWindowTests` covers the mock round-trip, the
-malformed end time and the seconds each duration sends; the layout has not been
-checked visually.
+the channel is not muted. The view's state lives in an `@Observable
+ChannelNotificationsModel` that owns loading, saving, the error and the retry counter,
+so the durations are testable without the view. `ChannelMuteWindowTests` covers the
+mock round-trip, the malformed end time and the seconds each duration sends; the
+layout has not been checked visually.
 
 `MessageListPlan.unreadDividerIndex(items:lastRead:hasUnread:)` returns the row index
 of the first message newer than the channel's last-read message, and `nil` when the
 channel is read, the marker is unknown, or the marker is outside the loaded window.
+`AppModel.lastReadID(for:)` returns the acknowledged marker for a known channel and
+`nil` otherwise, and `ChatView` passes it with the channel's unread flag; before this
+the inputs were never supplied, so the divider could not appear in the running app.
+`readStates` is not observed, so the accessor is read during a render that
+`applyReadStates()` already triggers through the channel arrays.
 `MessageListView` draws the divider inside that row rather than as a row of its own,
 so row identity, cached heights and the scroll anchor are untouched; `HeightKey`
 gained a `divider` flag so only the rows that gained or lost the divider are
 remeasured. `UnreadDividerTests` covers the placement, the day-boundary case and the
 `nil` cases. The divider has not been checked visually.
+
+## Guild roles and emoji (2026-11-17)
+
+`pc-http` adds `create_guild_role`, `modify_guild_role`, `delete_guild_role` and
+`modify_guild_role_positions` over `POST /guilds/{id}/roles`,
+`PATCH`/`DELETE /guilds/{id}/roles/{role}` and `PATCH /guilds/{id}/roles`. A role name
+is capped at 100 characters with no control characters, a colour at `0xFF_FFFF`, a
+modify call with no fields is rejected as `Error::InvalidChannelSettings` and an empty
+position list as `Error::InvalidRolePositions`. `pc-ffi` exposes the four methods plus
+`GuildRoleView { id, name, color, hoist, position, permissions, mentionable, managed }`
+and `GuildRolePosition { id, position }`.
+
+`create_guild_emoji`, `modify_guild_emoji` and `delete_guild_emoji` cover
+`POST /guilds/{id}/emojis` and `PATCH`/`DELETE /guilds/{id}/emojis/{emoji}`. An emoji
+name is 2–32 ASCII alphanumerics or underscores, `image` is a non-empty base64 data
+URI, a role allow-list rejects a zero ID and a modify call with no fields is
+`Error::InvalidChannelSettings`. They return the existing `GuildEmojiView`. Emoji
+management has no Swift caller: `DiscordClientService` gained no emoji mutation, so it
+is core/bridge-only.
+
+The server menu opens **Roles…**, a sheet listing roles highest position first with
+`@everyone` pinned last. It creates a role from a name, renames inline, recolours from
+a fixed nine-entry palette (default clears the colour to 0), toggles hoist and
+mentionable, deletes behind a confirmation and moves a role one step up or down by
+swapping positions with its neighbour. Managed roles and `@everyone` are read-only.
+`Role` gained `isMentionable` and `isManaged`, and `CoreDiscordClient` maps
+`GuildRoleView` with colour 0 becoming `nil`. In the real client the list still comes
+from the READY projection, which carries no hoist, mentionable or managed flag, so
+those badges and the managed read-only state only appear on a role after a mutation
+response replaces it. `RoleManagementTests` covers the mock round-trip; the sheet has
+not been checked visually.
