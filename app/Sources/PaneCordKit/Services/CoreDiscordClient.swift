@@ -609,6 +609,22 @@ extension CoreDiscordClient {
         guard guild != 0, emoji != 0 else { throw DiscordServiceError.unknownChannel }
         try await client.deleteGuildEmoji(guild: guild, emoji: emoji)
     }
+    public func createGuildSticker(guild: Snowflake, name: String, description: String, tags: String, image: String) async throws -> Sticker {
+        guard guild != 0, !name.isEmpty, !image.isEmpty else { throw DiscordServiceError.unknownChannel }
+        return Self.sticker(try await client.createGuildSticker(guild: guild, name: name, description: description,
+                                                                tags: tags, image: image))
+    }
+    public func modifyGuildSticker(guild: Snowflake, sticker: Snowflake, name: String?, description: String?, tags: String?) async throws -> Sticker {
+        guard guild != 0, sticker != 0, name != nil || description != nil || tags != nil else {
+            throw DiscordServiceError.unknownChannel
+        }
+        return Self.sticker(try await client.modifyGuildSticker(guild: guild, sticker: sticker, name: name,
+                                                                description: description, tags: tags))
+    }
+    public func deleteGuildSticker(guild: Snowflake, sticker: Snowflake) async throws {
+        guard guild != 0, sticker != 0 else { throw DiscordServiceError.unknownChannel }
+        try await client.deleteGuildSticker(guild: guild, sticker: sticker)
+    }
     /// The core reports colour 0 for "no colour", which `Role` spells as nil.
     nonisolated static func role(_ value: GuildRoleView) -> Role {
         Role(id: value.id, name: value.name, color: value.color == 0 ? nil : UInt32(clamping: value.color),

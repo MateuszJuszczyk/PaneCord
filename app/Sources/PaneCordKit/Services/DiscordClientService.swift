@@ -84,6 +84,11 @@ public protocol DiscordClientService: Sendable {
     /// Rename one guild emoji. At least one field must be set.
     func modifyGuildEmoji(guild: Snowflake, emoji: Snowflake, name: String?, roles: [Snowflake]?) async throws -> CustomEmoji
     func deleteGuildEmoji(guild: Snowflake, emoji: Snowflake) async throws
+    /// Upload one guild sticker. `image` is a base64 data URI.
+    func createGuildSticker(guild: Snowflake, name: String, description: String, tags: String, image: String) async throws -> Sticker
+    /// Modify one guild sticker. At least one field must be set.
+    func modifyGuildSticker(guild: Snowflake, sticker: Snowflake, name: String?, description: String?, tags: String?) async throws -> Sticker
+    func deleteGuildSticker(guild: Snowflake, sticker: Snowflake) async throws
     func editChannel(_ channel: Channel, name: String?, topic: String?, clearTopic: Bool, slowmode: Int?, nsfw: Bool?) async throws -> Channel
     func createGuildChannel(guild: Snowflake, name: String, kind: ChannelKind, parent: Snowflake?, topic: String?) async throws -> Channel
     func deleteChannel(_ channel: Snowflake) async throws
@@ -141,6 +146,9 @@ public extension DiscordClientService {
     func createGuildEmoji(guild: Snowflake, name: String, image: String, roles: [Snowflake]?) async throws -> CustomEmoji { throw MessageSearchError.notImplemented }
     func modifyGuildEmoji(guild: Snowflake, emoji: Snowflake, name: String?, roles: [Snowflake]?) async throws -> CustomEmoji { throw MessageSearchError.notImplemented }
     func deleteGuildEmoji(guild: Snowflake, emoji: Snowflake) async throws { throw MessageSearchError.notImplemented }
+    func createGuildSticker(guild: Snowflake, name: String, description: String, tags: String, image: String) async throws -> Sticker { throw MessageSearchError.notImplemented }
+    func modifyGuildSticker(guild: Snowflake, sticker: Snowflake, name: String?, description: String?, tags: String?) async throws -> Sticker { throw MessageSearchError.notImplemented }
+    func deleteGuildSticker(guild: Snowflake, sticker: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func accountPresentation() async -> AccountPresentation? { nil }
     func knownUsers(ids: [Snowflake]) async -> [User] { [] }
     var loadsChannelsOnDemand: Bool { false }
