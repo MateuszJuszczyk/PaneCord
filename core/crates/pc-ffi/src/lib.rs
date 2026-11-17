@@ -94,6 +94,38 @@ fn channel_mute_config(config: ChannelMuteConfig) -> pc_http::ChannelMuteConfig 
     }
 }
 
+/// One account settings update. Only the supplied fields change.
+#[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Record)]
+pub struct UserSettingsPatch {
+    pub status: Option<String>,
+    pub custom_status_text: Option<String>,
+    pub custom_status_emoji: Option<String>,
+    pub clear_custom_status: bool,
+    pub theme: Option<String>,
+    pub locale: Option<String>,
+    pub message_display_compact: Option<bool>,
+    pub inline_attachment_media: Option<bool>,
+    pub render_embeds: Option<bool>,
+    pub gif_auto_play: Option<bool>,
+    pub animate_emoji: Option<bool>,
+}
+
+fn user_settings_patch(patch: UserSettingsPatch) -> pc_http::UserSettingsPatch {
+    pc_http::UserSettingsPatch {
+        status: patch.status,
+        custom_status_text: patch.custom_status_text,
+        custom_status_emoji: patch.custom_status_emoji,
+        clear_custom_status: patch.clear_custom_status,
+        theme: patch.theme,
+        locale: patch.locale,
+        message_display_compact: patch.message_display_compact,
+        inline_attachment_media: patch.inline_attachment_media,
+        render_embeds: patch.render_embeds,
+        gif_auto_play: patch.gif_auto_play,
+        animate_emoji: patch.animate_emoji,
+    }
+}
+
 fn project_channel_notifications(
     snapshot: &pc_account::AccountSnapshot,
     guild: u64,
@@ -1421,6 +1453,57 @@ impl PaneClient {
                 .user(&id.to_string())
                 .and_then(project_user)
                 .unwrap_or_else(|| user.into()))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Modify the authenticated user's profile. Only the supplied fields change.
+    pub async fn modify_current_user(
+        &self,
+        username: Option<String>,
+        global_name: Option<String>,
+        avatar: Option<String>,
+        clear_avatar: bool,
+    ) -> Result<AccountUser, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        let account = self.account.clone();
+        rt().spawn(async move {
+            let user = rest
+                .modify_current_user(username, global_name, avatar, clear_avatar)
+                .await
+                .map_err(|error| rest_error(error, &changes))?;
+            let id = user.id.0;
+            // A projection miss must not fail the write.
+            let _ = account.apply_dispatch(
+                "USER_UPDATE",
+                serde_json::to_value(&user).unwrap_or_default(),
+            );
+            changes.push(pc_store::Change::AccountInvalidated);
+            Ok(account
+                .snapshot()
+                .user(&id.to_string())
+                .and_then(project_user)
+                .unwrap_or_else(|| user.into()))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Modify only the supplied account settings.
+    pub async fn modify_user_settings(&self, patch: UserSettingsPatch) -> Result<(), CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        let account = self.account.clone();
+        rt().spawn(async move {
+            let patch = user_settings_patch(patch);
+            let body = patch.body().map_err(|error| rest_error(error, &changes))?;
+            rest.modify_user_settings_body(body.clone())
+                .await
+                .map_err(|error| rest_error(error, &changes))?;
+            // A projection miss must not fail the write.
+            let _ = account.apply_dispatch("USER_SETTINGS_UPDATE", body);
+            changes.push(pc_store::Change::AccountInvalidated);
+            Ok(())
         })
         .await
         .map_err(|_| CoreError::Cancelled)?
@@ -5359,6 +5442,130 @@ mod tests {
             serde_json::from_slice::<serde_json::Value>(requests[1].body.as_ref().unwrap())
                 .unwrap(),
             serde_json::json!({"permissions":"0"})
+        );
+    }
+    struct ProfileWriteHttp {
+        requests: std::sync::Mutex<Vec<HttpRequest>>,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for ProfileWriteHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            let body = if request.url.ends_with("/users/@me/settings") {
+                r#"{"status":"idle"}"#.to_string()
+            } else {
+                r#"{"id":"1","username":"new_name","global_name":"New Name","avatar":"abc"}"#
+                    .to_string()
+            };
+            self.requests.lock().unwrap().push(request);
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: body.into_bytes(),
+            })
+        }
+    }
+    fn profile_client() -> (Arc<PaneClient>, Arc<ProfileWriteHttp>) {
+        let http = Arc::new(ProfileWriteHttp {
+            requests: std::sync::Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        client
+            .account
+            .apply_ready(serde_json::json!({"user":{"id":"1","username":"me"}}))
+            .unwrap();
+        (client, http)
+    }
+    #[tokio::test]
+    async fn profile_write_patches_the_user_and_projects_the_result() {
+        let (client, http) = profile_client();
+        let user = client
+            .modify_current_user(
+                Some("new_name".into()),
+                None,
+                Some("data:image/png;base64,AAA".into()),
+                false,
+            )
+            .await
+            .unwrap();
+        assert_eq!(user.id, 1);
+        assert_eq!(user.username, "new_name");
+        assert_eq!(user.display_name, "New Name");
+        assert!(
+            user.avatar_url
+                .as_deref()
+                .unwrap()
+                .contains("/avatars/1/abc.webp")
+        );
+        assert!(matches!(
+            client
+                .modify_current_user(Some("Bad Name".into()), None, None, false)
+                .await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(
+            requests.len(),
+            1,
+            "rejected input never reaches the transport"
+        );
+        assert_eq!(requests[0].method, "PATCH");
+        assert_eq!(requests[0].url, "https://discord.com/api/v9/users/@me");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].body.as_ref().unwrap())
+                .unwrap(),
+            serde_json::json!({"username":"new_name","avatar":"data:image/png;base64,AAA"})
+        );
+    }
+    #[tokio::test]
+    async fn settings_write_patches_the_body_it_folds_into_the_projection() {
+        let (client, http) = profile_client();
+        client
+            .modify_user_settings(UserSettingsPatch {
+                status: Some("idle".into()),
+                custom_status_text: Some("brb".into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let snapshot = client.account.snapshot();
+        let user = snapshot.user("1").unwrap();
+        assert_eq!(user.status.as_deref(), Some("idle"));
+        assert_eq!(user.activities[0].state.as_deref(), Some("brb"));
+        assert!(matches!(
+            client
+                .modify_user_settings(UserSettingsPatch {
+                    status: Some("away".into()),
+                    ..Default::default()
+                })
+                .await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(
+            requests.len(),
+            1,
+            "rejected input never reaches the transport"
+        );
+        assert_eq!(requests[0].method, "PATCH");
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/users/@me/settings"
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].body.as_ref().unwrap())
+                .unwrap(),
+            serde_json::json!({"status":"idle","custom_status":{"text":"brb"}})
         );
     }
     #[tokio::test]

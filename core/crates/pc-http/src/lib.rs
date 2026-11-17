@@ -88,6 +88,8 @@ pub enum Error {
     InvalidRoleColor,
     #[error("role position list must not be empty")]
     InvalidRolePositions,
+    #[error("invalid profile")]
+    InvalidProfile,
 }
 
 /// Local safety limits; Discord may enforce lower limits for a particular request.
@@ -555,6 +557,54 @@ fn validate_invite_code(code: &str) -> Result<(), Error> {
     Ok(())
 }
 
+/// Discord usernames are lowercase, digits, `.` and `_`.
+fn validate_username(name: &str) -> Result<(), Error> {
+    if !(2..=32).contains(&name.chars().count())
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_'))
+    {
+        return Err(Error::InvalidName);
+    }
+    Ok(())
+}
+
+/// A display name may use any printable characters.
+fn validate_global_name(name: &str) -> Result<(), Error> {
+    if !(1..=32).contains(&name.chars().count()) || name.chars().any(char::is_control) {
+        return Err(Error::InvalidName);
+    }
+    Ok(())
+}
+
+/// An avatar is a base64 data URI; the payload itself is not decoded here.
+fn validate_avatar_data(data: &str) -> Result<(), Error> {
+    if !data.starts_with("data:image/") || !data.contains(";base64,") {
+        return Err(Error::InvalidImage);
+    }
+    Ok(())
+}
+
+fn validate_locale(locale: &str) -> Result<(), Error> {
+    if locale.is_empty()
+        || locale.chars().count() > 35
+        || !locale
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+    {
+        return Err(Error::InvalidProfile);
+    }
+    Ok(())
+}
+
+/// A custom status is one line of text; only `\n` is allowed as a control character.
+fn validate_custom_status_text(text: &str) -> Result<(), Error> {
+    if text.chars().count() > 128 || text.chars().any(|c| c != '\n' && c.is_control()) {
+        return Err(Error::InvalidProfile);
+    }
+    Ok(())
+}
+
 fn validate_image_data(data: &str) -> Result<(), Error> {
     // Discord group icons are small data URIs; reject anything that is not a
     // bounded image payload rather than forwarding arbitrary bytes.
@@ -579,6 +629,94 @@ enum MessageCursor {
 pub struct ChannelMuteConfig {
     pub selected_time_window: u64,
     pub end_time: Option<String>,
+}
+
+/// One account settings update. Only the supplied fields change.
+#[derive(Debug, Clone, Default)]
+pub struct UserSettingsPatch {
+    pub status: Option<String>,
+    pub custom_status_text: Option<String>,
+    pub custom_status_emoji: Option<String>,
+    pub clear_custom_status: bool,
+    pub theme: Option<String>,
+    pub locale: Option<String>,
+    pub message_display_compact: Option<bool>,
+    pub inline_attachment_media: Option<bool>,
+    pub render_embeds: Option<bool>,
+    pub gif_auto_play: Option<bool>,
+    pub animate_emoji: Option<bool>,
+}
+
+impl UserSettingsPatch {
+    /// Validate the patch and build the PATCH body. Callers that need the exact
+    /// body they sent can build it once and reuse it.
+    pub fn body(&self) -> Result<serde_json::Value, Error> {
+        if let Some(status) = self.status.as_deref()
+            && !matches!(status, "online" | "idle" | "dnd" | "invisible")
+        {
+            return Err(Error::InvalidProfile);
+        }
+        if let Some(theme) = self.theme.as_deref()
+            && !matches!(theme, "dark" | "light")
+        {
+            return Err(Error::InvalidProfile);
+        }
+        if let Some(locale) = self.locale.as_deref() {
+            validate_locale(locale)?;
+        }
+        if let Some(text) = self.custom_status_text.as_deref() {
+            validate_custom_status_text(text)?;
+        }
+        if self
+            .custom_status_emoji
+            .as_deref()
+            .is_some_and(|emoji| emoji.chars().count() > 64)
+        {
+            return Err(Error::InvalidProfile);
+        }
+        if self.clear_custom_status
+            && (self.custom_status_text.is_some() || self.custom_status_emoji.is_some())
+        {
+            return Err(Error::InvalidProfile);
+        }
+        let mut fields = serde_json::Map::new();
+        if let Some(status) = &self.status {
+            fields.insert("status".into(), status.clone().into());
+        }
+        if let Some(theme) = &self.theme {
+            fields.insert("theme".into(), theme.clone().into());
+        }
+        if let Some(locale) = &self.locale {
+            fields.insert("locale".into(), locale.clone().into());
+        }
+        if self.clear_custom_status {
+            fields.insert("custom_status".into(), serde_json::Value::Null);
+        } else if self.custom_status_text.is_some() || self.custom_status_emoji.is_some() {
+            let mut custom = serde_json::Map::new();
+            if let Some(text) = &self.custom_status_text {
+                custom.insert("text".into(), text.clone().into());
+            }
+            if let Some(emoji) = &self.custom_status_emoji {
+                custom.insert("emoji_name".into(), emoji.clone().into());
+            }
+            fields.insert("custom_status".into(), serde_json::Value::Object(custom));
+        }
+        for (key, value) in [
+            ("message_display_compact", self.message_display_compact),
+            ("inline_attachment_media", self.inline_attachment_media),
+            ("render_embeds", self.render_embeds),
+            ("gif_auto_play", self.gif_auto_play),
+            ("animate_emoji", self.animate_emoji),
+        ] {
+            if let Some(value) = value {
+                fields.insert(key.into(), value.into());
+            }
+        }
+        if fields.is_empty() {
+            return Err(Error::InvalidProfile);
+        }
+        Ok(serde_json::Value::Object(fields))
+    }
 }
 
 pub struct HttpClient {
@@ -627,6 +765,63 @@ impl HttpClient {
     pub async fn user_settings(&self) -> Result<serde_json::Value, Error> {
         self.request("GET", "/users/@me/settings-proto/1".into(), None)
             .await
+    }
+    /// Modify the authenticated user's profile. Only the supplied fields change.
+    pub async fn modify_current_user(
+        &self,
+        username: Option<String>,
+        global_name: Option<String>,
+        avatar: Option<String>,
+        clear_avatar: bool,
+    ) -> Result<pc_model::User, Error> {
+        if avatar.is_some() && clear_avatar {
+            return Err(Error::InvalidImage);
+        }
+        let mut fields = serde_json::Map::new();
+        if let Some(name) = username {
+            validate_username(&name)?;
+            fields.insert("username".into(), name.into());
+        }
+        if let Some(name) = global_name {
+            validate_global_name(&name)?;
+            fields.insert("global_name".into(), name.into());
+        }
+        if let Some(data) = avatar {
+            validate_avatar_data(&data)?;
+            fields.insert("avatar".into(), data.into());
+        }
+        if clear_avatar {
+            fields.insert("avatar".into(), serde_json::Value::Null);
+        }
+        if fields.is_empty() {
+            return Err(Error::InvalidProfile);
+        }
+        self.request(
+            "PATCH",
+            "/users/@me".into(),
+            Some(serde_json::Value::Object(fields).to_string().into_bytes()),
+        )
+        .await
+    }
+    /// Modify only the supplied account settings. Returns the updated settings JSON.
+    pub async fn modify_user_settings(
+        &self,
+        patch: UserSettingsPatch,
+    ) -> Result<serde_json::Value, Error> {
+        self.modify_user_settings_body(patch.body()?).await
+    }
+    /// Send an already-validated settings body. Callers that fold the change into
+    /// a local projection reuse the body they built instead of rebuilding it.
+    pub async fn modify_user_settings_body(
+        &self,
+        body: serde_json::Value,
+    ) -> Result<serde_json::Value, Error> {
+        self.request(
+            "PATCH",
+            "/users/@me/settings".into(),
+            Some(body.to_string().into_bytes()),
+        )
+        .await
     }
     /// Modify only the supplied fields of one channel override. Returns the updated guild settings JSON.
     #[allow(clippy::too_many_arguments)]
@@ -2686,6 +2881,186 @@ mod tests {
                 .await,
             Err(Error::InvalidChannelSettings)
         ));
+        assert!(fake.requests.lock().unwrap().is_empty());
+    }
+    #[tokio::test]
+    async fn profile_patch_carries_only_the_supplied_fields() {
+        let (client, fake) = client(vec![response(
+            200,
+            json!({"id":"1","username":"new_name","global_name":"New"}),
+            &[],
+        )]);
+        let user = client
+            .modify_current_user(
+                Some("new_name".into()),
+                None,
+                Some("data:image/png;base64,AAA".into()),
+                false,
+            )
+            .await
+            .unwrap();
+        assert_eq!(user.username, "new_name");
+        let requests = fake.requests.lock().unwrap();
+        let req = &requests[0].1;
+        assert_eq!(req.method, "PATCH");
+        assert_eq!(req.url, "https://discord.com/api/v9/users/@me");
+        assert!(
+            req.headers
+                .iter()
+                .any(|h| h.name == "Authorization" && h.value == "secret-token")
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(req.body.as_ref().unwrap()).unwrap(),
+            json!({"username":"new_name","avatar":"data:image/png;base64,AAA"})
+        );
+    }
+    #[tokio::test]
+    async fn profile_clear_avatar_sends_null() {
+        let (client, fake) = client(vec![response(200, json!({"id":"1"}), &[])]);
+        client
+            .modify_current_user(None, Some("New".into()), None, true)
+            .await
+            .unwrap();
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].1.body.as_ref().unwrap())
+                .unwrap(),
+            json!({"global_name":"New","avatar":null})
+        );
+    }
+    #[tokio::test]
+    async fn profile_rejections_never_reach_the_transport() {
+        let (client, fake) = client(vec![]);
+        for username in ["a", "has space", "Upper", "bad-dash", &"x".repeat(33)] {
+            assert!(matches!(
+                client
+                    .modify_current_user(Some(username.into()), None, None, false)
+                    .await,
+                Err(Error::InvalidName)
+            ));
+        }
+        for global_name in ["", "line\nbreak", &"x".repeat(33)] {
+            assert!(matches!(
+                client
+                    .modify_current_user(None, Some(global_name.into()), None, false)
+                    .await,
+                Err(Error::InvalidName)
+            ));
+        }
+        for avatar in ["https://example.com/a.png", "data:image/png,AAA"] {
+            assert!(matches!(
+                client
+                    .modify_current_user(None, None, Some(avatar.into()), false)
+                    .await,
+                Err(Error::InvalidImage)
+            ));
+        }
+        assert!(matches!(
+            client
+                .modify_current_user(None, None, Some("data:image/png;base64,AAA".into()), true)
+                .await,
+            Err(Error::InvalidImage)
+        ));
+        assert!(matches!(
+            client.modify_current_user(None, None, None, false).await,
+            Err(Error::InvalidProfile)
+        ));
+        assert!(fake.requests.lock().unwrap().is_empty());
+    }
+    #[tokio::test]
+    async fn settings_patch_carries_only_the_supplied_fields() {
+        let (client, fake) = client(vec![response(200, json!({"status":"idle"}), &[])]);
+        let patch = UserSettingsPatch {
+            status: Some("idle".into()),
+            custom_status_text: Some("brb".into()),
+            message_display_compact: Some(true),
+            ..Default::default()
+        };
+        assert_eq!(
+            client.modify_user_settings(patch).await.unwrap(),
+            json!({"status":"idle"})
+        );
+        let requests = fake.requests.lock().unwrap();
+        let req = &requests[0].1;
+        assert_eq!(req.method, "PATCH");
+        assert_eq!(req.url, "https://discord.com/api/v9/users/@me/settings");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(req.body.as_ref().unwrap()).unwrap(),
+            json!({"status":"idle","custom_status":{"text":"brb"},"message_display_compact":true})
+        );
+    }
+    #[tokio::test]
+    async fn settings_clear_custom_status_sends_null() {
+        let (client, fake) = client(vec![response(200, json!({}), &[])]);
+        client
+            .modify_user_settings(UserSettingsPatch {
+                clear_custom_status: true,
+                theme: Some("light".into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].1.body.as_ref().unwrap())
+                .unwrap(),
+            json!({"theme":"light","custom_status":null})
+        );
+    }
+    #[tokio::test]
+    async fn settings_rejections_never_reach_the_transport() {
+        let (client, fake) = client(vec![]);
+        let rejected = [
+            UserSettingsPatch {
+                status: Some("away".into()),
+                ..Default::default()
+            },
+            UserSettingsPatch {
+                theme: Some("midnight".into()),
+                ..Default::default()
+            },
+            UserSettingsPatch {
+                locale: Some(String::new()),
+                ..Default::default()
+            },
+            UserSettingsPatch {
+                locale: Some("en US".into()),
+                ..Default::default()
+            },
+            UserSettingsPatch {
+                locale: Some("x".repeat(36)),
+                ..Default::default()
+            },
+            UserSettingsPatch {
+                custom_status_text: Some("x".repeat(129)),
+                ..Default::default()
+            },
+            UserSettingsPatch {
+                custom_status_text: Some("tab\there".into()),
+                ..Default::default()
+            },
+            UserSettingsPatch {
+                custom_status_emoji: Some("x".repeat(65)),
+                ..Default::default()
+            },
+            UserSettingsPatch {
+                clear_custom_status: true,
+                custom_status_text: Some("brb".into()),
+                ..Default::default()
+            },
+            UserSettingsPatch {
+                clear_custom_status: true,
+                custom_status_emoji: Some("wave".into()),
+                ..Default::default()
+            },
+            UserSettingsPatch::default(),
+        ];
+        for patch in rejected {
+            assert!(matches!(
+                client.modify_user_settings(patch).await,
+                Err(Error::InvalidProfile)
+            ));
+        }
         assert!(fake.requests.lock().unwrap().is_empty());
     }
     #[tokio::test(start_paused = true)]
