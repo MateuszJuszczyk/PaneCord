@@ -472,6 +472,53 @@ fn validate_emoji_name(name: &str) -> Result<(), Error> {
     Ok(())
 }
 
+fn validate_sticker_name(name: &str) -> Result<(), Error> {
+    if !(2..=30).contains(&name.chars().count()) {
+        return Err(Error::InvalidName);
+    }
+    Ok(())
+}
+
+fn validate_sticker_description(description: &str) -> Result<(), Error> {
+    if description.chars().count() > 100 {
+        return Err(Error::InvalidName);
+    }
+    Ok(())
+}
+
+/// Sticker tags are one emoji or one `:shortcode:`; Discord uses them for search.
+fn validate_sticker_tags(tags: &str) -> Result<(), Error> {
+    if tags.is_empty() || tags.chars().count() > 32 {
+        return Err(Error::InvalidName);
+    }
+    let shortcode = tags.len() > 2
+        && tags.starts_with(':')
+        && tags.ends_with(':')
+        && tags[1..tags.len() - 1]
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if shortcode || is_single_emoji(tags) {
+        return Ok(());
+    }
+    Err(Error::InvalidName)
+}
+
+/// One emoji, allowing the joiners and modifiers that build a single glyph.
+fn is_single_emoji(tags: &str) -> bool {
+    let mut base = 0;
+    let mut regional = 0;
+    for c in tags.chars() {
+        match c as u32 {
+            0xFE0F | 0x200D | 0x1F3FB..=0x1F3FF => {}
+            0x1F1E6..=0x1F1FF => regional += 1,
+            0x1F000..=0x1FAFF | 0x2600..=0x27BF | 0x2B00..=0x2BFF => base += 1,
+            _ => return false,
+        }
+    }
+    // A flag is one glyph built from a pair of regional indicators.
+    base == 1 || (base == 0 && regional == 2)
+}
+
 /// Emoji role allow-list as a JSON array of snowflake strings.
 fn emoji_roles(roles: Vec<u64>) -> Result<serde_json::Value, Error> {
     if roles.contains(&0) {
@@ -758,6 +805,82 @@ impl HttpClient {
             .into_iter()
             .filter(|sticker| sticker.available)
             .collect())
+    }
+    /// Create one guild sticker. `image` is a base64 data URI.
+    pub async fn create_guild_sticker(
+        &self,
+        guild: u64,
+        name: String,
+        description: String,
+        tags: String,
+        image: String,
+    ) -> Result<pc_model::Sticker, Error> {
+        validate_id(guild)?;
+        validate_sticker_name(&name)?;
+        validate_sticker_description(&description)?;
+        validate_sticker_tags(&tags)?;
+        if image.is_empty() {
+            return Err(Error::InvalidImage);
+        }
+        let body = serde_json::json!({
+            "name": name,
+            "description": description,
+            "tags": tags,
+            "file": image
+        });
+        self.request(
+            "POST",
+            format!("/guilds/{guild}/stickers"),
+            Some(body.to_string().into_bytes()),
+        )
+        .await
+    }
+    /// Modify one guild sticker. At least one field is required.
+    pub async fn modify_guild_sticker(
+        &self,
+        guild: u64,
+        sticker: u64,
+        name: Option<String>,
+        description: Option<String>,
+        tags: Option<String>,
+    ) -> Result<pc_model::Sticker, Error> {
+        validate_id(guild)?;
+        validate_id(sticker)?;
+        let mut body = serde_json::Map::new();
+        if let Some(name) = name {
+            validate_sticker_name(&name)?;
+            body.insert("name".into(), name.into());
+        }
+        if let Some(description) = description {
+            validate_sticker_description(&description)?;
+            body.insert("description".into(), description.into());
+        }
+        if let Some(tags) = tags {
+            validate_sticker_tags(&tags)?;
+            body.insert("tags".into(), tags.into());
+        }
+        if body.is_empty() {
+            return Err(Error::InvalidChannelSettings);
+        }
+        self.request(
+            "PATCH",
+            format!("/guilds/{guild}/stickers/{sticker}"),
+            Some(serde_json::Value::Object(body).to_string().into_bytes()),
+        )
+        .await
+    }
+    /// Delete one guild sticker.
+    pub async fn delete_guild_sticker(&self, guild: u64, sticker: u64) -> Result<(), Error> {
+        validate_id(guild)?;
+        validate_id(sticker)?;
+        let _: serde_json::Value = self
+            .request(
+                "DELETE",
+                format!("/guilds/{guild}/stickers/{sticker}"),
+                None,
+            )
+            .await?;
+        Ok(())
     }
     /// Send one sticker. Discord rejects content alongside `sticker_ids`.
     pub async fn send_sticker(
@@ -4235,6 +4358,191 @@ mod protection_tests {
         ));
         assert!(matches!(
             client.delete_guild_emoji(5, 0).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(fake.requests.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn guild_sticker_writes_build_the_expected_bodies() {
+        let sticker = json!({
+            "id":"77",
+            "name":"Wave",
+            "description":"a wave",
+            "tags":"\u{1f44b}",
+            "format_type":4,
+            "available":true,
+            "guild_id":"5"
+        });
+        let (client, fake) = client(vec![
+            response(200, sticker.clone(), &[]),
+            response(200, sticker.clone(), &[]),
+            response(200, sticker.clone(), &[]),
+            response(204, json!(null), &[]),
+        ]);
+        let created = client
+            .create_guild_sticker(
+                5,
+                "Wave".into(),
+                "a wave".into(),
+                "\u{1f44b}".into(),
+                "data:image/png;base64,AAA".into(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(created.id.0, 77);
+        assert_eq!(created.name, "Wave");
+        assert_eq!(created.description.as_deref(), Some("a wave"));
+        assert_eq!(created.tags, "\u{1f44b}");
+        assert_eq!(created.format_type, pc_model::StickerFormat::Gif);
+        assert!(created.available);
+        assert_eq!(created.guild_id.map(|id| id.0), Some(5));
+        let modified = client
+            .modify_guild_sticker(
+                5,
+                77,
+                Some("Wave 2".into()),
+                Some(String::new()),
+                Some(":wave:".into()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(modified.id.0, 77);
+        let flagged = client
+            .modify_guild_sticker(5, 77, None, None, Some("\u{1f1f5}\u{1f1f1}".into()))
+            .await
+            .unwrap();
+        assert_eq!(flagged.id.0, 77);
+        client.delete_guild_sticker(5, 77).await.unwrap();
+        {
+            let requests = fake.requests.lock().unwrap();
+            for (index, (method, path, body)) in [
+                (
+                    "POST",
+                    "/guilds/5/stickers",
+                    Some(json!({
+                        "name":"Wave",
+                        "description":"a wave",
+                        "tags":"\u{1f44b}",
+                        "file":"data:image/png;base64,AAA"
+                    })),
+                ),
+                (
+                    "PATCH",
+                    "/guilds/5/stickers/77",
+                    Some(json!({"name":"Wave 2","description":"","tags":":wave:"})),
+                ),
+                (
+                    "PATCH",
+                    "/guilds/5/stickers/77",
+                    Some(json!({"tags":"\u{1f1f5}\u{1f1f1}"})),
+                ),
+                ("DELETE", "/guilds/5/stickers/77", None),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let request = &requests[index].1;
+                assert_eq!(request.method, method);
+                assert_eq!(request.url, format!("https://discord.com/api/v9{path}"));
+                assert_eq!(
+                    request
+                        .body
+                        .as_ref()
+                        .map(|b| serde_json::from_slice::<serde_json::Value>(b).unwrap()),
+                    body
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn guild_sticker_validation_rejects_bad_input() {
+        let (client, fake) = client(vec![]);
+        let image = || "data:image/png;base64,AAA".to_string();
+        let tags = || "\u{1f44b}".to_string();
+        assert!(matches!(
+            client
+                .create_guild_sticker(0, "Wave".into(), String::new(), tags(), image())
+                .await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client
+                .create_guild_sticker(5, "W".into(), String::new(), tags(), image())
+                .await,
+            Err(Error::InvalidName)
+        ));
+        assert!(matches!(
+            client
+                .create_guild_sticker(5, "W".repeat(31), String::new(), tags(), image())
+                .await,
+            Err(Error::InvalidName)
+        ));
+        assert!(matches!(
+            client
+                .create_guild_sticker(5, "Wave".into(), "d".repeat(101), tags(), image())
+                .await,
+            Err(Error::InvalidName)
+        ));
+        assert!(matches!(
+            client
+                .create_guild_sticker(5, "Wave".into(), String::new(), String::new(), image())
+                .await,
+            Err(Error::InvalidName)
+        ));
+        assert!(matches!(
+            client
+                .create_guild_sticker(5, "Wave".into(), String::new(), "w".repeat(33), image())
+                .await,
+            Err(Error::InvalidName)
+        ));
+        assert!(matches!(
+            client
+                .create_guild_sticker(5, "Wave".into(), String::new(), "wave".into(), image())
+                .await,
+            Err(Error::InvalidName)
+        ));
+        assert!(matches!(
+            client
+                .create_guild_sticker(5, "Wave".into(), String::new(), tags(), String::new())
+                .await,
+            Err(Error::InvalidImage)
+        ));
+        assert!(matches!(
+            client
+                .modify_guild_sticker(5, 0, Some("Wave".into()), None, None)
+                .await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client
+                .modify_guild_sticker(5, 77, Some("W".into()), None, None)
+                .await,
+            Err(Error::InvalidName)
+        ));
+        assert!(matches!(
+            client
+                .modify_guild_sticker(5, 77, None, Some("d".repeat(101)), None)
+                .await,
+            Err(Error::InvalidName)
+        ));
+        assert!(matches!(
+            client
+                .modify_guild_sticker(5, 77, None, None, Some(String::new()))
+                .await,
+            Err(Error::InvalidName)
+        ));
+        assert!(matches!(
+            client.modify_guild_sticker(5, 77, None, None, None).await,
+            Err(Error::InvalidChannelSettings)
+        ));
+        assert!(matches!(
+            client.delete_guild_sticker(0, 77).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client.delete_guild_sticker(5, 0).await,
             Err(Error::InvalidId)
         ));
         assert!(fake.requests.lock().unwrap().is_empty());

@@ -1663,6 +1663,58 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// Create one guild sticker. `image` is a base64 data URI.
+    pub async fn create_guild_sticker(
+        &self,
+        guild: u64,
+        name: String,
+        description: String,
+        tags: String,
+        image: String,
+    ) -> Result<StickerView, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.create_guild_sticker(guild, name, description, tags, image)
+                .await
+                .map(|sticker| messages::guild_sticker(&sticker))
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Modify one guild sticker. At least one field is required.
+    pub async fn modify_guild_sticker(
+        &self,
+        guild: u64,
+        sticker: u64,
+        name: Option<String>,
+        description: Option<String>,
+        tags: Option<String>,
+    ) -> Result<StickerView, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.modify_guild_sticker(guild, sticker, name, description, tags)
+                .await
+                .map(|sticker| messages::guild_sticker(&sticker))
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Delete one guild sticker.
+    pub async fn delete_guild_sticker(&self, guild: u64, sticker: u64) -> Result<(), CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.delete_guild_sticker(guild, sticker)
+                .await
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     /// Signal typing in one channel. The caller owns debouncing.
     pub async fn send_typing(&self, channel: u64) -> Result<(), CoreError> {
         let rest = self.rest_client()?;
@@ -4985,6 +5037,115 @@ mod tests {
         assert_eq!(
             requests[2].url,
             "https://discord.com/api/v9/guilds/5/emojis/55"
+        );
+    }
+    struct StickerWriteHttp {
+        requests: std::sync::Mutex<Vec<HttpRequest>>,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for StickerWriteHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            let body = if request.method == "DELETE" {
+                "{}".to_string()
+            } else {
+                r#"{"id":"77","name":"Wave","description":"a wave","tags":"👋","format_type":4,"available":true,"guild_id":"5"}"#
+                    .to_string()
+            };
+            self.requests.lock().unwrap().push(request);
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: body.into_bytes(),
+            })
+        }
+    }
+    #[tokio::test]
+    async fn guild_sticker_writes_project_the_response_and_map_errors() {
+        let http = Arc::new(StickerWriteHttp {
+            requests: std::sync::Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        let created = client
+            .create_guild_sticker(
+                5,
+                "Wave".into(),
+                "a wave".into(),
+                "👋".into(),
+                "data:image/png;base64,AAA".into(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(created.id, 77);
+        assert_eq!(created.name, "Wave");
+        assert_eq!(created.format, 4);
+        assert_eq!(
+            created.url.as_deref(),
+            Some("https://media.discordapp.net/stickers/77.gif?size=320")
+        );
+        let modified = client
+            .modify_guild_sticker(5, 77, Some("Wave 2".into()), None, Some(":wave:".into()))
+            .await
+            .unwrap();
+        assert_eq!(modified.id, 77);
+        client.delete_guild_sticker(5, 77).await.unwrap();
+        assert!(matches!(
+            client
+                .create_guild_sticker(
+                    5,
+                    "W".into(),
+                    String::new(),
+                    "👋".into(),
+                    "data:image/png;base64,AAA".into()
+                )
+                .await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(
+            requests.len(),
+            3,
+            "rejected input never reaches the transport"
+        );
+        assert_eq!(requests[0].method, "POST");
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/guilds/5/stickers"
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].body.as_ref().unwrap())
+                .unwrap(),
+            serde_json::json!({
+                "name":"Wave",
+                "description":"a wave",
+                "tags":"👋",
+                "file":"data:image/png;base64,AAA"
+            })
+        );
+        assert_eq!(requests[1].method, "PATCH");
+        assert_eq!(
+            requests[1].url,
+            "https://discord.com/api/v9/guilds/5/stickers/77"
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[1].body.as_ref().unwrap())
+                .unwrap(),
+            serde_json::json!({"name":"Wave 2","tags":":wave:"})
+        );
+        assert_eq!(requests[2].method, "DELETE");
+        assert_eq!(
+            requests[2].url,
+            "https://discord.com/api/v9/guilds/5/stickers/77"
         );
     }
     #[tokio::test]
