@@ -19,3 +19,17 @@ struct MessageListPlan: Equatable {
                     reloads: IndexSet(new.indices.filter { index in previous[new[index].id].map { $0 != new[index] } ?? false }))
     }
 }
+
+extension MessageListPlan {
+    /// Row index of the unread divider: the first message newer than the channel's last-read
+    /// message. Nil when the channel is read, the marker is unknown, or the marker itself is
+    /// outside the loaded window — without it the divider could not be placed truthfully.
+    static func unreadDividerIndex(items: [TimelineItem], lastRead: Snowflake?, hasUnread: Bool) -> Int? {
+        guard hasUnread, let lastRead,
+              items.contains(where: { $0.message?.id == lastRead }) else { return nil }
+        return items.firstIndex { item in
+            guard let message = item.message else { return false }
+            return message.id > lastRead
+        }
+    }
+}
