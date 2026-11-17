@@ -393,7 +393,7 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         guard var member = world.members[guild]?.first(where: { $0.id == user }) else { throw DiscordServiceError.unknownChannel }
         if clearNick { member.nickname = nil }
         if let nick { member.nickname = nick }
-        if let roles { member.roles = member.roles.filter { roles.contains($0.id) } }
+        if let roles { member.roles = (self.roles(guild: guild) ?? []).filter { roles.contains($0.id) } }
         return member
     }
     public func kickGuildMember(guild: Snowflake, user: Snowflake) async throws { try await delay() }
