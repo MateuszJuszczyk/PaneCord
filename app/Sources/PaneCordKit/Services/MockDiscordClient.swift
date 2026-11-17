@@ -199,10 +199,13 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         try await delay()
         return notificationSettings[guild]?[channel] ?? ChannelNotificationSettings(known: true, messageNotifications: nil, muted: nil, guildMessageNotifications: 1, guildMuted: false)
     }
-    public func updateChannelNotifications(guild: Snowflake, channel: Snowflake, messageNotifications: UInt64?, muted: Bool?) async throws -> ChannelNotificationSettings {
+    public func updateChannelNotifications(guild: Snowflake, channel: Snowflake, messageNotifications: UInt64?, muted: Bool?, muteWindow: ChannelMuteWindow? = nil, suppressEveryone: Bool? = nil, suppressRoles: Bool? = nil) async throws -> ChannelNotificationSettings {
         var settings = try await readChannelNotifications(guild: guild, channel: channel)
         if let messageNotifications { settings.messageNotifications = messageNotifications }
         if let muted { settings.muted = muted }
+        if let muteWindow { settings.muteWindow = muteWindow }
+        if let suppressEveryone { settings.suppressEveryone = suppressEveryone }
+        if let suppressRoles { settings.suppressRoles = suppressRoles }
         notificationSettings[guild, default: [:]][channel] = settings
         return settings
     }
