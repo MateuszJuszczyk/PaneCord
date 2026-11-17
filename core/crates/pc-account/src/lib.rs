@@ -1036,6 +1036,44 @@ fn settings(s: &mut AccountSnapshot, v: &Value) -> Result<(), String> {
     }
     Ok(())
 }
+/// Custom status is stored as a kind-4 activity: `state` holds the text and
+/// `name` holds the emoji name. Kind 4 never uses `name` for anything else, so
+/// this keeps the text and emoji together without widening `Activity`.
+///
+/// An absent key leaves the stored status alone, `null` clears it, and a value
+/// that is not an object is ignored rather than treated as a clear.
+fn custom_status(user: &mut User, v: &Value) {
+    let Some(custom) = v.get("custom_status") else {
+        return;
+    };
+    if custom.is_null() {
+        user.activities.retain(|a| a.kind != Some(4));
+        return;
+    }
+    let Some(custom) = custom.as_object() else {
+        return;
+    };
+    let text = custom
+        .get("text")
+        .and_then(string)
+        .filter(|s| !s.is_empty());
+    let emoji = custom
+        .get("emoji_name")
+        .and_then(string)
+        .filter(|s| !s.is_empty());
+    user.activities.retain(|a| a.kind != Some(4));
+    if text.is_some() || emoji.is_some() {
+        user.activities.insert(
+            0,
+            Activity {
+                kind: Some(4),
+                name: emoji,
+                state: text,
+                ..Default::default()
+            },
+        );
+    }
+}
 fn legacy(s: &mut AccountSnapshot, v: &Value) {
     if let Some(positions) = v.get("guild_positions").and_then(Value::as_array) {
         s.guild_positions = positions.iter().filter_map(string).collect();
@@ -1046,19 +1084,7 @@ fn legacy(s: &mut AccountSnapshot, v: &Value) {
             ..Default::default()
         });
         assign(&mut user.status, v, "status");
-        if let Some(custom) = v.get("custom_status") {
-            user.activities.retain(|a| a.kind != Some(4));
-            if let Some(text) = field(custom, "text").filter(|s| !s.is_empty()) {
-                user.activities.insert(
-                    0,
-                    Activity {
-                        kind: Some(4),
-                        state: Some(text),
-                        ..Default::default()
-                    },
-                );
-            }
-        }
+        custom_status(user, v);
     }
     if let Some(a) = v.get("guild_folders").and_then(Value::as_array) {
         s.guild_folders = a
@@ -1854,6 +1880,164 @@ mod fidelity_tests {
         let snapshot = state.snapshot();
         assert_eq!(snapshot.guild_folders[0].guild_ids, ["42"]);
         assert_eq!(snapshot.settings_payloads[0], wire);
+    }
+
+    /// The custom status pair as the app reads it: text from `state`, emoji from `name`.
+    fn custom_status_pair(state: &AccountState) -> Option<(Option<String>, Option<String>)> {
+        let snapshot = state.snapshot();
+        let activity = snapshot
+            .current_user()?
+            .activities
+            .iter()
+            .find(|a| a.kind == Some(4))?;
+        Some((activity.state.clone(), activity.name.clone()))
+    }
+
+    fn ready_with_me() -> AccountState {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({"user": {"id": "1", "username": "me"}}))
+            .unwrap();
+        state
+    }
+
+    #[test]
+    fn settings_update_applies_status_and_custom_status() {
+        let state = ready_with_me();
+        state
+            .apply_dispatch(
+                "USER_SETTINGS_UPDATE",
+                json!({
+                    "status": "dnd",
+                    "custom_status": {"text": "shipping", "emoji_name": "🚀"},
+                    "theme": "dark",
+                    "locale": "en-US",
+                    "message_display_compact": true
+                }),
+            )
+            .unwrap();
+        let snapshot = state.snapshot();
+        let user = snapshot.current_user().unwrap();
+        assert_eq!(user.status.as_deref(), Some("dnd"));
+        // Unknown keys are ignored, so the custom status stays the only activity.
+        assert_eq!(user.activities.len(), 1);
+        assert_eq!(
+            custom_status_pair(&state),
+            Some((Some("shipping".to_owned()), Some("🚀".to_owned())))
+        );
+    }
+
+    #[test]
+    fn settings_update_with_only_status_keeps_custom_status() {
+        let state = ready_with_me();
+        state
+            .apply_dispatch(
+                "USER_SETTINGS_UPDATE",
+                json!({"status": "idle", "custom_status": {"text": "shipping", "emoji_name": "🚀"}}),
+            )
+            .unwrap();
+        state
+            .apply_dispatch("USER_SETTINGS_UPDATE", json!({"status": "online"}))
+            .unwrap();
+        let snapshot = state.snapshot();
+        assert_eq!(
+            snapshot.current_user().unwrap().status.as_deref(),
+            Some("online")
+        );
+        assert_eq!(
+            custom_status_pair(&state),
+            Some((Some("shipping".to_owned()), Some("🚀".to_owned())))
+        );
+    }
+
+    #[test]
+    fn settings_update_with_null_custom_status_clears_it() {
+        let state = ready_with_me();
+        state
+            .apply_dispatch(
+                "USER_SETTINGS_UPDATE",
+                json!({"status": "dnd", "custom_status": {"text": "shipping", "emoji_name": "🚀"}}),
+            )
+            .unwrap();
+        state
+            .apply_dispatch("USER_SETTINGS_UPDATE", json!({"custom_status": null}))
+            .unwrap();
+        let snapshot = state.snapshot();
+        let user = snapshot.current_user().unwrap();
+        assert!(user.activities.is_empty());
+        // Clearing the custom status leaves the presence status alone.
+        assert_eq!(user.status.as_deref(), Some("dnd"));
+        assert_eq!(custom_status_pair(&state), None);
+    }
+
+    #[test]
+    fn settings_update_accepts_an_emoji_only_custom_status() {
+        let state = ready_with_me();
+        state
+            .apply_dispatch(
+                "USER_SETTINGS_UPDATE",
+                json!({"custom_status": {"text": "", "emoji_name": "🚀"}}),
+            )
+            .unwrap();
+        assert_eq!(
+            custom_status_pair(&state),
+            Some((None, Some("🚀".to_owned())))
+        );
+    }
+
+    #[test]
+    fn malformed_custom_status_keeps_the_previous_value() {
+        let state = ready_with_me();
+        state
+            .apply_dispatch(
+                "USER_SETTINGS_UPDATE",
+                json!({"status": "dnd", "custom_status": {"text": "shipping", "emoji_name": "🚀"}}),
+            )
+            .unwrap();
+        for payload in [
+            json!({"custom_status": "shipping"}),
+            json!({"custom_status": ["shipping"]}),
+            json!({"custom_status": 4}),
+        ] {
+            state
+                .apply_dispatch("USER_SETTINGS_UPDATE", payload)
+                .unwrap();
+        }
+        let snapshot = state.snapshot();
+        assert_eq!(
+            snapshot.current_user().unwrap().status.as_deref(),
+            Some("dnd")
+        );
+        assert_eq!(
+            custom_status_pair(&state),
+            Some((Some("shipping".to_owned()), Some("🚀".to_owned())))
+        );
+    }
+
+    #[test]
+    fn unknown_dispatch_name_is_a_no_op() {
+        let state = ready_with_me();
+        state
+            .apply_dispatch(
+                "USER_SETTINGS_UPDATE",
+                json!({"status": "dnd", "custom_status": {"text": "shipping", "emoji_name": "🚀"}}),
+            )
+            .unwrap();
+        state
+            .apply_dispatch(
+                "USER_SETTINGS_UPDATE_UNKNOWN",
+                json!({"status": "offline", "custom_status": null}),
+            )
+            .unwrap();
+        let snapshot = state.snapshot();
+        assert_eq!(
+            snapshot.current_user().unwrap().status.as_deref(),
+            Some("dnd")
+        );
+        assert_eq!(
+            custom_status_pair(&state),
+            Some((Some("shipping".to_owned()), Some("🚀".to_owned())))
+        );
     }
 }
 
