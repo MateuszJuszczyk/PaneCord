@@ -24,6 +24,8 @@ struct ChatView: View {
                 ZStack(alignment: .bottom) {
                     MessageListView(channelID: channelID, items: timeline.items, revision: timeline.revision, change: timeline.lastChange,
                                     context: rowContext, topInset: topInset, bottomInset: overlayHeight, actions: actions, focus: timeline.focus,
+                                    lastReadID: model.lastReadID(for: channelID),
+                                    hasUnread: model.selectedChannel?.hasUnread ?? model.selectedPrivateChannel?.hasUnread ?? false,
                                     onNearTop: { Task { await timeline.loadOlder() } },
                                     onVisibleNewest: { model.updateAutoReadVisibility(channel: channelID, message: $0, window: $1) })
                     .overlay(alignment: .top) {

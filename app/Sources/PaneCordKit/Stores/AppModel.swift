@@ -25,6 +25,14 @@ public final class AppModel {
         return latest > acknowledged
     }
 
+    /// The acknowledged marker for one channel, or nil when the read state is unknown.
+    /// `readStates` is not observed, so callers re-render through the channel arrays that
+    /// `applyReadStates()` mutates.
+    public func lastReadID(for channel: Snowflake) -> Snowflake? {
+        guard let state = readStates.states[channel], state.known else { return nil }
+        return state.acknowledgedID
+    }
+
     public func markSelectedChannelRead() async {
         guard canMarkSelectedChannelRead, let id = selectedChannelID,
               let latest = selectedChannel?.latestMessageID ?? selectedPrivateChannel?.latestMessageID else { return }

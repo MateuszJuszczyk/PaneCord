@@ -77,3 +77,16 @@ private actor ReadFixture: DiscordClientService {
     await older.value
     #expect(store.states[1]?.acknowledgedID == 20)
 }
+
+/// The unread divider reads its marker through this accessor, so it must report the
+/// acknowledged id for a known channel and nil for an unknown one.
+@Test @MainActor func lastReadIDFeedsTheUnreadDivider() async {
+    let service = ReadFixture()
+    let model = AppModel(service: service, persistsAppearance: false)
+    await model.bootstrap()
+    #expect(model.lastReadID(for: 2) == 10)
+    #expect(model.lastReadID(for: 999) == nil)
+    await service.setMarker(20)
+    await model.refreshReadStates(ids: [2])
+    #expect(model.lastReadID(for: 2) == 20)
+}
