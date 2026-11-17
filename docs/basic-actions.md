@@ -47,7 +47,8 @@ New `PaneClient` methods: `send_typing`, `set_message_pin`, `forward_message`,
 `invite_preview`, `join_invite`, `leave_guild`, `user_profile`, `create_group_dm`,
 `edit_group_dm`, `add_group_recipient`, `remove_group_recipient`, `leave_channel`,
 `guild_member`, `search_guild_members`, `modify_guild_member`, `kick_guild_member`,
-`timeout_guild_member`, `ban_guild_member`, `unban_guild_member`, `guild_bans`,
+`timeout_guild_member`, `set_member_voice_state`, `ban_guild_member`,
+`unban_guild_member`, `guild_bans`,
 `guild_audit_log`, `guild_manageable_channels`,
 `edit_channel`, `create_guild_channel`, `delete_channel`.
 
@@ -209,3 +210,29 @@ diffs are not — and unknown action numbers fall back to `Action N`.
 
 Offline tests cover the AppModel calls and the fixture service counters. Live
 permission behavior and visuals remain unverified.
+
+## Voice moderation, mute windows and the unread divider (2026-11-17)
+
+`pc-http::set_member_voice_state` sends `PATCH /guilds/{guild}/members/{user}` with
+`mute` and/or `deaf` and rejects a call where both are `None` as
+`Error::InvalidChannelSettings`, so an empty PATCH never reaches the server.
+`pc-ffi` exposes `set_member_voice_state(guild, user, mute, deaf)` returning the
+projected `MemberView`. The bridge is the only consumer: no member menu entry calls
+it yet.
+
+`update_channel_notifications` now also takes `mute_config` (a `ChannelMuteConfig`
+record with `selected_time_window` and an ISO 8601 `end_time`), `suppress_everyone`
+and `suppress_roles`. An empty or control-character `end_time` is rejected locally,
+and `None` clears the window while keeping the override. The account projection still
+parses only `message_notifications` and `muted` back, so
+`ChannelNotificationSettingsView` is unchanged and the settings sheet cannot show or
+set a mute duration yet.
+
+`MessageListPlan.unreadDividerIndex(items:lastRead:hasUnread:)` returns the row index
+of the first message newer than the channel's last-read message, and `nil` when the
+channel is read, the marker is unknown, or the marker is outside the loaded window.
+`MessageListView` draws the divider inside that row rather than as a row of its own,
+so row identity, cached heights and the scroll anchor are untouched; `HeightKey`
+gained a `divider` flag so only the rows that gained or lost the divider are
+remeasured. `UnreadDividerTests` covers the placement, the day-boundary case and the
+`nil` cases. The divider has not been checked visually.

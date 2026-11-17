@@ -360,3 +360,15 @@ Full guild member synchronization uses a one-slot opcode-8 request input in the 
 ### Unicode emoji shortcodes (2026-11-17)
 
 `UnicodeEmoji` holds a curated shortcode-to-character table and ranks a `:query` by prefix then substring, sorting each group by name because dictionary order is unstable. `ComposerAutocomplete` merges those entries after the server emoji, so a server emoji always outranks a unicode shortcode with the same prefix. `ComposerSuggestion` gained an optional `preview` character, which the suggestion list renders instead of an SF Symbol; the inserted text is the literal character rather than a token, so the message needs no client-side rendering. The table is curated rather than Discord's full set, and an unknown name produces no suggestion instead of a wrong glyph.
+
+### Voice moderation (2026-11-17)
+
+`pc-http::set_member_voice_state` sends `PATCH /guilds/{guild}/members/{user}` with only the supplied `mute`/`deaf` flags and returns the member response. A call with both flags `None` is rejected as `Error::InvalidChannelSettings` before any request, so the route never receives an empty body. `pc-ffi` exposes `set_member_voice_state(guild, user, mute, deaf)` returning the projected `MemberView` through the same `project_fetched_member` path as `timeout_guild_member`. The generated bindings carry the method, but `CoreDiscordClient` does not call it and no member menu entry exists, so server mute/deafen is core/bridge-only.
+
+### Channel mute config (2026-11-17)
+
+`pc_http::ChannelMuteConfig { selected_time_window, end_time }` is a request-only record. `update_channel_notifications` gained `mute_config`, `suppress_everyone` and `suppress_roles` alongside the existing level and `muted` fields, and still rejects a call with no fields as `Error::InvalidChannelSettings`. An `end_time` that is empty or contains control characters is rejected locally; `None` clears the window while keeping the override. `pc-ffi` mirrors the record as a UniFFI `ChannelMuteConfig` and maps it field for field. `pc_account::ChannelNotificationSettings` still parses only `message_notifications` and `muted`, so `ChannelNotificationSettingsView` is unchanged and `CoreDiscordClient.updateChannelNotifications` passes `nil` for the three new arguments.
+
+### Unread divider (2026-11-17)
+
+`MessageListPlan.unreadDividerIndex(items:lastRead:hasUnread:)` returns the index of the first message newer than the channel's last-read message. It returns `nil` when the channel has no unread, the marker is unknown, or the marker is not in the loaded window, because the divider could not then be placed truthfully. `MessageListView` draws the divider inside the first unread row instead of inserting a row of its own, so row identity, cached heights and the scroll anchor are untouched; `HeightKey` gained a `divider` flag and only the rows that gained or lost the divider are remeasured. `UnreadDividerTests` covers placement, the day-boundary case and the `nil` cases. The rendering itself has not been checked visually.
