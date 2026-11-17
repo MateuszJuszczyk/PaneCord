@@ -881,7 +881,40 @@ public final class AppModel {
 
     public func send(_ text: String) async {
         guard let timeline = selectedTimeline, let me = currentUser else { return }
+        guard let channel = selectedChannelID, slowmodeRemaining(for: channel) == 0 else { return }
         await timeline.send(text, author: me)
+    }
+
+    /// Per-channel slowmode cooldown deadline, recorded after a successful send.
+    /// Discord enforces the cooldown server-side; this only keeps the composer honest.
+    public private(set) var slowmodeUntil: [Snowflake: Date] = [:]
+
+    /// Seconds left on a channel's slowmode cooldown, rounded up. Zero means sending is allowed.
+    public func slowmodeRemaining(for channel: Snowflake, now: Date = Date()) -> Int {
+        guard let until = slowmodeUntil[channel] else { return 0 }
+        let remaining = until.timeIntervalSince(now)
+        return remaining > 0 ? Int(remaining.rounded(.up)) : 0
+    }
+
+    /// Slowmode configured on a channel, or zero when it is off or unknown.
+    public func slowmodeSeconds(for channel: Snowflake) -> Int {
+        guard case .guild(let gid) = scope else { return 0 }
+        return channelsByGuild[gid]?.first { $0.id == channel }?.slowmode ?? threads[channel]?.slowmode ?? 0
+    }
+
+    /// Start the local cooldown after a send. A zero or unknown slowmode records nothing.
+    /// The entry clears itself at the deadline so the composer re-enables without a timer.
+    public func noteSent(to channel: Snowflake, now: Date = Date()) {
+        let seconds = slowmodeSeconds(for: channel)
+        guard seconds > 0 else { return }
+        if slowmodeUntil.count > 128 { slowmodeUntil.removeAll(keepingCapacity: true) }
+        let deadline = now.addingTimeInterval(TimeInterval(seconds))
+        slowmodeUntil[channel] = deadline
+        let delay = max(0, deadline.timeIntervalSinceNow)
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(delay))
+            if slowmodeUntil[channel] == deadline { slowmodeUntil.removeValue(forKey: channel) }
+        }
     }
 
     /// Per-channel composer draft. Bounded to 200 channels and 4000 characters each.
@@ -1038,13 +1071,34 @@ public final class AppModel {
                             slowmode: Int?, nsfw: Bool?) async -> Bool {
         guard channel.id != 0, channel.guildID != 0 else { return false }
         do {
-            _ = try await service.editChannel(channel, name: name, topic: topic, clearTopic: clearTopic,
-                                              slowmode: slowmode, nsfw: nsfw)
+            let updated = try await service.editChannel(channel, name: name, topic: topic, clearTopic: clearTopic,
+                                                        slowmode: slowmode, nsfw: nsfw)
+            applyChannelEdit(updated)
             await refreshProjectedChannels(guild: channel.guildID)
             return true
         } catch {
             loadError = ServiceErrorMessage.text(error)
             return false
+        }
+    }
+
+    /// Apply the fields an edit can change from the PATCH response, so the composer and
+    /// sidebar see the new slowmode before the gateway echo arrives. Unread state is kept.
+    private func applyChannelEdit(_ updated: Channel) {
+        let guild = updated.guildID
+        func merge(_ list: inout [Channel]) {
+            guard let index = list.firstIndex(where: { $0.id == updated.id }) else { return }
+            list[index].name = updated.name
+            list[index].topic = updated.topic
+            list[index].isNSFW = updated.isNSFW
+            list[index].slowmode = updated.slowmode
+        }
+        if unfilteredChannelsByGuild[guild] != nil { merge(&unfilteredChannelsByGuild[guild]!) }
+        if channelsByGuild[guild] != nil { merge(&channelsByGuild[guild]!) }
+        if threads[updated.id] != nil {
+            threads[updated.id]?.name = updated.name
+            threads[updated.id]?.topic = updated.topic
+            threads[updated.id]?.slowmode = updated.slowmode
         }
     }
 

@@ -423,11 +423,13 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     }
     public func editChannel(_ channel: Channel, name: String?, topic: String?, clearTopic: Bool, slowmode: Int?, nsfw: Bool?) async throws -> Channel {
         try await delay()
+        if let slowmode, slowmode < 0 || slowmode > 21_600 { throw DiscordServiceError.unknownChannel }
         var value = channel
         if let name { value.name = name }
         if clearTopic { value.topic = nil }
         if let topic { value.topic = topic }
         if let nsfw { value.isNSFW = nsfw }
+        if let slowmode { value.slowmode = slowmode }
         return value
     }
     public func createGuildChannel(guild: Snowflake, name: String, kind: ChannelKind, parent: Snowflake?, topic: String?) async throws -> Channel {
@@ -583,7 +585,8 @@ extension MockDiscordClient {
                         let unread = guild.hasUnread && kind.isMessageable && rng.chance(0.35)
                         let mentions = unread && guild.mentionCount > 0 && name == "general" ? guild.mentionCount : 0
                         let channel = Channel(id: id(), guildID: guild.id, name: name, kind: kind, parentID: parent, position: position,
-                                              topic: MockCorpus.topics[name], hasUnread: unread || mentions > 0, mentionCount: mentions)
+                                              topic: MockCorpus.topics[name], hasUnread: unread || mentions > 0, mentionCount: mentions,
+                                              slowmode: MockCorpus.slowmode[name] ?? 0)
                         list.append(channel); position += 1
                         if kind.isMessageable { messageable.insert(channel.id) }
                     }

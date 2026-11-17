@@ -140,11 +140,14 @@ public struct Channel: Identifiable, Hashable, Sendable {
     public var hasUnread: Bool
     public var mentionCount: Int
     public var isNSFW: Bool
+    /// Per-user send cooldown in seconds. Zero means slowmode is off.
+    public var slowmode: Int
     public var latestMessageID: Snowflake? = nil
-    public init(id: Snowflake, guildID: Snowflake, name: String, kind: ChannelKind, parentID: Snowflake? = nil, position: Int, topic: String? = nil, hasUnread: Bool = false, mentionCount: Int = 0, isNSFW: Bool = false, threadKind: ThreadChannelKind? = nil, threadArchived: Bool? = nil) {
+    public init(id: Snowflake, guildID: Snowflake, name: String, kind: ChannelKind, parentID: Snowflake? = nil, position: Int, topic: String? = nil, hasUnread: Bool = false, mentionCount: Int = 0, isNSFW: Bool = false, slowmode: Int = 0, threadKind: ThreadChannelKind? = nil, threadArchived: Bool? = nil) {
         self.threadKind = threadKind; self.threadArchived = threadArchived
         self.id = id; self.guildID = guildID; self.name = name; self.kind = kind; self.parentID = parentID
-        self.position = position; self.topic = topic; self.hasUnread = hasUnread; self.mentionCount = mentionCount; self.isNSFW = isNSFW
+        self.position = position; self.topic = topic; self.hasUnread = hasUnread; self.mentionCount = mentionCount
+        self.isNSFW = isNSFW; self.slowmode = slowmode
     }
 }
 

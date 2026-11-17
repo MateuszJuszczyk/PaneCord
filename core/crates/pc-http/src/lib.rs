@@ -3649,6 +3649,21 @@ mod protection_tests {
         ));
     }
     #[tokio::test]
+    async fn channel_responses_project_slowmode_and_default_it_to_zero() {
+        let (client, _fake) = client(vec![response(
+            200,
+            json!([
+                {"id":"10","type":0,"name":"slow","guild_id":"5","rate_limit_per_user":30},
+                {"id":"11","type":0,"name":"fast","guild_id":"5"}
+            ]),
+            &[],
+        )]);
+        let channels = client.guild_channels(5).await.unwrap();
+        assert_eq!(channels[0].rate_limit_per_user, 30);
+        assert_eq!(channels[1].rate_limit_per_user, 0);
+    }
+
+    #[tokio::test]
     async fn guild_emoji_and_sticker_lists_use_expected_wire_contract() {
         let (client, fake) = client(vec![
             response(

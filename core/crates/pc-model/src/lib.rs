@@ -93,6 +93,9 @@ pub struct Channel {
     pub position: i32,
     #[serde(default)]
     pub topic: Option<String>,
+    /// Per-user send cooldown in seconds. Zero means slowmode is off.
+    #[serde(default)]
+    pub rate_limit_per_user: u32,
     #[serde(default)]
     pub recipients: Vec<User>,
 }

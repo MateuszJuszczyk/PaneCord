@@ -75,4 +75,10 @@ enum MockCorpus {
         "releases": "Automated release feed",
         "off-topic": "Memes, music and everything else",
     ]
+
+    /// Channels that ship with a slowmode, in seconds, so the composer cooldown is reachable in mock mode.
+    static let slowmode: [String: Int] = [
+        "announcements": 5,
+        "releases": 60,
+    ]
 }

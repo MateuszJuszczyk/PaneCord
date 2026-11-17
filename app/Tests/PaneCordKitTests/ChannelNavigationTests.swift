@@ -62,7 +62,7 @@ private actor ChannelNavigationService: DiscordClientService {
 
 @Test func channelProjectionKeepsThreadsAndUnknownDistinct() {
     func value(_ id: UInt64, _ kind: UInt64?, _ name: String?) -> ProjectedGuildChannel {
-        ProjectedGuildChannel(id: id, guildId: 100, kind: kind, name: name, position: nil, parentId: nil, topic: "topic", nsfw: true, lastMessageId: nil, flags: nil, ownerId: nil, threadMetadata: nil)
+        ProjectedGuildChannel(id: id, guildId: 100, kind: kind, name: name, position: nil, parentId: nil, topic: "topic", nsfw: true, rateLimitPerUser: nil, lastMessageId: nil, flags: nil, ownerId: nil, threadMetadata: nil)
     }
     let listing = CoreDiscordClient.navigationListing(GuildChannelListing(guildId: 100, listReceived: true, channels: [value(101, 0, "general"), value(102, 11, "thread"), value(103, 999, "future")]))
     #expect(listing.channels.map(\.id) == [101])

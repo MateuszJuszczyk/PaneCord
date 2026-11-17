@@ -271,8 +271,11 @@ struct Composer: View {
     @Namespace private var glass
 
     private var canSend: Bool {
-        !isEnqueuing && !attachmentDraft.isLoading && (ComposerInput.canSubmit(activeText, saving: editState.saving)
-            || (editState.message == nil && !attachmentDraft.attachments.isEmpty))
+        // Slowmode gates new messages only; editing an existing message is not rate limited.
+        let slowmodeBlocked = editState.message == nil && model.slowmodeRemaining(for: channelID) > 0
+        return !isEnqueuing && !attachmentDraft.isLoading && !slowmodeBlocked
+            && (ComposerInput.canSubmit(activeText, saving: editState.saving)
+                || (editState.message == nil && !attachmentDraft.attachments.isEmpty))
     }
 
     var body: some View {
@@ -297,6 +300,7 @@ struct Composer: View {
                 }.padding(.horizontal, 14)
             }
             if autocomplete.isVisible { suggestionList }
+            slowmodeHint
         GlassEffectContainer(spacing: 8) {
             HStack(alignment: .bottom, spacing: 8) {
                 HStack(alignment: .bottom, spacing: 8) {
@@ -510,6 +514,22 @@ struct Composer: View {
         })
     }
 
+    /// Slowmode countdown above the composer. Ticks once a second while a cooldown is active.
+    @ViewBuilder private var slowmodeHint: some View {
+        if editState.message == nil, model.slowmodeSeconds(for: channelID) > 0 {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let remaining = model.slowmodeRemaining(for: channelID, now: context.date)
+                if remaining > 0 {
+                    Label("Slowmode: \(remaining)s", systemImage: "hourglass")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 14)
+                        .accessibilityLabel("Slowmode, \(remaining) seconds remaining")
+                }
+            }
+        }
+    }
+
     private func send() {
         guard canSend else { return }
         if let message = editState.message, let user = model.currentUser, model.selectedChannelID == channelID {
@@ -542,7 +562,10 @@ struct Composer: View {
                 input.reset(); draft = ""; attachmentDraft.clear()
             })
             if pickerToken == owner { isEnqueuing = false }
-            if success { replyState.complete(generation: token, channelID: channelID) }
+            if success {
+                replyState.complete(generation: token, channelID: channelID)
+                model.noteSent(to: channelID)
+            }
         }
     }
 

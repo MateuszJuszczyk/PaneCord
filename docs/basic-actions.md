@@ -177,9 +177,16 @@ carry `communication_disabled_until`, so a reloaded directory reports no timeout
 Channel rows expose **Edit Channel…** and **Delete Channel** with confirmation.
 The server menu and category headers expose **Create Channel…**; the sheet
 supports text, announcement, forum, voice and category kinds plus a category
-parent. Editing covers name, topic and NSFW; slowmode is left untouched because
-the projection does not carry it. The core/FFI enforce permissions and reject
-invalid changes; the sheet only validates local shape.
+parent. Editing covers name, topic, NSFW and slowmode. The core/FFI enforce
+permissions and reject invalid changes; the sheet only validates local shape.
+
+Slowmode is projected from `rate_limit_per_user` through the REST channel
+response, the gateway channel projection and `AccountChannel.slowmode`. The edit
+sheet offers Discord's accepted cooldowns (off, 5 s to 6 h) and sends the field
+only when it changed. After a successful send the composer starts a local
+cooldown, disables the send button and shows a one-second countdown; the entry
+clears itself at the deadline. Discord enforces the cooldown server-side, so this
+only keeps the composer honest. Editing an existing message is never gated.
 
 The server menu also opens **Banned Members…**, which pages `GET /guilds/{guild}/bans`
 100 at a time with the last user ID as the cursor and unbans one row at a time after a

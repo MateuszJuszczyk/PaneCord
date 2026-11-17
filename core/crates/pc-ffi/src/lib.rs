@@ -3301,6 +3301,8 @@ pub struct ProjectedGuildChannel {
     pub parent_id: Option<u64>,
     pub topic: Option<String>,
     pub nsfw: Option<bool>,
+    /// Per-user send cooldown in seconds; absent when the gateway omits it.
+    pub rate_limit_per_user: Option<u64>,
     pub last_message_id: Option<u64>,
     pub flags: Option<u64>,
     pub owner_id: Option<u64>,
@@ -3325,6 +3327,7 @@ fn project_guild_channel(c: pc_account::GuildChannel) -> Option<ProjectedGuildCh
         parent_id: c.parent_id.and_then(|id| id.parse().ok()),
         topic: c.topic,
         nsfw: c.nsfw,
+        rate_limit_per_user: c.rate_limit_per_user,
         last_message_id: c.last_message_id.and_then(|id| id.parse().ok()),
         flags: c.flags,
         owner_id: c.owner_id.and_then(|id| id.parse().ok()),
@@ -3380,6 +3383,8 @@ pub struct AccountChannel {
     pub parent_id: Option<u64>,
     pub position: i32,
     pub topic: Option<String>,
+    /// Per-user send cooldown in seconds. Zero means slowmode is off.
+    pub slowmode: u32,
     pub recipients: Vec<AccountUser>,
 }
 impl From<pc_model::Channel> for AccountChannel {
@@ -3394,6 +3399,7 @@ impl From<pc_model::Channel> for AccountChannel {
             parent_id: v.parent_id.map(|v| v.0),
             position: v.position,
             topic: v.topic,
+            slowmode: v.rate_limit_per_user,
             recipients: v.recipients.into_iter().map(Into::into).collect(),
         }
     }
@@ -3527,6 +3533,7 @@ fn project_account(snapshot: &pc_account::AccountSnapshot) -> AccountProjection 
                 parent_id: None,
                 position: 0,
                 topic: None,
+                slowmode: 0,
                 recipients: c
                     .recipient_ids
                     .iter()
@@ -3687,6 +3694,7 @@ mod tests {
             parent_id: None,
             position: 0,
             topic: None,
+            rate_limit_per_user: 0,
             recipients: vec![user(2, "two")],
         });
         assert_eq!(payload["id"], 9);

@@ -14,10 +14,14 @@ struct ChannelEditView: View {
     @State private var name = ""
     @State private var topic = ""
     @State private var nsfw = false
+    @State private var slowmode = 0
     @State private var kind: ChannelKind = .text
     @State private var parent: Snowflake?
     @State private var saving = false
     @State private var error: String?
+
+    /// Discord only accepts these cooldowns, in seconds.
+    private static let slowmodeChoices = [0, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 21600]
 
     init(mode: Mode) {
         self.mode = mode
@@ -26,6 +30,7 @@ struct ChannelEditView: View {
             _name = State(initialValue: channel.name)
             _topic = State(initialValue: channel.topic ?? "")
             _nsfw = State(initialValue: channel.isNSFW)
+            _slowmode = State(initialValue: channel.slowmode)
             _kind = State(initialValue: channel.kind)
         case .create(_, let parent):
             _parent = State(initialValue: parent)
@@ -64,6 +69,13 @@ struct ChannelEditView: View {
                     TextField("Topic", text: $topic, axis: .vertical)
                         .lineLimit(2...4)
                     Toggle("Age-restricted (NSFW)", isOn: $nsfw)
+                    if case .edit = mode {
+                        Picker("Slowmode", selection: $slowmode) {
+                            ForEach(Self.slowmodeChoices, id: \.self) { seconds in
+                                Text(Self.slowmodeLabel(seconds)).tag(seconds)
+                            }
+                        }
+                    }
                 }
                 if case .create = mode {
                     Picker("Type", selection: $kind) {
@@ -100,6 +112,19 @@ struct ChannelEditView: View {
         .frame(width: 400)
     }
 
+    /// Cooldown labels match the Discord client: seconds under a minute, then minutes and hours.
+    static func slowmodeLabel(_ seconds: Int) -> String {
+        switch seconds {
+        case 0: "Off"
+        case 1..<60: "\(seconds) seconds"
+        case 60: "1 minute"
+        case 3600: "1 hour"
+        case 7200: "2 hours"
+        case 21600: "6 hours"
+        default: "\(seconds / 60) minutes"
+        }
+    }
+
     private func save() {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed.count <= 100, !trimmed.contains(where: { $0.isNewline }) else {
@@ -117,7 +142,7 @@ struct ChannelEditView: View {
                     name: trimmed,
                     topic: isTextLike ? (topic.isEmpty ? nil : topic) : nil,
                     clearTopic: isTextLike && topic.isEmpty,
-                    slowmode: nil,
+                    slowmode: slowmode == channel.slowmode ? nil : slowmode,
                     nsfw: isTextLike ? nsfw : nil)
             case .create(let guild, _):
                 let created = await model.createChannel(

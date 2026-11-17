@@ -53,6 +53,8 @@ pub struct GuildChannel {
     pub parent_id: Option<String>,
     pub topic: Option<String>,
     pub nsfw: Option<bool>,
+    /// Per-user send cooldown in seconds; absent when the gateway omits it.
+    pub rate_limit_per_user: Option<u64>,
     pub last_message_id: Option<String>,
     pub flags: Option<u64>,
     pub owner_id: Option<String>,
@@ -754,6 +756,12 @@ fn guild_channel(s: &mut AccountSnapshot, guild_id: &str, v: &Value) {
     optional(&mut c.parent_id, v, "parent_id", string);
     optional(&mut c.topic, v, "topic", string);
     optional(&mut c.nsfw, v, "nsfw", Value::as_bool);
+    optional(
+        &mut c.rate_limit_per_user,
+        v,
+        "rate_limit_per_user",
+        Value::as_u64,
+    );
     optional(&mut c.last_message_id, v, "last_message_id", string);
     optional(&mut c.flags, v, "flags", Value::as_u64);
     optional(&mut c.owner_id, v, "owner_id", string);
@@ -1774,6 +1782,7 @@ mod channel_projection_tests {
             "CHANNEL_CREATE",
             json!({"id":"c","guild_id":"g","type":11,
             "name":"original","position":3,"parent_id":"p","topic":"topic","nsfw":true,
+            "rate_limit_per_user":30,
             "thread_metadata":{"archived":false,"locked":true}}),
         )
         .unwrap();
@@ -1789,6 +1798,7 @@ mod channel_projection_tests {
         assert_eq!(c.position, Some(3));
         assert_eq!(c.topic.as_deref(), Some("topic"));
         assert_eq!(c.nsfw, Some(true));
+        assert_eq!(c.rate_limit_per_user, Some(30));
         assert!(c.parent_id.is_none());
         let metadata = c.thread_metadata.unwrap();
         assert_eq!(metadata.archived, Some(true));

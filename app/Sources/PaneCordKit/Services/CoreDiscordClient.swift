@@ -95,7 +95,8 @@ public actor CoreDiscordClient: DiscordClientService {
             guard let name = value.name, !name.isEmpty else { usable = false; continue }
             var channel = Channel(id: value.id, guildID: listing.guildId, name: name, kind: kind,
                                   parentID: value.parentId, position: value.position.map { Int(clamping: $0) } ?? Int.max,
-                                  topic: value.topic, isNSFW: value.nsfw ?? false)
+                                  topic: value.topic, isNSFW: value.nsfw ?? false,
+                                  slowmode: Int(clamping: value.rateLimitPerUser ?? 0))
             channel.threadKind = value.kind.flatMap { ThreadChannelKind(rawValue: UInt32(clamping: $0)) }
             channel.threadArchived = value.threadMetadata?.archived
             channel.latestMessageID = value.lastMessageId
@@ -115,7 +116,7 @@ public actor CoreDiscordClient: DiscordClientService {
             case 2, 13: kind = .voice
             default: return nil
             }
-            return Channel(id: c.id, guildID: guild, name: c.name, kind: kind, parentID: c.parentId, position: Int(c.position), topic: c.topic)
+            return Channel(id: c.id, guildID: guild, name: c.name, kind: kind, parentID: c.parentId, position: Int(c.position), topic: c.topic, slowmode: Int(c.slowmode))
         }
     }
     public func messagesAround(channel: Snowflake, message: Snowflake, limit: Int) async throws -> [Message] {
@@ -555,7 +556,8 @@ extension CoreDiscordClient {
         guard let kind = Self.channelKind(value.kind) else { throw DiscordServiceError.unknownChannel }
         return Channel(id: value.id, guildID: channel.guildID, name: value.name, kind: kind,
                        parentID: value.parentId, position: Int(value.position), topic: value.topic,
-                       isNSFW: channel.isNSFW, threadKind: channel.threadKind, threadArchived: channel.threadArchived)
+                       isNSFW: channel.isNSFW, slowmode: Int(value.slowmode),
+                       threadKind: channel.threadKind, threadArchived: channel.threadArchived)
     }
     public func createGuildChannel(guild: Snowflake, name: String, kind: ChannelKind, parent: Snowflake?, topic: String?) async throws -> Channel {
         guard guild != 0, !name.isEmpty else { throw DiscordServiceError.unknownChannel }
@@ -569,7 +571,8 @@ extension CoreDiscordClient {
         let value = try await client.createGuildChannel(guild: guild, name: name, kind: wireKind, parent: parent, topic: topic)
         guard let resultKind = Self.channelKind(value.kind) else { throw DiscordServiceError.unknownChannel }
         return Channel(id: value.id, guildID: guild, name: value.name, kind: resultKind,
-                       parentID: value.parentId, position: Int(value.position), topic: value.topic)
+                       parentID: value.parentId, position: Int(value.position), topic: value.topic,
+                       slowmode: Int(value.slowmode))
     }
     public func deleteChannel(_ channel: Snowflake) async throws {
         guard channel != 0 else { throw DiscordServiceError.unknownChannel }
