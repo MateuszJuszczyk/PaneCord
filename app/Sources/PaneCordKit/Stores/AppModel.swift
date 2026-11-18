@@ -69,6 +69,10 @@ public final class AppModel {
     public private(set) var autoModRulesByGuild: [Snowflake: [AutoModRule]] = [:]
     /// The last AutoModeration failure, cleared by the next success.
     public private(set) var autoModError: String?
+    /// Scheduled events per guild, as last read or confirmed by a mutation.
+    public private(set) var scheduledEventsByGuild: [Snowflake: [ScheduledEvent]] = [:]
+    /// The last scheduled-event failure, cleared by the next success.
+    public private(set) var scheduledEventError: String?
     public var scope: SidebarScope = .home
     public private(set) var selectedChannelID: Snowflake?
     public private(set) var navigationIntent = UUID()
@@ -585,6 +589,74 @@ public final class AppModel {
         autoModRulesByGuild.first { $0.value.contains { $0.id == rule } }?.key
     }
 
+    /// Reads one guild's scheduled events and caches them. The sheet calls this on every
+    /// open, so an event changed elsewhere shows up instead of a stale list.
+    public func loadScheduledEvents(guild: Snowflake) async {
+        guard guild != 0 else {
+            scheduledEventError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        do {
+            scheduledEventsByGuild[guild] = try await service.scheduledEvents(guild: guild)
+            scheduledEventError = nil
+        } catch {
+            scheduledEventError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    public func createScheduledEvent(_ guild: Snowflake, draft: ScheduledEventDraft) async {
+        guard guild != 0 else {
+            scheduledEventError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        do {
+            let event = try await service.createScheduledEvent(guild: guild, draft: draft)
+            scheduledEventError = nil
+            guard var list = scheduledEventsByGuild[guild] else { return }
+            list.append(event)
+            scheduledEventsByGuild[guild] = list
+        } catch {
+            scheduledEventError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    public func modifyScheduledEvent(_ event: Snowflake, draft: ScheduledEventDraft) async {
+        guard let guild = scheduledEventGuild(owning: event) else {
+            scheduledEventError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        do {
+            let updated = try await service.modifyScheduledEvent(guild: guild, event: event, draft: draft)
+            scheduledEventError = nil
+            guard var list = scheduledEventsByGuild[guild] else { return }
+            if let index = list.firstIndex(where: { $0.id == updated.id }) { list[index] = updated }
+            else { list.append(updated) }
+            scheduledEventsByGuild[guild] = list
+        } catch {
+            scheduledEventError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    public func deleteScheduledEvent(_ event: Snowflake) async {
+        guard let guild = scheduledEventGuild(owning: event) else {
+            scheduledEventError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        do {
+            try await service.deleteScheduledEvent(guild: guild, event: event)
+            scheduledEventError = nil
+            scheduledEventsByGuild[guild]?.removeAll { $0.id == event }
+        } catch {
+            scheduledEventError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// The guild whose cached event list holds `event`, so a mutation targets the guild the
+    /// sheet was opened for even after the sidebar scope moved on.
+    private func scheduledEventGuild(owning event: Snowflake) -> Snowflake? {
+        scheduledEventsByGuild.first { $0.value.contains { $0.id == event } }?.key
+    }
+
     /// Categories in order, each with its visible children. Uncategorized channels use a nil category.
     public func sidebarSections(guild: Snowflake) -> [(category: Channel?, channels: [Channel])] {
         let all = (channelsByGuild[guild] ?? []).sorted { $0.position < $1.position }
@@ -647,6 +719,8 @@ public final class AppModel {
         pinError = nil
         autoModRulesByGuild = [:]
         autoModError = nil
+        scheduledEventsByGuild = [:]
+        scheduledEventError = nil
         threads = [:]
         let resetScope = scope
         Task { await self.refreshChannelsAfterReset(scope: resetScope) }

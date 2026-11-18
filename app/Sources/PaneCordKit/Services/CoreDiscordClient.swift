@@ -741,6 +741,55 @@ extension CoreDiscordClient {
         guard guild != 0, rule != 0 else { throw DiscordServiceError.unknownChannel }
         try await client.deleteAutomodRule(guild: guild, rule: rule)
     }
+    public func scheduledEvents(guild: Snowflake) async throws -> [ScheduledEvent] {
+        guard guild != 0 else { throw DiscordServiceError.unknownChannel }
+        return try await client.guildScheduledEvents(guild: guild).map(Self.scheduledEvent)
+    }
+    public func createScheduledEvent(guild: Snowflake, draft: ScheduledEventDraft) async throws -> ScheduledEvent {
+        guard guild != 0, let name = draft.name, !name.isEmpty,
+              let start = draft.start, let entityType = draft.entityType else {
+            throw DiscordServiceError.unknownChannel
+        }
+        return Self.scheduledEvent(try await client.createGuildScheduledEvent(
+            guild: guild, name: name, description: draft.description,
+            scheduledStartTime: Self.isoString(start),
+            scheduledEndTime: draft.end.map(Self.isoString),
+            entityType: entityType.rawValue,
+            channel: draft.channelID, location: draft.location))
+    }
+    public func modifyScheduledEvent(guild: Snowflake, event: Snowflake, draft: ScheduledEventDraft) async throws -> ScheduledEvent {
+        guard guild != 0, event != 0, !draft.isEmpty else { throw DiscordServiceError.unknownChannel }
+        return Self.scheduledEvent(try await client.modifyGuildScheduledEvent(
+            guild: guild, event: event, name: draft.name, description: draft.description,
+            scheduledStartTime: draft.start.map(Self.isoString),
+            scheduledEndTime: draft.end.map(Self.isoString),
+            status: draft.status?.rawValue,
+            channel: draft.channelID, location: draft.location))
+    }
+    public func deleteScheduledEvent(guild: Snowflake, event: Snowflake) async throws {
+        guard guild != 0, event != 0 else { throw DiscordServiceError.unknownChannel }
+        try await client.deleteGuildScheduledEvent(guild: guild, event: event)
+    }
+    public func scheduledEventInterested(guild: Snowflake, event: Snowflake) async throws -> [User] {
+        guard guild != 0, event != 0 else { throw DiscordServiceError.unknownChannel }
+        return try await client.guildScheduledEventUsers(guild: guild, event: event).map(Self.user)
+    }
+    /// The core reports status and entity type as raw numbers, so a kind this build does
+    /// not know projects as `unknown` instead of failing the whole list.
+    nonisolated static func scheduledEvent(_ view: ScheduledEventView) -> ScheduledEvent {
+        ScheduledEvent(
+            id: view.id,
+            name: view.name,
+            description: view.description,
+            start: ScheduledEvent.parseTimestamp(view.scheduledStartTime),
+            end: ScheduledEvent.parseTimestamp(view.scheduledEndTime),
+            status: ScheduledEvent.Status(rawValue: view.status) ?? .unknown,
+            entityType: ScheduledEvent.EntityType(rawValue: view.entityType) ?? .unknown,
+            channelID: view.channelId,
+            location: view.entityMetadata?.location,
+            interestedCount: Int(clamping: view.userCount ?? 0),
+            rawStart: view.scheduledStartTime)
+    }
     /// The core reports trigger and action kinds as raw numbers, so a kind this build does
     /// not know projects as `unknown` instead of failing the whole list.
     nonisolated static func autoModRule(_ view: AutoModRuleView) -> AutoModRule {

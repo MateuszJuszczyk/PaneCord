@@ -815,6 +815,85 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         autoModOverrides[guild] = list
     }
 
+    /// Deterministic per-guild scheduled events: an upcoming voice event, a running
+    /// external event and a finished stage event.
+    public func scheduledEvents(guild: Snowflake) async throws -> [ScheduledEvent] {
+        try await delay()
+        guard world.channels[guild] != nil else { throw DiscordServiceError.unknownChannel }
+        return events(guild: guild)
+    }
+
+    /// Event mutations layered over the seeded world, so a create, edit or delete stays
+    /// observable through `scheduledEvents`.
+    private var scheduledEventOverrides: [Snowflake: [ScheduledEvent]] = [:]
+    private var nextScheduledEventID: Snowflake = 0x0E7E_0000_0000_0001
+    private func events(guild: Snowflake) -> [ScheduledEvent] {
+        if let override = scheduledEventOverrides[guild] { return override }
+        let voice = world.channels[guild]?.filter { $0.kind == .voice }
+        return [
+            ScheduledEvent(id: guild &+ 0x0B01, name: "Friday game night", description: "Bring a controller.",
+                           start: now.addingTimeInterval(86_400), end: now.addingTimeInterval(93_600),
+                           status: .scheduled, entityType: .voice, channelID: voice?.first?.id,
+                           interestedCount: 12),
+            ScheduledEvent(id: guild &+ 0x0B02, name: "Community meetup", description: "Anyone can come.",
+                           start: now.addingTimeInterval(-3_600), status: .active, entityType: .external,
+                           location: "The Old Library", interestedCount: 34),
+            ScheduledEvent(id: guild &+ 0x0B03, name: "Release retrospective", description: "What shipped.",
+                           start: now.addingTimeInterval(-604_800), end: now.addingTimeInterval(-601_200),
+                           status: .completed, entityType: .stage, channelID: voice?.last?.id,
+                           interestedCount: 7),
+        ]
+    }
+    public func createScheduledEvent(guild: Snowflake, draft: ScheduledEventDraft) async throws -> ScheduledEvent {
+        try await delay()
+        guard guild != 0, world.channels[guild] != nil, let name = draft.name, !name.isEmpty,
+              let start = draft.start, let entityType = draft.entityType else {
+            throw DiscordServiceError.unknownChannel
+        }
+        nextScheduledEventID += 1
+        let event = ScheduledEvent(id: nextScheduledEventID, name: name, description: draft.description,
+                                   start: start, end: draft.end, status: .scheduled, entityType: entityType,
+                                   channelID: draft.channelID, location: draft.location)
+        var list = events(guild: guild)
+        list.append(event)
+        scheduledEventOverrides[guild] = list
+        return event
+    }
+    public func modifyScheduledEvent(guild: Snowflake, event: Snowflake, draft: ScheduledEventDraft) async throws -> ScheduledEvent {
+        try await delay()
+        guard guild != 0, event != 0, !draft.isEmpty, world.channels[guild] != nil else {
+            throw DiscordServiceError.unknownChannel
+        }
+        var list = events(guild: guild)
+        guard let index = list.firstIndex(where: { $0.id == event }) else { throw DiscordServiceError.unknownChannel }
+        if let name = draft.name { list[index].name = name }
+        if let description = draft.description { list[index].description = description }
+        if let start = draft.start { list[index].start = start; list[index].rawStart = nil }
+        if let end = draft.end { list[index].end = end }
+        if let status = draft.status { list[index].status = status }
+        if let entityType = draft.entityType { list[index].entityType = entityType }
+        if let channel = draft.channelID { list[index].channelID = channel }
+        if let location = draft.location { list[index].location = location }
+        scheduledEventOverrides[guild] = list
+        return list[index]
+    }
+    public func deleteScheduledEvent(guild: Snowflake, event: Snowflake) async throws {
+        try await delay()
+        guard guild != 0, event != 0, world.channels[guild] != nil else { throw DiscordServiceError.unknownChannel }
+        var list = events(guild: guild)
+        guard let index = list.firstIndex(where: { $0.id == event }) else { throw DiscordServiceError.unknownChannel }
+        list.remove(at: index)
+        scheduledEventOverrides[guild] = list
+    }
+    public func scheduledEventInterested(guild: Snowflake, event: Snowflake) async throws -> [User] {
+        try await delay()
+        guard guild != 0, event != 0, world.channels[guild] != nil,
+              events(guild: guild).contains(where: { $0.id == event }) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        return Array(world.users.prefix(3))
+    }
+
     public func sendSticker(channel: Snowflake, sticker: Snowflake, nonce: String) async throws -> Message {
         try await delay()
         if failSends { throw DiscordServiceError.sendFailed("Mock send failure") }
