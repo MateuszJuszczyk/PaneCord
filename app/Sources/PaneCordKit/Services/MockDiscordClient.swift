@@ -121,6 +121,69 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     }
     public func guilds() async throws -> [GuildNode] { try await delay(); return world.nodes + createdGuilds.map(GuildNode.guild) }
 
+    /// Deterministic signed-in sessions: this Mac, a phone and a browser elsewhere.
+    public func activeSessions() async throws -> [ActiveSession] {
+        try await delay()
+        return sessions()
+    }
+
+    /// Revoked sessions layered over the seeded list, so a revoke stays observable
+    /// through `activeSessions`. The current session is never revoked.
+    private var sessionOverrides: [ActiveSession]?
+    private func sessions() -> [ActiveSession] {
+        if let sessionOverrides { return sessionOverrides }
+        return [
+            ActiveSession(id: "mock-session-current", client: "PaneCord", os: "macOS",
+                          platform: "desktop", location: "Warsaw, Poland", isCurrent: true),
+            ActiveSession(id: "mock-session-phone", client: "Discord Client", os: "iOS",
+                          platform: "mobile", location: "Warsaw, Poland"),
+            ActiveSession(id: "mock-session-browser", client: "Chrome", os: "Windows",
+                          platform: "web", location: "Berlin, Germany"),
+        ]
+    }
+    public func revokeSession(_ session: String) async throws {
+        try await delay()
+        guard !session.isEmpty else { throw DiscordServiceError.unknownChannel }
+        var list = sessions()
+        guard let index = list.firstIndex(where: { $0.id == session }) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        guard !list[index].isCurrent else { throw DiscordServiceError.sendFailed("current session") }
+        list.remove(at: index)
+        sessionOverrides = list
+    }
+
+    /// Deterministic authorized applications: one that only reads and one with a bot user.
+    public func authorizedApplications() async throws -> [AuthorizedApplication] {
+        try await delay()
+        return applications()
+    }
+
+    /// Revoked applications layered over the seeded list, so a revoke stays observable
+    /// through `authorizedApplications`.
+    private var applicationOverrides: [AuthorizedApplication]?
+    private func applications() -> [AuthorizedApplication] {
+        if let applicationOverrides { return applicationOverrides }
+        return [
+            AuthorizedApplication(id: 0x0D00_0000_0000_0001, name: "PaneCord Test",
+                                  description: "Reads your servers and posts messages.",
+                                  scopes: ["identify", "guilds"]),
+            AuthorizedApplication(id: 0x0D00_0000_0000_0002, name: "Music Bot",
+                                  description: "Joins voice channels and plays music.",
+                                  scopes: ["bot", "applications.commands"], isBot: true),
+        ]
+    }
+    public func revokeAuthorizedApplication(_ application: Snowflake) async throws {
+        try await delay()
+        guard application != 0 else { throw DiscordServiceError.unknownChannel }
+        var list = applications()
+        guard let index = list.firstIndex(where: { $0.id == application }) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        list.remove(at: index)
+        applicationOverrides = list
+    }
+
     public func channels(guild: Snowflake) async throws -> [Channel] {
         try await delay()
         return world.channels[guild] ?? []

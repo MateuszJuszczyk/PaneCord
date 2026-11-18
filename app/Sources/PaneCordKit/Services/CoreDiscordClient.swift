@@ -41,6 +41,29 @@ public actor CoreDiscordClient: DiscordClientService {
             gifAutoPlay: patch.gifAutoPlay, animateEmoji: patch.animateEmoji))
     }
     public func guilds() async throws -> [GuildNode] { Self.guilds(client.accountProjection()) }
+    public func activeSessions() async throws -> [ActiveSession] {
+        try await client.activeSessions().map(Self.activeSession)
+    }
+    public func revokeSession(_ session: String) async throws {
+        guard !session.isEmpty else { throw DiscordServiceError.unknownChannel }
+        try await client.revokeSession(session: session)
+    }
+    public func authorizedApplications() async throws -> [AuthorizedApplication] {
+        try await client.authorizedApplications().map(Self.authorizedApplication)
+    }
+    public func revokeAuthorizedApplication(_ application: Snowflake) async throws {
+        guard application != 0 else { throw DiscordServiceError.unknownChannel }
+        try await client.revokeAuthorizedApplication(id: application)
+    }
+    nonisolated static func activeSession(_ view: ActiveSessionView) -> ActiveSession {
+        ActiveSession(id: view.id, client: view.clientInfo?.client ?? "",
+                      os: view.clientInfo?.os ?? "", platform: view.clientInfo?.platform ?? "",
+                      location: view.clientInfo?.location ?? "", isCurrent: view.current)
+    }
+    nonisolated static func authorizedApplication(_ view: AuthorizedApplicationView) -> AuthorizedApplication {
+        AuthorizedApplication(id: view.id, name: view.name, icon: view.icon,
+                              description: view.description, scopes: view.scopes, isBot: view.isBot)
+    }
     public func accountPresentation() async -> AccountPresentation? {
         let snapshot = client.accountProjection()
         return AccountPresentation(user: snapshot.user.map(Self.user), guilds: Self.guilds(snapshot), privateChannels: Self.privateChannels(snapshot))

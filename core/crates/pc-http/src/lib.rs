@@ -637,6 +637,52 @@ impl From<RawGuildTemplate> for GuildTemplate {
     }
 }
 
+/// Where one signed-in client runs, as Discord describes it. Every field is optional
+/// on the wire, so an unknown value reads as empty rather than failing the read.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct SessionClientInfo {
+    #[serde(default)]
+    pub client: String,
+    #[serde(default)]
+    pub os: String,
+    #[serde(default)]
+    pub platform: String,
+    /// Discord's approximate location for the client, such as "Amsterdam, Netherlands".
+    #[serde(default)]
+    pub location: String,
+}
+
+/// One place the account is signed in. The id is an opaque hash, not a snowflake.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct ActiveSession {
+    pub id: String,
+    #[serde(default)]
+    pub client_info: Option<SessionClientInfo>,
+    /// Discord does not report which session made the request, so this stays false
+    /// unless a caller marks it.
+    #[serde(default)]
+    pub current: bool,
+}
+
+/// One application the account has authorized. Discord returns no credential here,
+/// and this record carries none.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct AuthorizedApplication {
+    pub id: pc_model::Snowflake,
+    #[serde(default)]
+    pub name: String,
+    /// The icon hash, not a URL.
+    #[serde(default)]
+    pub icon: Option<String>,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub scopes: Vec<String>,
+    /// The partial bot user Discord attaches to an application that has one.
+    #[serde(default)]
+    pub bot: Option<serde_json::Value>,
+}
+
 fn encode_query(value: &str) -> String {
     value
         .bytes()
@@ -659,6 +705,19 @@ fn validate_target(own_id: u64, user_id: u64) -> Result<(), Error> {
 
 fn validate_id(id: u64) -> Result<(), Error> {
     if id == 0 {
+        return Err(Error::InvalidId);
+    }
+    Ok(())
+}
+
+/// A session id is an opaque hash that goes straight into the path, so anything that
+/// could change the route is rejected before the transport sees it.
+fn validate_session_id(id: &str) -> Result<(), Error> {
+    if id.is_empty()
+        || id
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '/' | '?' | '#' | '%'))
+    {
         return Err(Error::InvalidId);
     }
     Ok(())
@@ -1179,6 +1238,31 @@ impl HttpClient {
     pub async fn user_settings(&self) -> Result<serde_json::Value, Error> {
         self.request("GET", "/users/@me/settings-proto/1".into(), None)
             .await
+    }
+    /// Every place the account is signed in.
+    pub async fn active_sessions(&self) -> Result<Vec<ActiveSession>, Error> {
+        self.request("GET", "/users/@me/sessions".into(), None)
+            .await
+    }
+    /// End one signed-in session. The id is the hash the session list reports.
+    pub async fn revoke_session(&self, session: &str) -> Result<(), Error> {
+        validate_session_id(session)?;
+        let _: serde_json::Value = self
+            .request("DELETE", format!("/users/@me/sessions/{session}"), None)
+            .await?;
+        Ok(())
+    }
+    /// Every application the account has authorized.
+    pub async fn authorized_applications(&self) -> Result<Vec<AuthorizedApplication>, Error> {
+        self.request("GET", "/oauth2/tokens".into(), None).await
+    }
+    /// Revoke one authorized application.
+    pub async fn revoke_authorized_application(&self, id: u64) -> Result<(), Error> {
+        validate_id(id)?;
+        let _: serde_json::Value = self
+            .request("DELETE", format!("/oauth2/tokens/{id}"), None)
+            .await?;
+        Ok(())
     }
     /// Modify the authenticated user's profile. Only the supplied fields change.
     pub async fn modify_current_user(
@@ -5677,6 +5761,98 @@ mod tests {
                 Err(Error::InvalidChannelSettings)
             ));
         }
+        assert!(
+            fake.requests.lock().unwrap().is_empty(),
+            "rejected input never reaches the transport"
+        );
+    }
+
+    #[tokio::test]
+    async fn sessions_and_authorized_apps_use_expected_wire_contract() {
+        let (client, fake) = client(vec![
+            response(
+                200,
+                json!([{
+                    "id": "abc123",
+                    "client_info": {
+                        "client": "Discord Client",
+                        "os": "macOS",
+                        "platform": "desktop",
+                        "location": "Amsterdam, Netherlands"
+                    }
+                }]),
+                &[],
+            ),
+            response(204, json!(null), &[]),
+            response(
+                200,
+                json!([{
+                    "id": "42",
+                    "name": "PaneCord Test",
+                    "icon": "hash",
+                    "description": "A test app",
+                    "scopes": ["identify", "guilds"],
+                    "bot": {"id": "43", "username": "tester"}
+                }]),
+                &[],
+            ),
+            response(204, json!(null), &[]),
+        ]);
+        let sessions = client.active_sessions().await.unwrap();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].id, "abc123");
+        let info = sessions[0].client_info.as_ref().unwrap();
+        assert_eq!(info.client, "Discord Client");
+        assert_eq!(info.os, "macOS");
+        assert_eq!(info.platform, "desktop");
+        assert_eq!(info.location, "Amsterdam, Netherlands");
+        assert!(
+            !sessions[0].current,
+            "Discord never reports the current one"
+        );
+        client.revoke_session("abc123").await.unwrap();
+        let apps = client.authorized_applications().await.unwrap();
+        assert_eq!(apps.len(), 1);
+        assert_eq!(apps[0].id.0, 42);
+        assert_eq!(apps[0].name, "PaneCord Test");
+        assert_eq!(apps[0].icon.as_deref(), Some("hash"));
+        assert_eq!(apps[0].description, "A test app");
+        assert_eq!(
+            apps[0].scopes,
+            vec!["identify".to_string(), "guilds".to_string()]
+        );
+        assert!(apps[0].bot.is_some());
+        client.revoke_authorized_application(42).await.unwrap();
+        let requests = fake.requests.lock().unwrap();
+        for (i, (method, path)) in [
+            ("GET", "/users/@me/sessions"),
+            ("DELETE", "/users/@me/sessions/abc123"),
+            ("GET", "/oauth2/tokens"),
+            ("DELETE", "/oauth2/tokens/42"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let request = &requests[i].1;
+            assert_eq!(request.method, method);
+            assert_eq!(request.url, format!("https://discord.com/api/v9{path}"));
+            assert_eq!(request.body, None);
+        }
+    }
+
+    #[tokio::test]
+    async fn session_and_application_ids_are_validated_before_the_transport() {
+        let (client, fake) = client(vec![]);
+        for id in ["", "a/b", "a b", "a?b", "a#b", "a%b", "a\nb"] {
+            assert!(
+                matches!(client.revoke_session(id).await, Err(Error::InvalidId)),
+                "accepted {id:?}"
+            );
+        }
+        assert!(matches!(
+            client.revoke_authorized_application(0).await,
+            Err(Error::InvalidId)
+        ));
         assert!(
             fake.requests.lock().unwrap().is_empty(),
             "rejected input never reaches the transport"
