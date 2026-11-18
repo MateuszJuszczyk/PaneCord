@@ -6,6 +6,7 @@ pub const MAX_DISCOVERY_TIME: Duration = Duration::from_secs(10);
 pub const MAX_FOREIGN_DATAGRAMS: usize = 16;
 
 use crate::packet::{self, DiscoveryResponse};
+use crate::video::{self, VideoReceiver};
 use pc_transport::TransportError;
 use tokio::time::timeout;
 use url::Url;
@@ -39,6 +40,7 @@ pub enum DriverError {
     Discovery,
     Timeout,
     DaveFrame,
+    Video,
 }
 
 /// A datagram socket already bound by the caller. The returned source address
@@ -125,6 +127,33 @@ pub async fn discover(
     })
     .await
     .map_err(|_| DriverError::Timeout)?
+}
+
+/// Read one datagram from the voice socket and feed it to the video receiver
+/// when it carries the video SSRC. Returns whether a frame completed. A
+/// datagram that is not ours is dropped rather than reported as an error, so a
+/// caller can keep reading the same socket. `now` is caller-provided monotonic
+/// milliseconds, as for `VoiceMachine::step`.
+pub async fn receive_video(
+    socket: &dyn Datagram,
+    receiver: &mut VideoReceiver,
+    now: u64,
+    buffer: &mut [u8],
+) -> Result<bool, DriverError> {
+    let (length, _) = socket
+        .recv_from(buffer)
+        .await
+        .map_err(DriverError::Transport)?;
+    if length > buffer.len() {
+        return Err(DriverError::Video);
+    }
+    let datagram = &buffer[..length];
+    if !video::is_video(datagram, receiver.ssrc()) {
+        return Ok(false);
+    }
+    receiver
+        .receive(now, datagram)
+        .map_err(|_| DriverError::Video)
 }
 
 /// An opaque, ordered binary envelope for the real DAVE adapter. No binary
@@ -287,6 +316,67 @@ mod tests {
             flood.0.load(std::sync::atomic::Ordering::Relaxed),
             MAX_FOREIGN_DATAGRAMS
         );
+    }
+    #[tokio::test]
+    async fn video_datagrams_are_classified_and_reassembled_off_the_socket() {
+        use crate::{
+            Mode, TransportKey,
+            aead::{CounterEncoding, SenderOwner},
+            video::{VideoReceiver, VideoStream, encrypt_packet},
+        };
+        let key = TransportKey([4; 32]);
+        let mut owner = SenderOwner::new();
+        owner
+            .install(
+                1,
+                Mode::Aes256GcmRtpSize,
+                key.clone(),
+                CounterEncoding::LittleEndian,
+            )
+            .unwrap();
+        let sender = owner.sender(1).unwrap();
+        let peer: SocketAddr = "127.0.0.1:1234".parse().unwrap();
+        let mut stream = VideoStream::new(0x0102_0304, 96);
+        let mut packets = Vec::new();
+        stream.packetize(&[0x65; 40], &mut packets).unwrap();
+        let datagram = encrypt_packet(sender, stream.ssrc, &packets[0]).unwrap();
+        let fake = Fake {
+            sent: Mutex::new(vec![]),
+            response: Mutex::new(Some((datagram, peer))),
+            partial: false,
+        };
+        let mut receiver = VideoReceiver::new(
+            0x0102_0304,
+            Mode::Aes256GcmRtpSize,
+            key.clone(),
+            CounterEncoding::LittleEndian,
+        )
+        .unwrap();
+        let mut buffer = [0; 1500];
+        assert!(
+            receive_video(&fake, &mut receiver, 0, &mut buffer)
+                .await
+                .unwrap()
+        );
+        assert_eq!(receiver.drain().len(), 1);
+        // A datagram carrying another SSRC is not ours and is not an error.
+        let mut foreign = VideoStream::new(0xdead_beef, 96);
+        let mut foreign_packets = Vec::new();
+        foreign
+            .packetize(&[0x65; 40], &mut foreign_packets)
+            .unwrap();
+        let foreign_datagram = encrypt_packet(sender, foreign.ssrc, &foreign_packets[0]).unwrap();
+        let fake = Fake {
+            sent: Mutex::new(vec![]),
+            response: Mutex::new(Some((foreign_datagram, peer))),
+            partial: false,
+        };
+        assert!(
+            !receive_video(&fake, &mut receiver, 1, &mut buffer)
+                .await
+                .unwrap()
+        );
+        assert!(receiver.drain().is_empty());
     }
 }
 
