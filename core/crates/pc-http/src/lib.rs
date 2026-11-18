@@ -329,8 +329,7 @@ pub struct GuildBan {
     pub reason: Option<String>,
 }
 
-/// One entry of `GET /guilds/{guild}/audit-logs`. `changes` is deliberately not
-/// projected: the viewer shows the action, actor, target and reason.
+/// One entry of `GET /guilds/{guild}/audit-logs`.
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct AuditLogEntry {
     pub id: pc_model::Snowflake,
@@ -341,6 +340,35 @@ pub struct AuditLogEntry {
     pub target_id: Option<String>,
     #[serde(default)]
     pub reason: Option<String>,
+    #[serde(default, deserialize_with = "audit_log_changes")]
+    pub changes: Vec<AuditLogChange>,
+    #[serde(default)]
+    pub options: Option<serde_json::Value>,
+}
+
+/// One field a moderator changed. Either side may be absent: a create has no
+/// old value and a delete has no new value.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct AuditLogChange {
+    pub key: String,
+    #[serde(default)]
+    pub old_value: Option<serde_json::Value>,
+    #[serde(default)]
+    pub new_value: Option<serde_json::Value>,
+}
+
+/// Decode the `changes` array, dropping entries that carry no `key` so one
+/// malformed change cannot fail the whole page.
+fn audit_log_changes<'de, D>(deserializer: D) -> Result<Vec<AuditLogChange>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = <Vec<serde_json::Value> as serde::Deserialize>::deserialize(deserializer)?;
+    Ok(raw
+        .into_iter()
+        .filter_map(|value| serde_json::from_value::<AuditLogChange>(value).ok())
+        .filter(|change| !change.key.is_empty())
+        .collect())
 }
 
 /// One page of the audit log plus the users it references.
@@ -5517,6 +5545,69 @@ mod protection_tests {
             client.guild_audit_log(5, 50, Some(0)).await,
             Err(Error::InvalidId)
         ));
+    }
+
+    #[tokio::test]
+    async fn audit_log_entries_keep_changes_and_options() {
+        let page = json!({
+            "audit_log_entries":[
+                {
+                    "id":"900","action_type":20,"user_id":"2","target_id":"7",
+                    "changes":[
+                        {"key":"name","old_value":"old","new_value":"new"},
+                        {"key":"color","old_value":0,"new_value":16711680},
+                        {"key":"permissions","new_value":"8"}
+                    ],
+                    "options":{"channel_id":"3","count":"5"}
+                },
+                {"id":"899","action_type":10,"user_id":"3","target_id":"8"}
+            ],
+            "users":[]
+        });
+        let (client, _fake) = client(vec![response(200, page, &[])]);
+        let log = client.guild_audit_log(5, 50, None).await.unwrap();
+        let changed = &log.audit_log_entries[0];
+        assert_eq!(changed.changes.len(), 3);
+        assert_eq!(changed.changes[0].key, "name");
+        assert_eq!(changed.changes[0].old_value, Some(json!("old")));
+        assert_eq!(changed.changes[0].new_value, Some(json!("new")));
+        assert_eq!(changed.changes[1].key, "color");
+        assert_eq!(changed.changes[1].old_value, Some(json!(0)));
+        assert_eq!(changed.changes[1].new_value, Some(json!(16711680)));
+        assert_eq!(changed.changes[2].key, "permissions");
+        assert_eq!(changed.changes[2].old_value, None);
+        assert_eq!(changed.changes[2].new_value, Some(json!("8")));
+        assert_eq!(changed.options, Some(json!({"channel_id":"3","count":"5"})));
+        let plain = &log.audit_log_entries[1];
+        assert!(plain.changes.is_empty());
+        assert_eq!(plain.options, None);
+    }
+
+    #[tokio::test]
+    async fn audit_log_changes_without_a_key_are_skipped() {
+        let page = json!({
+            "audit_log_entries":[
+                {
+                    "id":"900","action_type":20,
+                    "changes":[
+                        {"old_value":"orphan","new_value":"orphan"},
+                        {"key":"name","new_value":"kept"}
+                    ]
+                },
+                {"id":"899","action_type":10,"changes":[{"key":"topic","new_value":"t"}]}
+            ],
+            "users":[]
+        });
+        let (client, _fake) = client(vec![response(200, page, &[])]);
+        let log = client.guild_audit_log(5, 50, None).await.unwrap();
+        assert_eq!(log.audit_log_entries.len(), 2);
+        assert_eq!(log.audit_log_entries[0].changes.len(), 1);
+        assert_eq!(log.audit_log_entries[0].changes[0].key, "name");
+        assert_eq!(
+            log.audit_log_entries[0].changes[0].new_value,
+            Some(json!("kept"))
+        );
+        assert_eq!(log.audit_log_entries[1].changes[0].key, "topic");
     }
 
     #[tokio::test]

@@ -2571,13 +2571,7 @@ impl PaneClient {
                     entries: page
                         .audit_log_entries
                         .into_iter()
-                        .map(|entry| AuditLogEntryView {
-                            id: entry.id.0,
-                            action_type: entry.action_type,
-                            user_id: entry.user_id.map(|id| id.0),
-                            target_id: entry.target_id,
-                            reason: entry.reason,
-                        })
+                        .map(project_audit_log_entry)
                         .collect(),
                     users: page.users.into_iter().map(Into::into).collect(),
                 })
@@ -3739,13 +3733,54 @@ pub(crate) fn project_scheduled_event(value: pc_model::ScheduledEvent) -> Schedu
         image: value.image,
     }
 }
-#[derive(Clone, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct AuditLogChangeView {
+    pub key: String,
+    /// The previous value rendered as text, or None when the field was created.
+    pub old_value: Option<String>,
+    /// The new value rendered as text, or None when the field was removed.
+    pub new_value: Option<String>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct AuditLogEntryView {
     pub id: u64,
     pub action_type: u64,
     pub user_id: Option<u64>,
     pub target_id: Option<String>,
     pub reason: Option<String>,
+    pub changes: Vec<AuditLogChangeView>,
+    pub options: Option<String>,
+}
+/// Render one audit log JSON value as text: a string loses its quotes, a number
+/// or boolean keeps its literal form, and an array or object keeps its compact
+/// JSON. `null` has no text.
+fn audit_log_value_text(value: &serde_json::Value) -> Option<String> {
+    match value {
+        serde_json::Value::Null => None,
+        serde_json::Value::String(text) => Some(text.clone()),
+        serde_json::Value::Bool(flag) => Some(flag.to_string()),
+        serde_json::Value::Number(number) => Some(number.to_string()),
+        other => Some(other.to_string()),
+    }
+}
+pub(crate) fn project_audit_log_entry(entry: pc_http::AuditLogEntry) -> AuditLogEntryView {
+    AuditLogEntryView {
+        id: entry.id.0,
+        action_type: entry.action_type,
+        user_id: entry.user_id.map(|id| id.0),
+        target_id: entry.target_id,
+        reason: entry.reason,
+        changes: entry
+            .changes
+            .into_iter()
+            .map(|change| AuditLogChangeView {
+                key: change.key,
+                old_value: change.old_value.as_ref().and_then(audit_log_value_text),
+                new_value: change.new_value.as_ref().and_then(audit_log_value_text),
+            })
+            .collect(),
+        options: entry.options.as_ref().and_then(audit_log_value_text),
+    }
 }
 #[derive(Clone, uniffi::Record)]
 pub struct AuditLogPageView {
@@ -7050,6 +7085,94 @@ mod tests {
         assert_eq!(
             requests[0].url,
             "https://discord.com/api/v9/guilds/5/scheduled-events/7/users?limit=100&with_member=false"
+        );
+        assert_eq!(requests[0].body, None);
+    }
+
+    const AUDIT_LOG_PAGE: &str = r#"{"audit_log_entries":[{"id":"900","action_type":20,"user_id":"2","target_id":"7","reason":"spam","changes":[{"key":"name","old_value":"old","new_value":"new"},{"key":"color","old_value":0,"new_value":16711680},{"key":"hoist","old_value":false,"new_value":true},{"key":"permissions","old_value":["8","16"],"new_value":[]},{"key":"topic","old_value":null,"new_value":"hello"}],"options":{"channel_id":"3","count":"5"}}],"users":[]}"#;
+    struct AuditLogHttp {
+        requests: std::sync::Mutex<Vec<HttpRequest>>,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for AuditLogHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            self.requests.lock().unwrap().push(request);
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: AUDIT_LOG_PAGE.as_bytes().to_vec(),
+            })
+        }
+    }
+    fn audit_log_client() -> (Arc<PaneClient>, Arc<AuditLogHttp>) {
+        let http = Arc::new(AuditLogHttp {
+            requests: std::sync::Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        (client, http)
+    }
+    #[tokio::test]
+    async fn guild_audit_log_projects_changes_and_options_as_text() {
+        let (client, http) = audit_log_client();
+        let page = client.guild_audit_log(5, 50, None).await.unwrap();
+        assert_eq!(page.entries.len(), 1);
+        let entry = &page.entries[0];
+        assert_eq!(entry.id, 900);
+        assert_eq!(entry.action_type, 20);
+        assert_eq!(entry.user_id, Some(2));
+        assert_eq!(entry.target_id.as_deref(), Some("7"));
+        assert_eq!(entry.reason.as_deref(), Some("spam"));
+        assert_eq!(
+            entry.changes,
+            vec![
+                AuditLogChangeView {
+                    key: "name".into(),
+                    old_value: Some("old".into()),
+                    new_value: Some("new".into()),
+                },
+                AuditLogChangeView {
+                    key: "color".into(),
+                    old_value: Some("0".into()),
+                    new_value: Some("16711680".into()),
+                },
+                AuditLogChangeView {
+                    key: "hoist".into(),
+                    old_value: Some("false".into()),
+                    new_value: Some("true".into()),
+                },
+                AuditLogChangeView {
+                    key: "permissions".into(),
+                    old_value: Some("[\"8\",\"16\"]".into()),
+                    new_value: Some("[]".into()),
+                },
+                AuditLogChangeView {
+                    key: "topic".into(),
+                    old_value: None,
+                    new_value: Some("hello".into()),
+                },
+            ]
+        );
+        assert_eq!(
+            entry.options.as_deref(),
+            Some("{\"channel_id\":\"3\",\"count\":\"5\"}")
+        );
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].method, "GET");
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/guilds/5/audit-logs?limit=50"
         );
         assert_eq!(requests[0].body, None);
     }
