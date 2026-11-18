@@ -19,6 +19,7 @@ enum VoiceParticipantAnnouncement {
 struct VoiceConnectionPanel: View {
     @Environment(AppModel.self) private var model
     @State private var camera = CameraCapture()
+    @State private var screen = ScreenCapture()
     var body: some View {
         let voice = model.voice
         if voice.isActive || voice.error != nil {
@@ -48,7 +49,10 @@ struct VoiceConnectionPanel: View {
                     if let channel = voice.channel, let guild = model.guild(owningChannel: channel) {
                         SoundboardPicker(guild: guild, channel: channel)
                     }
-                    CameraSection(camera: camera)
+                    VStack(alignment: .leading, spacing: 6) {
+                        CameraSection(camera: camera)
+                        ScreenSection(screen: screen)
+                    }
                 }
                 if let error = voice.error {
                     Text(error).font(.system(size: 11)).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
@@ -56,9 +60,20 @@ struct VoiceConnectionPanel: View {
             }
             .padding(.horizontal, 16).padding(.vertical, 8)
             .accessibilityElement(children: .contain)
-            .task { camera.refreshDevices() }
-            .onChange(of: voice.isActive) { _, active in if !active { camera.stop() } }
-            .onDisappear { camera.stop() }
+            .task {
+                camera.refreshDevices()
+                await screen.refreshSources()
+            }
+            .onChange(of: voice.isActive) { _, active in
+                if !active {
+                    camera.stop()
+                    screen.stop()
+                }
+            }
+            .onDisappear {
+                camera.stop()
+                screen.stop()
+            }
         }
     }
     private func name(_ user: Snowflake) -> String {
@@ -135,6 +150,70 @@ private struct CameraSection: View {
 
     private func toggle() {
         if camera.isRunning { camera.stop() } else { Task { await camera.start() } }
+    }
+}
+
+/// Screen-share toggle and local preview, shaped like the camera row above it so the two read as
+/// one group. The preview is local only: no frame is encoded or sent, because the core has no
+/// video transport yet. The section only exists inside a live call, so "no call" is structural.
+private struct ScreenSection: View {
+    let screen: ScreenCapture
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Button { toggle() } label: {
+                    Image(systemName: screen.isRunning ? "rectangle.fill.on.rectangle.fill" : "rectangle.on.rectangle")
+                }
+                .buttonStyle(.borderless)
+                .help(screen.isRunning ? "Stop sharing the screen" : "Share a screen")
+                .accessibilityLabel(screen.isRunning ? "Stop sharing the screen" : "Share a screen")
+                .disabled(!screen.canStart)
+                Text("Screen").font(.system(size: 11))
+                Spacer(minLength: 0)
+                if screen.sources.count > 1 { picker }
+            }
+            if screen.isRunning {
+                ScreenPreview(frames: screen.frames)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 108)
+                    .accessibilityLabel("Local screen preview")
+            }
+            Text(status).font(.system(size: 11)).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var status: String {
+        switch screen.state {
+        case .idle: "Screen is not shared"
+        case .requestingPermission: "Waiting for screen recording permission"
+        case .denied: "Screen recording is not allowed. Allow PaneCord in System Settings, then relaunch."
+        case .noSource: "No screen or window to share."
+        case .running: "Screen is not sent yet"
+        case .failed(let message): message
+        }
+    }
+
+    private var picker: some View {
+        Menu {
+            Picker("Screen", selection: Binding(get: { screen.selectedID ?? "" },
+                                                set: { screen.select($0.isEmpty ? nil : $0) })) {
+                ForEach(screen.sources) { source in Text(source.name).tag(source.id) }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Image(systemName: "chevron.up.chevron.down").font(.system(size: 10))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Choose a screen or window")
+        .accessibilityLabel("Choose a screen or window")
+    }
+
+    private func toggle() {
+        if screen.isRunning { screen.stop() } else { Task { await screen.start() } }
     }
 }
 
