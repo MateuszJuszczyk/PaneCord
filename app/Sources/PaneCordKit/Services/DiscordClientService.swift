@@ -112,6 +112,15 @@ public protocol DiscordClientService: Sendable {
     /// Enable, disable or rename one rule. At least one field must be set.
     func modifyAutomodRule(guild: Snowflake, rule: Snowflake, enabled: Bool?, name: String?) async throws -> AutoModRule
     func deleteAutomodRule(guild: Snowflake, rule: Snowflake) async throws
+    /// Every scheduled event the guild has, in the order the core reports them.
+    func scheduledEvents(guild: Snowflake) async throws -> [ScheduledEvent]
+    /// Create one event. `draft.name`, `draft.start` and `draft.entityType` are required.
+    func createScheduledEvent(guild: Snowflake, draft: ScheduledEventDraft) async throws -> ScheduledEvent
+    /// Modify one event. A nil field is left unchanged.
+    func modifyScheduledEvent(guild: Snowflake, event: Snowflake, draft: ScheduledEventDraft) async throws -> ScheduledEvent
+    func deleteScheduledEvent(guild: Snowflake, event: Snowflake) async throws
+    /// Users who marked one event as interested.
+    func scheduledEventInterested(guild: Snowflake, event: Snowflake) async throws -> [User]
     func sendSticker(channel: Snowflake, sticker: Snowflake, nonce: String) async throws -> Message
 }
 
@@ -339,4 +348,9 @@ public extension DiscordClientService {
     func automodRules(guild: Snowflake) async throws -> [AutoModRule] { throw MessageSearchError.notImplemented }
     func modifyAutomodRule(guild: Snowflake, rule: Snowflake, enabled: Bool?, name: String?) async throws -> AutoModRule { throw MessageSearchError.notImplemented }
     func deleteAutomodRule(guild: Snowflake, rule: Snowflake) async throws { throw MessageSearchError.notImplemented }
+    func scheduledEvents(guild: Snowflake) async throws -> [ScheduledEvent] { throw MessageSearchError.notImplemented }
+    func createScheduledEvent(guild: Snowflake, draft: ScheduledEventDraft) async throws -> ScheduledEvent { throw MessageSearchError.notImplemented }
+    func modifyScheduledEvent(guild: Snowflake, event: Snowflake, draft: ScheduledEventDraft) async throws -> ScheduledEvent { throw MessageSearchError.notImplemented }
+    func deleteScheduledEvent(guild: Snowflake, event: Snowflake) async throws { throw MessageSearchError.notImplemented }
+    func scheduledEventInterested(guild: Snowflake, event: Snowflake) async throws -> [User] { throw MessageSearchError.notImplemented }
 }

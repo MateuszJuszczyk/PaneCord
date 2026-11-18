@@ -68,6 +68,7 @@ private struct SidebarMoreMenu: View {
         case bans(Snowflake)
         case audit(Snowflake)
         case automod(Snowflake)
+        case events(Snowflake)
         case roles(Snowflake)
         case emoji(Snowflake)
         case stickers(Snowflake)
@@ -78,6 +79,7 @@ private struct SidebarMoreMenu: View {
             case .bans(let id): "bans-\(id)"
             case .audit(let id): "audit-\(id)"
             case .automod(let id): "automod-\(id)"
+            case .events(let id): "events-\(id)"
             case .roles(let id): "roles-\(id)"
             case .emoji(let id): "emoji-\(id)"
             case .stickers(let id): "stickers-\(id)"
@@ -114,6 +116,7 @@ private struct SidebarMoreMenu: View {
                 Button("Banned Members…", systemImage: "hand.raised") { sheet = .bans(id) }
                 Button("Audit Log…", systemImage: "list.bullet.rectangle") { sheet = .audit(id) }
                 Button("AutoMod…", systemImage: "shield.checkerboard") { sheet = .automod(id) }
+                Button("Events…", systemImage: "calendar") { sheet = .events(id) }
                 Button("Roles…", systemImage: "shield.lefthalf.filled") { sheet = .roles(id) }
                 Button("Emoji…", systemImage: "face.smiling") { sheet = .emoji(id) }
                 Button("Stickers…", systemImage: "seal") { sheet = .stickers(id) }
@@ -175,6 +178,8 @@ private struct SidebarMoreMenu: View {
                 AuditLogView(guild: guild)
             case .automod(let guild):
                 AutoModerationView(guild: guild)
+            case .events(let guild):
+                ScheduledEventsView(guild: guild)
             case .roles(let guild):
                 RolesView(guild: guild)
             case .emoji(let guild):
