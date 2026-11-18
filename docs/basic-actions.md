@@ -1,6 +1,6 @@
 # Basic Discord actions
 
-Updated 2026-11-17. This batch closes the everyday account actions that were still
+Updated 2026-11-18. This batch closes the everyday account actions that were still
 missing from the Rust core. It is implemented and covered by offline tests; none of
 the routes below were exercised against a live account in this batch.
 
@@ -639,3 +639,88 @@ still produces no suggestion instead of a wrong glyph. `UnicodeEmojiCatalogueTes
 the absence of duplicate characters and shortcodes, the keyword and grapheme invariants,
 the category grouping and the prefix, substring, keyword and case-insensitive searches; the
 picker has not been checked visually.
+
+## Soundboard (2026-11-18)
+
+`pc_model::SoundboardSound` carries the id, an optional guild id, the name, an optional
+`volume`, optional `emoji_id` and `emoji_name`, `available` and an optional `user_id`.
+`pc-http` adds six calls:
+
+| Action | Route | Validation |
+|---|---|---|
+| Default sounds | `GET /soundboard-default-sounds` | none |
+| Guild sounds | `GET /guilds/{guild}/soundboard-sounds` | non-zero guild |
+| Create | `POST /guilds/{guild}/soundboard-sounds` | non-zero guild, name 1–32 control-free characters, `data:audio/…;base64,` payload, volume 0.0–1.0, emoji name ≤ 64 characters |
+| Modify | `PATCH /guilds/{guild}/soundboard-sounds/{sound}` | non-zero ids, supplied fields only, at least one field |
+| Delete | `DELETE /guilds/{guild}/soundboard-sounds/{sound}` | non-zero guild and sound |
+| Play | `POST /channels/{channel}/send-soundboard-sound` with `sound_id` | non-zero channel and sound |
+
+An audio payload gets its own `Error::InvalidAudio` variant rather than reusing
+`InvalidImage`: the value must start with `data:audio/`, carry a non-empty subtype and
+contain `;base64,`. A volume outside 0.0..=1.0 is `Error::InvalidChannelSettings`, and a
+modify call with no fields is the same error, both before the request.
+
+`pc-ffi` exposes all six as `default_soundboard_sounds`, `guild_soundboard_sounds`,
+`create_guild_soundboard_sound`, `modify_guild_soundboard_sound`,
+`delete_guild_soundboard_sound` and `send_soundboard_sound`, returning
+`SoundboardSoundView { id, guild_id, name, volume, emoji_id, emoji_name, available, user_id }`.
+The view drops the `Eq` derive the other view records carry because `volume` is an `f64`,
+matching `AttachmentView`.
+
+`DiscordClientService` gained the six methods with throwing defaults, and
+`CoreDiscordClient` maps the record into the app's `SoundboardSound`, which treats a missing
+guild id as one of Discord's defaults and a missing volume as full volume.
+`MockDiscordClient` seeds deterministic default and guild sounds, marks the third guild sound
+unavailable, layers create/modify/delete over the seeded world and records the last accepted
+play, rejecting an unavailable sound the way the core would.
+
+`SoundboardPicker` sits in the connected-voice panel and draws the default sounds followed by
+the guild's own as a grid; an unavailable sound stays visible, disabled and dimmed, and a play
+failure appears inline from `soundboardError`. The server menu opens **Soundboard…**, a sheet
+that lists only the guild's sounds with their volume and emoji, edits name, volume and emoji
+inline, deletes behind a confirmation and uploads a file. `SoundboardUpload` accepts MP3 and
+OGG up to 512 KB, checks the extension and size before reading, and builds the
+`data:audio/mpeg;base64,` or `data:audio/ogg;base64,` URI. `AppModel` caches the defaults and
+each guild's sounds in `defaultSoundboardSounds` and `soundboardSoundsByGuild`, folds create,
+modify and delete into that cache and surfaces failures through `soundboardError`, which the
+next success clears. The app's name validation requires 2–32 characters, so it is stricter
+than the core's non-empty 32-character cap. Playing a sound is the send request only; the app
+does not play it locally. `SoundboardTests` covers the seeds, the round-trip, the last play,
+the unavailable and unknown rejections, the file checks, the cache, the error path and the
+core projection; the grid and the sheet have not been checked visually, and nothing here was
+verified against a live account.
+
+## Application commands (2026-11-18)
+
+`pc_model::ApplicationCommand` carries the id, optional application and guild ids, name,
+description, `kind` (1 chat input, 2 user context, 3 message context) mapped to the wire field
+`type`, a list of `CommandOption`, `integration_types` and `contexts`. `CommandOption` carries
+name, description, `kind` (3 string through 11 attachment), `required`, nested options and
+`CommandChoice { name, value }`. Every optional or collection field defaults, so a minimal
+payload parses.
+
+`pc-http` adds three calls:
+
+| Action | Route | Validation |
+|---|---|---|
+| Global commands | `GET /applications/{application}/commands` | non-zero application |
+| Guild commands | `GET /applications/{application}/guilds/{guild}/commands` | non-zero application and guild |
+| Invoke | `POST /interactions` | non-zero application, channel and command, non-zero guild when supplied, options must be an array |
+
+The invocation body is a type-2 interaction: `application_id`, `channel_id`, `guild_id` only
+when a guild is supplied, and `data` with the command id, `type: 1` and the options array. A
+zero id is `Error::InvalidId` and a non-array options value is
+`Error::InvalidChannelSettings`, both before the transport. The call returns the raw response
+body, which the caller would render or ignore depending on the response type.
+
+`pc-ffi` exposes `global_application_commands`, `guild_application_commands` and
+`invoke_application_command`, projecting `ApplicationCommandView`, `CommandOptionView` and
+`CommandChoiceView`; a choice value is rendered as text, so a string loses its quotes and a
+number or boolean keeps its literal form. `invoke_application_command` takes the options as a
+JSON string because uniffi has no JSON type, and returns the response body as compact JSON; an
+unparseable string maps to `CoreError::InvalidState`.
+
+`DiscordClientService` gained no application-command method, so there is no Swift caller, no
+composer entry point and no rendered interaction response; the feature is core/bridge-only.
+Offline tests cover the wire contract of both lists, the invocation body with and without a
+guild, the rejections and the projection; nothing was verified against a live account.
