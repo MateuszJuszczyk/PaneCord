@@ -850,6 +850,88 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         stickerOverrides[guild] = list
     }
 
+    /// Discord's default sounds, available in every guild. Deterministic, so the picker
+    /// shows the same grid on every launch.
+    public func defaultSoundboardSounds() async throws -> [SoundboardSound] {
+        try await delay()
+        return Self.mockDefaultSounds.enumerated().map { index, entry in
+            SoundboardSound(id: 0x0F00_0000_0000_0001 &+ UInt64(index), guildID: nil,
+                            name: entry.name, emojiName: entry.emoji, isDefault: true)
+        }
+    }
+
+    /// Deterministic per-guild sounds. The third one is unavailable so the picker's
+    /// disabled state is exercised without a live account.
+    public func guildSoundboardSounds(guild: Snowflake) async throws -> [SoundboardSound] {
+        try await delay()
+        guard world.channels[guild] != nil else { throw DiscordServiceError.unknownChannel }
+        return soundboardSounds(guild: guild)
+    }
+
+    /// Sound mutations layered over the seeded world, so an upload, rename or delete stays
+    /// observable through `guildSoundboardSounds`.
+    private var soundboardOverrides: [Snowflake: [SoundboardSound]] = [:]
+    private var nextSoundboardID: Snowflake = 0x0F00_0000_0000_0101
+    /// The last sound `sendSoundboardSound` accepted, so a test can observe a play.
+    public private(set) var lastPlayedSound: (channel: Snowflake, sound: Snowflake)?
+    private func soundboardSounds(guild: Snowflake) -> [SoundboardSound] {
+        if let override = soundboardOverrides[guild] { return override }
+        return Self.mockGuildSounds.enumerated().map { index, entry in
+            SoundboardSound(id: guild &+ UInt64(300 + index), guildID: guild, name: entry.name,
+                            volume: index == 1 ? 0.8 : 1, emojiName: entry.emoji,
+                            available: index != 2)
+        }
+    }
+    public func createGuildSoundboardSound(guild: Snowflake, name: String, sound: String, volume: Double?, emojiName: String?) async throws -> SoundboardSound {
+        try await delay()
+        guard guild != 0, world.channels[guild] != nil, !name.isEmpty, !sound.isEmpty else {
+            throw DiscordServiceError.unknownChannel
+        }
+        nextSoundboardID += 1
+        let created = SoundboardSound(id: nextSoundboardID, guildID: guild, name: name,
+                                      volume: volume ?? 1, emojiName: emojiName)
+        soundboardOverrides[guild] = soundboardSounds(guild: guild) + [created]
+        return created
+    }
+    public func modifyGuildSoundboardSound(guild: Snowflake, sound: Snowflake, name: String?, volume: Double?, emojiName: String?) async throws -> SoundboardSound {
+        try await delay()
+        guard guild != 0, sound != 0, world.channels[guild] != nil,
+              name != nil || volume != nil || emojiName != nil else {
+            throw DiscordServiceError.unknownChannel
+        }
+        var list = soundboardSounds(guild: guild)
+        guard let index = list.firstIndex(where: { $0.id == sound }) else { throw DiscordServiceError.unknownChannel }
+        if let name { list[index].name = name }
+        if let volume { list[index].volume = volume }
+        if let emojiName { list[index].emojiName = emojiName }
+        soundboardOverrides[guild] = list
+        return list[index]
+    }
+    public func deleteGuildSoundboardSound(guild: Snowflake, sound: Snowflake) async throws {
+        try await delay()
+        guard guild != 0, sound != 0, world.channels[guild] != nil else { throw DiscordServiceError.unknownChannel }
+        var list = soundboardSounds(guild: guild)
+        guard let index = list.firstIndex(where: { $0.id == sound }) else { throw DiscordServiceError.unknownChannel }
+        list.remove(at: index)
+        soundboardOverrides[guild] = list
+    }
+    /// A play is recorded only for a sound the guild can actually use, so an unavailable
+    /// sound fails the way the core would.
+    public func sendSoundboardSound(channel: Snowflake, sound: Snowflake) async throws {
+        try await delay()
+        guard channel != 0, sound != 0 else { throw DiscordServiceError.unknownChannel }
+        guard let guild = world.channels.first(where: { $0.value.contains { $0.id == channel } })?.key else {
+            throw DiscordServiceError.unknownChannel
+        }
+        let defaults = try await defaultSoundboardSounds()
+        let guildSounds = try await guildSoundboardSounds(guild: guild)
+        guard let match = (defaults + guildSounds).first(where: { $0.id == sound }) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        guard match.available else { throw DiscordServiceError.sendFailed("That sound is unavailable.") }
+        lastPlayedSound = (channel, sound)
+    }
+
     /// Deterministic per-guild AutoModeration rules: a keyword rule that is on, a mention
     /// spam rule that is off and a keyword-preset rule.
     public func automodRules(guild: Snowflake) async throws -> [AutoModRule] {
@@ -1037,6 +1119,12 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
 
     private static let mockEmojiNames = ["blob", "wave", "party", "rust", "sparkle", "cat"]
     private static let mockStickerNames = ["Wave", "Rustacean", "Ship It"]
+    private static let mockDefaultSounds: [(name: String, emoji: String)] = [
+        ("Bass Drop", "🎵"), ("Drum", "🥁"), ("Gasp", "😮"), ("Snore", "😴"),
+    ]
+    private static let mockGuildSounds: [(name: String, emoji: String)] = [
+        ("Airhorn", "📢"), ("Bruh", "😐"), ("Crickets", "🦗"), ("Sad Trombone", "🎺"),
+    ]
 
     // MARK: Private
 

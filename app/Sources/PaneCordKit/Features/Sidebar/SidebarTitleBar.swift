@@ -73,6 +73,7 @@ private struct SidebarMoreMenu: View {
         case roles(Snowflake)
         case emoji(Snowflake)
         case stickers(Snowflake)
+        case soundboard(Snowflake)
         var id: String {
             switch self {
             case .group: "group"
@@ -85,6 +86,7 @@ private struct SidebarMoreMenu: View {
             case .roles(let id): "roles-\(id)"
             case .emoji(let id): "emoji-\(id)"
             case .stickers(let id): "stickers-\(id)"
+            case .soundboard(let id): "soundboard-\(id)"
             }
         }
     }
@@ -123,6 +125,7 @@ private struct SidebarMoreMenu: View {
                 Button("Roles…", systemImage: "shield.lefthalf.filled") { sheet = .roles(id) }
                 Button("Emoji…", systemImage: "face.smiling") { sheet = .emoji(id) }
                 Button("Stickers…", systemImage: "seal") { sheet = .stickers(id) }
+                Button("Soundboard…", systemImage: "speaker.wave.2") { sheet = .soundboard(id) }
                 // TODO(guild actions): invites, notification settings and leaving need core endpoints.
                 Button("Invite People", systemImage: "person.badge.plus") {}
                     .disabled(true).help("Not available yet")
@@ -191,6 +194,8 @@ private struct SidebarMoreMenu: View {
                 EmojiManagementView(guild: guild)
             case .stickers(let guild):
                 StickerManagementView(guild: guild)
+            case .soundboard(let guild):
+                SoundboardManagementView(guild: guild)
             }
         }
     }
