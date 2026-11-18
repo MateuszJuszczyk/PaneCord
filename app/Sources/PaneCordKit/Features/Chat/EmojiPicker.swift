@@ -115,18 +115,40 @@ struct EmojiPickerView: View {
     var guild: Snowflake?
     var onEmoji: (CustomEmoji) -> Void
     var onSticker: (Sticker) -> Void
+    /// Unicode emoji insert their character at the caret, the way a custom emoji inserts its token.
+    var onUnicodeEmoji: (String) -> Void
     /// Keeps the existing draft-only emoji-link conversion reachable from the same button.
     var onConvertLinks: (() -> Void)? = nil
     var canConvertLinks = true
     @State private var picker = EmojiPickerModel()
     @State private var query = ""
     @State private var tab = Tab.emoji
+    @State private var scope = Scope.server
     @State private var sending: Snowflake?
 
     enum Tab: Hashable { case emoji, stickers }
 
-    private var emojis: [CustomEmoji] { EmojiPickerFilter.emojis(picker.emojis, query: query) }
+    /// What the Emoji tab lists: the guild's custom emoji or one unicode category.
+    enum Scope: Hashable {
+        case server
+        case unicode(UnicodeEmoji.Category)
+
+        var category: UnicodeEmoji.Category? {
+            if case let .unicode(category) = self { return category }
+            return nil
+        }
+    }
+
+    private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var isSearching: Bool { !trimmedQuery.isEmpty }
+    private var serverEmojis: [CustomEmoji] { EmojiPickerFilter.emojis(picker.emojis, query: query) }
     private var stickers: [Sticker] { EmojiPickerFilter.stickers(picker.stickers, query: query) }
+    /// A search spans every category; otherwise the strip's selection decides.
+    private var unicodeEmojis: [UnicodeEmoji.Entry] {
+        if isSearching { return UnicodeEmoji.search(trimmedQuery) }
+        guard let category = scope.category else { return [] }
+        return UnicodeEmoji.entries(in: category)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -158,31 +180,94 @@ struct EmojiPickerView: View {
     }
 
     @ViewBuilder private var content: some View {
-        if guild == nil {
-            placeholder("No custom emoji here", "Server emoji and stickers are available in servers.")
-        } else if picker.isLoading {
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                Text("Loading…").font(.callout).foregroundStyle(.secondary)
+        if tab == .emoji {
+            emojiContent
+        } else {
+            stickerContent
+        }
+    }
+
+    /// The Emoji tab: a category strip over the grid. The guild's custom emoji are the leading
+    /// category, and a search covers both them and the unicode catalogue.
+    @ViewBuilder private var emojiContent: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            categoryStrip
+            emojiGrid
+        }
+    }
+
+    private var categoryStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 2) {
+                categoryButton(.server, title: "Server", systemImage: "person.2")
+                ForEach(UnicodeEmoji.Category.allCases) { category in
+                    categoryButton(.unicode(category), title: category.title, systemImage: category.systemImage)
+                }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if tab == .emoji {
-            if emojis.isEmpty {
-                placeholder(query.isEmpty ? "No emoji" : "No matches", query.isEmpty ? "This server has no custom emoji." : "Try another name.")
+            .padding(.vertical, 1)
+        }
+    }
+
+    private func categoryButton(_ value: Scope, title: String, systemImage: String) -> some View {
+        let selected = scope == value && !isSearching
+        return Button {
+            scope = value
+            query = ""
+        } label: {
+            Image(systemName: systemImage)
+                .font(.system(size: 13))
+                .foregroundStyle(selected ? Color.primary : Color.secondary)
+                .frame(width: 28, height: 22)
+                .background(selected ? Color.secondary.opacity(0.18) : Color.clear, in: .rect(cornerRadius: 5))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(title)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    @ViewBuilder private var emojiGrid: some View {
+        if isSearching {
+            if serverEmojis.isEmpty && unicodeEmojis.isEmpty {
+                placeholder("No matches", "Try another name or keyword.")
             } else {
                 ScrollView {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 34), spacing: 4)], spacing: 4) {
-                        ForEach(emojis, id: \.id) { emoji in
-                            Button { onEmoji(emoji) } label: { EmojiCell(emoji: emoji) }
-                                .buttonStyle(.plain)
-                                .disabled(!emoji.available)
-                                .help(emoji.available ? ":\(emoji.name):" : ":\(emoji.name): is unavailable")
-                                .accessibilityLabel(emoji.available ? "Emoji \(emoji.name)" : "Emoji \(emoji.name), unavailable")
-                        }
+                        ForEach(serverEmojis, id: \.id) { emoji in customEmojiButton(emoji) }
+                        ForEach(unicodeEmojis) { entry in unicodeEmojiButton(entry) }
                     }
                     .padding(.vertical, 2)
                 }
             }
+        } else if let category = scope.category {
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 34), spacing: 4)], spacing: 4) {
+                    ForEach(UnicodeEmoji.entries(in: category)) { entry in unicodeEmojiButton(entry) }
+                }
+                .padding(.vertical, 2)
+            }
+        } else if guild == nil {
+            placeholder("No custom emoji here", "Server emoji and stickers are available in servers.")
+        } else if picker.isLoading {
+            loading
+        } else if serverEmojis.isEmpty {
+            placeholder("No emoji", "This server has no custom emoji.")
+        } else {
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 34), spacing: 4)], spacing: 4) {
+                    ForEach(serverEmojis, id: \.id) { emoji in customEmojiButton(emoji) }
+                }
+                .padding(.vertical, 2)
+            }
+        }
+    }
+
+    @ViewBuilder private var stickerContent: some View {
+        if guild == nil {
+            placeholder("No custom emoji here", "Server emoji and stickers are available in servers.")
+        } else if picker.isLoading {
+            loading
         } else if stickers.isEmpty {
             placeholder(query.isEmpty ? "No stickers" : "No matches", query.isEmpty ? "This server has no stickers." : "Try another name.")
         } else {
@@ -199,6 +284,29 @@ struct EmojiPickerView: View {
                 .padding(.vertical, 2)
             }
         }
+    }
+
+    private var loading: some View {
+        HStack(spacing: 8) {
+            ProgressView().controlSize(.small)
+            Text("Loading…").font(.callout).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func customEmojiButton(_ emoji: CustomEmoji) -> some View {
+        Button { onEmoji(emoji) } label: { EmojiCell(emoji: emoji) }
+            .buttonStyle(.plain)
+            .disabled(!emoji.available)
+            .help(emoji.available ? ":\(emoji.name):" : ":\(emoji.name): is unavailable")
+            .accessibilityLabel(emoji.available ? "Emoji \(emoji.name)" : "Emoji \(emoji.name), unavailable")
+    }
+
+    private func unicodeEmojiButton(_ entry: UnicodeEmoji.Entry) -> some View {
+        Button { onUnicodeEmoji(entry.character) } label: { UnicodeEmojiCell(character: entry.character) }
+            .buttonStyle(.plain)
+            .help(":\(entry.name):")
+            .accessibilityLabel("Emoji \(entry.name)")
     }
 
     private func placeholder(_ title: String, _ description: String) -> some View {
@@ -238,6 +346,16 @@ private struct EmojiCell: View {
         .frame(width: 34, height: 34)
         .opacity(emoji.available ? 1 : 0.35)
         .contentShape(Rectangle())
+    }
+}
+
+private struct UnicodeEmojiCell: View {
+    var character: String
+    var body: some View {
+        Text(character)
+            .font(.system(size: 22))
+            .frame(width: 34, height: 34)
+            .contentShape(Rectangle())
     }
 }
 
