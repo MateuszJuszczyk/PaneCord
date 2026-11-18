@@ -1064,6 +1064,24 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
                         actionTitles: ["Block message"]),
         ]
     }
+    /// A created rule joins the guild's list, so a create stays observable through
+    /// `automodRules`.
+    private var nextAutoModRuleID: Snowflake = 0x0A10
+    public func createAutoModRule(_ draft: AutoModRuleDraft, guild: Snowflake) async throws -> AutoModRule {
+        try await delay()
+        guard guild != 0, world.channels[guild] != nil else { throw DiscordServiceError.unknownChannel }
+        let rule = AutoModRule(
+            id: guild &+ nextAutoModRuleID, name: draft.name, enabled: draft.enabled,
+            eventType: draft.eventType, triggerType: draft.triggerType,
+            keywordCount: draft.keywords.count + draft.regexPatterns.count + draft.presets.count,
+            mentionLimit: draft.mentionLimit, actionTitles: draft.actionTitles,
+            exemptRoleCount: draft.exemptRoles.count, exemptChannelCount: draft.exemptChannels.count)
+        nextAutoModRuleID += 1
+        var list = moderationRules(guild: guild)
+        list.append(rule)
+        autoModOverrides[guild] = list
+        return rule
+    }
     public func modifyAutomodRule(guild: Snowflake, rule: Snowflake, enabled: Bool?, name: String?) async throws -> AutoModRule {
         try await delay()
         guard guild != 0, rule != 0, enabled != nil || name != nil, world.channels[guild] != nil else {

@@ -124,6 +124,8 @@ public protocol DiscordClientService: Sendable {
     func guildStickers(guild: Snowflake) async throws -> [Sticker]
     /// Every AutoModeration rule the guild has, in the order the core reports them.
     func automodRules(guild: Snowflake) async throws -> [AutoModRule]
+    /// Create one rule. `draft.validationFailure` must be nil.
+    func createAutoModRule(_ draft: AutoModRuleDraft, guild: Snowflake) async throws -> AutoModRule
     /// Enable, disable or rename one rule. At least one field must be set.
     func modifyAutomodRule(guild: Snowflake, rule: Snowflake, enabled: Bool?, name: String?) async throws -> AutoModRule
     func deleteAutomodRule(guild: Snowflake, rule: Snowflake) async throws
@@ -394,6 +396,7 @@ public extension DiscordClientService {
     func guildStickers(guild: Snowflake) async throws -> [Sticker] { [] }
     func sendSticker(channel: Snowflake, sticker: Snowflake, nonce: String) async throws -> Message { throw MessageSearchError.notImplemented }
     func automodRules(guild: Snowflake) async throws -> [AutoModRule] { throw MessageSearchError.notImplemented }
+    func createAutoModRule(_ draft: AutoModRuleDraft, guild: Snowflake) async throws -> AutoModRule { throw MessageSearchError.notImplemented }
     func modifyAutomodRule(guild: Snowflake, rule: Snowflake, enabled: Bool?, name: String?) async throws -> AutoModRule { throw MessageSearchError.notImplemented }
     func deleteAutomodRule(guild: Snowflake, rule: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func scheduledEvents(guild: Snowflake) async throws -> [ScheduledEvent] { throw MessageSearchError.notImplemented }

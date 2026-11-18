@@ -557,6 +557,12 @@ public final class AppModel {
         (rolesByGuild[guild] ?? []).filter { $0.id != guild && !$0.isManaged }
     }
 
+    /// Roles an AutoModeration rule can exempt: everything except @everyone, which carries
+    /// the guild ID and is not a member.
+    public func exemptableRoles(guild: Snowflake) -> [Role] {
+        (rolesByGuild[guild] ?? []).filter { $0.id != guild }
+    }
+
     /// Reads one guild's AutoModeration rules and caches them. The sheet calls this on every
     /// open, so a rule changed elsewhere shows up instead of a stale list.
     public func loadAutoModRules(guild: Snowflake) async {
@@ -567,6 +573,22 @@ public final class AppModel {
         do {
             autoModRulesByGuild[guild] = try await service.automodRules(guild: guild)
             autoModError = nil
+        } catch {
+            autoModError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// Creates one rule and folds it into the cache. A failure surfaces through
+    /// `autoModError` and leaves the cached list untouched.
+    public func createAutoModRule(_ draft: AutoModRuleDraft, guild: Snowflake) async {
+        guard guild != 0 else {
+            autoModError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        do {
+            let rule = try await service.createAutoModRule(draft, guild: guild)
+            autoModError = nil
+            autoModRulesByGuild[guild, default: []].append(rule)
         } catch {
             autoModError = ServiceErrorMessage.text(error)
         }
