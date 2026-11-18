@@ -20,6 +20,7 @@ struct ChannelEditView: View {
     @State private var saving = false
     @State private var error: String?
     @State private var showingPermissions = false
+    @State private var showingWebhooks = false
 
     /// Discord only accepts these cooldowns, in seconds.
     private static let slowmodeChoices = [0, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 21600]
@@ -107,6 +108,9 @@ struct ChannelEditView: View {
                     Button("Permissions…") { showingPermissions = true }
                         .disabled(saving)
                         .help("Edit this channel's role and member overwrites")
+                    Button(LocalizedString.string("sidebar.webhooks.open")) { showingWebhooks = true }
+                        .disabled(saving || !isTextLike)
+                        .help(LocalizedString.string("sidebar.webhooks.openHelp"))
                 }
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -120,6 +124,11 @@ struct ChannelEditView: View {
         .sheet(isPresented: $showingPermissions) {
             if case .edit(let channel) = mode {
                 ChannelPermissionsView(channel: channel)
+            }
+        }
+        .sheet(isPresented: $showingWebhooks) {
+            if case .edit(let channel) = mode {
+                WebhooksView(channel: channel)
             }
         }
     }

@@ -931,6 +931,64 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     }
     public func requestMembers(guild: Snowflake) async throws { try await delay() }
 
+    /// The channel the seeded webhooks belong to: the first text channel of the first guild.
+    private var webhookChannel: Snowflake? {
+        guard let guild = world.nodes.first?.allGuilds.first?.id else { return nil }
+        return (world.channels[guild] ?? []).first { $0.kind == .text }?.id
+    }
+
+    /// Webhook mutations layered over the seeded pair, so a create or delete stays
+    /// observable through `channelWebhooks`.
+    private var webhookOverrides: [Snowflake: [Webhook]] = [:]
+    private var nextWebhookID: Snowflake = 0x0D00_0000_0000_0101
+    private func webhooks(channel: Snowflake) -> [Webhook] {
+        if let override = webhookOverrides[channel] { return override }
+        guard channel == webhookChannel else { return [] }
+        return Self.mockWebhookNames.enumerated().map { index, name in
+            Webhook(id: 0x0D00_0000_0000_0001 &+ UInt64(index), name: name, channelID: channel,
+                    token: "mock-webhook-token-\(index)",
+                    avatarURL: MockMedia.url("emoji", String(name.prefix(1)),
+                                             ["hue": "\(Double(index) / 3)", "animated": "0"]),
+                    owner: world.me)
+        }
+    }
+    /// The channel whose webhook list holds `webhook`, so a delete targets the channel
+    /// the sheet was opened for.
+    private func webhookOwner(_ webhook: Snowflake) -> Snowflake? {
+        if let channel = webhookOverrides.first(where: { $0.value.contains { $0.id == webhook } })?.key {
+            return channel
+        }
+        guard let channel = webhookChannel, webhooks(channel: channel).contains(where: { $0.id == webhook }) else {
+            return nil
+        }
+        return channel
+    }
+    private func knownChannel(_ channel: Snowflake) -> Bool {
+        world.channels.values.contains { $0.contains { $0.id == channel } }
+    }
+    public func channelWebhooks(channel: Snowflake) async throws -> [Webhook] {
+        try await delay()
+        guard channel != 0, knownChannel(channel) else { throw DiscordServiceError.unknownChannel }
+        return webhooks(channel: channel)
+    }
+    public func createChannelWebhook(channel: Snowflake, name: String, avatar: String?) async throws -> Webhook {
+        try await delay()
+        guard channel != 0, knownChannel(channel), !name.isEmpty else { throw DiscordServiceError.unknownChannel }
+        nextWebhookID += 1
+        let webhook = Webhook(id: nextWebhookID, name: name, channelID: channel,
+                              token: "mock-webhook-token-\(nextWebhookID)",
+                              avatarURL: avatar == nil ? nil
+                                  : MockMedia.url("emoji", String(name.prefix(1)), ["hue": "0.5", "animated": "0"]),
+                              owner: world.me)
+        webhookOverrides[channel] = webhooks(channel: channel) + [webhook]
+        return webhook
+    }
+    public func deleteWebhook(_ webhook: Snowflake) async throws {
+        try await delay()
+        guard webhook != 0, let channel = webhookOwner(webhook) else { throw DiscordServiceError.unknownChannel }
+        webhookOverrides[channel] = webhooks(channel: channel).filter { $0.id != webhook }
+    }
+
     /// Deterministic per-guild emoji. The third one is unavailable so the picker's
     /// disabled state is exercised without a live account.
     public func guildEmojis(guild: Snowflake) async throws -> [CustomEmoji] {
@@ -1523,6 +1581,7 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
 
     private static let mockEmojiNames = ["blob", "wave", "party", "rust", "sparkle", "cat"]
     private static let mockStickerNames = ["Wave", "Rustacean", "Ship It"]
+    private static let mockWebhookNames = ["Build bot", "Release notes"]
     private static let mockDefaultSounds: [(name: String, emoji: String)] = [
         ("Bass Drop", "🎵"), ("Drum", "🥁"), ("Gasp", "😮"), ("Snore", "😴"),
     ]

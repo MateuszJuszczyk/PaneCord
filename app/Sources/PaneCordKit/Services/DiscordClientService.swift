@@ -121,6 +121,11 @@ public protocol DiscordClientService: Sendable {
     /// Create or replace one channel permission overwrite.
     func setChannelPermissionOverwrite(channel: Snowflake, target: Snowflake, isRole: Bool, allow: UInt64, deny: UInt64) async throws
     func deleteChannelPermissionOverwrite(channel: Snowflake, target: Snowflake) async throws
+    /// The webhooks a channel owns. The token is a credential and is never logged.
+    func channelWebhooks(channel: Snowflake) async throws -> [Webhook]
+    /// Create one channel webhook. `avatar` is a base64 data URI.
+    func createChannelWebhook(channel: Snowflake, name: String, avatar: String?) async throws -> Webhook
+    func deleteWebhook(_ webhook: Snowflake) async throws
     func setPresence(status: PresenceStatus, customStatus: String?) async throws
     func requestMembers(guild: Snowflake) async throws
     /// Guild custom emoji for the picker, including unavailable ones.
@@ -259,6 +264,9 @@ public extension DiscordClientService {
     func channelPermissionOverwrites(channel: Snowflake) async throws -> [PermissionOverwrite] { throw MessageSearchError.notImplemented }
     func setChannelPermissionOverwrite(channel: Snowflake, target: Snowflake, isRole: Bool, allow: UInt64, deny: UInt64) async throws { throw MessageSearchError.notImplemented }
     func deleteChannelPermissionOverwrite(channel: Snowflake, target: Snowflake) async throws { throw MessageSearchError.notImplemented }
+    func channelWebhooks(channel: Snowflake) async throws -> [Webhook] { throw MessageSearchError.notImplemented }
+    func createChannelWebhook(channel: Snowflake, name: String, avatar: String?) async throws -> Webhook { throw MessageSearchError.notImplemented }
+    func deleteWebhook(_ webhook: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func accountPresentation() async -> AccountPresentation? { nil }
     func userSettings() async -> UserSettings? { nil }
     func knownUsers(ids: [Snowflake]) async -> [User] { [] }
@@ -464,6 +472,34 @@ public extension DiscordClientService {
     func revokeSession(_ session: String) async throws { throw MessageSearchError.notImplemented }
     func authorizedApplications() async throws -> [AuthorizedApplication] { throw MessageSearchError.notImplemented }
     func revokeAuthorizedApplication(_ application: Snowflake) async throws { throw MessageSearchError.notImplemented }
+}
+
+/// One channel webhook. `token` is a credential: it is carried so the UI can build a
+/// webhook URL, and must never be logged or shown unmasked.
+public struct Webhook: Identifiable, Hashable, Sendable {
+    public var id: Snowflake
+    /// Empty when Discord reports no name.
+    public var name: String
+    /// The channel the webhook posts into.
+    public var channelID: Snowflake
+    public var token: String?
+    public var avatarURL: URL?
+    /// The user that created the webhook, when Discord reports one.
+    public var owner: User?
+    /// Set when an application owns the webhook instead of a user.
+    public var applicationID: Snowflake?
+    public init(id: Snowflake, name: String, channelID: Snowflake, token: String? = nil,
+                avatarURL: URL? = nil, owner: User? = nil, applicationID: Snowflake? = nil) {
+        self.id = id; self.name = name; self.channelID = channelID; self.token = token
+        self.avatarURL = avatarURL; self.owner = owner; self.applicationID = applicationID
+    }
+
+    /// The token with everything but its last four characters replaced, so a screenshot
+    /// or a shared screen does not leak it. Nil when Discord reported no token.
+    public var maskedToken: String? {
+        guard let token, !token.isEmpty else { return nil }
+        return String(repeating: "•", count: max(4, token.count - 4)) + token.suffix(4)
+    }
 }
 
 /// One place the account is signed in. The id is an opaque hash, not a snowflake.

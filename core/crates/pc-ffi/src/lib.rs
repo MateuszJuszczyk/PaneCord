@@ -650,6 +650,38 @@ pub struct MemberRole {
     pub mentionable: Option<bool>,
     pub managed: Option<bool>,
 }
+/// One channel webhook. `token` is a credential: it is carried so the UI can build a
+/// webhook URL, and must never be logged or shown unmasked.
+#[derive(Clone, uniffi::Record)]
+pub struct WebhookView {
+    pub id: u64,
+    /// Empty when Discord reports no name.
+    pub name: String,
+    /// The channel the webhook posts into.
+    pub channel_id: u64,
+    pub token: Option<String>,
+    /// None when the webhook has no avatar.
+    pub avatar_url: Option<String>,
+    /// The user that created the webhook, when Discord reports one.
+    pub user: Option<AccountUser>,
+    /// Set when an application owns the webhook instead of a user.
+    pub application_id: Option<u64>,
+}
+pub(crate) fn project_webhook(value: &pc_http::Webhook) -> WebhookView {
+    WebhookView {
+        id: value.id.0,
+        name: value.name.clone().unwrap_or_default(),
+        channel_id: value.channel_id.map(|id| id.0).unwrap_or_default(),
+        token: value.token.clone(),
+        avatar_url: value
+            .avatar
+            .as_deref()
+            .filter(|hash| asset_hash(hash))
+            .and_then(|hash| avatar_url(value.id.0, Some(hash))),
+        user: value.user.clone().map(AccountUser::from),
+        application_id: value.application_id.map(|id| id.0),
+    }
+}
 #[derive(Clone, uniffi::Record)]
 pub struct InvitePreview {
     pub code: String,
@@ -3377,6 +3409,49 @@ impl PaneClient {
         let changes = self.hub.clone();
         rt().spawn(async move {
             rest.delete_channel_permission_overwrite(channel, target)
+                .await
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// The webhooks a channel owns. The token is a credential and is never logged.
+    pub async fn channel_webhooks(&self, channel: u64) -> Result<Vec<WebhookView>, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.channel_webhooks(channel)
+                .await
+                .map(|webhooks| webhooks.iter().map(project_webhook).collect())
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Create one channel webhook. `avatar` is a base64 data URI.
+    pub async fn create_channel_webhook(
+        &self,
+        channel: u64,
+        name: String,
+        avatar: Option<String>,
+    ) -> Result<WebhookView, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.create_channel_webhook(channel, name, avatar)
+                .await
+                .map(|webhook| project_webhook(&webhook))
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Delete one webhook.
+    pub async fn delete_webhook(&self, webhook: u64) -> Result<(), CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.delete_webhook(webhook)
                 .await
                 .map_err(|error| rest_error(error, &changes))
         })
@@ -6937,6 +7012,101 @@ mod tests {
             requests[2].url,
             "https://discord.com/api/v9/guilds/5/stickers/77"
         );
+    }
+    struct WebhookWriteHttp {
+        requests: std::sync::Mutex<Vec<HttpRequest>>,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for WebhookWriteHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            let body = if request.method == "DELETE" {
+                "{}".to_string()
+            } else if request.method == "GET" {
+                r#"[{"id":"77","name":"Build bot","channel_id":"10","token":"abc123","avatar":"a1b2c3","user":{"id":"2","username":"two","global_name":"Two"},"application_id":"9"}]"#
+                    .to_string()
+            } else {
+                r#"{"id":"77","name":"Build bot","channel_id":"10","token":"abc123"}"#.to_string()
+            };
+            self.requests.lock().unwrap().push(request);
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: body.into_bytes(),
+            })
+        }
+    }
+    #[tokio::test]
+    async fn channel_webhook_routes_project_the_response_and_map_errors() {
+        let http = Arc::new(WebhookWriteHttp {
+            requests: std::sync::Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        let listed = client.channel_webhooks(10).await.unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, 77);
+        assert_eq!(listed[0].name, "Build bot");
+        assert_eq!(listed[0].channel_id, 10);
+        assert_eq!(listed[0].token.as_deref(), Some("abc123"));
+        assert_eq!(
+            listed[0].avatar_url.as_deref(),
+            Some("https://cdn.discordapp.com/avatars/77/a1b2c3.webp?size=128")
+        );
+        assert_eq!(listed[0].user.as_ref().map(|u| u.id), Some(2));
+        assert_eq!(listed[0].application_id, Some(9));
+        let created = client
+            .create_channel_webhook(10, "Build bot".into(), None)
+            .await
+            .unwrap();
+        assert_eq!(created.id, 77);
+        assert_eq!(created.token.as_deref(), Some("abc123"));
+        assert_eq!(created.avatar_url, None);
+        client.delete_webhook(77).await.unwrap();
+        assert!(matches!(
+            client.create_channel_webhook(10, String::new(), None).await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        assert!(matches!(
+            client.channel_webhooks(0).await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        assert!(matches!(
+            client.delete_webhook(0).await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(
+            requests.len(),
+            3,
+            "rejected input never reaches the transport"
+        );
+        assert_eq!(requests[0].method, "GET");
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/channels/10/webhooks"
+        );
+        assert_eq!(requests[1].method, "POST");
+        assert_eq!(
+            requests[1].url,
+            "https://discord.com/api/v9/channels/10/webhooks"
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[1].body.as_ref().unwrap())
+                .unwrap(),
+            serde_json::json!({"name":"Build bot"})
+        );
+        assert_eq!(requests[2].method, "DELETE");
+        assert_eq!(requests[2].url, "https://discord.com/api/v9/webhooks/77");
     }
     struct RoleWriteHttp {
         requests: std::sync::Mutex<Vec<HttpRequest>>,

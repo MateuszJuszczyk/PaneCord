@@ -863,6 +863,23 @@ extension CoreDiscordClient {
         guard channel != 0, target != 0 else { throw DiscordServiceError.unknownChannel }
         try await client.deleteChannelPermissionOverwrite(channel: channel, target: target)
     }
+    public func channelWebhooks(channel: Snowflake) async throws -> [Webhook] {
+        guard channel != 0 else { throw DiscordServiceError.unknownChannel }
+        return try await client.channelWebhooks(channel: channel).map(Self.webhook)
+    }
+    public func createChannelWebhook(channel: Snowflake, name: String, avatar: String?) async throws -> Webhook {
+        guard channel != 0, !name.isEmpty else { throw DiscordServiceError.unknownChannel }
+        return Self.webhook(try await client.createChannelWebhook(channel: channel, name: name, avatar: avatar))
+    }
+    public func deleteWebhook(_ webhook: Snowflake) async throws {
+        guard webhook != 0 else { throw DiscordServiceError.unknownChannel }
+        try await client.deleteWebhook(webhook: webhook)
+    }
+    nonisolated static func webhook(_ value: WebhookView) -> Webhook {
+        Webhook(id: value.id, name: value.name, channelID: value.channelId, token: value.token,
+                avatarURL: value.avatarUrl.flatMap(URL.init(string:)),
+                owner: value.user.map(Self.user), applicationID: value.applicationId)
+    }
     public func setPresence(status: PresenceStatus, customStatus: String?) async throws {
         let wire: String
         switch status {

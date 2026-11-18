@@ -320,6 +320,27 @@
 "sidebar.title.soundboard" = "Soundboard…";
 "sidebar.title.discovery" = "Discovery…";
 "sidebar.title.templates" = "Templates…";
+
+/* Channel webhooks sheet */
+"sidebar.webhooks.open" = "Webhooks…";
+"sidebar.webhooks.openHelp" = "Manage this channel's webhooks";
+"sidebar.webhooks.title" = "Webhooks";
+"sidebar.webhooks.done" = "Done";
+"sidebar.webhooks.nameField" = "Webhook name";
+"sidebar.webhooks.create" = "Create";
+"sidebar.webhooks.creating" = "Creating…";
+"sidebar.webhooks.loading" = "Loading webhooks…";
+"sidebar.webhooks.empty" = "This channel has no webhooks yet.";
+"sidebar.webhooks.unnamed" = "Unnamed webhook";
+"sidebar.webhooks.showToken" = "Show token";
+"sidebar.webhooks.hideToken" = "Hide token";
+"sidebar.webhooks.delete" = "Delete";
+"sidebar.webhooks.deleteTitle" = "Delete %@?";
+"sidebar.webhooks.deleteTitleFallback" = "Delete webhook?";
+"sidebar.webhooks.deleteDetail" = "Anything posting through this webhook stops working. This cannot be undone.";
+"sidebar.webhooks.cancel" = "Cancel";
+"sidebar.webhooks.nameEmpty" = "A webhook needs a name.";
+"sidebar.webhooks.nameTooLong" = "A webhook name can be at most 80 characters.";
 "sidebar.title.invitePeople" = "Invite People";
 "sidebar.title.notificationSettings" = "Notification Settings";
 "sidebar.title.notAvailableYet" = "Not available yet";
