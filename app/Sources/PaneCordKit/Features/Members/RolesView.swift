@@ -21,31 +21,37 @@ struct RolesView: View {
 
     /// A small fixed palette. A nil colour clears the role back to the default.
     private static let palette: [(name: String, color: UInt32?)] = [
-        ("Default", nil), ("Red", 0xF2_3F43), ("Orange", 0xE6_7E22), ("Yellow", 0xF0_B232),
-        ("Green", 0x23_A55A), ("Teal", 0x1A_BC9C), ("Blue", 0x58_65F2), ("Purple", 0x9B_59B6),
-        ("Pink", 0xEB_459E),
+        (LocalizedString.string("members.roles.color.default"), nil),
+        (LocalizedString.string("members.roles.color.red"), 0xF2_3F43),
+        (LocalizedString.string("members.roles.color.orange"), 0xE6_7E22),
+        (LocalizedString.string("members.roles.color.yellow"), 0xF0_B232),
+        (LocalizedString.string("members.roles.color.green"), 0x23_A55A),
+        (LocalizedString.string("members.roles.color.teal"), 0x1A_BC9C),
+        (LocalizedString.string("members.roles.color.blue"), 0x58_65F2),
+        (LocalizedString.string("members.roles.color.purple"), 0x9B_59B6),
+        (LocalizedString.string("members.roles.color.pink"), 0xEB_459E),
     ]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Roles").font(.headline)
+                Text(LocalizedString.string("members.roles.title")).font(.headline)
                 Spacer()
-                Button("New Role", systemImage: "plus") { startCreating() }
+                Button(LocalizedString.string("members.roles.newRole"), systemImage: "plus") { startCreating() }
                     .controlSize(.small)
                     .disabled(loading || creating)
-                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(LocalizedString.string("members.roles.done")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
             Divider()
             if loading {
-                ProgressView("Loading roles…").frame(maxWidth: .infinity, alignment: .center)
+                ProgressView(LocalizedString.string("members.roles.loading")).frame(maxWidth: .infinity, alignment: .center)
             } else if !showsList {
-                Text(error ?? "This server has no roles yet.")
+                Text(error ?? LocalizedString.string("members.roles.empty"))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if error != nil {
-                    Button("Try Again") { retry += 1 }.controlSize(.small)
+                    Button(LocalizedString.string("members.roles.tryAgain")) { retry += 1 }.controlSize(.small)
                 }
             } else {
                 ScrollView {
@@ -61,7 +67,7 @@ struct RolesView: View {
             if let error, showsList {
                 HStack(spacing: 8) {
                     Text(error).font(.caption).foregroundStyle(.secondary)
-                    Button("Try Again") { retry += 1 }.controlSize(.small)
+                    Button(LocalizedString.string("members.roles.tryAgain")) { retry += 1 }.controlSize(.small)
                 }
             }
         }
@@ -69,16 +75,17 @@ struct RolesView: View {
         .frame(width: 460)
         .task(id: retry) { await load() }
         .confirmationDialog(
-            confirming.map { "Delete \($0.name)?" } ?? "Delete role?",
+            confirming.map { LocalizedString.string("members.roles.deleteTitle", $0.name) }
+                ?? LocalizedString.string("members.roles.deleteTitleFallback"),
             isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
             titleVisibility: .visible
         ) {
             if let role = confirming {
-                Button("Delete", role: .destructive) { delete(role) }
+                Button(LocalizedString.string("members.roles.delete"), role: .destructive) { delete(role) }
             }
-            Button("Cancel", role: .cancel) { confirming = nil }
+            Button(LocalizedString.string("members.roles.cancel"), role: .cancel) { confirming = nil }
         } message: {
-            Text("Members lose this role. This cannot be undone.")
+            Text(LocalizedString.string("members.roles.deleteDetail"))
         }
     }
 
@@ -93,13 +100,15 @@ struct RolesView: View {
 
     private var draftRow: some View {
         HStack(spacing: 8) {
-            TextField("New role name", text: $newName)
+            TextField(LocalizedString.string("members.roles.newNameField"), text: $newName)
                 .textFieldStyle(.roundedBorder)
                 .onSubmit { create() }
-            Button(savingNew ? "Creating…" : "Create") { create() }
+            Button(savingNew
+                   ? LocalizedString.string("members.roles.creating")
+                   : LocalizedString.string("members.roles.create")) { create() }
                 .controlSize(.small)
                 .disabled(savingNew || newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            Button("Cancel") { creating = false; newName = "" }
+            Button(LocalizedString.string("members.roles.cancel")) { creating = false; newName = "" }
                 .controlSize(.small)
         }
         .padding(.horizontal, 8)
@@ -115,20 +124,20 @@ struct RolesView: View {
                 .fill(role.color.map { Color(rgb: $0) } ?? Color.secondary)
                 .frame(width: 8, height: 8)
             if renaming == role.id {
-                TextField("Role name", text: $renameText)
+                TextField(LocalizedString.string("members.roles.nameField"), text: $renameText)
                     .textFieldStyle(.roundedBorder)
                     .frame(maxWidth: 200)
                     .onSubmit { commitRename(role) }
-                Button("Save") { commitRename(role) }.controlSize(.small)
-                Button("Cancel") { renaming = nil }.controlSize(.small)
+                Button(LocalizedString.string("members.roles.save")) { commitRename(role) }.controlSize(.small)
+                Button(LocalizedString.string("members.roles.cancel")) { renaming = nil }.controlSize(.small)
             } else {
                 Text(role.name)
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(role.color.map { Color(rgb: $0) } ?? .primary)
                     .lineLimit(1)
-                if role.isHoisted { badge("Hoisted") }
-                if role.isMentionable { badge("Mentionable") }
-                if role.isManaged { badge("Managed") }
+                if role.isHoisted { badge(LocalizedString.string("members.roles.badgeHoisted")) }
+                if role.isMentionable { badge(LocalizedString.string("members.roles.badgeMentionable")) }
+                if role.isManaged { badge(LocalizedString.string("members.roles.badgeManaged")) }
             }
             Spacer(minLength: 0)
             if recolorable && renaming != role.id {
@@ -136,29 +145,35 @@ struct RolesView: View {
                     Button { move(role, by: -1) } label: { Image(systemName: "chevron.up") }
                         .buttonStyle(.plain)
                         .disabled(busy != nil || !canMove(role, by: -1))
-                        .help("Move up")
+                        .help(LocalizedString.string("members.roles.moveUp"))
                     Button { move(role, by: 1) } label: { Image(systemName: "chevron.down") }
                         .buttonStyle(.plain)
                         .disabled(busy != nil || !canMove(role, by: 1))
-                        .help("Move down")
+                        .help(LocalizedString.string("members.roles.moveDown"))
                 }
                 Menu {
                     if editable {
-                        Button("Rename…", systemImage: "pencil") { beginRename(role) }
+                        Button(LocalizedString.string("members.roles.rename"), systemImage: "pencil") { beginRename(role) }
                     }
-                    Menu("Colour") {
+                    Menu(LocalizedString.string("members.roles.colourMenu")) {
                         ForEach(Self.palette, id: \.name) { entry in
                             Button(entry.name) { setColor(role, to: entry.color) }
                         }
                     }
                     if editable {
-                        Button(role.isHoisted ? "Remove Hoist" : "Hoist", systemImage: "arrow.up.to.line") {
+                        Button(role.isHoisted
+                               ? LocalizedString.string("members.roles.removeHoist")
+                               : LocalizedString.string("members.roles.hoist"),
+                               systemImage: "arrow.up.to.line") {
                             modify(role, hoist: !role.isHoisted)
                         }
-                        Button(role.isMentionable ? "Disable Mention" : "Allow Mention", systemImage: "at") {
+                        Button(role.isMentionable
+                               ? LocalizedString.string("members.roles.disableMention")
+                               : LocalizedString.string("members.roles.allowMention"),
+                               systemImage: "at") {
                             modify(role, mentionable: !role.isMentionable)
                         }
-                        Menu("Permissions") {
+                        Menu(LocalizedString.string("members.roles.permissionsMenu")) {
                             ForEach(PermissionFlag.all) { flag in
                                 Toggle(flag.name, isOn: Binding(
                                     get: { role.permissions & flag.bit != 0 },
@@ -167,7 +182,7 @@ struct RolesView: View {
                             }
                         }
                         Divider()
-                        Button("Delete", systemImage: "trash", role: .destructive) { confirming = role }
+                        Button(LocalizedString.string("members.roles.delete"), systemImage: "trash", role: .destructive) { confirming = role }
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle")
@@ -177,7 +192,7 @@ struct RolesView: View {
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .disabled(busy != nil)
-                .help("Role actions")
+                .help(LocalizedString.string("members.roles.actions"))
             }
         }
         .padding(.horizontal, 8)

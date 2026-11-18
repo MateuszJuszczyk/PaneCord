@@ -15,20 +15,20 @@ struct GuildTemplatesView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Templates").font(.headline)
+                Text(LocalizedString.string("members.templates.title")).font(.headline)
                 Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(LocalizedString.string("members.templates.done")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
             Divider()
             if loading {
-                ProgressView("Loading templates…").frame(maxWidth: .infinity, alignment: .center)
+                ProgressView(LocalizedString.string("members.templates.loading")).frame(maxWidth: .infinity, alignment: .center)
             } else if templates.isEmpty {
-                Text(model.templateError ?? "This server has no templates yet.")
+                Text(model.templateError ?? LocalizedString.string("members.templates.empty"))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if model.templateError != nil {
-                    Button("Try Again") { retry += 1 }.controlSize(.small)
+                    Button(LocalizedString.string("members.templates.tryAgain")) { retry += 1 }.controlSize(.small)
                 }
             } else {
                 ScrollView {
@@ -42,7 +42,7 @@ struct GuildTemplatesView: View {
                 if let error = model.templateError {
                     HStack(spacing: 8) {
                         Text(error).font(.caption).foregroundStyle(.secondary)
-                        Button("Try Again") { retry += 1 }.controlSize(.small)
+                        Button(LocalizedString.string("members.templates.tryAgain")) { retry += 1 }.controlSize(.small)
                     }
                 }
             }
@@ -58,16 +58,18 @@ struct GuildTemplatesView: View {
 
     private var createForm: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Create Server from Template").font(.subheadline.weight(.semibold))
-            TextField("Template code", text: $code)
+            Text(LocalizedString.string("members.templates.createSection")).font(.subheadline.weight(.semibold))
+            TextField(LocalizedString.string("members.templates.codeField"), text: $code)
                 .textFieldStyle(.roundedBorder)
                 .onSubmit { create() }
-            TextField("Server name", text: $name)
+            TextField(LocalizedString.string("members.templates.nameField"), text: $name)
                 .textFieldStyle(.roundedBorder)
                 .onSubmit { create() }
             HStack(spacing: 8) {
                 Spacer()
-                Button(creating ? "Creating…" : "Create Server") { create() }
+                Button(creating
+                       ? LocalizedString.string("members.templates.creating")
+                       : LocalizedString.string("members.templates.create")) { create() }
                     .controlSize(.small)
                     .keyboardShortcut(.defaultAction)
                     .disabled(creating || !canCreate)
@@ -93,9 +95,9 @@ struct GuildTemplatesView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-            Button("Use") { code = template.code }
+            Button(LocalizedString.string("members.templates.use")) { code = template.code }
                 .controlSize(.small)
-                .help("Fill this code into the form below")
+                .help(LocalizedString.string("members.templates.useHelp"))
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)

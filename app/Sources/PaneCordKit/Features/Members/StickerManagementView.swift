@@ -15,10 +15,10 @@ enum StickerDraft {
 
         var message: String {
             switch self {
-            case .nameTooShort: "A sticker name needs at least 2 characters."
-            case .nameTooLong: "A sticker name can be at most 30 characters."
-            case .tagsEmpty: "Add at least one tag so the sticker can be found."
-            case .tagsTooLong: "Tags can be at most 200 characters."
+            case .nameTooShort: LocalizedString.string("members.stickers.nameTooShort")
+            case .nameTooLong: LocalizedString.string("members.stickers.nameTooLong")
+            case .tagsEmpty: LocalizedString.string("members.stickers.tagsEmpty")
+            case .tagsTooLong: LocalizedString.string("members.stickers.tagsTooLong")
             }
         }
     }
@@ -46,9 +46,9 @@ enum StickerUpload {
 
         var message: String {
             switch self {
-            case .unsupportedType: "Pick a PNG, APNG or GIF image."
-            case .tooLarge: "That image is larger than 512 KB."
-            case .unreadable: "Couldn't read that file."
+            case .unsupportedType: LocalizedString.string("members.stickers.unsupportedType")
+            case .tooLarge: LocalizedString.string("members.stickers.tooLarge")
+            case .unreadable: LocalizedString.string("members.stickers.unreadable")
             }
         }
     }
@@ -109,23 +109,25 @@ struct StickerManagementView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Stickers").font(.headline)
+                Text(LocalizedString.string("members.stickers.title")).font(.headline)
                 Spacer()
-                Button(uploading ? "Uploading…" : "Upload Sticker", systemImage: "plus") { chooseFile() }
+                Button(uploading
+                       ? LocalizedString.string("members.stickers.uploading")
+                       : LocalizedString.string("members.stickers.upload"), systemImage: "plus") { chooseFile() }
                     .controlSize(.small)
                     .disabled(loading || uploading || busy != nil)
-                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(LocalizedString.string("members.stickers.done")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
             Divider()
             if loading {
-                ProgressView("Loading stickers…").frame(maxWidth: .infinity, alignment: .center)
+                ProgressView(LocalizedString.string("members.stickers.loading")).frame(maxWidth: .infinity, alignment: .center)
             } else if !showsList {
-                Text(error ?? "This server has no stickers yet.")
+                Text(error ?? LocalizedString.string("members.stickers.empty"))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if error != nil {
-                    Button("Try Again") { retry += 1 }.controlSize(.small)
+                    Button(LocalizedString.string("members.stickers.tryAgain")) { retry += 1 }.controlSize(.small)
                 }
             } else {
                 ScrollView {
@@ -140,7 +142,7 @@ struct StickerManagementView: View {
             if let error, showsList {
                 HStack(spacing: 8) {
                     Text(error).font(.caption).foregroundStyle(.secondary)
-                    Button("Try Again") { retry += 1 }.controlSize(.small)
+                    Button(LocalizedString.string("members.stickers.tryAgain")) { retry += 1 }.controlSize(.small)
                 }
             }
         }
@@ -148,16 +150,17 @@ struct StickerManagementView: View {
         .frame(width: 460)
         .task(id: retry) { await load() }
         .confirmationDialog(
-            confirming.map { "Delete \($0.name)?" } ?? "Delete sticker?",
+            confirming.map { LocalizedString.string("members.stickers.deleteTitle", $0.name) }
+                ?? LocalizedString.string("members.stickers.deleteTitleFallback"),
             isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
             titleVisibility: .visible
         ) {
             if let sticker = confirming {
-                Button("Delete", role: .destructive) { delete(sticker) }
+                Button(LocalizedString.string("members.stickers.delete"), role: .destructive) { delete(sticker) }
             }
-            Button("Cancel", role: .cancel) { confirming = nil }
+            Button(LocalizedString.string("members.stickers.cancel"), role: .cancel) { confirming = nil }
         } message: {
-            Text("Messages that already use it keep the image. This cannot be undone.")
+            Text(LocalizedString.string("members.stickers.deleteDetail"))
         }
     }
 
@@ -187,9 +190,9 @@ struct StickerManagementView: View {
                 Spacer(minLength: 0)
                 if editing != sticker.id {
                     Menu {
-                        Button("Edit…", systemImage: "pencil") { beginEdit(sticker) }
+                        Button(LocalizedString.string("members.stickers.edit"), systemImage: "pencil") { beginEdit(sticker) }
                         Divider()
-                        Button("Delete", systemImage: "trash", role: .destructive) { confirming = sticker }
+                        Button(LocalizedString.string("members.stickers.delete"), systemImage: "trash", role: .destructive) { confirming = sticker }
                     } label: {
                         Image(systemName: "ellipsis.circle")
                     }
@@ -198,7 +201,7 @@ struct StickerManagementView: View {
                     .menuIndicator(.hidden)
                     .fixedSize()
                     .disabled(busy != nil || uploading)
-                    .help("Sticker actions")
+                    .help(LocalizedString.string("members.stickers.actions"))
                 }
             }
             if editing == sticker.id {
@@ -212,12 +215,12 @@ struct StickerManagementView: View {
 
     private func editor(_ sticker: Sticker) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            TextField("Sticker name", text: $editName).textFieldStyle(.roundedBorder)
-            TextField("Description", text: $editDescription).textFieldStyle(.roundedBorder)
-            TextField("Tags", text: $editTags).textFieldStyle(.roundedBorder)
+            TextField(LocalizedString.string("members.stickers.nameField"), text: $editName).textFieldStyle(.roundedBorder)
+            TextField(LocalizedString.string("members.stickers.descriptionField"), text: $editDescription).textFieldStyle(.roundedBorder)
+            TextField(LocalizedString.string("members.stickers.tagsField"), text: $editTags).textFieldStyle(.roundedBorder)
             HStack(spacing: 8) {
-                Button("Save") { commitEdit(sticker) }.controlSize(.small)
-                Button("Cancel") { editing = nil }.controlSize(.small)
+                Button(LocalizedString.string("members.stickers.save")) { commitEdit(sticker) }.controlSize(.small)
+                Button(LocalizedString.string("members.stickers.cancel")) { editing = nil }.controlSize(.small)
             }
         }
         .padding(.leading, 40)
@@ -253,7 +256,7 @@ struct StickerManagementView: View {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = false; panel.canChooseFiles = true; panel.allowsMultipleSelection = false
         panel.allowedContentTypes = [.png, .gif]
-        panel.prompt = "Upload"
+        panel.prompt = LocalizedString.string("members.stickers.panelPrompt")
         picker = panel
         panel.begin { response in
             Task { @MainActor in

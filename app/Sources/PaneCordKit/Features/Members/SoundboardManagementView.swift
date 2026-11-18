@@ -15,9 +15,9 @@ enum SoundboardUpload {
 
         var message: String {
             switch self {
-            case .unsupportedType: "Pick an MP3 or OGG file."
-            case .tooLarge: "That sound is larger than 512 KB."
-            case .unreadable: "Couldn't read that file."
+            case .unsupportedType: LocalizedString.string("members.soundboard.unsupportedType")
+            case .tooLarge: LocalizedString.string("members.soundboard.tooLarge")
+            case .unreadable: LocalizedString.string("members.soundboard.unreadable")
             }
         }
     }
@@ -72,23 +72,25 @@ struct SoundboardManagementView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Soundboard").font(.headline)
+                Text(LocalizedString.string("members.soundboard.title")).font(.headline)
                 Spacer()
-                Button(uploading ? "Uploading…" : "Upload Sound", systemImage: "plus") { chooseFile() }
+                Button(uploading
+                       ? LocalizedString.string("members.soundboard.uploading")
+                       : LocalizedString.string("members.soundboard.upload"), systemImage: "plus") { chooseFile() }
                     .controlSize(.small)
                     .disabled(loading || uploading || busy != nil)
-                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(LocalizedString.string("members.soundboard.done")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
             Divider()
             if loading {
-                ProgressView("Loading sounds…").frame(maxWidth: .infinity, alignment: .center)
+                ProgressView(LocalizedString.string("members.soundboard.loading")).frame(maxWidth: .infinity, alignment: .center)
             } else if sounds.isEmpty {
-                Text(error ?? "This server has no sounds yet.")
+                Text(error ?? LocalizedString.string("members.soundboard.empty"))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if error != nil {
-                    Button("Try Again") { retry += 1 }.controlSize(.small)
+                    Button(LocalizedString.string("members.soundboard.tryAgain")) { retry += 1 }.controlSize(.small)
                 }
             } else {
                 ScrollView {
@@ -103,7 +105,7 @@ struct SoundboardManagementView: View {
             if let error, !sounds.isEmpty {
                 HStack(spacing: 8) {
                     Text(error).font(.caption).foregroundStyle(.secondary)
-                    Button("Try Again") { retry += 1 }.controlSize(.small)
+                    Button(LocalizedString.string("members.soundboard.tryAgain")) { retry += 1 }.controlSize(.small)
                 }
             }
         }
@@ -111,16 +113,17 @@ struct SoundboardManagementView: View {
         .frame(width: 460)
         .task(id: retry) { await load() }
         .confirmationDialog(
-            confirming.map { "Delete \($0.name)?" } ?? "Delete sound?",
+            confirming.map { LocalizedString.string("members.soundboard.deleteTitle", $0.name) }
+                ?? LocalizedString.string("members.soundboard.deleteTitleFallback"),
             isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
             titleVisibility: .visible
         ) {
             if let sound = confirming {
-                Button("Delete", role: .destructive) { delete(sound) }
+                Button(LocalizedString.string("members.soundboard.delete"), role: .destructive) { delete(sound) }
             }
-            Button("Cancel", role: .cancel) { confirming = nil }
+            Button(LocalizedString.string("members.soundboard.cancel"), role: .cancel) { confirming = nil }
         } message: {
-            Text("The sound leaves the picker for everyone. This cannot be undone.")
+            Text(LocalizedString.string("members.soundboard.deleteDetail"))
         }
     }
 
@@ -132,7 +135,8 @@ struct SoundboardManagementView: View {
                     Text(sound.name)
                         .font(.system(size: 12.5, weight: .medium))
                         .lineLimit(1)
-                    Text("\(Int((sound.volume * 100).rounded()))% volume")
+                    Text(LocalizedString.string("members.soundboard.volumeSummary",
+                                                Int((sound.volume * 100).rounded())))
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -140,9 +144,9 @@ struct SoundboardManagementView: View {
                 Spacer(minLength: 0)
                 if editing != sound.id {
                     Menu {
-                        Button("Edit…", systemImage: "pencil") { beginEdit(sound) }
+                        Button(LocalizedString.string("members.soundboard.edit"), systemImage: "pencil") { beginEdit(sound) }
                         Divider()
-                        Button("Delete", systemImage: "trash", role: .destructive) { confirming = sound }
+                        Button(LocalizedString.string("members.soundboard.delete"), systemImage: "trash", role: .destructive) { confirming = sound }
                     } label: {
                         Image(systemName: "ellipsis.circle")
                     }
@@ -151,7 +155,7 @@ struct SoundboardManagementView: View {
                     .menuIndicator(.hidden)
                     .fixedSize()
                     .disabled(busy != nil || uploading)
-                    .help("Sound actions")
+                    .help(LocalizedString.string("members.soundboard.actions"))
                 }
             }
             if editing == sound.id {
@@ -165,19 +169,20 @@ struct SoundboardManagementView: View {
 
     private func editor(_ sound: SoundboardSound) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            TextField("Sound name", text: $editName).textFieldStyle(.roundedBorder)
+            TextField(LocalizedString.string("members.soundboard.nameField"), text: $editName).textFieldStyle(.roundedBorder)
             HStack(spacing: 8) {
-                Text("Volume").font(.system(size: 11)).foregroundStyle(.secondary)
+                Text(LocalizedString.string("members.soundboard.volumeField"))
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
                 Slider(value: $editVolume, in: SoundboardSound.Limits.volumeRange)
-                Text("\(Int((editVolume * 100).rounded()))%")
+                Text(LocalizedString.string("members.soundboard.volumeValue", Int((editVolume * 100).rounded())))
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(.secondary)
                     .frame(width: 34, alignment: .trailing)
             }
-            TextField("Emoji", text: $editEmoji).textFieldStyle(.roundedBorder)
+            TextField(LocalizedString.string("members.soundboard.emojiField"), text: $editEmoji).textFieldStyle(.roundedBorder)
             HStack(spacing: 8) {
-                Button("Save") { commitEdit(sound) }.controlSize(.small)
-                Button("Cancel") { editing = nil }.controlSize(.small)
+                Button(LocalizedString.string("members.soundboard.save")) { commitEdit(sound) }.controlSize(.small)
+                Button(LocalizedString.string("members.soundboard.cancel")) { editing = nil }.controlSize(.small)
             }
         }
         .padding(.leading, 40)
@@ -208,7 +213,7 @@ struct SoundboardManagementView: View {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = false; panel.canChooseFiles = true; panel.allowsMultipleSelection = false
         panel.allowedContentTypes = [.mp3, UTType(filenameExtension: "ogg")].compactMap { $0 }
-        panel.prompt = "Upload"
+        panel.prompt = LocalizedString.string("members.soundboard.panelPrompt")
         picker = panel
         panel.begin { response in
             Task { @MainActor in

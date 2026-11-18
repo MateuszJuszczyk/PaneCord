@@ -15,9 +15,9 @@ enum EmojiUpload {
 
         var message: String {
             switch self {
-            case .unsupportedType: "Pick a PNG, JPEG or GIF image."
-            case .tooLarge: "That image is larger than 256 KB."
-            case .unreadable: "Couldn't read that file."
+            case .unsupportedType: LocalizedString.string("members.emoji.unsupportedType")
+            case .tooLarge: LocalizedString.string("members.emoji.tooLarge")
+            case .unreadable: LocalizedString.string("members.emoji.unreadable")
             }
         }
     }
@@ -76,23 +76,25 @@ struct EmojiManagementView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Emoji").font(.headline)
+                Text(LocalizedString.string("members.emoji.title")).font(.headline)
                 Spacer()
-                Button(uploading ? "Uploading…" : "Upload Emoji", systemImage: "plus") { chooseFile() }
+                Button(uploading
+                       ? LocalizedString.string("members.emoji.uploading")
+                       : LocalizedString.string("members.emoji.upload"), systemImage: "plus") { chooseFile() }
                     .controlSize(.small)
                     .disabled(loading || uploading || busy != nil)
-                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(LocalizedString.string("members.emoji.done")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
             Divider()
             if loading {
-                ProgressView("Loading emoji…").frame(maxWidth: .infinity, alignment: .center)
+                ProgressView(LocalizedString.string("members.emoji.loading")).frame(maxWidth: .infinity, alignment: .center)
             } else if !showsList {
-                Text(error ?? "This server has no custom emoji yet.")
+                Text(error ?? LocalizedString.string("members.emoji.empty"))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if error != nil {
-                    Button("Try Again") { retry += 1 }.controlSize(.small)
+                    Button(LocalizedString.string("members.emoji.tryAgain")) { retry += 1 }.controlSize(.small)
                 }
             } else {
                 ScrollView {
@@ -107,7 +109,7 @@ struct EmojiManagementView: View {
             if let error, showsList {
                 HStack(spacing: 8) {
                     Text(error).font(.caption).foregroundStyle(.secondary)
-                    Button("Try Again") { retry += 1 }.controlSize(.small)
+                    Button(LocalizedString.string("members.emoji.tryAgain")) { retry += 1 }.controlSize(.small)
                 }
             }
         }
@@ -115,16 +117,17 @@ struct EmojiManagementView: View {
         .frame(width: 460)
         .task(id: retry) { await load() }
         .confirmationDialog(
-            confirming.map { "Delete :\($0.name):?" } ?? "Delete emoji?",
+            confirming.map { LocalizedString.string("members.emoji.deleteTitle", $0.name) }
+                ?? LocalizedString.string("members.emoji.deleteTitleFallback"),
             isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
             titleVisibility: .visible
         ) {
             if let emoji = confirming {
-                Button("Delete", role: .destructive) { delete(emoji) }
+                Button(LocalizedString.string("members.emoji.delete"), role: .destructive) { delete(emoji) }
             }
-            Button("Cancel", role: .cancel) { confirming = nil }
+            Button(LocalizedString.string("members.emoji.cancel"), role: .cancel) { confirming = nil }
         } message: {
-            Text("Messages that already use it keep the image. This cannot be undone.")
+            Text(LocalizedString.string("members.emoji.deleteDetail"))
         }
     }
 
@@ -134,18 +137,18 @@ struct EmojiManagementView: View {
         HStack(spacing: 8) {
             thumbnail(emoji)
             if renaming == emoji.id {
-                TextField("Emoji name", text: $renameText)
+                TextField(LocalizedString.string("members.emoji.nameField"), text: $renameText)
                     .textFieldStyle(.roundedBorder)
                     .frame(maxWidth: 200)
                     .onSubmit { commitRename(emoji) }
-                Button("Save") { commitRename(emoji) }.controlSize(.small)
-                Button("Cancel") { renaming = nil }.controlSize(.small)
+                Button(LocalizedString.string("members.emoji.save")) { commitRename(emoji) }.controlSize(.small)
+                Button(LocalizedString.string("members.emoji.cancel")) { renaming = nil }.controlSize(.small)
             } else {
                 Text(":\(emoji.name):")
                     .font(.system(size: 12.5, weight: .medium))
                     .lineLimit(1)
-                if emoji.animated { badge("Animated") }
-                if !emoji.available { badge("Unavailable") }
+                if emoji.animated { badge(LocalizedString.string("members.emoji.badgeAnimated")) }
+                if !emoji.available { badge(LocalizedString.string("members.emoji.badgeUnavailable")) }
                 Text(String(emoji.id))
                     .font(.system(size: 10.5, design: .monospaced))
                     .foregroundStyle(.secondary)
@@ -154,9 +157,9 @@ struct EmojiManagementView: View {
             Spacer(minLength: 0)
             if renaming != emoji.id {
                 Menu {
-                    Button("Rename…", systemImage: "pencil") { beginRename(emoji) }
+                    Button(LocalizedString.string("members.emoji.rename"), systemImage: "pencil") { beginRename(emoji) }
                     Divider()
-                    Button("Delete", systemImage: "trash", role: .destructive) { confirming = emoji }
+                    Button(LocalizedString.string("members.emoji.delete"), systemImage: "trash", role: .destructive) { confirming = emoji }
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
@@ -165,7 +168,7 @@ struct EmojiManagementView: View {
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .disabled(busy != nil || uploading)
-                .help("Emoji actions")
+                .help(LocalizedString.string("members.emoji.actions"))
             }
         }
         .padding(.horizontal, 8)
@@ -210,7 +213,7 @@ struct EmojiManagementView: View {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = false; panel.canChooseFiles = true; panel.allowsMultipleSelection = false
         panel.allowedContentTypes = [.png, .jpeg, .gif]
-        panel.prompt = "Upload"
+        panel.prompt = LocalizedString.string("members.emoji.panelPrompt")
         picker = panel
         panel.begin { response in
             Task { @MainActor in

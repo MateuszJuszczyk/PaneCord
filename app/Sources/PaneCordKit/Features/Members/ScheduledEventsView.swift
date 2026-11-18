@@ -30,23 +30,23 @@ struct ScheduledEventsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Events").font(.headline)
+                Text(LocalizedString.string("members.events.title")).font(.headline)
                 Spacer()
-                Button("New Event", systemImage: "plus") { startCreating() }
+                Button(LocalizedString.string("members.events.newEvent"), systemImage: "plus") { startCreating() }
                     .controlSize(.small)
                     .disabled(loading || editor != nil)
-                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(LocalizedString.string("members.events.done")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
             Divider()
             if loading {
-                ProgressView("Loading events…").frame(maxWidth: .infinity, alignment: .center)
+                ProgressView(LocalizedString.string("members.events.loading")).frame(maxWidth: .infinity, alignment: .center)
             } else if !showsList {
-                Text(model.scheduledEventError ?? "This server has no scheduled events yet.")
+                Text(model.scheduledEventError ?? LocalizedString.string("members.events.empty"))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if model.scheduledEventError != nil {
-                    Button("Try Again") { retry += 1 }.controlSize(.small)
+                    Button(LocalizedString.string("members.events.tryAgain")) { retry += 1 }.controlSize(.small)
                 }
             } else {
                 ScrollView {
@@ -62,7 +62,7 @@ struct ScheduledEventsView: View {
             if let error = model.scheduledEventError, showsList {
                 HStack(spacing: 8) {
                     Text(error).font(.caption).foregroundStyle(.secondary)
-                    Button("Try Again") { retry += 1 }.controlSize(.small)
+                    Button(LocalizedString.string("members.events.tryAgain")) { retry += 1 }.controlSize(.small)
                 }
             }
         }
@@ -70,16 +70,17 @@ struct ScheduledEventsView: View {
         .frame(width: 460)
         .task(id: retry) { await load() }
         .confirmationDialog(
-            confirming.map { "Delete \($0.name)?" } ?? "Delete event?",
+            confirming.map { LocalizedString.string("members.events.deleteTitle", $0.name) }
+                ?? LocalizedString.string("members.events.deleteTitleFallback"),
             isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
             titleVisibility: .visible
         ) {
             if let event = confirming {
-                Button("Delete", role: .destructive) { delete(event) }
+                Button(LocalizedString.string("members.events.delete"), role: .destructive) { delete(event) }
             }
-            Button("Cancel", role: .cancel) { confirming = nil }
+            Button(LocalizedString.string("members.events.cancel"), role: .cancel) { confirming = nil }
         } message: {
-            Text("Members lose their interest and the event disappears. This cannot be undone.")
+            Text(LocalizedString.string("members.events.deleteDetail"))
         }
     }
 
@@ -113,9 +114,9 @@ struct ScheduledEventsView: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
             Menu {
-                Button("Edit…", systemImage: "pencil") { beginEditing(event) }
+                Button(LocalizedString.string("members.events.edit"), systemImage: "pencil") { beginEditing(event) }
                 Divider()
-                Button("Delete", systemImage: "trash", role: .destructive) { confirming = event }
+                Button(LocalizedString.string("members.events.delete"), systemImage: "trash", role: .destructive) { confirming = event }
             } label: {
                 Image(systemName: "ellipsis.circle")
             }
@@ -124,7 +125,7 @@ struct ScheduledEventsView: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .disabled(busy != nil || editor != nil)
-            .help("Event actions")
+            .help(LocalizedString.string("members.events.actions"))
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
@@ -133,50 +134,50 @@ struct ScheduledEventsView: View {
 
     private func editorRow(_ draft: Editor) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            TextField("Event name", text: Binding(
+            TextField(LocalizedString.string("members.events.nameField"), text: Binding(
                 get: { editor?.name ?? "" },
                 set: { editor?.name = $0 }
             ))
             .textFieldStyle(.roundedBorder)
-            TextField("Description", text: Binding(
+            TextField(LocalizedString.string("members.events.descriptionField"), text: Binding(
                 get: { editor?.description ?? "" },
                 set: { editor?.description = $0 }
             ))
             .textFieldStyle(.roundedBorder)
-            DatePicker("Starts", selection: Binding(
+            DatePicker(LocalizedString.string("members.events.startsField"), selection: Binding(
                 get: { editor?.start ?? Date() },
                 set: { editor?.start = $0 }
             ))
             .datePickerStyle(.compact)
-            Toggle("Ends", isOn: Binding(
+            Toggle(LocalizedString.string("members.events.endsToggle"), isOn: Binding(
                 get: { editor?.hasEnd ?? false },
                 set: { editor?.hasEnd = $0 }
             ))
             .toggleStyle(.checkbox)
             if draft.hasEnd {
-                DatePicker("Ends at", selection: Binding(
+                DatePicker(LocalizedString.string("members.events.endsAtField"), selection: Binding(
                     get: { editor?.end ?? Date() },
                     set: { editor?.end = $0 }
                 ))
                 .datePickerStyle(.compact)
             }
-            Picker("Place", selection: Binding(
+            Picker(LocalizedString.string("members.events.placeField"), selection: Binding(
                 get: { editor?.entityType ?? .voice },
                 set: { editor?.entityType = $0 }
             )) {
-                Text("Voice").tag(ScheduledEvent.EntityType.voice)
-                Text("Stage").tag(ScheduledEvent.EntityType.stage)
-                Text("External").tag(ScheduledEvent.EntityType.external)
+                Text(LocalizedString.string("members.events.placeVoice")).tag(ScheduledEvent.EntityType.voice)
+                Text(LocalizedString.string("members.events.placeStage")).tag(ScheduledEvent.EntityType.stage)
+                Text(LocalizedString.string("members.events.placeExternal")).tag(ScheduledEvent.EntityType.external)
             }
             .pickerStyle(.segmented)
             if draft.entityType == .external {
-                TextField("Location", text: Binding(
+                TextField(LocalizedString.string("members.events.locationField"), text: Binding(
                     get: { editor?.location ?? "" },
                     set: { editor?.location = $0 }
                 ))
                 .textFieldStyle(.roundedBorder)
             } else {
-                Picker("Channel", selection: Binding(
+                Picker(LocalizedString.string("members.events.channelField"), selection: Binding(
                     get: { editor?.channel ?? voiceChannels.first?.id },
                     set: { editor?.channel = $0 }
                 )) {
@@ -188,10 +189,12 @@ struct ScheduledEventsView: View {
             }
             HStack(spacing: 8) {
                 Spacer()
-                Button(saving ? "Saving…" : "Save") { save(draft) }
+                Button(saving
+                       ? LocalizedString.string("members.events.saving")
+                       : LocalizedString.string("members.events.save")) { save(draft) }
                     .controlSize(.small)
                     .disabled(saving || !canSave(draft))
-                Button("Cancel") { editor = nil }
+                Button(LocalizedString.string("members.events.cancel")) { editor = nil }
                     .controlSize(.small)
             }
         }
@@ -212,15 +215,17 @@ struct ScheduledEventsView: View {
     /// The start time, then where the event happens. An unparseable timestamp shows raw.
     private func summary(_ event: ScheduledEvent) -> String {
         let start = event.start.map { $0.formatted(date: .abbreviated, time: .shortened) }
-            ?? event.rawStart ?? "Time unknown"
+            ?? event.rawStart ?? LocalizedString.string("members.events.timeUnknown")
         let place = event.entityType == .external
-            ? event.location ?? "No location"
-            : channelName(event.channelID) ?? "No channel"
-        return "\(start) · \(place)"
+            ? event.location ?? LocalizedString.string("members.events.noLocation")
+            : channelName(event.channelID) ?? LocalizedString.string("members.events.noChannel")
+        return LocalizedString.string("members.events.summary", start, place)
     }
 
     private func interested(_ event: ScheduledEvent) -> String {
-        event.interestedCount == 1 ? "1 interested" : "\(event.interestedCount) interested"
+        event.interestedCount == 1
+            ? LocalizedString.string("members.events.interested.one")
+            : LocalizedString.string("members.events.interested.other", event.interestedCount)
     }
 
     private func channelName(_ id: Snowflake?) -> String? {

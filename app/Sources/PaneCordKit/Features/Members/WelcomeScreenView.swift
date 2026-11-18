@@ -27,19 +27,19 @@ struct WelcomeScreenView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Welcome Screen").font(.headline)
+                Text(LocalizedString.string("members.welcome.title")).font(.headline)
                 Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(LocalizedString.string("members.welcome.done")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
             Divider()
             if loading {
-                ProgressView("Loading welcome screen…").frame(maxWidth: .infinity, alignment: .center)
+                ProgressView(LocalizedString.string("members.welcome.loading")).frame(maxWidth: .infinity, alignment: .center)
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
                         descriptionField
                         channelRows
-                        Toggle("Show the welcome screen to new members", isOn: $enabled)
+                        Toggle(LocalizedString.string("members.welcome.enabledToggle"), isOn: $enabled)
                             .toggleStyle(.checkbox)
                     }
                 }
@@ -54,7 +54,7 @@ struct WelcomeScreenView: View {
 
     private var descriptionField: some View {
         VStack(alignment: .leading, spacing: 2) {
-            TextField("Welcome message", text: $description, axis: .vertical)
+            TextField(LocalizedString.string("members.welcome.descriptionField"), text: $description, axis: .vertical)
                 .textFieldStyle(.roundedBorder)
                 .lineLimit(2...4)
             counter(description.count, limit: WelcomeScreen.Limits.descriptionLength)
@@ -64,11 +64,11 @@ struct WelcomeScreenView: View {
     private var channelRows: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("Channels")
+                Text(LocalizedString.string("members.welcome.channelsSection"))
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
-                Button("Add Channel", systemImage: "plus") { addRow() }
+                Button(LocalizedString.string("members.welcome.addChannel"), systemImage: "plus") { addRow() }
                     .controlSize(.small)
                     .disabled(rows.count >= WelcomeScreen.Limits.channelCount)
             }
@@ -81,25 +81,25 @@ struct WelcomeScreenView: View {
     private func rowEditor(_ row: Binding<Row>) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
-                Picker("Channel", selection: row.channel) {
-                    Text("Choose a channel").tag(Optional<Snowflake>.none)
+                Picker(LocalizedString.string("members.welcome.channelField"), selection: row.channel) {
+                    Text(LocalizedString.string("members.welcome.chooseChannel")).tag(Optional<Snowflake>.none)
                     ForEach(welcomeChannels) { channel in
                         Text(channel.name).tag(Optional(channel.id))
                     }
                 }
                 .labelsHidden()
                 .pickerStyle(.menu)
-                Button("Remove", systemImage: "minus.circle", role: .destructive) {
+                Button(LocalizedString.string("members.welcome.remove"), systemImage: "minus.circle", role: .destructive) {
                     remove(row.wrappedValue.id)
                 }
                 .labelStyle(.iconOnly)
                 .buttonStyle(.plain)
-                .help("Remove this channel")
+                .help(LocalizedString.string("members.welcome.removeHelp"))
             }
             HStack(spacing: 6) {
-                TextField("What should members do here?", text: row.description)
+                TextField(LocalizedString.string("members.welcome.channelDescriptionField"), text: row.description)
                     .textFieldStyle(.roundedBorder)
-                TextField("Emoji", text: row.emojiName)
+                TextField(LocalizedString.string("members.welcome.emojiField"), text: row.emojiName)
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 90)
             }
@@ -116,17 +116,19 @@ struct WelcomeScreenView: View {
                 Text(failure.message).font(.caption).foregroundStyle(.secondary)
             } else if let error = model.welcomeScreenError {
                 Text(error).font(.caption).foregroundStyle(.secondary)
-                Button("Try Again") { retry += 1 }.controlSize(.small)
+                Button(LocalizedString.string("members.welcome.tryAgain")) { retry += 1 }.controlSize(.small)
             }
             Spacer(minLength: 0)
-            Button(saving ? "Saving…" : "Save") { save() }
+            Button(saving
+                   ? LocalizedString.string("members.welcome.saving")
+                   : LocalizedString.string("members.welcome.save")) { save() }
                 .controlSize(.small)
                 .disabled(saving || validationFailure != nil)
         }
     }
 
     private func counter(_ count: Int, limit: Int) -> some View {
-        Text("\(count)/\(limit)")
+        Text(LocalizedString.string("members.welcome.counter", count, limit))
             .font(.caption2)
             .foregroundStyle(count > limit ? Color.red : Color.secondary)
     }
