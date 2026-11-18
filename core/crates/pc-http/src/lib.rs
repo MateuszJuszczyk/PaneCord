@@ -664,6 +664,25 @@ fn validate_id(id: u64) -> Result<(), Error> {
     Ok(())
 }
 
+/// Build a voice-state patch body, keeping only the flags the caller supplied.
+fn voice_state_body(
+    mute: Option<bool>,
+    deaf: Option<bool>,
+    self_video: Option<bool>,
+) -> serde_json::Map<String, serde_json::Value> {
+    let mut body = serde_json::Map::new();
+    if let Some(mute) = mute {
+        body.insert("mute".into(), mute.into());
+    }
+    if let Some(deaf) = deaf {
+        body.insert("deaf".into(), deaf.into());
+    }
+    if let Some(self_video) = self_video {
+        body.insert("self_video".into(), self_video.into());
+    }
+    body
+}
+
 fn validate_name(name: &str) -> Result<(), Error> {
     if name.is_empty() || name.chars().count() > 100 || name.chars().any(char::is_control) {
         return Err(Error::InvalidName);
@@ -2381,13 +2400,7 @@ impl HttpClient {
     ) -> Result<GuildMember, Error> {
         validate_id(guild)?;
         validate_id(user)?;
-        let mut body = serde_json::Map::new();
-        if let Some(mute) = mute {
-            body.insert("mute".into(), mute.into());
-        }
-        if let Some(deaf) = deaf {
-            body.insert("deaf".into(), deaf.into());
-        }
+        let body = voice_state_body(mute, deaf, None);
         if body.is_empty() {
             return Err(Error::InvalidChannelSettings);
         }
@@ -2397,6 +2410,21 @@ impl HttpClient {
             Some(serde_json::Value::Object(body).to_string().into_bytes()),
         )
         .await
+    }
+
+    /// Turn your own camera on or off. Discord negotiates screen sharing over the
+    /// voice websocket, so there is no REST route for it.
+    pub async fn set_self_video(&self, guild: u64, self_video: bool) -> Result<(), Error> {
+        validate_id(guild)?;
+        let body = voice_state_body(None, None, Some(self_video));
+        let _: serde_json::Value = self
+            .request(
+                "PATCH",
+                format!("/guilds/{guild}/voice-states/@me"),
+                Some(serde_json::Value::Object(body).to_string().into_bytes()),
+            )
+            .await?;
+        Ok(())
     }
 
     /// Ask for the microphone on a stage channel, or withdraw the request with `None`.
@@ -6552,6 +6580,42 @@ mod protection_tests {
             client.set_member_voice_state(5, 0, Some(true), None).await,
             Err(Error::InvalidId)
         ));
+    }
+
+    #[tokio::test]
+    async fn self_video_patches_the_own_voice_state() {
+        let (client, fake) = client(vec![
+            response(200, json!({"self_video": true}), &[]),
+            response(200, json!({"self_video": false}), &[]),
+        ]);
+        client.set_self_video(5, true).await.unwrap();
+        client.set_self_video(5, false).await.unwrap();
+        {
+            let requests = fake.requests.lock().unwrap();
+            for (index, body) in [json!({"self_video":true}), json!({"self_video":false})]
+                .into_iter()
+                .enumerate()
+            {
+                assert_eq!(requests[index].1.method, "PATCH");
+                assert_eq!(
+                    requests[index].1.url,
+                    "https://discord.com/api/v9/guilds/5/voice-states/@me"
+                );
+                assert_eq!(
+                    serde_json::from_slice::<serde_json::Value>(
+                        requests[index].1.body.as_ref().unwrap()
+                    )
+                    .unwrap(),
+                    body
+                );
+            }
+        }
+        // A zero guild id is rejected before the transport is touched.
+        assert!(matches!(
+            client.set_self_video(0, true).await,
+            Err(Error::InvalidId)
+        ));
+        assert_eq!(fake.requests.lock().unwrap().len(), 2);
     }
 
     #[tokio::test]
