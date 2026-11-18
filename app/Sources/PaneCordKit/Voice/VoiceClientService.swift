@@ -21,11 +21,20 @@ protocol VoiceClientService: Sendable {
     /// audio, matching the conditions under which the mixed path returned `nil`.
     func receiveVoicePCM(generation: UInt64) async -> [VoiceUserAudioFrame]
     func voiceParticipants(guild: UInt64, channel: UInt64) async throws -> [VoiceParticipant]
+    /// Hands one encoded video frame to the core, which packetizes and encrypts it. Returns the
+    /// number of packets sent.
+    func submitVideoFrame(generation: UInt64, frame: Data) async throws -> UInt32
+    /// Tells Discord whether the camera is on, so the roster shows the truth.
+    func setSelfVideo(guild: UInt64, selfVideo: Bool) async throws
 }
 
 extension VoiceClientService {
     /// Services without a voice roster simply report nobody.
     func voiceParticipants(guild: UInt64, channel: UInt64) async throws -> [VoiceParticipant] { [] }
+    /// Services without a video transport accept frames and send nothing.
+    func submitVideoFrame(generation: UInt64, frame: Data) async throws -> UInt32 { 0 }
+    /// Services without video signalling report success without telling Discord.
+    func setSelfVideo(guild: UInt64, selfVideo: Bool) async throws {}
 }
 
 extension CoreDiscordClient: VoiceClientService {
@@ -48,5 +57,11 @@ extension CoreDiscordClient: VoiceClientService {
         await client.receiveVoicePcmPerUser(generation: generation).map {
             VoiceUserAudioFrame(generation: $0.generation, userId: $0.userId, samples: $0.samples)
         }
+    }
+    func submitVideoFrame(generation: UInt64, frame: Data) async throws -> UInt32 {
+        try await client.submitVoiceVideoFrame(generation: generation, frame: frame)
+    }
+    func setSelfVideo(guild: UInt64, selfVideo: Bool) async throws {
+        try await client.setSelfVideo(guild: guild, selfVideo: selfVideo)
     }
 }

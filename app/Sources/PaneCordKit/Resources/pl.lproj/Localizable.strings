@@ -86,6 +86,9 @@
 "settings.voice.pushToTalkKey" = "Klawisz przycisku mówienia";
 "settings.voice.reset" = "Przywróć domyślne";
 
+/* Voice call panel */
+"voice.camera.sent" = "Kamera jest wysyłana. Wideo od innych osób nie jest jeszcze wyświetlane.";
+
 /* Chat: shared controls */
 "chat.common.cancel" = "Anuluj";
 "chat.common.save" = "Zapisz";

@@ -1,0 +1,289 @@
+import AVFoundation
+import CoreMedia
+import CoreVideo
+import Foundation
+import Testing
+@testable import PaneCordKit
+
+private enum VideoSendFailure: Error {
+    case transport
+}
+
+/// A voice service that records what the video path handed it.
+private actor VideoSendService: VoiceClientService {
+    var state = VoiceSessionState(generation: 7, guild: nil, channel: nil, phase: "idle",
+                                  muted: false, deafened: false)
+    var frames: [Data] = []
+    var selfVideoCalls: [Bool] = []
+    private var failSelfVideo = false
+    private var failFrames = false
+
+    func setFailSelfVideo(_ value: Bool) { failSelfVideo = value }
+    func setFailFrames(_ value: Bool) { failFrames = value }
+
+    func joinVoice(guild: UInt64, channel: UInt64) async throws {
+        state.guild = guild
+        state.channel = channel
+        state.phase = "connected"
+    }
+    func leaveVoice() async {
+        state.channel = nil
+        state.phase = "idle"
+    }
+    func setVoiceControls(muted: Bool, deafened: Bool) async throws {
+        state.muted = muted
+        state.deafened = deafened
+    }
+    func voiceState() async -> VoiceSessionState { state }
+    func submitVoicePCM(generation: UInt64, samples: [Int16]) async throws {}
+    func receiveVoicePCM(generation: UInt64) async -> [VoiceUserAudioFrame] { [] }
+    func submitVideoFrame(generation: UInt64, frame: Data) async throws -> UInt32 {
+        if failFrames { throw VideoSendFailure.transport }
+        frames.append(frame)
+        return 1
+    }
+    func setSelfVideo(guild: UInt64, selfVideo: Bool) async throws {
+        if failSelfVideo { throw VideoSendFailure.transport }
+        selfVideoCalls.append(selfVideo)
+    }
+}
+
+@MainActor private final class VideoSendAudio: VoiceAudioDevice {
+    var starts = 0
+    var stops = 0
+    var deviceError: String?
+    func start() throws { starts += 1 }
+    func stop() { stops += 1 }
+    func clearPlayback() {}
+    func enqueuePlayback(_ samples: [Int16]) {}
+    func apply(_ settings: VoiceDeviceSettings) -> String? { deviceError }
+    func setCaptureGate(_ gate: PushToTalkGate) {}
+}
+
+/// A camera that delivers frames on demand, the way the capture queue would.
+@MainActor private final class FakeCamera: VideoFrameSource {
+    var isRunning = false
+    var preset: AVCaptureSession.Preset = .high
+    var onFrame: (@Sendable (CVPixelBuffer, CMTime) -> Void)?
+    private(set) var starts = 0
+    private(set) var stops = 0
+    /// Whether a start leaves the camera running, so a refused camera can be exercised.
+    var startsCapture = true
+
+    func start() async {
+        starts += 1
+        isRunning = startsCapture
+    }
+
+    func stop() {
+        stops += 1
+        isRunning = false
+    }
+
+    func deliver(at timestamp: CMTime) {
+        onFrame?(Self.frame, timestamp)
+    }
+
+    private static let frame: CVPixelBuffer = {
+        var buffer: CVPixelBuffer?
+        guard CVPixelBufferCreate(kCFAllocatorDefault, 16, 16, kCVPixelFormatType_32BGRA, nil, &buffer) == kCVReturnSuccess,
+              let buffer else { preconditionFailure("a 16x16 pixel buffer") }
+        return buffer
+    }()
+}
+
+/// An encoder that records the frames it was handed and emits one encoded frame for each.
+private final class FakeVideoEncoder: VideoFrameEncoding, @unchecked Sendable {
+    private let lock = NSLock()
+    private var handler: (@Sendable (VideoEncodedFrame) -> Void)?
+    private var running = false
+    private var encoded: [CMTime] = []
+    private var startCount = 0
+    private var stopCount = 0
+
+    var isRunning: Bool { lock.lock(); defer { lock.unlock() }; return running }
+    var encodedTimestamps: [CMTime] { lock.lock(); defer { lock.unlock() }; return encoded }
+    var starts: Int { lock.lock(); defer { lock.unlock() }; return startCount }
+    var stops: Int { lock.lock(); defer { lock.unlock() }; return stopCount }
+
+    func attach(_ handler: @escaping @Sendable (VideoEncodedFrame) -> Void) {
+        lock.lock(); self.handler = handler; lock.unlock()
+    }
+
+    func start(_ configuration: VideoEncoderConfiguration) -> VideoEncoderConfigurationRejection? {
+        lock.lock(); running = true; startCount += 1; lock.unlock()
+        return nil
+    }
+
+    func stop() {
+        lock.lock(); running = false; stopCount += 1; lock.unlock()
+    }
+
+    func encode(_ buffer: CVPixelBuffer, at timestamp: CMTime) {
+        lock.lock()
+        guard running else { lock.unlock(); return }
+        encoded.append(timestamp)
+        let handler = self.handler
+        lock.unlock()
+        handler?(VideoEncodedFrame(data: Data([0x00, 0x00, 0x00, 0x01]),
+                                   presentationTime: timestamp,
+                                   isKeyframe: true))
+    }
+}
+
+@Suite @MainActor struct VideoSendTests {
+    /// A controller in a connected call, which is the only state the video path runs in.
+    private func connected(service: VideoSendService,
+                           audio: VideoSendAudio,
+                           encoder: FakeVideoEncoder) async throws -> VoiceController {
+        let controller = VoiceController(service: service,
+                                         permission: { true },
+                                         makeAudio: { _ in audio },
+                                         makeEncoder: { handler in
+                                             encoder.attach(handler)
+                                             return encoder
+                                         })
+        controller.join(guild: 1, channel: 2, name: "General")
+        for _ in 0..<200 {
+            if audio.starts == 1 { break }
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        #expect(audio.starts == 1)
+        return controller
+    }
+
+    @Test func aCapturedFrameReachesTheServiceOnce() async throws {
+        let service = VideoSendService(), audio = VideoSendAudio(), camera = FakeCamera()
+        let encoder = FakeVideoEncoder()
+        let controller = try await connected(service: service, audio: audio, encoder: encoder)
+        await controller.setCameraEnabled(true, camera: camera)
+        #expect(camera.isRunning)
+        #expect(encoder.isRunning)
+
+        camera.deliver(at: CMTime(value: 0, timescale: 600))
+        for _ in 0..<200 {
+            if await service.frames.count == 1 { break }
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        #expect(await service.frames.count == 1)
+        #expect(encoder.encodedTimestamps.count == 1)
+        controller.stop()
+    }
+
+    @Test func aFrameThatArrivesTooSoonIsDropped() async throws {
+        let service = VideoSendService(), audio = VideoSendAudio(), camera = FakeCamera()
+        let encoder = FakeVideoEncoder()
+        let controller = try await connected(service: service, audio: audio, encoder: encoder)
+        await controller.setCameraEnabled(true, camera: camera)
+
+        // Thirty frames per second is one frame every 20/600 of a second.
+        camera.deliver(at: CMTime(value: 0, timescale: 600))
+        camera.deliver(at: CMTime(value: 10, timescale: 600))
+        for _ in 0..<200 {
+            if await service.frames.count == 1 { break }
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        #expect(encoder.encodedTimestamps.count == 1)
+        #expect(await service.frames.count == 1)
+        controller.stop()
+    }
+
+    @Test func thePathRefusesToRunWithoutALiveCall() async throws {
+        let service = VideoSendService(), audio = VideoSendAudio(), camera = FakeCamera()
+        let encoder = FakeVideoEncoder()
+        let controller = VoiceController(service: service,
+                                         permission: { true },
+                                         makeAudio: { _ in audio },
+                                         makeEncoder: { handler in
+                                             encoder.attach(handler)
+                                             return encoder
+                                         })
+
+        await controller.setCameraEnabled(true, camera: camera)
+        #expect(camera.starts == 0)
+        #expect(encoder.starts == 0)
+        #expect(await service.selfVideoCalls.isEmpty)
+        #expect(controller.error == nil)
+    }
+
+    @Test func theFlagIsSetOnStartAndClearedOnStop() async throws {
+        let service = VideoSendService(), audio = VideoSendAudio(), camera = FakeCamera()
+        let encoder = FakeVideoEncoder()
+        let controller = try await connected(service: service, audio: audio, encoder: encoder)
+
+        await controller.setCameraEnabled(true, camera: camera)
+        #expect(await service.selfVideoCalls == [true])
+
+        controller.stop()
+        for _ in 0..<200 {
+            if await service.selfVideoCalls.count == 2 { break }
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        #expect(await service.selfVideoCalls == [true, false])
+    }
+
+    @Test func aFailedFlagCallStopsCaptureAndReportsOnce() async throws {
+        let service = VideoSendService(), audio = VideoSendAudio(), camera = FakeCamera()
+        let encoder = FakeVideoEncoder()
+        await service.setFailSelfVideo(true)
+        let controller = try await connected(service: service, audio: audio, encoder: encoder)
+
+        await controller.setCameraEnabled(true, camera: camera)
+        #expect(!camera.isRunning)
+        #expect(camera.stops == 1)
+        #expect(!encoder.isRunning)
+        let message = try #require(controller.error)
+
+        // A frame delivered after the failure cannot add a second report.
+        camera.deliver(at: CMTime(value: 0, timescale: 600))
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(controller.error == message)
+        #expect(await service.frames.isEmpty)
+        controller.stop()
+    }
+
+    @Test func aFailedSendStopsThePathAndReportsOnce() async throws {
+        let service = VideoSendService(), audio = VideoSendAudio(), camera = FakeCamera()
+        let encoder = FakeVideoEncoder()
+        await service.setFailFrames(true)
+        let controller = try await connected(service: service, audio: audio, encoder: encoder)
+        await controller.setCameraEnabled(true, camera: camera)
+
+        camera.deliver(at: CMTime(value: 0, timescale: 600))
+        for _ in 0..<200 {
+            if controller.error != nil { break }
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        let message = try #require(controller.error)
+        #expect(!camera.isRunning)
+        #expect(!encoder.isRunning)
+
+        camera.deliver(at: CMTime(value: 40, timescale: 600))
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(controller.error == message)
+        controller.stop()
+    }
+
+    @Test func thePathStopsWithTheCall() async throws {
+        let service = VideoSendService(), audio = VideoSendAudio(), camera = FakeCamera()
+        let encoder = FakeVideoEncoder()
+        let controller = try await connected(service: service, audio: audio, encoder: encoder)
+        await controller.setCameraEnabled(true, camera: camera)
+        #expect(camera.isRunning)
+
+        controller.stop()
+        #expect(!controller.isActive)
+        #expect(!camera.isRunning)
+        #expect(camera.stops == 1)
+        #expect(!encoder.isRunning)
+        #expect(encoder.stops == 1)
+    }
+
+    @Test func theMockRecordsVideoFramesAndTheFlag() async throws {
+        let mock = MockDiscordClient()
+        await mock.mockSubmitVideoFrame(Data([0x01, 0x02]))
+        await mock.mockSetSelfVideo(true)
+        #expect(await mock.mockSentVideoFrames == [Data([0x01, 0x02])])
+        #expect(await mock.mockSelfVideo)
+    }
+}

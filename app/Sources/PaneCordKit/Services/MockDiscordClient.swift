@@ -690,6 +690,14 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
             return participant
         }
     }
+    /// Video frames the mock was asked to send, so a test can watch the send path without a
+    /// camera or a transport.
+    private var sentVideoFrames: [Data] = []
+    private var selfVideo = false
+    func mockSubmitVideoFrame(_ frame: Data) { sentVideoFrames.append(frame) }
+    var mockSentVideoFrames: [Data] { sentVideoFrames }
+    func mockSetSelfVideo(_ on: Bool) { selfVideo = on }
+    var mockSelfVideo: Bool { selfVideo }
     public func requestToSpeak(guild: Snowflake, channel: Snowflake, user: Snowflake?,
                                timestamp: Date?) async throws {
         try await delay()

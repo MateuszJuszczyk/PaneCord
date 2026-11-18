@@ -123,6 +123,23 @@ public struct VideoFramePacing: Equatable, Sendable {
     }
 }
 
+/// Paces captured frames before they reach the encoder. The capture queue calls `admits`, so the
+/// pacing state lives behind a lock instead of on the main actor.
+final class VideoFrameGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var pacing: VideoFramePacing
+
+    init(frameRate: Int) {
+        pacing = VideoFramePacing(frameRate: frameRate)
+    }
+
+    /// Whether a frame captured at `timestamp` should be encoded.
+    func admits(_ timestamp: CMTime) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return pacing.shouldEncode(at: timestamp)
+    }
+}
+
 /// The encoder's lifecycle.
 public enum VideoEncoderState: Equatable, Sendable {
     case idle
@@ -187,7 +204,7 @@ struct VideoEncoderStateMachine: Equatable, Sendable {
 }
 
 /// One encoded frame. The data is the codec's own bitstream for that frame, length-prefixed the
-/// way VideoToolbox emits it. Nothing here is packetized or sent.
+/// way VideoToolbox emits it. The caller hands it to the core, which packetizes and encrypts it.
 public struct VideoEncodedFrame: Equatable, Sendable {
     public let data: Data
     public let presentationTime: CMTime
@@ -246,8 +263,7 @@ private let videoEncoderOutputCallback: VTCompressionOutputCallback = { refcon, 
 /// Encodes captured pixel buffers with VideoToolbox. The session is H.264, hardware accelerated
 /// where the machine offers it, and real-time: no frame reordering and no lookahead. A keyframe is
 /// forced every `keyframeInterval` frames and on request. Encoded frames are handed to `onFrame`
-/// on the encode queue; they are not packetized, sent or displayed, because the core has no video
-/// transport yet.
+/// on the encode queue; the caller decides where they go.
 ///
 /// Call start and stop from the same control context.
 public final class VideoEncoder: @unchecked Sendable {

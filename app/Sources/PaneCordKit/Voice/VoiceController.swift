@@ -1,4 +1,6 @@
 import AVFoundation
+import CoreMedia
+import CoreVideo
 import Foundation
 import Observation
 
@@ -15,6 +17,27 @@ import Observation
     var deviceError: String? { get }
 }
 extension VoiceAudioEngine: VoiceAudioDevice {}
+
+/// The camera the video send path drives. `CameraCapture` is the real one.
+@MainActor protocol VideoFrameSource: AnyObject {
+    var isRunning: Bool { get }
+    /// The capture size the source delivers. The video path sets it to the encoder's size.
+    var preset: AVCaptureSession.Preset { get set }
+    /// Receives every captured frame with its presentation timestamp, on the capture queue.
+    var onFrame: (@Sendable (CVPixelBuffer, CMTime) -> Void)? { get set }
+    func start() async
+    func stop()
+}
+extension CameraCapture: VideoFrameSource {}
+
+/// The encoder the video send path drives. `VideoEncoder` is the real one.
+protocol VideoFrameEncoding: AnyObject, Sendable {
+    var isRunning: Bool { get }
+    func start(_ configuration: VideoEncoderConfiguration) -> VideoEncoderConfigurationRejection?
+    func stop()
+    func encode(_ buffer: CVPixelBuffer, at timestamp: CMTime)
+}
+extension VideoEncoder: VideoFrameEncoding {}
 
 /// Account-scoped call owner. Capture, playback and delayed results die with the call ticket.
 @MainActor @Observable final class VoiceController {
@@ -33,12 +56,21 @@ extension VoiceAudioEngine: VoiceAudioDevice {}
     @ObservationIgnored private let service: (any VoiceClientService)?
     @ObservationIgnored private let permission: @Sendable () async -> Bool
     @ObservationIgnored private let makeAudio: @MainActor (@escaping @Sendable ([Int16]) -> Void) -> any VoiceAudioDevice
+    @ObservationIgnored private let makeEncoder: @Sendable (@escaping @Sendable (VideoEncodedFrame) -> Void) -> any VideoFrameEncoding
     @ObservationIgnored private let makeDeviceObserver: @MainActor (@escaping @Sendable () -> Void) -> any VoiceDeviceObserving
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let keyMonitor = PushToTalkKeyMonitor()
     @ObservationIgnored private let mixer = VoiceMixer()
     @ObservationIgnored private var userAudio = VoiceUserAudioSettings()
     @ObservationIgnored private var audio: (any VoiceAudioDevice)?
+    @ObservationIgnored private var videoCamera: (any VideoFrameSource)?
+    @ObservationIgnored private var videoEncoder: (any VideoFrameEncoding)?
+    @ObservationIgnored private var videoContinuation: AsyncStream<VideoEncodedFrame>.Continuation?
+    @ObservationIgnored private var videoTask: Task<Void, Never>?
+    @ObservationIgnored private var videoTicket: UUID?
+    @ObservationIgnored private var videoGeneration: UInt64?
+    /// The generation of the live voice leg, so the video path can address it.
+    @ObservationIgnored private var voiceGeneration: UInt64?
     @ObservationIgnored private var deviceHotPlug: (any VoiceDeviceObserving)?
     @ObservationIgnored private var inputMode: VoiceInputMode = .voiceActivity
     @ObservationIgnored private var monitoredKey: String?
@@ -62,11 +94,15 @@ extension VoiceAudioEngine: VoiceAudioDevice {}
          makeAudio: @escaping @MainActor (@escaping @Sendable ([Int16]) -> Void) -> any VoiceAudioDevice = {
              VoiceAudioEngine(onCapture: $0)
          },
+         makeEncoder: @escaping @Sendable (@escaping @Sendable (VideoEncodedFrame) -> Void) -> any VideoFrameEncoding = {
+             VideoEncoder(onFrame: $0)
+         },
          makeDeviceObserver: @escaping @MainActor (@escaping @Sendable () -> Void) -> any VoiceDeviceObserving = {
              CoreAudioDeviceObserver(onChange: $0)
          },
          defaults: UserDefaults = .standard) {
         self.service = service; self.permission = permission; self.makeAudio = makeAudio
+        self.makeEncoder = makeEncoder
         self.makeDeviceObserver = makeDeviceObserver; self.defaults = defaults
         userAudio = VoiceUserAudioSettings.load(from: defaults)
         // A saved selection re-applies to the running engine; a disconnected call picks it up on start.
@@ -124,9 +160,12 @@ extension VoiceAudioEngine: VoiceAudioDevice {}
                     if state.channel == nil { stop(sendLeave: false); return }
                     if state.phase == "connected" || state.phase == "ready" {
                         if audioGeneration != state.generation {
+                            // A new voice leg cannot carry the old leg's video.
+                            stopVideo()
                             audio?.stop(); playbackTask?.cancel()
                             captureContinuation?.finish(); captureTask?.cancel()
                             let generation = state.generation
+                            voiceGeneration = generation
                             // Audio engine invokes capture on a bounded serial worker, never its render callback.
                             let (frames, continuation) = AsyncStream<[Int16]>.makeStream(bufferingPolicy: .bufferingNewest(4))
                             captureContinuation = continuation
@@ -157,6 +196,8 @@ extension VoiceAudioEngine: VoiceAudioDevice {}
                         }
                     } else {
                         stopInputMonitoring()
+                        stopVideo()
+                        voiceGeneration = nil
                         audio?.stop(); audio = nil; audioGeneration = nil
                         captureContinuation?.finish(); captureContinuation = nil
                         captureTask?.cancel(); captureTask = nil
@@ -194,6 +235,8 @@ extension VoiceAudioEngine: VoiceAudioDevice {}
         captureContinuation?.finish(); captureContinuation = nil
         captureTask?.cancel(); captureTask = nil
         stopInputMonitoring()
+        stopVideo()
+        voiceGeneration = nil
         audio?.stop(); audio = nil; channel = nil; guild = nil; phase = "idle"
         refreshParticipants()
         if sendLeave, let service {
@@ -276,7 +319,103 @@ extension VoiceAudioEngine: VoiceAudioDevice {}
         observer.start()
         deviceHotPlug = observer
     }
+    /// Turns the camera on or off for the live call. Turning it on starts capture, encodes the
+    /// frames and tells Discord the camera is on; turning it off reverses all three. A call that
+    /// is not live, or a ticket that changed, refuses to start.
+    func setCameraEnabled(_ enabled: Bool, camera: (any VideoFrameSource)? = nil) async {
+        guard enabled else { stopVideo(); return }
+        guard let service, let guild, isActive, let generation = voiceGeneration,
+              videoTicket == nil, let camera else { return }
+        let id = ticket
+        let configuration = Self.videoConfiguration
+        let gate = VideoFrameGate(frameRate: configuration.frameRate)
+        let (frames, continuation) = AsyncStream<VideoEncodedFrame>.makeStream(bufferingPolicy: .bufferingNewest(4))
+        let encoder = makeEncoder { continuation.yield($0) }
+        videoCamera = camera
+        videoEncoder = encoder
+        videoContinuation = continuation
+        videoTicket = id
+        videoGeneration = generation
+        guard encoder.start(configuration) == nil, encoder.isRunning else {
+            stopVideo(clearFlag: false)
+            reportVideoFailure("The camera could not start: the encoder did not open.")
+            return
+        }
+        camera.preset = Self.videoPreset
+        // Runs on the capture queue: pacing and the encode hop must not block it.
+        camera.onFrame = { buffer, timestamp in
+            guard gate.admits(timestamp) else { return }
+            encoder.encode(buffer, at: timestamp)
+        }
+        await camera.start()
+        guard camera.isRunning, ticket == id else {
+            stopVideo(clearFlag: false)
+            reportVideoFailure("The camera could not start, so nothing is being sent.")
+            return
+        }
+        do {
+            try await service.setSelfVideo(guild: guild, selfVideo: true)
+        } catch {
+            guard ticket == id else { return }
+            stopVideo(clearFlag: false)
+            reportVideoFailure("The camera could not be turned on for the call.")
+            return
+        }
+        guard ticket == id else { stopVideo(); return }
+        videoTask = Task { [weak self] in
+            for await frame in frames {
+                guard !Task.isCancelled else { return }
+                await self?.sendVideoFrame(frame, generation: generation, ticket: id)
+            }
+        }
+    }
+
+    /// Hands one encoded frame to the core. A failure stops the path and is reported once, so a
+    /// broken transport cannot flood the panel.
+    private func sendVideoFrame(_ frame: VideoEncodedFrame, generation: UInt64, ticket id: UUID) async {
+        guard let service, ticket == id, videoTicket == id, videoGeneration == generation else { return }
+        do {
+            _ = try await service.submitVideoFrame(generation: generation, frame: frame.data)
+        } catch {
+            guard ticket == id, videoTicket == id else { return }
+            stopVideo()
+            reportVideoFailure("The camera stopped: the video frame could not be sent.")
+        }
+    }
+
+    /// Stops the video path: the send loop, capture, the encoder and the flag Discord shows.
+    /// Safe to call when nothing is running. `clearFlag` is false when the flag was never set.
+    private func stopVideo(clearFlag: Bool = true) {
+        let started = videoGeneration != nil
+        videoTask?.cancel(); videoTask = nil
+        videoContinuation?.finish(); videoContinuation = nil
+        videoCamera?.onFrame = nil
+        videoCamera?.stop()
+        videoCamera = nil
+        videoEncoder?.stop(); videoEncoder = nil
+        videoTicket = nil
+        videoGeneration = nil
+        guard clearFlag, started, let service, let guild else { return }
+        Task { try? await service.setSelfVideo(guild: guild, selfVideo: false) }
+    }
+
+    /// Reports a video failure once. The path is already stopped, so a later failure cannot
+    /// overwrite the first reason.
+    private func reportVideoFailure(_ message: String) {
+        guard error == nil else { return }
+        error = message
+    }
+
     private func fail(_ message: String) {
         stop(); error = message
     }
+
+    /// The size and rate the video path encodes at. The camera preset matches it, so a captured
+    /// frame is never scaled before it is encoded.
+    private static let videoConfiguration = VideoEncoderConfiguration(width: 1280,
+                                                                     height: 720,
+                                                                     frameRate: 30,
+                                                                     bitrate: 2_500_000,
+                                                                     keyframeInterval: 60)
+    private static let videoPreset = AVCaptureSession.Preset.hd1280x720
 }

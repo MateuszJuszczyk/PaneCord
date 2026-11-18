@@ -102,6 +102,9 @@
 "settings.voice.pushToTalkKey" = "Push-to-talk key";
 "settings.voice.reset" = "Reset to Defaults";
 
+/* Voice call panel */
+"voice.camera.sent" = "Camera is sent. Remote video is not shown yet.";
+
 /* Chat: shared controls */
 "chat.common.cancel" = "Cancel";
 "chat.common.save" = "Save";
