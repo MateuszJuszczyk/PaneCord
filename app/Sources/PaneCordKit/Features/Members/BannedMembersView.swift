@@ -19,15 +19,15 @@ struct BannedMembersView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Banned Members").font(.headline)
+                Text(LocalizedString.string("members.bans.title")).font(.headline)
                 Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(LocalizedString.string("members.bans.done")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
             Divider()
             if loading {
-                ProgressView("Loading bans…").frame(maxWidth: .infinity, alignment: .center)
+                ProgressView(LocalizedString.string("members.bans.loading")).frame(maxWidth: .infinity, alignment: .center)
             } else if bans.isEmpty {
-                Text(error ?? "No one is banned from this server.")
+                Text(error ?? LocalizedString.string("members.bans.empty"))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -41,7 +41,9 @@ struct BannedMembersView: View {
                 }
                 .frame(height: 300)
                 if bans.count % Self.pageSize == 0 {
-                    Button(loadingMore ? "Loading…" : "Load More") { loadMore() }
+                    Button(loadingMore
+                           ? LocalizedString.string("members.bans.loadingMore")
+                           : LocalizedString.string("members.bans.loadMore")) { loadMore() }
                         .controlSize(.small)
                         .disabled(loadingMore)
                 }
@@ -54,16 +56,17 @@ struct BannedMembersView: View {
         .frame(width: 420)
         .task(id: retry) { await load() }
         .confirmationDialog(
-            confirming.map { "Unban \($0.user.displayName)?" } ?? "Unban?",
+            confirming.map { LocalizedString.string("members.bans.unbanTitle", $0.user.displayName) }
+                ?? LocalizedString.string("members.bans.unbanTitleFallback"),
             isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
             titleVisibility: .visible
         ) {
             if let ban = confirming {
-                Button("Unban", role: .destructive) { unban(ban) }
+                Button(LocalizedString.string("members.bans.unban"), role: .destructive) { unban(ban) }
             }
-            Button("Cancel", role: .cancel) { confirming = nil }
+            Button(LocalizedString.string("members.bans.cancel"), role: .cancel) { confirming = nil }
         } message: {
-            Text("They will be able to rejoin with an invite.")
+            Text(LocalizedString.string("members.bans.unbanDetail"))
         }
     }
 
@@ -77,7 +80,9 @@ struct BannedMembersView: View {
                 }
             }
             Spacer(minLength: 0)
-            Button(unbanning == ban.user.id ? "Unbanning…" : "Unban") { confirming = ban }
+            Button(unbanning == ban.user.id
+                   ? LocalizedString.string("members.bans.unbanning")
+                   : LocalizedString.string("members.bans.unban")) { confirming = ban }
                 .controlSize(.small)
                 .disabled(unbanning != nil)
         }
@@ -124,7 +129,7 @@ struct BannedMembersView: View {
             if await model.unbanMember(guild: guild, user: ban.user.id) {
                 bans.removeAll { $0.user.id == ban.user.id }
             } else {
-                error = model.memberLoadError ?? "The ban could not be removed."
+                error = model.memberLoadError ?? LocalizedString.string("members.bans.unbanFailed")
             }
             unbanning = nil
         }

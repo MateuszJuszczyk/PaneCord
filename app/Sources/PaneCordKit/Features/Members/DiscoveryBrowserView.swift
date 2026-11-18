@@ -16,22 +16,22 @@ struct DiscoveryBrowserView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Discovery").font(.headline)
+                Text(LocalizedString.string("members.discovery.title")).font(.headline)
                 Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(LocalizedString.string("members.discovery.done")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
             Divider()
             stateLine
             Divider()
             if loading {
-                ProgressView("Loading discovery…").frame(maxWidth: .infinity, alignment: .center)
+                ProgressView(LocalizedString.string("members.discovery.loading")).frame(maxWidth: .infinity, alignment: .center)
             } else if categories.isEmpty {
-                Text(model.discoveryError ?? "This server is not listed in any discovery category.")
+                Text(model.discoveryError ?? LocalizedString.string("members.discovery.empty"))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if model.discoveryError != nil {
-                    Button("Try Again") { retry += 1 }.controlSize(.small)
+                    Button(LocalizedString.string("members.discovery.tryAgain")) { retry += 1 }.controlSize(.small)
                 }
             } else {
                 HStack(alignment: .top, spacing: 0) {
@@ -44,7 +44,7 @@ struct DiscoveryBrowserView: View {
             if let error = model.discoveryError, !categories.isEmpty {
                 HStack(spacing: 8) {
                     Text(error).font(.caption).foregroundStyle(.secondary)
-                    Button("Try Again") { retry += 1 }.controlSize(.small)
+                    Button(LocalizedString.string("members.discovery.tryAgain")) { retry += 1 }.controlSize(.small)
                 }
             }
         }
@@ -60,9 +60,15 @@ struct DiscoveryBrowserView: View {
         let eligible = model.guildDiscoveryEligibility[guild]
         return VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
-                Text("This server").font(.system(size: 12.5, weight: .medium))
-                badge(discovery?.isListed == true ? "Listed" : "Not listed")
-                if let eligible { badge(eligible ? "Eligible" : "Not eligible") }
+                Text(LocalizedString.string("members.discovery.thisServer")).font(.system(size: 12.5, weight: .medium))
+                badge(discovery?.isListed == true
+                      ? LocalizedString.string("members.discovery.listed")
+                      : LocalizedString.string("members.discovery.notListed"))
+                if let eligible {
+                    badge(eligible
+                          ? LocalizedString.string("members.discovery.eligible")
+                          : LocalizedString.string("members.discovery.notEligible"))
+                }
             }
             if let description = discovery?.customBrowseDescription, !description.isEmpty {
                 Text(description).font(.caption).foregroundStyle(.secondary).lineLimit(2)
@@ -87,7 +93,7 @@ struct DiscoveryBrowserView: View {
                             Text(category.name)
                                 .font(.system(size: 12.5, weight: selected == category.id ? .semibold : .regular))
                                 .lineLimit(1)
-                            if category.isPrimary { badge("Primary") }
+                            if category.isPrimary { badge(LocalizedString.string("members.discovery.badgePrimary")) }
                             Spacer(minLength: 0)
                         }
                         .padding(.horizontal, 8)
@@ -114,11 +120,12 @@ struct DiscoveryBrowserView: View {
     private var guildColumn: some View {
         VStack(alignment: .leading, spacing: 6) {
             if selected == nil {
-                placeholder("Pick a category to browse its servers.")
+                placeholder(LocalizedString.string("members.discovery.pickCategory"))
             } else if loadingGuilds {
-                ProgressView("Loading servers…").frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                ProgressView(LocalizedString.string("members.discovery.loadingServers"))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
             } else if guilds.isEmpty {
-                placeholder("This category lists no servers.")
+                placeholder(LocalizedString.string("members.discovery.noServers"))
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
@@ -126,7 +133,9 @@ struct DiscoveryBrowserView: View {
                     }
                 }
                 if let selected, model.discoveryHasMore(selected) {
-                    Button(loadingMore ? "Loading…" : "Load More") { loadMore() }
+                    Button(loadingMore
+                           ? LocalizedString.string("members.discovery.loadingMore")
+                           : LocalizedString.string("members.discovery.loadMore")) { loadMore() }
                         .controlSize(.small)
                         .disabled(loadingMore)
                 }
@@ -155,8 +164,8 @@ struct DiscoveryBrowserView: View {
                     Text(guild.name)
                         .font(.system(size: 12.5, weight: .medium))
                         .lineLimit(1)
-                    if guild.isVerified { badge("Verified") }
-                    if guild.isPartnered { badge("Partnered") }
+                    if guild.isVerified { badge(LocalizedString.string("members.discovery.badgeVerified")) }
+                    if guild.isPartnered { badge(LocalizedString.string("members.discovery.badgePartnered")) }
                 }
                 if !guild.counts.isEmpty {
                     Text(guild.counts).font(.caption).foregroundStyle(.secondary).lineLimit(1)

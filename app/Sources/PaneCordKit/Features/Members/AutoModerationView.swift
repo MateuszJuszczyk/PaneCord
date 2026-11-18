@@ -17,23 +17,23 @@ struct AutoModerationView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("AutoMod").font(.headline)
+                Text(LocalizedString.string("members.automod.title")).font(.headline)
                 Spacer()
-                Button("New Rule…", systemImage: "plus") { creating = true }
+                Button(LocalizedString.string("members.automod.newRule"), systemImage: "plus") { creating = true }
                     .controlSize(.small)
                     .disabled(loading)
-                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(LocalizedString.string("members.automod.done")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
             Divider()
             if loading {
-                ProgressView("Loading rules…").frame(maxWidth: .infinity, alignment: .center)
+                ProgressView(LocalizedString.string("members.automod.loading")).frame(maxWidth: .infinity, alignment: .center)
             } else if !showsList {
-                Text(model.autoModError ?? "This server has no AutoMod rules yet.")
+                Text(model.autoModError ?? LocalizedString.string("members.automod.empty"))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if model.autoModError != nil {
-                    Button("Try Again") { retry += 1 }.controlSize(.small)
+                    Button(LocalizedString.string("members.automod.tryAgain")) { retry += 1 }.controlSize(.small)
                 }
             } else {
                 ScrollView {
@@ -48,7 +48,7 @@ struct AutoModerationView: View {
             if let error = model.autoModError, showsList {
                 HStack(spacing: 8) {
                     Text(error).font(.caption).foregroundStyle(.secondary)
-                    Button("Try Again") { retry += 1 }.controlSize(.small)
+                    Button(LocalizedString.string("members.automod.tryAgain")) { retry += 1 }.controlSize(.small)
                 }
             }
         }
@@ -59,16 +59,17 @@ struct AutoModerationView: View {
             AutoModRuleForm(guild: guild)
         }
         .confirmationDialog(
-            confirming.map { "Delete \($0.name)?" } ?? "Delete rule?",
+            confirming.map { LocalizedString.string("members.automod.deleteTitle", $0.name) }
+                ?? LocalizedString.string("members.automod.deleteTitleFallback"),
             isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
             titleVisibility: .visible
         ) {
             if let rule = confirming {
-                Button("Delete", role: .destructive) { delete(rule) }
+                Button(LocalizedString.string("members.automod.delete"), role: .destructive) { delete(rule) }
             }
-            Button("Cancel", role: .cancel) { confirming = nil }
+            Button(LocalizedString.string("members.automod.cancel"), role: .cancel) { confirming = nil }
         } message: {
-            Text("The rule stops filtering this server. This cannot be undone.")
+            Text(LocalizedString.string("members.automod.deleteDetail"))
         }
     }
 
@@ -79,12 +80,12 @@ struct AutoModerationView: View {
     private func row(_ rule: AutoModRule) -> some View {
         HStack(spacing: 8) {
             if renaming == rule.id {
-                TextField("Rule name", text: $renameText)
+                TextField(LocalizedString.string("members.automod.nameField"), text: $renameText)
                     .textFieldStyle(.roundedBorder)
                     .frame(maxWidth: 200)
                     .onSubmit { commitRename(rule) }
-                Button("Save") { commitRename(rule) }.controlSize(.small)
-                Button("Cancel") { renaming = nil }.controlSize(.small)
+                Button(LocalizedString.string("members.automod.save")) { commitRename(rule) }.controlSize(.small)
+                Button(LocalizedString.string("members.automod.cancel")) { renaming = nil }.controlSize(.small)
             } else {
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 6) {
@@ -101,16 +102,19 @@ struct AutoModerationView: View {
             }
             Spacer(minLength: 0)
             if renaming != rule.id {
-                Toggle("Enabled", isOn: Binding(get: { rule.enabled }, set: { setEnabled(rule, $0) }))
+                Toggle(LocalizedString.string("members.automod.enabled"),
+                       isOn: Binding(get: { rule.enabled }, set: { setEnabled(rule, $0) }))
                     .labelsHidden()
                     .toggleStyle(.switch)
                     .controlSize(.mini)
                     .disabled(busy != nil)
-                    .help(rule.enabled ? "Disable this rule" : "Enable this rule")
+                    .help(rule.enabled
+                          ? LocalizedString.string("members.automod.disableHelp")
+                          : LocalizedString.string("members.automod.enableHelp"))
                 Menu {
-                    Button("Rename…", systemImage: "pencil") { beginRename(rule) }
+                    Button(LocalizedString.string("members.automod.rename"), systemImage: "pencil") { beginRename(rule) }
                     Divider()
-                    Button("Delete", systemImage: "trash", role: .destructive) { confirming = rule }
+                    Button(LocalizedString.string("members.automod.delete"), systemImage: "trash", role: .destructive) { confirming = rule }
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
@@ -119,7 +123,7 @@ struct AutoModerationView: View {
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .disabled(busy != nil)
-                .help("Rule actions")
+                .help(LocalizedString.string("members.automod.actions"))
             }
         }
         .padding(.horizontal, 8)
@@ -207,21 +211,21 @@ private struct AutoModRuleForm: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("New AutoMod Rule").font(.headline)
+                Text(LocalizedString.string("members.automod.formTitle")).font(.headline)
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(LocalizedString.string("members.automod.cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
-                    TextField("Rule name", text: $draft.name)
+                    TextField(LocalizedString.string("members.automod.nameField"), text: $draft.name)
                         .textFieldStyle(.roundedBorder)
-                    Picker("Event", selection: $draft.eventType) {
-                        Text("Message sent").tag(AutoModRule.EventType.messageSend)
-                        Text("Member updated").tag(AutoModRule.EventType.memberUpdate)
+                    Picker(LocalizedString.string("members.automod.eventField"), selection: $draft.eventType) {
+                        Text(LocalizedString.string("members.automod.eventMessageSend")).tag(AutoModRule.EventType.messageSend)
+                        Text(LocalizedString.string("members.automod.eventMemberUpdate")).tag(AutoModRule.EventType.memberUpdate)
                     }
                     .pickerStyle(.segmented)
-                    Picker("Trigger", selection: Binding(
+                    Picker(LocalizedString.string("members.automod.triggerField"), selection: Binding(
                         get: { draft.triggerType },
                         set: { setTrigger($0) }
                     )) {
@@ -232,23 +236,23 @@ private struct AutoModRuleForm: View {
                     .pickerStyle(.menu)
                     triggerFields
                     Divider()
-                    Text("Actions").font(.caption).foregroundStyle(.secondary)
-                    Toggle("Block the message", isOn: $draft.blockMessage)
+                    Text(LocalizedString.string("members.automod.actionsSection")).font(.caption).foregroundStyle(.secondary)
+                    Toggle(LocalizedString.string("members.automod.blockMessage"), isOn: $draft.blockMessage)
                         .toggleStyle(.checkbox)
-                    Toggle("Send an alert", isOn: Binding(
+                    Toggle(LocalizedString.string("members.automod.sendAlert"), isOn: Binding(
                         get: { draft.alertChannel != nil },
                         set: { draft.alertChannel = $0 ? textChannels.first?.id : nil }
                     ))
                     .toggleStyle(.checkbox)
                     if draft.alertChannel != nil {
-                        Picker("Alert channel", selection: $draft.alertChannel) {
+                        Picker(LocalizedString.string("members.automod.alertChannel"), selection: $draft.alertChannel) {
                             ForEach(textChannels) { channel in
                                 Text("#\(channel.name)").tag(Optional(channel.id))
                             }
                         }
                         .pickerStyle(.menu)
                     }
-                    Toggle("Time the member out", isOn: Binding(
+                    Toggle(LocalizedString.string("members.automod.timeoutToggle"), isOn: Binding(
                         get: { draft.timeoutSeconds != nil },
                         set: { draft.timeoutSeconds = $0 ? 60 : nil }
                     ))
@@ -258,17 +262,19 @@ private struct AutoModRuleForm: View {
                             get: { timeoutMinutes },
                             set: { draft.timeoutSeconds = $0 * 60 }
                         ), in: 1...40_320) {
-                            Text("Timeout: \(timeoutMinutes) minute\(timeoutMinutes == 1 ? "" : "s")")
+                            Text(timeoutMinutes == 1
+                                 ? LocalizedString.string("members.automod.timeoutMinutes.one", timeoutMinutes)
+                                 : LocalizedString.string("members.automod.timeoutMinutes.other", timeoutMinutes))
                         }
                     }
                     Divider()
-                    ExemptionPicker(title: "Exempt roles",
+                    ExemptionPicker(title: LocalizedString.string("members.automod.exemptRoles"),
                                     entries: exemptableRoles.map { (id: $0.id, name: $0.name) },
                                     selection: $draft.exemptRoles)
-                    ExemptionPicker(title: "Exempt channels",
+                    ExemptionPicker(title: LocalizedString.string("members.automod.exemptChannels"),
                                     entries: textChannels.map { (id: $0.id, name: "#\($0.name)") },
                                     selection: $draft.exemptChannels)
-                    Toggle("Enabled", isOn: $draft.enabled)
+                    Toggle(LocalizedString.string("members.automod.enabled"), isOn: $draft.enabled)
                         .toggleStyle(.checkbox)
                 }
             }
@@ -287,7 +293,9 @@ private struct AutoModRuleForm: View {
             HStack(spacing: 8) {
                 if saving { ProgressView().controlSize(.small) }
                 Spacer()
-                Button(saving ? "Creating…" : "Create") { create() }
+                Button(saving
+                       ? LocalizedString.string("members.automod.creating")
+                       : LocalizedString.string("members.automod.create")) { create() }
                     .keyboardShortcut(.defaultAction)
                     .disabled(saving || draft.validationFailure != nil)
             }
@@ -302,11 +310,15 @@ private struct AutoModRuleForm: View {
     @ViewBuilder private var triggerFields: some View {
         switch draft.triggerType {
         case .keyword:
-            TokenListEditor(title: "Keywords", placeholder: "Add a keyword", tokens: $draft.keywords)
-            TokenListEditor(title: "Regex patterns", placeholder: "Add a pattern", tokens: $draft.regexPatterns)
+            TokenListEditor(title: LocalizedString.string("members.automod.keywords"),
+                            placeholder: LocalizedString.string("members.automod.keywordPlaceholder"),
+                            tokens: $draft.keywords)
+            TokenListEditor(title: LocalizedString.string("members.automod.regexPatterns"),
+                            placeholder: LocalizedString.string("members.automod.patternPlaceholder"),
+                            tokens: $draft.regexPatterns)
         case .keywordPreset:
             VStack(alignment: .leading, spacing: 4) {
-                Text("Presets").font(.caption).foregroundStyle(.secondary)
+                Text(LocalizedString.string("members.automod.presets")).font(.caption).foregroundStyle(.secondary)
                 ForEach(AutoModPreset.allCases, id: \.self) { preset in
                     Toggle(preset.title, isOn: Binding(
                         get: { draft.presets.contains(preset) },
@@ -323,7 +335,7 @@ private struct AutoModRuleForm: View {
                 get: { draft.mentionLimit ?? 5 },
                 set: { draft.mentionLimit = $0 }
             ), in: AutoModRuleDraft.mentionLimitRange) {
-                Text("Mention limit: \(draft.mentionLimit ?? 5)")
+                Text(LocalizedString.string("members.automod.mentionLimit", draft.mentionLimit ?? 5))
             }
         default:
             EmptyView()
@@ -369,14 +381,14 @@ private struct TokenListEditor: View {
                         Image(systemName: "minus.circle")
                     }
                     .buttonStyle(.plain)
-                    .help("Remove")
+                    .help(LocalizedString.string("members.automod.removeToken"))
                 }
             }
             HStack(spacing: 6) {
                 TextField(placeholder, text: $entry)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit { add() }
-                Button("Add") { add() }
+                Button(LocalizedString.string("members.automod.addToken")) { add() }
                     .controlSize(.small)
                     .disabled(trimmedEntry.isEmpty)
             }
@@ -419,9 +431,10 @@ private struct ExemptionPicker: View {
 
     private var summary: String {
         switch selection.count {
-        case 0: "None"
-        case 1: entries.first { $0.id == selection[0] }?.name ?? "1 selected"
-        default: "\(selection.count) selected"
+        case 0: LocalizedString.string("members.automod.noneSelected")
+        case 1: entries.first { $0.id == selection[0] }?.name
+            ?? LocalizedString.string("members.automod.oneSelected")
+        default: LocalizedString.string("members.automod.selectedCount", selection.count)
         }
     }
 }

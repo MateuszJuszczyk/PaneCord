@@ -19,15 +19,15 @@ struct AuditLogView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Audit Log").font(.headline)
+                Text(LocalizedString.string("members.audit.title")).font(.headline)
                 Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(LocalizedString.string("members.audit.done")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
             Divider()
             if loading {
-                ProgressView("Loading audit log…").frame(maxWidth: .infinity, alignment: .center)
+                ProgressView(LocalizedString.string("members.audit.loading")).frame(maxWidth: .infinity, alignment: .center)
             } else if entries.isEmpty {
-                Text(error ?? "Nothing has been recorded in this server yet.")
+                Text(error ?? LocalizedString.string("members.audit.empty"))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -41,7 +41,9 @@ struct AuditLogView: View {
                 }
                 .frame(height: 320)
                 if entries.count % Self.pageSize == 0 {
-                    Button(loadingMore ? "Loading…" : "Load More") { loadMore() }
+                    Button(loadingMore
+                           ? LocalizedString.string("members.audit.loadingMore")
+                           : LocalizedString.string("members.audit.loadMore")) { loadMore() }
                         .controlSize(.small)
                         .disabled(loadingMore)
                 }
@@ -73,7 +75,7 @@ struct AuditLogView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
                 if let reason = entry.reason, !reason.isEmpty {
-                    Text("Reason: \(reason)")
+                    Text(LocalizedString.string("members.audit.reason", reason))
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
@@ -106,12 +108,13 @@ struct AuditLogView: View {
     }
 
     private func detail(_ entry: AuditLogEntry) -> String {
-        let actor = entry.userID.flatMap { users[$0]?.displayName } ?? "Unknown user"
+        let actor = entry.userID.flatMap { users[$0]?.displayName }
+            ?? LocalizedString.string("members.audit.unknownUser")
         guard let target = entry.targetID, !target.isEmpty else { return actor }
         if let id = Snowflake(target), let user = users[id] {
-            return "\(actor) → \(user.displayName)"
+            return LocalizedString.string("members.audit.actorTarget", actor, user.displayName)
         }
-        return "\(actor) → \(target)"
+        return LocalizedString.string("members.audit.actorTarget", actor, target)
     }
 
     /// One changed field: the key, the old value struck through in red and the new
@@ -122,15 +125,15 @@ struct AuditLogView: View {
                 .font(.system(size: 10.5, design: .monospaced))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-            Text(change.oldValue ?? "—")
+            Text(change.oldValue ?? LocalizedString.string("members.audit.missingValue"))
                 .font(.system(size: 10.5))
                 .foregroundStyle(change.oldValue == nil ? Color.secondary : Color.red)
                 .strikethrough(change.oldValue != nil)
                 .lineLimit(1)
-            Text("→")
+            Text(LocalizedString.string("members.audit.changeArrow"))
                 .font(.system(size: 10.5))
                 .foregroundStyle(.secondary)
-            Text(change.newValue ?? "—")
+            Text(change.newValue ?? LocalizedString.string("members.audit.missingValue"))
                 .font(.system(size: 10.5))
                 .foregroundStyle(change.newValue == nil ? Color.secondary : Color.green)
                 .lineLimit(1)
@@ -140,18 +143,18 @@ struct AuditLogView: View {
     /// Well-known change keys get a readable label; anything else keeps the raw key.
     static func changeLabel(_ key: String) -> String {
         switch key {
-        case "name": "Name"
-        case "color": "Color"
-        case "permissions": "Permissions"
-        case "hoist": "Hoisted"
-        case "mentionable": "Mentionable"
-        case "topic": "Topic"
-        case "nsfw": "NSFW"
-        case "bitrate": "Bitrate"
-        case "user_limit": "User Limit"
-        case "slowmode_seconds": "Slowmode"
-        case "$add": "Role Added"
-        case "$remove": "Role Removed"
+        case "name": LocalizedString.string("members.audit.change.name")
+        case "color": LocalizedString.string("members.audit.change.color")
+        case "permissions": LocalizedString.string("members.audit.change.permissions")
+        case "hoist": LocalizedString.string("members.audit.change.hoist")
+        case "mentionable": LocalizedString.string("members.audit.change.mentionable")
+        case "topic": LocalizedString.string("members.audit.change.topic")
+        case "nsfw": LocalizedString.string("members.audit.change.nsfw")
+        case "bitrate": LocalizedString.string("members.audit.change.bitrate")
+        case "user_limit": LocalizedString.string("members.audit.change.userLimit")
+        case "slowmode_seconds": LocalizedString.string("members.audit.change.slowmode")
+        case "$add": LocalizedString.string("members.audit.change.roleAdded")
+        case "$remove": LocalizedString.string("members.audit.change.roleRemoved")
         default: key
         }
     }
@@ -191,62 +194,62 @@ struct AuditLogView: View {
     /// Discord action type numbers are stable; unknown values fall back to the raw number.
     static func actionName(_ actionType: UInt64) -> String {
         switch actionType {
-        case 1: "Server Updated"
-        case 10: "Channel Created"
-        case 11: "Channel Updated"
-        case 12: "Channel Deleted"
-        case 13: "Channel Overwrite Created"
-        case 14: "Channel Overwrite Updated"
-        case 15: "Channel Overwrite Deleted"
-        case 20: "Member Kicked"
-        case 21: "Members Pruned"
-        case 22: "Member Banned"
-        case 23: "Member Unbanned"
-        case 24: "Member Updated"
-        case 25: "Member Role Updated"
-        case 26: "Member Moved"
-        case 27: "Member Disconnected"
-        case 28: "Bot Added"
-        case 30: "Role Created"
-        case 31: "Role Updated"
-        case 32: "Role Deleted"
-        case 40: "Invite Created"
-        case 42: "Invite Deleted"
-        case 50: "Webhook Created"
-        case 51: "Webhook Updated"
-        case 52: "Webhook Deleted"
-        case 60: "Emoji Created"
-        case 61: "Emoji Updated"
-        case 62: "Emoji Deleted"
-        case 72: "Message Deleted"
-        case 73: "Messages Bulk Deleted"
-        case 74: "Message Pinned"
-        case 75: "Message Unpinned"
-        case 80: "Member Timed Out"
-        case 81: "Member Timeout Removed"
-        case 82: "Member Voice Moved"
-        case 83: "Member Voice Disconnected"
-        case 90: "Integration Created"
-        case 91: "Integration Updated"
-        case 92: "Integration Deleted"
-        case 110: "Stage Instance Created"
-        case 111: "Stage Instance Updated"
-        case 112: "Stage Instance Deleted"
-        case 130: "Sticker Created"
-        case 131: "Sticker Updated"
-        case 132: "Sticker Deleted"
-        case 140: "Event Created"
-        case 141: "Event Updated"
-        case 142: "Event Deleted"
-        case 150: "Thread Created"
-        case 151: "Thread Updated"
-        case 152: "Thread Deleted"
-        case 163: "Members Moved"
-        case 164: "Members Disconnected"
-        case 190: "Scheduled Event Created"
-        case 191: "Scheduled Event Updated"
-        case 192: "Scheduled Event Deleted"
-        default: "Action \(actionType)"
+        case 1: LocalizedString.string("members.audit.action.serverUpdated")
+        case 10: LocalizedString.string("members.audit.action.channelCreated")
+        case 11: LocalizedString.string("members.audit.action.channelUpdated")
+        case 12: LocalizedString.string("members.audit.action.channelDeleted")
+        case 13: LocalizedString.string("members.audit.action.channelOverwriteCreated")
+        case 14: LocalizedString.string("members.audit.action.channelOverwriteUpdated")
+        case 15: LocalizedString.string("members.audit.action.channelOverwriteDeleted")
+        case 20: LocalizedString.string("members.audit.action.memberKicked")
+        case 21: LocalizedString.string("members.audit.action.membersPruned")
+        case 22: LocalizedString.string("members.audit.action.memberBanned")
+        case 23: LocalizedString.string("members.audit.action.memberUnbanned")
+        case 24: LocalizedString.string("members.audit.action.memberUpdated")
+        case 25: LocalizedString.string("members.audit.action.memberRoleUpdated")
+        case 26: LocalizedString.string("members.audit.action.memberMoved")
+        case 27: LocalizedString.string("members.audit.action.memberDisconnected")
+        case 28: LocalizedString.string("members.audit.action.botAdded")
+        case 30: LocalizedString.string("members.audit.action.roleCreated")
+        case 31: LocalizedString.string("members.audit.action.roleUpdated")
+        case 32: LocalizedString.string("members.audit.action.roleDeleted")
+        case 40: LocalizedString.string("members.audit.action.inviteCreated")
+        case 42: LocalizedString.string("members.audit.action.inviteDeleted")
+        case 50: LocalizedString.string("members.audit.action.webhookCreated")
+        case 51: LocalizedString.string("members.audit.action.webhookUpdated")
+        case 52: LocalizedString.string("members.audit.action.webhookDeleted")
+        case 60: LocalizedString.string("members.audit.action.emojiCreated")
+        case 61: LocalizedString.string("members.audit.action.emojiUpdated")
+        case 62: LocalizedString.string("members.audit.action.emojiDeleted")
+        case 72: LocalizedString.string("members.audit.action.messageDeleted")
+        case 73: LocalizedString.string("members.audit.action.messagesBulkDeleted")
+        case 74: LocalizedString.string("members.audit.action.messagePinned")
+        case 75: LocalizedString.string("members.audit.action.messageUnpinned")
+        case 80: LocalizedString.string("members.audit.action.memberTimedOut")
+        case 81: LocalizedString.string("members.audit.action.memberTimeoutRemoved")
+        case 82: LocalizedString.string("members.audit.action.memberVoiceMoved")
+        case 83: LocalizedString.string("members.audit.action.memberVoiceDisconnected")
+        case 90: LocalizedString.string("members.audit.action.integrationCreated")
+        case 91: LocalizedString.string("members.audit.action.integrationUpdated")
+        case 92: LocalizedString.string("members.audit.action.integrationDeleted")
+        case 110: LocalizedString.string("members.audit.action.stageInstanceCreated")
+        case 111: LocalizedString.string("members.audit.action.stageInstanceUpdated")
+        case 112: LocalizedString.string("members.audit.action.stageInstanceDeleted")
+        case 130: LocalizedString.string("members.audit.action.stickerCreated")
+        case 131: LocalizedString.string("members.audit.action.stickerUpdated")
+        case 132: LocalizedString.string("members.audit.action.stickerDeleted")
+        case 140: LocalizedString.string("members.audit.action.eventCreated")
+        case 141: LocalizedString.string("members.audit.action.eventUpdated")
+        case 142: LocalizedString.string("members.audit.action.eventDeleted")
+        case 150: LocalizedString.string("members.audit.action.threadCreated")
+        case 151: LocalizedString.string("members.audit.action.threadUpdated")
+        case 152: LocalizedString.string("members.audit.action.threadDeleted")
+        case 163: LocalizedString.string("members.audit.action.membersMoved")
+        case 164: LocalizedString.string("members.audit.action.membersDisconnected")
+        case 190: LocalizedString.string("members.audit.action.scheduledEventCreated")
+        case 191: LocalizedString.string("members.audit.action.scheduledEventUpdated")
+        case 192: LocalizedString.string("members.audit.action.scheduledEventDeleted")
+        default: LocalizedString.string("members.audit.action.unknown", actionType)
         }
     }
 }

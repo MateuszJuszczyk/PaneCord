@@ -13,14 +13,14 @@ struct MemberListView: View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(.secondary)
-                TextField("Search members", text: $query)
+                TextField(LocalizedString.string("members.list.searchPlaceholder"), text: $query)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12))
                 if searching { ProgressView().controlSize(.mini) }
                 if !query.isEmpty {
                     Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
                         .buttonStyle(.plain).foregroundStyle(.secondary)
-                        .accessibilityLabel("Clear member search")
+                        .accessibilityLabel(LocalizedString.string("members.list.clearSearch"))
                 }
             }
             .padding(.horizontal, 10)
@@ -32,23 +32,26 @@ struct MemberListView: View {
                 LazyVStack(alignment: .leading, spacing: 1, pinnedViews: []) {
                     if let error = model.memberLoadError {
                         Text(error).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-                        Button("Retry") { Task { await model.refreshMembers() } }
+                        Button(LocalizedString.string("members.list.retry")) { Task { await model.refreshMembers() } }
                     } else if model.memberPresentation?.isLoading == true && results == nil {
-                        HStack { ProgressView().controlSize(.small); Text("Loading members…").font(.caption) }
+                        HStack { ProgressView().controlSize(.small); Text(LocalizedString.string("members.list.loading")).font(.caption) }
                             .padding(10)
                     }
                     if model.memberPresentation?.isPartial == true && results == nil {
                         Text(model.memberPresentation?.isLoading == true
-                             ? "Loading the full member directory…"
-                             : "Partial member list · full directory unavailable")
+                             ? LocalizedString.string("members.list.loadingFullDirectory")
+                             : LocalizedString.string("members.list.partialDirectory"))
                             .font(.caption).foregroundStyle(.secondary).padding(10)
                     }
                     if sections.isEmpty && model.memberPresentation?.isLoading == false && model.memberLoadError == nil {
-                        Text(results == nil ? "No members loaded" : "No matching members")
+                        Text(results == nil
+                             ? LocalizedString.string("members.list.empty")
+                             : LocalizedString.string("members.list.noMatches"))
                             .font(.caption).foregroundStyle(.secondary).padding(10)
                     }
                     ForEach(sections, id: \.title) { section in
-                        Text("\(section.title.uppercased()) — \(section.members.count)")
+                        Text(LocalizedString.string("members.list.sectionHeader",
+                                                    section.title.uppercased(), section.members.count))
                             .font(.system(size: 11, weight: .semibold))
                             .tracking(0.4)
                             .foregroundStyle(.secondary)
@@ -100,9 +103,17 @@ struct MemberListView: View {
             result.append(Section(title: role.name, members: hoisted[role]!.sorted { $0.displayName < $1.displayName }, isOffline: false))
         }
         let rest = online.filter { $0.hoistRole == nil }.sorted { $0.displayName < $1.displayName }
-        if !rest.isEmpty { result.append(Section(title: "Online", members: rest, isOffline: false)) }
-        if !offline.isEmpty { result.append(Section(title: "Offline", members: offline.sorted { $0.displayName < $1.displayName }, isOffline: true)) }
-        if !unknown.isEmpty { result.append(Section(title: "Presence unknown", members: unknown.sorted { $0.displayName < $1.displayName }, isOffline: false)) }
+        if !rest.isEmpty {
+            result.append(Section(title: LocalizedString.string("members.list.sectionOnline"), members: rest, isOffline: false))
+        }
+        if !offline.isEmpty {
+            result.append(Section(title: LocalizedString.string("members.list.sectionOffline"),
+                                  members: offline.sorted { $0.displayName < $1.displayName }, isOffline: true))
+        }
+        if !unknown.isEmpty {
+            result.append(Section(title: LocalizedString.string("members.list.sectionUnknown"),
+                                  members: unknown.sorted { $0.displayName < $1.displayName }, isOffline: false))
+        }
         return result
     }
 }
@@ -132,7 +143,8 @@ private struct MemberRow: View {
                         .foregroundStyle(member.colorRole?.color.map { Color(rgb: $0) } ?? .primary)
                         .lineLimit(1)
                     if member.user.isBot {
-                        Text("APP").font(.system(size: 8.5, weight: .bold)).foregroundStyle(.white)
+                        Text(LocalizedString.string("members.list.botBadge"))
+                            .font(.system(size: 8.5, weight: .bold)).foregroundStyle(.white)
                             .padding(.horizontal, 3).padding(.vertical, 1)
                             .background(RoundedRectangle(cornerRadius: 3).fill(Color.accentColor))
                     }
@@ -147,7 +159,8 @@ private struct MemberRow: View {
                 if let notice = timeoutNotice {
                     Text(notice).font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1)
                 } else if let until = member.timeoutUntil, until > Date() {
-                    Text("Timed out until \(until.formatted(date: .abbreviated, time: .shortened))")
+                    Text(LocalizedString.string("members.list.timedOutUntil",
+                                                until.formatted(date: .abbreviated, time: .shortened)))
                         .font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
@@ -156,13 +169,13 @@ private struct MemberRow: View {
                 Image(systemName: "mic.slash.fill")
                     .font(.system(size: 9.5))
                     .foregroundStyle(.secondary)
-                    .help("Server muted")
+                    .help(LocalizedString.string("members.list.serverMuted"))
             }
             if member.isServerDeafened {
                 Image(systemName: "ear.badge.waveform")
                     .font(.system(size: 9.5))
                     .foregroundStyle(.secondary)
-                    .help("Server deafened")
+                    .help(LocalizedString.string("members.list.serverDeafened"))
             }
         }
         .opacity(offline && !hovering ? 0.7 : 1)
@@ -172,35 +185,35 @@ private struct MemberRow: View {
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .contextMenu {
-            Button("Change Nickname…", systemImage: "pencil") {
+            Button(LocalizedString.string("members.list.changeNickname"), systemImage: "pencil") {
                 nickname = member.nickname ?? ""
                 renaming = true
             }
             Divider()
-            Menu("Timeout") {
+            Menu(LocalizedString.string("members.list.timeoutMenu")) {
                 ForEach(MemberTimeoutOption.all) { option in
                     Button(option.title) { applyTimeout(option) }
                 }
                 Divider()
-                Button("Remove Timeout") { applyTimeout(nil) }
+                Button(LocalizedString.string("members.list.removeTimeout")) { applyTimeout(nil) }
             }
             .disabled(member.id == model.currentUser?.id)
-            Menu("Voice") {
-                Button("Server Mute") { confirmingServerMute = true }
+            Menu(LocalizedString.string("members.list.voiceMenu")) {
+                Button(LocalizedString.string("members.list.serverMute")) { confirmingServerMute = true }
                     .disabled(member.isServerMuted)
-                Button("Server Deafen") { confirmingServerDeafen = true }
+                Button(LocalizedString.string("members.list.serverDeafen")) { confirmingServerDeafen = true }
                     .disabled(member.isServerDeafened)
                 Divider()
-                Button("Remove Server Mute") { Task { await applyVoiceState(mute: false, deaf: nil) } }
+                Button(LocalizedString.string("members.list.removeServerMute")) { Task { await applyVoiceState(mute: false, deaf: nil) } }
                     .disabled(!member.isServerMuted)
-                Button("Remove Server Deafen") { Task { await applyVoiceState(mute: nil, deaf: false) } }
+                Button(LocalizedString.string("members.list.removeServerDeafen")) { Task { await applyVoiceState(mute: nil, deaf: false) } }
                     .disabled(!member.isServerDeafened)
             }
             .disabled(member.id == model.currentUser?.id)
-            Menu("Roles") {
+            Menu(LocalizedString.string("members.list.rolesMenu")) {
                 let assignable = model.assignableRoles(guild: guildID)
                 if assignable.isEmpty {
-                    Button("No assignable roles") {}.disabled(true)
+                    Button(LocalizedString.string("members.list.noAssignableRoles")) {}.disabled(true)
                 } else {
                     ForEach(assignable) { role in
                         Button {
@@ -217,62 +230,66 @@ private struct MemberRow: View {
             }
             .disabled(member.id == model.currentUser?.id)
             Divider()
-            Button("Kick Member", systemImage: "person.badge.minus", role: .destructive) {
+            Button(LocalizedString.string("members.list.kick"), systemImage: "person.badge.minus", role: .destructive) {
                 confirmingKick = true
             }
             .disabled(member.id == model.currentUser?.id)
-            Button("Ban Member", systemImage: "hand.raised", role: .destructive) {
+            Button(LocalizedString.string("members.list.ban"), systemImage: "hand.raised", role: .destructive) {
                 confirmingBan = true
             }
             .disabled(member.id == model.currentUser?.id)
         }
         .sheet(isPresented: $renaming) {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Change Nickname").font(.headline)
-                TextField("Nickname", text: $nickname)
+                Text(LocalizedString.string("members.list.nicknameTitle")).font(.headline)
+                TextField(LocalizedString.string("members.list.nicknameField"), text: $nickname)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit(saveNickname)
-                Text("Leave empty to clear the server nickname.").font(.caption).foregroundStyle(.secondary)
+                Text(LocalizedString.string("members.list.nicknameHint")).font(.caption).foregroundStyle(.secondary)
                 HStack {
                     Spacer()
-                    Button("Cancel") { renaming = false }.keyboardShortcut(.cancelAction)
-                    Button("Save") { saveNickname() }.keyboardShortcut(.defaultAction)
+                    Button(LocalizedString.string("members.list.cancel")) { renaming = false }.keyboardShortcut(.cancelAction)
+                    Button(LocalizedString.string("members.list.save")) { saveNickname() }.keyboardShortcut(.defaultAction)
                 }
             }
             .padding(18)
             .frame(width: 340)
         }
-        .confirmationDialog("Kick \(member.displayName)?", isPresented: $confirmingKick, titleVisibility: .visible) {
-            Button("Kick Member", role: .destructive) {
+        .confirmationDialog(LocalizedString.string("members.list.kickTitle", member.displayName),
+                            isPresented: $confirmingKick, titleVisibility: .visible) {
+            Button(LocalizedString.string("members.list.kick"), role: .destructive) {
                 Task { _ = await model.kickMember(member) }
             }
-            Button("Cancel", role: .cancel) {}
+            Button(LocalizedString.string("members.list.cancel"), role: .cancel) {}
         } message: {
-            Text("They will be removed from the server and can rejoin with an invite.")
+            Text(LocalizedString.string("members.list.kickDetail"))
         }
-        .confirmationDialog("Ban \(member.displayName)?", isPresented: $confirmingBan, titleVisibility: .visible) {
-            Button("Ban Member", role: .destructive) {
+        .confirmationDialog(LocalizedString.string("members.list.banTitle", member.displayName),
+                            isPresented: $confirmingBan, titleVisibility: .visible) {
+            Button(LocalizedString.string("members.list.ban"), role: .destructive) {
                 Task { _ = await model.banMember(member) }
             }
-            Button("Cancel", role: .cancel) {}
+            Button(LocalizedString.string("members.list.cancel"), role: .cancel) {}
         } message: {
-            Text("They will be removed and blocked from rejoining until unbanned.")
+            Text(LocalizedString.string("members.list.banDetail"))
         }
-        .confirmationDialog("Server mute \(member.displayName)?", isPresented: $confirmingServerMute, titleVisibility: .visible) {
-            Button("Server Mute", role: .destructive) {
+        .confirmationDialog(LocalizedString.string("members.list.serverMuteTitle", member.displayName),
+                            isPresented: $confirmingServerMute, titleVisibility: .visible) {
+            Button(LocalizedString.string("members.list.serverMute"), role: .destructive) {
                 Task { await applyVoiceState(mute: true, deaf: nil) }
             }
-            Button("Cancel", role: .cancel) {}
+            Button(LocalizedString.string("members.list.cancel"), role: .cancel) {}
         } message: {
-            Text("They stay in voice channels but cannot speak until unmuted.")
+            Text(LocalizedString.string("members.list.serverMuteDetail"))
         }
-        .confirmationDialog("Server deafen \(member.displayName)?", isPresented: $confirmingServerDeafen, titleVisibility: .visible) {
-            Button("Server Deafen", role: .destructive) {
+        .confirmationDialog(LocalizedString.string("members.list.serverDeafenTitle", member.displayName),
+                            isPresented: $confirmingServerDeafen, titleVisibility: .visible) {
+            Button(LocalizedString.string("members.list.serverDeafen"), role: .destructive) {
                 Task { await applyVoiceState(mute: nil, deaf: true) }
             }
-            Button("Cancel", role: .cancel) {}
+            Button(LocalizedString.string("members.list.cancel"), role: .cancel) {}
         } message: {
-            Text("They stay in voice channels but cannot hear anyone until undeafened.")
+            Text(LocalizedString.string("members.list.serverDeafenDetail"))
         }
         .accessibilityElement(children: .contain)
     }
@@ -294,10 +311,12 @@ private struct MemberRow: View {
         if adding { next.insert(role.id) } else { next.remove(role.id) }
         Task {
             guard await model.setMemberRoles(member, roles: Array(next)) else {
-                timeoutNotice = model.memberLoadError ?? "The roles could not be changed."
+                timeoutNotice = model.memberLoadError ?? LocalizedString.string("members.list.rolesFailed")
                 return
             }
-            timeoutNotice = adding ? "Added \(role.name)." : "Removed \(role.name)."
+            timeoutNotice = adding
+                ? LocalizedString.string("members.list.roleAdded", role.name)
+                : LocalizedString.string("members.list.roleRemoved", role.name)
         }
     }
 
@@ -314,24 +333,25 @@ private struct MemberRow: View {
         Task {
             let until = option?.deadline(from: Date())
             guard await model.timeoutMember(member, until: until) else {
-                timeoutNotice = model.memberLoadError ?? "The timeout could not be applied."
+                timeoutNotice = model.memberLoadError ?? LocalizedString.string("members.list.timeoutFailed")
                 return
             }
-            timeoutNotice = option.map { "Timed out for \($0.title.lowercased())." } ?? "Timeout removed."
+            timeoutNotice = option.map { LocalizedString.string("members.list.timeoutApplied", $0.title) }
+                ?? LocalizedString.string("members.list.timeoutRemoved")
         }
     }
 
     private func applyVoiceState(mute: Bool?, deaf: Bool?) async {
         timeoutNotice = nil
         guard await model.setMemberVoiceState(member, mute: mute, deaf: deaf) else {
-            timeoutNotice = model.memberLoadError ?? "The voice state could not be changed."
+            timeoutNotice = model.memberLoadError ?? LocalizedString.string("members.list.voiceFailed")
             return
         }
         switch (mute, deaf) {
-        case (true, _): timeoutNotice = "Server muted."
-        case (false, _): timeoutNotice = "Server mute removed."
-        case (_, true): timeoutNotice = "Server deafened."
-        default: timeoutNotice = "Server deafen removed."
+        case (true, _): timeoutNotice = LocalizedString.string("members.list.serverMutedNotice")
+        case (false, _): timeoutNotice = LocalizedString.string("members.list.serverMuteRemoved")
+        case (_, true): timeoutNotice = LocalizedString.string("members.list.serverDeafenedNotice")
+        default: timeoutNotice = LocalizedString.string("members.list.serverDeafenRemoved")
         }
     }
 }
@@ -343,13 +363,13 @@ struct MemberTimeoutOption: Identifiable, Hashable {
     let seconds: TimeInterval
 
     static let all: [MemberTimeoutOption] = [
-        .init(id: "60", title: "60 seconds", seconds: 60),
-        .init(id: "300", title: "5 minutes", seconds: 300),
-        .init(id: "600", title: "10 minutes", seconds: 600),
-        .init(id: "3600", title: "1 hour", seconds: 3600),
-        .init(id: "86400", title: "1 day", seconds: 86_400),
-        .init(id: "604800", title: "1 week", seconds: 604_800),
-        .init(id: "2419200", title: "4 weeks", seconds: 2_419_200),
+        .init(id: "60", title: LocalizedString.string("members.list.timeoutOption.60Seconds"), seconds: 60),
+        .init(id: "300", title: LocalizedString.string("members.list.timeoutOption.5Minutes"), seconds: 300),
+        .init(id: "600", title: LocalizedString.string("members.list.timeoutOption.10Minutes"), seconds: 600),
+        .init(id: "3600", title: LocalizedString.string("members.list.timeoutOption.1Hour"), seconds: 3600),
+        .init(id: "86400", title: LocalizedString.string("members.list.timeoutOption.1Day"), seconds: 86_400),
+        .init(id: "604800", title: LocalizedString.string("members.list.timeoutOption.1Week"), seconds: 604_800),
+        .init(id: "2419200", title: LocalizedString.string("members.list.timeoutOption.4Weeks"), seconds: 2_419_200),
     ]
 
     func deadline(from now: Date) -> Date { now.addingTimeInterval(seconds) }
