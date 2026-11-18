@@ -12,6 +12,7 @@ let testSettings: [SwiftSetting] = FileManager.default.fileExists(atPath: cltTes
 
 let package = Package(
     name: "PaneCord",
+    defaultLocalization: "en",
     platforms: [.macOS(.v26)],
     products: [
         .library(name: "PaneCordKit", targets: ["PaneCordKit"]),

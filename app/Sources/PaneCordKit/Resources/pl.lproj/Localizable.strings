@@ -1,0 +1,883 @@
+/* Polish translation of the PaneCord catalog. Keys and format specifiers mirror
+   Localizable.strings at the bundle root; only the values are translated. */
+
+/* Shared */
+"settings.common.save" = "Zapisz";
+"settings.common.saving" = "Zapisywanie…";
+
+/* Settings window tabs */
+"settings.tab.account" = "Moje konto";
+"settings.tab.appearance" = "Wygląd";
+"settings.tab.notifications" = "Powiadomienia";
+"settings.tab.voiceVideo" = "Głos i wideo";
+"settings.tab.about" = "O programie";
+
+/* Notifications pane */
+"settings.notifications.section" = "Powiadomienia na pulpicie";
+"settings.notifications.enable" = "Pokazuj powiadomienia o wzmiankach i wiadomościach prywatnych";
+"settings.notifications.detail" = "Powiadomienia są wstrzymane dla kanału, który aktualnie czytasz, gdy PaneCord jest aktywny. macOS poprosi o zgodę przy pierwszym uruchomieniu.";
+
+/* Appearance pane */
+"settings.appearance.section" = "Wygląd";
+"settings.appearance.mode" = "Wygląd";
+"settings.appearance.accent" = "Kolor akcentu";
+"settings.appearance.background" = "Tło";
+"settings.appearance.contrastNote" = "Opcje „Ogranicz przezroczystość” i „Zwiększ kontrast” mają pierwszeństwo przed wybranym tłem.";
+"settings.appearance.layoutSection" = "Układ";
+"settings.appearance.density" = "Gęstość wiadomości";
+"settings.appearance.reset" = "Przywróć domyślne";
+
+/* About pane */
+"settings.about.version" = "Wersja %@";
+"settings.about.developmentBuild" = "Kompilacja deweloperska";
+"settings.about.revisionUnknown" = "%@ · nieznana wersja";
+"settings.about.modified" = "zmodyfikowana";
+"settings.about.tagline" = "Darmowy, otwartoźródłowy, natywny klient Discorda na macOS.\nGPL-3.0 · bez telemetrii";
+
+/* My Account pane: profile */
+"settings.account.profileSection" = "Profil";
+"settings.account.changeAvatar" = "Zmień awatar…";
+"settings.account.removeAvatar" = "Usuń awatar";
+"settings.account.usernameField" = "Nazwa użytkownika";
+"settings.account.displayNameField" = "Nazwa wyświetlana";
+"settings.account.placeholderDisplayName" = "Ty";
+"settings.account.usernameLengthError" = "Nazwa użytkownika ma od 2 do 32 znaków.";
+"settings.account.usernameCharactersError" = "Używaj tylko znaków a-z, 0-9, kropki i podkreślenia.";
+"settings.account.displayNameLengthError" = "Nazwa wyświetlana ma od 1 do 32 znaków.";
+"settings.account.avatarUnsupportedType" = "Wybierz obraz PNG, JPEG lub GIF.";
+"settings.account.avatarTooLarge" = "Ten obraz jest większy niż 8 MB.";
+"settings.account.avatarUnreadable" = "Nie udało się odczytać tego pliku.";
+
+/* My Account pane: status */
+"settings.account.statusSection" = "Status";
+"settings.account.statusField" = "Status";
+"settings.account.customStatusField" = "Status własny";
+"settings.account.customStatusEmojiField" = "Emoji";
+"settings.account.customStatusCounter" = "%1$lld/%2$lld znaków.";
+"settings.account.saveStatus" = "Zapisz status";
+"settings.account.clearCustomStatus" = "Wyczyść status własny";
+
+/* My Account pane: preferences */
+"settings.account.preferencesSection" = "Preferencje";
+"settings.account.themeField" = "Motyw";
+"settings.account.themeDark" = "Ciemny";
+"settings.account.themeLight" = "Jasny";
+"settings.account.localeField" = "Język";
+"settings.account.compactMessages" = "Kompaktowe wiadomości";
+"settings.account.inlineAttachmentMedia" = "Media załączników w treści";
+"settings.account.showEmbeds" = "Pokazuj osadzenia";
+"settings.account.autoplayGIFs" = "Autoodtwarzanie GIF-ów";
+"settings.account.animateEmoji" = "Animuj emoji";
+"settings.account.savePreferences" = "Zapisz preferencje";
+
+/* Voice & Video pane */
+"settings.voice.devicesSection" = "Urządzenia";
+"settings.voice.inputDevice" = "Urządzenie wejściowe";
+"settings.voice.outputDevice" = "Urządzenie wyjściowe";
+"settings.voice.systemDefault" = "Domyślne systemowe";
+"settings.voice.noDevices" = "System nie zgłosił żadnych urządzeń audio. Używane jest urządzenie domyślne.";
+"settings.voice.missingDevice" = "Wybrane urządzenie nie jest podłączone. Do czasu jego powrotu używane jest urządzenie domyślne.";
+"settings.voice.switchingNote" = "Zmiana urządzenia działa od razu podczas połączenia, a w innym wypadku przy następnym połączeniu.";
+"settings.voice.volumeSection" = "Głośność";
+"settings.voice.inputVolume" = "Głośność wejścia";
+"settings.voice.outputVolume" = "Głośność wyjścia";
+"settings.voice.inputModeSection" = "Tryb wejścia";
+"settings.voice.mode" = "Tryb";
+"settings.voice.pushToTalkKey" = "Klawisz przycisku mówienia";
+"settings.voice.reset" = "Przywróć domyślne";
+
+/* Chat: shared controls */
+"chat.common.cancel" = "Anuluj";
+"chat.common.save" = "Zapisz";
+"chat.common.retry" = "Ponów";
+"chat.common.deleteMessage" = "Usuń wiadomość";
+"chat.common.thisCannotBeUndone" = "Tej operacji nie można cofnąć.";
+"chat.common.notAvailableInThisView" = "Niedostępne w tym widoku";
+
+/* Chat: message timeline */
+"chat.timeline.deleteOwnMessageTitle" = "Usunąć tę wiadomość?";
+"chat.timeline.deleteOtherMessageTitle" = "Usunąć wiadomość użytkownika %@?";
+"chat.timeline.contextBanner" = "Kontekst wiadomości — wróć do najnowszych, aby wysłać";
+"chat.timeline.returnToLatest" = "Wróć do najnowszych";
+"chat.timeline.historyLimit" = "Osiągnięto limit historii (%lld wiadomości). Otwórz kanał ponownie, aby wrócić do najnowszych wiadomości.";
+"chat.timeline.updatingReactions" = "Aktualizowanie reakcji…";
+"chat.timeline.noChannelTitle" = "Nie wybrano kanału";
+"chat.timeline.noChannelDetail" = "Wybierz kanał z paska bocznego.";
+"chat.timeline.messagesLabelChannel" = "Wiadomości na #%@";
+"chat.timeline.messagesLabelDirect" = "Wiadomości w %@";
+"chat.timeline.messagesLabel" = "Wiadomości";
+
+/* Chat: composer */
+"chat.composer.placeholderChannel" = "Napisz na #%@";
+"chat.composer.placeholderDirect" = "Napisz do %@";
+"chat.composer.placeholder" = "Napisz wiadomość";
+"chat.composer.editing" = "Edytowanie wiadomości";
+"chat.composer.replyingTo" = "Odpowiedź do %@";
+"chat.composer.attachmentPreview" = "Załącznik";
+"chat.composer.cancelReply" = "Anuluj odpowiedź";
+"chat.composer.attachHelp" = "Załącz pliki (8 MiB każdy, 9 MiB łącznie)";
+"chat.composer.attachLabel" = "Załącz pliki";
+"chat.composer.attachHint" = "Otwiera okno wyboru plików na maksymalnie 10 plików";
+"chat.composer.attachPrompt" = "Załącz";
+"chat.composer.createPoll" = "Utwórz ankietę";
+"chat.composer.fieldHint" = "Return wysyła, Shift-Return dodaje nową linię";
+"chat.composer.gift" = "Wyślij prezent";
+"chat.composer.emoji" = "Emoji i naklejki";
+"chat.composer.emojiHint" = "Otwiera wybór emoji i naklejek";
+"chat.composer.sendHelp" = "Wyślij (Return)";
+"chat.composer.sendLabel" = "Wyślij wiadomość";
+"chat.composer.sendHint" = "Wysyła wiadomość i czyści pole wpisywania";
+"chat.composer.commandFailed" = "Nie udało się wysłać komendy.";
+"chat.composer.preparingAttachments" = "Przygotowywanie załączników…";
+"chat.composer.removeAttachment" = "Usuń %@";
+"chat.composer.attachmentTooMany" = "Wybierz najwyżej 10 plików.";
+"chat.composer.attachmentTooLarge" = "Plik przekracza limit 8 MiB.";
+"chat.composer.attachmentTotalTooLarge" = "Załączniki przekraczają limit 9 MiB dla wersji roboczej.";
+"chat.composer.attachmentDuplicate" = "Ten plik jest już załączony.";
+"chat.composer.attachmentUnreadable" = "Nie udało się odczytać pliku. Wybierz zwykły plik i spróbuj ponownie.";
+"chat.composer.ephemeralNotice" = "Widzisz to tylko Ty";
+"chat.composer.dismiss" = "Zamknij";
+"chat.composer.dismissNotice" = "Zamknij odpowiedź komendy";
+"chat.composer.slowmode" = "Tryb wolny: %lld s";
+"chat.composer.slowmodeLabel" = "Tryb wolny";
+"chat.composer.slowmodeRemaining" = "Pozostało %lld s";
+"chat.composer.unavailable" = "%@ — jeszcze niedostępne";
+"chat.composer.commandLabel" = "Komenda %1$@, %2$@";
+"chat.composer.mentionSuggestion" = "Wzmianka %@";
+"chat.composer.roleSuggestion" = "Rola %@";
+"chat.composer.channelSuggestion" = "Kanał %@";
+"chat.composer.emojiSuggestion" = "Emoji %@";
+
+/* Chat: typing indicator */
+"chat.typing.one" = "%@ pisze…";
+"chat.typing.two" = "%1$@ i %2$@ piszą…";
+"chat.typing.several" = "Kilka osób pisze…";
+
+/* Chat: message request bar */
+"chat.request.prompt" = "%@ nie jest jeszcze Twoim znajomym. Zaakceptuj zaproszenie, aby odpowiedzieć, albo zablokuj tę osobę.";
+"chat.request.accept" = "Akceptuj";
+"chat.request.block" = "Zablokuj";
+
+/* Chat: channel header pill */
+"chat.header.renameGroup" = "Zmień nazwę grupy…";
+"chat.header.renameGroupTitle" = "Zmień nazwę grupy";
+"chat.header.groupNameField" = "Nazwa grupy";
+"chat.header.leaveGroup" = "Opuść grupę";
+"chat.header.follow" = "Obserwuj…";
+"chat.header.leaveGroupTitle" = "Opuścić tę grupę?";
+"chat.header.leaveGroupDetail" = "Przestaniesz otrzymywać wiadomości z tej grupy.";
+"chat.header.memberCount" = "%lld członków";
+
+/* Chat: message row */
+"chat.row.edited" = "Edytowano";
+"chat.row.editedSuffix" = " (edytowano)";
+"chat.row.todayAt" = "Dzisiaj o %@";
+"chat.row.yesterdayAt" = "Wczoraj o %@";
+"chat.row.today" = "Dzisiaj";
+"chat.row.yesterday" = "Wczoraj";
+"chat.row.react" = "Zareaguj";
+"chat.row.createThread" = "Utwórz wątek…";
+"chat.row.reply" = "Odpowiedz";
+"chat.row.pin" = "Przypnij wiadomość";
+"chat.row.unpin" = "Odepnij wiadomość";
+"chat.row.forward" = "Przekaż";
+"chat.row.publish" = "Opublikuj";
+"chat.row.alreadyPublished" = "Już opublikowano";
+"chat.row.publishHelp" = "Opublikuj na każdym kanale, który obserwuje ten kanał";
+"chat.row.edit" = "Edytuj wiadomość";
+"chat.row.deleteOther" = "Usuń wiadomość innego członka";
+"chat.row.openMenu" = "Otwiera menu wiadomości";
+"chat.row.botBadge" = "APP";
+"chat.row.clickToSeeAttachment" = "Kliknij, aby zobaczyć załącznik";
+"chat.row.originalDeleted" = "Oryginalna wiadomość została usunięta";
+"chat.row.originalUnavailable" = "Nie udało się wczytać oryginalnej wiadomości";
+"chat.row.uploadingAttachments" = "Wysyłanie załączników…";
+"chat.row.sendFailed" = "Nie udało się wysłać wiadomości.";
+
+/* Chat: spoken message summary */
+"chat.announcement.replyAttachment" = "Odpowiedź do %@, załącznik";
+"chat.announcement.replyExcerpt" = "Odpowiedź do %1$@: %2$@";
+"chat.announcement.replyDeleted" = "Odpowiedź do %@, oryginalna wiadomość została usunięta";
+"chat.announcement.replyUnavailable" = "Odpowiedź do %@, nie udało się wczytać oryginalnej wiadomości";
+"chat.announcement.reactions.one" = "1 reakcja: %@";
+"chat.announcement.reactions.other" = "Reakcje: %1$lld — %2$@";
+"chat.announcement.attachment" = "%1$@, załącznik: %2$@";
+"chat.announcement.kind.image" = "Obraz";
+"chat.announcement.kind.video" = "Wideo";
+"chat.announcement.kind.audio" = "Dźwięk";
+"chat.announcement.kind.voice" = "Wiadomość głosowa";
+"chat.announcement.kind.file" = "Plik";
+
+/* Chat: attachments, stickers and reactions */
+"chat.attachment.openImage" = "Otwórz obraz: %@";
+"chat.attachment.download" = "Pobierz %@";
+"chat.attachment.playVoice" = "Odtwórz wiadomość głosową";
+"chat.attachment.voiceUnsupported" = "Odtwarzanie wiadomości głosowych nie jest jeszcze obsługiwane";
+"chat.attachment.voiceLabel" = "Wiadomość głosowa, %@";
+"chat.attachment.sticker" = "Naklejka %@";
+"chat.attachment.imageFallback" = "obraz";
+"chat.reaction.label" = "%1$@, %2$lld";
+"chat.reaction.labelMine" = "%1$@, %2$lld, Twoja reakcja";
+
+/* Chat: embeds, forwards and components */
+"chat.embed.gif" = "GIF";
+"chat.forward.label" = "Przekazano";
+"chat.component.interactionsUnsupported" = "Interakcje nie są jeszcze obsługiwane";
+
+/* Chat: polls */
+"chat.poll.multipleAnswers" = "Wiele odpowiedzi";
+"chat.poll.singleAnswer" = "Jedna odpowiedź";
+"chat.poll.layout" = "Układ ankiety %lld";
+"chat.poll.youVoted" = "Zagłosowano";
+"chat.poll.resultsUnavailable" = "Wyniki niedostępne";
+"chat.poll.ended" = "Ankieta zakończona";
+"chat.poll.expires" = "Wygasa: %@";
+"chat.poll.vote" = "Zagłosuj";
+"chat.poll.withdraw" = "Wycofaj głos";
+"chat.poll.end" = "Zakończ ankietę";
+
+/* Sidebar: shared controls */
+"sidebar.common.cancel" = "Anuluj";
+"sidebar.common.save" = "Zapisz";
+"sidebar.common.deleteChannel" = "Usuń kanał";
+"sidebar.common.thisCannotBeUndone" = "Tej operacji nie można cofnąć.";
+
+/* Sidebar: finder field */
+"sidebar.finder.placeholder" = "Znajdź lub rozpocznij rozmowę";
+"sidebar.finder.help" = "Szybkie przełączanie (⌘K)";
+"sidebar.finder.hint" = "Otwiera szybkie przełączanie osób, rozmów, serwerów i kanałów";
+
+/* Sidebar: categories and channels */
+"sidebar.category.createChannel" = "Utwórz kanał…";
+"sidebar.category.collapsed" = "%@, zwinięte";
+"sidebar.category.expanded" = "%@, rozwinięte";
+"sidebar.channel.kind" = "Kanał %@";
+"sidebar.channel.unread" = "nieprzeczytane";
+"sidebar.channel.mention.one" = "1 wzmianka";
+"sidebar.channel.mention.other" = "Wzmianki: %lld";
+"sidebar.channel.edit" = "Edytuj kanał…";
+"sidebar.channel.deleteTitle" = "Usunąć #%@?";
+
+/* Sidebar: direct messages */
+"sidebar.dm.friends" = "Znajomi";
+"sidebar.dm.memberCount" = "%lld członków";
+"sidebar.dm.requestsSection" = "PROŚBY O WIADOMOŚĆ";
+"sidebar.dm.requestsCollapsed" = "Prośby o wiadomość, zwinięte";
+"sidebar.dm.requestsExpanded" = "Prośby o wiadomość, rozwinięte";
+
+/* Sidebar: user panel */
+"sidebar.panel.online" = "Dostępny";
+"sidebar.panel.idle" = "Zaraz wracam";
+"sidebar.panel.dnd" = "Nie przeszkadzać";
+"sidebar.panel.invisible" = "Niewidoczny";
+"sidebar.panel.setCustomStatus" = "Ustaw status własny…";
+"sidebar.panel.clearCustomStatus" = "Wyczyść status własny";
+"sidebar.panel.setStatus" = "Ustaw status";
+"sidebar.panel.mute" = "Wycisz";
+"sidebar.panel.unmute" = "Wyłącz wyciszenie";
+"sidebar.panel.deafen" = "Ogłusz";
+"sidebar.panel.undeafen" = "Wyłącz ogłuszenie";
+"sidebar.panel.settings" = "Ustawienia";
+"sidebar.panel.customStatusTitle" = "Status własny";
+"sidebar.panel.customStatusField" = "Co się dzieje?";
+
+/* Sidebar: titlebar and server menu */
+"sidebar.title.directMessages" = "Wiadomości prywatne";
+"sidebar.title.markRead" = "Oznacz kanał jako przeczytany";
+"sidebar.title.retryMarkRead" = "Ponów oznaczanie kanału jako przeczytany";
+"sidebar.title.markingRead" = "Oznaczanie kanału jako przeczytany…";
+"sidebar.title.markReadAccepted" = "Wysłano żądanie. Aktualizacja stanu przeczytania może chwilę potrwać.";
+"sidebar.title.markReadFailed" = "Nie udało się oznaczyć kanału jako przeczytany. Spróbuj ponownie.";
+"sidebar.title.markAllRead" = "Oznacz wszystko jako przeczytane";
+"sidebar.title.newGroupDM" = "Nowa rozmowa grupowa…";
+"sidebar.title.onlineCount" = "%lld dostępnych";
+"sidebar.title.markScopeRead" = "Oznacz jako przeczytane";
+"sidebar.title.createChannel" = "Utwórz kanał…";
+"sidebar.title.bannedMembers" = "Zbanowani członkowie…";
+"sidebar.title.auditLog" = "Dziennik zdarzeń…";
+"sidebar.title.automod" = "AutoMod…";
+"sidebar.title.events" = "Wydarzenia…";
+"sidebar.title.welcomeScreen" = "Ekran powitalny…";
+"sidebar.title.roles" = "Role…";
+"sidebar.title.emoji" = "Emoji…";
+"sidebar.title.stickers" = "Naklejki…";
+"sidebar.title.soundboard" = "Soundboard…";
+"sidebar.title.discovery" = "Odkrywanie…";
+"sidebar.title.templates" = "Szablony…";
+"sidebar.title.invitePeople" = "Zaproś osoby";
+"sidebar.title.notificationSettings" = "Ustawienia powiadomień";
+"sidebar.title.notAvailableYet" = "Jeszcze niedostępne";
+"sidebar.title.copyServerID" = "Kopiuj ID serwera";
+"sidebar.title.leaveServer" = "Opuść serwer";
+"sidebar.title.dmOptions" = "Opcje wiadomości prywatnej";
+"sidebar.title.serverOptions" = "Opcje serwera";
+"sidebar.title.leaveServerTitle" = "Opuścić ten serwer?";
+"sidebar.title.leaveServerDetail" = "Przestaniesz otrzymywać jego wiadomości. Możesz wrócić z zaproszeniem.";
+
+/* Member list and its context menus */
+"members.list.searchPlaceholder" = "Szukaj członków";
+"members.list.clearSearch" = "Wyczyść wyszukiwanie członków";
+"members.list.retry" = "Ponów";
+"members.list.loading" = "Wczytywanie członków…";
+"members.list.loadingFullDirectory" = "Wczytywanie pełnego katalogu członków…";
+"members.list.partialDirectory" = "Częściowa lista członków · pełny katalog niedostępny";
+"members.list.empty" = "Nie wczytano członków";
+"members.list.noMatches" = "Brak pasujących członków";
+"members.list.sectionHeader" = "%1$@ — %2$lld";
+"members.list.sectionOnline" = "Dostępni";
+"members.list.sectionOffline" = "Niedostępni";
+"members.list.sectionUnknown" = "Obecność nieznana";
+"members.list.botBadge" = "APP";
+"members.list.timedOutUntil" = "Wyciszony do %@";
+"members.list.serverMuted" = "Wyciszony na serwerze";
+"members.list.serverDeafened" = "Ogłuszony na serwerze";
+"members.list.changeNickname" = "Zmień pseudonim…";
+"members.list.timeoutMenu" = "Wyciszenie";
+"members.list.removeTimeout" = "Usuń wyciszenie";
+"members.list.voiceMenu" = "Głos";
+"members.list.serverMute" = "Wycisz na serwerze";
+"members.list.serverDeafen" = "Ogłusz na serwerze";
+"members.list.removeServerMute" = "Usuń wyciszenie na serwerze";
+"members.list.removeServerDeafen" = "Usuń ogłuszenie na serwerze";
+"members.list.rolesMenu" = "Role";
+"members.list.noAssignableRoles" = "Brak ról do przypisania";
+"members.list.kick" = "Wyrzuć członka";
+"members.list.ban" = "Zbanuj członka";
+"members.list.nicknameTitle" = "Zmień pseudonim";
+"members.list.nicknameField" = "Pseudonim";
+"members.list.nicknameHint" = "Pozostaw puste, aby usunąć pseudonim na serwerze.";
+"members.list.cancel" = "Anuluj";
+"members.list.save" = "Zapisz";
+"members.list.kickTitle" = "Wyrzucić %@?";
+"members.list.kickDetail" = "Ta osoba zostanie usunięta z serwera i może wrócić z zaproszeniem.";
+"members.list.banTitle" = "Zbanować %@?";
+"members.list.banDetail" = "Ta osoba zostanie usunięta i nie będzie mogła wrócić, dopóki nie zostanie odbanowana.";
+"members.list.serverMuteTitle" = "Wyciszyć %@ na serwerze?";
+"members.list.serverMuteDetail" = "Ta osoba pozostanie na kanałach głosowych, ale nie będzie mogła mówić, dopóki nie zostanie odciszona.";
+"members.list.serverDeafenTitle" = "Ogłuszyć %@ na serwerze?";
+"members.list.serverDeafenDetail" = "Ta osoba pozostanie na kanałach głosowych, ale nie będzie nikogo słyszeć, dopóki nie zostanie odgłuszona.";
+"members.list.rolesFailed" = "Nie udało się zmienić ról.";
+"members.list.roleAdded" = "Dodano %@.";
+"members.list.roleRemoved" = "Usunięto %@.";
+"members.list.timeoutFailed" = "Nie udało się zastosować wyciszenia.";
+"members.list.timeoutApplied" = "Wyciszono na %@.";
+"members.list.timeoutRemoved" = "Usunięto wyciszenie.";
+"members.list.voiceFailed" = "Nie udało się zmienić stanu głosowego.";
+"members.list.serverMutedNotice" = "Wyciszono na serwerze.";
+"members.list.serverMuteRemoved" = "Usunięto wyciszenie na serwerze.";
+"members.list.serverDeafenedNotice" = "Ogłuszono na serwerze.";
+"members.list.serverDeafenRemoved" = "Usunięto ogłuszenie na serwerze.";
+"members.list.timeoutOption.60Seconds" = "60 sekund";
+"members.list.timeoutOption.5Minutes" = "5 minut";
+"members.list.timeoutOption.10Minutes" = "10 minut";
+"members.list.timeoutOption.1Hour" = "1 godzina";
+"members.list.timeoutOption.1Day" = "1 dzień";
+"members.list.timeoutOption.1Week" = "1 tydzień";
+"members.list.timeoutOption.4Weeks" = "4 tygodnie";
+
+/* Roles sheet */
+"members.roles.title" = "Role";
+"members.roles.newRole" = "Nowa rola";
+"members.roles.done" = "Gotowe";
+"members.roles.loading" = "Wczytywanie ról…";
+"members.roles.empty" = "Ten serwer nie ma jeszcze ról.";
+"members.roles.tryAgain" = "Spróbuj ponownie";
+"members.roles.deleteTitle" = "Usunąć %@?";
+"members.roles.deleteTitleFallback" = "Usunąć rolę?";
+"members.roles.delete" = "Usuń";
+"members.roles.cancel" = "Anuluj";
+"members.roles.deleteDetail" = "Członkowie stracą tę rolę. Tej operacji nie można cofnąć.";
+"members.roles.newNameField" = "Nazwa nowej roli";
+"members.roles.creating" = "Tworzenie…";
+"members.roles.create" = "Utwórz";
+"members.roles.nameField" = "Nazwa roli";
+"members.roles.save" = "Zapisz";
+"members.roles.badgeHoisted" = "Wyniesiona";
+"members.roles.badgeMentionable" = "Wzmiankowalna";
+"members.roles.badgeManaged" = "Zarządzana";
+"members.roles.moveUp" = "Przenieś w górę";
+"members.roles.moveDown" = "Przenieś w dół";
+"members.roles.rename" = "Zmień nazwę…";
+"members.roles.colourMenu" = "Kolor";
+"members.roles.removeHoist" = "Cofnij wyniesienie";
+"members.roles.hoist" = "Wynieś";
+"members.roles.disableMention" = "Wyłącz wzmianki";
+"members.roles.allowMention" = "Włącz wzmianki";
+"members.roles.permissionsMenu" = "Uprawnienia";
+"members.roles.actions" = "Działania roli";
+"members.roles.color.default" = "Domyślny";
+"members.roles.color.red" = "Czerwony";
+"members.roles.color.orange" = "Pomarańczowy";
+"members.roles.color.yellow" = "Żółty";
+"members.roles.color.green" = "Zielony";
+"members.roles.color.teal" = "Morski";
+"members.roles.color.blue" = "Niebieski";
+"members.roles.color.purple" = "Fioletowy";
+"members.roles.color.pink" = "Różowy";
+
+/* Emoji sheet */
+"members.emoji.title" = "Emoji";
+"members.emoji.upload" = "Wgraj emoji";
+"members.emoji.uploading" = "Wgrywanie…";
+"members.emoji.done" = "Gotowe";
+"members.emoji.loading" = "Wczytywanie emoji…";
+"members.emoji.empty" = "Ten serwer nie ma jeszcze własnych emoji.";
+"members.emoji.tryAgain" = "Spróbuj ponownie";
+"members.emoji.deleteTitle" = "Usunąć :%@:?";
+"members.emoji.deleteTitleFallback" = "Usunąć emoji?";
+"members.emoji.delete" = "Usuń";
+"members.emoji.cancel" = "Anuluj";
+"members.emoji.deleteDetail" = "Wiadomości, które już go używają, zachowają obraz. Tej operacji nie można cofnąć.";
+"members.emoji.nameField" = "Nazwa emoji";
+"members.emoji.save" = "Zapisz";
+"members.emoji.badgeAnimated" = "Animowane";
+"members.emoji.badgeUnavailable" = "Niedostępne";
+"members.emoji.rename" = "Zmień nazwę…";
+"members.emoji.actions" = "Działania emoji";
+"members.emoji.panelPrompt" = "Wgraj";
+"members.emoji.unsupportedType" = "Wybierz obraz PNG, JPEG lub GIF.";
+"members.emoji.tooLarge" = "Ten obraz jest większy niż 256 KB.";
+"members.emoji.unreadable" = "Nie udało się odczytać tego pliku.";
+
+/* Sticker sheet */
+"members.stickers.title" = "Naklejki";
+"members.stickers.upload" = "Wgraj naklejkę";
+"members.stickers.uploading" = "Wgrywanie…";
+"members.stickers.done" = "Gotowe";
+"members.stickers.loading" = "Wczytywanie naklejek…";
+"members.stickers.empty" = "Ten serwer nie ma jeszcze naklejek.";
+"members.stickers.tryAgain" = "Spróbuj ponownie";
+"members.stickers.deleteTitle" = "Usunąć %@?";
+"members.stickers.deleteTitleFallback" = "Usunąć naklejkę?";
+"members.stickers.delete" = "Usuń";
+"members.stickers.cancel" = "Anuluj";
+"members.stickers.deleteDetail" = "Wiadomości, które już jej używają, zachowają obraz. Tej operacji nie można cofnąć.";
+"members.stickers.edit" = "Edytuj…";
+"members.stickers.actions" = "Działania naklejki";
+"members.stickers.nameField" = "Nazwa naklejki";
+"members.stickers.descriptionField" = "Opis";
+"members.stickers.tagsField" = "Tagi";
+"members.stickers.save" = "Zapisz";
+"members.stickers.panelPrompt" = "Wgraj";
+"members.stickers.nameTooShort" = "Nazwa naklejki musi mieć co najmniej 2 znaki.";
+"members.stickers.nameTooLong" = "Nazwa naklejki może mieć najwyżej 30 znaków.";
+"members.stickers.tagsEmpty" = "Dodaj co najmniej jeden tag, aby naklejkę można było znaleźć.";
+"members.stickers.tagsTooLong" = "Tagi mogą mieć najwyżej 200 znaków.";
+"members.stickers.unsupportedType" = "Wybierz obraz PNG, APNG lub GIF.";
+"members.stickers.tooLarge" = "Ten obraz jest większy niż 512 KB.";
+"members.stickers.unreadable" = "Nie udało się odczytać tego pliku.";
+
+/* AutoModeration sheet and its create form */
+"members.automod.title" = "AutoMod";
+"members.automod.newRule" = "Nowa reguła…";
+"members.automod.done" = "Gotowe";
+"members.automod.loading" = "Wczytywanie reguł…";
+"members.automod.empty" = "Ten serwer nie ma jeszcze reguł AutoMod.";
+"members.automod.tryAgain" = "Spróbuj ponownie";
+"members.automod.deleteTitle" = "Usunąć %@?";
+"members.automod.deleteTitleFallback" = "Usunąć regułę?";
+"members.automod.delete" = "Usuń";
+"members.automod.cancel" = "Anuluj";
+"members.automod.deleteDetail" = "Reguła przestanie filtrować ten serwer. Tej operacji nie można cofnąć.";
+"members.automod.nameField" = "Nazwa reguły";
+"members.automod.save" = "Zapisz";
+"members.automod.enabled" = "Włączona";
+"members.automod.disableHelp" = "Wyłącz tę regułę";
+"members.automod.enableHelp" = "Włącz tę regułę";
+"members.automod.rename" = "Zmień nazwę…";
+"members.automod.actions" = "Działania reguły";
+"members.automod.formTitle" = "Nowa reguła AutoMod";
+"members.automod.eventField" = "Zdarzenie";
+"members.automod.eventMessageSend" = "Wysłano wiadomość";
+"members.automod.eventMemberUpdate" = "Zaktualizowano członka";
+"members.automod.triggerField" = "Wyzwalacz";
+"members.automod.actionsSection" = "Działania";
+"members.automod.blockMessage" = "Zablokuj wiadomość";
+"members.automod.sendAlert" = "Wyślij powiadomienie";
+"members.automod.alertChannel" = "Kanał powiadomień";
+"members.automod.timeoutToggle" = "Wycisz członka";
+"members.automod.timeoutMinutes.one" = "Wyciszenie: %lld minuta";
+"members.automod.timeoutMinutes.other" = "Wyciszenie: %lld min";
+"members.automod.exemptRoles" = "Role wyłączone";
+"members.automod.exemptChannels" = "Kanały wyłączone";
+"members.automod.creating" = "Tworzenie…";
+"members.automod.create" = "Utwórz";
+"members.automod.keywords" = "Słowa kluczowe";
+"members.automod.keywordPlaceholder" = "Dodaj słowo kluczowe";
+"members.automod.regexPatterns" = "Wzorce regex";
+"members.automod.patternPlaceholder" = "Dodaj wzorzec";
+"members.automod.presets" = "Ustawienia wstępne";
+"members.automod.mentionLimit" = "Limit wzmianek: %lld";
+"members.automod.removeToken" = "Usuń";
+"members.automod.addToken" = "Dodaj";
+"members.automod.noneSelected" = "Brak";
+"members.automod.oneSelected" = "Wybrano 1";
+"members.automod.selectedCount" = "Wybrano %lld";
+
+/* Audit log viewer */
+"members.audit.title" = "Dziennik zdarzeń";
+"members.audit.done" = "Gotowe";
+"members.audit.loading" = "Wczytywanie dziennika zdarzeń…";
+"members.audit.empty" = "Ten serwer nie ma jeszcze żadnych wpisów.";
+"members.audit.loadingMore" = "Wczytywanie…";
+"members.audit.loadMore" = "Wczytaj więcej";
+"members.audit.reason" = "Powód: %@";
+"members.audit.unknownUser" = "Nieznany użytkownik";
+"members.audit.actorTarget" = "%1$@ → %2$@";
+"members.audit.missingValue" = "—";
+"members.audit.changeArrow" = "→";
+"members.audit.change.name" = "Nazwa";
+"members.audit.change.color" = "Kolor";
+"members.audit.change.permissions" = "Uprawnienia";
+"members.audit.change.hoist" = "Wyniesiona";
+"members.audit.change.mentionable" = "Wzmiankowalna";
+"members.audit.change.topic" = "Temat";
+"members.audit.change.nsfw" = "NSFW";
+"members.audit.change.bitrate" = "Przepływność";
+"members.audit.change.userLimit" = "Limit użytkowników";
+"members.audit.change.slowmode" = "Tryb wolny";
+"members.audit.change.roleAdded" = "Dodano rolę";
+"members.audit.change.roleRemoved" = "Usunięto rolę";
+"members.audit.action.unknown" = "Akcja %lld";
+"members.audit.action.serverUpdated" = "Zaktualizowano serwer";
+"members.audit.action.channelCreated" = "Utworzono kanał";
+"members.audit.action.channelUpdated" = "Zaktualizowano kanał";
+"members.audit.action.channelDeleted" = "Usunięto kanał";
+"members.audit.action.channelOverwriteCreated" = "Utworzono nadpisanie kanału";
+"members.audit.action.channelOverwriteUpdated" = "Zaktualizowano nadpisanie kanału";
+"members.audit.action.channelOverwriteDeleted" = "Usunięto nadpisanie kanału";
+"members.audit.action.memberKicked" = "Wyrzucono członka";
+"members.audit.action.membersPruned" = "Usunięto nieaktywnych członków";
+"members.audit.action.memberBanned" = "Zbanowano członka";
+"members.audit.action.memberUnbanned" = "Odbanowano członka";
+"members.audit.action.memberUpdated" = "Zaktualizowano członka";
+"members.audit.action.memberRoleUpdated" = "Zaktualizowano rolę członka";
+"members.audit.action.memberMoved" = "Przeniesiono członka";
+"members.audit.action.memberDisconnected" = "Rozłączono członka";
+"members.audit.action.botAdded" = "Dodano bota";
+"members.audit.action.roleCreated" = "Utworzono rolę";
+"members.audit.action.roleUpdated" = "Zaktualizowano rolę";
+"members.audit.action.roleDeleted" = "Usunięto rolę";
+"members.audit.action.inviteCreated" = "Utworzono zaproszenie";
+"members.audit.action.inviteDeleted" = "Usunięto zaproszenie";
+"members.audit.action.webhookCreated" = "Utworzono webhook";
+"members.audit.action.webhookUpdated" = "Zaktualizowano webhook";
+"members.audit.action.webhookDeleted" = "Usunięto webhook";
+"members.audit.action.emojiCreated" = "Utworzono emoji";
+"members.audit.action.emojiUpdated" = "Zaktualizowano emoji";
+"members.audit.action.emojiDeleted" = "Usunięto emoji";
+"members.audit.action.messageDeleted" = "Usunięto wiadomość";
+"members.audit.action.messagesBulkDeleted" = "Usunięto wiadomości zbiorczo";
+"members.audit.action.messagePinned" = "Przypięto wiadomość";
+"members.audit.action.messageUnpinned" = "Odpięto wiadomość";
+"members.audit.action.memberTimedOut" = "Wyciszono członka";
+"members.audit.action.memberTimeoutRemoved" = "Usunięto wyciszenie członka";
+"members.audit.action.memberVoiceMoved" = "Przeniesiono członka na innym kanale głosowym";
+"members.audit.action.memberVoiceDisconnected" = "Rozłączono członka z kanału głosowego";
+"members.audit.action.integrationCreated" = "Utworzono integrację";
+"members.audit.action.integrationUpdated" = "Zaktualizowano integrację";
+"members.audit.action.integrationDeleted" = "Usunięto integrację";
+"members.audit.action.stageInstanceCreated" = "Utworzono instancję sceny";
+"members.audit.action.stageInstanceUpdated" = "Zaktualizowano instancję sceny";
+"members.audit.action.stageInstanceDeleted" = "Usunięto instancję sceny";
+"members.audit.action.stickerCreated" = "Utworzono naklejkę";
+"members.audit.action.stickerUpdated" = "Zaktualizowano naklejkę";
+"members.audit.action.stickerDeleted" = "Usunięto naklejkę";
+"members.audit.action.eventCreated" = "Utworzono wydarzenie";
+"members.audit.action.eventUpdated" = "Zaktualizowano wydarzenie";
+"members.audit.action.eventDeleted" = "Usunięto wydarzenie";
+"members.audit.action.threadCreated" = "Utworzono wątek";
+"members.audit.action.threadUpdated" = "Zaktualizowano wątek";
+"members.audit.action.threadDeleted" = "Usunięto wątek";
+"members.audit.action.membersMoved" = "Przeniesiono członków";
+"members.audit.action.membersDisconnected" = "Rozłączono członków";
+"members.audit.action.scheduledEventCreated" = "Utworzono zaplanowane wydarzenie";
+"members.audit.action.scheduledEventUpdated" = "Zaktualizowano zaplanowane wydarzenie";
+"members.audit.action.scheduledEventDeleted" = "Usunięto zaplanowane wydarzenie";
+
+/* Scheduled events sheet */
+"members.events.title" = "Wydarzenia";
+"members.events.newEvent" = "Nowe wydarzenie";
+"members.events.done" = "Gotowe";
+"members.events.loading" = "Wczytywanie wydarzeń…";
+"members.events.empty" = "Ten serwer nie ma jeszcze zaplanowanych wydarzeń.";
+"members.events.tryAgain" = "Spróbuj ponownie";
+"members.events.deleteTitle" = "Usunąć %@?";
+"members.events.deleteTitleFallback" = "Usunąć wydarzenie?";
+"members.events.delete" = "Usuń";
+"members.events.cancel" = "Anuluj";
+"members.events.deleteDetail" = "Członkowie utracą zainteresowanie, a wydarzenie zniknie. Tej operacji nie można cofnąć.";
+"members.events.edit" = "Edytuj…";
+"members.events.actions" = "Działania wydarzenia";
+"members.events.nameField" = "Nazwa wydarzenia";
+"members.events.descriptionField" = "Opis";
+"members.events.startsField" = "Początek";
+"members.events.endsToggle" = "Koniec";
+"members.events.endsAtField" = "Kończy się";
+"members.events.placeField" = "Miejsce";
+"members.events.placeVoice" = "Głos";
+"members.events.placeStage" = "Scena";
+"members.events.placeExternal" = "Zewnętrzne";
+"members.events.locationField" = "Lokalizacja";
+"members.events.channelField" = "Kanał";
+"members.events.saving" = "Zapisywanie…";
+"members.events.save" = "Zapisz";
+"members.events.timeUnknown" = "Nieznany czas";
+"members.events.noLocation" = "Brak lokalizacji";
+"members.events.noChannel" = "Brak kanału";
+"members.events.summary" = "%1$@ · %2$@";
+"members.events.interested.one" = "1 osoba zainteresowana";
+"members.events.interested.other" = "%lld zainteresowanych";
+
+/* Welcome screen editor */
+"members.welcome.title" = "Ekran powitalny";
+"members.welcome.done" = "Gotowe";
+"members.welcome.loading" = "Wczytywanie ekranu powitalnego…";
+"members.welcome.enabledToggle" = "Pokazuj ekran powitalny nowym członkom";
+"members.welcome.descriptionField" = "Wiadomość powitalna";
+"members.welcome.channelsSection" = "Kanały";
+"members.welcome.addChannel" = "Dodaj kanał";
+"members.welcome.channelField" = "Kanał";
+"members.welcome.chooseChannel" = "Wybierz kanał";
+"members.welcome.remove" = "Usuń";
+"members.welcome.removeHelp" = "Usuń ten kanał";
+"members.welcome.channelDescriptionField" = "Co mają tu robić członkowie?";
+"members.welcome.emojiField" = "Emoji";
+"members.welcome.tryAgain" = "Spróbuj ponownie";
+"members.welcome.saving" = "Zapisywanie…";
+"members.welcome.save" = "Zapisz";
+"members.welcome.counter" = "%1$lld/%2$lld";
+
+/* Soundboard manager */
+"members.soundboard.title" = "Soundboard";
+"members.soundboard.upload" = "Wgraj dźwięk";
+"members.soundboard.uploading" = "Wgrywanie…";
+"members.soundboard.done" = "Gotowe";
+"members.soundboard.loading" = "Wczytywanie dźwięków…";
+"members.soundboard.empty" = "Ten serwer nie ma jeszcze dźwięków.";
+"members.soundboard.tryAgain" = "Spróbuj ponownie";
+"members.soundboard.deleteTitle" = "Usunąć %@?";
+"members.soundboard.deleteTitleFallback" = "Usunąć dźwięk?";
+"members.soundboard.delete" = "Usuń";
+"members.soundboard.cancel" = "Anuluj";
+"members.soundboard.deleteDetail" = "Dźwięk zniknie z wyboru dla wszystkich. Tej operacji nie można cofnąć.";
+"members.soundboard.volumeSummary" = "Głośność %lld%%";
+"members.soundboard.edit" = "Edytuj…";
+"members.soundboard.actions" = "Działania dźwięku";
+"members.soundboard.nameField" = "Nazwa dźwięku";
+"members.soundboard.volumeField" = "Głośność";
+"members.soundboard.volumeValue" = "%lld%%";
+"members.soundboard.emojiField" = "Emoji";
+"members.soundboard.save" = "Zapisz";
+"members.soundboard.panelPrompt" = "Wgraj";
+"members.soundboard.unsupportedType" = "Wybierz plik MP3 lub OGG.";
+"members.soundboard.tooLarge" = "Ten dźwięk jest większy niż 512 KB.";
+"members.soundboard.unreadable" = "Nie udało się odczytać tego pliku.";
+
+/* Banned members sheet */
+"members.bans.title" = "Zbanowani członkowie";
+"members.bans.done" = "Gotowe";
+"members.bans.loading" = "Wczytywanie banów…";
+"members.bans.empty" = "Nikt nie jest zbanowany na tym serwerze.";
+"members.bans.loadingMore" = "Wczytywanie…";
+"members.bans.loadMore" = "Wczytaj więcej";
+"members.bans.unbanTitle" = "Odbanować %@?";
+"members.bans.unbanTitleFallback" = "Odbanować?";
+"members.bans.unban" = "Odbanuj";
+"members.bans.unbanning" = "Odbanowywanie…";
+"members.bans.cancel" = "Anuluj";
+"members.bans.unbanDetail" = "Ta osoba będzie mogła wrócić z zaproszeniem.";
+"members.bans.unbanFailed" = "Nie udało się usunąć bana.";
+
+/* Discovery browser */
+"members.discovery.title" = "Odkrywanie";
+"members.discovery.done" = "Gotowe";
+"members.discovery.loading" = "Wczytywanie odkrywania…";
+"members.discovery.empty" = "Ten serwer nie jest wymieniony w żadnej kategorii odkrywania.";
+"members.discovery.tryAgain" = "Spróbuj ponownie";
+"members.discovery.thisServer" = "Ten serwer";
+"members.discovery.listed" = "Wymieniony";
+"members.discovery.notListed" = "Niewymieniony";
+"members.discovery.eligible" = "Kwalifikuje się";
+"members.discovery.notEligible" = "Nie kwalifikuje się";
+"members.discovery.badgePrimary" = "Główna";
+"members.discovery.pickCategory" = "Wybierz kategorię, aby przeglądać jej serwery.";
+"members.discovery.loadingServers" = "Wczytywanie serwerów…";
+"members.discovery.noServers" = "Ta kategoria nie zawiera żadnych serwerów.";
+"members.discovery.loadingMore" = "Wczytywanie…";
+"members.discovery.loadMore" = "Wczytaj więcej";
+"members.discovery.badgeVerified" = "Zweryfikowany";
+"members.discovery.badgePartnered" = "Partnerski";
+
+/* Guild templates sheet */
+"members.templates.title" = "Szablony";
+"members.templates.done" = "Gotowe";
+"members.templates.loading" = "Wczytywanie szablonów…";
+"members.templates.empty" = "Ten serwer nie ma jeszcze szablonów.";
+"members.templates.tryAgain" = "Spróbuj ponownie";
+"members.templates.createSection" = "Utwórz serwer z szablonu";
+"members.templates.codeField" = "Kod szablonu";
+"members.templates.nameField" = "Nazwa serwera";
+"members.templates.creating" = "Tworzenie…";
+"members.templates.create" = "Utwórz serwer";
+"members.templates.use" = "Użyj";
+"members.templates.useHelp" = "Wpisz ten kod w formularzu poniżej";
+"members.templates.usage.one" = "1 użycie";
+"members.templates.usage.other" = "Użycia: %@";
+
+/* Model-level strings the member-management sheets render: the AutoMod draft and rule
+   projections, the welcome-screen and soundboard validation messages. */
+"members.automod.validation.nameRequired" = "Reguła wymaga nazwy.";
+"members.automod.validation.nameTooLong" = "Maksymalna długość nazwy reguły: %lld znaków.";
+"members.automod.validation.eventRequired" = "Wybierz zdarzenie wiadomości lub członka.";
+"members.automod.validation.triggerRequired" = "Wybierz typ wyzwalacza.";
+"members.automod.validation.keywordRequired" = "Reguła słów kluczowych wymaga co najmniej jednego słowa kluczowego lub wzorca regex.";
+"members.automod.validation.presetRequired" = "Reguła ustawień wstępnych wymaga co najmniej jednego ustawienia wstępnego.";
+"members.automod.validation.keywordTooLong" = "Maksymalna długość słowa kluczowego: %lld znaków.";
+"members.automod.validation.regexTooLong" = "Maksymalna długość wzorca regex: %lld znaków.";
+"members.automod.validation.allowListTooLong" = "Maksymalna długość wpisu listy dozwolonych: %lld znaków.";
+"members.automod.validation.mentionLimitRange" = "Reguła spamu wzmiankami wymaga limitu wzmianek od %lld do %lld.";
+"members.automod.validation.actionRequired" = "Dodaj co najmniej jedno działanie: zablokuj wiadomość, powiadom kanał lub wycisz członka.";
+"members.automod.validation.timeoutRange" = "Wyciszenie musi mieścić się między %lld s a 28 dniami.";
+"members.automod.action.blockMessage" = "Zablokuj wiadomość";
+"members.automod.action.sendAlert" = "Wyślij powiadomienie";
+"members.automod.action.timeout" = "Wyciszenie";
+"members.automod.summary.keywords.one" = "1 słowo kluczowe";
+"members.automod.summary.keywords.other" = "Słowa kluczowe: %lld";
+"members.automod.summary.mentionLimit" = "Limit wzmianek: %lld";
+"members.automod.summary.exemptRoles.one" = "1 rola wyłączona";
+"members.automod.summary.exemptRoles.other" = "Role wyłączone: %lld";
+"members.automod.summary.exemptChannels.one" = "1 kanał wyłączony";
+"members.automod.summary.exemptChannels.other" = "Kanały wyłączone: %lld";
+"members.automod.trigger.keyword" = "Słowo kluczowe";
+"members.automod.trigger.spam" = "Spam";
+"members.automod.trigger.keywordPreset" = "Ustawienie wstępne słów kluczowych";
+"members.automod.trigger.mentionSpam" = "Spam wzmiankami";
+"members.automod.trigger.memberProfile" = "Profil członka";
+"members.automod.trigger.unknown" = "Nieznany wyzwalacz";
+"members.automod.preset.profanity" = "Wulgaryzmy";
+"members.automod.preset.sexualContent" = "Treści seksualne";
+"members.automod.preset.slurs" = "Obraźliwe określenia";
+"members.automod.eventUnknown" = "Nieznane zdarzenie";
+"members.welcome.validation.missingChannel" = "Każdy wiersz kanału wymaga kanału.";
+"members.welcome.validation.tooManyChannels" = "Maksymalna liczba kanałów na ekranie powitalnym: %lld.";
+"members.welcome.validation.duplicateChannel" = "Każdy kanał może wystąpić tylko raz.";
+"members.welcome.validation.descriptionTooLong" = "Maksymalna długość wiadomości powitalnej: %lld znaków.";
+"members.welcome.validation.channelDescriptionTooLong" = "Maksymalna długość opisu kanału: %lld znaków.";
+"members.welcome.validation.controlCharacter" = "Usuń znaki sterujące.";
+"members.soundboard.validation.nameTooShort" = "Minimalna długość nazwy dźwięku: %lld znaków.";
+"members.soundboard.validation.nameTooLong" = "Maksymalna długość nazwy dźwięku: %lld znaków.";
+"members.soundboard.validation.controlCharacter" = "Usuń znaki sterujące.";
+
+/* Channel permission flags, shared by the channel overwrite editor and the roles sheet. */
+"permissions.viewChannel.name" = "Wyświetlanie kanału";
+"permissions.viewChannel.explanation" = "Widzieć kanał i otwierać jego wiadomości.";
+"permissions.sendMessages.name" = "Wysyłanie wiadomości";
+"permissions.sendMessages.explanation" = "Publikować nowe wiadomości na kanale.";
+"permissions.readMessageHistory.name" = "Czytanie historii wiadomości";
+"permissions.readMessageHistory.explanation" = "Czytać wiadomości wysłane przed dołączeniem.";
+"permissions.attachFiles.name" = "Załączanie plików";
+"permissions.attachFiles.explanation" = "Wgrywać pliki i obrazy.";
+"permissions.addReactions.name" = "Dodawanie reakcji";
+"permissions.addReactions.explanation" = "Reagować na wiadomości emoji.";
+"permissions.embedLinks.name" = "Osadzanie linków";
+"permissions.embedLinks.explanation" = "Publikować linki, które rozwijają się w podglądy.";
+"permissions.manageMessages.name" = "Zarządzanie wiadomościami";
+"permissions.manageMessages.explanation" = "Usuwać i przypinać wiadomości innych członków.";
+"permissions.manageChannels.name" = "Zarządzanie kanałami";
+"permissions.manageChannels.explanation" = "Zmieniać nazwę, edytować i usuwać ten kanał.";
+"permissions.manageRoles.name" = "Zarządzanie rolami";
+"permissions.manageRoles.explanation" = "Zmieniać nadpisania uprawnień tego kanału.";
+"permissions.createInvite.name" = "Tworzenie zaproszeń";
+"permissions.createInvite.explanation" = "Zapraszać innych na ten kanał.";
+"permissions.connect.name" = "Łączenie";
+"permissions.connect.explanation" = "Dołączać do kanału głosowego.";
+"permissions.speak.name" = "Mówienie";
+"permissions.speak.explanation" = "Mówić na kanale głosowym.";
+"permissions.muteMembers.name" = "Wyciszanie członków";
+"permissions.muteMembers.explanation" = "Wyciszać innych na kanale głosowym.";
+"permissions.deafenMembers.name" = "Ogłuszanie członków";
+"permissions.deafenMembers.explanation" = "Ogłuszać innych na kanale głosowym.";
+"permissions.moveMembers.name" = "Przenoszenie członków";
+"permissions.moveMembers.explanation" = "Przenosić innych między kanałami głosowymi.";
+
+/* User profile popover */
+"profile.showFor" = "Pokaż profil %@";
+"profile.showForWithStatus" = "Pokaż profil %1$@, %2$@";
+"profile.showHelp" = "Pokaż profil";
+"profile.botBadge" = "APP";
+"profile.loading" = "Wczytywanie profilu…";
+"profile.rolesSection" = "Role";
+"profile.mutualsSection" = "Wspólni znajomi";
+"profile.mutualFriends.one" = "1 wspólny znajomy";
+"profile.mutualFriends.other" = "%lld wspólnych znajomych";
+"profile.serverFallback" = "Serwer %@";
+"profile.connectionsSection" = "Połączenia";
+"profile.copyUserID" = "Kopiuj ID użytkownika";
+"profile.unavailable" = "Pełny profil jest niedostępny.";
+
+/* Friends list */
+"friends.title" = "Znajomi";
+"friends.userIDField" = "ID użytkownika";
+"friends.add" = "Dodaj znajomego";
+"friends.filterLabel" = "Filtr relacji";
+"friends.filter.friends" = "Znajomi";
+"friends.filter.incoming" = "Przychodzące";
+"friends.filter.outgoing" = "Wychodzące";
+"friends.filter.blocked" = "Zablokowani";
+"friends.filter.other" = "Inne";
+"friends.loading" = "Wczytywanie znajomych…";
+"friends.empty.detail" = "Na tej liście nie ma żadnych relacji.";
+"friends.empty.friends" = "Brak znajomych";
+"friends.empty.incoming" = "Brak przychodzących";
+"friends.empty.outgoing" = "Brak wychodzących";
+"friends.empty.blocked" = "Brak zablokowanych";
+"friends.empty.other" = "Brak innych";
+"friends.userFallback" = "Użytkownik %@";
+"friends.message" = "Napisz";
+"friends.accept" = "Akceptuj";
+"friends.remove" = "Usuń znajomego";
+"friends.unblock" = "Odblokuj";
+"friends.reject" = "Odrzuć";
+"friends.cancelRequest" = "Anuluj zaproszenie";
+"friends.block" = "Zablokuj";
+"friends.copyID" = "Kopiuj ID";
+"friends.confirm" = "Potwierdź";
+"friends.confirmDetail" = "%1$@ użytkownika %2$@?";
+"friends.waiting" = "Oczekiwanie na potwierdzenie…";
+
+/* Quick switcher */
+"switcher.placeholder" = "Dokąd chcesz przejść?";
+"switcher.sectionRecent" = "NIEPRZECZYTANE I OSTATNIE";
+"switcher.sectionResults" = "WYNIKI";
+"switcher.preparing" = "Przygotowywanie kanałów…";
+"switcher.empty" = "Brak dostępnych kanałów";
+"switcher.noMatches" = "Brak pasujących kanałów";
+"switcher.partial" = "Niektóre serwery nie przekazały jeszcze informacji o kanałach.";
+"switcher.hint.navigate" = "nawiguj";
+"switcher.hint.open" = "otwórz";
+"switcher.hint.close" = "zamknij";
+"switcher.unavailable" = "Ten kanał nie jest już dostępny. Wybierz inny wynik.";
+
+/* Sign-in surface */
+"login.subtitle" = "Zaloguj się przez Discorda";
+"login.preparingQR" = "Przygotowywanie kodu QR";
+"login.instructions" = "Otwórz Discorda na telefonie. W ustawieniach wybierz „Skanuj kod QR”, a następnie zatwierdź logowanie.";
+"login.retry" = "Spróbuj ponownie";
+"login.keychainNote" = "Sesja jest przechowywana w pęku kluczy tego Maca.";
+
+/* Search filter suggestions. The filter keys themselves are Discord syntax and stay
+   untranslated; only the hint under each one is text. */
+"search.suggestion.from" = "użytkownik";
+"search.suggestion.in" = "kanał";
+"search.suggestion.mention" = "użytkownik";
+"search.suggestion.has" = "link, image, file lub embed";
+"search.suggestion.link" = "domena";
+"search.suggestion.embed" = "typ osadzenia";
+"search.suggestion.filename" = "nazwa pliku";
+"search.suggestion.ext" = "rozszerzenie";
+"search.suggestion.pinned" = "true lub false";
+"search.suggestion.nsfw" = "true lub false";
+"search.suggestion.slop" = "od 0 do 100";
+"search.suggestion.date" = "yyyy-mm-dd";
+"search.suggestion.sort" = "relevance, timestamp, asc lub desc";
