@@ -1,6 +1,13 @@
-//! Bounded H.264 RTP packetization and encrypted sending for one encoded frame.
-use crate::{VideoState, aead, driver::Datagram, packet};
+//! Bounded H.264 RTP packetization, encrypted sending and receive-side
+//! depacketization for one encoded frame.
+use crate::{
+    Mode, TransportKey, VideoState,
+    aead::{self, CounterEncoding, Receiver},
+    driver::Datagram,
+    packet,
+};
 use std::{
+    collections::VecDeque,
     net::{IpAddr, SocketAddr},
     sync::Arc,
 };
@@ -15,6 +22,12 @@ pub const MIN_FRAGMENT_SIZE: usize = 3;
 pub const MAX_PACKETS: usize = 48;
 /// 90 kHz video clock at 30 frames per second.
 pub const DEFAULT_TIMESTAMP_STEP: u32 = 3_000;
+/// Largest number of fragments one frame may be reassembled from.
+pub const MAX_REASSEMBLY_FRAGMENTS: usize = MAX_PACKETS;
+/// Longest a partial frame is held, in caller-provided milliseconds.
+pub const MAX_REASSEMBLY_TIME_MS: u64 = 500;
+/// Largest number of completed frames held for the next drain.
+pub const MAX_QUEUED_FRAMES: usize = 8;
 /// H.264 fragmentation unit payload type.
 const FU_A: u8 = 28;
 
@@ -265,6 +278,198 @@ impl VideoSender {
     }
 }
 
+/// One reassembled encoded frame. The bytes are the encoded H.264 NAL unit the
+/// sender packetized; nothing here decodes them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VideoFrame {
+    pub ssrc: u32,
+    /// The RTP timestamp every packet of the frame carried.
+    pub timestamp: u32,
+    pub data: Vec<u8>,
+}
+
+/// Why a datagram was not accepted. A datagram that carries another SSRC is not
+/// an error: it is simply not ours, and `receive` reports it as `Ok(false)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReceiveError {
+    /// No video SSRC has been learned for this call.
+    UnknownSsrc,
+    /// The datagram is not a valid RTP packet.
+    Malformed,
+    /// Transport decryption failed.
+    Crypto(aead::Error),
+}
+
+/// Whether a datagram carries the video SSRC. The RTP header is clear, so this
+/// reads it without decrypting. A datagram that is not valid RTP, or that
+/// carries another SSRC, is not ours.
+pub fn is_video(datagram: &[u8], ssrc: u32) -> bool {
+    ssrc != 0 && packet::rtp_header(datagram).is_ok_and(|header| header.ssrc == ssrc)
+}
+
+/// A frame being reassembled from FU-A fragments.
+struct Partial {
+    timestamp: u32,
+    /// The sequence number the next fragment must carry.
+    expected: u16,
+    /// Caller-provided milliseconds when the first fragment arrived.
+    started: u64,
+    fragments: usize,
+    data: Vec<u8>,
+}
+
+/// Decrypts and depacketizes the video stream of one remote SSRC. It owns one
+/// `aead::Receiver` for that SSRC and key, a single reassembly buffer and a
+/// bounded queue of completed frames. It does not decode, pace or reorder
+/// beyond the reassembly bound.
+pub struct VideoReceiver {
+    ssrc: u32,
+    receiver: Receiver,
+    pending: Option<Partial>,
+    last_sequence: Option<u16>,
+    frames: VecDeque<VideoFrame>,
+}
+impl VideoReceiver {
+    /// Build a receiver for one video SSRC. The key and counter convention are
+    /// the ones the audio path negotiated; the video SSRC is authenticated as
+    /// part of the clear header.
+    pub fn new(
+        ssrc: u32,
+        mode: Mode,
+        key: TransportKey,
+        encoding: CounterEncoding,
+    ) -> Result<Self, ReceiveError> {
+        if ssrc == 0 {
+            return Err(ReceiveError::UnknownSsrc);
+        }
+        Ok(Self {
+            ssrc,
+            receiver: Receiver::new(mode, key, encoding),
+            pending: None,
+            last_sequence: None,
+            frames: VecDeque::new(),
+        })
+    }
+    pub fn ssrc(&self) -> u32 {
+        self.ssrc
+    }
+    /// Decrypt one datagram and feed it to the reassembler. Returns whether the
+    /// datagram completed a frame, which is then queued for `drain`. A datagram
+    /// carrying another SSRC, a duplicate, an unusable fragment and a frame that
+    /// never completes all return `Ok(false)`; only a datagram that is not valid
+    /// RTP or that fails authentication is an error.
+    pub fn receive(&mut self, now: u64, datagram: &[u8]) -> Result<bool, ReceiveError> {
+        let header = packet::rtp_header(datagram).map_err(|_| ReceiveError::Malformed)?;
+        if header.ssrc != self.ssrc {
+            return Ok(false);
+        }
+        let plain = match self.receiver.decrypt(datagram) {
+            Ok(plain) => plain,
+            // A retransmission of a packet already accepted is ignored.
+            Err(aead::Error::Replay) => return Ok(false),
+            Err(error) => return Err(ReceiveError::Crypto(error)),
+        };
+        let parsed = packet::parse_rtp(&plain).map_err(|_| ReceiveError::Malformed)?;
+        Ok(self.depacketize(
+            now,
+            parsed.header.sequence,
+            parsed.header.timestamp,
+            parsed.payload,
+        ))
+    }
+    /// Take every frame completed since the last call. The queue is bounded, so
+    /// a caller that stops draining loses the oldest frames instead of growing.
+    pub fn drain(&mut self) -> Vec<VideoFrame> {
+        self.frames.drain(..).collect()
+    }
+    /// Drop a partial frame held longer than the time bound.
+    fn expire(&mut self, now: u64) {
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|pending| now.saturating_sub(pending.started) >= MAX_REASSEMBLY_TIME_MS)
+        {
+            self.pending = None;
+        }
+    }
+    /// Reassemble one payload. Returns whether it completed a frame.
+    fn depacketize(&mut self, now: u64, sequence: u16, timestamp: u32, payload: &[u8]) -> bool {
+        self.expire(now);
+        if self.last_sequence == Some(sequence) {
+            return false;
+        }
+        self.last_sequence = Some(sequence);
+        let Some(&first) = payload.first() else {
+            return false;
+        };
+        if first & 0x1f != FU_A {
+            // A single NAL unit packet carries the whole frame.
+            self.pending = None;
+            self.complete(timestamp, payload.to_vec());
+            return true;
+        }
+        let Some(&header) = payload.get(1) else {
+            return false;
+        };
+        let start = header & 0x80 != 0;
+        let end = header & 0x40 != 0;
+        let data = &payload[2..];
+        if start {
+            // A new frame begins; any partial frame is abandoned.
+            let mut buffer = Vec::with_capacity(1 + data.len());
+            buffer.push((first & 0xe0) | (header & 0x1f));
+            buffer.extend_from_slice(data);
+            self.pending = Some(Partial {
+                timestamp,
+                expected: sequence.wrapping_add(1),
+                started: now,
+                fragments: 1,
+                data: buffer,
+            });
+            return end && self.finish();
+        }
+        let usable = self.pending.as_ref().is_some_and(|pending| {
+            pending.timestamp == timestamp
+                && pending.expected == sequence
+                && pending.fragments < MAX_REASSEMBLY_FRAGMENTS
+                && pending.data.len().saturating_add(data.len()) <= MAX_FRAME_SIZE
+        });
+        if !usable {
+            // A fragment without its start, a fragment out of order, or a frame
+            // over the fragment or buffer ceiling: drop it rather than emit a
+            // corrupt frame.
+            self.pending = None;
+            return false;
+        }
+        let Some(pending) = self.pending.as_mut() else {
+            return false;
+        };
+        pending.data.extend_from_slice(data);
+        pending.fragments += 1;
+        pending.expected = sequence.wrapping_add(1);
+        end && self.finish()
+    }
+    /// Take the partial frame as a completed frame.
+    fn finish(&mut self) -> bool {
+        let Some(pending) = self.pending.take() else {
+            return false;
+        };
+        self.complete(pending.timestamp, pending.data);
+        true
+    }
+    /// Queue one completed frame, dropping the oldest when the queue is full.
+    fn complete(&mut self, timestamp: u32, data: Vec<u8>) {
+        if self.frames.len() == MAX_QUEUED_FRAMES {
+            self.frames.pop_front();
+        }
+        self.frames.push_back(VideoFrame {
+            ssrc: self.ssrc,
+            timestamp,
+            data,
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -303,6 +508,29 @@ mod tests {
     }
     fn peer() -> SocketAddr {
         "127.0.0.1:50000".parse().unwrap()
+    }
+    fn video_receiver() -> VideoReceiver {
+        VideoReceiver::new(
+            0x0102_0304,
+            Mode::Aes256GcmRtpSize,
+            KEY,
+            CounterEncoding::LittleEndian,
+        )
+        .unwrap()
+    }
+    /// Packetize and encrypt one frame, returning the datagrams in send order.
+    fn datagrams(
+        sender: &mut aead::Sender,
+        stream: &mut VideoStream,
+        frame: &[u8],
+    ) -> Vec<Vec<u8>> {
+        let mut packets = Vec::new();
+        stream.packetize(frame, &mut packets).unwrap();
+        let mut out = Vec::with_capacity(packets.len());
+        for packet in &packets {
+            out.push(encrypt_packet(sender, stream.ssrc, packet).unwrap());
+        }
+        out
     }
     /// Records every datagram and reports a short write when `partial` is set.
     struct Fake {
@@ -695,5 +923,241 @@ mod tests {
         let mut receiver = receiver();
         let plain = receiver.decrypt(&sent[0].0).unwrap();
         assert_eq!(parse_rtp(&plain).unwrap().payload, &frame(100)[..]);
+    }
+    #[test]
+    fn single_packet_frame_round_trips_through_encrypt_send_and_receive() {
+        let mut owner = owner();
+        let sender = owner.sender(1).unwrap();
+        let mut stream = stream();
+        let frame = frame(100);
+        let sent = datagrams(sender, &mut stream, &frame);
+        assert_eq!(sent.len(), 1);
+        assert!(is_video(&sent[0], stream.ssrc));
+        let mut receiver = video_receiver();
+        assert!(receiver.receive(0, &sent[0]).unwrap());
+        assert_eq!(
+            receiver.drain(),
+            vec![VideoFrame {
+                ssrc: stream.ssrc,
+                timestamp: 0,
+                data: frame,
+            }]
+        );
+        assert!(receiver.drain().is_empty());
+    }
+    #[test]
+    fn fragmented_frame_reassembles_to_the_original_bytes() {
+        let mut owner = owner();
+        let sender = owner.sender(1).unwrap();
+        let mut stream = stream();
+        stream.fragment_size = 10;
+        let frame = frame(26);
+        let sent = datagrams(sender, &mut stream, &frame);
+        assert_eq!(sent.len(), 4);
+        let mut receiver = video_receiver();
+        for (index, datagram) in sent.iter().enumerate() {
+            assert_eq!(
+                receiver.receive(index as u64, datagram).unwrap(),
+                index == 3
+            );
+        }
+        assert_eq!(
+            receiver.drain(),
+            vec![VideoFrame {
+                ssrc: stream.ssrc,
+                timestamp: 0,
+                data: frame,
+            }]
+        );
+    }
+    #[test]
+    fn out_of_order_fragment_drops_the_frame_and_emits_nothing() {
+        let mut owner = owner();
+        let sender = owner.sender(1).unwrap();
+        let mut stream = stream();
+        stream.fragment_size = 10;
+        let sent = datagrams(sender, &mut stream, &frame(26));
+        assert_eq!(sent.len(), 4);
+        let mut receiver = video_receiver();
+        for index in [0, 2, 1, 3] {
+            assert!(!receiver.receive(index as u64, &sent[index]).unwrap());
+        }
+        assert!(receiver.drain().is_empty());
+        assert!(receiver.pending.is_none());
+    }
+    #[test]
+    fn missing_end_fragment_drops_the_frame() {
+        let mut owner = owner();
+        let sender = owner.sender(1).unwrap();
+        let mut stream = stream();
+        stream.fragment_size = 10;
+        let sent = datagrams(sender, &mut stream, &frame(26));
+        let mut receiver = video_receiver();
+        for (index, datagram) in sent.iter().take(3).enumerate() {
+            assert!(!receiver.receive(index as u64, datagram).unwrap());
+        }
+        assert!(receiver.pending.is_some());
+        assert!(receiver.drain().is_empty());
+        // The partial frame is released once the time bound passes, so the late
+        // end fragment cannot complete it.
+        assert!(!receiver.receive(MAX_REASSEMBLY_TIME_MS, &sent[3]).unwrap());
+        assert!(receiver.pending.is_none());
+        assert!(receiver.drain().is_empty());
+    }
+    #[test]
+    fn duplicate_sequence_number_is_ignored() {
+        let mut owner = owner();
+        let sender = owner.sender(1).unwrap();
+        let mut stream = stream();
+        stream.fragment_size = 10;
+        let frame = frame(26);
+        let mut packets = Vec::new();
+        assert_eq!(stream.packetize(&frame, &mut packets), Ok(4));
+        let mut receiver = video_receiver();
+        // The same datagram twice: the transport replay window rejects the repeat.
+        let first = encrypt_packet(sender, stream.ssrc, &packets[0]).unwrap();
+        assert!(!receiver.receive(0, &first).unwrap());
+        assert!(!receiver.receive(0, &first).unwrap());
+        // A re-encryption of the same sequence number is ignored by the reassembler.
+        let repeat = encrypt_packet(sender, stream.ssrc, &packets[0]).unwrap();
+        assert!(!receiver.receive(0, &repeat).unwrap());
+        for (index, packet) in packets.iter().enumerate().skip(1) {
+            let datagram = encrypt_packet(sender, stream.ssrc, packet).unwrap();
+            assert_eq!(
+                receiver.receive(index as u64, &datagram).unwrap(),
+                index == 3
+            );
+        }
+        assert_eq!(
+            receiver.drain(),
+            vec![VideoFrame {
+                ssrc: stream.ssrc,
+                timestamp: 0,
+                data: frame,
+            }]
+        );
+    }
+    #[test]
+    fn sequence_wrap_still_reassembles() {
+        let mut owner = owner();
+        let sender = owner.sender(1).unwrap();
+        let mut stream = stream();
+        stream.fragment_size = 10;
+        stream.sequence = u16::MAX - 1;
+        let frame = frame(26);
+        let sent = datagrams(sender, &mut stream, &frame);
+        assert_eq!(sent.len(), 4);
+        let mut receiver = video_receiver();
+        for (index, datagram) in sent.iter().enumerate() {
+            assert_eq!(
+                receiver.receive(index as u64, datagram).unwrap(),
+                index == 3
+            );
+        }
+        assert_eq!(
+            receiver.drain(),
+            vec![VideoFrame {
+                ssrc: stream.ssrc,
+                timestamp: 0,
+                data: frame,
+            }]
+        );
+    }
+    #[test]
+    fn unknown_ssrc_is_ignored_without_an_error() {
+        let mut owner = owner();
+        let sender = owner.sender(1).unwrap();
+        let mut stream = stream();
+        let sent = datagrams(sender, &mut stream, &frame(100));
+        let mut foreign_stream = VideoStream::new(0xdead_beef, 96);
+        let foreign = datagrams(sender, &mut foreign_stream, &frame(100));
+        assert!(is_video(&foreign[0], 0xdead_beef));
+        assert!(!is_video(&foreign[0], stream.ssrc));
+        assert!(!is_video(&sent[0], 0xdead_beef));
+        assert!(!is_video(&sent[0], 0));
+        assert!(!is_video(&[], stream.ssrc));
+        assert!(!is_video(&[0; 4], stream.ssrc));
+        let mut receiver = video_receiver();
+        assert!(!receiver.receive(0, &foreign[0]).unwrap());
+        assert!(receiver.drain().is_empty());
+        // A foreign datagram consumes no nonce, so the real stream still arrives.
+        assert!(receiver.receive(1, &sent[0]).unwrap());
+        assert_eq!(receiver.drain().len(), 1);
+    }
+    #[test]
+    fn truncated_or_garbage_packet_does_not_panic_and_emits_nothing() {
+        let mut owner = owner();
+        let sender = owner.sender(1).unwrap();
+        let mut stream = stream();
+        let sent = datagrams(sender, &mut stream, &frame(100));
+        let mut receiver = video_receiver();
+        for length in 0..sent[0].len() {
+            assert!(receiver.receive(0, &sent[0][..length]).is_err());
+        }
+        let mut garbage = sent[0].clone();
+        *garbage.last_mut().unwrap() ^= 1;
+        assert!(receiver.receive(0, &garbage).is_err());
+        assert!(receiver.drain().is_empty());
+        // A valid packet still arrives after the garbage.
+        assert!(receiver.receive(1, &sent[0]).unwrap());
+        assert_eq!(receiver.drain().len(), 1);
+    }
+    #[test]
+    fn drain_returns_each_frame_once_and_empties() {
+        let mut owner = owner();
+        let sender = owner.sender(1).unwrap();
+        let mut stream = stream();
+        let mut receiver = video_receiver();
+        let mut expected = Vec::new();
+        for _ in 0..3 {
+            let frame = frame(20);
+            expected.push(VideoFrame {
+                ssrc: stream.ssrc,
+                timestamp: stream.timestamp,
+                data: frame.clone(),
+            });
+            let sent = datagrams(sender, &mut stream, &frame);
+            assert!(receiver.receive(0, &sent[0]).unwrap());
+        }
+        assert_eq!(receiver.drain(), expected);
+        assert!(receiver.drain().is_empty());
+        assert!(receiver.drain().is_empty());
+    }
+    #[test]
+    fn reassembly_bounds_drop_the_frame() {
+        // A fragment count above the ceiling drops the frame.
+        let mut receiver = video_receiver();
+        assert!(!receiver.depacketize(0, 0, 0, &[0x7c, 0x85, 1, 2]));
+        for index in 1..MAX_REASSEMBLY_FRAGMENTS {
+            assert!(!receiver.depacketize(0, index as u16, 0, &[0x7c, 0x05, 3]));
+        }
+        assert!(receiver.pending.is_some());
+        assert!(!receiver.depacketize(0, MAX_REASSEMBLY_FRAGMENTS as u16, 0, &[0x7c, 0x45, 4]));
+        assert!(receiver.pending.is_none());
+        assert!(receiver.drain().is_empty());
+        // A buffer above the frame ceiling drops the frame.
+        let mut receiver = video_receiver();
+        let mut start = vec![0x7c, 0x85];
+        start.resize(2 + MAX_FRAME_SIZE / 2, 0);
+        assert!(!receiver.depacketize(0, 0, 0, &start));
+        let mut middle = vec![0x7c, 0x05];
+        middle.resize(2 + MAX_FRAME_SIZE / 2, 0);
+        assert!(!receiver.depacketize(0, 1, 0, &middle));
+        assert!(receiver.pending.is_none());
+        assert!(receiver.drain().is_empty());
+    }
+    #[test]
+    fn receiver_refuses_an_unknown_ssrc() {
+        assert_eq!(
+            VideoReceiver::new(
+                0,
+                Mode::Aes256GcmRtpSize,
+                KEY,
+                CounterEncoding::LittleEndian
+            )
+            .err(),
+            Some(ReceiveError::UnknownSsrc)
+        );
+        assert_eq!(video_receiver().ssrc(), 0x0102_0304);
     }
 }

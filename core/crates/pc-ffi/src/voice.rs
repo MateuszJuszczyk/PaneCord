@@ -1,6 +1,6 @@
 use crate::{CoreError, PaneClient, rt};
 use pc_voice::runtime::{ConnectionInfo, ReceivedUserPcm, VoiceRuntime};
-use pc_voice::video::{SendError, VideoSender};
+use pc_voice::video::{SendError, VideoReceiver, VideoSender};
 use std::collections::HashMap;
 use std::num::NonZeroU64;
 use std::sync::{Arc, Mutex};
@@ -35,6 +35,16 @@ pub struct VoiceUserPcmFrame {
     pub user_id: u64,
     pub samples: Vec<i16>,
 }
+/// One encoded video frame received from a remote speaker. The bytes are the
+/// encoded H.264 NAL unit; no decoder is attached.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct VoiceVideoFrame {
+    pub generation: u64,
+    pub user_id: u64,
+    /// The RTP timestamp every packet of the frame carried.
+    pub timestamp: u32,
+    pub data: Vec<u8>,
+}
 
 #[derive(Default)]
 struct State {
@@ -54,6 +64,9 @@ struct State {
     /// Video send path for the current call. Nothing attaches one yet: the live
     /// runtime owns no video socket or transport key.
     video_transport: Option<Arc<tokio::sync::Mutex<VideoTransport>>>,
+    /// Video receive path for the current call. Nothing attaches one yet: the
+    /// live runtime owns no video socket or transport key.
+    video_receive: Option<VideoReceiver>,
     muted: bool,
     deafened: bool,
     error: Option<String>,
@@ -148,6 +161,7 @@ impl VoiceCoordinator {
         s.users.clear();
         s.video = None;
         s.video_transport = None;
+        s.video_receive = None;
         s.error = None;
     }
     pub(crate) fn reset(&self) {
@@ -574,6 +588,41 @@ impl PaneClient {
             }
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
+    }
+    /// Encoded video frames received since the last call, drained without
+    /// blocking. Empty when the call cannot deliver video, matching the
+    /// conditions under which `receive_voice_pcm_per_user` returns an empty
+    /// list, and empty while no video receiver is attached. Frames whose SSRC
+    /// has no known user are dropped, as on the audio path.
+    pub fn receive_voice_video_frames(&self, generation: u64) -> Vec<VoiceVideoFrame> {
+        let mut s = self.voice.state.lock().unwrap();
+        if generation != s.generation || s.target.is_none() || s.error.is_some() {
+            return Vec::new();
+        }
+        if s.runtime.as_ref().is_some_and(|r| {
+            matches!(
+                r.status(),
+                pc_voice::runtime::Status::Disconnected | pc_voice::runtime::Status::Failed
+            )
+        }) {
+            return Vec::new();
+        }
+        let frames = match s.video_receive.as_mut() {
+            Some(receiver) => receiver.drain(),
+            None => return Vec::new(),
+        };
+        frames
+            .into_iter()
+            .filter_map(|frame| {
+                let user_id = *s.users.get(&frame.ssrc)?;
+                Some(VoiceVideoFrame {
+                    generation,
+                    user_id,
+                    timestamp: frame.timestamp,
+                    data: frame.data,
+                })
+            })
+            .collect()
     }
 }
 
@@ -1115,6 +1164,61 @@ mod tests {
             let sent = socket.sent.lock().unwrap();
             assert_eq!(sent.len(), 1);
             assert_eq!(sent[0].1.port(), 50_000);
+            client.voice.reset();
+        });
+    }
+    #[test]
+    fn video_frames_drain_once_and_map_to_users() {
+        rt().block_on(async {
+            let (client, mut commands) = client_with_session();
+            client.join_voice(1, 2).unwrap();
+            commands.try_recv().unwrap();
+            let generation = client.voice_snapshot().generation;
+            // No receiver is attached, so the drain is empty.
+            assert!(client.receive_voice_video_frames(generation).is_empty());
+            let mut owner = pc_voice::aead::SenderOwner::new();
+            owner
+                .install(
+                    1,
+                    pc_voice::Mode::Aes256GcmRtpSize,
+                    pc_voice::TransportKey([5; 32]),
+                    pc_voice::aead::CounterEncoding::LittleEndian,
+                )
+                .unwrap();
+            let sender = owner.sender(1).unwrap();
+            let mut stream = pc_voice::video::VideoStream::new(77, 96);
+            let mut packets = Vec::new();
+            stream.packetize(&[0x65; 40], &mut packets).unwrap();
+            let datagram = pc_voice::video::encrypt_packet(sender, 77, &packets[0]).unwrap();
+            let mut receiver = VideoReceiver::new(
+                77,
+                pc_voice::Mode::Aes256GcmRtpSize,
+                pc_voice::TransportKey([5; 32]),
+                pc_voice::aead::CounterEncoding::LittleEndian,
+            )
+            .unwrap();
+            assert!(receiver.receive(0, &datagram).unwrap());
+            {
+                let mut s = client.voice.state.lock().unwrap();
+                s.users.insert(77, 30);
+                s.video_receive = Some(receiver);
+            }
+            assert_eq!(
+                client.receive_voice_video_frames(generation),
+                vec![VoiceVideoFrame {
+                    generation,
+                    user_id: 30,
+                    timestamp: 0,
+                    data: vec![0x65; 40],
+                }]
+            );
+            // The drain empties, and a stale generation returns nothing.
+            assert!(client.receive_voice_video_frames(generation).is_empty());
+            assert!(
+                client
+                    .receive_voice_video_frames(generation.wrapping_add(1))
+                    .is_empty()
+            );
             client.voice.reset();
         });
     }
