@@ -567,6 +567,10 @@ pub struct VoiceStateView {
     pub self_mute: Option<bool>,
     pub self_deaf: Option<bool>,
     pub suppress: Option<bool>,
+    /// Microphone activity reported by the speaking opcode.
+    pub speaking: bool,
+    /// Soundboard activity reported by the speaking opcode.
+    pub speaking_soundboard: bool,
 }
 #[derive(Clone, uniffi::Record)]
 pub struct MemberRole {
@@ -825,6 +829,8 @@ fn project_voice_state(state: &pc_account::VoiceState) -> Option<VoiceStateView>
         self_mute: state.self_mute,
         self_deaf: state.self_deaf,
         suppress: state.suppress,
+        speaking: state.speaking,
+        speaking_soundboard: state.speaking_soundboard,
     })
 }
 fn project_member_list(s: &pc_account::AccountSnapshot) -> Option<MemberListSnapshot> {
@@ -7190,6 +7196,40 @@ mod tests {
         assert_eq!(client.voice_states(1, 11).len(), 1);
         assert!(client.voice_states(2, 10).is_empty());
         assert!(client.voice_states(1, 12).is_empty());
+    }
+    #[test]
+    fn voice_states_project_the_speaking_flags() {
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            Arc::new(Http),
+            Arc::new(Ws),
+        );
+        client
+            .account
+            .apply_ready(serde_json::json!({"guilds":[{"id":"1","voice_states":[
+                {"user_id":"30","channel_id":"10"},
+                {"user_id":"4","channel_id":"10"}
+            ]}]}))
+            .unwrap();
+        let silent = client.voice_states(1, 10);
+        assert!(!silent[0].speaking);
+        assert!(!silent[0].speaking_soundboard);
+        client
+            .account
+            .apply_dispatch("SPEAKING", serde_json::json!({"speaking":1,"user_id":"30"}))
+            .unwrap();
+        client
+            .account
+            .apply_dispatch("SPEAKING", serde_json::json!({"speaking":2,"user_id":"4"}))
+            .unwrap();
+        let participants = client.voice_states(1, 10);
+        assert!(participants[0].speaking);
+        assert!(!participants[0].speaking_soundboard);
+        assert!(!participants[1].speaking);
+        assert!(participants[1].speaking_soundboard);
     }
     #[test]
     fn member_view_carries_server_mute_and_deafen() {

@@ -282,6 +282,10 @@ pub struct VoiceState {
     pub self_mute: Option<bool>,
     pub self_deaf: Option<bool>,
     pub suppress: Option<bool>,
+    /// Microphone activity from the speaking opcode, not part of the voice state payload.
+    pub speaking: bool,
+    /// Soundboard activity, the second bit of the same speaking bitfield.
+    pub speaking_soundboard: bool,
 }
 /// A payload without a channel means the user left voice, so the entry is dropped
 /// instead of kept as a half-empty record. Malformed payloads are ignored.
@@ -309,6 +313,12 @@ fn voice_state(s: &mut AccountSnapshot, guild: Option<&str>, v: &Value) {
             user_id,
             ..Default::default()
         });
+    // A move to another channel invalidates the speaking flags, which only the
+    // speaking opcode refreshes and which would otherwise stick to the old channel.
+    if entry.channel_id.as_deref() != Some(channel_id.as_str()) {
+        entry.speaking = false;
+        entry.speaking_soundboard = false;
+    }
     entry.channel_id = Some(channel_id);
     if guild_id.is_some() {
         entry.guild_id = guild_id;
@@ -326,6 +336,20 @@ fn project_voice_states(s: &mut AccountSnapshot, guild: Option<&str>, v: &Value)
             voice_state(s, guild, state);
         }
     }
+}
+/// The speaking opcode carries no channel, so it only refreshes a user already in
+/// voice. A user without a voice state is left alone rather than created.
+fn speaking(s: &mut AccountSnapshot, v: &Value) {
+    let Some(user_id) = field(v, "user_id") else {
+        return;
+    };
+    let Some(entry) = s.voice_states.get_mut(&user_id) else {
+        return;
+    };
+    // Bit 0 is the microphone, bit 1 a soundboard sound; an absent field means silence.
+    let bits = v.get("speaking").and_then(Value::as_u64).unwrap_or(0);
+    entry.speaking = bits & 1 != 0;
+    entry.speaking_soundboard = bits & 2 != 0;
 }
 /// Maximum number of relationships retained per READY generation.
 pub const MAX_RELATIONSHIPS: usize = 10_000;
@@ -1374,6 +1398,7 @@ impl AccountState {
             }
             "PRESENCE_UPDATE" => presence(&mut s, &v),
             "VOICE_STATE_UPDATE" => voice_state(&mut s, None, &v),
+            "SPEAKING" => speaking(&mut s, &v),
             "RELATIONSHIP_ADD" | "RELATIONSHIP_UPDATE" => project_relationship(&mut s, &v),
             "RELATIONSHIP_REMOVE" => {
                 if let Some(id) =
@@ -2848,6 +2873,128 @@ mod voice_state_tests {
         assert_eq!(snapshot.voice_states.len(), 1);
         assert_eq!(snapshot.voice_states["2"].channel_id.as_deref(), Some("10"));
         assert_eq!(snapshot.voice_states["2"].mute, Some(true));
+    }
+
+    #[test]
+    fn speaking_bits_set_the_microphone_and_soundboard_flags() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({"guilds": [{"id": "1", "voice_states": [
+                {"user_id": "2", "channel_id": "10"}
+            ]}]}))
+            .unwrap();
+        // Seeding from READY leaves the user silent.
+        let seeded = &state.snapshot().voice_states["2"];
+        assert!(!seeded.speaking);
+        assert!(!seeded.speaking_soundboard);
+        for (bits, microphone, soundboard) in [(1, true, false), (2, false, true), (3, true, true)]
+        {
+            state
+                .apply_dispatch(
+                    "SPEAKING",
+                    json!({"speaking": bits, "delay": 0, "ssrc": 1234, "user_id": "2"}),
+                )
+                .unwrap();
+            let snapshot = state.snapshot();
+            let entry = &snapshot.voice_states["2"];
+            assert_eq!(entry.speaking, microphone, "speaking {bits}");
+            assert_eq!(entry.speaking_soundboard, soundboard, "speaking {bits}");
+        }
+        // Zero, and a payload without the field, both mean the user stopped.
+        for payload in [
+            json!({"speaking": 0, "user_id": "2"}),
+            json!({"user_id": "2"}),
+        ] {
+            state.apply_dispatch("SPEAKING", payload).unwrap();
+            let snapshot = state.snapshot();
+            assert!(!snapshot.voice_states["2"].speaking);
+            assert!(!snapshot.voice_states["2"].speaking_soundboard);
+        }
+    }
+
+    #[test]
+    fn speaking_for_a_user_without_voice_state_creates_nothing() {
+        let state = AccountState::default();
+        state
+            .apply_dispatch("SPEAKING", json!({"speaking": 3, "user_id": "9"}))
+            .unwrap();
+        assert!(state.snapshot().voice_states.is_empty());
+    }
+
+    #[test]
+    fn speaking_without_a_user_id_changes_nothing() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({"guilds": [{"id": "1", "voice_states": [
+                {"user_id": "2", "channel_id": "10"}
+            ]}]}))
+            .unwrap();
+        state
+            .apply_dispatch("SPEAKING", json!({"speaking": 1, "user_id": "2"}))
+            .unwrap();
+        for payload in [
+            json!({"speaking": 0}),
+            json!({"speaking": 0, "user_id": null}),
+            json!({"speaking": 0, "user_id": {"id": "2"}}),
+        ] {
+            state.apply_dispatch("SPEAKING", payload).unwrap();
+        }
+        let snapshot = state.snapshot();
+        assert_eq!(snapshot.voice_states.len(), 1);
+        assert!(snapshot.voice_states["2"].speaking);
+    }
+
+    #[test]
+    fn moving_channels_clears_the_speaking_flags() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({"guilds": [{"id": "1", "voice_states": [
+                {"user_id": "2", "channel_id": "10"}
+            ]}]}))
+            .unwrap();
+        state
+            .apply_dispatch("SPEAKING", json!({"speaking": 3, "user_id": "2"}))
+            .unwrap();
+        // An update that keeps the channel leaves the indicator alone.
+        state
+            .apply_dispatch(
+                "VOICE_STATE_UPDATE",
+                json!({"guild_id": "1", "user_id": "2", "channel_id": "10", "mute": true}),
+            )
+            .unwrap();
+        let snapshot = state.snapshot();
+        assert!(snapshot.voice_states["2"].speaking);
+        assert!(snapshot.voice_states["2"].speaking_soundboard);
+        state
+            .apply_dispatch(
+                "VOICE_STATE_UPDATE",
+                json!({"guild_id": "1", "user_id": "2", "channel_id": "11"}),
+            )
+            .unwrap();
+        let snapshot = state.snapshot();
+        assert_eq!(snapshot.voice_states["2"].channel_id.as_deref(), Some("11"));
+        assert!(!snapshot.voice_states["2"].speaking);
+        assert!(!snapshot.voice_states["2"].speaking_soundboard);
+    }
+
+    #[test]
+    fn leaving_voice_drops_the_speaking_flags_with_the_entry() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({"guilds": [{"id": "1", "voice_states": [
+                {"user_id": "2", "channel_id": "10"}
+            ]}]}))
+            .unwrap();
+        state
+            .apply_dispatch("SPEAKING", json!({"speaking": 3, "user_id": "2"}))
+            .unwrap();
+        state
+            .apply_dispatch(
+                "VOICE_STATE_UPDATE",
+                json!({"guild_id": "1", "user_id": "2", "channel_id": null}),
+            )
+            .unwrap();
+        assert!(state.snapshot().voice_states.is_empty());
     }
 
     #[test]
