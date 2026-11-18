@@ -640,13 +640,12 @@ case, not an error. A topic is single-line, and a privacy level outside 1..=2 is
 failures through `stageError`. `StagePanel` sits above the chat whenever the selected channel
 is a stage channel: it shows the live topic and a privacy badge with **Edit Topic** and
 **End Stage** behind a confirmation, or a start form with a topic field and character
-counter, a privacy picker and a notify toggle. There is still no separate stage audio
-pipeline: stage audio would have to use the existing voice path, and `join_voice` accepts
-only a channel of kind 2 (guild voice), so a stage channel (kind 13) is rejected as an
-unknown guild voice channel and the panel's **Join Stage** ends in that error. Offline tests
-cover the wire contract, the 404 mapping, the create and modify bodies, the delete route and
-the validation; the panel has not been checked visually, and nothing was verified against a
-live account.
+counter, a privacy picker and a notify toggle. There is no separate stage audio pipeline:
+stage audio uses the existing voice path, and `join_voice` accepts a channel of kind 2
+(guild voice) or kind 13 (stage), so the panel's **Join Stage** opens the same call a voice
+channel does. Offline tests cover the wire contract, the 404 mapping, the create and modify
+bodies, the delete route, the validation and the accepted channel kinds; the panel has not
+been checked visually, and nothing was verified against a live account.
 
 ## Browsable unicode emoji picker (2026-11-18)
 

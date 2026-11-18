@@ -50,7 +50,7 @@ Stage ma cykl życia instancji w rdzeniu i mostku. `pc-model` niesie `StageInsta
 
 Wszystko ma testy offline; wyglądu arkuszy i pickera nie sprawdzono wizualnie, a zrzuty ekranu są w tym środowisku zablokowane. Nie wykonano żadnych operacji na żywym koncie.
 
-Do wykonania: dołączanie do kanału Stage — istniejąca ścieżka głosowa przyjmuje wyłącznie kanały guild voice (rodzaj 2), więc kanału Stage (rodzaj 13) nie da się dziś połączyć, przycisk **Join Stage** kończy się błędem rdzenia i osobnego toru audio dla Stage nie ma —, flaga `enabled` ekranu powitalnego w projekcji rdzenia (dziś aplikacja wyprowadza ją z treści, więc ekran wyłączony z zachowanym opisem odczyta się po zapisie jako włączony), weryfikacja wizualna oraz sprawdzenie na żywym koncie.
+Do wykonania: role mówcy i słuchacza na Stage oraz prośba o głos (dziś dołączenie do kanału Stage otwiera tę samą rozmowę głosową co kanał guild voice, bez podziału ról), flaga `enabled` ekranu powitalnego w projekcji rdzenia (dziś aplikacja wyprowadza ją z treści, więc ekran wyłączony z zachowanym opisem odczyta się po zapisie jako włączony), weryfikacja wizualna oraz sprawdzenie na żywym koncie.
 
 ## Najnowsza partia — AutoModeration, zaplanowane wydarzenia i przypięcia (2026-11-18)
 
