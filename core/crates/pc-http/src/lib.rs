@@ -1796,6 +1796,42 @@ impl HttpClient {
         .await
     }
 
+    /// Publish one message from an announcement channel to every channel that follows it.
+    pub async fn crosspost_message(
+        &self,
+        channel: u64,
+        message: u64,
+    ) -> Result<pc_model::Message, Error> {
+        validate_id(channel)?;
+        validate_id(message)?;
+        self.request(
+            "POST",
+            format!("/channels/{channel}/messages/{message}/crosspost"),
+            None,
+        )
+        .await
+    }
+
+    /// Follow one announcement channel into a target channel.
+    pub async fn follow_announcement_channel(
+        &self,
+        channel: u64,
+        webhook_channel: u64,
+    ) -> Result<pc_model::FollowedChannel, Error> {
+        validate_id(channel)?;
+        validate_id(webhook_channel)?;
+        if channel == webhook_channel {
+            return Err(Error::InvalidChannelSettings);
+        }
+        let body = serde_json::json!({ "webhook_channel_id": webhook_channel.to_string() });
+        self.request(
+            "POST",
+            format!("/channels/{channel}/followers"),
+            Some(body.to_string().into_bytes()),
+        )
+        .await
+    }
+
     /// Resolve one invite without joining it.
     pub async fn invite_info(&self, code: &str) -> Result<InviteInfo, Error> {
         validate_invite_code(code)?;
@@ -5200,6 +5236,63 @@ mod protection_tests {
                     .is_err()
             );
         }
+    }
+
+    #[tokio::test]
+    async fn crosspost_and_follow_use_expected_routes() {
+        let message = json!({"id":"30","channel_id":"10","author":{"id":"2"},"timestamp":"2026-01-01T00:00:00Z","content":"news","flags":1});
+        let (client, fake) = client(vec![
+            response(200, message, &[]),
+            response(200, json!({"channel_id":"10","webhook_id":"40"}), &[]),
+        ]);
+        let crossposted = client.crosspost_message(10, 30).await.unwrap();
+        assert_eq!(crossposted.id.0, 30);
+        let followed = client.follow_announcement_channel(10, 11).await.unwrap();
+        assert_eq!(followed.channel_id.0, 10);
+        assert_eq!(followed.webhook_id.0, 40);
+        {
+            let requests = fake.requests.lock().unwrap();
+            assert_eq!(requests.len(), 2);
+            assert_eq!(requests[0].1.method, "POST");
+            assert_eq!(
+                requests[0].1.url,
+                "https://discord.com/api/v9/channels/10/messages/30/crosspost"
+            );
+            assert!(requests[0].1.body.is_none(), "crossposting sends no body");
+            assert_eq!(requests[1].1.method, "POST");
+            assert_eq!(
+                requests[1].1.url,
+                "https://discord.com/api/v9/channels/10/followers"
+            );
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(requests[1].1.body.as_ref().unwrap())
+                    .unwrap(),
+                json!({"webhook_channel_id":"11"})
+            );
+        }
+        for (channel, message) in [(0, 30), (10, 0)] {
+            assert!(matches!(
+                client.crosspost_message(channel, message).await,
+                Err(Error::InvalidId)
+            ));
+        }
+        for (channel, webhook_channel) in [(0, 11), (10, 0)] {
+            assert!(matches!(
+                client
+                    .follow_announcement_channel(channel, webhook_channel)
+                    .await,
+                Err(Error::InvalidId)
+            ));
+        }
+        assert!(matches!(
+            client.follow_announcement_channel(10, 10).await,
+            Err(Error::InvalidChannelSettings)
+        ));
+        assert_eq!(
+            fake.requests.lock().unwrap().len(),
+            2,
+            "rejected calls never reach the transport"
+        );
     }
 
     #[tokio::test]

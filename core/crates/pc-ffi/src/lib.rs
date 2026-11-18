@@ -2012,6 +2012,47 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// Publish one announcement message to every channel that follows it.
+    pub async fn crosspost_message(
+        &self,
+        channel: u64,
+        message: u64,
+    ) -> Result<MessageView, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        let navigation = self.navigation.clone();
+        let account = self.account.clone();
+        rt().spawn(async move {
+            let message = rest
+                .crosspost_message(channel, message)
+                .await
+                .map_err(|error| rest_error(error, &changes))?;
+            Ok(Projector {
+                navigation: &navigation,
+                account: &account,
+            }
+            .project(&message))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Follow one announcement channel into a target channel.
+    pub async fn follow_announcement_channel(
+        &self,
+        channel: u64,
+        webhook_channel: u64,
+    ) -> Result<FollowedChannelView, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.follow_announcement_channel(channel, webhook_channel)
+                .await
+                .map(project_followed_channel)
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     /// Resolve an invite without joining.
     pub async fn invite_preview(&self, code: String) -> Result<InvitePreview, CoreError> {
         let rest = self.rest_client()?;
@@ -4073,6 +4114,18 @@ pub(crate) fn project_stage_instance(value: pc_model::StageInstance) -> StageIns
         privacy_level: value.privacy_level,
         discoverable_disabled: value.discoverable_disabled,
         guild_scheduled_event_id: value.guild_scheduled_event_id.map(|id| id.0),
+    }
+}
+/// One announcement channel followed into a target channel through a webhook.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct FollowedChannelView {
+    pub channel_id: u64,
+    pub webhook_id: u64,
+}
+pub(crate) fn project_followed_channel(value: pc_model::FollowedChannel) -> FollowedChannelView {
+    FollowedChannelView {
+        channel_id: value.channel_id.0,
+        webhook_id: value.webhook_id.0,
     }
 }
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -7421,6 +7474,106 @@ mod tests {
             offline.unpin_message(10, 20).await,
             Err(CoreError::Network { .. })
         ));
+    }
+
+    struct AnnouncementHttp {
+        requests: std::sync::Mutex<Vec<HttpRequest>>,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for AnnouncementHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            let body = if request.url.ends_with("/followers") {
+                r#"{"channel_id":"10","webhook_id":"40"}"#.to_string()
+            } else {
+                r#"{"id":"30","channel_id":"10","author":{"id":"2","username":"news"},"content":"news","timestamp":"2026-01-01T00:00:00Z","flags":1}"#.to_string()
+            };
+            self.requests.lock().unwrap().push(request);
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: body.into_bytes(),
+            })
+        }
+    }
+    fn announcement_client() -> (Arc<PaneClient>, Arc<AnnouncementHttp>) {
+        let http = Arc::new(AnnouncementHttp {
+            requests: std::sync::Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        (client, http)
+    }
+    #[tokio::test]
+    async fn crosspost_and_follow_use_expected_routes_and_project_views() {
+        let (client, http) = announcement_client();
+        let crossposted = client.crosspost_message(10, 30).await.unwrap();
+        assert_eq!(crossposted.id, 30);
+        assert_eq!(crossposted.channel_id, 10);
+        assert_eq!(crossposted.content, "news");
+        assert_eq!(crossposted.flags, 1);
+        let followed = client.follow_announcement_channel(10, 11).await.unwrap();
+        assert_eq!(
+            followed,
+            FollowedChannelView {
+                channel_id: 10,
+                webhook_id: 40
+            }
+        );
+        {
+            let requests = http.requests.lock().unwrap();
+            assert_eq!(requests.len(), 2);
+            assert_eq!(requests[0].method, "POST");
+            assert_eq!(
+                requests[0].url,
+                "https://discord.com/api/v9/channels/10/messages/30/crosspost"
+            );
+            assert!(requests[0].body.is_none(), "crossposting sends no body");
+            assert_eq!(requests[1].method, "POST");
+            assert_eq!(
+                requests[1].url,
+                "https://discord.com/api/v9/channels/10/followers"
+            );
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(requests[1].body.as_ref().unwrap())
+                    .unwrap(),
+                serde_json::json!({"webhook_channel_id":"11"})
+            );
+        }
+        assert!(matches!(
+            client.crosspost_message(0, 30).await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        assert!(matches!(
+            client.crosspost_message(10, 0).await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        assert!(matches!(
+            client.follow_announcement_channel(0, 11).await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        assert!(matches!(
+            client.follow_announcement_channel(10, 0).await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        assert!(matches!(
+            client.follow_announcement_channel(10, 10).await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        assert_eq!(
+            http.requests.lock().unwrap().len(),
+            2,
+            "rejected ids never reach the transport"
+        );
     }
 
     const AUTOMOD_RULE: &str = r#"{"id":"7","guild_id":"5","name":"No spam","creator_id":"1","event_type":1,"trigger_type":1,"trigger_metadata":{"keyword_filter":["bad"],"regex_patterns":["^bad$"],"presets":[1],"allow_list":["ok"],"mention_total_limit":3},"actions":[{"type":1,"metadata":{"channel_id":"9","custom_message":"blocked"}},{"type":3,"metadata":{"duration_seconds":60}}],"enabled":true,"exempt_roles":["8"],"exempt_channels":["9"]}"#;
