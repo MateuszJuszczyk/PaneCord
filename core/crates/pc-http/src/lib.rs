@@ -532,6 +532,22 @@ fn validate_welcome_channel_description(description: &str) -> Result<(), Error> 
     Ok(())
 }
 
+/// A stage topic is single-line and short.
+fn validate_stage_topic(topic: &str) -> Result<(), Error> {
+    if topic.is_empty() || topic.chars().count() > 120 || topic.chars().any(char::is_control) {
+        return Err(Error::InvalidName);
+    }
+    Ok(())
+}
+
+/// 1 = live, 2 = scheduled to end.
+fn validate_stage_privacy_level(privacy_level: u8) -> Result<(), Error> {
+    if !(1..=2).contains(&privacy_level) {
+        return Err(Error::InvalidChannelSettings);
+    }
+    Ok(())
+}
+
 /// `YYYY-MM-DDTHH:MM:SS` with an optional fractional part and an optional `Z` or
 /// `±HH:MM` offset. Only the shape is checked; Discord owns the calendar.
 fn validate_event_time(value: &str) -> Result<(), Error> {
@@ -2524,6 +2540,93 @@ impl HttpClient {
         .await
     }
 
+    /// Read the stage instance of one stage channel, if it is live.
+    pub async fn stage_instance(
+        &self,
+        channel: u64,
+    ) -> Result<Option<pc_model::StageInstance>, Error> {
+        validate_id(channel)?;
+        match self
+            .request::<pc_model::StageInstance>("GET", format!("/stage-instances/{channel}"), None)
+            .await
+        {
+            Ok(instance) => Ok(Some(instance)),
+            // A stage channel without a live instance is the normal case.
+            Err(Error::Http { status: 404, .. }) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Start a stage instance in one stage channel.
+    pub async fn create_stage_instance(
+        &self,
+        channel: u64,
+        topic: String,
+        privacy_level: Option<u8>,
+        send_start_notification: Option<bool>,
+    ) -> Result<pc_model::StageInstance, Error> {
+        validate_id(channel)?;
+        validate_stage_topic(&topic)?;
+        if let Some(privacy_level) = privacy_level {
+            validate_stage_privacy_level(privacy_level)?;
+        }
+        let mut body = serde_json::Map::new();
+        body.insert("channel_id".into(), channel.to_string().into());
+        body.insert("topic".into(), topic.into());
+        if let Some(privacy_level) = privacy_level {
+            body.insert("privacy_level".into(), privacy_level.into());
+        }
+        if let Some(send_start_notification) = send_start_notification {
+            body.insert(
+                "send_start_notification".into(),
+                send_start_notification.into(),
+            );
+        }
+        self.request(
+            "POST",
+            "/stage-instances".into(),
+            Some(serde_json::Value::Object(body).to_string().into_bytes()),
+        )
+        .await
+    }
+
+    /// Modify the topic or privacy level of one stage instance.
+    pub async fn modify_stage_instance(
+        &self,
+        channel: u64,
+        topic: Option<String>,
+        privacy_level: Option<u8>,
+    ) -> Result<pc_model::StageInstance, Error> {
+        validate_id(channel)?;
+        let mut body = serde_json::Map::new();
+        if let Some(topic) = topic {
+            validate_stage_topic(&topic)?;
+            body.insert("topic".into(), topic.into());
+        }
+        if let Some(privacy_level) = privacy_level {
+            validate_stage_privacy_level(privacy_level)?;
+            body.insert("privacy_level".into(), privacy_level.into());
+        }
+        if body.is_empty() {
+            return Err(Error::InvalidChannelSettings);
+        }
+        self.request(
+            "PATCH",
+            format!("/stage-instances/{channel}"),
+            Some(serde_json::Value::Object(body).to_string().into_bytes()),
+        )
+        .await
+    }
+
+    /// End the stage instance of one stage channel.
+    pub async fn delete_stage_instance(&self, channel: u64) -> Result<(), Error> {
+        validate_id(channel)?;
+        let _: serde_json::Value = self
+            .request("DELETE", format!("/stage-instances/{channel}"), None)
+            .await?;
+        Ok(())
+    }
+
     async fn request<T: DeserializeOwned>(
         &self,
         method: &str,
@@ -4150,6 +4253,204 @@ mod tests {
             ));
         }
         assert_eq!(fake.requests.lock().unwrap().len(), 3);
+    }
+
+    fn stage_instance_payload() -> serde_json::Value {
+        json!({
+            "id":"7",
+            "guild_id":"5",
+            "channel_id":"3",
+            "topic":"Launch party",
+            "privacy_level":2,
+            "discoverable_disabled":true,
+            "guild_scheduled_event_id":"9"
+        })
+    }
+
+    #[tokio::test]
+    async fn stage_instance_uses_expected_wire_contract() {
+        let (client, fake) = client(vec![response(200, stage_instance_payload(), &[])]);
+        let instance = client.stage_instance(3).await.unwrap().unwrap();
+        assert_eq!(instance.id, pc_model::Snowflake(7));
+        assert_eq!(instance.guild_id, Some(pc_model::Snowflake(5)));
+        assert_eq!(instance.channel_id, Some(pc_model::Snowflake(3)));
+        assert_eq!(instance.topic, "Launch party");
+        assert_eq!(instance.privacy_level, 2);
+        assert!(instance.discoverable_disabled);
+        assert_eq!(
+            instance.guild_scheduled_event_id,
+            Some(pc_model::Snowflake(9))
+        );
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].1.method, "GET");
+        assert_eq!(
+            requests[0].1.url,
+            "https://discord.com/api/v9/stage-instances/3"
+        );
+        assert_eq!(requests[0].1.body, None);
+    }
+
+    #[tokio::test]
+    async fn stage_instance_maps_a_missing_instance_to_none() {
+        let (client, fake) = client(vec![
+            response(
+                404,
+                json!({"code":10067,"message":"Unknown Stage Instance"}),
+                &[],
+            ),
+            response(403, json!({"code":50001,"message":"Missing Access"}), &[]),
+        ]);
+        assert_eq!(client.stage_instance(3).await.unwrap(), None);
+        assert!(matches!(
+            client.stage_instance(3).await,
+            Err(Error::Http { status: 403, .. })
+        ));
+        assert_eq!(fake.requests.lock().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn create_stage_instance_builds_the_expected_body() {
+        let (client, fake) = client(vec![
+            response(200, stage_instance_payload(), &[]),
+            response(200, stage_instance_payload(), &[]),
+        ]);
+        client
+            .create_stage_instance(3, "Launch party".into(), Some(2), Some(true))
+            .await
+            .unwrap();
+        // Optional fields are omitted rather than sent as null.
+        client
+            .create_stage_instance(3, "Launch party".into(), None, None)
+            .await
+            .unwrap();
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        for request in requests.iter() {
+            assert_eq!(request.1.method, "POST");
+            assert_eq!(request.1.url, "https://discord.com/api/v9/stage-instances");
+        }
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].1.body.as_ref().unwrap())
+                .unwrap(),
+            json!({
+                "channel_id":"3",
+                "topic":"Launch party",
+                "privacy_level":2,
+                "send_start_notification":true
+            })
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[1].1.body.as_ref().unwrap())
+                .unwrap(),
+            json!({"channel_id":"3","topic":"Launch party"})
+        );
+    }
+
+    #[tokio::test]
+    async fn modify_stage_instance_builds_the_expected_body() {
+        let (client, fake) = client(vec![
+            response(200, stage_instance_payload(), &[]),
+            response(200, stage_instance_payload(), &[]),
+        ]);
+        client
+            .modify_stage_instance(3, Some("Launch party".into()), Some(1))
+            .await
+            .unwrap();
+        client
+            .modify_stage_instance(3, None, Some(2))
+            .await
+            .unwrap();
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        for request in requests.iter() {
+            assert_eq!(request.1.method, "PATCH");
+            assert_eq!(
+                request.1.url,
+                "https://discord.com/api/v9/stage-instances/3"
+            );
+        }
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].1.body.as_ref().unwrap())
+                .unwrap(),
+            json!({"topic":"Launch party","privacy_level":1})
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[1].1.body.as_ref().unwrap())
+                .unwrap(),
+            json!({"privacy_level":2})
+        );
+    }
+
+    #[tokio::test]
+    async fn delete_stage_instance_uses_expected_wire_contract() {
+        let (client, fake) = client(vec![response(204, json!(null), &[])]);
+        client.delete_stage_instance(3).await.unwrap();
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].1.method, "DELETE");
+        assert_eq!(
+            requests[0].1.url,
+            "https://discord.com/api/v9/stage-instances/3"
+        );
+        assert_eq!(requests[0].1.body, None);
+    }
+
+    #[tokio::test]
+    async fn stage_instance_rejects_invalid_input_before_the_transport() {
+        let (client, fake) = client(vec![]);
+        assert!(matches!(
+            client.stage_instance(0).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client
+                .create_stage_instance(0, "Topic".into(), None, None)
+                .await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client.modify_stage_instance(0, None, Some(1)).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client.delete_stage_instance(0).await,
+            Err(Error::InvalidId)
+        ));
+        for topic in ["".to_string(), "a".repeat(121), "bad\u{7}text".into()] {
+            assert!(matches!(
+                client
+                    .create_stage_instance(3, topic.clone(), None, None)
+                    .await,
+                Err(Error::InvalidName)
+            ));
+            assert!(matches!(
+                client.modify_stage_instance(3, Some(topic), None).await,
+                Err(Error::InvalidName)
+            ));
+        }
+        for privacy_level in [0, 3] {
+            assert!(matches!(
+                client
+                    .create_stage_instance(3, "Topic".into(), Some(privacy_level), None)
+                    .await,
+                Err(Error::InvalidChannelSettings)
+            ));
+            assert!(matches!(
+                client
+                    .modify_stage_instance(3, None, Some(privacy_level))
+                    .await,
+                Err(Error::InvalidChannelSettings)
+            ));
+        }
+        assert!(matches!(
+            client.modify_stage_instance(3, None, None).await,
+            Err(Error::InvalidChannelSettings)
+        ));
+        assert!(
+            fake.requests.lock().unwrap().is_empty(),
+            "rejected input never reaches the transport"
+        );
     }
 }
 
