@@ -25,19 +25,7 @@ struct VoiceConnectionPanel: View {
                         Text("No one else is here").font(.system(size: 11)).foregroundStyle(.secondary)
                     } else {
                         ForEach(voice.participants) { participant in
-                            HStack(spacing: 4) {
-                                Text(name(participant.user)).font(.system(size: 11)).lineLimit(1)
-                                    .overlay { if participant.speaking { speakingRing } }
-                                Spacer(minLength: 0)
-                                if participant.speakingSoundboard {
-                                    flag("music.note", "Playing a soundboard sound", accent: true)
-                                }
-                                if participant.suppressed { flag("speaker.zzz.fill", "Suppressed") }
-                                if participant.muted { flag("mic.slash.fill", "Server muted") }
-                                if participant.deafened { flag("speaker.slash.fill", "Server deafened") }
-                                if participant.selfMuted { flag("mic.slash", "Muted") }
-                                if participant.selfDeafened { flag("speaker.slash", "Deafened") }
-                            }
+                            VoiceParticipantRow(participant: participant, name: name(participant.user))
                         }
                     }
                     if let channel = voice.channel, let guild = model.guild(owningChannel: channel) {
@@ -55,6 +43,73 @@ struct VoiceConnectionPanel: View {
     private func name(_ user: Snowflake) -> String {
         model.member(user)?.displayName ?? model.knownUser(user)?.displayName ?? String(user)
     }
+    private func status(_ phase: String) -> String {
+        switch phase {
+        case "ready", "connected": "Voice connected"
+        case "permission": "Waiting for microphone permission"
+        case "idle": "Disconnected"
+        default: "Connecting…"
+        }
+    }
+}
+
+/// One participant, with the local volume and mute controls for their audio.
+private struct VoiceParticipantRow: View {
+    let participant: VoiceParticipant
+    let name: String
+    @State private var settings = VoiceUserAudioSettings.load()
+    @State private var showsAudio = false
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(name).font(.system(size: 11)).lineLimit(1)
+                .overlay { if participant.speaking { speakingRing } }
+            Spacer(minLength: 0)
+            if participant.speakingSoundboard {
+                flag("music.note", "Playing a soundboard sound", accent: true)
+            }
+            if participant.suppressed { flag("speaker.zzz.fill", "Suppressed") }
+            if participant.muted { flag("mic.slash.fill", "Server muted") }
+            if participant.deafened { flag("speaker.slash.fill", "Server deafened") }
+            if participant.selfMuted { flag("mic.slash", "Muted") }
+            if participant.selfDeafened { flag("speaker.slash", "Deafened") }
+            if settings.isMuted(participant.user) { flag("speaker.slash.circle.fill", "Muted for you") }
+            Button { showsAudio.toggle() } label: {
+                Image(systemName: "slider.horizontal.3").font(.system(size: 10))
+            }
+            .buttonStyle(.borderless)
+            .help("Volume and mute for \(name)")
+            .accessibilityLabel("Audio settings for \(name)")
+            .popover(isPresented: $showsAudio, arrowEdge: .bottom) { audioControls }
+        }
+    }
+
+    /// Writes through the persisted settings, which a connected call picks up on its next tick.
+    private var audioControls: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+            Toggle("Mute for me", isOn: Binding(
+                get: { settings.isMuted(participant.user) },
+                set: { muted in
+                    settings.setMuted(muted, for: participant.user)
+                    settings.save()
+                }))
+            HStack(spacing: 8) {
+                Image(systemName: "speaker.fill").font(.system(size: 10)).foregroundStyle(.secondary)
+                Slider(value: Binding(
+                    get: { settings.volume(for: participant.user) },
+                    set: { volume in
+                        settings.setVolume(volume, for: participant.user)
+                        settings.save()
+                    }), in: 0...1)
+                Text(settings.volume(for: participant.user), format: .percent.precision(.fractionLength(0)))
+                    .monospacedDigit().frame(width: 40, alignment: .trailing)
+            }
+            .disabled(settings.isMuted(participant.user))
+        }
+        .padding(12).frame(width: 220)
+    }
+
     /// The speaking ring is drawn outside the name's bounds, so a row keeps its height as people
     /// start and stop talking.
     private var speakingRing: some View {
@@ -65,13 +120,5 @@ struct VoiceConnectionPanel: View {
         Image(systemName: symbol).font(.system(size: 10))
             .foregroundStyle(accent ? Color.accentColor : Color.secondary)
             .help(label).accessibilityLabel(label)
-    }
-    private func status(_ phase: String) -> String {
-        switch phase {
-        case "ready", "connected": "Voice connected"
-        case "permission": "Waiting for microphone permission"
-        case "idle": "Disconnected"
-        default: "Connecting…"
-        }
     }
 }

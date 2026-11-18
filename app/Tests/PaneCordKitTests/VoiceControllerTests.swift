@@ -14,7 +14,7 @@ private actor FakeVoiceService: VoiceClientService {
     func setVoiceControls(muted: Bool, deafened: Bool) async throws { state.muted = muted; state.deafened = deafened }
     func voiceState() async -> VoiceSessionState { state }
     func submitVoicePCM(generation: UInt64, samples: [Int16]) async throws { submitted += 1 }
-    func receiveVoicePCM(generation: UInt64) async -> [Int16]? { nil }
+    func receiveVoicePCM(generation: UInt64) async -> [VoiceUserAudioFrame] { [] }
 }
 private actor VoicePermissionGate {
     var continuation: CheckedContinuation<Bool, Never>?

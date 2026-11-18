@@ -17,7 +17,7 @@ private actor RosterVoiceService: VoiceClientService {
     func setVoiceControls(muted: Bool, deafened: Bool) async throws {}
     func voiceState() async -> VoiceSessionState { state }
     func submitVoicePCM(generation: UInt64, samples: [Int16]) async throws {}
-    func receiveVoicePCM(generation: UInt64) async -> [Int16]? { nil }
+    func receiveVoicePCM(generation: UInt64) async -> [VoiceUserAudioFrame] { [] }
     func voiceParticipants(guild: UInt64, channel: UInt64) async throws -> [VoiceParticipant] {
         if fails { throw DiscordServiceError.unknownChannel }
         return roster
