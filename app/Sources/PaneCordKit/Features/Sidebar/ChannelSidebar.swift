@@ -213,6 +213,7 @@ private struct ChannelRow: View {
 
 struct DirectMessageList: View {
     @Environment(AppModel.self) private var model
+    @State private var requestsExpanded = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -225,7 +226,7 @@ struct DirectMessageList: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(model.showingFriends ? .isSelected : [])
-                    ForEach(model.privateChannels) { dm in
+                    ForEach(model.acceptedPrivateChannels) { dm in
                         let selected = model.selectedChannelID == dm.id
                         Button { Task { await model.select(channel: dm.id) } } label: {
                             HStack(spacing: 8) {
@@ -252,9 +253,74 @@ struct DirectMessageList: View {
                         .buttonStyle(.plain)
                         .accessibilityAddTraits(selected ? .isSelected : [])
                     }
+                    if !model.messageRequests.isEmpty {
+                        MessageRequestSection(expanded: $requestsExpanded)
+                    }
                 }
                 .padding(.horizontal, 8)
             }
+        }
+    }
+}
+
+/// Requests stay out of the DM list until they are accepted, so the section starts
+/// collapsed and only reads their previews once it is opened.
+private struct MessageRequestSection: View {
+    @Environment(AppModel.self) private var model
+    @Binding var expanded: Bool
+
+    var body: some View {
+        Group {
+            Button {
+                withAnimation(.snappy(duration: 0.2)) { expanded.toggle() }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8, weight: .heavy))
+                        .rotationEffect(.degrees(expanded ? 0 : -90))
+                    Text("MESSAGE REQUESTS")
+                        .font(.system(size: 11, weight: .semibold))
+                        .tracking(0.4)
+                    Spacer()
+                    Text("\(model.messageRequests.count)")
+                        .font(.system(size: 11, weight: .semibold))
+                }
+                .foregroundStyle(.secondary)
+                .padding(.leading, 4)
+                .padding(.top, 16)
+                .padding(.bottom, 4)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Message requests, \(expanded ? "expanded" : "collapsed")")
+            if expanded {
+                ForEach(model.messageRequests) { dm in
+                    let selected = model.selectedChannelID == dm.id
+                    Button { Task { await model.select(channel: dm.id) } } label: {
+                        HStack(spacing: 8) {
+                            if let user = dm.recipients.first {
+                                AvatarView(user: user, size: LayoutMetrics.sidebarAvatar, showsStatus: false, statusRing: .clear)
+                            }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(dm.displayName).font(.system(size: 13.5, weight: selected ? .semibold : .regular)).lineLimit(1)
+                                if let preview = model.requestPreviews[dm.id], !preview.isEmpty {
+                                    Text(preview)
+                                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                            Spacer(minLength: 4)
+                        }
+                        .modifier(SidebarRowChrome(selected: selected, height: LayoutMetrics.sidebarRow))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+        }
+        .task(id: expanded) {
+            guard expanded else { return }
+            await model.loadRequestPreviews()
         }
     }
 }

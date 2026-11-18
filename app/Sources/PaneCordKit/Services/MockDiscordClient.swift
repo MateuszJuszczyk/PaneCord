@@ -230,7 +230,14 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     public func relationships() async -> [RelationshipEntry] {
         let users = Dictionary(world.dms.flatMap(\.recipients).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let ids = Set(users.keys).union(friendOverrides.keys).subtracting(removedFriends)
-        return ids.sorted().map { RelationshipEntry(id: $0, kind: friendOverrides[$0] ?? 1, nickname: nil, user: users[$0]) }
+        return ids.sorted().map { RelationshipEntry(id: $0, kind: relationshipKind($0), nickname: nil, user: users[$0]) }
+    }
+
+    /// The relationship kind the mock reports for one user: an override, the seeded
+    /// incoming request, or a friend.
+    private func relationshipKind(_ user: Snowflake) -> UInt64? {
+        if let override = friendOverrides[user] { return override }
+        return world.requestUsers.contains(user) ? 3 : 1
     }
 
     public func relationshipAction(_ action: FriendAction, user: Snowflake) async throws {
@@ -239,7 +246,7 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         switch action {
         case .add: friendOverrides[user] = 4; removedFriends.remove(user)
         case .accept:
-            guard friendOverrides[user] == 3 else { throw DiscordServiceError.unknownChannel }
+            guard relationshipKind(user) == 3 else { throw DiscordServiceError.unknownChannel }
             friendOverrides[user] = 1
         case .remove: friendOverrides[user] = nil; removedFriends.insert(user)
         case .block: friendOverrides[user] = 2; removedFriends.remove(user)
@@ -1376,6 +1383,8 @@ extension MockDiscordClient {
         /// Every role per guild, highest position first.
         let roles: [Snowflake: [Role]]
         let dms: [PrivateChannel]
+        /// Recipients whose seeded relationship is an incoming message request.
+        let requestUsers: Set<Snowflake>
         let messageableChannels: Set<Snowflake>
         /// Who talks in a channel (guild members or DM recipients + me).
         let participants: [Snowflake: [User]]
@@ -1490,6 +1499,9 @@ extension MockDiscordClient {
                 let dm = PrivateChannel(id: id(), recipients: [users[userIndex]], hasUnread: index < 2, mentionCount: index == 0 ? 2 : 0)
                 dms.append(dm); messageable.insert(dm.id); participants[dm.id] = [me, users[userIndex]]
             }
+            // The last seeded DM is an incoming request, so the split between accepted
+            // conversations and message requests is observable.
+            let requestUsers: Set<Snowflake> = [users[17].id]
             let group = PrivateChannel(id: id(), recipients: [users[1], users[4], users[9]], name: "Weekend Ride 🚵")
             dms.append(group); messageable.insert(group.id); participants[group.id] = [me] + group.recipients
 
@@ -1497,6 +1509,7 @@ extension MockDiscordClient {
             self.members = members
             self.roles = rolesByGuild
             self.dms = dms
+            self.requestUsers = requestUsers
             self.messageableChannels = messageable
             self.participants = participants
         }

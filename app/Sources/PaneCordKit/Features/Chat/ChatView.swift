@@ -36,18 +36,24 @@ struct ChatView: View {
 
                     // The typing indicator floats just above the composer in constant reserved
                     // space, so it never changes the composer position or the list insets.
-                    Composer(channelID: channelID, placeholder: placeholder, replyState: replyState, editState: editState)
-                        .disabled(timeline.contextTarget != nil)
-                        .overlay(alignment: .topLeading) {
-                            TypingIndicator(users: model.typingUsers[channelID] ?? [])
-                                .padding(.leading, 12)
-                                .offset(y: -LayoutMetrics.typingIndicatorHeight - 4)
+                    Group {
+                        if model.isMessageRequest(channelID) {
+                            MessageRequestBar(channelID: channelID)
+                        } else {
+                            Composer(channelID: channelID, placeholder: placeholder, replyState: replyState, editState: editState)
+                                .disabled(timeline.contextTarget != nil)
+                                .overlay(alignment: .topLeading) {
+                                    TypingIndicator(users: model.typingUsers[channelID] ?? [])
+                                        .padding(.leading, 12)
+                                        .offset(y: -LayoutMetrics.typingIndicatorHeight - 4)
+                                }
                         }
-                        .padding(.horizontal, LayoutMetrics.columnInset)
-                        .padding(.bottom, LayoutMetrics.bottomBarInset)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
-                            overlayHeight = $0 + LayoutMetrics.typingIndicatorHeight
-                        }
+                    }
+                    .padding(.horizontal, LayoutMetrics.columnInset)
+                    .padding(.bottom, LayoutMetrics.bottomBarInset)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                        overlayHeight = $0 + LayoutMetrics.typingIndicatorHeight
+                    }
                 }
                 .confirmationDialog(deleting.map { message in
                     message.author.id == model.currentUser?.id ? "Delete this message?" : "Delete \(message.author.displayName)'s message?"
@@ -269,6 +275,53 @@ struct ChatView: View {
             if let nick = member.nickname { names[member.id] = nick }
         }
         return RowContext(density: model.appearance.density, accent: model.appearance.accent, meID: model.currentUser?.id, roleColors: colors, displayNames: names)
+    }
+}
+
+/// Stands in for the composer while a one-to-one DM is still a message request: the
+/// conversation is readable, but replying waits for an accept or a block.
+private struct MessageRequestBar: View {
+    @Environment(AppModel.self) private var model
+    var channelID: Snowflake
+    @State private var pending = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let sender = model.selectedPrivateChannel?.recipients.first {
+                Text("\(sender.displayName) is not your friend yet. Accept the request to reply, or block them.")
+                    .font(.callout)
+                    .lineLimit(2)
+            }
+            HStack(spacing: 8) {
+                Button("Accept") { accept() }
+                Button("Block", role: .destructive) { block() }
+                if pending { ProgressView().controlSize(.small) }
+                Spacer()
+            }
+            if let error = model.requestError {
+                Text(error).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: LayoutMetrics.rowRadius, style: .continuous))
+        .disabled(pending)
+    }
+
+    private func accept() {
+        pending = true
+        Task {
+            _ = await model.acceptMessageRequest(channelID)
+            pending = false
+        }
+    }
+
+    private func block() {
+        pending = true
+        Task {
+            _ = await model.blockMessageRequest(channelID)
+            pending = false
+        }
     }
 }
 
