@@ -28,6 +28,8 @@ struct ChatView: View {
                                     hasUnread: model.selectedChannel?.hasUnread ?? model.selectedPrivateChannel?.hasUnread ?? false,
                                     onNearTop: { Task { await timeline.loadOlder() } },
                                     onVisibleNewest: { model.updateAutoReadVisibility(channel: channelID, message: $0, window: $1) })
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel(messagesLabel)
                     .overlay(alignment: .top) {
                         if timeline.isLoadingOlder {
                             ProgressView().controlSize(.small).padding(8)
@@ -266,6 +268,13 @@ struct ChatView: View {
         return "Message"
     }
 
+    /// Names the scrolling message region for VoiceOver; the rows inside keep their own elements.
+    private var messagesLabel: String {
+        if let channel = model.selectedChannel { return "Messages in #\(channel.name)" }
+        if let dm = model.selectedPrivateChannel { return "Messages in \(dm.displayName)" }
+        return "Messages"
+    }
+
     private var rowContext: RowContext {
         let members = model.currentMembers
         var colors: [Snowflake: UInt32] = [:]
@@ -397,6 +406,7 @@ struct Composer: View {
                     .disabled(editState.message != nil || attachmentDraft.isLoading || isEnqueuing)
                     .help("Attach files (8 MiB each, 9 MiB total)")
                     .accessibilityLabel("Attach files")
+                    .accessibilityHint("Opens a file picker for up to 10 files")
                     if model.service is any PollClientService, editState.message == nil {
                         Button { creatingPoll = true } label: { Image(systemName: "chart.bar.doc.horizontal").frame(width: LayoutMetrics.control, height: LayoutMetrics.control) }
                             .buttonStyle(.plain).help("Create poll").accessibilityLabel("Create poll")
@@ -408,6 +418,8 @@ struct Composer: View {
                         .focused($focused)
                         .disabled(editState.saving || isEnqueuing)
                         .padding(.vertical, 10)
+                        .accessibilityLabel(placeholder)
+                        .accessibilityHint("Return sends, Shift-Return adds a line")
                         .onKeyPress(.return, phases: .down) { press in
                             switch ComposerInput.returnAction(
                                 modifiers: press.modifiers,
@@ -464,6 +476,7 @@ struct Composer: View {
                     .disabled(editState.saving || isEnqueuing)
                     .help("Emoji and stickers")
                     .accessibilityLabel("Emoji and stickers")
+                    .accessibilityHint("Opens the emoji and sticker picker")
                     .popover(isPresented: $showsEmojiPicker, arrowEdge: .bottom) {
                         EmojiPickerView(guild: model.selectedChannel?.guildID,
                                         onEmoji: insertEmoji,
@@ -492,6 +505,7 @@ struct Composer: View {
                     .glassEffectID("send", in: glass)
                     .help("Send (Return)")
                     .accessibilityLabel("Send message")
+                    .accessibilityHint("Sends the message and clears the composer")
                 }
             }
             .animation(.smooth(duration: 0.25), value: canSend)
@@ -655,7 +669,8 @@ struct Composer: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 14)
-                        .accessibilityLabel("Slowmode, \(remaining) seconds remaining")
+                        .accessibilityLabel("Slowmode")
+                        .accessibilityValue("\(remaining) seconds remaining")
                 }
             }
         }

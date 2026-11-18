@@ -1,5 +1,21 @@
 import SwiftUI
 
+/// Spoken form of one voice participant: the name, then every flag the row draws as an icon.
+enum VoiceParticipantAnnouncement {
+    static func text(name: String, participant: VoiceParticipant, mutedForYou: Bool = false) -> String {
+        var parts = [name]
+        if participant.speaking { parts.append("speaking") }
+        if participant.speakingSoundboard { parts.append("playing a soundboard sound") }
+        if participant.suppressed { parts.append("suppressed") }
+        if participant.muted { parts.append("server muted") }
+        if participant.deafened { parts.append("server deafened") }
+        if participant.selfMuted { parts.append("muted") }
+        if participant.selfDeafened { parts.append("deafened") }
+        if mutedForYou { parts.append("muted for you") }
+        return parts.joined(separator: ", ")
+    }
+}
+
 struct VoiceConnectionPanel: View {
     @Environment(AppModel.self) private var model
     var body: some View {
@@ -64,6 +80,7 @@ private struct VoiceParticipantRow: View {
         HStack(spacing: 4) {
             Text(name).font(.system(size: 11)).lineLimit(1)
                 .overlay { if participant.speaking { speakingRing } }
+                .accessibilityHidden(true)
             Spacer(minLength: 0)
             if participant.speakingSoundboard {
                 flag("music.note", "Playing a soundboard sound", accent: true)
@@ -82,6 +99,13 @@ private struct VoiceParticipantRow: View {
             .accessibilityLabel("Audio settings for \(name)")
             .popover(isPresented: $showsAudio, arrowEdge: .bottom) { audioControls }
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(announcement)
+    }
+
+    private var announcement: String {
+        VoiceParticipantAnnouncement.text(name: name, participant: participant,
+                                          mutedForYou: settings.isMuted(participant.user))
     }
 
     /// Writes through the persisted settings, which a connected call picks up on its next tick.
@@ -94,16 +118,20 @@ private struct VoiceParticipantRow: View {
                     settings.setMuted(muted, for: participant.user)
                     settings.save()
                 }))
+            .accessibilityLabel("Mute \(name) for me")
             HStack(spacing: 8) {
                 Image(systemName: "speaker.fill").font(.system(size: 10)).foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
                 Slider(value: Binding(
                     get: { settings.volume(for: participant.user) },
                     set: { volume in
                         settings.setVolume(volume, for: participant.user)
                         settings.save()
                     }), in: 0...1)
+                .accessibilityLabel("Volume for \(name)")
                 Text(settings.volume(for: participant.user), format: .percent.precision(.fractionLength(0)))
                     .monospacedDigit().frame(width: 40, alignment: .trailing)
+                    .accessibilityHidden(true)
             }
             .disabled(settings.isMuted(participant.user))
         }
@@ -119,6 +147,6 @@ private struct VoiceParticipantRow: View {
     private func flag(_ symbol: String, _ label: String, accent: Bool = false) -> some View {
         Image(systemName: symbol).font(.system(size: 10))
             .foregroundStyle(accent ? Color.accentColor : Color.secondary)
-            .help(label).accessibilityLabel(label)
+            .help(label).accessibilityHidden(true)
     }
 }

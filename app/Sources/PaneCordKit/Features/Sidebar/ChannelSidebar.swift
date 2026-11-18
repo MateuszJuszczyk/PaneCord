@@ -151,6 +151,18 @@ struct SidebarRowChrome: ViewModifier {
     }
 }
 
+/// Spoken form of one channel row: name, kind, then unread and mention state.
+enum ChannelAnnouncement {
+    static func text(for channel: Channel) -> String {
+        var parts = [channel.name, "\(channel.kind.rawValue) channel"]
+        if channel.hasUnread { parts.append("unread") }
+        if channel.mentionCount > 0 {
+            parts.append(channel.mentionCount == 1 ? "1 mention" : "\(channel.mentionCount) mentions")
+        }
+        return parts.joined(separator: ", ")
+    }
+}
+
 private struct ChannelRow: View {
     @Environment(AppModel.self) private var model
     var channel: Channel
@@ -206,7 +218,7 @@ private struct ChannelRow: View {
         } message: {
             Text("This cannot be undone.")
         }
-        .accessibilityLabel("\(channel.name) \(channel.kind.rawValue) channel" + (channel.mentionCount > 0 ? ", \(channel.mentionCount) mentions" : channel.hasUnread ? ", unread" : ""))
+        .accessibilityLabel(ChannelAnnouncement.text(for: channel))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
