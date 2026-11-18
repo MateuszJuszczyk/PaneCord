@@ -9,6 +9,7 @@ pub mod owner;
 pub mod packet;
 pub mod runtime;
 pub mod session;
+pub mod video;
 pub mod wire;
 
 /// A credential whose debug representation never exposes its contents.
