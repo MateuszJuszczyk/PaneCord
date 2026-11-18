@@ -548,6 +548,48 @@ pub struct StageInstance {
     #[serde(default)]
     pub guild_scheduled_event_id: Option<Snowflake>,
 }
+/// One application command from `GET /applications/{id}/commands` or
+/// `GET /applications/{id}/guilds/{id}/commands`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ApplicationCommand {
+    pub id: Snowflake,
+    #[serde(default)]
+    pub application_id: Option<Snowflake>,
+    #[serde(default)]
+    pub guild_id: Option<Snowflake>,
+    pub name: String,
+    pub description: String,
+    /// 1 chat input, 2 user context, 3 message context.
+    #[serde(rename = "type")]
+    pub kind: u8,
+    #[serde(default)]
+    pub options: Vec<CommandOption>,
+    /// 0 guild install, 1 user install.
+    #[serde(default)]
+    pub integration_types: Vec<u8>,
+    #[serde(default)]
+    pub contexts: Vec<u8>,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CommandOption {
+    pub name: String,
+    pub description: String,
+    /// 3 string, 4 integer, 5 boolean, 6 user, 7 channel, 8 role,
+    /// 9 mentionable, 10 number, 11 attachment.
+    #[serde(rename = "type")]
+    pub kind: u8,
+    #[serde(default)]
+    pub required: bool,
+    #[serde(default)]
+    pub options: Vec<CommandOption>,
+    #[serde(default)]
+    pub choices: Vec<CommandChoice>,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CommandChoice {
+    pub name: String,
+    pub value: serde_json::Value,
+}
 /// `message_reference.type`: 0 = reply (default), 1 = forward.
 pub mod reference_kind {
     pub const DEFAULT: u8 = 0;
@@ -1602,6 +1644,78 @@ mod tests {
             panic!()
         };
         assert_eq!(ids.len(), 2);
+    }
+
+    #[test]
+    fn application_command_parses_full_and_minimal_payloads() {
+        let full: ApplicationCommand = serde_json::from_value(serde_json::json!({
+            "id":"1",
+            "application_id":"2",
+            "guild_id":"3",
+            "name":"moderate",
+            "description":"Moderate a member",
+            "type":2,
+            "options":[
+                {
+                    "name":"target",
+                    "description":"Who to moderate",
+                    "type":6,
+                    "required":true,
+                    "options":[
+                        {
+                            "name":"reason",
+                            "description":"Why",
+                            "type":3,
+                            "choices":[
+                                {"name":"Spam","value":"spam"},
+                                {"name":"Count","value":3}
+                            ]
+                        }
+                    ]
+                }
+            ],
+            "integration_types":[0,1],
+            "contexts":[0,1,2]
+        }))
+        .unwrap();
+        assert_eq!(full.id, Snowflake(1));
+        assert_eq!(full.application_id, Some(Snowflake(2)));
+        assert_eq!(full.guild_id, Some(Snowflake(3)));
+        assert_eq!(full.name, "moderate");
+        assert_eq!(full.description, "Moderate a member");
+        assert_eq!(full.kind, 2);
+        assert_eq!(full.integration_types, [0, 1]);
+        assert_eq!(full.contexts, [0, 1, 2]);
+        let target = &full.options[0];
+        assert_eq!(target.name, "target");
+        assert_eq!(target.kind, 6);
+        assert!(target.required);
+        assert!(target.choices.is_empty());
+        let reason = &target.options[0];
+        assert_eq!(reason.kind, 3);
+        assert!(!reason.required);
+        assert!(reason.options.is_empty());
+        assert_eq!(reason.choices[0].name, "Spam");
+        assert_eq!(reason.choices[0].value, serde_json::json!("spam"));
+        assert_eq!(reason.choices[1].value, serde_json::json!(3));
+        // `kind` is written back as the wire field `type`.
+        let wire = serde_json::to_value(&full).unwrap();
+        assert_eq!(wire["type"], 2);
+        assert_eq!(wire["options"][0]["type"], 6);
+        assert_eq!(wire["options"][0]["options"][0]["type"], 3);
+        let minimal: ApplicationCommand = serde_json::from_value(serde_json::json!({
+            "id":"1","name":"ping","description":"Ping","type":1
+        }))
+        .unwrap();
+        assert_eq!(minimal.id, Snowflake(1));
+        assert_eq!(minimal.name, "ping");
+        assert_eq!(minimal.description, "Ping");
+        assert_eq!(minimal.kind, 1);
+        assert_eq!(minimal.application_id, None);
+        assert_eq!(minimal.guild_id, None);
+        assert!(minimal.options.is_empty());
+        assert!(minimal.integration_types.is_empty());
+        assert!(minimal.contexts.is_empty());
     }
 }
 

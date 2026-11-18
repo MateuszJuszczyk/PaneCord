@@ -2733,6 +2733,74 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// List the global commands of one application.
+    pub async fn global_application_commands(
+        &self,
+        application: u64,
+    ) -> Result<Vec<ApplicationCommandView>, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.global_application_commands(application)
+                .await
+                .map(|commands| {
+                    commands
+                        .into_iter()
+                        .map(project_application_command)
+                        .collect()
+                })
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// List the commands one application registered in one guild.
+    pub async fn guild_application_commands(
+        &self,
+        application: u64,
+        guild: u64,
+    ) -> Result<Vec<ApplicationCommandView>, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.guild_application_commands(application, guild)
+                .await
+                .map(|commands| {
+                    commands
+                        .into_iter()
+                        .map(project_application_command)
+                        .collect()
+                })
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Invoke one command. `options_json` is a JSON array; the response body comes back
+    /// as compact JSON.
+    pub async fn invoke_application_command(
+        &self,
+        application: u64,
+        guild: Option<u64>,
+        channel: u64,
+        command: u64,
+        options_json: String,
+    ) -> Result<String, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        let options: serde_json::Value =
+            serde_json::from_str(&options_json).map_err(|_| CoreError::InvalidState {
+                message: "invalid command options".into(),
+            })?;
+        rt().spawn(async move {
+            rest.invoke_application_command(application, guild, channel, command, options)
+                .await
+                .map(|body| body.to_string())
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     /// One page of guild bans, newest first. `before` is the last user ID of the
     /// previous page.
     pub async fn guild_bans(
@@ -4011,6 +4079,84 @@ pub(crate) fn project_soundboard_sound(value: pc_model::SoundboardSound) -> Soun
         emoji_name: value.emoji_name,
         available: value.available,
         user_id: value.user_id.map(|id| id.0),
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct CommandChoiceView {
+    pub name: String,
+    /// The choice value rendered as text: a string loses its quotes, a number or
+    /// boolean keeps its literal form.
+    pub value: String,
+}
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct CommandOptionView {
+    pub name: String,
+    pub description: String,
+    /// 3 string, 4 integer, 5 boolean, 6 user, 7 channel, 8 role,
+    /// 9 mentionable, 10 number, 11 attachment.
+    pub kind: u8,
+    pub required: bool,
+    pub options: Vec<CommandOptionView>,
+    pub choices: Vec<CommandChoiceView>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ApplicationCommandView {
+    pub id: u64,
+    pub application_id: Option<u64>,
+    pub guild_id: Option<u64>,
+    pub name: String,
+    pub description: String,
+    /// 1 chat input, 2 user context, 3 message context.
+    pub kind: u8,
+    pub options: Vec<CommandOptionView>,
+    /// 0 guild install, 1 user install.
+    pub integration_types: Vec<u8>,
+    pub contexts: Vec<u8>,
+}
+fn command_choice_text(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::String(text) => text.clone(),
+        other => other.to_string(),
+    }
+}
+pub(crate) fn project_application_command(
+    value: pc_model::ApplicationCommand,
+) -> ApplicationCommandView {
+    ApplicationCommandView {
+        id: value.id.0,
+        application_id: value.application_id.map(|id| id.0),
+        guild_id: value.guild_id.map(|id| id.0),
+        name: value.name,
+        description: value.description,
+        kind: value.kind,
+        options: value
+            .options
+            .into_iter()
+            .map(project_command_option)
+            .collect(),
+        integration_types: value.integration_types,
+        contexts: value.contexts,
+    }
+}
+fn project_command_option(value: pc_model::CommandOption) -> CommandOptionView {
+    CommandOptionView {
+        name: value.name,
+        description: value.description,
+        kind: value.kind,
+        required: value.required,
+        options: value
+            .options
+            .into_iter()
+            .map(project_command_option)
+            .collect(),
+        choices: value
+            .choices
+            .into_iter()
+            .map(|choice| CommandChoiceView {
+                name: choice.name,
+                value: command_choice_text(&choice.value),
+            })
+            .collect(),
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
@@ -7950,6 +8096,192 @@ mod tests {
             client.send_soundboard_sound(0, 7).await,
             Err(CoreError::InvalidState { .. })
         ));
+        assert!(
+            http.requests.lock().unwrap().is_empty(),
+            "rejected input never reaches the transport"
+        );
+    }
+    const APPLICATION_COMMAND: &str = r#"{"id":"7","application_id":"5","guild_id":"3","name":"moderate","description":"Moderate a member","type":2,"options":[{"name":"target","description":"Who to moderate","type":6,"required":true,"options":[{"name":"reason","description":"Why","type":3,"choices":[{"name":"Spam","value":"spam"},{"name":"Count","value":3}]}]}],"integration_types":[0],"contexts":[0,1]}"#;
+    struct ApplicationCommandHttp {
+        requests: std::sync::Mutex<Vec<HttpRequest>>,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for ApplicationCommandHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            let body = if request.url.ends_with("/interactions") {
+                r#"{"type":4,"data":{"content":"done"}}"#.to_string()
+            } else {
+                format!("[{APPLICATION_COMMAND}]")
+            };
+            self.requests.lock().unwrap().push(request);
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: body.into_bytes(),
+            })
+        }
+    }
+    fn application_command_client() -> (Arc<PaneClient>, Arc<ApplicationCommandHttp>) {
+        let http = Arc::new(ApplicationCommandHttp {
+            requests: std::sync::Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        (client, http)
+    }
+    fn expected_application_command() -> ApplicationCommandView {
+        ApplicationCommandView {
+            id: 7,
+            application_id: Some(5),
+            guild_id: Some(3),
+            name: "moderate".into(),
+            description: "Moderate a member".into(),
+            kind: 2,
+            options: vec![CommandOptionView {
+                name: "target".into(),
+                description: "Who to moderate".into(),
+                kind: 6,
+                required: true,
+                options: vec![CommandOptionView {
+                    name: "reason".into(),
+                    description: "Why".into(),
+                    kind: 3,
+                    required: false,
+                    options: vec![],
+                    choices: vec![
+                        CommandChoiceView {
+                            name: "Spam".into(),
+                            value: "spam".into(),
+                        },
+                        CommandChoiceView {
+                            name: "Count".into(),
+                            value: "3".into(),
+                        },
+                    ],
+                }],
+                choices: vec![],
+            }],
+            integration_types: vec![0],
+            contexts: vec![0, 1],
+        }
+    }
+    #[tokio::test]
+    async fn global_application_commands_project_the_list_response() {
+        let (client, http) = application_command_client();
+        let commands = client.global_application_commands(5).await.unwrap();
+        assert_eq!(commands, vec![expected_application_command()]);
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].method, "GET");
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/applications/5/commands"
+        );
+        assert_eq!(requests[0].body, None);
+    }
+    #[tokio::test]
+    async fn guild_application_commands_project_the_list_response() {
+        let (client, http) = application_command_client();
+        let commands = client.guild_application_commands(5, 3).await.unwrap();
+        assert_eq!(commands, vec![expected_application_command()]);
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].method, "GET");
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/applications/5/guilds/3/commands"
+        );
+        assert_eq!(requests[0].body, None);
+    }
+    #[tokio::test]
+    async fn invoke_application_command_round_trips_the_options_json() {
+        let (client, http) = application_command_client();
+        let body = client
+            .invoke_application_command(
+                5,
+                Some(3),
+                10,
+                7,
+                r#"[{"name":"target","value":"9"}]"#.into(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&body).unwrap(),
+            serde_json::json!({"type":4,"data":{"content":"done"}})
+        );
+        assert!(!body.contains(' '), "the response body is compact JSON");
+        // A DM invocation omits `guild_id` rather than sending null.
+        client
+            .invoke_application_command(5, None, 10, 7, "[]".into())
+            .await
+            .unwrap();
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        for request in requests.iter() {
+            assert_eq!(request.method, "POST");
+            assert_eq!(request.url, "https://discord.com/api/v9/interactions");
+        }
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].body.as_ref().unwrap())
+                .unwrap(),
+            serde_json::json!({
+                "type":2,
+                "application_id":"5",
+                "guild_id":"3",
+                "channel_id":"10",
+                "data":{"id":"7","type":1,"options":[{"name":"target","value":"9"}]}
+            })
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[1].body.as_ref().unwrap())
+                .unwrap(),
+            serde_json::json!({
+                "type":2,
+                "application_id":"5",
+                "channel_id":"10",
+                "data":{"id":"7","type":1,"options":[]}
+            })
+        );
+    }
+    #[tokio::test]
+    async fn application_command_rejections_never_reach_the_transport() {
+        let (client, http) = application_command_client();
+        assert!(matches!(
+            client.global_application_commands(0).await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        assert!(matches!(
+            client.guild_application_commands(5, 0).await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        assert!(matches!(
+            client
+                .invoke_application_command(5, None, 0, 7, "[]".into())
+                .await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        for bad in ["", "not json", "{\"name\":\"target\"}"] {
+            assert!(
+                matches!(
+                    client
+                        .invoke_application_command(5, None, 10, 7, bad.into())
+                        .await,
+                    Err(CoreError::InvalidState { .. })
+                ),
+                "{bad:?} must be rejected"
+            );
+        }
         assert!(
             http.requests.lock().unwrap().is_empty(),
             "rejected input never reaches the transport"

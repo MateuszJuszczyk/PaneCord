@@ -2778,6 +2778,71 @@ impl HttpClient {
         Ok(())
     }
 
+    /// List the global commands of one application.
+    pub async fn global_application_commands(
+        &self,
+        application: u64,
+    ) -> Result<Vec<pc_model::ApplicationCommand>, Error> {
+        validate_id(application)?;
+        self.request("GET", format!("/applications/{application}/commands"), None)
+            .await
+    }
+
+    /// List the commands one application registered in one guild.
+    pub async fn guild_application_commands(
+        &self,
+        application: u64,
+        guild: u64,
+    ) -> Result<Vec<pc_model::ApplicationCommand>, Error> {
+        validate_id(application)?;
+        validate_id(guild)?;
+        self.request(
+            "GET",
+            format!("/applications/{application}/guilds/{guild}/commands"),
+            None,
+        )
+        .await
+    }
+
+    /// Invoke one command. Returns the raw interaction response body, which the caller
+    /// renders or ignores depending on the response type.
+    pub async fn invoke_application_command(
+        &self,
+        application: u64,
+        guild: Option<u64>,
+        channel: u64,
+        command: u64,
+        options: serde_json::Value,
+    ) -> Result<serde_json::Value, Error> {
+        validate_id(application)?;
+        if let Some(guild) = guild {
+            validate_id(guild)?;
+        }
+        validate_id(channel)?;
+        validate_id(command)?;
+        if !options.is_array() {
+            return Err(Error::InvalidChannelSettings);
+        }
+        let mut data = serde_json::Map::new();
+        data.insert("id".into(), command.to_string().into());
+        data.insert("type".into(), 1.into());
+        data.insert("options".into(), options);
+        let mut body = serde_json::Map::new();
+        body.insert("type".into(), 2.into());
+        body.insert("application_id".into(), application.to_string().into());
+        if let Some(guild) = guild {
+            body.insert("guild_id".into(), guild.to_string().into());
+        }
+        body.insert("channel_id".into(), channel.to_string().into());
+        body.insert("data".into(), serde_json::Value::Object(data));
+        self.request(
+            "POST",
+            "/interactions".into(),
+            Some(serde_json::Value::Object(body).to_string().into_bytes()),
+        )
+        .await
+    }
+
     async fn request<T: DeserializeOwned>(
         &self,
         method: &str,
@@ -7356,6 +7421,181 @@ mod protection_tests {
                 .await,
             Err(Error::InvalidChannelSettings)
         ));
+        assert!(
+            fake.requests.lock().unwrap().is_empty(),
+            "rejected input never reaches the transport"
+        );
+    }
+
+    fn application_command_payload() -> serde_json::Value {
+        json!({
+            "id":"7",
+            "application_id":"5",
+            "guild_id":"3",
+            "name":"moderate",
+            "description":"Moderate a member",
+            "type":2,
+            "options":[{
+                "name":"target",
+                "description":"Who to moderate",
+                "type":6,
+                "required":true,
+                "options":[{
+                    "name":"reason",
+                    "description":"Why",
+                    "type":3,
+                    "choices":[{"name":"Spam","value":"spam"}]
+                }]
+            }],
+            "integration_types":[0],
+            "contexts":[0,1]
+        })
+    }
+
+    #[tokio::test]
+    async fn global_application_commands_use_expected_wire_contract() {
+        let (client, fake) = client(vec![response(
+            200,
+            json!([application_command_payload()]),
+            &[],
+        )]);
+        let commands = client.global_application_commands(5).await.unwrap();
+        assert_eq!(commands.len(), 1);
+        let command = &commands[0];
+        assert_eq!(command.id, pc_model::Snowflake(7));
+        assert_eq!(command.application_id, Some(pc_model::Snowflake(5)));
+        assert_eq!(command.guild_id, Some(pc_model::Snowflake(3)));
+        assert_eq!(command.name, "moderate");
+        assert_eq!(command.description, "Moderate a member");
+        assert_eq!(command.kind, 2);
+        assert_eq!(command.integration_types, [0]);
+        assert_eq!(command.contexts, [0, 1]);
+        assert_eq!(command.options[0].kind, 6);
+        assert!(command.options[0].required);
+        assert_eq!(command.options[0].options[0].kind, 3);
+        assert_eq!(
+            command.options[0].options[0].choices[0].value,
+            json!("spam")
+        );
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].1.method, "GET");
+        assert_eq!(
+            requests[0].1.url,
+            "https://discord.com/api/v9/applications/5/commands"
+        );
+        assert_eq!(requests[0].1.body, None);
+    }
+
+    #[tokio::test]
+    async fn guild_application_commands_use_expected_wire_contract() {
+        let (client, fake) = client(vec![response(
+            200,
+            json!([application_command_payload()]),
+            &[],
+        )]);
+        let commands = client.guild_application_commands(5, 3).await.unwrap();
+        assert_eq!(commands.len(), 1);
+        assert_eq!(commands[0].id, pc_model::Snowflake(7));
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].1.method, "GET");
+        assert_eq!(
+            requests[0].1.url,
+            "https://discord.com/api/v9/applications/5/guilds/3/commands"
+        );
+        assert_eq!(requests[0].1.body, None);
+    }
+
+    #[tokio::test]
+    async fn invoke_application_command_builds_the_expected_body() {
+        let (client, fake) = client(vec![
+            response(200, json!({"type":4,"data":{"content":"done"}}), &[]),
+            response(200, json!({"type":5}), &[]),
+        ]);
+        let body = client
+            .invoke_application_command(5, Some(3), 10, 7, json!([{"name":"target","value":"9"}]))
+            .await
+            .unwrap();
+        assert_eq!(body["type"], 4);
+        assert_eq!(body["data"]["content"], "done");
+        // A DM invocation omits `guild_id` rather than sending null.
+        let ack = client
+            .invoke_application_command(5, None, 10, 7, json!([]))
+            .await
+            .unwrap();
+        assert_eq!(ack["type"], 5);
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        for request in requests.iter() {
+            assert_eq!(request.1.method, "POST");
+            assert_eq!(request.1.url, "https://discord.com/api/v9/interactions");
+        }
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].1.body.as_ref().unwrap())
+                .unwrap(),
+            json!({
+                "type":2,
+                "application_id":"5",
+                "guild_id":"3",
+                "channel_id":"10",
+                "data":{"id":"7","type":1,"options":[{"name":"target","value":"9"}]}
+            })
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[1].1.body.as_ref().unwrap())
+                .unwrap(),
+            json!({
+                "type":2,
+                "application_id":"5",
+                "channel_id":"10",
+                "data":{"id":"7","type":1,"options":[]}
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn application_command_rejections_never_reach_the_transport() {
+        let (client, fake) = client(vec![]);
+        assert!(matches!(
+            client.global_application_commands(0).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client.guild_application_commands(0, 3).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client.guild_application_commands(5, 0).await,
+            Err(Error::InvalidId)
+        ));
+        for (application, guild, channel, command) in [
+            (0, None, 10, 7),
+            (5, Some(0), 10, 7),
+            (5, None, 0, 7),
+            (5, None, 10, 0),
+        ] {
+            assert!(
+                matches!(
+                    client
+                        .invoke_application_command(application, guild, channel, command, json!([]))
+                        .await,
+                    Err(Error::InvalidId)
+                ),
+                "{application}/{guild:?}/{channel}/{command} must be rejected"
+            );
+        }
+        for bad in [json!({}), json!("x"), json!(null), json!(1)] {
+            assert!(
+                matches!(
+                    client
+                        .invoke_application_command(5, None, 10, 7, bad.clone())
+                        .await,
+                    Err(Error::InvalidChannelSettings)
+                ),
+                "{bad:?} must be rejected"
+            );
+        }
         assert!(
             fake.requests.lock().unwrap().is_empty(),
             "rejected input never reaches the transport"
