@@ -121,6 +121,10 @@ public protocol DiscordClientService: Sendable {
     func deleteScheduledEvent(guild: Snowflake, event: Snowflake) async throws
     /// Users who marked one event as interested.
     func scheduledEventInterested(guild: Snowflake, event: Snowflake) async throws -> [User]
+    /// The guild's welcome screen. A guild without one returns an empty screen.
+    func welcomeScreen(guild: Snowflake) async throws -> WelcomeScreen
+    /// Replace the guild's welcome screen. An empty description and no channels disables it.
+    func modifyWelcomeScreen(guild: Snowflake, description: String?, channels: [WelcomeChannel], enabled: Bool) async throws -> WelcomeScreen
     func sendSticker(channel: Snowflake, sticker: Snowflake, nonce: String) async throws -> Message
 }
 
@@ -353,4 +357,6 @@ public extension DiscordClientService {
     func modifyScheduledEvent(guild: Snowflake, event: Snowflake, draft: ScheduledEventDraft) async throws -> ScheduledEvent { throw MessageSearchError.notImplemented }
     func deleteScheduledEvent(guild: Snowflake, event: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func scheduledEventInterested(guild: Snowflake, event: Snowflake) async throws -> [User] { throw MessageSearchError.notImplemented }
+    func welcomeScreen(guild: Snowflake) async throws -> WelcomeScreen { throw MessageSearchError.notImplemented }
+    func modifyWelcomeScreen(guild: Snowflake, description: String?, channels: [WelcomeChannel], enabled: Bool) async throws -> WelcomeScreen { throw MessageSearchError.notImplemented }
 }

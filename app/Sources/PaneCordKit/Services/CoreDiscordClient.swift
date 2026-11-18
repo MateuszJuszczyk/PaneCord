@@ -781,6 +781,31 @@ extension CoreDiscordClient {
         guard guild != 0, event != 0 else { throw DiscordServiceError.unknownChannel }
         return try await client.guildScheduledEventUsers(guild: guild, event: event).map(Self.user)
     }
+    public func welcomeScreen(guild: Snowflake) async throws -> WelcomeScreen {
+        guard guild != 0 else { throw DiscordServiceError.unknownChannel }
+        return Self.welcomeScreen(try await client.guildWelcomeScreen(guild: guild))
+    }
+    public func modifyWelcomeScreen(guild: Snowflake, description: String?, channels: [WelcomeChannel], enabled: Bool) async throws -> WelcomeScreen {
+        guard guild != 0 else { throw DiscordServiceError.unknownChannel }
+        return Self.welcomeScreen(try await client.modifyGuildWelcomeScreen(
+            guild: guild, description: description,
+            channels: channels.map {
+                WelcomeChannelView(channelId: $0.channelID, description: $0.description,
+                                   emojiId: $0.emojiID, emojiName: $0.emojiName)
+            },
+            enabled: enabled))
+    }
+    /// Discord does not always echo the guild id, so an unattributed screen projects onto
+    /// guild zero instead of failing the read.
+    nonisolated static func welcomeScreen(_ view: PaneCordCore.WelcomeScreenView) -> WelcomeScreen {
+        WelcomeScreen(
+            guildID: view.guildId ?? 0,
+            description: view.description,
+            channels: view.welcomeChannels.map {
+                WelcomeChannel(channelID: $0.channelId, description: $0.description,
+                               emojiID: $0.emojiId, emojiName: $0.emojiName)
+            })
+    }
     /// The core reports status and entity type as raw numbers, so a kind this build does
     /// not know projects as `unknown` instead of failing the whole list.
     nonisolated static func scheduledEvent(_ view: ScheduledEventView) -> ScheduledEvent {

@@ -73,6 +73,10 @@ public final class AppModel {
     public private(set) var scheduledEventsByGuild: [Snowflake: [ScheduledEvent]] = [:]
     /// The last scheduled-event failure, cleared by the next success.
     public private(set) var scheduledEventError: String?
+    /// The guild welcome screen per guild, as last read or confirmed by a save.
+    public private(set) var welcomeScreensByGuild: [Snowflake: WelcomeScreen] = [:]
+    /// The last welcome-screen failure, cleared by the next success.
+    public private(set) var welcomeScreenError: String?
     public var scope: SidebarScope = .home
     public private(set) var selectedChannelID: Snowflake?
     public private(set) var navigationIntent = UUID()
@@ -657,6 +661,42 @@ public final class AppModel {
         scheduledEventsByGuild.first { $0.value.contains { $0.id == event } }?.key
     }
 
+    /// Reads one guild's welcome screen and caches it. The sheet calls this on every open,
+    /// so a screen changed elsewhere shows up instead of a stale copy.
+    public func loadWelcomeScreen(guild: Snowflake) async {
+        guard guild != 0 else {
+            welcomeScreenError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        do {
+            welcomeScreensByGuild[guild] = try await service.welcomeScreen(guild: guild)
+            welcomeScreenError = nil
+        } catch {
+            welcomeScreenError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// Replaces one guild's welcome screen. A screen the core would reject is refused here,
+    /// so an invalid update never reaches the network.
+    public func saveWelcomeScreen(_ guild: Snowflake, description: String?, channels: [WelcomeChannel], enabled: Bool) async {
+        guard guild != 0 else {
+            welcomeScreenError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        let draft = WelcomeScreen(guildID: guild, description: description, channels: channels)
+        if let failure = draft.validationFailure {
+            welcomeScreenError = failure.message
+            return
+        }
+        do {
+            welcomeScreensByGuild[guild] = try await service.modifyWelcomeScreen(
+                guild: guild, description: description, channels: channels, enabled: enabled)
+            welcomeScreenError = nil
+        } catch {
+            welcomeScreenError = ServiceErrorMessage.text(error)
+        }
+    }
+
     /// Categories in order, each with its visible children. Uncategorized channels use a nil category.
     public func sidebarSections(guild: Snowflake) -> [(category: Channel?, channels: [Channel])] {
         let all = (channelsByGuild[guild] ?? []).sorted { $0.position < $1.position }
@@ -721,6 +761,8 @@ public final class AppModel {
         autoModError = nil
         scheduledEventsByGuild = [:]
         scheduledEventError = nil
+        welcomeScreensByGuild = [:]
+        welcomeScreenError = nil
         threads = [:]
         let resetScope = scope
         Task { await self.refreshChannelsAfterReset(scope: resetScope) }

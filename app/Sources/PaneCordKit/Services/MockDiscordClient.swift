@@ -911,6 +911,46 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         return Array(world.users.prefix(3))
     }
 
+    /// The first guild has a welcome screen; every other guild has none, so the empty state
+    /// is reachable.
+    public func welcomeScreen(guild: Snowflake) async throws -> WelcomeScreen {
+        try await delay()
+        guard world.channels[guild] != nil else { throw DiscordServiceError.unknownChannel }
+        return welcomeScreenValue(guild: guild)
+    }
+
+    /// A save layered over the seeded screen, so a modification stays observable through
+    /// `welcomeScreen`. A disabled screen is stored empty because the model derives
+    /// `isEnabled` from the content.
+    private var welcomeScreenOverrides: [Snowflake: WelcomeScreen] = [:]
+    private func welcomeScreenValue(guild: Snowflake) -> WelcomeScreen {
+        if let override = welcomeScreenOverrides[guild] { return override }
+        guard guild == world.nodes.flatMap(\.allGuilds).first?.id else {
+            return WelcomeScreen(guildID: guild)
+        }
+        let text = (world.channels[guild] ?? []).filter(\.kind.isMessageable).sorted { $0.position < $1.position }
+        var channels: [WelcomeChannel] = []
+        if let first = text.first {
+            channels.append(WelcomeChannel(channelID: first.id, description: "Read the rules", emojiName: "wave"))
+        }
+        if let second = text.dropFirst().first {
+            channels.append(WelcomeChannel(channelID: second.id, description: "Say hello"))
+        }
+        return WelcomeScreen(
+            guildID: guild,
+            description: "Welcome to PaneCord. Read the rules, then introduce yourself.",
+            channels: channels)
+    }
+    public func modifyWelcomeScreen(guild: Snowflake, description: String?, channels: [WelcomeChannel], enabled: Bool) async throws -> WelcomeScreen {
+        try await delay()
+        guard guild != 0, world.channels[guild] != nil else { throw DiscordServiceError.unknownChannel }
+        let screen = WelcomeScreen(guildID: guild, description: description, channels: channels)
+        guard screen.validationFailure == nil else { throw DiscordServiceError.unknownChannel }
+        let stored = enabled ? screen : WelcomeScreen(guildID: guild)
+        welcomeScreenOverrides[guild] = stored
+        return stored
+    }
+
     public func sendSticker(channel: Snowflake, sticker: Snowflake, nonce: String) async throws -> Message {
         try await delay()
         if failSends { throw DiscordServiceError.sendFailed("Mock send failure") }

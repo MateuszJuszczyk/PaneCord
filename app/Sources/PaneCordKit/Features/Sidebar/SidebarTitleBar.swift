@@ -69,6 +69,7 @@ private struct SidebarMoreMenu: View {
         case audit(Snowflake)
         case automod(Snowflake)
         case events(Snowflake)
+        case welcome(Snowflake)
         case roles(Snowflake)
         case emoji(Snowflake)
         case stickers(Snowflake)
@@ -80,6 +81,7 @@ private struct SidebarMoreMenu: View {
             case .audit(let id): "audit-\(id)"
             case .automod(let id): "automod-\(id)"
             case .events(let id): "events-\(id)"
+            case .welcome(let id): "welcome-\(id)"
             case .roles(let id): "roles-\(id)"
             case .emoji(let id): "emoji-\(id)"
             case .stickers(let id): "stickers-\(id)"
@@ -117,6 +119,7 @@ private struct SidebarMoreMenu: View {
                 Button("Audit Log…", systemImage: "list.bullet.rectangle") { sheet = .audit(id) }
                 Button("AutoMod…", systemImage: "shield.checkerboard") { sheet = .automod(id) }
                 Button("Events…", systemImage: "calendar") { sheet = .events(id) }
+                Button("Welcome Screen…", systemImage: "hand.wave") { sheet = .welcome(id) }
                 Button("Roles…", systemImage: "shield.lefthalf.filled") { sheet = .roles(id) }
                 Button("Emoji…", systemImage: "face.smiling") { sheet = .emoji(id) }
                 Button("Stickers…", systemImage: "seal") { sheet = .stickers(id) }
@@ -180,6 +183,8 @@ private struct SidebarMoreMenu: View {
                 AutoModerationView(guild: guild)
             case .events(let guild):
                 ScheduledEventsView(guild: guild)
+            case .welcome(let guild):
+                WelcomeScreenView(guild: guild)
             case .roles(let guild):
                 RolesView(guild: guild)
             case .emoji(let guild):
