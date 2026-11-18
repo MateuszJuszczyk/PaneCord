@@ -75,6 +75,7 @@ private struct SidebarMoreMenu: View {
         case stickers(Snowflake)
         case soundboard(Snowflake)
         case discovery(Snowflake)
+        case templates(Snowflake)
         var id: String {
             switch self {
             case .group: "group"
@@ -89,6 +90,7 @@ private struct SidebarMoreMenu: View {
             case .stickers(let id): "stickers-\(id)"
             case .soundboard(let id): "soundboard-\(id)"
             case .discovery(let id): "discovery-\(id)"
+            case .templates(let id): "templates-\(id)"
             }
         }
     }
@@ -129,6 +131,7 @@ private struct SidebarMoreMenu: View {
                 Button("Stickers…", systemImage: "seal") { sheet = .stickers(id) }
                 Button("Soundboard…", systemImage: "speaker.wave.2") { sheet = .soundboard(id) }
                 Button("Discovery…", systemImage: "safari") { sheet = .discovery(id) }
+                Button("Templates…", systemImage: "square.grid.2x2") { sheet = .templates(id) }
                 // TODO(guild actions): invites, notification settings and leaving need core endpoints.
                 Button("Invite People", systemImage: "person.badge.plus") {}
                     .disabled(true).help("Not available yet")
@@ -201,6 +204,8 @@ private struct SidebarMoreMenu: View {
                 SoundboardManagementView(guild: guild)
             case .discovery(let guild):
                 DiscoveryBrowserView(guild: guild)
+            case .templates(let guild):
+                GuildTemplatesView(guild: guild)
             }
         }
     }

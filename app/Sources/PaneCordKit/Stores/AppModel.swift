@@ -107,6 +107,10 @@ public final class AppModel {
     private var discoveryExhausted: Set<Snowflake> = []
     /// The last discovery failure, cleared by the next success.
     public private(set) var discoveryError: String?
+    /// Guild templates per guild, as last read from the service.
+    public private(set) var guildTemplatesByGuild: [Snowflake: [GuildTemplate]] = [:]
+    /// The last template failure, cleared by the next success.
+    public private(set) var templateError: String?
     /// Application commands per guild, as last read from the service. A nil guild caches
     /// under zero, which is the key the composer uses outside a guild.
     private var applicationCommandsByGuild: [Snowflake: [ApplicationCommand]] = [:]
@@ -900,6 +904,45 @@ public final class AppModel {
             discoveryError = nil
         } catch {
             discoveryError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// Reads one guild's templates and caches them. The sheet calls this on every open, so a
+    /// template changed elsewhere shows up instead of a stale list.
+    public func guildTemplates(for guild: Snowflake) async {
+        guard guild != 0 else {
+            templateError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        do {
+            guildTemplatesByGuild[guild] = try await service.guildTemplates(guild: guild)
+            templateError = nil
+        } catch {
+            templateError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// Creates a guild from a template, folds it into the rail and selects it. The service
+    /// reports only the new id, so the name comes from the form.
+    @discardableResult
+    public func createGuildFromTemplate(code: String, name: String, icon: String? = nil) async -> Snowflake? {
+        let code = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !code.isEmpty, !name.isEmpty else {
+            templateError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return nil
+        }
+        do {
+            let guild = try await service.createGuildFromTemplate(code: code, name: name, icon: icon)
+            templateError = nil
+            if !allGuilds.contains(where: { $0.id == guild }) {
+                guildNodes.append(.guild(Guild(id: guild, name: name, iconHue: 0)))
+            }
+            await select(scope: .guild(guild))
+            return guild
+        } catch {
+            templateError = ServiceErrorMessage.text(error)
+            return nil
         }
     }
 
