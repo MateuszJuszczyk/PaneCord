@@ -637,6 +637,7 @@
 "members.events.placeVoice" = "Voice";
 "members.events.placeStage" = "Stage";
 "members.events.placeExternal" = "External";
+"members.events.placeUnknown" = "Unknown place";
 "members.events.locationField" = "Location";
 "members.events.channelField" = "Channel";
 "members.events.saving" = "Saving…";
@@ -647,6 +648,11 @@
 "members.events.summary" = "%1$@ · %2$@";
 "members.events.interested.one" = "1 interested";
 "members.events.interested.other" = "%lld interested";
+"members.events.status.scheduled" = "Scheduled";
+"members.events.status.active" = "Active";
+"members.events.status.completed" = "Completed";
+"members.events.status.cancelled" = "Cancelled";
+"members.events.status.unknown" = "Unknown status";
 
 /* Welcome screen editor */
 "members.welcome.title" = "Welcome Screen";
@@ -761,6 +767,7 @@
 "members.automod.action.blockMessage" = "Block message";
 "members.automod.action.sendAlert" = "Send alert";
 "members.automod.action.timeout" = "Timeout";
+"members.automod.action.unknown" = "Unknown action";
 "members.automod.summary.keywords.one" = "1 keyword";
 "members.automod.summary.keywords.other" = "%lld keywords";
 "members.automod.summary.mentionLimit" = "%lld mention limit";
@@ -900,3 +907,21 @@
 "search.suggestion.slop" = "0 to 100";
 "search.suggestion.date" = "yyyy-mm-dd";
 "search.suggestion.sort" = "relevance, timestamp, asc or desc";
+
+/* Message-search failures. */
+"search.error.notImplemented" = "Message search is not connected to a real session yet. It appears once the core exposes Discord's search.";
+
+/* Presence labels, shown wherever a member's status appears. */
+"presence.online" = "Online";
+"presence.idle" = "Idle";
+"presence.dnd" = "Do Not Disturb";
+"presence.offline" = "Offline";
+
+/* Service errors, shown in the sheet that raised them. */
+"error.authInvalid" = "The session expired. Sign in again.";
+"error.captchaRequired" = "Discord requires a CAPTCHA. Finish signing in in the official app and try again.";
+"error.forbidden" = "You do not have access to this channel or permission for this action.";
+"error.rateLimited" = "Discord is rate limiting requests. Try again in %lld s.";
+"error.cancelled" = "The operation was cancelled.";
+"error.network" = "Could not reach Discord. Check your connection and try again.";
+"error.generic" = "Could not load the data. Try again.";

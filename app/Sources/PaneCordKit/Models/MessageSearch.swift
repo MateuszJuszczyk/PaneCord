@@ -294,7 +294,7 @@ public enum MessageSearchError: Error, Equatable, Sendable, LocalizedError {
         case .invalidFilter(let message):
             message
         case .notImplemented:
-            "Wyszukiwanie wiadomości nie jest jeszcze podłączone do prawdziwej sesji. Pojawi się, gdy rdzeń udostępni wyszukiwarkę Discorda."
+            LocalizedString.string("search.error.notImplemented")
         }
     }
 }

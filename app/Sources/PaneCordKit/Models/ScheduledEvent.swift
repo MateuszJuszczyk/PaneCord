@@ -12,10 +12,10 @@ public struct ScheduledEvent: Identifiable, Hashable, Sendable {
 
         public var title: String {
             switch self {
-            case .stage: "Stage"
-            case .voice: "Voice"
-            case .external: "External"
-            case .unknown: "Unknown place"
+            case .stage: LocalizedString.string("members.events.placeStage")
+            case .voice: LocalizedString.string("members.events.placeVoice")
+            case .external: LocalizedString.string("members.events.placeExternal")
+            case .unknown: LocalizedString.string("members.events.placeUnknown")
             }
         }
     }
@@ -31,11 +31,11 @@ public struct ScheduledEvent: Identifiable, Hashable, Sendable {
 
         public var title: String {
             switch self {
-            case .scheduled: "Scheduled"
-            case .active: "Active"
-            case .completed: "Completed"
-            case .cancelled: "Cancelled"
-            case .unknown: "Unknown status"
+            case .scheduled: LocalizedString.string("members.events.status.scheduled")
+            case .active: LocalizedString.string("members.events.status.active")
+            case .completed: LocalizedString.string("members.events.status.completed")
+            case .cancelled: LocalizedString.string("members.events.status.cancelled")
+            case .unknown: LocalizedString.string("members.events.status.unknown")
             }
         }
     }

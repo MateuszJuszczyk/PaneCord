@@ -1185,15 +1185,24 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         return [
             AutoModRule(id: guild &+ 0x0A01, name: "Block banned words", enabled: true,
                         eventType: .messageSend, triggerType: .keyword, keywordCount: 3,
-                        actionTitles: ["Block message", "Send alert"],
+                        actionTitles: ["members.automod.action.blockMessage", "members.automod.action.sendAlert"],
                         exemptRoleCount: 1, exemptChannelCount: 2),
             AutoModRule(id: guild &+ 0x0A02, name: "Mention spam", enabled: false,
                         eventType: .messageSend, triggerType: .mentionSpam, mentionLimit: 5,
-                        actionTitles: ["Block message", "Timeout"], exemptChannelCount: 1),
+                        actionTitles: ["members.automod.action.blockMessage", "members.automod.action.timeout"],
+                        exemptChannelCount: 1),
             AutoModRule(id: guild &+ 0x0A03, name: "Discord presets", enabled: true,
                         eventType: .messageSend, triggerType: .keywordPreset, keywordCount: 2,
-                        actionTitles: ["Block message"]),
+                        actionTitles: ["members.automod.action.blockMessage"]),
         ]
+    }
+    /// The catalog key for each action a draft asks for, in the order the core reports them.
+    private static func actionKeys(for draft: AutoModRuleDraft) -> [String] {
+        var keys: [String] = []
+        if draft.blockMessage { keys.append("members.automod.action.blockMessage") }
+        if draft.alertChannel != nil { keys.append("members.automod.action.sendAlert") }
+        if draft.timeoutSeconds != nil { keys.append("members.automod.action.timeout") }
+        return keys
     }
     /// A created rule joins the guild's list, so a create stays observable through
     /// `automodRules`.
@@ -1205,7 +1214,7 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
             id: guild &+ nextAutoModRuleID, name: draft.name, enabled: draft.enabled,
             eventType: draft.eventType, triggerType: draft.triggerType,
             keywordCount: draft.keywords.count + draft.regexPatterns.count + draft.presets.count,
-            mentionLimit: draft.mentionLimit, actionTitles: draft.actionTitles,
+            mentionLimit: draft.mentionLimit, actionTitles: Self.actionKeys(for: draft),
             exemptRoleCount: draft.exemptRoles.count, exemptChannelCount: draft.exemptChannels.count)
         nextAutoModRuleID += 1
         var list = moderationRules(guild: guild)
