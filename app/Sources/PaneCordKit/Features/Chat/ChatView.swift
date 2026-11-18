@@ -58,9 +58,11 @@ struct ChatView: View {
                     }
                 }
                 .confirmationDialog(deleting.map { message in
-                    message.author.id == model.currentUser?.id ? "Delete this message?" : "Delete \(message.author.displayName)'s message?"
-                } ?? "Delete this message?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
-                    Button("Delete Message", role: .destructive) {
+                    message.author.id == model.currentUser?.id
+                        ? LocalizedString.string("chat.timeline.deleteOwnMessageTitle")
+                        : LocalizedString.string("chat.timeline.deleteOtherMessageTitle", message.author.displayName)
+                } ?? LocalizedString.string("chat.timeline.deleteOwnMessageTitle"), isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
+                    Button(LocalizedString.string("chat.common.deleteMessage"), role: .destructive) {
                         guard let message = deleting, model.selectedChannelID == channelID, let user = model.currentUser else { return }
                         deleting = nil
                         Task {
@@ -71,8 +73,8 @@ struct ChatView: View {
                             }
                         }
                     }
-                    Button("Cancel", role: .cancel) { deleting = nil }
-                } message: { Text("This cannot be undone.") }
+                    Button(LocalizedString.string("chat.common.cancel"), role: .cancel) { deleting = nil }
+                } message: { Text(LocalizedString.string("chat.common.thisCannotBeUndone")) }
                 .safeAreaInset(edge: .top, spacing: 0) {
                     if let stage = model.selectedChannel, stage.kind == .stage {
                         StagePanel(channel: stage)
@@ -80,15 +82,15 @@ struct ChatView: View {
                     if let target = timeline.contextTarget {
                         HStack {
                             if timeline.isLoadingContext { ProgressView().controlSize(.small) }
-                            Text("Message context — return to latest to send").font(.caption)
+                            Text(LocalizedString.string("chat.timeline.contextBanner")).font(.caption)
                             Spacer()
-                            Button("Retry") { Task { await timeline.jump(to: target) } }
+                            Button(LocalizedString.string("chat.common.retry")) { Task { await timeline.jump(to: target) } }
                                 .disabled(timeline.isLoadingContext)
-                            Button("Return to latest") { Task { await timeline.returnToLatest() } }
+                            Button(LocalizedString.string("chat.timeline.returnToLatest")) { Task { await timeline.returnToLatest() } }
                         }.padding(8).background(.regularMaterial)
                     }
                     if timeline.isHistoryCapped {
-                        Text("History limit reached (\(timeline.messageLimit) messages). Reopen the channel to return to recent messages.")
+                        Text(LocalizedString.string("chat.timeline.historyLimit", timeline.messageLimit))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity)
@@ -106,7 +108,7 @@ struct ChatView: View {
                 }
                 .overlay(alignment: .topTrailing) {
                     if timeline.hasPendingReactions {
-                        ProgressView("Updating reactions…").controlSize(.small).padding(8)
+                        ProgressView(LocalizedString.string("chat.timeline.updatingReactions")).controlSize(.small).padding(8)
                             .glassEffect(.regular, in: .capsule).padding(8)
                     }
                 }
@@ -245,7 +247,7 @@ struct ChatView: View {
                     actions.loadProfile = { id in await model.loadProfile(user: id) }
                 }
             } else {
-                ContentUnavailableView("No channel selected", systemImage: "bubble.left.and.bubble.right", description: Text("Pick a channel from the sidebar."))
+                ContentUnavailableView(LocalizedString.string("chat.timeline.noChannelTitle"), systemImage: "bubble.left.and.bubble.right", description: Text(LocalizedString.string("chat.timeline.noChannelDetail")))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -263,16 +265,18 @@ struct ChatView: View {
     }
 
     private var placeholder: String {
-        if let channel = model.selectedChannel { return "Message #\(channel.name)" }
-        if let dm = model.selectedPrivateChannel { return "Message \(dm.isGroup ? dm.displayName : "@" + dm.displayName)" }
-        return "Message"
+        if let channel = model.selectedChannel { return LocalizedString.string("chat.composer.placeholderChannel", channel.name) }
+        if let dm = model.selectedPrivateChannel {
+            return LocalizedString.string("chat.composer.placeholderDirect", dm.isGroup ? dm.displayName : "@" + dm.displayName)
+        }
+        return LocalizedString.string("chat.composer.placeholder")
     }
 
     /// Names the scrolling message region for VoiceOver; the rows inside keep their own elements.
     private var messagesLabel: String {
-        if let channel = model.selectedChannel { return "Messages in #\(channel.name)" }
-        if let dm = model.selectedPrivateChannel { return "Messages in \(dm.displayName)" }
-        return "Messages"
+        if let channel = model.selectedChannel { return LocalizedString.string("chat.timeline.messagesLabelChannel", channel.name) }
+        if let dm = model.selectedPrivateChannel { return LocalizedString.string("chat.timeline.messagesLabelDirect", dm.displayName) }
+        return LocalizedString.string("chat.timeline.messagesLabel")
     }
 
     private var rowContext: RowContext {
@@ -297,13 +301,13 @@ private struct MessageRequestBar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let sender = model.selectedPrivateChannel?.recipients.first {
-                Text("\(sender.displayName) is not your friend yet. Accept the request to reply, or block them.")
+                Text(LocalizedString.string("chat.request.prompt", sender.displayName))
                     .font(.callout)
                     .lineLimit(2)
             }
             HStack(spacing: 8) {
-                Button("Accept") { accept() }
-                Button("Block", role: .destructive) { block() }
+                Button(LocalizedString.string("chat.request.accept")) { accept() }
+                Button(LocalizedString.string("chat.request.block"), role: .destructive) { block() }
                 if pending { ProgressView().controlSize(.small) }
                 Spacer()
             }
@@ -374,20 +378,20 @@ struct Composer: View {
             if editState.message == nil { attachmentBar }
             if editState.message != nil {
                 HStack {
-                    Text("Editing message").font(.caption.weight(.semibold))
+                    Text(LocalizedString.string("chat.composer.editing")).font(.caption.weight(.semibold))
                     Spacer()
-                    Button("Cancel") { editState.cancel() }.controlSize(.small)
+                    Button(LocalizedString.string("chat.common.cancel")) { editState.cancel() }.controlSize(.small)
                 }.padding(.horizontal, 14)
             } else if let reply = replyState.reply {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Replying to \(reply.author.displayName)").font(.caption.weight(.semibold))
-                        Text(reply.excerpt.isEmpty && reply.hasMedia ? "Attachment" : SpoilerParser.preview(reply.excerpt, mayBeTruncated: true).replacingOccurrences(of: "\n", with: " "))
+                        Text(LocalizedString.string("chat.composer.replyingTo", reply.author.displayName)).font(.caption.weight(.semibold))
+                        Text(reply.excerpt.isEmpty && reply.hasMedia ? LocalizedString.string("chat.composer.attachmentPreview") : SpoilerParser.preview(reply.excerpt, mayBeTruncated: true).replacingOccurrences(of: "\n", with: " "))
                             .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer()
                     Button { replyState.cancel() } label: { Image(systemName: "xmark") }
-                        .buttonStyle(.plain).help("Cancel reply").accessibilityLabel("Cancel reply")
+                        .buttonStyle(.plain).help(LocalizedString.string("chat.composer.cancelReply")).accessibilityLabel(LocalizedString.string("chat.composer.cancelReply"))
                 }.padding(.horizontal, 14)
             }
             if autocomplete.isVisible { suggestionList }
@@ -404,12 +408,12 @@ struct Composer: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(editState.message != nil || attachmentDraft.isLoading || isEnqueuing)
-                    .help("Attach files (8 MiB each, 9 MiB total)")
-                    .accessibilityLabel("Attach files")
-                    .accessibilityHint("Opens a file picker for up to 10 files")
+                    .help(LocalizedString.string("chat.composer.attachHelp"))
+                    .accessibilityLabel(LocalizedString.string("chat.composer.attachLabel"))
+                    .accessibilityHint(LocalizedString.string("chat.composer.attachHint"))
                     if model.service is any PollClientService, editState.message == nil {
                         Button { creatingPoll = true } label: { Image(systemName: "chart.bar.doc.horizontal").frame(width: LayoutMetrics.control, height: LayoutMetrics.control) }
-                            .buttonStyle(.plain).help("Create poll").accessibilityLabel("Create poll")
+                            .buttonStyle(.plain).help(LocalizedString.string("chat.composer.createPoll")).accessibilityLabel(LocalizedString.string("chat.composer.createPoll"))
                     }
                     TextField(placeholder, text: activeDraft, selection: activeSelection, axis: .vertical)
                         .textFieldStyle(.plain)
@@ -419,7 +423,7 @@ struct Composer: View {
                         .disabled(editState.saving || isEnqueuing)
                         .padding(.vertical, 10)
                         .accessibilityLabel(placeholder)
-                        .accessibilityHint("Return sends, Shift-Return adds a line")
+                        .accessibilityHint(LocalizedString.string("chat.composer.fieldHint"))
                         .onKeyPress(.return, phases: .down) { press in
                             switch ComposerInput.returnAction(
                                 modifiers: press.modifiers,
@@ -465,7 +469,7 @@ struct Composer: View {
                         .onChange(of: activeText) { refreshAutocomplete() }
                         .onChange(of: caretOffset) { refreshAutocomplete() }
                         .onSubmit(send)
-                    ComposerIcon(symbol: "gift", help: "Send a gift")
+                    ComposerIcon(symbol: "gift", help: LocalizedString.string("chat.composer.gift"))
                     Button { showsEmojiPicker.toggle() } label: {
                         Image(systemName: "face.smiling")
                             .font(.system(size: 17))
@@ -474,9 +478,9 @@ struct Composer: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(editState.saving || isEnqueuing)
-                    .help("Emoji and stickers")
-                    .accessibilityLabel("Emoji and stickers")
-                    .accessibilityHint("Opens the emoji and sticker picker")
+                    .help(LocalizedString.string("chat.composer.emoji"))
+                    .accessibilityLabel(LocalizedString.string("chat.composer.emoji"))
+                    .accessibilityHint(LocalizedString.string("chat.composer.emojiHint"))
                     .popover(isPresented: $showsEmojiPicker, arrowEdge: .bottom) {
                         EmojiPickerView(guild: model.selectedChannel?.guildID,
                                         onEmoji: insertEmoji,
@@ -503,9 +507,9 @@ struct Composer: View {
                     .buttonStyle(.plain)
                     .glassEffect(.regular.tint(model.appearance.accent.color).interactive(), in: .circle)
                     .glassEffectID("send", in: glass)
-                    .help("Send (Return)")
-                    .accessibilityLabel("Send message")
-                    .accessibilityHint("Sends the message and clears the composer")
+                    .help(LocalizedString.string("chat.composer.sendHelp"))
+                    .accessibilityLabel(LocalizedString.string("chat.composer.sendLabel"))
+                    .accessibilityHint(LocalizedString.string("chat.composer.sendHint"))
                 }
             }
             .animation(.smooth(duration: 0.25), value: canSend)
@@ -523,7 +527,7 @@ struct Composer: View {
             SlashCommandFormView(form: form) { values in
                 let body = await model.invokeApplicationCommand(form.command, guild: model.selectedChannel?.guildID,
                                                                 channel: channelID, options: values)
-                guard body != nil else { return model.commandError ?? "The command could not be sent." }
+                guard body != nil else { return model.commandError ?? LocalizedString.string("chat.composer.commandFailed") }
                 input.reset()
                 draft = ""
                 return nil
@@ -560,14 +564,14 @@ struct Composer: View {
     }
 
     @ViewBuilder private var attachmentBar: some View {
-        if attachmentDraft.isLoading { ProgressView("Preparing attachments…").controlSize(.small).padding(.horizontal, 14) }
+        if attachmentDraft.isLoading { ProgressView(LocalizedString.string("chat.composer.preparingAttachments")).controlSize(.small).padding(.horizontal, 14) }
         ForEach(attachmentDraft.attachments) { file in
             HStack {
                 Label(file.filename, systemImage: "doc").lineLimit(1)
                 Text(ByteCountFormatter.string(fromByteCount: Int64(file.data.count), countStyle: .file)).foregroundStyle(.secondary)
                 Spacer()
                 Button { attachmentDraft.remove(id: file.id) } label: { Image(systemName: "xmark") }
-                    .buttonStyle(.plain).accessibilityLabel("Remove \(file.filename)")
+                    .buttonStyle(.plain).accessibilityLabel(LocalizedString.string("chat.composer.removeAttachment", file.filename))
             }.font(.caption).padding(.horizontal, 14)
         }
         if let failure = attachmentDraft.failure {
@@ -576,11 +580,11 @@ struct Composer: View {
     }
     private func attachmentError(_ failure: AttachmentDraftStore.Failure) -> String {
         switch failure {
-        case .tooManyFiles: "Choose at most 10 files."
-        case .fileTooLarge: "A file exceeds the 8 MiB limit."
-        case .totalTooLarge: "Attachments exceed the 9 MiB draft limit."
-        case .duplicate: "That file is already attached."
-        case .invalidURL, .unreadable: "The file could not be read. Choose a regular file and retry."
+        case .tooManyFiles: LocalizedString.string("chat.composer.attachmentTooMany")
+        case .fileTooLarge: LocalizedString.string("chat.composer.attachmentTooLarge")
+        case .totalTooLarge: LocalizedString.string("chat.composer.attachmentTotalTooLarge")
+        case .duplicate: LocalizedString.string("chat.composer.attachmentDuplicate")
+        case .invalidURL, .unreadable: LocalizedString.string("chat.composer.attachmentUnreadable")
         }
     }
     private func discardAttachmentDraft() {
@@ -593,7 +597,7 @@ struct Composer: View {
         guard editState.message == nil, !isEnqueuing, model.selectedTimeline?.contextTarget == nil else { return }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = false; panel.canChooseFiles = true; panel.allowsMultipleSelection = true
-        panel.prompt = "Attach"
+        panel.prompt = LocalizedString.string("chat.composer.attachPrompt")
         let channel = channelID
         let token = UUID(); pickerToken = token; picker = panel
         panel.begin { response in
@@ -643,14 +647,14 @@ struct Composer: View {
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                 if notice.ephemeral {
-                    Text("Only you can see this").font(.caption).foregroundStyle(.secondary)
+                    Text(LocalizedString.string("chat.composer.ephemeralNotice")).font(.caption).foregroundStyle(.secondary)
                 }
             }
             Spacer(minLength: 8)
             Button { model.dismissInteractionNotice() } label: { Image(systemName: "xmark") }
                 .buttonStyle(.plain)
-                .help("Dismiss")
-                .accessibilityLabel("Dismiss command response")
+                .help(LocalizedString.string("chat.composer.dismiss"))
+                .accessibilityLabel(LocalizedString.string("chat.composer.dismissNotice"))
         }
         .padding(.leading, 14)
         .padding(.trailing, 10)
@@ -665,12 +669,12 @@ struct Composer: View {
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 let remaining = model.slowmodeRemaining(for: channelID, now: context.date)
                 if remaining > 0 {
-                    Label("Slowmode: \(remaining)s", systemImage: "hourglass")
+                    Label(LocalizedString.string("chat.composer.slowmode", remaining), systemImage: "hourglass")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 14)
-                        .accessibilityLabel("Slowmode")
-                        .accessibilityValue("\(remaining) seconds remaining")
+                        .accessibilityLabel(LocalizedString.string("chat.composer.slowmodeLabel"))
+                        .accessibilityValue(LocalizedString.string("chat.composer.slowmodeRemaining", remaining))
                 }
             }
         }
@@ -825,7 +829,7 @@ struct Composer: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Command \(command.name), \(command.description)")
+                .accessibilityLabel(LocalizedString.string("chat.composer.commandLabel", command.name, command.description))
             }
         }
         .frame(maxWidth: 340, alignment: .leading)
@@ -834,10 +838,10 @@ struct Composer: View {
 
     private func accessibilityLabel(for suggestion: ComposerSuggestion) -> String {
         switch suggestion.kind {
-        case .member: "Mention \(suggestion.title)"
-        case .role: "Role \(suggestion.title)"
-        case .channel: "Channel \(suggestion.title)"
-        case .emoji: "Emoji \(suggestion.title)"
+        case .member: LocalizedString.string("chat.composer.mentionSuggestion", suggestion.title)
+        case .role: LocalizedString.string("chat.composer.roleSuggestion", suggestion.title)
+        case .channel: LocalizedString.string("chat.composer.channelSuggestion", suggestion.title)
+        case .emoji: LocalizedString.string("chat.composer.emojiSuggestion", suggestion.title)
         }
     }
 
@@ -922,7 +926,7 @@ private struct ComposerIcon: View {
         .buttonStyle(.plain)
         .disabled(true)
         .onHover { hovering = $0 }
-        .help("\(help) — Not available yet")
+        .help(LocalizedString.string("chat.composer.unavailable", help))
         .accessibilityLabel(help)
     }
 }
@@ -952,13 +956,18 @@ struct TypingIndicator: View {
     }
     private var label: AttributedString {
         let names = shown.map(\.displayName)
-        var result = AttributedString()
-        func bold(_ s: String) -> AttributedString { var a = AttributedString(s); a.font = .system(size: 11.5, weight: .semibold); return a }
+        let text: String
         switch names.count {
-        case 1: result = bold(names[0]) + AttributedString(" is typing…")
-        case 2: result = bold(names[0]) + AttributedString(" and ") + bold(names[1]) + AttributedString(" are typing…")
-        case 0: result = AttributedString(" ")
-        default: result = AttributedString("Several people are typing…")
+        case 1: text = LocalizedString.string("chat.typing.one", names[0])
+        case 2: text = LocalizedString.string("chat.typing.two", names[0], names[1])
+        case 0: text = " "
+        default: text = LocalizedString.string("chat.typing.several")
+        }
+        var result = AttributedString(text)
+        // The names keep their emphasis wherever the format placed them.
+        for name in names {
+            guard let range = result.range(of: name) else { continue }
+            result[range].font = .system(size: 11.5, weight: .semibold)
         }
         return result
     }
@@ -1006,30 +1015,30 @@ struct ChannelHeaderPill: View {
         .onTapGesture { if topic != nil { showsTopic = true } }
         .contextMenu {
             if let dm = model.selectedPrivateChannel, dm.isGroup {
-                Button("Rename Group…", systemImage: "pencil") {
+                Button(LocalizedString.string("chat.header.renameGroup"), systemImage: "pencil") {
                     groupName = dm.name ?? ""
                     renamingGroup = true
                 }
-                Button("Leave Group", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
+                Button(LocalizedString.string("chat.header.leaveGroup"), systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
                     confirmingLeave = true
                 }
             }
             if let channel = model.selectedChannel, channel.kind == .announcement,
                model.canModerateMessages(in: channel.id) {
-                Button("Follow…", systemImage: "megaphone") { following = channel }
+                Button(LocalizedString.string("chat.header.follow"), systemImage: "megaphone") { following = channel }
             }
         }
         .sheet(item: $following) { channel in FollowAnnouncementView(channel: channel) }
         .sheet(isPresented: $renamingGroup) {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Rename Group").font(.headline)
-                TextField("Group name", text: $groupName)
+                Text(LocalizedString.string("chat.header.renameGroupTitle")).font(.headline)
+                TextField(LocalizedString.string("chat.header.groupNameField"), text: $groupName)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit(saveGroupName)
                 HStack {
                     Spacer()
-                    Button("Cancel") { renamingGroup = false }.keyboardShortcut(.cancelAction)
-                    Button("Save") { saveGroupName() }
+                    Button(LocalizedString.string("chat.common.cancel")) { renamingGroup = false }.keyboardShortcut(.cancelAction)
+                    Button(LocalizedString.string("chat.common.save")) { saveGroupName() }
                         .keyboardShortcut(.defaultAction)
                         .disabled(groupName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
@@ -1037,15 +1046,15 @@ struct ChannelHeaderPill: View {
             .padding(18)
             .frame(width: 340)
         }
-        .confirmationDialog("Leave this group?", isPresented: $confirmingLeave, titleVisibility: .visible) {
+        .confirmationDialog(LocalizedString.string("chat.header.leaveGroupTitle"), isPresented: $confirmingLeave, titleVisibility: .visible) {
             if let dm = model.selectedPrivateChannel, dm.isGroup {
-                Button("Leave Group", role: .destructive) {
+                Button(LocalizedString.string("chat.header.leaveGroup"), role: .destructive) {
                     Task { await model.leaveConversation(dm.id) }
                 }
             }
-            Button("Cancel", role: .cancel) {}
+            Button(LocalizedString.string("chat.common.cancel"), role: .cancel) {}
         } message: {
-            Text("You will stop receiving messages from this group.")
+            Text(LocalizedString.string("chat.header.leaveGroupDetail"))
         }
         .popover(isPresented: $showsTopic, arrowEdge: .bottom) {
             if let topic {
@@ -1090,7 +1099,7 @@ struct ChannelHeaderPill: View {
                 }
                 VStack(alignment: .leading, spacing: 0) {
                     Text(dm.displayName).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                    Text(dm.isGroup ? "\(dm.recipients.count + 1) members" : (dm.recipients.first?.status.label ?? ""))
+                    Text(dm.isGroup ? LocalizedString.string("chat.header.memberCount", dm.recipients.count + 1) : (dm.recipients.first?.status.label ?? ""))
                         .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                 }
             }

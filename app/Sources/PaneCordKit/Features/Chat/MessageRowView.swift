@@ -53,7 +53,7 @@ enum MessageAnnouncement {
         let spokenBody = bodyText(message)
         if !spokenBody.isEmpty { segments.append(spokenBody) }
         if let reply = message.reply { segments.append(replyText(reply, names: names)) }
-        if message.editedAt != nil { segments.append("Edited") }
+        if message.editedAt != nil { segments.append(LocalizedString.string("chat.row.edited")) }
         let spokenReactions = reactionText(message.reactions)
         if !spokenReactions.isEmpty { segments.append(spokenReactions) }
         let spokenAttachments = attachmentText(message.attachments)
@@ -64,8 +64,8 @@ enum MessageAnnouncement {
     /// The header's timestamp in the same words it shows.
     static func timestamp(_ date: Date, calendar: Calendar = .current) -> String {
         let time = date.formatted(date: .omitted, time: .shortened)
-        if calendar.isDateInToday(date) { return "Today at \(time)" }
-        if calendar.isDateInYesterday(date) { return "Yesterday at \(time)" }
+        if calendar.isDateInToday(date) { return LocalizedString.string("chat.row.todayAt", time) }
+        if calendar.isDateInYesterday(date) { return LocalizedString.string("chat.row.yesterdayAt", time) }
         return date.formatted(date: .numeric, time: .shortened)
     }
 
@@ -99,31 +99,33 @@ enum MessageAnnouncement {
         let author = names[reply.author.id] ?? reply.author.displayName
         switch reply.state {
         case .present:
-            guard !(reply.excerpt.isEmpty && reply.hasMedia) else { return "Replying to \(author), attachment" }
+            guard !(reply.excerpt.isEmpty && reply.hasMedia) else { return LocalizedString.string("chat.announcement.replyAttachment", author) }
             let excerpt = SpoilerParser.preview(reply.excerpt, mayBeTruncated: true).replacingOccurrences(of: "\n", with: " ")
-            return "Replying to \(author): \(excerpt)"
-        case .deleted: return "Replying to \(author), the original message was deleted"
-        case .unknown: return "Replying to \(author), the original message could not be loaded"
+            return LocalizedString.string("chat.announcement.replyExcerpt", author, excerpt)
+        case .deleted: return LocalizedString.string("chat.announcement.replyDeleted", author)
+        case .unknown: return LocalizedString.string("chat.announcement.replyUnavailable", author)
         }
     }
 
     static func reactionText(_ reactions: [Reaction]) -> String {
         guard !reactions.isEmpty else { return "" }
-        let counts = reactions.map { "\($0.custom?.name ?? $0.emoji) \($0.count)" }
-        return "\(reactions.count == 1 ? "1 reaction" : "\(reactions.count) reactions"): " + counts.joined(separator: ", ")
+        let counts = reactions.map { "\($0.custom?.name ?? $0.emoji) \($0.count)" }.joined(separator: ", ")
+        return reactions.count == 1
+            ? LocalizedString.string("chat.announcement.reactions.one", counts)
+            : LocalizedString.string("chat.announcement.reactions.other", reactions.count, counts)
     }
 
     static func attachmentText(_ attachments: [Attachment]) -> String {
-        attachments.map { "\(kindWord($0.kind)) attachment, \($0.filename)" }.joined(separator: ". ")
+        attachments.map { LocalizedString.string("chat.announcement.attachment", kindWord($0.kind), $0.filename) }.joined(separator: ". ")
     }
 
     private static func kindWord(_ kind: Attachment.Kind) -> String {
         switch kind {
-        case .image: "Image"
-        case .video: "Video"
-        case .audio: "Audio"
-        case .voice: "Voice message"
-        case .file: "File"
+        case .image: LocalizedString.string("chat.announcement.kind.image")
+        case .video: LocalizedString.string("chat.announcement.kind.video")
+        case .audio: LocalizedString.string("chat.announcement.kind.audio")
+        case .voice: LocalizedString.string("chat.announcement.kind.voice")
+        case .file: LocalizedString.string("chat.announcement.kind.file")
         }
     }
 }
@@ -169,8 +171,8 @@ private struct DaySeparator: View {
     private var line: some View { Rectangle().fill(.primary.opacity(0.1)).frame(height: 1) }
     private var label: String {
         let calendar = Calendar.current
-        if calendar.isDateInToday(date) { return "Today" }
-        if calendar.isDateInYesterday(date) { return "Yesterday" }
+        if calendar.isDateInToday(date) { return LocalizedString.string("chat.row.today") }
+        if calendar.isDateInYesterday(date) { return LocalizedString.string("chat.row.yesterday") }
         return date.formatted(.dateTime.weekday(.wide).month(.wide).day().year())
     }
 }
@@ -218,50 +220,50 @@ private struct MessageRow: View {
         .onHover { hovering = $0 }
         .contextMenu {
             if message.delivery == .sent {
-                Menu("React") {
+                Menu(LocalizedString.string("chat.row.react")) {
                     ForEach(["👍", "❤️", "😂", "🎉", "😮"], id: \.self) { emoji in
                         Button(emoji) { actions?.react?(message, Reaction(emoji: emoji, count: 0, me: false)) }
                     }
                 }.disabled(actions?.react == nil)
-                Button("Create thread…", systemImage: "number.square") { actions?.createThread?(message) }
+                Button(LocalizedString.string("chat.row.createThread"), systemImage: "number.square") { actions?.createThread?(message) }
                     .disabled(actions?.canCreateThread(message) != true)
-                Button("Reply", systemImage: "arrowshape.turn.up.left") { actions?.reply(message) }
+                Button(LocalizedString.string("chat.row.reply"), systemImage: "arrowshape.turn.up.left") { actions?.reply(message) }
                     .disabled(actions == nil)
-                    .help(actions == nil ? "Not available in this view" : "")
-                Button(message.pinned ? "Unpin Message" : "Pin Message", systemImage: message.pinned ? "pin.slash" : "pin") {
+                    .help(actions == nil ? LocalizedString.string("chat.common.notAvailableInThisView") : "")
+                Button(message.pinned ? LocalizedString.string("chat.row.unpin") : LocalizedString.string("chat.row.pin"), systemImage: message.pinned ? "pin.slash" : "pin") {
                     actions?.pin?(message, !message.pinned)
                 }
                 .disabled(actions?.pin == nil || actions?.canPin(message) != true)
-                .help(actions?.pin == nil || actions?.canPin(message) != true ? "Not available in this view" : "")
-                Button("Forward", systemImage: "arrowshape.turn.up.right") { actions?.forward?(message) }
+                .help(actions?.pin == nil || actions?.canPin(message) != true ? LocalizedString.string("chat.common.notAvailableInThisView") : "")
+                Button(LocalizedString.string("chat.row.forward"), systemImage: "arrowshape.turn.up.right") { actions?.forward?(message) }
                     .disabled(actions == nil || actions?.canForward(message) != true)
-                    .help(actions == nil ? "Not available in this view" : "")
+                    .help(actions == nil ? LocalizedString.string("chat.common.notAvailableInThisView") : "")
                 if actions?.canPublish(message) == true {
-                    Button("Publish", systemImage: "megaphone") { actions?.publish?(message) }
+                    Button(LocalizedString.string("chat.row.publish"), systemImage: "megaphone") { actions?.publish?(message) }
                         .disabled(message.isCrossposted || actions?.publish == nil)
-                        .help(message.isCrossposted ? "Already published" : "Publish to every channel that follows this one")
+                        .help(message.isCrossposted ? LocalizedString.string("chat.row.alreadyPublished") : LocalizedString.string("chat.row.publishHelp"))
                 }
             }
             if message.author.id == context.meID {
                 if message.delivery == .sent && !message.content.isEmpty {
-                    Button("Edit Message", systemImage: "pencil") { actions?.edit(message) }
+                    Button(LocalizedString.string("chat.row.edit"), systemImage: "pencil") { actions?.edit(message) }
                     .disabled(actions == nil)
-                    .help(actions == nil ? "Not available in this view" : "")
+                    .help(actions == nil ? LocalizedString.string("chat.common.notAvailableInThisView") : "")
                 }
                 if message.delivery == .sent || message.delivery == .failed {
-                    Button("Delete Message", systemImage: "trash", role: .destructive) { actions?.delete(message) }
+                    Button(LocalizedString.string("chat.common.deleteMessage"), systemImage: "trash", role: .destructive) { actions?.delete(message) }
                     .disabled(actions == nil)
-                    .help(actions == nil ? "Not available in this view" : "")
+                    .help(actions == nil ? LocalizedString.string("chat.common.notAvailableInThisView") : "")
                 }
             } else if message.delivery == .sent && actions?.canModerate(message) == true {
-                Button("Delete Message", systemImage: "trash", role: .destructive) { actions?.delete(message) }
-                    .help("Delete another member's message")
+                Button(LocalizedString.string("chat.common.deleteMessage"), systemImage: "trash", role: .destructive) { actions?.delete(message) }
+                    .help(LocalizedString.string("chat.row.deleteOther"))
             }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(announcement)
         .accessibilityAddTraits(.isButton)
-        .accessibilityHint("Opens the message menu")
+        .accessibilityHint(LocalizedString.string("chat.row.openMenu"))
     }
 
     private var announcement: String {
@@ -290,7 +292,7 @@ private struct MessageRow: View {
                 .font(.system(size: 14.5, weight: .semibold))
                 .foregroundStyle(nameColor)
             if message.author.isBot {
-                Text("APP").font(.system(size: 9.5, weight: .bold)).foregroundStyle(.white)
+                Text(LocalizedString.string("chat.row.botBadge")).font(.system(size: 9.5, weight: .bold)).foregroundStyle(.white)
                     .padding(.horizontal, 4).padding(.vertical, 1)
                     .background(RoundedRectangle(cornerRadius: 4).fill(context.accent.color))
             }
@@ -329,7 +331,7 @@ private struct ReplyLine: View {
                     .lineLimit(1)
                     .fixedSize()
                 if reply.excerpt.isEmpty && reply.hasMedia {
-                    Text("Click to see attachment").font(.system(size: 12.5).italic()).foregroundStyle(.secondary).lineLimit(1)
+                    Text(LocalizedString.string("chat.row.clickToSeeAttachment")).font(.system(size: 12.5).italic()).foregroundStyle(.secondary).lineLimit(1)
                     Image(systemName: "photo").font(.system(size: 11)).foregroundStyle(.secondary)
                 } else {
                     Text(SpoilerParser.preview(reply.excerpt, mayBeTruncated: true).replacingOccurrences(of: "\n", with: " "))
@@ -340,7 +342,7 @@ private struct ReplyLine: View {
             case .deleted, .unknown:
                 Image(systemName: "arrowshape.turn.up.left").font(.system(size: 10)).foregroundStyle(.tertiary)
                     .frame(width: 16, height: 16)
-                Text(reply.state == .deleted ? "Original message was deleted" : "Original message could not be loaded")
+                Text(reply.state == .deleted ? LocalizedString.string("chat.row.originalDeleted") : LocalizedString.string("chat.row.originalUnavailable"))
                     .font(.system(size: 12.5).italic())
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -385,7 +387,7 @@ private struct MessageBody: View {
                     }
                 }
                 if !message.pendingUploadNames.isEmpty {
-                    if message.delivery == .sending { ProgressView("Uploading attachments…").controlSize(.small) }
+                    if message.delivery == .sending { ProgressView(LocalizedString.string("chat.row.uploadingAttachments")).controlSize(.small) }
                     ForEach(Array(message.pendingUploadNames.enumerated()), id: \.offset) { _, name in
                         Label(name, systemImage: "doc").font(.callout).foregroundStyle(.secondary)
                     }
@@ -400,10 +402,10 @@ private struct MessageBody: View {
             if message.delivery == .failed, let nonce = message.nonce {
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.circle.fill")
-                    Text("Message failed to send.")
-                    Button("Retry") { actions?.retry(nonce) }.buttonStyle(.link)
+                    Text(LocalizedString.string("chat.row.sendFailed"))
+                    Button(LocalizedString.string("chat.common.retry")) { actions?.retry(nonce) }.buttonStyle(.link)
                         .disabled(actions == nil)
-                        .help(actions == nil ? "Not available in this view" : "")
+                        .help(actions == nil ? LocalizedString.string("chat.common.notAvailableInThisView") : "")
                 }
                 .font(.system(size: 12))
                 .foregroundStyle(.red)
@@ -412,7 +414,7 @@ private struct MessageBody: View {
     }
 
     private var editedSuffix: Text? {
-        message.editedAt == nil ? nil : Text(" (edited)").font(.system(size: 10.5)).foregroundStyle(.tertiary)
+        message.editedAt == nil ? nil : Text(LocalizedString.string("chat.row.editedSuffix")).font(.system(size: 10.5)).foregroundStyle(.tertiary)
     }
 }
 

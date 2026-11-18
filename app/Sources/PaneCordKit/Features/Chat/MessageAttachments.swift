@@ -72,7 +72,7 @@ private struct VisualAttachment: View {
         .buttonStyle(.plain)
         .disabled(source == nil)
         .help(attachment.altText ?? attachment.filename)
-        .accessibilityLabel("Open image: \(attachment.altText ?? attachment.filename)")
+        .accessibilityLabel(LocalizedString.string("chat.attachment.openImage", attachment.altText ?? attachment.filename))
     }
 
     /// Box the image is requested for: the fitted size (or tile) at screen scale.
@@ -133,8 +133,8 @@ struct FileCard: View {
             }
             .buttonStyle(.borderless)
             .disabled(attachment.url == nil)
-            .help("Download \(attachment.filename)")
-            .accessibilityLabel("Download \(attachment.filename)")
+            .help(LocalizedString.string("chat.attachment.download", attachment.filename))
+            .accessibilityLabel(LocalizedString.string("chat.attachment.download", attachment.filename))
         }
         .padding(.horizontal, 12)
         .frame(height: 56)
@@ -169,8 +169,8 @@ struct VoiceMessageView: View {
             }
             .buttonStyle(.plain)
             .disabled(true)
-            .accessibilityLabel("Play voice message")
-            .help("Voice message playback is not supported yet")
+            .accessibilityLabel(LocalizedString.string("chat.attachment.playVoice"))
+            .help(LocalizedString.string("chat.attachment.voiceUnsupported"))
             Canvas { context, size in
                 let bars = Self.bars(attachment.waveform, count: 44)
                 let step = size.width / CGFloat(bars.count)
@@ -187,7 +187,7 @@ struct VoiceMessageView: View {
         .frame(height: 42)
         .background(Capsule().fill(.primary.opacity(0.06)))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Voice message, \(Self.duration(attachment.durationSecs ?? 0))")
+        .accessibilityLabel(LocalizedString.string("chat.attachment.voiceLabel", Self.duration(attachment.durationSecs ?? 0)))
     }
     static func bars(_ samples: [UInt8], count: Int) -> [CGFloat] {
         guard !samples.isEmpty else { return Array(repeating: 0.15, count: count) }
@@ -226,7 +226,7 @@ struct StickersView: View {
                 }
                 .frame(width: MediaMetrics.sticker, height: MediaMetrics.sticker)
                 .help(sticker.name)
-                .accessibilityLabel("Sticker \(sticker.name)")
+                .accessibilityLabel(LocalizedString.string("chat.attachment.sticker", sticker.name))
             }
         }
     }
@@ -256,7 +256,8 @@ struct ReactionsRow: View {
                 .background(Capsule().fill(reaction.me ? accent.opacity(0.16) : Color.primary.opacity(0.06)))
                 .overlay(Capsule().strokeBorder(reaction.me ? accent.opacity(0.7) : .clear, lineWidth: 1))
                 .help(reaction.custom.map { ":\($0.name):" } ?? reaction.emoji)
-                .accessibilityLabel("\(reaction.custom?.name ?? reaction.emoji), \(reaction.count)\(reaction.me ? ", you reacted" : "")")
+                .accessibilityLabel(LocalizedString.string(reaction.me ? "chat.reaction.labelMine" : "chat.reaction.label",
+                                                           reaction.custom?.name ?? reaction.emoji, reaction.count))
                 }
                 .buttonStyle(.plain)
                 .disabled(onToggle == nil || isPending(reaction))
@@ -313,12 +314,12 @@ private struct EmbedCard: View {
                     else { VideoBox(poster: request(embed.thumbnail, box: AspectFitLayout.fit(natural, in: MediaMetrics.embedImageMax)), video: video.loadURL, natural: natural, maxSize: MediaMetrics.embedImageMax) }
                 }
                 .overlay(alignment: .topLeading) {
-                    Text("GIF").font(.system(size: 10, weight: .heavy)).foregroundStyle(.white)
+                    Text(LocalizedString.string("chat.embed.gif")).font(.system(size: 10, weight: .heavy)).foregroundStyle(.white)
                         .padding(.horizontal, 5).padding(.vertical, 2)
                         .background(RoundedRectangle(cornerRadius: 4).fill(.black.opacity(0.5))).padding(6)
                 }
             }
-            .accessibilityLabel("GIF")
+            .accessibilityLabel(LocalizedString.string("chat.embed.gif"))
         } else if let media = embed.image ?? embed.thumbnail {
             mediaImage(media, max: MediaMetrics.embedImageMax)
         }
@@ -454,7 +455,7 @@ private struct EmbedCard: View {
         }
         .buttonStyle(.plain)
         .disabled(media.loadURL == nil)
-        .accessibilityLabel("Open image: \(embed.title ?? media.loadURL?.lastPathComponent ?? "image")")
+        .accessibilityLabel(LocalizedString.string("chat.attachment.openImage", embed.title ?? media.loadURL?.lastPathComponent ?? LocalizedString.string("chat.attachment.imageFallback")))
     }
 
     private func request(_ media: EmbedMedia?, box: CGSize) -> MediaRequest? {
@@ -483,7 +484,7 @@ struct ForwardedView: View {
         HStack(alignment: .top, spacing: 10) {
             RoundedRectangle(cornerRadius: 2).fill(.primary.opacity(0.22)).frame(width: 3)
             VStack(alignment: .leading, spacing: 6) {
-                Label("Forwarded", systemImage: "arrowshape.turn.up.right")
+                Label(LocalizedString.string("chat.forward.label"), systemImage: "arrowshape.turn.up.right")
                     .font(.system(size: 12, weight: .medium).italic())
                     .foregroundStyle(.secondary)
                 if !forward.content.isEmpty {
@@ -622,7 +623,7 @@ private struct ComponentButton: View {
                 .buttonStyle(.bordered)
         } else {
             Button(label) {}.buttonStyle(.bordered).disabled(true)
-                .help("Interactions are not supported yet")
+                .help(LocalizedString.string("chat.component.interactionsUnsupported"))
         }
     }
 }
@@ -647,7 +648,9 @@ struct PollView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text([poll.question.emoji?.name, poll.question.text].compactMap { $0 }.joined(separator: " ")).font(.headline)
-            Text(poll.layoutType == 1 ? (poll.allowMultiselect ? "Multiple answers" : "Single answer") : "Poll layout \(poll.layoutType)").font(.caption).foregroundStyle(.secondary)
+            Text(poll.layoutType == 1
+                 ? (poll.allowMultiselect ? LocalizedString.string("chat.poll.multipleAnswers") : LocalizedString.string("chat.poll.singleAnswer"))
+                 : LocalizedString.string("chat.poll.layout", poll.layoutType)).font(.caption).foregroundStyle(.secondary)
             ForEach(poll.answers, id: \.answerID) { answer in
                 Button {
                     if poll.allowMultiselect { if !selected.insert(answer.answerID).inserted { selected.remove(answer.answerID) } }
@@ -657,17 +660,17 @@ struct PollView: View {
                         if vote != nil && !ended { Image(systemName: selected.contains(answer.answerID) ? "checkmark.circle.fill" : "circle") }
                         Text([answer.media.emoji?.name, answer.media.text].compactMap { $0 }.joined(separator: " "))
                         Spacer()
-                        if let count = poll.count(for: answer) { if count.meVoted { Image(systemName: "checkmark.circle.fill").accessibilityLabel("You voted") }; Text("\(count.count)").monospacedDigit() }
-                        else { Text("Results unavailable").foregroundStyle(.secondary) }
+                        if let count = poll.count(for: answer) { if count.meVoted { Image(systemName: "checkmark.circle.fill").accessibilityLabel(LocalizedString.string("chat.poll.youVoted")) }; Text("\(count.count)").monospacedDigit() }
+                        else { Text(LocalizedString.string("chat.poll.resultsUnavailable")).foregroundStyle(.secondary) }
                     }.padding(8).background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
                 }.buttonStyle(.plain).disabled(vote == nil || ended || pending || poll.layoutType != 1)
             }
-            if ended { Text("Poll ended") } else if let expiry = poll.expiry { Text("Expires: \(expiry)") }
+            if ended { Text(LocalizedString.string("chat.poll.ended")) } else if let expiry = poll.expiry { Text(LocalizedString.string("chat.poll.expires", expiry)) }
             if let vote, !ended, poll.layoutType == 1 {
                 HStack {
-                    Button("Vote") { perform { try await vote(selected.sorted()) } }.disabled(selected.isEmpty || pending)
-                    if poll.results?.answerCounts.contains(where: \.meVoted) == true { Button("Withdraw vote") { perform { try await vote([]); selected.removeAll() } }.disabled(pending) }
-                    if canEnd, let end { Button("End poll", role: .destructive) { perform { try await end() } }.disabled(pending) }
+                    Button(LocalizedString.string("chat.poll.vote")) { perform { try await vote(selected.sorted()) } }.disabled(selected.isEmpty || pending)
+                    if poll.results?.answerCounts.contains(where: \.meVoted) == true { Button(LocalizedString.string("chat.poll.withdraw")) { perform { try await vote([]); selected.removeAll() } }.disabled(pending) }
+                    if canEnd, let end { Button(LocalizedString.string("chat.poll.end"), role: .destructive) { perform { try await end() } }.disabled(pending) }
                 }
             }
             if let error { Text(error).foregroundStyle(.red) }

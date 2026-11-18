@@ -49,7 +49,7 @@ private struct SidebarTitleRow: View {
 
     private var title: String {
         switch model.scope {
-        case .home: "Direct Messages"
+        case .home: LocalizedString.string("sidebar.title.directMessages")
         case .guild(let id): model.guild(id)?.name ?? ""
         }
     }
@@ -97,53 +97,55 @@ private struct SidebarMoreMenu: View {
 
     var body: some View {
         Menu {
-            Button(model.channelReadAction == .failed ? "Retry Mark Channel as Read" : "Mark Channel as Read", systemImage: "envelope.open") {
+            Button(model.channelReadAction == .failed
+                   ? LocalizedString.string("sidebar.title.retryMarkRead")
+                   : LocalizedString.string("sidebar.title.markRead"), systemImage: "envelope.open") {
                 Task { await model.markSelectedChannelRead() }
             }
             .disabled(!model.canMarkSelectedChannelRead)
             switch model.channelReadAction {
-            case .pending: Text("Marking channel as read…")
-            case .accepted: Text("Request sent. Read status may take a moment to update.")
-            case .failed: Text("Couldn’t mark channel as read. Try again.")
+            case .pending: Text(LocalizedString.string("sidebar.title.markingRead"))
+            case .accepted: Text(LocalizedString.string("sidebar.title.markReadAccepted"))
+            case .failed: Text(LocalizedString.string("sidebar.title.markReadFailed"))
             case .idle: EmptyView()
             }
             Divider()
             switch model.scope {
             case .home:
-                Button("Mark All as Read", systemImage: "envelope.open") { model.markScopeRead() }
+                Button(LocalizedString.string("sidebar.title.markAllRead"), systemImage: "envelope.open") { model.markScopeRead() }
                     .disabled(!model.canMarkScopeRead || !model.privateChannels.contains { $0.hasUnread })
                 Divider()
-                Button("New Group DM…", systemImage: "person.2.badge.plus") { sheet = .group }
+                Button(LocalizedString.string("sidebar.title.newGroupDM"), systemImage: "person.2.badge.plus") { sheet = .group }
             case .guild(let id):
                 if let online = onlineCount(id) {
-                    Text("\(online) online")
+                    Text(LocalizedString.string("sidebar.title.onlineCount", online))
                 }
-                Button("Mark as Read", systemImage: "envelope.open") { model.markScopeRead() }
+                Button(LocalizedString.string("sidebar.title.markScopeRead"), systemImage: "envelope.open") { model.markScopeRead() }
                     .disabled(!model.canMarkScopeRead || !(model.channelsByGuild[id] ?? []).contains { $0.hasUnread })
-                Button("Create Channel…", systemImage: "plus") { sheet = .channel(id) }
-                Button("Banned Members…", systemImage: "hand.raised") { sheet = .bans(id) }
-                Button("Audit Log…", systemImage: "list.bullet.rectangle") { sheet = .audit(id) }
-                Button("AutoMod…", systemImage: "shield.checkerboard") { sheet = .automod(id) }
-                Button("Events…", systemImage: "calendar") { sheet = .events(id) }
-                Button("Welcome Screen…", systemImage: "hand.wave") { sheet = .welcome(id) }
-                Button("Roles…", systemImage: "shield.lefthalf.filled") { sheet = .roles(id) }
-                Button("Emoji…", systemImage: "face.smiling") { sheet = .emoji(id) }
-                Button("Stickers…", systemImage: "seal") { sheet = .stickers(id) }
-                Button("Soundboard…", systemImage: "speaker.wave.2") { sheet = .soundboard(id) }
-                Button("Discovery…", systemImage: "safari") { sheet = .discovery(id) }
-                Button("Templates…", systemImage: "square.grid.2x2") { sheet = .templates(id) }
+                Button(LocalizedString.string("sidebar.title.createChannel"), systemImage: "plus") { sheet = .channel(id) }
+                Button(LocalizedString.string("sidebar.title.bannedMembers"), systemImage: "hand.raised") { sheet = .bans(id) }
+                Button(LocalizedString.string("sidebar.title.auditLog"), systemImage: "list.bullet.rectangle") { sheet = .audit(id) }
+                Button(LocalizedString.string("sidebar.title.automod"), systemImage: "shield.checkerboard") { sheet = .automod(id) }
+                Button(LocalizedString.string("sidebar.title.events"), systemImage: "calendar") { sheet = .events(id) }
+                Button(LocalizedString.string("sidebar.title.welcomeScreen"), systemImage: "hand.wave") { sheet = .welcome(id) }
+                Button(LocalizedString.string("sidebar.title.roles"), systemImage: "shield.lefthalf.filled") { sheet = .roles(id) }
+                Button(LocalizedString.string("sidebar.title.emoji"), systemImage: "face.smiling") { sheet = .emoji(id) }
+                Button(LocalizedString.string("sidebar.title.stickers"), systemImage: "seal") { sheet = .stickers(id) }
+                Button(LocalizedString.string("sidebar.title.soundboard"), systemImage: "speaker.wave.2") { sheet = .soundboard(id) }
+                Button(LocalizedString.string("sidebar.title.discovery"), systemImage: "safari") { sheet = .discovery(id) }
+                Button(LocalizedString.string("sidebar.title.templates"), systemImage: "square.grid.2x2") { sheet = .templates(id) }
                 // TODO(guild actions): invites, notification settings and leaving need core endpoints.
-                Button("Invite People", systemImage: "person.badge.plus") {}
-                    .disabled(true).help("Not available yet")
-                Button("Notification Settings", systemImage: "bell") {}
-                    .disabled(true).help("Not available yet")
+                Button(LocalizedString.string("sidebar.title.invitePeople"), systemImage: "person.badge.plus") {}
+                    .disabled(true).help(LocalizedString.string("sidebar.title.notAvailableYet"))
+                Button(LocalizedString.string("sidebar.title.notificationSettings"), systemImage: "bell") {}
+                    .disabled(true).help(LocalizedString.string("sidebar.title.notAvailableYet"))
                 Divider()
-                Button("Copy Server ID", systemImage: "number") {
+                Button(LocalizedString.string("sidebar.title.copyServerID"), systemImage: "number") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(String(id), forType: .string)
                 }
                 Divider()
-                Button("Leave Server", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
+                Button(LocalizedString.string("sidebar.title.leaveServer"), systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
                     confirmingLeave = true
                 }
             }
@@ -166,17 +168,17 @@ private struct SidebarMoreMenu: View {
         .fixedSize()
         .glassEffect(.regular.interactive(), in: .capsule)
         .onHover { hovering = $0 }
-        .help(model.scope == .home ? "Direct Message Options" : "Server Options")
-        .accessibilityLabel(model.scope == .home ? "Direct Message Options" : "Server Options")
-        .confirmationDialog("Leave this server?", isPresented: $confirmingLeave, titleVisibility: .visible) {
+        .help(LocalizedString.string(model.scope == .home ? "sidebar.title.dmOptions" : "sidebar.title.serverOptions"))
+        .accessibilityLabel(LocalizedString.string(model.scope == .home ? "sidebar.title.dmOptions" : "sidebar.title.serverOptions"))
+        .confirmationDialog(LocalizedString.string("sidebar.title.leaveServerTitle"), isPresented: $confirmingLeave, titleVisibility: .visible) {
             if case .guild(let id) = model.scope {
-                Button("Leave Server", role: .destructive) {
+                Button(LocalizedString.string("sidebar.title.leaveServer"), role: .destructive) {
                     Task { await model.leaveGuild(id) }
                 }
             }
-            Button("Cancel", role: .cancel) {}
+            Button(LocalizedString.string("sidebar.common.cancel"), role: .cancel) {}
         } message: {
-            Text("You will stop receiving its messages. You can rejoin with an invite.")
+            Text(LocalizedString.string("sidebar.title.leaveServerDetail"))
         }
         .sheet(item: $sheet) { value in
             switch value {
