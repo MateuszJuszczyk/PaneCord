@@ -1017,3 +1017,10 @@
 /* Deep links: a discord:// or discord.com link that names something this account cannot open */
 "deeplink.unavailable" = "Ten link wskazuje kanał, którego to konto nie może otworzyć.";
 "deeplink.dismiss" = "Zamknij";
+
+/* Notification responses: the buttons a banner offers and the failures they report. */
+"notification.action.reply" = "Odpowiedz";
+"notification.action.send" = "Wyślij";
+"notification.action.replyPlaceholder" = "Odpowiedz na wiadomość";
+"notification.action.markRead" = "Oznacz jako przeczytane";
+"notification.error.slowmode" = "Tryb powolny jest włączony na tym kanale. Spróbuj ponownie za %lld s.";

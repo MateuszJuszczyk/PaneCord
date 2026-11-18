@@ -52,16 +52,11 @@ public struct RootView: View {
             if isSearchExpanded || search.isPanelVisible { collapseSearch() }
         }
         .task {
-            NotificationService.shared.onOpen = { channel, message in
-                Task { @MainActor in
-                    await model.open(channel: channel)
-                    if let message {
-                        await model.timeline(for: channel).jump(to: message)
-                    }
-                }
+            NotificationService.shared.onAction = { intent in
+                Task { @MainActor in await model.performNotificationAction(intent) }
             }
         }
-        .onDisappear { NotificationService.shared.onOpen = nil }
+        .onDisappear { NotificationService.shared.onAction = nil }
         .onChange(of: search.focusRequest) { expandSearch() }
         .onChange(of: isSearchFocused) { _, focused in
             // Keep the query and results when focus moves to the conversation.
