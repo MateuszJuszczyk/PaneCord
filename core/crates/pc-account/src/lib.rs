@@ -3,7 +3,10 @@ pub mod permissions;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use prost::Message;
 use serde_json::Value;
-use std::{collections::BTreeMap, sync::RwLock};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::RwLock,
+};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Activity {
@@ -475,6 +478,15 @@ fn update_read_state(
     }
 }
 
+/// Records the application an event names. A payload without a usable id leaves the
+/// set untouched; a zero, non-scalar, or non-numeric id is ignored rather than stored.
+fn application_id(s: &mut AccountSnapshot, v: &Value, key: &str) {
+    let Some(id) = field(v, key).filter(|id| id.parse::<u64>().is_ok_and(|id| id != 0)) else {
+        return;
+    };
+    s.application_ids.insert(id);
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct AccountSnapshot {
     pub read_states: BTreeMap<String, ChannelReadState>,
@@ -493,6 +505,8 @@ pub struct AccountSnapshot {
     pub channel_lists_received: std::collections::BTreeSet<String>,
     pub guild_folders: Vec<GuildFolder>,
     pub guild_positions: Vec<String>,
+    /// Applications the account has commands for, as received from the gateway.
+    pub application_ids: BTreeSet<String>,
     // Retained verbatim for forward compatibility; no settings write-back is performed.
     pub settings_payloads: Vec<Vec<u8>>,
 }
@@ -538,6 +552,17 @@ impl AccountSnapshot {
     }
     pub fn current_user(&self) -> Option<&User> {
         self.current_user_id.as_deref().and_then(|id| self.user(id))
+    }
+    /// Application ids parsed and sorted ascending. Entries that do not parse as a
+    /// snowflake are skipped rather than reported as zero.
+    pub fn application_ids(&self) -> Vec<u64> {
+        let mut ids: Vec<u64> = self
+            .application_ids
+            .iter()
+            .filter_map(|id| id.parse().ok())
+            .collect();
+        ids.sort_unstable();
+        ids
     }
 }
 #[derive(Default)]
@@ -1274,6 +1299,10 @@ impl AccountState {
             user(&mut s, u);
             s.current_user_id = field(u, "id");
         }
+        // Only bots carry a top-level application, and it names the bot's own app.
+        if let Some(application) = v.get("application") {
+            application_id(&mut s, application, "id");
+        }
         if let Some(a) = v.get("users").and_then(Value::as_array) {
             for u in a {
                 user(&mut s, u);
@@ -1502,6 +1531,14 @@ impl AccountState {
             }
 
             "USER_GUILD_SETTINGS_UPDATE" => guild_notification(&mut s, &v),
+            "APPLICATION_COMMAND_INDEX_UPDATE"
+            | "GUILD_APPLICATION_COMMAND_INDEX_UPDATE"
+            | "GUILD_APPLICATION_COMMAND_UPDATE"
+            | "GUILD_APPLICATION_COMMAND_CREATE"
+            | "GUILD_APPLICATION_COMMAND_DELETE"
+            | "APPLICATION_COMMAND_PERMISSIONS_UPDATE" => {
+                application_id(&mut s, &v, "application_id")
+            }
             "USER_UPDATE" => user(&mut s, &v),
             "USER_SETTINGS_UPDATE" => legacy(&mut s, &v),
             "USER_SETTINGS_PROTO_UPDATE" => {
@@ -3018,5 +3055,159 @@ mod voice_state_tests {
         );
         assert_eq!(snapshot.voice_states("11").len(), 1);
         assert!(snapshot.voice_states("12").is_empty());
+    }
+
+    #[test]
+    fn ready_carries_the_bot_application_id() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({"user": {"id": "1"}, "application": {"id": "5"}}))
+            .unwrap();
+        assert_eq!(state.snapshot().application_ids(), vec![5]);
+    }
+
+    #[test]
+    fn application_command_index_update_carries_the_application_id() {
+        let state = AccountState::default();
+        state
+            .apply_dispatch(
+                "APPLICATION_COMMAND_INDEX_UPDATE",
+                json!({"applications": [], "application_id": "5"}),
+            )
+            .unwrap();
+        assert_eq!(state.snapshot().application_ids(), vec![5]);
+    }
+
+    #[test]
+    fn guild_application_command_index_update_carries_the_application_id() {
+        let state = AccountState::default();
+        state
+            .apply_dispatch(
+                "GUILD_APPLICATION_COMMAND_INDEX_UPDATE",
+                json!({"guild_id": "3", "application_id": "5", "versions": []}),
+            )
+            .unwrap();
+        assert_eq!(state.snapshot().application_ids(), vec![5]);
+    }
+
+    #[test]
+    fn guild_application_command_update_carries_the_application_id() {
+        let state = AccountState::default();
+        state
+            .apply_dispatch(
+                "GUILD_APPLICATION_COMMAND_UPDATE",
+                json!({"guild_id": "3", "application_id": "5", "id": "7", "name": "moderate"}),
+            )
+            .unwrap();
+        assert_eq!(state.snapshot().application_ids(), vec![5]);
+    }
+
+    #[test]
+    fn guild_application_command_create_carries_the_application_id() {
+        let state = AccountState::default();
+        state
+            .apply_dispatch(
+                "GUILD_APPLICATION_COMMAND_CREATE",
+                json!({"guild_id": "3", "application_id": "5", "id": "7", "name": "moderate"}),
+            )
+            .unwrap();
+        assert_eq!(state.snapshot().application_ids(), vec![5]);
+    }
+
+    #[test]
+    fn guild_application_command_delete_carries_the_application_id() {
+        let state = AccountState::default();
+        state
+            .apply_dispatch(
+                "GUILD_APPLICATION_COMMAND_DELETE",
+                json!({"guild_id": "3", "application_id": "5", "id": "7"}),
+            )
+            .unwrap();
+        assert_eq!(state.snapshot().application_ids(), vec![5]);
+    }
+
+    #[test]
+    fn application_command_permissions_update_carries_the_application_id() {
+        let state = AccountState::default();
+        state
+            .apply_dispatch(
+                "APPLICATION_COMMAND_PERMISSIONS_UPDATE",
+                json!({"guild_id": "3", "application_id": "5", "id": "7", "permissions": []}),
+            )
+            .unwrap();
+        assert_eq!(state.snapshot().application_ids(), vec![5]);
+    }
+
+    #[test]
+    fn a_payload_without_an_application_id_leaves_the_set_unchanged() {
+        let state = AccountState::default();
+        state
+            .apply_dispatch(
+                "APPLICATION_COMMAND_INDEX_UPDATE",
+                json!({"application_id": "5"}),
+            )
+            .unwrap();
+        for (name, payload) in [
+            (
+                "APPLICATION_COMMAND_INDEX_UPDATE",
+                json!({"applications": []}),
+            ),
+            (
+                "GUILD_APPLICATION_COMMAND_INDEX_UPDATE",
+                json!({"guild_id": "3"}),
+            ),
+            (
+                "GUILD_APPLICATION_COMMAND_UPDATE",
+                json!({"guild_id": "3", "id": "7"}),
+            ),
+            (
+                "GUILD_APPLICATION_COMMAND_CREATE",
+                json!({"guild_id": "3", "id": "7"}),
+            ),
+            (
+                "GUILD_APPLICATION_COMMAND_DELETE",
+                json!({"guild_id": "3", "id": "7"}),
+            ),
+            (
+                "APPLICATION_COMMAND_PERMISSIONS_UPDATE",
+                json!({"guild_id": "3", "id": "7"}),
+            ),
+        ] {
+            state.apply_dispatch(name, payload).unwrap();
+        }
+        assert_eq!(state.snapshot().application_ids(), vec![5]);
+    }
+
+    #[test]
+    fn zero_and_non_numeric_application_ids_are_ignored() {
+        let state = AccountState::default();
+        for payload in [
+            json!({"application_id": "0"}),
+            json!({"application_id": 0}),
+            json!({"application_id": "not-a-snowflake"}),
+            json!({"application_id": ""}),
+            json!({"application_id": null}),
+            json!({"application_id": {"id": "5"}}),
+            json!({"application_id": ["5"]}),
+            json!({"application_id": true}),
+        ] {
+            state
+                .apply_dispatch("APPLICATION_COMMAND_INDEX_UPDATE", payload)
+                .unwrap();
+        }
+        state
+            .apply_ready(json!({"application": {"id": "0"}}))
+            .unwrap();
+        assert!(state.snapshot().application_ids.is_empty());
+        assert!(state.snapshot().application_ids().is_empty());
+    }
+
+    #[test]
+    fn application_ids_are_sorted_and_skip_unparseable_entries() {
+        let mut snapshot = AccountSnapshot::default();
+        for id in ["30", "4", "not-a-snowflake", "", "100"] {
+            snapshot.application_ids.insert(id.into());
+        }
+        assert_eq!(snapshot.application_ids(), vec![4, 30, 100]);
     }
 }
