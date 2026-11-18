@@ -71,7 +71,13 @@ extension PresenceStatus {
         }
     }
     var label: String {
-        switch self { case .online: "Online"; case .idle: "Idle"; case .dnd: "Do Not Disturb"; case .offline: "Offline"; case .unknown: "" }
+        switch self {
+        case .online: LocalizedString.string("presence.online")
+        case .idle: LocalizedString.string("presence.idle")
+        case .dnd: LocalizedString.string("presence.dnd")
+        case .offline: LocalizedString.string("presence.offline")
+        case .unknown: ""
+        }
     }
 }
 

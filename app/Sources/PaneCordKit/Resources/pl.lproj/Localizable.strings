@@ -618,6 +618,7 @@
 "members.events.placeVoice" = "Głos";
 "members.events.placeStage" = "Scena";
 "members.events.placeExternal" = "Zewnętrzne";
+"members.events.placeUnknown" = "Nieznane miejsce";
 "members.events.locationField" = "Lokalizacja";
 "members.events.channelField" = "Kanał";
 "members.events.saving" = "Zapisywanie…";
@@ -628,6 +629,11 @@
 "members.events.summary" = "%1$@ · %2$@";
 "members.events.interested.one" = "1 osoba zainteresowana";
 "members.events.interested.other" = "%lld zainteresowanych";
+"members.events.status.scheduled" = "Zaplanowane";
+"members.events.status.active" = "Aktywne";
+"members.events.status.completed" = "Zakończone";
+"members.events.status.cancelled" = "Anulowane";
+"members.events.status.unknown" = "Nieznany status";
 
 /* Welcome screen editor */
 "members.welcome.title" = "Ekran powitalny";
@@ -742,6 +748,7 @@
 "members.automod.action.blockMessage" = "Zablokuj wiadomość";
 "members.automod.action.sendAlert" = "Wyślij powiadomienie";
 "members.automod.action.timeout" = "Wyciszenie";
+"members.automod.action.unknown" = "Nieznane działanie";
 "members.automod.summary.keywords.one" = "1 słowo kluczowe";
 "members.automod.summary.keywords.other" = "Słowa kluczowe: %lld";
 "members.automod.summary.mentionLimit" = "Limit wzmianek: %lld";
@@ -897,3 +904,21 @@
 "sessions.revokeTitle" = "Odebrać dostęp dla %@?";
 "sessions.revokeTitleFallback" = "Odebrać dostęp?";
 "sessions.revokeDetail" = "Urządzenie lub aplikacja natychmiast traci dostęp. Tej operacji nie można cofnąć.";
+
+/* Message-search failures. */
+"search.error.notImplemented" = "Wyszukiwanie wiadomości nie jest jeszcze podłączone do prawdziwej sesji. Pojawi się, gdy rdzeń udostępni wyszukiwarkę Discorda.";
+
+/* Presence labels, shown wherever a member's status appears. */
+"presence.online" = "Dostępny";
+"presence.idle" = "Zaraz wracam";
+"presence.dnd" = "Nie przeszkadzać";
+"presence.offline" = "Niedostępny";
+
+/* Service errors, shown in the sheet that raised them. */
+"error.authInvalid" = "Sesja wygasła. Zaloguj się ponownie.";
+"error.captchaRequired" = "Discord wymaga rozwiązania CAPTCHA. Dokończ logowanie w oficjalnej aplikacji i spróbuj ponownie.";
+"error.forbidden" = "Nie masz dostępu do tego kanału lub uprawnień do tej czynności.";
+"error.rateLimited" = "Discord ograniczył żądania. Spróbuj ponownie za %lld s.";
+"error.cancelled" = "Operacja została anulowana.";
+"error.network" = "Nie udało się połączyć z Discordem. Sprawdź połączenie i spróbuj ponownie.";
+"error.generic" = "Nie udało się wczytać danych. Spróbuj ponownie.";

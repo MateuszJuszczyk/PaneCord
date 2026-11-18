@@ -602,6 +602,7 @@ private let membersKeys = [
     "members.events.placeVoice",
     "members.events.placeStage",
     "members.events.placeExternal",
+    "members.events.placeUnknown",
     "members.events.locationField",
     "members.events.channelField",
     "members.events.saving",
@@ -612,6 +613,11 @@ private let membersKeys = [
     "members.events.summary",
     "members.events.interested.one",
     "members.events.interested.other",
+    "members.events.status.scheduled",
+    "members.events.status.active",
+    "members.events.status.completed",
+    "members.events.status.cancelled",
+    "members.events.status.unknown",
 
     "members.welcome.title",
     "members.welcome.done",
@@ -725,6 +731,7 @@ private let modelKeys = [
     "members.automod.action.blockMessage",
     "members.automod.action.sendAlert",
     "members.automod.action.timeout",
+    "members.automod.action.unknown",
 
     "members.automod.summary.keywords.one",
     "members.automod.summary.keywords.other",
@@ -882,11 +889,32 @@ private let searchKeys = [
     "search.suggestion.slop",
     "search.suggestion.date",
     "search.suggestion.sort",
+    "search.error.notImplemented",
+]
+
+/// Presence labels, shown wherever a member's status appears.
+private let presenceKeys = [
+    "presence.online",
+    "presence.idle",
+    "presence.dnd",
+    "presence.offline",
+]
+
+/// The shared service-error mapping.
+private let errorKeys = [
+    "error.authInvalid",
+    "error.captchaRequired",
+    "error.forbidden",
+    "error.rateLimited",
+    "error.cancelled",
+    "error.network",
+    "error.generic",
 ]
 
 /// Every key the app ships, so a key used without a catalog entry fails here.
 private let localizedKeys = settingsKeys + chatKeys + sidebarKeys + membersKeys
     + modelKeys + permissionKeys + profileKeys + friendsKeys + switcherKeys + loginKeys + searchKeys
+    + presenceKeys + errorKeys
 
 struct LocalizationTests {
     /// The catalog has to reach the resource bundle, not just the source tree.
@@ -1076,15 +1104,56 @@ struct LocalizationTests {
             #expect(!preset.title.contains("members.automod."))
         }
 
+        let places: [ScheduledEvent.EntityType] = [.stage, .voice, .external, .unknown]
+        for place in places {
+            #expect(!place.title.isEmpty)
+            #expect(!place.title.contains("members.events."))
+        }
+
+        let statuses: [ScheduledEvent.Status] = [.scheduled, .active, .completed, .cancelled, .unknown]
+        for status in statuses {
+            #expect(!status.title.isEmpty)
+            #expect(!status.title.contains("members.events."))
+        }
+
+        for presence in [PresenceStatus.online, .idle, .dnd, .offline] {
+            #expect(!presence.label.isEmpty)
+            #expect(!presence.label.contains("presence."))
+        }
+
+        let searchFailure = MessageSearchError.notImplemented.errorDescription
+        #expect(searchFailure?.isEmpty == false)
+        #expect(searchFailure?.contains("search.error.") == false)
+
         let rule = AutoModRule(id: 1, name: "Rule", enabled: true, eventType: .messageSend,
                                triggerType: .keyword, keywordCount: 3,
-                               actionTitles: [LocalizedString.string("members.automod.action.blockMessage")],
+                               actionTitles: ["members.automod.action.blockMessage"],
                                exemptRoleCount: 2)
+        #expect(rule.actionTitles == [LocalizedString.string("members.automod.action.blockMessage")])
         #expect(rule.summary.contains("3") && rule.summary.contains("2"))
         #expect(!rule.summary.contains("members.automod."))
 
         #expect(!GuildTemplate(code: "abc", name: "Template", usageCount: 1).usageText.isEmpty)
         #expect(GuildTemplate(code: "abc", name: "Template", usageCount: 12).usageText.contains("12"))
+    }
+
+    /// The AutoMod action titles used to be baked into the rule when it was built, which froze
+    /// the launch locale. The rule keeps the catalog keys and resolves them on every read, so
+    /// the same rule reads differently under each catalog.
+    @Test func autoModActionTitlesFollowTheCatalogAtReadTime() {
+        let keys = ["members.automod.action.blockMessage", "members.automod.action.timeout"]
+        let rule = AutoModRule(id: 1, name: "Rule", enabled: true, eventType: .messageSend,
+                               triggerType: .keyword, actionTitles: keys)
+        #expect(rule.actionTitles == keys.map(LocalizedString.string))
+        #expect(!rule.summary.contains("members.automod."))
+
+        let polish = LocalizedString.catalog(for: ["pl-PL"])
+        let english = LocalizedString.catalog(for: ["en-US"])
+        for key in keys {
+            let translated = polish.localizedString(forKey: key, value: nil, table: nil)
+            let source = english.localizedString(forKey: key, value: nil, table: nil)
+            #expect(translated != source, "\(key) resolves the same under both catalogs")
+        }
     }
 
     /// The search field offers every filter the parser understands, each with a hint.

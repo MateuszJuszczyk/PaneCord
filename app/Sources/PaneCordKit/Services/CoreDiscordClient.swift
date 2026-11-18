@@ -1084,12 +1084,14 @@ extension CoreDiscordClient {
             exemptRoleCount: view.exemptRoles.count,
             exemptChannelCount: view.exemptChannels.count)
     }
+    /// The catalog key for an action kind. The rule resolves it on every read, so the title
+    /// follows the app's locale rather than the locale the rule was projected in.
     nonisolated static func autoModActionTitle(_ kind: UInt8) -> String {
         switch kind {
-        case 1: "Block message"
-        case 2: "Send alert"
-        case 3: "Timeout"
-        default: "Unknown action"
+        case 1: "members.automod.action.blockMessage"
+        case 2: "members.automod.action.sendAlert"
+        case 3: "members.automod.action.timeout"
+        default: "members.automod.action.unknown"
         }
     }
     nonisolated static func channelKind(_ kind: UInt8) -> ChannelKind? {

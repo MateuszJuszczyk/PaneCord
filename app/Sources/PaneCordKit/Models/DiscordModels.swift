@@ -624,8 +624,12 @@ public struct AutoModRule: Identifiable, Hashable, Sendable {
     public var keywordCount: Int
     /// The mention cap a mention-spam rule enforces, nil for every other trigger.
     public var mentionLimit: Int?
-    /// One title per action, in the order the core reported them.
-    public var actionTitles: [String]
+    /// The catalog key for each action, in the order the core reported them. A value with no
+    /// catalog entry reads back unchanged.
+    private var actionKeys: [String]
+    /// One title per action, resolved through the catalog on every read so the titles follow
+    /// the app's locale rather than the launch locale.
+    public var actionTitles: [String] { actionKeys.map(LocalizedString.string) }
     public var exemptRoleCount: Int
     public var exemptChannelCount: Int
 
@@ -635,7 +639,7 @@ public struct AutoModRule: Identifiable, Hashable, Sendable {
         self.id = id; self.name = name; self.enabled = enabled
         self.eventType = eventType; self.triggerType = triggerType
         self.keywordCount = keywordCount; self.mentionLimit = mentionLimit
-        self.actionTitles = actionTitles
+        self.actionKeys = actionTitles
         self.exemptRoleCount = exemptRoleCount; self.exemptChannelCount = exemptChannelCount
     }
 
