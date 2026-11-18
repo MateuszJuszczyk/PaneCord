@@ -34,6 +34,22 @@
 "settings.about.modified" = "modified";
 "settings.about.tagline" = "A free, open-source, native macOS Discord client.\nGPL-3.0 · no telemetry";
 
+/* Sessions pane: signed-in devices and authorized applications */
+"sessions.tab" = "Sessions";
+"sessions.devicesSection" = "Your devices";
+"sessions.devicesEmpty" = "No other devices are signed in.";
+"sessions.appsSection" = "Authorized apps";
+"sessions.appsEmpty" = "No applications have been authorized.";
+"sessions.currentBadge" = "THIS DEVICE";
+"sessions.botBadge" = "BOT";
+"sessions.unknownClient" = "Unknown client";
+"sessions.scopes" = "Access: %@";
+"sessions.revoke" = "Revoke";
+"sessions.cancel" = "Cancel";
+"sessions.revokeTitle" = "Revoke access for %@?";
+"sessions.revokeTitleFallback" = "Revoke access?";
+"sessions.revokeDetail" = "The device or application loses access immediately. This cannot be undone.";
+
 /* My Account pane: profile */
 "settings.account.profileSection" = "Profile";
 "settings.account.changeAvatar" = "Change Avatar…";

@@ -177,6 +177,14 @@ public protocol DiscordClientService: Sendable {
     func applicationCommands(guild: Snowflake?) async throws -> [ApplicationCommand]
     /// Invoke one command in a channel and return the interaction response body.
     func invokeApplicationCommand(_ command: ApplicationCommand, guild: Snowflake?, channel: Snowflake, options: [CommandOptionValue]) async throws -> String
+    /// Every place the account is signed in.
+    func activeSessions() async throws -> [ActiveSession]
+    /// End one signed-in session. The id is the hash the session list reports.
+    func revokeSession(_ session: String) async throws
+    /// Every application the account has authorized.
+    func authorizedApplications() async throws -> [AuthorizedApplication]
+    /// Revoke one authorized application.
+    func revokeAuthorizedApplication(_ application: Snowflake) async throws
 }
 
 public enum DiscordServiceError: Error, Equatable, Sendable {
@@ -452,4 +460,55 @@ public extension DiscordClientService {
     func sendSoundboardSound(channel: Snowflake, sound: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func applicationCommands(guild: Snowflake?) async throws -> [ApplicationCommand] { throw MessageSearchError.notImplemented }
     func invokeApplicationCommand(_ command: ApplicationCommand, guild: Snowflake?, channel: Snowflake, options: [CommandOptionValue]) async throws -> String { throw MessageSearchError.notImplemented }
+    func activeSessions() async throws -> [ActiveSession] { throw MessageSearchError.notImplemented }
+    func revokeSession(_ session: String) async throws { throw MessageSearchError.notImplemented }
+    func authorizedApplications() async throws -> [AuthorizedApplication] { throw MessageSearchError.notImplemented }
+    func revokeAuthorizedApplication(_ application: Snowflake) async throws { throw MessageSearchError.notImplemented }
+}
+
+/// One place the account is signed in. The id is an opaque hash, not a snowflake.
+public struct ActiveSession: Identifiable, Hashable, Sendable {
+    public var id: String
+    /// The client's own name, such as "Discord Client".
+    public var client: String
+    public var os: String
+    /// "desktop", "mobile" or "web".
+    public var platform: String
+    /// Discord's approximate location for the client, never an exact address.
+    public var location: String
+    /// Whether this is the session the app is using. Discord does not report it, so a
+    /// service that cannot tell leaves it false.
+    public var isCurrent: Bool
+    public init(id: String, client: String = "", os: String = "", platform: String = "",
+                location: String = "", isCurrent: Bool = false) {
+        self.id = id; self.client = client; self.os = os
+        self.platform = platform; self.location = location; self.isCurrent = isCurrent
+    }
+
+    /// The parts of the client info that are present, joined for one line.
+    public var detail: String {
+        [os, platform, location].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}
+
+/// One application the account has authorized. No credential is carried here.
+public struct AuthorizedApplication: Identifiable, Hashable, Sendable {
+    public var id: Snowflake
+    public var name: String
+    /// The icon hash Discord reports, not a URL.
+    public var icon: String?
+    public var description: String
+    public var scopes: [String]
+    /// Whether the application also has a bot user in the account's guilds.
+    public var isBot: Bool
+    public init(id: Snowflake, name: String, icon: String? = nil, description: String = "",
+                scopes: [String] = [], isBot: Bool = false) {
+        self.id = id; self.name = name; self.icon = icon
+        self.description = description; self.scopes = scopes; self.isBot = isBot
+    }
+
+    /// The scopes as one line, or nil when Discord reported none.
+    public var scopeSummary: String? {
+        scopes.isEmpty ? nil : scopes.joined(separator: ", ")
+    }
 }

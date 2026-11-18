@@ -63,6 +63,14 @@ public final class AppModel {
     public private(set) var accountSettingsError: String?
     /// The account preferences the core projects, or nil before the first read.
     public private(set) var userSettings: UserSettings?
+    /// Every place the account is signed in, as last read or confirmed by a revoke.
+    public private(set) var activeSessions: [ActiveSession] = []
+    /// Every application the account has authorized, as last read or confirmed by a revoke.
+    public private(set) var authorizedApplications: [AuthorizedApplication] = []
+    /// The last sessions or authorized-apps failure, cleared by the next success.
+    public private(set) var sessionsError: String?
+    /// Whether a sessions read or revoke is in flight.
+    public private(set) var isLoadingSessions = false
     /// Pinned message ids per channel, as last read from the service or confirmed by a mutation.
     public private(set) var pinnedMessageIDs: [Snowflake: Set<Snowflake>] = [:]
     /// The last pin or unpin failure, cleared by the next success.
@@ -2208,6 +2216,59 @@ public final class AppModel {
             accountSettingsError = nil
         } catch {
             accountSettingsError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// Reads the signed-in sessions and the authorized applications. The pane calls this
+    /// on every open, so a change made elsewhere shows up instead of a stale list. A
+    /// failure leaves both lists untouched.
+    public func loadSessions() async {
+        isLoadingSessions = true
+        defer { isLoadingSessions = false }
+        do {
+            let sessions = try await service.activeSessions()
+            let applications = try await service.authorizedApplications()
+            activeSessions = sessions
+            authorizedApplications = applications
+            sessionsError = nil
+        } catch {
+            sessionsError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// Ends one signed-in session. The session this app is using is never revoked, and a
+    /// failure surfaces through `sessionsError` and leaves the list untouched.
+    public func revokeSession(_ session: String) async {
+        guard let entry = activeSessions.first(where: { $0.id == session }) else {
+            sessionsError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        guard !entry.isCurrent else {
+            sessionsError = ServiceErrorMessage.text(DiscordServiceError.sendFailed("current session"))
+            return
+        }
+        do {
+            try await service.revokeSession(session)
+            sessionsError = nil
+            activeSessions.removeAll { $0.id == session }
+        } catch {
+            sessionsError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// Revokes one authorized application. A failure surfaces through `sessionsError` and
+    /// leaves the list untouched.
+    public func revokeAuthorizedApplication(_ application: Snowflake) async {
+        guard authorizedApplications.contains(where: { $0.id == application }) else {
+            sessionsError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        do {
+            try await service.revokeAuthorizedApplication(application)
+            sessionsError = nil
+            authorizedApplications.removeAll { $0.id == application }
+        } catch {
+            sessionsError = ServiceErrorMessage.text(error)
         }
     }
 

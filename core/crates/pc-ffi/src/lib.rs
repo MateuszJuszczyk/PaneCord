@@ -1585,6 +1585,62 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// Every place the account is signed in.
+    pub async fn active_sessions(&self) -> Result<Vec<ActiveSessionView>, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.active_sessions()
+                .await
+                .map(|sessions| sessions.into_iter().map(project_active_session).collect())
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// End one signed-in session. The id is the hash the session list reports.
+    pub async fn revoke_session(&self, session: String) -> Result<(), CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.revoke_session(&session)
+                .await
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Every application the account has authorized.
+    pub async fn authorized_applications(
+        &self,
+    ) -> Result<Vec<AuthorizedApplicationView>, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.authorized_applications()
+                .await
+                .map(|apps| {
+                    apps.into_iter()
+                        .map(project_authorized_application)
+                        .collect()
+                })
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Revoke one authorized application.
+    pub async fn revoke_authorized_application(&self, id: u64) -> Result<(), CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.revoke_authorized_application(id)
+                .await
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     pub async fn read_channel_notifications(
         &self,
         guild: u64,
@@ -4225,6 +4281,62 @@ fn project_guild_role(value: pc_http::GuildRole) -> GuildRoleView {
         managed: value.managed,
     }
 }
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct SessionClientInfoView {
+    pub client: String,
+    pub os: String,
+    pub platform: String,
+    pub location: String,
+}
+
+/// One place the account is signed in. The id is an opaque hash, not a snowflake.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ActiveSessionView {
+    pub id: String,
+    pub client_info: Option<SessionClientInfoView>,
+    /// Discord does not report which session made the request, so this is false
+    /// unless the core was told otherwise.
+    pub current: bool,
+}
+
+/// One application the account has authorized. No credential crosses this boundary.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct AuthorizedApplicationView {
+    pub id: u64,
+    pub name: String,
+    /// The icon hash, not a URL.
+    pub icon: Option<String>,
+    pub description: String,
+    pub scopes: Vec<String>,
+    pub is_bot: bool,
+}
+
+fn project_active_session(value: pc_http::ActiveSession) -> ActiveSessionView {
+    ActiveSessionView {
+        id: value.id,
+        client_info: value.client_info.map(|info| SessionClientInfoView {
+            client: info.client,
+            os: info.os,
+            platform: info.platform,
+            location: info.location,
+        }),
+        current: value.current,
+    }
+}
+
+fn project_authorized_application(
+    value: pc_http::AuthorizedApplication,
+) -> AuthorizedApplicationView {
+    AuthorizedApplicationView {
+        id: value.id.0,
+        name: value.name,
+        icon: value.icon,
+        description: value.description,
+        scopes: value.scopes,
+        is_bot: value.bot.is_some(),
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct AutoModTriggerMetadataView {
     pub keyword_filter: Vec<String>,
@@ -8446,6 +8558,135 @@ mod tests {
         assert_eq!(
             requests[0].url,
             "https://discord.com/api/v9/guilds/5/auto-moderation/rules/7"
+        );
+        assert_eq!(requests[0].body, None);
+    }
+
+    const ACTIVE_SESSION: &str = r#"{"id":"abc123","client_info":{"client":"Discord Client","os":"macOS","platform":"desktop","location":"Amsterdam, Netherlands"}}"#;
+    const AUTHORIZED_APP: &str = r#"{"id":"42","name":"PaneCord Test","icon":"hash","description":"A test app","scopes":["identify","guilds"],"bot":{"id":"43","username":"tester"}}"#;
+    struct SessionsHttp {
+        requests: std::sync::Mutex<Vec<HttpRequest>>,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for SessionsHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            let body = match request.url.as_str() {
+                url if url.ends_with("/users/@me/sessions") => format!("[{ACTIVE_SESSION}]"),
+                url if url.ends_with("/oauth2/tokens") => format!("[{AUTHORIZED_APP}]"),
+                _ => "{}".to_string(),
+            };
+            self.requests.lock().unwrap().push(request);
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: body.into_bytes(),
+            })
+        }
+    }
+    fn sessions_client() -> (Arc<PaneClient>, Arc<SessionsHttp>) {
+        let http = Arc::new(SessionsHttp {
+            requests: std::sync::Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        (client, http)
+    }
+    #[tokio::test]
+    async fn active_sessions_project_the_list_response() {
+        let (client, http) = sessions_client();
+        let sessions = client.active_sessions().await.unwrap();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].id, "abc123");
+        assert_eq!(
+            sessions[0].client_info,
+            Some(SessionClientInfoView {
+                client: "Discord Client".into(),
+                os: "macOS".into(),
+                platform: "desktop".into(),
+                location: "Amsterdam, Netherlands".into(),
+            })
+        );
+        assert!(!sessions[0].current);
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].method, "GET");
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/users/@me/sessions"
+        );
+        assert_eq!(requests[0].body, None);
+    }
+    #[tokio::test]
+    async fn revoke_session_uses_the_expected_route() {
+        let (client, http) = sessions_client();
+        client.revoke_session("abc123".into()).await.unwrap();
+        assert!(matches!(
+            client.revoke_session(String::new()).await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(
+            requests.len(),
+            1,
+            "rejected input never reaches the transport"
+        );
+        assert_eq!(requests[0].method, "DELETE");
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/users/@me/sessions/abc123"
+        );
+        assert_eq!(requests[0].body, None);
+    }
+    #[tokio::test]
+    async fn authorized_applications_project_the_list_response() {
+        let (client, http) = sessions_client();
+        let apps = client.authorized_applications().await.unwrap();
+        assert_eq!(apps.len(), 1);
+        assert_eq!(
+            apps[0],
+            AuthorizedApplicationView {
+                id: 42,
+                name: "PaneCord Test".into(),
+                icon: Some("hash".into()),
+                description: "A test app".into(),
+                scopes: vec!["identify".into(), "guilds".into()],
+                is_bot: true,
+            }
+        );
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].method, "GET");
+        assert_eq!(requests[0].url, "https://discord.com/api/v9/oauth2/tokens");
+        assert_eq!(requests[0].body, None);
+    }
+    #[tokio::test]
+    async fn revoke_authorized_application_uses_the_expected_route() {
+        let (client, http) = sessions_client();
+        client.revoke_authorized_application(42).await.unwrap();
+        assert!(matches!(
+            client.revoke_authorized_application(0).await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(
+            requests.len(),
+            1,
+            "rejected input never reaches the transport"
+        );
+        assert_eq!(requests[0].method, "DELETE");
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/oauth2/tokens/42"
         );
         assert_eq!(requests[0].body, None);
     }
