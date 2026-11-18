@@ -4213,6 +4213,52 @@ pub struct AuditLogPageView {
     pub entries: Vec<AuditLogEntryView>,
     pub users: Vec<AccountUser>,
 }
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ActivityEmojiView {
+    pub name: String,
+    pub id: Option<String>,
+    pub animated: Option<bool>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ActivityAssetsView {
+    pub large_image: Option<String>,
+    pub large_text: Option<String>,
+    pub small_image: Option<String>,
+    pub small_text: Option<String>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ActivityTimestampsView {
+    /// Milliseconds since the Unix epoch.
+    pub start: Option<u64>,
+    pub end: Option<u64>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ActivityPartyView {
+    pub id: Option<String>,
+    pub current: Option<u64>,
+    pub max: Option<u64>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ActivityButtonView {
+    pub label: String,
+    pub url: String,
+}
+/// One activity with the full Rich Presence payload. `text` is the same one-line
+/// summary `AccountUser.activities` carries, so both lists stay index-aligned.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ActivityView {
+    pub text: String,
+    pub kind: Option<u64>,
+    pub name: Option<String>,
+    pub state: Option<String>,
+    pub details: Option<String>,
+    pub url: Option<String>,
+    pub emoji: Option<ActivityEmojiView>,
+    pub assets: Option<ActivityAssetsView>,
+    pub timestamps: Option<ActivityTimestampsView>,
+    pub party: Option<ActivityPartyView>,
+    pub buttons: Vec<ActivityButtonView>,
+}
 #[derive(Clone, uniffi::Record)]
 pub struct AccountUser {
     pub id: u64,
@@ -4222,6 +4268,8 @@ pub struct AccountUser {
     pub avatar_url: Option<String>,
     pub status: Option<String>,
     pub activities: Vec<String>,
+    /// The same activities as `activities`, with images, timers, party and buttons.
+    pub activity_views: Vec<ActivityView>,
 }
 impl From<pc_model::User> for AccountUser {
     fn from(v: pc_model::User) -> Self {
@@ -4233,6 +4281,7 @@ impl From<pc_model::User> for AccountUser {
             avatar_url: avatar_url(v.id.0, v.avatar.as_deref()),
             status: None,
             activities: vec![],
+            activity_views: vec![],
         }
     }
 }
@@ -4667,21 +4716,61 @@ fn project_user(user: &pc_account::User) -> Option<AccountUser> {
         bot: user.bot.unwrap_or(false),
         avatar_url: avatar_url(id, user.avatar.as_deref()),
         status: user.status.clone(),
-        activities: user
+        activities: user.activities.iter().filter_map(activity_text).collect(),
+        activity_views: user
             .activities
             .iter()
-            .filter_map(|a| {
-                let text = if a.kind == Some(4) {
-                    a.state.clone()
-                } else {
-                    a.name.as_ref().map(|name| match a.kind {
-                        Some(2) => format!("Listening to {name}"),
-                        Some(3) => format!("Watching {name}"),
-                        Some(0) => format!("Playing {name}"),
-                        _ => name.clone(),
-                    })
-                };
-                text.filter(|v| !v.is_empty())
+            .filter_map(project_activity)
+            .collect(),
+    })
+}
+fn activity_text(a: &pc_account::Activity) -> Option<String> {
+    let text = if a.kind == Some(4) {
+        a.state.clone()
+    } else {
+        a.name.as_ref().map(|name| match a.kind {
+            Some(2) => format!("Listening to {name}"),
+            Some(3) => format!("Watching {name}"),
+            Some(0) => format!("Playing {name}"),
+            _ => name.clone(),
+        })
+    };
+    text.filter(|v| !v.is_empty())
+}
+fn project_activity(a: &pc_account::Activity) -> Option<ActivityView> {
+    Some(ActivityView {
+        text: activity_text(a)?,
+        kind: a.kind,
+        name: a.name.clone(),
+        state: a.state.clone(),
+        details: a.details.clone(),
+        url: a.url.clone(),
+        emoji: a.emoji.as_ref().map(|e| ActivityEmojiView {
+            name: e.name.clone(),
+            id: e.id.clone(),
+            animated: e.animated,
+        }),
+        assets: a.assets.as_ref().map(|x| ActivityAssetsView {
+            large_image: x.large_image.clone(),
+            large_text: x.large_text.clone(),
+            small_image: x.small_image.clone(),
+            small_text: x.small_text.clone(),
+        }),
+        timestamps: a.timestamps.as_ref().map(|x| ActivityTimestampsView {
+            start: x.start,
+            end: x.end,
+        }),
+        party: a.party.as_ref().map(|x| ActivityPartyView {
+            id: x.id.clone(),
+            current: x.current,
+            max: x.max,
+        }),
+        buttons: a
+            .buttons
+            .iter()
+            .map(|b| ActivityButtonView {
+                label: b.label.clone(),
+                url: b.url.clone(),
             })
             .collect(),
     })
@@ -6961,6 +7050,73 @@ mod tests {
         assert_eq!(
             snapshot.private_channels[0].recipients[0].activities,
             vec!["Playing Game"]
+        );
+    }
+    #[test]
+    fn activity_projection_carries_every_rich_presence_field() {
+        let state = pc_account::AccountState::default();
+        state.apply_ready(serde_json::json!({"user":{"id":"1","username":"me"},"users":[{"id":"2","username":"friend"}],"private_channels":[{"id":"4","type":1,"recipient_ids":["2"]}],"merged_presences":{"friends":[{"user_id":"2","status":"online","activities":[{"type":1,"name":"Stream","state":"In game","details":"Ranked","url":"https://twitch.tv/example","emoji":{"name":"wave","id":"9","animated":true},"assets":{"large_image":"big","large_text":"Big","small_image":"small","small_text":"Small"},"timestamps":{"start":1700000000000u64,"end":1700000600000u64},"party":{"id":"p1","size":[2,5]},"buttons":[{"label":"Join","url":"https://example.com/join"}]}]}]}})).unwrap();
+        let snapshot = project_account(&state.snapshot());
+        let user = &snapshot.private_channels[0].recipients[0];
+        assert_eq!(user.activities, vec!["Stream"]);
+        assert_eq!(
+            user.activity_views,
+            vec![ActivityView {
+                text: "Stream".into(),
+                kind: Some(1),
+                name: Some("Stream".into()),
+                state: Some("In game".into()),
+                details: Some("Ranked".into()),
+                url: Some("https://twitch.tv/example".into()),
+                emoji: Some(ActivityEmojiView {
+                    name: "wave".into(),
+                    id: Some("9".into()),
+                    animated: Some(true),
+                }),
+                assets: Some(ActivityAssetsView {
+                    large_image: Some("big".into()),
+                    large_text: Some("Big".into()),
+                    small_image: Some("small".into()),
+                    small_text: Some("Small".into()),
+                }),
+                timestamps: Some(ActivityTimestampsView {
+                    start: Some(1_700_000_000_000),
+                    end: Some(1_700_000_600_000),
+                }),
+                party: Some(ActivityPartyView {
+                    id: Some("p1".into()),
+                    current: Some(2),
+                    max: Some(5),
+                }),
+                buttons: vec![ActivityButtonView {
+                    label: "Join".into(),
+                    url: "https://example.com/join".into(),
+                }],
+            }]
+        );
+    }
+    #[test]
+    fn activity_projection_keeps_an_activity_without_rich_presence_fields() {
+        let state = pc_account::AccountState::default();
+        state.apply_ready(serde_json::json!({"user":{"id":"1","username":"me"},"users":[{"id":"2","username":"friend"}],"private_channels":[{"id":"4","type":1,"recipient_ids":["2"]}],"merged_presences":{"friends":[{"user_id":"2","status":"online","activities":[{"type":0,"name":"Game"}]}]}})).unwrap();
+        let snapshot = project_account(&state.snapshot());
+        let user = &snapshot.private_channels[0].recipients[0];
+        assert_eq!(user.activities, vec!["Playing Game"]);
+        assert_eq!(
+            user.activity_views,
+            vec![ActivityView {
+                text: "Playing Game".into(),
+                kind: Some(0),
+                name: Some("Game".into()),
+                state: None,
+                details: None,
+                url: None,
+                emoji: None,
+                assets: None,
+                timestamps: None,
+                party: None,
+                buttons: vec![],
+            }]
         );
     }
     #[tokio::test]
