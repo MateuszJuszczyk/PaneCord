@@ -27,7 +27,11 @@ struct VoiceConnectionPanel: View {
                         ForEach(voice.participants) { participant in
                             HStack(spacing: 4) {
                                 Text(name(participant.user)).font(.system(size: 11)).lineLimit(1)
+                                    .overlay { if participant.speaking { speakingRing } }
                                 Spacer(minLength: 0)
+                                if participant.speakingSoundboard {
+                                    flag("music.note", "Playing a soundboard sound", accent: true)
+                                }
                                 if participant.suppressed { flag("speaker.zzz.fill", "Suppressed") }
                                 if participant.muted { flag("mic.slash.fill", "Server muted") }
                                 if participant.deafened { flag("speaker.slash.fill", "Server deafened") }
@@ -51,8 +55,15 @@ struct VoiceConnectionPanel: View {
     private func name(_ user: Snowflake) -> String {
         model.member(user)?.displayName ?? model.knownUser(user)?.displayName ?? String(user)
     }
-    private func flag(_ symbol: String, _ label: String) -> some View {
-        Image(systemName: symbol).font(.system(size: 10)).foregroundStyle(.secondary)
+    /// The speaking ring is drawn outside the name's bounds, so a row keeps its height as people
+    /// start and stop talking.
+    private var speakingRing: some View {
+        Capsule().strokeBorder(Color.accentColor, lineWidth: 1).padding(-3)
+            .accessibilityElement().accessibilityLabel("Speaking")
+    }
+    private func flag(_ symbol: String, _ label: String, accent: Bool = false) -> some View {
+        Image(systemName: symbol).font(.system(size: 10))
+            .foregroundStyle(accent ? Color.accentColor : Color.secondary)
             .help(label).accessibilityLabel(label)
     }
     private func status(_ phase: String) -> String {

@@ -25,6 +25,8 @@ extension VoiceAudioEngine: VoiceAudioDevice {}
     private(set) var participants: [VoiceParticipant] = []
     var isActive: Bool { channel != nil }
     var isAvailable: Bool { service != nil }
+    /// Whether the roster timer is running. Exposed so a test can observe the timer lifecycle.
+    var isPollingParticipants: Bool { participantsTimer != nil }
 
     @ObservationIgnored private let service: (any VoiceClientService)?
     @ObservationIgnored private let permission: @Sendable () async -> Bool
@@ -36,6 +38,7 @@ extension VoiceAudioEngine: VoiceAudioDevice {}
     @ObservationIgnored private var playbackTask: Task<Void, Never>?
     @ObservationIgnored private var leaveTask: Task<Void, Never>?
     @ObservationIgnored private var participantsTask: Task<Void, Never>?
+    @ObservationIgnored private var participantsTimer: Task<Void, Never>?
     @ObservationIgnored private var guild: UInt64?
     @ObservationIgnored private var ticket = UUID()
     @ObservationIgnored nonisolated(unsafe) private var deviceObserver: NSObjectProtocol?
@@ -80,6 +83,7 @@ extension VoiceAudioEngine: VoiceAudioDevice {}
                 guard ticket == id, !Task.isCancelled else { return }
                 phase = "connecting"
                 refreshParticipants()
+                startParticipantsTimer()
                 var audioGeneration: UInt64?
                 while !Task.isCancelled, ticket == id {
                     let state = await service.voiceState()
@@ -145,6 +149,7 @@ extension VoiceAudioEngine: VoiceAudioDevice {}
 
     func stop(sendLeave: Bool = true) {
         ticket = UUID(); task?.cancel(); task = nil
+        participantsTimer?.cancel(); participantsTimer = nil
         playbackTask?.cancel(); playbackTask = nil
         captureContinuation?.finish(); captureContinuation = nil
         captureTask?.cancel(); captureTask = nil
@@ -164,6 +169,19 @@ extension VoiceAudioEngine: VoiceAudioDevice {}
             guard let list = try? await service.voiceParticipants(guild: guild, channel: channel) else { return }
             guard let self, self.ticket == id, self.channel == channel else { return }
             self.participants = list
+        }
+    }
+    /// Polls the roster so the speaking indicator follows the gateway. The timer is cancelled by
+    /// `stop()`, and a failed refresh leaves it running on the previous list.
+    private func startParticipantsTimer() {
+        participantsTimer?.cancel()
+        let id = ticket
+        participantsTimer = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, let self, self.ticket == id, self.isActive else { return }
+                self.refreshParticipants()
+            }
         }
     }
     /// Re-applies a changed selection to the running engine. A failed switch keeps the previous device.

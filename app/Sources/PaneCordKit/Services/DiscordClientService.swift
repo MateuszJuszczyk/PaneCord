@@ -163,11 +163,17 @@ public struct VoiceParticipant: Identifiable, Equatable, Sendable {
     public var selfMuted: Bool
     public var selfDeafened: Bool
     public var suppressed: Bool
+    /// Microphone activity reported by the gateway's speaking opcode.
+    public var speaking: Bool
+    /// Soundboard activity reported by the gateway's speaking opcode.
+    public var speakingSoundboard: Bool
     public var id: Snowflake { user }
     public init(user: Snowflake, muted: Bool = false, deafened: Bool = false,
-                selfMuted: Bool = false, selfDeafened: Bool = false, suppressed: Bool = false) {
+                selfMuted: Bool = false, selfDeafened: Bool = false, suppressed: Bool = false,
+                speaking: Bool = false, speakingSoundboard: Bool = false) {
         self.user = user; self.muted = muted; self.deafened = deafened
         self.selfMuted = selfMuted; self.selfDeafened = selfDeafened; self.suppressed = suppressed
+        self.speaking = speaking; self.speakingSoundboard = speakingSoundboard
     }
 }
 
