@@ -4912,6 +4912,8 @@ pub struct AccountProjection {
     pub guilds: Vec<AccountGuild>,
     pub folders: Vec<AccountFolder>,
     pub private_channels: Vec<AccountChannel>,
+    /// Applications the account has commands for, sorted ascending.
+    pub application_ids: Vec<u64>,
 }
 fn project_account(snapshot: &pc_account::AccountSnapshot) -> AccountProjection {
     let guilds =
@@ -4987,6 +4989,7 @@ fn project_account(snapshot: &pc_account::AccountSnapshot) -> AccountProjection 
         guilds,
         folders,
         private_channels,
+        application_ids: snapshot.application_ids(),
     }
 }
 
@@ -7252,6 +7255,27 @@ mod tests {
             snapshot.private_channels[0].recipients[0].activities,
             vec!["Playing Game"]
         );
+    }
+    #[test]
+    fn account_projection_carries_application_ids() {
+        let state = pc_account::AccountState::default();
+        state
+            .apply_ready(serde_json::json!({"user":{"id":"1"},"application":{"id":"9"}}))
+            .unwrap();
+        state
+            .apply_dispatch(
+                "APPLICATION_COMMAND_INDEX_UPDATE",
+                serde_json::json!({"application_id":"5"}),
+            )
+            .unwrap();
+        state
+            .apply_dispatch(
+                "GUILD_APPLICATION_COMMAND_UPDATE",
+                serde_json::json!({"guild_id":"3","application_id":"7","id":"8"}),
+            )
+            .unwrap();
+        let snapshot = project_account(&state.snapshot());
+        assert_eq!(snapshot.application_ids, vec![5, 7, 9]);
     }
     #[test]
     fn activity_projection_carries_every_rich_presence_field() {
