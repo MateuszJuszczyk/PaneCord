@@ -305,7 +305,33 @@ public actor CoreDiscordClient: DiscordClientService {
     nonisolated public static func user(_ value: AccountUser) -> User {
         User(id: value.id, username: value.username, displayName: value.displayName, avatarHue: 0,
              status: value.status.flatMap(PresenceStatus.init(rawValue:)) ?? (value.status == "invisible" ? .offline : .unknown),
-             isBot: value.bot, avatarURL: value.avatarUrl.flatMap(URL.init(string:)), activities: value.activities)
+             isBot: value.bot, avatarURL: value.avatarUrl.flatMap(URL.init(string:)), activities: value.activities,
+             richActivities: richActivities(value.activityViews))
+    }
+    /// An activity asset is a CDN URL when the core could resolve one and a bare hash
+    /// otherwise; a hash has no host, so it falls back to the placeholder.
+    nonisolated static func activityURL(_ value: String?) -> URL? {
+        guard let value, let url = URL(string: value), let scheme = url.scheme?.lowercased(),
+              scheme == "https" || scheme == "http", url.host != nil else { return nil }
+        return url
+    }
+    /// Custom statuses are dropped: they are a status line, not a presence.
+    nonisolated static func richActivities(_ values: [ActivityView]) -> [RichActivity] {
+        values.compactMap { value in
+            guard value.kind != RichActivity.customStatusKind else { return nil }
+            return RichActivity(
+                kind: value.kind, name: value.name, state: value.state, details: value.details,
+                url: activityURL(value.url), emojiName: value.emoji?.name,
+                largeImage: activityURL(value.assets?.largeImage), largeText: value.assets?.largeText,
+                smallImage: activityURL(value.assets?.smallImage), smallText: value.assets?.smallText,
+                start: value.timestamps?.start.map { date(Int64(clamping: $0)) },
+                end: value.timestamps?.end.map { date(Int64(clamping: $0)) },
+                partyCurrent: value.party?.current.map { Int(clamping: $0) },
+                partyMax: value.party?.max.map { Int(clamping: $0) },
+                buttons: value.buttons.compactMap { button in
+                    activityURL(button.url).map { RichActivityButton(label: button.label, url: $0) }
+                })
+        }
     }
     nonisolated public static func message(_ value: MessageView) -> Message {
         let author = User(id: value.author.id, username: value.author.username, displayName: value.author.displayName, avatarHue: 0,

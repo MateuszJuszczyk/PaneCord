@@ -38,7 +38,7 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         self.now = now
         self.messagesPerChannel = messagesPerChannel
         self.latency = latency
-        self.world = World(seed: seed)
+        self.world = World(seed: seed, now: now)
         MediaPipeline.mockSchemeEnabled = true
     }
 
@@ -1218,17 +1218,27 @@ extension MockDiscordClient {
         /// Who talks in a channel (guild members or DM recipients + me).
         let participants: [Snowflake: [User]]
 
-        init(seed: UInt64) {
+        init(seed: UInt64, now: Date) {
             var rng = SeededRandom(seed: seed)
             var nextID: Snowflake = 1_000_000_000_000
             func id() -> Snowflake { nextID += 1_000 + 7; return nextID }
 
             let me = User(id: id(), username: "jordan", displayName: "Jordan Lee", avatarHue: 0.62, status: .online)
             let statuses: [PresenceStatus] = [.online, .online, .online, .idle, .dnd, .offline, .offline]
-            let users = MockCorpus.people.map { handle, name in
+            var users = MockCorpus.people.map { handle, name in
                 User(id: id(), username: handle, displayName: name, avatarHue: Double(rng.int(0...359)) / 360,
                      status: handle == "glassbot" ? .online : rng.pick(statuses), isBot: handle == "glassbot")
             }
+            // One member carries a full Rich Presence payload and one a bare activity, so the
+            // profile card and the member row both have something to show.
+            users[0].activities = ["Playing PaneCord"]
+            users[0].richActivities = [RichActivity(
+                kind: 0, name: "PaneCord", state: "In the Lounge", details: "Rendering the timeline",
+                largeImage: MockMedia.url("image", "activity-panecord", ["w": "512", "h": "512", "hue": "0.58", "style": "abstract"]),
+                largeText: "PaneCord", start: now.addingTimeInterval(-5_040), partyCurrent: 2, partyMax: 5,
+                buttons: [RichActivityButton(label: "Join server", url: URL(string: "https://discord.gg/panecord")!)])]
+            users[1].activities = ["Playing Rust"]
+            users[1].richActivities = [RichActivity(kind: 0, name: "Rust")]
             self.me = me
             self.users = users
 

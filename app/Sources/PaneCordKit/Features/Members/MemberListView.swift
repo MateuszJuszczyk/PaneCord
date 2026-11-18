@@ -140,6 +140,10 @@ private struct MemberRow: View {
                 if member.user.status == .dnd {
                     Text(member.user.status.label).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                 }
+                if let activity = member.user.richActivities.first?.name, !activity.isEmpty {
+                    Text(activity).font(.system(size: 11)).foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.tail)
+                }
                 if let notice = timeoutNotice {
                     Text(notice).font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1)
                 } else if let until = member.timeoutUntil, until > Date() {

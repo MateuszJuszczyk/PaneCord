@@ -1,0 +1,92 @@
+import Foundation
+
+/// One Rich Presence activity. `kind` is Discord's activity type: 0 playing, 2 listening,
+/// 3 watching, 4 custom status. A custom status is a status line, not a presence, so it
+/// never reaches this type.
+public struct RichActivity: Hashable, Sendable {
+    public var kind: UInt64?
+    public var name: String?
+    public var state: String?
+    public var details: String?
+    /// Stream or external link the activity points at.
+    public var url: URL?
+    public var emojiName: String?
+    public var largeImage: URL?
+    public var largeText: String?
+    public var smallImage: URL?
+    public var smallText: String?
+    public var start: Date?
+    public var end: Date?
+    public var partyCurrent: Int?
+    public var partyMax: Int?
+    public var buttons: [RichActivityButton]
+
+    public static let customStatusKind: UInt64 = 4
+
+    public init(kind: UInt64? = nil, name: String? = nil, state: String? = nil, details: String? = nil,
+                url: URL? = nil, emojiName: String? = nil, largeImage: URL? = nil, largeText: String? = nil,
+                smallImage: URL? = nil, smallText: String? = nil, start: Date? = nil, end: Date? = nil,
+                partyCurrent: Int? = nil, partyMax: Int? = nil, buttons: [RichActivityButton] = []) {
+        self.kind = kind; self.name = name; self.state = state; self.details = details
+        self.url = url; self.emojiName = emojiName
+        self.largeImage = largeImage; self.largeText = largeText
+        self.smallImage = smallImage; self.smallText = smallText
+        self.start = start; self.end = end
+        self.partyCurrent = partyCurrent; self.partyMax = partyMax
+        self.buttons = buttons
+    }
+
+    /// The one-line summary the core also puts in `User.activities`, so the profile card can
+    /// skip a plain line that a block already covers.
+    public var summary: String? {
+        let text: String?
+        if kind == Self.customStatusKind {
+            text = state
+        } else if let name {
+            if kind == 2 { text = "Listening to \(name)" }
+            else if kind == 3 { text = "Watching \(name)" }
+            else if kind == 0 { text = "Playing \(name)" }
+            else { text = name }
+        } else {
+            text = nil
+        }
+        guard let text, !text.isEmpty else { return nil }
+        return text
+    }
+
+    /// Elapsed time for a running activity, time left for one with a future end, and
+    /// `Ended` once the end has passed. Nil when the activity carries no start.
+    public static func timerText(start: Date?, end: Date?, now: Date) -> String? {
+        guard let start else { return nil }
+        if let end {
+            let remaining = end.timeIntervalSince(now)
+            return remaining > 0 ? "\(clock(remaining)) left" : "Ended"
+        }
+        return "\(clock(now.timeIntervalSince(start))) elapsed"
+    }
+
+    /// `2 of 5` when the party reports both its size and its cap.
+    public var partyText: String? {
+        guard let partyCurrent, let partyMax else { return nil }
+        return "\(partyCurrent) of \(partyMax)"
+    }
+
+    /// Hours are dropped below an hour, so a short session reads `04:12` rather than `00:04:12`.
+    private static func clock(_ seconds: TimeInterval) -> String {
+        let total = Int(max(0, seconds))
+        let (hours, minutes, secs) = (total / 3600, (total % 3600) / 60, total % 60)
+        return hours > 0 ? String(format: "%02d:%02d:%02d", hours, minutes, secs)
+                         : String(format: "%02d:%02d", minutes, secs)
+    }
+}
+
+public struct RichActivityButton: Hashable, Sendable, Identifiable {
+    public var label: String
+    public var url: URL
+
+    public var id: String { "\(label)|\(url.absoluteString)" }
+
+    public init(label: String, url: URL) {
+        self.label = label; self.url = url
+    }
+}
