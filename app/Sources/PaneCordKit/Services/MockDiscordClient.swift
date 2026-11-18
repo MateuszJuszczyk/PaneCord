@@ -496,14 +496,16 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         return applyingVoiceState(member)
     }
     /// Voice occupancy per channel. The first voice channel of every guild starts with two
-    /// participants so the panel has something to show; the join and leave helpers mutate it.
+    /// participants so the panel has something to show; one is speaking and one is playing a
+    /// soundboard sound, and the join, leave and speaking helpers mutate it.
     private var voiceOccupancy: [Snowflake: [VoiceParticipant]] = [:]
     private func seededVoiceOccupancy(_ channel: Snowflake) -> [VoiceParticipant] {
         guard world.users.count >= 2,
               let guild = world.channels.first(where: { $0.value.contains { $0.id == channel && $0.kind == .voice } })?.key,
               world.channels[guild]?.first(where: { $0.kind == .voice })?.id == channel else { return [] }
-        return [VoiceParticipant(user: world.users[0].id, muted: true),
-                VoiceParticipant(user: world.users[1].id, selfMuted: true, selfDeafened: true)]
+        return [VoiceParticipant(user: world.users[0].id, muted: true, speaking: true),
+                VoiceParticipant(user: world.users[1].id, selfMuted: true, selfDeafened: true,
+                                 speakingSoundboard: true)]
     }
     private func occupancy(_ channel: Snowflake) -> [VoiceParticipant] {
         voiceOccupancy[channel] ?? seededVoiceOccupancy(channel)
@@ -524,6 +526,17 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     /// Simulates a member leaving the channel, so a test can watch the list shrink.
     func mockLeaveVoice(channel: Snowflake, user: Snowflake) {
         voiceOccupancy[channel] = occupancy(channel).filter { $0.user != user }
+    }
+    /// Simulates the gateway reporting microphone or soundboard activity, so a test can watch
+    /// the speaking indicator change.
+    func mockSetSpeaking(channel: Snowflake, user: Snowflake, speaking: Bool, soundboard: Bool = false) {
+        voiceOccupancy[channel] = occupancy(channel).map { participant in
+            guard participant.user == user else { return participant }
+            var participant = participant
+            participant.speaking = speaking
+            participant.speakingSoundboard = soundboard
+            return participant
+        }
     }
     /// Stage mutations layered over the seeded world, so a start, edit or end stays
     /// observable through `stageInstance`. An ended stage is remembered so the seeded
