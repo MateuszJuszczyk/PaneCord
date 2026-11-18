@@ -2763,6 +2763,73 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// The guild's discovery metadata, or `None` when the guild is not discoverable.
+    pub async fn guild_discovery(
+        &self,
+        guild: u64,
+    ) -> Result<Option<GuildDiscoveryView>, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.guild_discovery(guild)
+                .await
+                .map(|discovery| discovery.map(project_guild_discovery))
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// The discovery categories the guild is listed under.
+    pub async fn guild_discovery_categories(
+        &self,
+        guild: u64,
+    ) -> Result<Vec<DiscoveryCategoryView>, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.guild_discovery_categories(guild)
+                .await
+                .map(|categories| {
+                    categories
+                        .into_iter()
+                        .map(project_discovery_category)
+                        .collect()
+                })
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// The guilds a discovery category lists, with the paging the route accepts.
+    pub async fn discovery_guilds(
+        &self,
+        category: u64,
+        offset: Option<u64>,
+        limit: Option<u64>,
+    ) -> Result<Vec<DiscoveryGuildView>, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.discovery_guilds(category, offset, limit)
+                .await
+                .map(|guilds| guilds.into_iter().map(project_discovery_guild).collect())
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Whether the guild satisfies the requirements to be listed.
+    pub async fn guild_discovery_valid(&self, guild: u64) -> Result<bool, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.guild_discovery_valid(guild)
+                .await
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     /// Read the stage instance of one stage channel, if it is live.
     pub async fn stage_instance(
         &self,
@@ -4162,6 +4229,82 @@ pub(crate) fn project_stage_instance(value: pc_model::StageInstance) -> StageIns
         privacy_level: value.privacy_level,
         discoverable_disabled: value.discoverable_disabled,
         guild_scheduled_event_id: value.guild_scheduled_event_id.map(|id| id.0),
+    }
+}
+/// A guild's discovery metadata. Only the guild id is always present.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct GuildDiscoveryView {
+    pub guild_id: u64,
+    pub primary_category_id: Option<u64>,
+    pub keywords: Vec<String>,
+    pub emoji_discoverable: bool,
+    pub custom_browse_enabled: bool,
+    pub custom_browse_description: Option<String>,
+    pub custom_browse_primary_color: Option<String>,
+    pub custom_browse_secondary_color: Option<String>,
+    pub custom_browse_banner: Option<String>,
+    pub custom_browse_emoji: Option<String>,
+    pub custom_browse_emoji_id: Option<u64>,
+    pub custom_browse_emoji_name: Option<String>,
+    pub custom_browse_emoji_animated: bool,
+}
+pub(crate) fn project_guild_discovery(value: pc_http::GuildDiscovery) -> GuildDiscoveryView {
+    GuildDiscoveryView {
+        guild_id: value.guild_id.0,
+        primary_category_id: value.primary_category_id,
+        keywords: value.keywords,
+        emoji_discoverable: value.emoji_discoverable,
+        custom_browse_enabled: value.custom_browse_enabled,
+        custom_browse_description: value.custom_browse_description,
+        custom_browse_primary_color: value.custom_browse_primary_color,
+        custom_browse_secondary_color: value.custom_browse_secondary_color,
+        custom_browse_banner: value.custom_browse_banner,
+        custom_browse_emoji: value.custom_browse_emoji,
+        custom_browse_emoji_id: value.custom_browse_emoji_id.map(|id| id.0),
+        custom_browse_emoji_name: value.custom_browse_emoji_name,
+        custom_browse_emoji_animated: value.custom_browse_emoji_animated,
+    }
+}
+/// One discovery category. Category ids are small integers, not snowflakes.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct DiscoveryCategoryView {
+    pub id: u64,
+    pub name: String,
+    pub primary: bool,
+}
+pub(crate) fn project_discovery_category(
+    value: pc_http::DiscoveryCategory,
+) -> DiscoveryCategoryView {
+    DiscoveryCategoryView {
+        id: value.id,
+        name: value.name,
+        primary: value.primary,
+    }
+}
+/// One guild as listed by a discovery category.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct DiscoveryGuildView {
+    pub id: u64,
+    pub name: String,
+    pub icon: Option<String>,
+    pub description: Option<String>,
+    pub approximate_member_count: Option<u64>,
+    pub approximate_presence_count: Option<u64>,
+    pub verified: bool,
+    pub partnered: bool,
+    pub primary_category_id: Option<u64>,
+}
+pub(crate) fn project_discovery_guild(value: pc_http::DiscoveryGuild) -> DiscoveryGuildView {
+    DiscoveryGuildView {
+        id: value.id.0,
+        name: value.name,
+        icon: value.icon,
+        description: value.description,
+        approximate_member_count: value.approximate_member_count,
+        approximate_presence_count: value.approximate_presence_count,
+        verified: value.verified,
+        partnered: value.partnered,
+        primary_category_id: value.primary_category_id,
     }
 }
 /// One announcement channel followed into a target channel through a webhook.
@@ -8921,6 +9064,197 @@ mod tests {
             http.requests.lock().unwrap().is_empty(),
             "rejected input never reaches the transport"
         );
+    }
+
+    const GUILD_DISCOVERY: &str = r##"{"guild_id":"5","primary_category_id":1,"keywords":["gaming","friends"],"emoji_discoverability_enabled":true,"custom_browse_enabled":true,"custom_browse_description":"A cozy server","custom_browse_primary_color":"#5865f2","custom_browse_secondary_color":"#57f287","custom_browse_banner":"banner_hash","custom_browse_emoji":"emoji_hash","custom_browse_emoji_id":"9","custom_browse_emoji_name":"wave","custom_browse_emoji_animated":true}"##;
+    const DISCOVERY_CATEGORIES: &str =
+        r#"[{"id":1,"name":"Gaming","is_primary":true},{"id":2,"name":"Music"}]"#;
+    const DISCOVERY_GUILDS: &str = r#"[{"id":"7","name":"Gaming Hub","icon":"icon_hash","description":"Play together","approximate_member_count":1200,"approximate_presence_count":340,"verified":true,"partnered":false,"primary_category_id":1}]"#;
+    struct DiscoveryHttp {
+        requests: std::sync::Mutex<Vec<HttpRequest>>,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for DiscoveryHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            // Guild 6 stands in for a guild that is not discoverable.
+            let (status, body) = if request.url.ends_with("/guilds/6/discovery") {
+                (
+                    404,
+                    r#"{"code":10004,"message":"Unknown Guild"}"#.to_string(),
+                )
+            } else if request.url.ends_with("/discovery/categories") {
+                (200, DISCOVERY_CATEGORIES.to_string())
+            } else if request.url.contains("/discovery/guilds?") {
+                (200, DISCOVERY_GUILDS.to_string())
+            } else if request.url.ends_with("/discovery") {
+                (200, GUILD_DISCOVERY.to_string())
+            } else {
+                (200, "true".to_string())
+            };
+            self.requests.lock().unwrap().push(request);
+            Ok(HttpResponse {
+                status,
+                headers: vec![],
+                body: body.into_bytes(),
+            })
+        }
+    }
+    fn discovery_client() -> (Arc<PaneClient>, Arc<DiscoveryHttp>) {
+        let http = Arc::new(DiscoveryHttp {
+            requests: std::sync::Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        (client, http)
+    }
+    fn expected_guild_discovery() -> GuildDiscoveryView {
+        GuildDiscoveryView {
+            guild_id: 5,
+            primary_category_id: Some(1),
+            keywords: vec!["gaming".into(), "friends".into()],
+            emoji_discoverable: true,
+            custom_browse_enabled: true,
+            custom_browse_description: Some("A cozy server".into()),
+            custom_browse_primary_color: Some("#5865f2".into()),
+            custom_browse_secondary_color: Some("#57f287".into()),
+            custom_browse_banner: Some("banner_hash".into()),
+            custom_browse_emoji: Some("emoji_hash".into()),
+            custom_browse_emoji_id: Some(9),
+            custom_browse_emoji_name: Some("wave".into()),
+            custom_browse_emoji_animated: true,
+        }
+    }
+    #[tokio::test]
+    async fn guild_discovery_projects_the_response_and_maps_404_to_none() {
+        let (client, http) = discovery_client();
+        let discovery = client.guild_discovery(5).await.unwrap();
+        assert_eq!(discovery, Some(expected_guild_discovery()));
+        assert_eq!(client.guild_discovery(6).await.unwrap(), None);
+        assert!(matches!(
+            client.guild_discovery(0).await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(
+            requests.len(),
+            2,
+            "rejected input never reaches the transport"
+        );
+        assert_eq!(requests[0].method, "GET");
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/guilds/5/discovery"
+        );
+        assert_eq!(requests[0].body, None);
+    }
+    #[tokio::test]
+    async fn guild_discovery_categories_projects_the_response() {
+        let (client, http) = discovery_client();
+        let categories = client.guild_discovery_categories(5).await.unwrap();
+        assert_eq!(
+            categories,
+            vec![
+                DiscoveryCategoryView {
+                    id: 1,
+                    name: "Gaming".into(),
+                    primary: true,
+                },
+                DiscoveryCategoryView {
+                    id: 2,
+                    name: "Music".into(),
+                    primary: false,
+                },
+            ]
+        );
+        assert!(matches!(
+            client.guild_discovery_categories(0).await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(
+            requests.len(),
+            1,
+            "rejected input never reaches the transport"
+        );
+        assert_eq!(requests[0].method, "GET");
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/guilds/5/discovery/categories"
+        );
+        assert_eq!(requests[0].body, None);
+    }
+    #[tokio::test]
+    async fn discovery_guilds_projects_the_response() {
+        let (client, http) = discovery_client();
+        let guilds = client
+            .discovery_guilds(1, Some(24), Some(12))
+            .await
+            .unwrap();
+        assert_eq!(
+            guilds,
+            vec![DiscoveryGuildView {
+                id: 7,
+                name: "Gaming Hub".into(),
+                icon: Some("icon_hash".into()),
+                description: Some("Play together".into()),
+                approximate_member_count: Some(1200),
+                approximate_presence_count: Some(340),
+                verified: true,
+                partnered: false,
+                primary_category_id: Some(1),
+            }]
+        );
+        assert!(matches!(
+            client.discovery_guilds(0, None, None).await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        assert!(matches!(
+            client.discovery_guilds(1, None, Some(25)).await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(
+            requests.len(),
+            1,
+            "rejected input never reaches the transport"
+        );
+        assert_eq!(requests[0].method, "GET");
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/discovery/guilds?category_id=1&offset=24&limit=12"
+        );
+        assert_eq!(requests[0].body, None);
+    }
+    #[tokio::test]
+    async fn guild_discovery_valid_reads_the_boolean_body() {
+        let (client, http) = discovery_client();
+        assert!(client.guild_discovery_valid(5).await.unwrap());
+        assert!(matches!(
+            client.guild_discovery_valid(0).await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(
+            requests.len(),
+            1,
+            "rejected input never reaches the transport"
+        );
+        assert_eq!(requests[0].method, "GET");
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/guilds/5/discovery/valid-terminal"
+        );
+        assert_eq!(requests[0].body, None);
     }
 }
 
