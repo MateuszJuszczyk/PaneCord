@@ -17,6 +17,8 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     private var messageCache: [Snowflake: [Message]] = [:]
     /// Pinned message ids per channel, layered over the seeded history.
     private var pinnedIDs: [Snowflake: Set<Snowflake>] = [:]
+    /// Announcement channels followed into a target channel, keyed by source channel.
+    private var followedChannels: [Snowflake: FollowedChannel] = [:]
     private var sendSequence: UInt64 = 0
     private var friendOverrides: [Snowflake: UInt64] = [:]
     private var removedFriends: Set<Snowflake> = []
@@ -397,6 +399,29 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         messageCache[channel] = all
         return forwarded
     }
+    public func crosspostMessage(channel: Snowflake, message: Snowflake) async throws -> Message {
+        try await delay()
+        guard channel != 0, message != 0 else { throw DiscordServiceError.unknownChannel }
+        var all = try history(channel)
+        guard let index = all.firstIndex(where: { $0.id == message }) else { throw DiscordServiceError.unknownChannel }
+        all[index].flags |= MessageFlags.crossposted
+        messageCache[channel] = all
+        return all[index]
+    }
+    public func followAnnouncementChannel(channel: Snowflake, webhookChannel: Snowflake) async throws -> FollowedChannel {
+        try await delay()
+        guard channel != 0, webhookChannel != 0, channel != webhookChannel else {
+            throw DiscordServiceError.unknownChannel
+        }
+        guard world.channels.values.contains(where: { $0.contains { $0.id == channel && $0.kind == .announcement } }),
+              world.messageableChannels.contains(webhookChannel) else { throw DiscordServiceError.unknownChannel }
+        let followed = FollowedChannel(channelID: channel,
+                                       webhookID: SnowflakeCodec.make(date: now, sequence: 900_000 + UInt64(followedChannels.count)))
+        followedChannels[channel] = followed
+        return followed
+    }
+    /// The follow the mock recorded for one announcement channel, if any.
+    func mockFollowedChannel(_ channel: Snowflake) -> FollowedChannel? { followedChannels[channel] }
     public func userProfile(user: Snowflake, guild: Snowflake?) async throws -> UserProfile {
         try await delay()
         let known = ([world.me] + world.users + world.dms.flatMap(\.recipients)).first { $0.id == user }

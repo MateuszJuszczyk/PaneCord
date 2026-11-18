@@ -36,6 +36,9 @@ final class RowActions {
     var canPin: (Message) -> Bool = { _ in false }
     var forward: ((Message) -> Void)?
     var canForward: (Message) -> Bool = { _ in true }
+    var publish: ((Message) -> Void)?
+    /// Whether the current user may publish messages in this announcement channel.
+    var canPublish: (Message) -> Bool = { _ in false }
     /// Whether the current user may delete another member's message here.
     var canModerate: (Message) -> Bool = { _ in false }
     var loadProfile: ((Snowflake) async -> UserProfile?)?
@@ -146,6 +149,11 @@ private struct MessageRow: View {
                 Button("Forward", systemImage: "arrowshape.turn.up.right") { actions?.forward?(message) }
                     .disabled(actions == nil || actions?.canForward(message) != true)
                     .help(actions == nil ? "Not available in this view" : "")
+                if actions?.canPublish(message) == true {
+                    Button("Publish", systemImage: "megaphone") { actions?.publish?(message) }
+                        .disabled(message.isCrossposted || actions?.publish == nil)
+                        .help(message.isCrossposted ? "Already published" : "Publish to every channel that follows this one")
+                }
             }
             if message.author.id == context.meID {
                 if message.delivery == .sent && !message.content.isEmpty {

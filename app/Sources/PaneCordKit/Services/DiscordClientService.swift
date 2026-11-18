@@ -55,6 +55,10 @@ public protocol DiscordClientService: Sendable {
     func sendTyping(channel: Snowflake) async throws
     func setPin(channel: Snowflake, message: Snowflake, pinned: Bool) async throws
     func forwardMessage(_ message: Message, to channel: Snowflake) async throws -> Message
+    /// Publish one announcement message to every channel that follows it.
+    func crosspostMessage(channel: Snowflake, message: Snowflake) async throws -> Message
+    /// Follow one announcement channel into a target channel.
+    func followAnnouncementChannel(channel: Snowflake, webhookChannel: Snowflake) async throws -> FollowedChannel
     func userProfile(user: Snowflake, guild: Snowflake?) async throws -> UserProfile
     func createGroupDM(recipients: [Snowflake]) async throws -> PrivateChannel
     func editGroupDM(channel: Snowflake, name: String?, clearName: Bool, icon: String?, clearIcon: Bool) async throws -> PrivateChannel
@@ -359,6 +363,8 @@ public extension DiscordClientService {
     func sendTyping(channel: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func setPin(channel: Snowflake, message: Snowflake, pinned: Bool) async throws { throw MessageSearchError.notImplemented }
     func forwardMessage(_ message: Message, to channel: Snowflake) async throws -> Message { throw MessageSearchError.notImplemented }
+    func crosspostMessage(channel: Snowflake, message: Snowflake) async throws -> Message { throw MessageSearchError.notImplemented }
+    func followAnnouncementChannel(channel: Snowflake, webhookChannel: Snowflake) async throws -> FollowedChannel { throw MessageSearchError.notImplemented }
     func userProfile(user: Snowflake, guild: Snowflake?) async throws -> UserProfile { throw MessageSearchError.notImplemented }
     func createGroupDM(recipients: [Snowflake]) async throws -> PrivateChannel { throw MessageSearchError.notImplemented }
     func editGroupDM(channel: Snowflake, name: String?, clearName: Bool, icon: String?, clearIcon: Bool) async throws -> PrivateChannel { throw MessageSearchError.notImplemented }
