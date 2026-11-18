@@ -819,6 +819,19 @@ extension CoreDiscordClient {
         guard guild != 0 else { throw DiscordServiceError.unknownChannel }
         return try await client.automodRules(guild: guild).map(Self.autoModRule)
     }
+    public func createAutoModRule(_ draft: AutoModRuleDraft, guild: Snowflake) async throws -> AutoModRule {
+        guard guild != 0 else { throw DiscordServiceError.unknownChannel }
+        return Self.autoModRule(try await client.createAutomodRule(
+            guild: guild, name: draft.name, eventType: draft.eventType.rawValue,
+            triggerType: draft.triggerType.rawValue, keywordFilter: draft.keywords,
+            regexPatterns: draft.regexPatterns, presets: Data(draft.presets.map(\.rawValue)),
+            allowList: draft.allowList,
+            mentionLimit: draft.mentionLimit.map { UInt64(clamping: $0) },
+            blockMessage: draft.blockMessage, alertChannel: draft.alertChannel,
+            timeoutSeconds: draft.timeoutSeconds.map { UInt64(clamping: $0) },
+            exemptRoles: draft.exemptRoles, exemptChannels: draft.exemptChannels,
+            enabled: draft.enabled))
+    }
     public func modifyAutomodRule(guild: Snowflake, rule: Snowflake, enabled: Bool?, name: String?) async throws -> AutoModRule {
         guard guild != 0, rule != 0, enabled != nil || name != nil else { throw DiscordServiceError.unknownChannel }
         return Self.autoModRule(try await client.modifyAutomodRule(guild: guild, rule: rule, enabled: enabled, name: name))
