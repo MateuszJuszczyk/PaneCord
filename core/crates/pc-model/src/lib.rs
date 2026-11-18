@@ -402,6 +402,26 @@ pub struct Sticker {
     #[serde(default)]
     pub guild_id: Option<Snowflake>,
 }
+/// One soundboard sound from `GET /guilds/{id}/soundboard-sounds` or
+/// `GET /soundboard-default-sounds`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SoundboardSound {
+    pub id: Snowflake,
+    #[serde(default)]
+    pub guild_id: Option<Snowflake>,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub volume: Option<f64>,
+    #[serde(default)]
+    pub emoji_id: Option<Snowflake>,
+    #[serde(default)]
+    pub emoji_name: Option<String>,
+    #[serde(default)]
+    pub available: bool,
+    #[serde(default)]
+    pub user_id: Option<Snowflake>,
+}
 /// One guild AutoModeration rule from `GET /guilds/{id}/auto-moderation/rules`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AutoModRule {
@@ -1323,6 +1343,39 @@ mod tests {
         assert!(minimal.exempt_roles.is_empty());
         assert!(minimal.exempt_channels.is_empty());
         assert!(!minimal.enabled);
+    }
+
+    #[test]
+    fn soundboard_sound_parses_full_and_minimal_payloads() {
+        let full: SoundboardSound = serde_json::from_value(serde_json::json!({
+            "id":"1",
+            "guild_id":"2",
+            "name":"Airhorn",
+            "volume":0.5,
+            "emoji_id":"3",
+            "emoji_name":"📣",
+            "available":true,
+            "user_id":"4"
+        }))
+        .unwrap();
+        assert_eq!(full.id, Snowflake(1));
+        assert_eq!(full.guild_id, Some(Snowflake(2)));
+        assert_eq!(full.name, "Airhorn");
+        assert_eq!(full.volume, Some(0.5));
+        assert_eq!(full.emoji_id, Some(Snowflake(3)));
+        assert_eq!(full.emoji_name.as_deref(), Some("📣"));
+        assert!(full.available);
+        assert_eq!(full.user_id, Some(Snowflake(4)));
+        let minimal: SoundboardSound =
+            serde_json::from_value(serde_json::json!({"id":"1","name":"Bare"})).unwrap();
+        assert_eq!(minimal.id, Snowflake(1));
+        assert_eq!(minimal.name, "Bare");
+        assert_eq!(minimal.guild_id, None);
+        assert_eq!(minimal.volume, None);
+        assert_eq!(minimal.emoji_id, None);
+        assert_eq!(minimal.emoji_name, None);
+        assert!(!minimal.available);
+        assert_eq!(minimal.user_id, None);
     }
 
     #[test]

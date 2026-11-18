@@ -68,6 +68,8 @@ pub enum Error {
     InvalidName,
     #[error("invalid image data")]
     InvalidImage,
+    #[error("invalid audio data")]
+    InvalidAudio,
     #[error("invalid channel settings")]
     InvalidChannelSettings,
     #[error("invalid nonce")]
@@ -651,6 +653,40 @@ fn is_single_emoji(tags: &str) -> bool {
     base == 1 || (base == 0 && regional == 2)
 }
 
+/// A soundboard sound name is a single short line.
+fn validate_soundboard_name(name: &str) -> Result<(), Error> {
+    if name.is_empty() || name.chars().count() > 32 || name.chars().any(char::is_control) {
+        return Err(Error::InvalidName);
+    }
+    Ok(())
+}
+
+/// A soundboard sound is an already-encoded `data:audio/<type>;base64,` URI.
+fn validate_soundboard_audio(data: &str) -> Result<(), Error> {
+    let Some(rest) = data.strip_prefix("data:audio/") else {
+        return Err(Error::InvalidAudio);
+    };
+    match rest.split_once(";base64,") {
+        Some((subtype, _)) if !subtype.is_empty() => Ok(()),
+        _ => Err(Error::InvalidAudio),
+    }
+}
+
+/// Discord stores the playback volume as a fraction of full scale.
+fn validate_soundboard_volume(volume: f64) -> Result<(), Error> {
+    if !(0.0..=1.0).contains(&volume) {
+        return Err(Error::InvalidChannelSettings);
+    }
+    Ok(())
+}
+
+fn validate_soundboard_emoji_name(name: &str) -> Result<(), Error> {
+    if name.chars().count() > 64 {
+        return Err(Error::InvalidName);
+    }
+    Ok(())
+}
+
 /// Emoji role allow-list as a JSON array of snowflake strings.
 fn emoji_roles(roles: Vec<u64>) -> Result<serde_json::Value, Error> {
     if roles.contains(&0) {
@@ -1203,6 +1239,121 @@ impl HttpClient {
                 "DELETE",
                 format!("/guilds/{guild}/stickers/{sticker}"),
                 None,
+            )
+            .await?;
+        Ok(())
+    }
+    /// List the sounds the default soundboard offers.
+    pub async fn default_soundboard_sounds(&self) -> Result<Vec<pc_model::SoundboardSound>, Error> {
+        self.request("GET", "/soundboard-default-sounds".into(), None)
+            .await
+    }
+    /// List one guild's soundboard sounds.
+    pub async fn guild_soundboard_sounds(
+        &self,
+        guild: u64,
+    ) -> Result<Vec<pc_model::SoundboardSound>, Error> {
+        validate_id(guild)?;
+        self.request("GET", format!("/guilds/{guild}/soundboard-sounds"), None)
+            .await
+    }
+    /// Create one guild soundboard sound from an already-loaded audio file.
+    pub async fn create_guild_soundboard_sound(
+        &self,
+        guild: u64,
+        name: String,
+        sound: String,
+        volume: Option<f64>,
+        emoji_id: Option<u64>,
+        emoji_name: Option<String>,
+    ) -> Result<pc_model::SoundboardSound, Error> {
+        validate_id(guild)?;
+        validate_soundboard_name(&name)?;
+        validate_soundboard_audio(&sound)?;
+        let mut body = serde_json::Map::new();
+        body.insert("name".into(), name.into());
+        body.insert("sound".into(), sound.into());
+        if let Some(volume) = volume {
+            validate_soundboard_volume(volume)?;
+            body.insert("volume".into(), volume.into());
+        }
+        if let Some(emoji_id) = emoji_id {
+            validate_id(emoji_id)?;
+            body.insert("emoji_id".into(), emoji_id.to_string().into());
+        }
+        if let Some(emoji_name) = emoji_name {
+            validate_soundboard_emoji_name(&emoji_name)?;
+            body.insert("emoji_name".into(), emoji_name.into());
+        }
+        self.request(
+            "POST",
+            format!("/guilds/{guild}/soundboard-sounds"),
+            Some(serde_json::Value::Object(body).to_string().into_bytes()),
+        )
+        .await
+    }
+    /// Modify one guild soundboard sound. At least one field is required.
+    pub async fn modify_guild_soundboard_sound(
+        &self,
+        guild: u64,
+        sound: u64,
+        name: Option<String>,
+        volume: Option<f64>,
+        emoji_id: Option<u64>,
+        emoji_name: Option<String>,
+    ) -> Result<pc_model::SoundboardSound, Error> {
+        validate_id(guild)?;
+        validate_id(sound)?;
+        let mut body = serde_json::Map::new();
+        if let Some(name) = name {
+            validate_soundboard_name(&name)?;
+            body.insert("name".into(), name.into());
+        }
+        if let Some(volume) = volume {
+            validate_soundboard_volume(volume)?;
+            body.insert("volume".into(), volume.into());
+        }
+        if let Some(emoji_id) = emoji_id {
+            validate_id(emoji_id)?;
+            body.insert("emoji_id".into(), emoji_id.to_string().into());
+        }
+        if let Some(emoji_name) = emoji_name {
+            validate_soundboard_emoji_name(&emoji_name)?;
+            body.insert("emoji_name".into(), emoji_name.into());
+        }
+        if body.is_empty() {
+            return Err(Error::InvalidChannelSettings);
+        }
+        self.request(
+            "PATCH",
+            format!("/guilds/{guild}/soundboard-sounds/{sound}"),
+            Some(serde_json::Value::Object(body).to_string().into_bytes()),
+        )
+        .await
+    }
+    /// Delete one guild soundboard sound.
+    pub async fn delete_guild_soundboard_sound(&self, guild: u64, sound: u64) -> Result<(), Error> {
+        validate_id(guild)?;
+        validate_id(sound)?;
+        let _: serde_json::Value = self
+            .request(
+                "DELETE",
+                format!("/guilds/{guild}/soundboard-sounds/{sound}"),
+                None,
+            )
+            .await?;
+        Ok(())
+    }
+    /// Play one sound in a voice channel the caller is connected to.
+    pub async fn send_soundboard_sound(&self, channel: u64, sound: u64) -> Result<(), Error> {
+        validate_id(channel)?;
+        validate_id(sound)?;
+        let body = serde_json::json!({ "sound_id": sound.to_string() });
+        let _: serde_json::Value = self
+            .request(
+                "POST",
+                format!("/channels/{channel}/send-soundboard-sound"),
+                Some(body.to_string().into_bytes()),
             )
             .await?;
         Ok(())
@@ -6261,6 +6412,347 @@ mod protection_tests {
         ));
         assert!(matches!(
             client.delete_automod_rule(5, 0).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(
+            fake.requests.lock().unwrap().is_empty(),
+            "rejected input never reaches the transport"
+        );
+    }
+
+    fn soundboard_sound_payload() -> serde_json::Value {
+        json!({
+            "id":"7",
+            "guild_id":"5",
+            "name":"Airhorn",
+            "volume":0.5,
+            "emoji_id":"8",
+            "emoji_name":"📣",
+            "available":true,
+            "user_id":"1"
+        })
+    }
+
+    #[tokio::test]
+    async fn default_soundboard_sounds_use_expected_wire_contract() {
+        let (client, fake) = client(vec![response(
+            200,
+            json!([soundboard_sound_payload(), {"id":"9","name":"Bare"}]),
+            &[],
+        )]);
+        let sounds = client.default_soundboard_sounds().await.unwrap();
+        assert_eq!(sounds.len(), 2);
+        assert_eq!(sounds[0].id.0, 7);
+        assert_eq!(sounds[0].guild_id, Some(pc_model::Snowflake(5)));
+        assert_eq!(sounds[0].volume, Some(0.5));
+        assert_eq!(sounds[0].emoji_id, Some(pc_model::Snowflake(8)));
+        assert_eq!(sounds[0].emoji_name.as_deref(), Some("📣"));
+        assert!(sounds[0].available);
+        assert_eq!(sounds[0].user_id, Some(pc_model::Snowflake(1)));
+        assert_eq!(sounds[1].name, "Bare");
+        assert_eq!(sounds[1].guild_id, None);
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].1.method, "GET");
+        assert_eq!(
+            requests[0].1.url,
+            "https://discord.com/api/v9/soundboard-default-sounds"
+        );
+        assert_eq!(requests[0].1.body, None);
+    }
+
+    #[tokio::test]
+    async fn guild_soundboard_sounds_use_expected_wire_contract() {
+        let (client, fake) = client(vec![response(
+            200,
+            json!([soundboard_sound_payload()]),
+            &[],
+        )]);
+        let sounds = client.guild_soundboard_sounds(5).await.unwrap();
+        assert_eq!(sounds.len(), 1);
+        assert_eq!(sounds[0].id.0, 7);
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].1.method, "GET");
+        assert_eq!(
+            requests[0].1.url,
+            "https://discord.com/api/v9/guilds/5/soundboard-sounds"
+        );
+        assert_eq!(requests[0].1.body, None);
+    }
+
+    #[tokio::test]
+    async fn create_guild_soundboard_sound_builds_the_expected_body() {
+        let (client, fake) = client(vec![
+            response(200, soundboard_sound_payload(), &[]),
+            response(200, soundboard_sound_payload(), &[]),
+        ]);
+        let full = client
+            .create_guild_soundboard_sound(
+                5,
+                "Airhorn".into(),
+                "data:audio/ogg;base64,AAA".into(),
+                Some(0.5),
+                Some(8),
+                Some("📣".into()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(full.id.0, 7);
+        let bare = client
+            .create_guild_soundboard_sound(
+                5,
+                "Airhorn".into(),
+                "data:audio/ogg;base64,AAA".into(),
+                None,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(bare.id.0, 7);
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        for (index, body) in [
+            json!({
+                "name":"Airhorn",
+                "sound":"data:audio/ogg;base64,AAA",
+                "volume":0.5,
+                "emoji_id":"8",
+                "emoji_name":"📣"
+            }),
+            json!({"name":"Airhorn","sound":"data:audio/ogg;base64,AAA"}),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let request = &requests[index].1;
+            assert_eq!(request.method, "POST");
+            assert_eq!(
+                request.url,
+                "https://discord.com/api/v9/guilds/5/soundboard-sounds"
+            );
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(request.body.as_ref().unwrap())
+                    .unwrap(),
+                body
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn modify_guild_soundboard_sound_builds_the_expected_body() {
+        let (client, fake) = client(vec![
+            response(200, soundboard_sound_payload(), &[]),
+            response(200, soundboard_sound_payload(), &[]),
+        ]);
+        let both = client
+            .modify_guild_soundboard_sound(5, 7, Some("Loud".into()), Some(1.0), None, None)
+            .await
+            .unwrap();
+        assert_eq!(both.id.0, 7);
+        let emoji = client
+            .modify_guild_soundboard_sound(5, 7, None, None, Some(8), Some("📣".into()))
+            .await
+            .unwrap();
+        assert_eq!(emoji.id.0, 7);
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        for (index, body) in [
+            json!({"name":"Loud","volume":1.0}),
+            json!({"emoji_id":"8","emoji_name":"📣"}),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let request = &requests[index].1;
+            assert_eq!(request.method, "PATCH");
+            assert_eq!(
+                request.url,
+                "https://discord.com/api/v9/guilds/5/soundboard-sounds/7"
+            );
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(request.body.as_ref().unwrap())
+                    .unwrap(),
+                body
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn delete_guild_soundboard_sound_uses_expected_wire_contract() {
+        let (client, fake) = client(vec![response(204, json!(null), &[])]);
+        client.delete_guild_soundboard_sound(5, 7).await.unwrap();
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].1.method, "DELETE");
+        assert_eq!(
+            requests[0].1.url,
+            "https://discord.com/api/v9/guilds/5/soundboard-sounds/7"
+        );
+        assert_eq!(requests[0].1.body, None);
+    }
+
+    #[tokio::test]
+    async fn send_soundboard_sound_uses_expected_wire_contract() {
+        let (client, fake) = client(vec![response(204, json!(null), &[])]);
+        client.send_soundboard_sound(10, 7).await.unwrap();
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].1.method, "POST");
+        assert_eq!(
+            requests[0].1.url,
+            "https://discord.com/api/v9/channels/10/send-soundboard-sound"
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].1.body.as_ref().unwrap())
+                .unwrap(),
+            json!({"sound_id":"7"})
+        );
+    }
+
+    #[tokio::test]
+    async fn soundboard_validation_rejects_bad_input() {
+        let (client, fake) = client(vec![]);
+        let audio = || "data:audio/ogg;base64,AAA".to_string();
+        assert!(matches!(
+            client.guild_soundboard_sounds(0).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client
+                .create_guild_soundboard_sound(0, "Airhorn".into(), audio(), None, None, None)
+                .await,
+            Err(Error::InvalidId)
+        ));
+        for bad in [String::new(), "a".repeat(33), "bad\nname".into()] {
+            assert!(
+                matches!(
+                    client
+                        .create_guild_soundboard_sound(5, bad.clone(), audio(), None, None, None)
+                        .await,
+                    Err(Error::InvalidName)
+                ),
+                "{bad:?} must be rejected"
+            );
+            assert!(
+                matches!(
+                    client
+                        .modify_guild_soundboard_sound(5, 7, Some(bad.clone()), None, None, None)
+                        .await,
+                    Err(Error::InvalidName)
+                ),
+                "{bad:?} must be rejected"
+            );
+        }
+        for bad in [
+            String::new(),
+            "data:image/png;base64,AAA".into(),
+            "data:audio/;base64,AAA".into(),
+            "data:audio/ogg,AAA".into(),
+            "AAA".into(),
+        ] {
+            assert!(
+                matches!(
+                    client
+                        .create_guild_soundboard_sound(
+                            5,
+                            "Airhorn".into(),
+                            bad.clone(),
+                            None,
+                            None,
+                            None
+                        )
+                        .await,
+                    Err(Error::InvalidAudio)
+                ),
+                "{bad:?} must be rejected"
+            );
+        }
+        for bad in [-0.1, 1.1, f64::NAN] {
+            assert!(
+                matches!(
+                    client
+                        .create_guild_soundboard_sound(
+                            5,
+                            "Airhorn".into(),
+                            audio(),
+                            Some(bad),
+                            None,
+                            None
+                        )
+                        .await,
+                    Err(Error::InvalidChannelSettings)
+                ),
+                "{bad:?} must be rejected"
+            );
+            assert!(
+                matches!(
+                    client
+                        .modify_guild_soundboard_sound(5, 7, None, Some(bad), None, None)
+                        .await,
+                    Err(Error::InvalidChannelSettings)
+                ),
+                "{bad:?} must be rejected"
+            );
+        }
+        assert!(matches!(
+            client
+                .create_guild_soundboard_sound(5, "Airhorn".into(), audio(), None, Some(0), None)
+                .await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client
+                .create_guild_soundboard_sound(
+                    5,
+                    "Airhorn".into(),
+                    audio(),
+                    None,
+                    None,
+                    Some("e".repeat(65))
+                )
+                .await,
+            Err(Error::InvalidName)
+        ));
+        assert!(matches!(
+            client
+                .modify_guild_soundboard_sound(5, 7, None, None, None, Some("e".repeat(65)))
+                .await,
+            Err(Error::InvalidName)
+        ));
+        assert!(matches!(
+            client
+                .modify_guild_soundboard_sound(0, 7, Some("Loud".into()), None, None, None)
+                .await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client
+                .modify_guild_soundboard_sound(5, 0, Some("Loud".into()), None, None, None)
+                .await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client
+                .modify_guild_soundboard_sound(5, 7, None, None, None, None)
+                .await,
+            Err(Error::InvalidChannelSettings)
+        ));
+        assert!(matches!(
+            client.delete_guild_soundboard_sound(0, 7).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client.delete_guild_soundboard_sound(5, 0).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client.send_soundboard_sound(0, 7).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client.send_soundboard_sound(10, 0).await,
             Err(Error::InvalidId)
         ));
         assert!(
