@@ -2,6 +2,7 @@
 import AudioToolbox
 import CoreAudio
 import Foundation
+import Synchronization
 
 /// Bounded interleaved stereo sample queue. Overflow discards the oldest complete frames.
 final class VoiceSampleQueue: @unchecked Sendable {
@@ -72,6 +73,15 @@ struct VoiceFrameAssembler {
     }
 }
 
+/// Lock-free capture gate shared between the main actor and the input tap.
+final class VoiceCaptureGate: @unchecked Sendable {
+    private let open = Atomic<Bool>(true)
+
+    func set(_ gate: PushToTalkGate) { open.store(gate.forwards, ordering: .relaxed) }
+
+    var isOpen: Bool { open.load(ordering: .relaxed) }
+}
+
 /// Bridges native devices to 48 kHz, interleaved stereo signed 16-bit PCM.
 /// The caller is responsible for microphone permission before starting the engine.
 public final class VoiceAudioEngine: @unchecked Sendable {
@@ -79,6 +89,7 @@ public final class VoiceAudioEngine: @unchecked Sendable {
     private let playback = VoiceSampleQueue(capacity: 48_000 * 2) // one second
     private let captureQueue = DispatchQueue(label: "PaneCord.voice.capture")
     private let stateLock = NSLock()
+    private let captureGate = VoiceCaptureGate()
     private var generation = 0
     private var pendingBuffers = 0
     private var source: AVAudioSourceNode?
@@ -128,9 +139,13 @@ public final class VoiceAudioEngine: @unchecked Sendable {
         guard status == noErr else { throw VoiceAudioError.deviceUnavailable }
     }
 
+    /// Opens or closes capture. The tap reads the flag without locking or allocating.
+    public func setCaptureGate(_ gate: PushToTalkGate) { captureGate.set(gate) }
+
     /// Call start and stop from the same control context.
     public func start() throws {
         guard !engine.isRunning else { return }
+        captureGate.set(PushToTalkGate())
         let input = engine.inputNode
         let inputFormat = input.outputFormat(forBus: 0)
         guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0,
@@ -156,7 +171,9 @@ public final class VoiceAudioEngine: @unchecked Sendable {
         let currentGeneration = generation
         stateLock.unlock()
         let processor = CaptureProcessor(converter: converter, outputFormat: outputFormat, callback: onCapture)
+        let gate = captureGate
         input.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { [weak self] buffer, _ in
+            guard gate.isOpen else { return }
             self?.accept(buffer, generation: currentGeneration, processor: processor)
         }
         do {

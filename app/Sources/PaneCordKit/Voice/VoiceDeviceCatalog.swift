@@ -120,7 +120,8 @@ enum CoreAudioDevices {
     }
 }
 
-/// Applies a selection to the audio units, keeping the last working device when a switch fails.
+/// Applies a selection to the audio units. A device that is gone falls back to the system
+/// default for that direction; the selection itself is left untouched so the next call retries it.
 struct VoiceDeviceApplier {
     private(set) var applied = VoiceDeviceSettings()
     private(set) var lastError: String?
@@ -135,6 +136,15 @@ struct VoiceDeviceApplier {
             do {
                 try setInput(settings.inputUID)
                 next.inputUID = settings.inputUID
+            } catch VoiceAudioError.deviceUnavailable {
+                // The selected device is gone: use the system default and leave the selection
+                // persisted so the next call retries it.
+                if (try? setInput(nil)) != nil {
+                    next.inputUID = nil
+                    failure = "The selected input device is unavailable. Using the system default."
+                } else {
+                    failure = "Could not switch the input device. Keeping the previous one."
+                }
             } catch {
                 failure = "Could not switch the input device. Keeping the previous one."
             }
@@ -143,6 +153,13 @@ struct VoiceDeviceApplier {
             do {
                 try setOutput(settings.outputUID)
                 next.outputUID = settings.outputUID
+            } catch VoiceAudioError.deviceUnavailable {
+                if (try? setOutput(nil)) != nil {
+                    next.outputUID = nil
+                    failure = failure ?? "The selected output device is unavailable. Using the system default."
+                } else {
+                    failure = failure ?? "Could not switch the output device. Keeping the previous one."
+                }
             } catch {
                 failure = failure ?? "Could not switch the output device. Keeping the previous one."
             }

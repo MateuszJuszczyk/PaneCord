@@ -9,6 +9,8 @@ import Observation
     func enqueuePlayback(_ samples: [Int16])
     /// Applies device and volume settings. Returns a message when a device could not be switched.
     func apply(_ settings: VoiceDeviceSettings) -> String?
+    /// Opens or closes capture. A closed gate drops buffers before conversion.
+    func setCaptureGate(_ gate: PushToTalkGate)
     /// The last device switch failure, cleared by a successful apply.
     var deviceError: String? { get }
 }
@@ -31,7 +33,14 @@ extension VoiceAudioEngine: VoiceAudioDevice {}
     @ObservationIgnored private let service: (any VoiceClientService)?
     @ObservationIgnored private let permission: @Sendable () async -> Bool
     @ObservationIgnored private let makeAudio: @MainActor (@escaping @Sendable ([Int16]) -> Void) -> any VoiceAudioDevice
+    @ObservationIgnored private let makeDeviceObserver: @MainActor (@escaping @Sendable () -> Void) -> any VoiceDeviceObserving
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let keyMonitor = PushToTalkKeyMonitor()
     @ObservationIgnored private var audio: (any VoiceAudioDevice)?
+    @ObservationIgnored private var deviceHotPlug: (any VoiceDeviceObserving)?
+    @ObservationIgnored private var inputMode: VoiceInputMode = .voiceActivity
+    @ObservationIgnored private var monitoredKey: String?
+    @ObservationIgnored private var pushToTalkHeld = false
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var captureTask: Task<Void, Never>?
     @ObservationIgnored private var captureContinuation: AsyncStream<[Int16]>.Continuation?
@@ -49,13 +58,21 @@ extension VoiceAudioEngine: VoiceAudioDevice {}
          },
          makeAudio: @escaping @MainActor (@escaping @Sendable ([Int16]) -> Void) -> any VoiceAudioDevice = {
              VoiceAudioEngine(onCapture: $0)
-         }) {
+         },
+         makeDeviceObserver: @escaping @MainActor (@escaping @Sendable () -> Void) -> any VoiceDeviceObserving = {
+             CoreAudioDeviceObserver(onChange: $0)
+         },
+         defaults: UserDefaults = .standard) {
         self.service = service; self.permission = permission; self.makeAudio = makeAudio
+        self.makeDeviceObserver = makeDeviceObserver; self.defaults = defaults
         // A saved selection re-applies to the running engine; a disconnected call picks it up on start.
         deviceObserver = NotificationCenter.default.addObserver(forName: .voiceDeviceSettingsChanged,
                                                                 object: nil,
                                                                 queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.reapplyDeviceSettings() }
+            Task { @MainActor in
+                self?.reapplyDeviceSettings()
+                self?.applyInputMode()
+            }
         }
     }
 
@@ -108,6 +125,8 @@ extension VoiceAudioEngine: VoiceAudioDevice {}
                             let device = makeAudio { samples in continuation.yield(samples) }
                             try device.start(); audio = device; audioGeneration = generation
                             if let message = device.deviceError { self.error = message }
+                            applyInputMode()
+                            startDeviceHotPlug()
                             playbackTask = Task { [weak self] in
                                 while !Task.isCancelled {
                                     guard let samples = await service.receiveVoicePCM(generation: generation) else { return }
@@ -117,6 +136,7 @@ extension VoiceAudioEngine: VoiceAudioDevice {}
                             }
                         }
                     } else {
+                        stopInputMonitoring()
                         audio?.stop(); audio = nil; audioGeneration = nil
                         captureContinuation?.finish(); captureContinuation = nil
                         captureTask?.cancel(); captureTask = nil
@@ -153,6 +173,7 @@ extension VoiceAudioEngine: VoiceAudioDevice {}
         playbackTask?.cancel(); playbackTask = nil
         captureContinuation?.finish(); captureContinuation = nil
         captureTask?.cancel(); captureTask = nil
+        stopInputMonitoring()
         audio?.stop(); audio = nil; channel = nil; guild = nil; phase = "idle"
         refreshParticipants()
         if sendLeave, let service {
@@ -184,10 +205,56 @@ extension VoiceAudioEngine: VoiceAudioDevice {}
             }
         }
     }
-    /// Re-applies a changed selection to the running engine. A failed switch keeps the previous device.
+    /// Re-applies a changed selection to the running engine. A device that is gone falls back to
+    /// the system default and the failure is reported.
     private func reapplyDeviceSettings() {
         guard let audio else { return }
-        if let message = audio.apply(VoiceDeviceSettings.load()) { error = message }
+        if let message = audio.apply(VoiceDeviceSettings.load(from: defaults)) { error = message }
+    }
+    /// Applies the saved input mode to the running engine and starts or stops key monitoring.
+    /// A level change alone leaves the monitors in place.
+    private func applyInputMode() {
+        guard let audio else { return }
+        let settings = VoiceDeviceSettings.load(from: defaults)
+        inputMode = settings.inputMode
+        guard settings.inputMode == .pushToTalk else {
+            keyMonitor.stop()
+            monitoredKey = nil
+            pushToTalkHeld = false
+            audio.setCaptureGate(PushToTalkGate(mode: .voiceActivity))
+            return
+        }
+        guard monitoredKey != settings.pushToTalkKey else { return }
+        monitoredKey = settings.pushToTalkKey
+        pushToTalkHeld = false
+        let note = keyMonitor.start(key: settings.pushToTalkKey) { [weak self] held in
+            self?.setPushToTalkHeld(held)
+        }
+        if let note { error = note }
+        audio.setCaptureGate(PushToTalkGate(mode: .pushToTalk, held: pushToTalkHeld))
+    }
+    /// Forwards a key state change to the engine. Ignored once the mode or the call has changed.
+    private func setPushToTalkHeld(_ held: Bool) {
+        guard inputMode == .pushToTalk, let audio else { return }
+        pushToTalkHeld = held
+        audio.setCaptureGate(PushToTalkGate(mode: .pushToTalk, held: held))
+    }
+    /// Ends key monitoring and closes the gate so a held key cannot leak into the next call.
+    private func stopInputMonitoring() {
+        keyMonitor.stop()
+        monitoredKey = nil
+        pushToTalkHeld = false
+        audio?.setCaptureGate(.closed)
+        deviceHotPlug?.stop(); deviceHotPlug = nil
+    }
+    /// Watches the device list so a reconnected endpoint is picked up mid-call.
+    private func startDeviceHotPlug() {
+        guard deviceHotPlug == nil else { return }
+        let observer = makeDeviceObserver { [weak self] in
+            Task { @MainActor in self?.reapplyDeviceSettings() }
+        }
+        observer.start()
+        deviceHotPlug = observer
     }
     private func fail(_ message: String) {
         stop(); error = message
