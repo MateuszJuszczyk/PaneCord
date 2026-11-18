@@ -2471,6 +2471,115 @@ impl HttpClient {
         .await
     }
 
+    /// Create one AutoModeration rule. A keyword rule needs at least one keyword or
+    /// regex pattern; a mention-spam rule needs a mention limit.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_automod_rule(
+        &self,
+        guild: u64,
+        name: String,
+        event_type: u8,
+        trigger_type: u8,
+        keyword_filter: Vec<String>,
+        regex_patterns: Vec<String>,
+        presets: Vec<u8>,
+        allow_list: Vec<String>,
+        mention_limit: Option<u64>,
+        block_message: bool,
+        alert_channel: Option<u64>,
+        timeout_seconds: Option<u64>,
+        exempt_roles: Vec<u64>,
+        exempt_channels: Vec<u64>,
+        enabled: bool,
+    ) -> Result<pc_model::AutoModRule, Error> {
+        validate_id(guild)?;
+        if let Some(channel) = alert_channel {
+            validate_id(channel)?;
+        }
+        for id in exempt_roles.iter().chain(exempt_channels.iter()) {
+            validate_id(*id)?;
+        }
+        validate_name(&name)?;
+        if !(1..=2).contains(&event_type) {
+            return Err(Error::InvalidChannelSettings);
+        }
+        if !(1..=6).contains(&trigger_type) {
+            return Err(Error::InvalidChannelSettings);
+        }
+        if trigger_type == 1 && keyword_filter.is_empty() && regex_patterns.is_empty() {
+            return Err(Error::InvalidChannelSettings);
+        }
+        if trigger_type == 5 && !mention_limit.is_some_and(|limit| (1..=100).contains(&limit)) {
+            return Err(Error::InvalidChannelSettings);
+        }
+        if keyword_filter
+            .iter()
+            .any(|keyword| keyword.chars().count() > 60)
+            || regex_patterns
+                .iter()
+                .any(|pattern| pattern.chars().count() > 260)
+            || allow_list.iter().any(|entry| entry.chars().count() > 60)
+        {
+            return Err(Error::InvalidName);
+        }
+        if let Some(seconds) = timeout_seconds
+            && !(60..=2_419_200).contains(&seconds)
+        {
+            return Err(Error::InvalidTimeout);
+        }
+        if !block_message && alert_channel.is_none() && timeout_seconds.is_none() {
+            return Err(Error::InvalidChannelSettings);
+        }
+        let mut trigger_metadata = serde_json::Map::new();
+        if !keyword_filter.is_empty() {
+            trigger_metadata.insert("keyword_filter".into(), keyword_filter.into());
+        }
+        if !regex_patterns.is_empty() {
+            trigger_metadata.insert("regex_patterns".into(), regex_patterns.into());
+        }
+        if !presets.is_empty() {
+            trigger_metadata.insert("presets".into(), presets.into());
+        }
+        if !allow_list.is_empty() {
+            trigger_metadata.insert("allow_list".into(), allow_list.into());
+        }
+        if let Some(limit) = mention_limit {
+            trigger_metadata.insert("mention_total_limit".into(), limit.into());
+        }
+        let mut actions = Vec::new();
+        if block_message {
+            actions.push(serde_json::json!({ "type": 1 }));
+        }
+        if let Some(channel) = alert_channel {
+            actions.push(serde_json::json!({
+                "type": 2,
+                "metadata": { "channel_id": channel.to_string() },
+            }));
+        }
+        if let Some(seconds) = timeout_seconds {
+            actions.push(serde_json::json!({
+                "type": 3,
+                "metadata": { "duration_seconds": seconds },
+            }));
+        }
+        let body = serde_json::json!({
+            "name": name,
+            "event_type": event_type,
+            "trigger_type": trigger_type,
+            "trigger_metadata": serde_json::Value::Object(trigger_metadata),
+            "actions": actions,
+            "enabled": enabled,
+            "exempt_roles": exempt_roles.iter().map(u64::to_string).collect::<Vec<_>>(),
+            "exempt_channels": exempt_channels.iter().map(u64::to_string).collect::<Vec<_>>(),
+        });
+        self.request(
+            "POST",
+            format!("/guilds/{guild}/auto-moderation/rules"),
+            Some(body.to_string().into_bytes()),
+        )
+        .await
+    }
+
     /// Enable or disable one rule, and optionally rename it. At least one field is required.
     pub async fn modify_automod_rule(
         &self,
@@ -6546,6 +6655,514 @@ mod protection_tests {
             "https://discord.com/api/v9/guilds/5/auto-moderation/rules"
         );
         assert_eq!(requests[0].1.body, None);
+    }
+
+    #[tokio::test]
+    async fn create_automod_rule_builds_the_expected_keyword_body() {
+        let (client, fake) = client(vec![response(200, automod_rule_payload(), &[])]);
+        let rule = client
+            .create_automod_rule(
+                5,
+                "No spam".into(),
+                1,
+                1,
+                vec!["bad".into()],
+                vec![],
+                vec![],
+                vec![],
+                None,
+                true,
+                Some(9),
+                None,
+                vec![8],
+                vec![9],
+                true,
+            )
+            .await
+            .unwrap();
+        assert_eq!(rule.id.0, 7);
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].1.method, "POST");
+        assert_eq!(
+            requests[0].1.url,
+            "https://discord.com/api/v9/guilds/5/auto-moderation/rules"
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].1.body.as_ref().unwrap())
+                .unwrap(),
+            json!({
+                "name":"No spam",
+                "event_type":1,
+                "trigger_type":1,
+                "trigger_metadata":{"keyword_filter":["bad"]},
+                "actions":[{"type":1},{"type":2,"metadata":{"channel_id":"9"}}],
+                "enabled":true,
+                "exempt_roles":["8"],
+                "exempt_channels":["9"]
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn create_automod_rule_builds_the_expected_mention_spam_body() {
+        let (client, fake) = client(vec![response(200, automod_rule_payload(), &[])]);
+        let rule = client
+            .create_automod_rule(
+                5,
+                "Too many mentions".into(),
+                1,
+                5,
+                vec![],
+                vec![],
+                vec![],
+                vec![],
+                Some(3),
+                false,
+                None,
+                Some(60),
+                vec![],
+                vec![],
+                false,
+            )
+            .await
+            .unwrap();
+        assert_eq!(rule.id.0, 7);
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].1.method, "POST");
+        assert_eq!(
+            requests[0].1.url,
+            "https://discord.com/api/v9/guilds/5/auto-moderation/rules"
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].1.body.as_ref().unwrap())
+                .unwrap(),
+            json!({
+                "name":"Too many mentions",
+                "event_type":1,
+                "trigger_type":5,
+                "trigger_metadata":{"mention_total_limit":3},
+                "actions":[{"type":3,"metadata":{"duration_seconds":60}}],
+                "enabled":false,
+                "exempt_roles":[],
+                "exempt_channels":[]
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn create_automod_rule_rejects_zero_ids() {
+        let (client, fake) = client(vec![]);
+        assert!(matches!(
+            client
+                .create_automod_rule(
+                    0,
+                    "No spam".into(),
+                    1,
+                    1,
+                    vec!["bad".into()],
+                    vec![],
+                    vec![],
+                    vec![],
+                    None,
+                    true,
+                    Some(9),
+                    None,
+                    vec![8],
+                    vec![9],
+                    true,
+                )
+                .await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client
+                .create_automod_rule(
+                    5,
+                    "No spam".into(),
+                    1,
+                    1,
+                    vec!["bad".into()],
+                    vec![],
+                    vec![],
+                    vec![],
+                    None,
+                    true,
+                    Some(0),
+                    None,
+                    vec![8],
+                    vec![9],
+                    true,
+                )
+                .await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client
+                .create_automod_rule(
+                    5,
+                    "No spam".into(),
+                    1,
+                    1,
+                    vec!["bad".into()],
+                    vec![],
+                    vec![],
+                    vec![],
+                    None,
+                    true,
+                    Some(9),
+                    None,
+                    vec![0],
+                    vec![9],
+                    true,
+                )
+                .await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client
+                .create_automod_rule(
+                    5,
+                    "No spam".into(),
+                    1,
+                    1,
+                    vec!["bad".into()],
+                    vec![],
+                    vec![],
+                    vec![],
+                    None,
+                    true,
+                    Some(9),
+                    None,
+                    vec![8],
+                    vec![0],
+                    true,
+                )
+                .await,
+            Err(Error::InvalidId)
+        ));
+        assert!(
+            fake.requests.lock().unwrap().is_empty(),
+            "rejected input never reaches the transport"
+        );
+    }
+
+    #[tokio::test]
+    async fn create_automod_rule_rejects_bad_names() {
+        let (client, fake) = client(vec![]);
+        for bad in [String::new(), "a".repeat(101), "bad\nname".into()] {
+            assert!(
+                matches!(
+                    client
+                        .create_automod_rule(
+                            5,
+                            bad.clone(),
+                            1,
+                            1,
+                            vec!["bad".into()],
+                            vec![],
+                            vec![],
+                            vec![],
+                            None,
+                            true,
+                            Some(9),
+                            None,
+                            vec![8],
+                            vec![9],
+                            true,
+                        )
+                        .await,
+                    Err(Error::InvalidName)
+                ),
+                "{bad:?} must be rejected"
+            );
+        }
+        assert!(
+            fake.requests.lock().unwrap().is_empty(),
+            "rejected input never reaches the transport"
+        );
+    }
+
+    #[tokio::test]
+    async fn create_automod_rule_rejects_bad_event_types() {
+        let (client, fake) = client(vec![]);
+        for bad in [0, 3] {
+            assert!(
+                matches!(
+                    client
+                        .create_automod_rule(
+                            5,
+                            "No spam".into(),
+                            bad,
+                            1,
+                            vec!["bad".into()],
+                            vec![],
+                            vec![],
+                            vec![],
+                            None,
+                            true,
+                            Some(9),
+                            None,
+                            vec![8],
+                            vec![9],
+                            true,
+                        )
+                        .await,
+                    Err(Error::InvalidChannelSettings)
+                ),
+                "event type {bad} must be rejected"
+            );
+        }
+        assert!(
+            fake.requests.lock().unwrap().is_empty(),
+            "rejected input never reaches the transport"
+        );
+    }
+
+    #[tokio::test]
+    async fn create_automod_rule_rejects_bad_trigger_types() {
+        let (client, fake) = client(vec![]);
+        for bad in [0, 7] {
+            assert!(
+                matches!(
+                    client
+                        .create_automod_rule(
+                            5,
+                            "No spam".into(),
+                            1,
+                            bad,
+                            vec!["bad".into()],
+                            vec![],
+                            vec![],
+                            vec![],
+                            None,
+                            true,
+                            Some(9),
+                            None,
+                            vec![8],
+                            vec![9],
+                            true,
+                        )
+                        .await,
+                    Err(Error::InvalidChannelSettings)
+                ),
+                "trigger type {bad} must be rejected"
+            );
+        }
+        assert!(
+            fake.requests.lock().unwrap().is_empty(),
+            "rejected input never reaches the transport"
+        );
+    }
+
+    #[tokio::test]
+    async fn create_automod_rule_rejects_a_keyword_rule_without_patterns() {
+        let (client, fake) = client(vec![]);
+        assert!(matches!(
+            client
+                .create_automod_rule(
+                    5,
+                    "No spam".into(),
+                    1,
+                    1,
+                    vec![],
+                    vec![],
+                    vec![],
+                    vec![],
+                    None,
+                    true,
+                    Some(9),
+                    None,
+                    vec![8],
+                    vec![9],
+                    true,
+                )
+                .await,
+            Err(Error::InvalidChannelSettings)
+        ));
+        assert!(
+            fake.requests.lock().unwrap().is_empty(),
+            "rejected input never reaches the transport"
+        );
+    }
+
+    #[tokio::test]
+    async fn create_automod_rule_rejects_a_mention_rule_without_a_limit() {
+        let (client, fake) = client(vec![]);
+        for bad in [None, Some(0), Some(101)] {
+            assert!(
+                matches!(
+                    client
+                        .create_automod_rule(
+                            5,
+                            "Too many mentions".into(),
+                            1,
+                            5,
+                            vec![],
+                            vec![],
+                            vec![],
+                            vec![],
+                            bad,
+                            true,
+                            Some(9),
+                            None,
+                            vec![8],
+                            vec![9],
+                            true,
+                        )
+                        .await,
+                    Err(Error::InvalidChannelSettings)
+                ),
+                "mention limit {bad:?} must be rejected"
+            );
+        }
+        assert!(
+            fake.requests.lock().unwrap().is_empty(),
+            "rejected input never reaches the transport"
+        );
+    }
+
+    #[tokio::test]
+    async fn create_automod_rule_rejects_overlong_trigger_metadata() {
+        let (client, fake) = client(vec![]);
+        assert!(matches!(
+            client
+                .create_automod_rule(
+                    5,
+                    "No spam".into(),
+                    1,
+                    1,
+                    vec!["a".repeat(61)],
+                    vec![],
+                    vec![],
+                    vec![],
+                    None,
+                    true,
+                    Some(9),
+                    None,
+                    vec![8],
+                    vec![9],
+                    true,
+                )
+                .await,
+            Err(Error::InvalidName)
+        ));
+        assert!(matches!(
+            client
+                .create_automod_rule(
+                    5,
+                    "No spam".into(),
+                    1,
+                    1,
+                    vec![],
+                    vec!["a".repeat(261)],
+                    vec![],
+                    vec![],
+                    None,
+                    true,
+                    Some(9),
+                    None,
+                    vec![8],
+                    vec![9],
+                    true,
+                )
+                .await,
+            Err(Error::InvalidName)
+        ));
+        assert!(matches!(
+            client
+                .create_automod_rule(
+                    5,
+                    "No spam".into(),
+                    1,
+                    1,
+                    vec!["bad".into()],
+                    vec![],
+                    vec![],
+                    vec!["a".repeat(61)],
+                    None,
+                    true,
+                    Some(9),
+                    None,
+                    vec![8],
+                    vec![9],
+                    true,
+                )
+                .await,
+            Err(Error::InvalidName)
+        ));
+        assert!(
+            fake.requests.lock().unwrap().is_empty(),
+            "rejected input never reaches the transport"
+        );
+    }
+
+    #[tokio::test]
+    async fn create_automod_rule_rejects_bad_timeouts() {
+        let (client, fake) = client(vec![]);
+        for bad in [59, 2_419_201] {
+            assert!(
+                matches!(
+                    client
+                        .create_automod_rule(
+                            5,
+                            "No spam".into(),
+                            1,
+                            1,
+                            vec!["bad".into()],
+                            vec![],
+                            vec![],
+                            vec![],
+                            None,
+                            true,
+                            Some(9),
+                            Some(bad),
+                            vec![8],
+                            vec![9],
+                            true,
+                        )
+                        .await,
+                    Err(Error::InvalidTimeout)
+                ),
+                "timeout {bad} must be rejected"
+            );
+        }
+        assert!(
+            fake.requests.lock().unwrap().is_empty(),
+            "rejected input never reaches the transport"
+        );
+    }
+
+    #[tokio::test]
+    async fn create_automod_rule_rejects_a_rule_without_actions() {
+        let (client, fake) = client(vec![]);
+        assert!(matches!(
+            client
+                .create_automod_rule(
+                    5,
+                    "No spam".into(),
+                    1,
+                    1,
+                    vec!["bad".into()],
+                    vec![],
+                    vec![],
+                    vec![],
+                    None,
+                    false,
+                    None,
+                    None,
+                    vec![8],
+                    vec![9],
+                    true,
+                )
+                .await,
+            Err(Error::InvalidChannelSettings)
+        ));
+        assert!(
+            fake.requests.lock().unwrap().is_empty(),
+            "rejected input never reaches the transport"
+        );
     }
 
     #[tokio::test]
