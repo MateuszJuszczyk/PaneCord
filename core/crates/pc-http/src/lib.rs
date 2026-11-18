@@ -5,7 +5,7 @@ pub mod thread_actions;
 use pc_transport::{Http, HttpHeader, HttpRequest, HttpResponse};
 use serde::de::DeserializeOwned;
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     sync::Arc,
     time::Duration,
 };
@@ -510,6 +510,23 @@ fn validate_event_description(description: &str) -> Result<(), Error> {
     if description.chars().count() > 1000
         || description.chars().any(|c| c != '\n' && c.is_control())
     {
+        return Err(Error::InvalidName);
+    }
+    Ok(())
+}
+
+/// Welcome screen descriptions allow newlines but no other control characters.
+fn validate_welcome_description(description: &str) -> Result<(), Error> {
+    if description.chars().count() > 140 || description.chars().any(|c| c != '\n' && c.is_control())
+    {
+        return Err(Error::InvalidName);
+    }
+    Ok(())
+}
+
+/// Welcome channel descriptions are single-line and short.
+fn validate_welcome_channel_description(description: &str) -> Result<(), Error> {
+    if description.chars().count() > 42 || description.chars().any(char::is_control) {
         return Err(Error::InvalidName);
     }
     Ok(())
@@ -2442,6 +2459,67 @@ impl HttpClient {
             "GET",
             format!("/guilds/{guild}/scheduled-events/{event}/users?limit=100&with_member=false"),
             None,
+        )
+        .await
+    }
+
+    /// Read one guild's welcome screen. A guild without one returns an empty screen.
+    pub async fn guild_welcome_screen(&self, guild: u64) -> Result<pc_model::WelcomeScreen, Error> {
+        validate_id(guild)?;
+        self.request("GET", format!("/guilds/{guild}/welcome-screen"), None)
+            .await
+    }
+
+    /// Replace one guild's welcome screen. An empty description and no channels disables it.
+    pub async fn modify_guild_welcome_screen(
+        &self,
+        guild: u64,
+        description: Option<String>,
+        channels: Vec<pc_model::WelcomeChannel>,
+        enabled: bool,
+    ) -> Result<pc_model::WelcomeScreen, Error> {
+        validate_id(guild)?;
+        if let Some(description) = &description {
+            validate_welcome_description(description)?;
+        }
+        if channels.len() > 5 {
+            return Err(Error::InvalidChannelSettings);
+        }
+        let mut seen = HashSet::new();
+        for channel in &channels {
+            validate_id(channel.channel_id.0)?;
+            validate_welcome_channel_description(&channel.description)?;
+            if !seen.insert(channel.channel_id.0) {
+                return Err(Error::InvalidChannelSettings);
+            }
+        }
+        let mut body = serde_json::Map::new();
+        if let Some(description) = description {
+            body.insert("description".into(), description.into());
+        }
+        body.insert(
+            "welcome_channels".into(),
+            channels
+                .into_iter()
+                .map(|channel| {
+                    let mut entry = serde_json::Map::new();
+                    entry.insert("channel_id".into(), channel.channel_id.0.to_string().into());
+                    entry.insert("description".into(), channel.description.into());
+                    if let Some(emoji_id) = channel.emoji_id {
+                        entry.insert("emoji_id".into(), emoji_id.0.to_string().into());
+                    }
+                    if let Some(emoji_name) = channel.emoji_name {
+                        entry.insert("emoji_name".into(), emoji_name.into());
+                    }
+                    serde_json::Value::Object(entry)
+                })
+                .collect(),
+        );
+        body.insert("enabled".into(), enabled.into());
+        self.request(
+            "PATCH",
+            format!("/guilds/{guild}/welcome-screen"),
+            Some(serde_json::Value::Object(body).to_string().into_bytes()),
         )
         .await
     }
@@ -6296,6 +6374,194 @@ mod protection_tests {
         assert!(matches!(
             client.guild_scheduled_event_users(5, 0).await,
             Err(Error::InvalidId)
+        ));
+        assert!(
+            fake.requests.lock().unwrap().is_empty(),
+            "rejected input never reaches the transport"
+        );
+    }
+
+    fn welcome_screen_payload() -> serde_json::Value {
+        json!({
+            "guild_id":"5",
+            "description":"Start here",
+            "welcome_channels":[
+                {"channel_id":"3","description":"Read the rules","emoji_id":"4","emoji_name":"wave"},
+                {"channel_id":"6","description":"Say hi"}
+            ]
+        })
+    }
+
+    fn welcome_channel(id: u64, description: &str) -> pc_model::WelcomeChannel {
+        pc_model::WelcomeChannel {
+            channel_id: pc_model::Snowflake(id),
+            description: description.into(),
+            emoji_id: None,
+            emoji_name: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn guild_welcome_screen_uses_expected_wire_contract() {
+        let (client, fake) = client(vec![response(200, welcome_screen_payload(), &[])]);
+        let screen = client.guild_welcome_screen(5).await.unwrap();
+        assert_eq!(screen.guild_id, Some(pc_model::Snowflake(5)));
+        assert_eq!(screen.description.as_deref(), Some("Start here"));
+        assert_eq!(screen.welcome_channels.len(), 2);
+        assert_eq!(
+            screen.welcome_channels[0].channel_id,
+            pc_model::Snowflake(3)
+        );
+        assert_eq!(
+            screen.welcome_channels[0].emoji_id,
+            Some(pc_model::Snowflake(4))
+        );
+        assert_eq!(
+            screen.welcome_channels[0].emoji_name.as_deref(),
+            Some("wave")
+        );
+        assert_eq!(screen.welcome_channels[1].emoji_id, None);
+        assert_eq!(screen.welcome_channels[1].emoji_name, None);
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].1.method, "GET");
+        assert_eq!(
+            requests[0].1.url,
+            "https://discord.com/api/v9/guilds/5/welcome-screen"
+        );
+        assert_eq!(requests[0].1.body, None);
+    }
+
+    #[tokio::test]
+    async fn modify_guild_welcome_screen_builds_the_expected_body() {
+        let (client, fake) = client(vec![
+            response(200, welcome_screen_payload(), &[]),
+            response(200, welcome_screen_payload(), &[]),
+            response(200, welcome_screen_payload(), &[]),
+        ]);
+        let channels = vec![
+            pc_model::WelcomeChannel {
+                channel_id: pc_model::Snowflake(3),
+                description: "Read the rules".into(),
+                emoji_id: Some(pc_model::Snowflake(4)),
+                emoji_name: Some("wave".into()),
+            },
+            welcome_channel(6, "Say hi"),
+        ];
+        client
+            .modify_guild_welcome_screen(
+                5,
+                Some("Start here\nand say hi".into()),
+                channels.clone(),
+                true,
+            )
+            .await
+            .unwrap();
+        // A disabled screen keeps its description and channels for a later re-enable.
+        client
+            .modify_guild_welcome_screen(5, Some("Start here\nand say hi".into()), channels, false)
+            .await
+            .unwrap();
+        // Both length limits are inclusive.
+        let longest = "a".repeat(140);
+        client
+            .modify_guild_welcome_screen(
+                5,
+                Some(longest.clone()),
+                vec![welcome_channel(7, &"b".repeat(42))],
+                false,
+            )
+            .await
+            .unwrap();
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 3);
+        for (index, enabled) in [(0, true), (1, false)] {
+            assert_eq!(requests[index].1.method, "PATCH");
+            assert_eq!(
+                requests[index].1.url,
+                "https://discord.com/api/v9/guilds/5/welcome-screen"
+            );
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(
+                    requests[index].1.body.as_ref().unwrap()
+                )
+                .unwrap(),
+                json!({
+                    "description":"Start here\nand say hi",
+                    "welcome_channels":[
+                        {"channel_id":"3","description":"Read the rules","emoji_id":"4","emoji_name":"wave"},
+                        {"channel_id":"6","description":"Say hi"}
+                    ],
+                    "enabled":enabled
+                })
+            );
+        }
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[2].1.body.as_ref().unwrap())
+                .unwrap(),
+            json!({
+                "description":longest,
+                "welcome_channels":[{"channel_id":"7","description":"b".repeat(42)}],
+                "enabled":false
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn welcome_screen_rejects_invalid_input_before_the_transport() {
+        let (client, fake) = client(vec![]);
+        assert!(matches!(
+            client.guild_welcome_screen(0).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client
+                .modify_guild_welcome_screen(0, None, vec![], true)
+                .await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client
+                .modify_guild_welcome_screen(5, None, vec![welcome_channel(0, "Hi")], true)
+                .await,
+            Err(Error::InvalidId)
+        ));
+        for description in ["a".repeat(141), "bad\u{7}text".into()] {
+            assert!(matches!(
+                client
+                    .modify_guild_welcome_screen(5, Some(description), vec![], true)
+                    .await,
+                Err(Error::InvalidName)
+            ));
+        }
+        for description in ["b".repeat(43), "two\nlines".into()] {
+            assert!(matches!(
+                client
+                    .modify_guild_welcome_screen(
+                        5,
+                        None,
+                        vec![welcome_channel(3, &description)],
+                        true
+                    )
+                    .await,
+                Err(Error::InvalidName)
+            ));
+        }
+        let six: Vec<_> = (1..=6).map(|id| welcome_channel(id, "Hi")).collect();
+        assert!(matches!(
+            client.modify_guild_welcome_screen(5, None, six, true).await,
+            Err(Error::InvalidChannelSettings)
+        ));
+        assert!(matches!(
+            client
+                .modify_guild_welcome_screen(
+                    5,
+                    None,
+                    vec![welcome_channel(3, "One"), welcome_channel(3, "Two")],
+                    true
+                )
+                .await,
+            Err(Error::InvalidChannelSettings)
         ));
         assert!(
             fake.requests.lock().unwrap().is_empty(),

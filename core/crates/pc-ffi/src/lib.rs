@@ -2528,6 +2528,47 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// Read one guild's welcome screen. A guild without one returns an empty screen.
+    pub async fn guild_welcome_screen(&self, guild: u64) -> Result<WelcomeScreenView, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.guild_welcome_screen(guild)
+                .await
+                .map(project_welcome_screen)
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Replace one guild's welcome screen. An empty description and no channels disables it.
+    pub async fn modify_guild_welcome_screen(
+        &self,
+        guild: u64,
+        description: Option<String>,
+        channels: Vec<WelcomeChannelView>,
+        enabled: bool,
+    ) -> Result<WelcomeScreenView, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            let channels = channels
+                .into_iter()
+                .map(|channel| pc_model::WelcomeChannel {
+                    channel_id: pc_model::Snowflake(channel.channel_id),
+                    description: channel.description,
+                    emoji_id: channel.emoji_id.map(pc_model::Snowflake),
+                    emoji_name: channel.emoji_name,
+                })
+                .collect();
+            rest.modify_guild_welcome_screen(guild, description, channels, enabled)
+                .await
+                .map(project_welcome_screen)
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     /// One page of guild bans, newest first. `before` is the last user ID of the
     /// previous page.
     pub async fn guild_bans(
@@ -3731,6 +3772,35 @@ pub(crate) fn project_scheduled_event(value: pc_model::ScheduledEvent) -> Schedu
             }),
         user_count: value.user_count,
         image: value.image,
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct WelcomeChannelView {
+    pub channel_id: u64,
+    pub description: String,
+    pub emoji_id: Option<u64>,
+    pub emoji_name: Option<String>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct WelcomeScreenView {
+    pub guild_id: Option<u64>,
+    pub description: Option<String>,
+    pub welcome_channels: Vec<WelcomeChannelView>,
+}
+pub(crate) fn project_welcome_screen(value: pc_model::WelcomeScreen) -> WelcomeScreenView {
+    WelcomeScreenView {
+        guild_id: value.guild_id.map(|id| id.0),
+        description: value.description,
+        welcome_channels: value
+            .welcome_channels
+            .into_iter()
+            .map(|channel| WelcomeChannelView {
+                channel_id: channel.channel_id.0,
+                description: channel.description,
+                emoji_id: channel.emoji_id.map(|id| id.0),
+                emoji_name: channel.emoji_name,
+            })
+            .collect(),
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
@@ -7089,6 +7159,137 @@ mod tests {
         assert_eq!(requests[0].body, None);
     }
 
+    const WELCOME_SCREEN: &str = r#"{"guild_id":"5","description":"Start here","welcome_channels":[{"channel_id":"3","description":"Read the rules","emoji_id":"4","emoji_name":"wave"},{"channel_id":"6","description":"Say hi"}]}"#;
+    struct WelcomeScreenHttp {
+        requests: std::sync::Mutex<Vec<HttpRequest>>,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for WelcomeScreenHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            self.requests.lock().unwrap().push(request);
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: WELCOME_SCREEN.as_bytes().to_vec(),
+            })
+        }
+    }
+    fn welcome_screen_client() -> (Arc<PaneClient>, Arc<WelcomeScreenHttp>) {
+        let http = Arc::new(WelcomeScreenHttp {
+            requests: std::sync::Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        (client, http)
+    }
+    fn expected_welcome_screen() -> WelcomeScreenView {
+        WelcomeScreenView {
+            guild_id: Some(5),
+            description: Some("Start here".into()),
+            welcome_channels: vec![
+                WelcomeChannelView {
+                    channel_id: 3,
+                    description: "Read the rules".into(),
+                    emoji_id: Some(4),
+                    emoji_name: Some("wave".into()),
+                },
+                WelcomeChannelView {
+                    channel_id: 6,
+                    description: "Say hi".into(),
+                    emoji_id: None,
+                    emoji_name: None,
+                },
+            ],
+        }
+    }
+    #[tokio::test]
+    async fn guild_welcome_screen_projects_the_response() {
+        let (client, http) = welcome_screen_client();
+        let screen = client.guild_welcome_screen(5).await.unwrap();
+        assert_eq!(screen, expected_welcome_screen());
+        assert!(matches!(
+            client.guild_welcome_screen(0).await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(
+            requests.len(),
+            1,
+            "rejected input never reaches the transport"
+        );
+        assert_eq!(requests[0].method, "GET");
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/guilds/5/welcome-screen"
+        );
+        assert_eq!(requests[0].body, None);
+    }
+    #[tokio::test]
+    async fn modify_guild_welcome_screen_projects_the_response() {
+        let (client, http) = welcome_screen_client();
+        let screen = client
+            .modify_guild_welcome_screen(
+                5,
+                Some("Start here".into()),
+                vec![
+                    WelcomeChannelView {
+                        channel_id: 3,
+                        description: "Read the rules".into(),
+                        emoji_id: Some(4),
+                        emoji_name: Some("wave".into()),
+                    },
+                    WelcomeChannelView {
+                        channel_id: 6,
+                        description: "Say hi".into(),
+                        emoji_id: None,
+                        emoji_name: None,
+                    },
+                ],
+                true,
+            )
+            .await
+            .unwrap();
+        assert_eq!(screen, expected_welcome_screen());
+        assert!(matches!(
+            client
+                .modify_guild_welcome_screen(0, None, vec![], false)
+                .await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(
+            requests.len(),
+            1,
+            "rejected input never reaches the transport"
+        );
+        assert_eq!(requests[0].method, "PATCH");
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/guilds/5/welcome-screen"
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].body.as_ref().unwrap())
+                .unwrap(),
+            serde_json::json!({
+                "description":"Start here",
+                "welcome_channels":[
+                    {"channel_id":"3","description":"Read the rules","emoji_id":"4","emoji_name":"wave"},
+                    {"channel_id":"6","description":"Say hi"}
+                ],
+                "enabled":true
+            })
+        );
+    }
     const AUDIT_LOG_PAGE: &str = r#"{"audit_log_entries":[{"id":"900","action_type":20,"user_id":"2","target_id":"7","reason":"spam","changes":[{"key":"name","old_value":"old","new_value":"new"},{"key":"color","old_value":0,"new_value":16711680},{"key":"hoist","old_value":false,"new_value":true},{"key":"permissions","old_value":["8","16"],"new_value":[]},{"key":"topic","old_value":null,"new_value":"hello"}],"options":{"channel_id":"3","count":"5"}}],"users":[]}"#;
     struct AuditLogHttp {
         requests: std::sync::Mutex<Vec<HttpRequest>>,

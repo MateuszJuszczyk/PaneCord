@@ -491,6 +491,25 @@ pub struct ScheduledEventMetadata {
     #[serde(default)]
     pub location: Option<String>,
 }
+/// One guild welcome screen from `GET /guilds/{id}/welcome-screen`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WelcomeScreen {
+    #[serde(default)]
+    pub guild_id: Option<Snowflake>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub welcome_channels: Vec<WelcomeChannel>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WelcomeChannel {
+    pub channel_id: Snowflake,
+    pub description: String,
+    #[serde(default)]
+    pub emoji_id: Option<Snowflake>,
+    #[serde(default)]
+    pub emoji_name: Option<String>,
+}
 /// `message_reference.type`: 0 = reply (default), 1 = forward.
 pub mod reference_kind {
     pub const DEFAULT: u8 = 0;
@@ -1348,6 +1367,43 @@ mod tests {
         assert_eq!(minimal.entity_metadata, None);
         assert_eq!(minimal.user_count, None);
         assert_eq!(minimal.image, None);
+    }
+
+    #[test]
+    fn welcome_screen_parses_full_and_minimal_payloads() {
+        let full: WelcomeScreen = serde_json::from_value(serde_json::json!({
+            "guild_id":"2",
+            "description":"Start here",
+            "welcome_channels":[
+                {"channel_id":"3","description":"Read the rules","emoji_id":"4","emoji_name":"wave"},
+                {"channel_id":"5","description":"Say hi"}
+            ]
+        }))
+        .unwrap();
+        assert_eq!(full.guild_id, Some(Snowflake(2)));
+        assert_eq!(full.description.as_deref(), Some("Start here"));
+        assert_eq!(
+            full.welcome_channels,
+            vec![
+                WelcomeChannel {
+                    channel_id: Snowflake(3),
+                    description: "Read the rules".into(),
+                    emoji_id: Some(Snowflake(4)),
+                    emoji_name: Some("wave".into()),
+                },
+                WelcomeChannel {
+                    channel_id: Snowflake(5),
+                    description: "Say hi".into(),
+                    emoji_id: None,
+                    emoji_name: None,
+                },
+            ]
+        );
+        let minimal: WelcomeScreen =
+            serde_json::from_value(serde_json::json!({"guild_id":"2"})).unwrap();
+        assert_eq!(minimal.guild_id, Some(Snowflake(2)));
+        assert_eq!(minimal.description, None);
+        assert!(minimal.welcome_channels.is_empty());
     }
 
     #[test]
