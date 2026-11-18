@@ -15,6 +15,10 @@ public protocol DiscordClientService: Sendable {
     func knownUsers(ids: [Snowflake]) async -> [User]
     func activate(channel: Snowflake?) async
     func currentUser() async throws -> User
+    /// Rename the account and/or replace its avatar. `avatar` is a base64 data URI.
+    func modifyCurrentUser(username: String?, globalName: String?, avatar: String?, clearAvatar: Bool) async throws -> User
+    /// Modify only the supplied account settings.
+    func modifyUserSettings(_ patch: AccountSettingsPatch) async throws
     func guilds() async throws -> [GuildNode]
     func channelVisibilities(guild: Snowflake) async -> [Snowflake: ChannelVisibilityState]
     /// Channels where the current user may delete other members' messages.
@@ -321,6 +325,8 @@ public extension DiscordClientService {
     func createGuildChannel(guild: Snowflake, name: String, kind: ChannelKind, parent: Snowflake?, topic: String?) async throws -> Channel { throw MessageSearchError.notImplemented }
     func deleteChannel(_ channel: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func setPresence(status: PresenceStatus, customStatus: String?) async throws { throw MessageSearchError.notImplemented }
+    func modifyCurrentUser(username: String?, globalName: String?, avatar: String?, clearAvatar: Bool) async throws -> User { throw MessageSearchError.notImplemented }
+    func modifyUserSettings(_ patch: AccountSettingsPatch) async throws { throw MessageSearchError.notImplemented }
     func requestMembers(guild: Snowflake) async throws { }
     func guildEmojis(guild: Snowflake) async throws -> [CustomEmoji] { [] }
     func guildStickers(guild: Snowflake) async throws -> [Sticker] { [] }

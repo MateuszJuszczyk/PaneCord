@@ -20,6 +20,73 @@ public enum PresenceStatus: String, Sendable, CaseIterable, Codable {
     case online, idle, dnd, offline, unknown
 }
 
+/// A presence the account can choose. `PresenceStatus` also carries the states the core
+/// reports but the user cannot set.
+public enum AccountStatus: String, Sendable, CaseIterable, Identifiable {
+    case online, idle, dnd, invisible
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .online: "Online"
+        case .idle: "Idle"
+        case .dnd: "Do Not Disturb"
+        case .invisible: "Invisible"
+        }
+    }
+
+    /// The presence the mock reports for this choice.
+    var presence: PresenceStatus {
+        switch self {
+        case .online: .online
+        case .idle: .idle
+        case .dnd: .dnd
+        case .invisible: .offline
+        }
+    }
+}
+
+/// One account settings update. Only the supplied fields change, which keeps the FFI
+/// patch type out of the protocol.
+public struct AccountSettingsPatch: Equatable, Sendable {
+    public var status: AccountStatus?
+    public var customStatusText: String?
+    public var customStatusEmoji: String?
+    public var clearCustomStatus: Bool
+    public var theme: String?
+    public var locale: String?
+    public var messageDisplayCompact: Bool?
+    public var inlineAttachmentMedia: Bool?
+    public var renderEmbeds: Bool?
+    public var gifAutoPlay: Bool?
+    public var animateEmoji: Bool?
+
+    public init(status: AccountStatus? = nil, customStatusText: String? = nil, customStatusEmoji: String? = nil,
+                clearCustomStatus: Bool = false, theme: String? = nil, locale: String? = nil,
+                messageDisplayCompact: Bool? = nil, inlineAttachmentMedia: Bool? = nil,
+                renderEmbeds: Bool? = nil, gifAutoPlay: Bool? = nil, animateEmoji: Bool? = nil) {
+        self.status = status
+        self.customStatusText = customStatusText
+        self.customStatusEmoji = customStatusEmoji
+        self.clearCustomStatus = clearCustomStatus
+        self.theme = theme
+        self.locale = locale
+        self.messageDisplayCompact = messageDisplayCompact
+        self.inlineAttachmentMedia = inlineAttachmentMedia
+        self.renderEmbeds = renderEmbeds
+        self.gifAutoPlay = gifAutoPlay
+        self.animateEmoji = animateEmoji
+    }
+
+    /// True when the patch would change nothing, which the core rejects.
+    public var isEmpty: Bool {
+        status == nil && customStatusText == nil && customStatusEmoji == nil && !clearCustomStatus
+            && theme == nil && locale == nil && messageDisplayCompact == nil
+            && inlineAttachmentMedia == nil && renderEmbeds == nil && gifAutoPlay == nil && animateEmoji == nil
+    }
+}
+
 public struct User: Identifiable, Hashable, Sendable {
     public let id: Snowflake
     public var username: String
