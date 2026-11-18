@@ -1080,6 +1080,49 @@ public final class AppModel {
         }
     }
 
+    /// Asks for the microphone on a stage channel. The request carries the current time.
+    public func requestToSpeak(_ channel: Snowflake, guild: Snowflake) async {
+        await setRequestToSpeak(channel, guild: guild, user: nil, timestamp: Date())
+    }
+
+    /// Withdraws the signed-in user's request to speak.
+    public func withdrawRequestToSpeak(_ channel: Snowflake, guild: Snowflake) async {
+        await setRequestToSpeak(channel, guild: guild, user: nil, timestamp: nil)
+    }
+
+    /// Grants the microphone to one requester by clearing their request timestamp.
+    public func inviteToSpeak(_ channel: Snowflake, guild: Snowflake, user: Snowflake) async {
+        guard user != 0 else {
+            stageError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        await setRequestToSpeak(channel, guild: guild, user: user, timestamp: nil)
+    }
+
+    /// Whether the signed-in user holds `MUTE_MEMBERS` in one guild, which is what grants the
+    /// microphone on a stage channel. Channel overwrites are not consulted.
+    public func canInviteToSpeak(guild: Snowflake) -> Bool {
+        guard let me = currentUser?.id,
+              let member = membersByGuild[guild]?.first(where: { $0.id == me }) else { return false }
+        return member.roles.contains { $0.permissions & PermissionFlag.muteMembers.bit != 0 }
+    }
+
+    private func setRequestToSpeak(_ channel: Snowflake, guild: Snowflake, user: Snowflake?,
+                                   timestamp: Date?) async {
+        guard channel != 0, guild != 0 else {
+            stageError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        do {
+            try await service.requestToSpeak(guild: guild, channel: channel, user: user,
+                                             timestamp: timestamp)
+            stageError = nil
+            voice.refreshParticipants()
+        } catch {
+            stageError = ServiceErrorMessage.text(error)
+        }
+    }
+
     /// Reads Discord's default sounds and one guild's sounds and caches both. The picker and
     /// the sheet call this on every open, so a sound changed elsewhere shows up instead of a
     /// stale copy.

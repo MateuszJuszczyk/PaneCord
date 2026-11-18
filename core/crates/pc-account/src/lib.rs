@@ -323,6 +323,9 @@ pub struct VoiceState {
     pub self_mute: Option<bool>,
     pub self_deaf: Option<bool>,
     pub suppress: Option<bool>,
+    /// When the user asked for the microphone on a stage channel, as an ISO 8601 string.
+    /// A moderator clears it to grant the request.
+    pub request_to_speak: Option<String>,
     /// Microphone activity from the speaking opcode, not part of the voice state payload.
     pub speaking: bool,
     /// Soundboard activity, the second bit of the same speaking bitfield.
@@ -370,6 +373,12 @@ fn voice_state(s: &mut AccountSnapshot, guild: Option<&str>, v: &Value) {
     optional(&mut entry.self_mute, v, "self_mute", Value::as_bool);
     optional(&mut entry.self_deaf, v, "self_deaf", Value::as_bool);
     optional(&mut entry.suppress, v, "suppress", Value::as_bool);
+    optional(
+        &mut entry.request_to_speak,
+        v,
+        "request_to_speak_timestamp",
+        |v| v.as_str().map(str::to_owned),
+    );
 }
 fn project_voice_states(s: &mut AccountSnapshot, guild: Option<&str>, v: &Value) {
     if let Some(states) = v.as_array() {
@@ -3205,6 +3214,94 @@ mod voice_state_tests {
             )
             .unwrap();
         assert!(state.snapshot().voice_states.is_empty());
+    }
+
+    #[test]
+    fn request_to_speak_lands_from_the_update_and_survives_an_omitted_key() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({"guilds": [{"id": "1", "voice_states": [
+                {"user_id": "2", "channel_id": "10"}
+            ]}]}))
+            .unwrap();
+        // Seeding from READY leaves the request unset.
+        assert_eq!(state.snapshot().voice_states["2"].request_to_speak, None);
+        state
+            .apply_dispatch(
+                "VOICE_STATE_UPDATE",
+                json!({"guild_id": "1", "user_id": "2", "channel_id": "10",
+                       "request_to_speak_timestamp": "2024-01-02T03:04:05.000Z"}),
+            )
+            .unwrap();
+        assert_eq!(
+            state.snapshot().voice_states["2"]
+                .request_to_speak
+                .as_deref(),
+            Some("2024-01-02T03:04:05.000Z")
+        );
+        // A payload without the key leaves the stored request alone.
+        state
+            .apply_dispatch(
+                "VOICE_STATE_UPDATE",
+                json!({"guild_id": "1", "user_id": "2", "channel_id": "10", "mute": true}),
+            )
+            .unwrap();
+        let snapshot = state.snapshot();
+        assert_eq!(
+            snapshot.voice_states["2"].request_to_speak.as_deref(),
+            Some("2024-01-02T03:04:05.000Z")
+        );
+        assert_eq!(snapshot.voice_states["2"].mute, Some(true));
+    }
+
+    #[test]
+    fn an_explicit_null_clears_the_request_to_speak() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({"guilds": [{"id": "1", "voice_states": [
+                {"user_id": "2", "channel_id": "10",
+                 "request_to_speak_timestamp": "2024-01-02T03:04:05.000Z"}
+            ]}]}))
+            .unwrap();
+        assert!(
+            state.snapshot().voice_states["2"]
+                .request_to_speak
+                .is_some()
+        );
+        state
+            .apply_dispatch(
+                "VOICE_STATE_UPDATE",
+                json!({"guild_id": "1", "user_id": "2", "channel_id": "10",
+                       "request_to_speak_timestamp": null}),
+            )
+            .unwrap();
+        assert_eq!(state.snapshot().voice_states["2"].request_to_speak, None);
+    }
+
+    #[test]
+    fn leaving_the_channel_clears_the_request_to_speak() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({"guilds": [{"id": "1", "voice_states": [
+                {"user_id": "2", "channel_id": "10",
+                 "request_to_speak_timestamp": "2024-01-02T03:04:05.000Z"}
+            ]}]}))
+            .unwrap();
+        state
+            .apply_dispatch(
+                "VOICE_STATE_UPDATE",
+                json!({"guild_id": "1", "user_id": "2", "channel_id": null}),
+            )
+            .unwrap();
+        assert!(state.snapshot().voice_states.is_empty());
+        // Rejoining starts a fresh entry, so the old request does not come back.
+        state
+            .apply_dispatch(
+                "VOICE_STATE_UPDATE",
+                json!({"guild_id": "1", "user_id": "2", "channel_id": "10"}),
+            )
+            .unwrap();
+        assert_eq!(state.snapshot().voice_states["2"].request_to_speak, None);
     }
 
     #[test]

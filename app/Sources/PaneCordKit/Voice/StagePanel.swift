@@ -13,6 +13,12 @@ struct StagePanel: View {
 
     private var instance: StageInstance? { model.stageInstances[channel.id] }
     private var isHere: Bool { model.voice.channel == channel.id }
+    private var me: VoiceParticipant? {
+        guard let id = model.currentUser?.id else { return nil }
+        return model.voice.participants.first { $0.user == id }
+    }
+    private var requesters: [VoiceParticipant] { model.voice.participants.filter(\.requestedToSpeak) }
+    private var canInvite: Bool { model.canInviteToSpeak(guild: channel.guildID) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -26,6 +32,7 @@ struct StagePanel: View {
                     .disabled(!model.voice.isAvailable)
                     .help(isHere ? "Leave the stage channel" : "Join the stage channel")
             }
+            if isHere { speaking }
             if let instance {
                 if editing { form(starting: false) } else { live(instance) }
             } else {
@@ -51,6 +58,54 @@ struct StagePanel: View {
         } message: {
             Text("The stage ends for everyone in the channel.")
         }
+    }
+
+    /// The microphone controls of a stage the user is in: their own request, and the
+    /// requests a moderator can grant.
+    private var speaking: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                if me?.requestedToSpeak == true {
+                    Button("Withdraw Request") {
+                        Task { await model.withdrawRequestToSpeak(channel.id, guild: channel.guildID) }
+                    }
+                    .controlSize(.small)
+                    .help("Withdraw your request for the microphone")
+                } else {
+                    Button("Request to Speak") {
+                        Task { await model.requestToSpeak(channel.id, guild: channel.guildID) }
+                    }
+                    .controlSize(.small)
+                    .help("Ask the moderators for the microphone")
+                }
+                Spacer(minLength: 0)
+            }
+            if !requesters.isEmpty {
+                Text("Requested to speak")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                ForEach(requesters) { participant in
+                    HStack(spacing: 8) {
+                        Text(name(participant.user)).font(.system(size: 12))
+                        Spacer(minLength: 0)
+                        if canInvite {
+                            Button("Invite to Speak") {
+                                Task {
+                                    await model.inviteToSpeak(channel.id, guild: channel.guildID,
+                                                              user: participant.user)
+                                }
+                            }
+                            .controlSize(.small)
+                            .help("Clear this member's request and grant the microphone")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func name(_ user: Snowflake) -> String {
+        model.knownUser(user)?.displayName ?? "Member"
     }
 
     private func live(_ instance: StageInstance) -> some View {

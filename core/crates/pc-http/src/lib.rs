@@ -2265,6 +2265,58 @@ impl HttpClient {
         .await
     }
 
+    /// Ask for the microphone on a stage channel, or withdraw the request with `None`.
+    /// The timestamp is checked for ISO 8601 shape only; Discord owns the calendar.
+    pub async fn request_to_speak(
+        &self,
+        guild: u64,
+        channel: u64,
+        timestamp: Option<String>,
+    ) -> Result<(), Error> {
+        self.patch_request_to_speak(guild, "@me", channel, timestamp)
+            .await
+    }
+
+    /// Clear one member's request to speak, which is how a moderator grants the
+    /// microphone. `None` is the only useful value here.
+    pub async fn request_to_speak_for(
+        &self,
+        guild: u64,
+        channel: u64,
+        user: u64,
+        timestamp: Option<String>,
+    ) -> Result<(), Error> {
+        validate_id(user)?;
+        self.patch_request_to_speak(guild, &user.to_string(), channel, timestamp)
+            .await
+    }
+
+    async fn patch_request_to_speak(
+        &self,
+        guild: u64,
+        user: &str,
+        channel: u64,
+        timestamp: Option<String>,
+    ) -> Result<(), Error> {
+        validate_id(guild)?;
+        validate_id(channel)?;
+        if let Some(value) = &timestamp {
+            validate_event_time(value)?;
+        }
+        let body = serde_json::json!({
+            "channel_id": channel.to_string(),
+            "request_to_speak_timestamp": timestamp,
+        });
+        let _: serde_json::Value = self
+            .request(
+                "PATCH",
+                format!("/guilds/{guild}/voice-states/{user}"),
+                Some(body.to_string().into_bytes()),
+            )
+            .await?;
+        Ok(())
+    }
+
     /// Create one guild role. Every field is optional; Discord fills the rest.
     pub async fn create_guild_role(
         &self,
@@ -6234,6 +6286,89 @@ mod protection_tests {
             client.set_member_voice_state(5, 0, Some(true), None).await,
             Err(Error::InvalidId)
         ));
+    }
+
+    #[tokio::test]
+    async fn request_to_speak_patches_the_timestamp_or_clears_it() {
+        let (client, fake) = client(vec![
+            response(204, json!(null), &[]),
+            response(204, json!(null), &[]),
+            response(204, json!(null), &[]),
+        ]);
+        client
+            .request_to_speak(5, 10, Some("2024-01-02T03:04:05.000Z".into()))
+            .await
+            .unwrap();
+        client.request_to_speak(5, 10, None).await.unwrap();
+        client.request_to_speak_for(5, 10, 2, None).await.unwrap();
+        {
+            let requests = fake.requests.lock().unwrap();
+            for (index, (path, body)) in [
+                (
+                    "/guilds/5/voice-states/@me",
+                    json!({"channel_id":"10","request_to_speak_timestamp":"2024-01-02T03:04:05.000Z"}),
+                ),
+                (
+                    "/guilds/5/voice-states/@me",
+                    json!({"channel_id":"10","request_to_speak_timestamp":null}),
+                ),
+                (
+                    "/guilds/5/voice-states/2",
+                    json!({"channel_id":"10","request_to_speak_timestamp":null}),
+                ),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                assert_eq!(requests[index].1.method, "PATCH");
+                assert_eq!(
+                    requests[index].1.url,
+                    format!("https://discord.com/api/v9{path}")
+                );
+                assert_eq!(
+                    serde_json::from_slice::<serde_json::Value>(
+                        requests[index].1.body.as_ref().unwrap()
+                    )
+                    .unwrap(),
+                    body
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn request_to_speak_rejects_bad_input_before_the_transport() {
+        let (client, fake) = client(vec![]);
+        assert!(matches!(
+            client.request_to_speak(0, 10, None).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client.request_to_speak(5, 0, None).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client
+                .request_to_speak(5, 10, Some("tomorrow".into()))
+                .await,
+            Err(Error::InvalidChannelSettings)
+        ));
+        assert!(matches!(
+            client.request_to_speak(5, 10, Some(String::new())).await,
+            Err(Error::InvalidChannelSettings)
+        ));
+        assert!(matches!(
+            client.request_to_speak_for(5, 10, 0, None).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client
+                .request_to_speak_for(5, 10, 2, Some("2024-01-02T03:04:05+0100".into()))
+                .await,
+            Err(Error::InvalidChannelSettings)
+        ));
+        // A rejected call never reaches the transport.
+        assert!(fake.requests.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

@@ -567,6 +567,8 @@ pub struct VoiceStateView {
     pub self_mute: Option<bool>,
     pub self_deaf: Option<bool>,
     pub suppress: Option<bool>,
+    /// When the user asked for the microphone on a stage channel, as an ISO 8601 string.
+    pub request_to_speak: Option<String>,
     /// Microphone activity reported by the speaking opcode.
     pub speaking: bool,
     /// Soundboard activity reported by the speaking opcode.
@@ -829,6 +831,7 @@ fn project_voice_state(state: &pc_account::VoiceState) -> Option<VoiceStateView>
         self_mute: state.self_mute,
         self_deaf: state.self_deaf,
         suppress: state.suppress,
+        request_to_speak: state.request_to_speak.clone(),
         speaking: state.speaking,
         speaking_soundboard: state.speaking_soundboard,
     })
@@ -2385,6 +2388,41 @@ impl PaneClient {
             project_fetched_member(guild, member).ok_or_else(|| CoreError::InvalidState {
                 message: "The member response did not include a user".into(),
             })
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Ask for the microphone on a stage channel, or withdraw the request with `None`.
+    pub async fn request_to_speak(
+        &self,
+        guild: u64,
+        channel: u64,
+        timestamp: Option<String>,
+    ) -> Result<(), CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.request_to_speak(guild, channel, timestamp)
+                .await
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Clear one member's request to speak, which is how a moderator grants the microphone.
+    pub async fn request_to_speak_for(
+        &self,
+        guild: u64,
+        channel: u64,
+        user: u64,
+        timestamp: Option<String>,
+    ) -> Result<(), CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.request_to_speak_for(guild, channel, user, timestamp)
+                .await
+                .map_err(|error| rest_error(error, &changes))
         })
         .await
         .map_err(|_| CoreError::Cancelled)?
@@ -7721,6 +7759,42 @@ mod tests {
         assert!(!participants[0].speaking_soundboard);
         assert!(!participants[1].speaking);
         assert!(participants[1].speaking_soundboard);
+    }
+    #[test]
+    fn voice_states_project_the_request_to_speak() {
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            Arc::new(Http),
+            Arc::new(Ws),
+        );
+        client
+            .account
+            .apply_ready(serde_json::json!({"guilds":[{"id":"1","voice_states":[
+                {"user_id":"30","channel_id":"10",
+                 "request_to_speak_timestamp":"2024-01-02T03:04:05.000Z"},
+                {"user_id":"4","channel_id":"10"}
+            ]}]}))
+            .unwrap();
+        let participants = client.voice_states(1, 10);
+        assert_eq!(
+            participants[0].request_to_speak.as_deref(),
+            Some("2024-01-02T03:04:05.000Z")
+        );
+        // A member who never asked carries no timestamp.
+        assert_eq!(participants[1].request_to_speak, None);
+        // A moderator clearing the timestamp drops it from the projection.
+        client
+            .account
+            .apply_dispatch(
+                "VOICE_STATE_UPDATE",
+                serde_json::json!({"guild_id":"1","user_id":"30","channel_id":"10",
+                                   "request_to_speak_timestamp":null}),
+            )
+            .unwrap();
+        assert_eq!(client.voice_states(1, 10)[0].request_to_speak, None);
     }
     #[test]
     fn member_view_carries_server_mute_and_deafen() {
