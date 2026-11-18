@@ -25,7 +25,7 @@ Reconciled against committed `main` at `8303ad8` (2026-11-13).
 │ pc-http     REST + rate limits    pc-store    ChangeHub + NavigationStore     │
 │ pc-model    serde types           pc-transport traits, bounded socket pump    │
 │ pc-account  account projection (exported through UniFFI)                          │
-│ pc-markdown empty placeholder     pc-cli  debug probes (native transport)     │
+│ pc-markdown bounded AST parser    pc-cli  debug probes (native transport)     │
 └───────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -43,7 +43,7 @@ Swift owns all networking I/O (`URLSession`), the Keychain and the UI. Rust owns
 | `pc-store` | `ChangeHub` (coalescing change stream) and `NavigationStore` (READY snapshot) | yes |
 | `pc-ffi` | UniFFI surface: `PaneClient`, `QrLogin`, records, errors, global runtime | yes (static library) |
 | `pc-account` | Account projection from READY/READY_SUPPLEMENTAL/dispatches: users, presence, guild icons, folders (legacy + settings proto field 14), DM order | **yes** |
-| `pc-markdown` | Planned Discord-markdown parser | no — the crate is an empty placeholder |
+| `pc-markdown` | Bounded Discord-markdown AST and `plain_text()` | only for notification previews; the message renderer is still Swift |
 | `pc-cli` | Debug probes: `version`, `http-get`, `gateway-probe`, `auth-probe` | developer tool only |
 | `uniffi-bindgen` | Generates Swift bindings, header and modulemap | build tool |
 
@@ -74,7 +74,7 @@ Swift implements three UniFFI foreign traits: `HttpTransport`, `WsTransport` and
 
 ### REST (`pc-http`)
 
-- Endpoints in use: `GET /users/@me`, `GET /users/@me/channels`, `GET /guilds/{id}/channels`, `GET /channels/{id}/messages` (limit 1–100, optional `before`, results sorted ascending), `POST /channels/{id}/messages` (content, `nonce`, `enforce_nonce`, optional reply reference), `POST /auth/logout`.
+- Endpoints in use: `GET /users/@me`, `GET /users/@me/channels`, `GET /guilds/{id}/channels`, `GET /channels/{id}/messages` (limit 1–100, optional `before`, results sorted ascending), `POST /channels/{id}/messages` (content, `nonce`, `enforce_nonce`, optional reply reference), `PATCH /users/@me` (profile), `PATCH /users/@me/settings` (account preferences), `POST /auth/logout`. The full route list is in [basic actions](basic-actions.md).
 - Rate limiting: requests for the same route are serialized; buckets from `X-RateLimit-Bucket` are shared per major resource; a global limit blocks all routes. 429s are retried up to 3 times; if the required wait exceeds 10 s the call returns `RateLimited` instead of sleeping. A failed non-idempotent POST at the transport level is not retried.
 - 401 maps to `AuthInvalid` and pushes `Change::AuthInvalid` to the change stream. Error messages are truncated and never include the token.
 - `cancel()` makes all in-flight and queued requests return `Cancelled`. `logout()` bypasses that flag, sends `POST /auth/logout` with a 5 s timeout and ignores the result.
@@ -133,13 +133,13 @@ The token is passed to Swift once (in `QrLoginEvent.Completed`) so it can be sto
 - **Message list:** `MessageListView` is an `NSViewRepresentable` over an **`NSTableView`** with explicit, cached row heights and scroll-anchor restoration when history is prepended. Rows are SwiftUI views in `NSHostingView`. (`plan.md` D8 originally planned `NSCollectionView`.)
 - Layout is a SwiftUI `NavigationSplitView` with an inspector for the member list (hidden by default for real sessions). The composer uses SwiftUI `glassEffect`.
 - `MockDiscordClient` provides a deterministic seeded corpus for tests and as `AppModel`'s default service; the shipped app always starts with the real sign-in flow.
-- Message text is rendered by a minimal Swift renderer (`MessageContent.swift`), not by `pc-markdown`.
+- Message text is rendered by a minimal Swift renderer (`MessageContent.swift`), not by `pc-markdown`. It resolves inline code spans and backslash escapes before the Foundation parse: a run of n backticks opens a span closed by the next run of exactly n backticks, rendered monospaced with every other inline rule suppressed, and an unclosed span stays literal; a backslash before ASCII punctuation renders the character and drops the backslash. Neither rule fires inside a code span or a fenced block.
 
 ## Account and media integration
 
 The following are now wired into `pc-ffi` / `CoreDiscordClient`; live-account fidelity still needs comparison after reopening the new build:
 
-- `core/crates/pc-account` — account projection: folders (legacy settings and settings proto field 14), DM ordering, presence merge, READY_SUPPLEMENTAL, partial user updates. Exported through `account_projection` and user lookup records, with `AccountInvalidated` change batches.
+- `core/crates/pc-account` — account projection: folders (legacy settings and settings proto field 14), DM ordering, presence merge, READY_SUPPLEMENTAL, partial user updates. Exported through `account_projection` and user lookup records, with `AccountInvalidated` change batches. `USER_SETTINGS_UPDATE` is folded with one rule set: an absent key leaves the stored value, `custom_status: null` clears the custom status, and a value that is not an object is ignored rather than treated as a clear. The custom status is stored as a kind-4 activity with the text in `state` and the emoji name in `name`, a field kind 4 never uses otherwise; keys the projection does not model, such as `theme` and `locale`, are ignored.
 - `MediaPipeline` uses ephemeral HTTP, host/redirect validation, size-limited downloads and ImageIO decoding. A validated login owns a fresh opaque UUID namespace under `Caches/app.panecord.PaneCord/Media-v2`, with a 256 MiB disk-cache target. Neither tokens nor account IDs form directory names; no remote cache access is available before validation. Decoded cache target is 64 MiB, with a separate shared 64 MiB animation-frame lease budget and four concurrent downloads. These targets do not bound total process RSS. Last-consumer cancellation, memory-pressure cache eviction and animation fallback are implemented; see [media-budget.md](media-budget.md).
 - Teardown logically invalidates ownership synchronously, cancels consumers, clears memory/signatures/refresher, clears EmojiStore and dismisses/releases the viewer. Disk reads/writes/trim/purge run on a dedicated serial utility queue outside the lifecycle lock. Physical purge is asynchronous and best effort, ordered after previously submitted I/O; stale results cannot repopulate the new session. Expiry is checked before queued disk access and delivery. Tests use `waitForDiskOperations()` before checking physical cleanup; lifecycle return does not guarantee deletion. See [media-disk-io.md](media-disk-io.md). Mock media remains local and memory-only. Local Save checks viewer ownership before and after loading; allowed CDN inline video/gifv uses player-owned private file leases; no remote URL reaches AVPlayer. See [video-playback.md](video-playback.md).
 - Legacy unscoped `Media` and prior crash namespaces are never scanned, read, imported, reused or deleted. Only the pipeline's owned namespace is purged. Deletion failures/exit can leave bytes; there is no secure erase or root scavenger. Queued I/O/uncooperative downloads can delay resource closure. Chunked transport buffering and broader URLSession resource ownership remain follow-up work.
@@ -303,6 +303,8 @@ The application now uses `pc_voice::runtime::VoiceRuntime`, backed by Songbird 0
 
 Swift `VoiceController` owns permission, call ticket, bounded capture stream and playback task. `VoiceAudioEngine` converts capture to 48 kHz stereo Int16, 20 ms frames and uses a bounded playback queue. FFI receives mixed speaker frames per tick. Native audio starts only on explicit Join after permission and transport readiness. Stop/reset removes the tap and detaches playback. The bundle declares microphone usage and ships the additional voice dependency notices; core builds use the existing pinned static Opus archive. Offline tests do not establish real Discord interoperability, microphone quality, echo cancellation, or route-change recovery.
 
+Device selection is applied to the audio units rather than to a separate engine. `VoiceDeviceSettings` persists the input and output CoreAudio UID, both volumes, the input mode and the push-to-talk key in `UserDefaults` under `PaneCord.voiceDevices`; `VoiceAudioEngine.apply` sets `kAudioOutputUnitProperty_CurrentDevice` on the input and output audio units and the node volumes, and `VoiceController` re-applies a saved change to the running engine through `.voiceDeviceSettingsChanged`. A failed switch keeps the previous device and reports through the existing voice error path. Push-to-talk is stored but does not gate capture yet.
+
 ### Basic account actions (2026-11-17)
 
 `pc-http` now exposes typing, pin/unpin, forwarding, invite lookup/join, guild leave, profile fetch, group DM lifecycle, member fetch/search/modify, kick/ban/unban, and channel edit/create/delete. Every call uses the existing authenticated, rate-limited client and the no-replay policy for ambiguous mutations. `pc-ffi` projects the results into typed records, updates the account projection for group DMs and channels, and emits `PrivateChannelsChanged`, `ChannelsChanged` or `GuildListInvalidated`. `pc-account` consumes `CHANNEL_RECIPIENT_ADD`/`CHANNEL_RECIPIENT_REMOVE` so recipient changes are visible without a full refresh.
@@ -314,6 +316,18 @@ Presence updates use gateway opcode 3 through a coalescing `watch` input owned b
 Full guild member synchronization uses a one-slot opcode-8 request input in the gateway, re-sent after READY and reconnect. `pc-account` merges `GUILD_MEMBERS_CHUNK` members and presences, fences chunks by nonce, tracks chunk completion and bounds one guild to 10 000 members. `PaneClient.request_guild_members` starts a fresh nonce; `guild_members` reports `partial = false` only after all chunks arrive and no truncation occurred. `MembersChanged { guild, complete }` refreshes the Swift inspector. The opcode-37 first-100 window remains the fallback while chunks are pending.
 
 `pc-markdown` now provides a bounded Discord markdown AST and `plain_text()`. Notification previews use it; the Swift message renderer still uses its own minimal parser.
+
+### Profile and account settings writes (2026-11-17)
+
+`pc-http::modify_current_user` sends `PATCH /users/@me` with only the supplied fields — `username`, `global_name`, `avatar` as a base64 data URI, or an explicit `null` avatar when `clear_avatar` is set — and returns the updated user. A username is 2–32 characters of `a-z`, digits, `.` and `_`; a display name is 1–32 printable characters; an avatar must be a `data:image/…;base64,` URI; an avatar together with `clear_avatar` is `Error::InvalidImage` and an empty call is `Error::InvalidProfile`.
+
+`pc-http::modify_user_settings` takes a `UserSettingsPatch` and sends `PATCH /users/@me/settings` with only the supplied keys: `status`, `custom_status` (`text` and `emoji_name`, or an explicit `null`), `theme`, `locale`, `message_display_compact`, `inline_attachment_media`, `render_embeds`, `gif_auto_play` and `animate_emoji`. A custom status is at most 128 characters and may contain `\n` but no other control character, an emoji name is at most 64 characters, clearing and setting a custom status in one call is rejected, and an empty patch is `Error::InvalidProfile`. The body is built once and reused, so the caller folds exactly what it sent.
+
+`pc-ffi` exposes `modify_current_user(username, global_name, avatar, clear_avatar)` returning the projected `AccountUser` and `modify_user_settings(patch)` returning nothing. Each applies the result to the account projection (`USER_UPDATE` and `USER_SETTINGS_UPDATE`) and pushes `Change::AccountInvalidated`; a projection miss does not fail the write. `pin_message` and `unpin_message` sit next to `channel_pins`, reject a zero ID with `CoreError::InvalidState` before touching the transport and delegate to the existing `set_message_pin` path; the Swift client still calls `set_message_pin`.
+
+`StickerView` gained `description` (optional) and `tags`, filled from the guild sticker model; the message-sticker projector reports `None` and an empty string because `StickerItem` has neither field.
+
+Swift `AppModel.updateProfile` replaces `currentUser` with the returned projection and `AppModel.updateAccountSettings` re-reads `currentUser()` after the write; both surface failures through `accountSettingsError`. Settings → **My Account** exposes the profile and status fields, and Settings → **Voice & Video** the device, volume and input-mode fields. Theme, locale, compact messages, inline attachment media, embeds, GIF autoplay and animated emoji are accepted by the core and the bridge but have no control yet. See [basic actions](basic-actions.md). Offline tests do not establish live-account interoperability, and no UI was checked visually.
 
 ### Offline cache (2026-11-17)
 

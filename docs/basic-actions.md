@@ -336,3 +336,108 @@ mock, matching the core, which sends only the supplied flags.
 Offline tests cover the projection, the participant refresh, the role toggle and the sticker
 round-trip. Nothing here was verified against a live account, and screen capture is blocked in
 this environment, so no UI change was checked visually.
+
+## Account settings, audio devices and message markdown (2026-11-17)
+
+### Profile and account preferences
+
+`pc-http::modify_current_user` sends `PATCH /users/@me` with only the supplied fields:
+`username`, `global_name`, `avatar` as a base64 data URI, or an explicit `null` avatar when
+`clear_avatar` is set. A username is 2–32 characters of `a-z`, digits, `.` and `_`; a display
+name is 1–32 printable characters; an avatar must be a `data:image/…;base64,` URI. Supplying
+both an avatar and `clear_avatar` is `Error::InvalidImage`, and a call with no fields is
+`Error::InvalidProfile`. The call returns the updated user.
+
+`pc-http::modify_user_settings` takes a `UserSettingsPatch` and sends
+`PATCH /users/@me/settings` with only the supplied keys: `status` (`online`, `idle`, `dnd` or
+`invisible`), `custom_status` (`text` and `emoji_name`, or an explicit `null` to clear),
+`theme` (`dark` or `light`), `locale` (up to 35 alphanumerics, `-` and `_`),
+`message_display_compact`, `inline_attachment_media`, `render_embeds`, `gif_auto_play` and
+`animate_emoji`. A custom status is at most 128 characters and may contain `\n` but no other
+control character; an emoji name is at most 64 characters; clearing and setting a custom status
+in one call is rejected; an empty patch is `Error::InvalidProfile`. The body is built once and
+reused, so the caller folds exactly what it sent.
+
+`pc-ffi` exposes both as `modify_current_user(username, global_name, avatar, clear_avatar)`,
+returning the projected `AccountUser`, and `modify_user_settings(patch)`, returning nothing.
+Each applies the result to the account projection (`USER_UPDATE` and `USER_SETTINGS_UPDATE`
+respectively) and pushes `Change::AccountInvalidated`; a projection miss does not fail the
+write.
+
+`pc-account` folds `USER_SETTINGS_UPDATE` with one rule set: an absent key leaves the stored
+value, `custom_status: null` clears the custom status, and a value that is not an object is
+ignored rather than treated as a clear. The custom status is stored as a kind-4 activity with
+the text in `state` and the emoji name in `name`, a field kind 4 never uses otherwise. Keys the
+projection does not model, such as `theme` and `locale`, are ignored.
+
+### My Account pane
+
+Settings → **My Account** edits the signed-in account. **Change Avatar…** opens a file importer
+limited to PNG, JPEG and GIF; `AvatarUpload.dataURI` checks the type and the 8 MB cap before
+reading, so an oversized file is never loaded, and sends the bytes as a base64 data URI.
+**Remove Avatar** is disabled when the projected user has no avatar URL. The username and
+display-name fields validate locally through `AccountProfileValidation` — username 2–32 of
+`a-z`, `0-9`, dot and underscore, display name 1–32 — and **Save** stays disabled while a field
+is invalid or unchanged. The status picker covers the four presence states, the custom-status
+text is capped at 128 characters, and **Save Status** and **Clear Custom Status** send the
+settings patch. Failures land in `AppModel.accountSettingsError` and render as a caption line.
+
+`AppModel.updateProfile` replaces `currentUser` with the returned projection;
+`AppModel.updateAccountSettings` re-reads `currentUser()` after the write so the cached user
+carries the new status. Theme, locale, compact messages, inline attachment media, embeds, GIF
+autoplay and animated emoji are accepted by the core and the bridge but have no control in the
+pane. The custom-status text is prefilled from the first projected activity string and the
+emoji field starts empty, because `AccountUser` carries activity display strings only, so
+saving a status after loading sends the text without the emoji.
+
+### Voice & Video pane
+
+Settings → **Voice & Video** selects the input and output endpoint by CoreAudio device UID,
+sets input and output volume, picks the input mode (voice activity or push to talk) and
+describes the push-to-talk key. `VoiceDeviceSettings` is persisted in `UserDefaults` under
+`PaneCord.voiceDevices` with tolerant decoding: unknown values and out-of-range levels fall
+back to defaults, and a blank push-to-talk key becomes `Control`. Devices are enumerated
+through the CoreAudio HAL behind `VoiceDeviceListing`, so output devices are listed too; blank
+and duplicate UIDs are dropped, a blank name falls back to the UID, and each list is sorted by
+localized name. `System Default` is the nil selection. The pane says so when the HAL reports no
+devices, and when a saved UID is missing it says the system default is used until the device
+returns.
+
+Saving posts `.voiceDeviceSettingsChanged`. `VoiceController` observes it and re-applies the
+selection to the running engine, and `VoiceAudioEngine.start()` applies the saved settings
+before starting. `VoiceAudioEngine.apply` sets `kAudioOutputUnitProperty_CurrentDevice` on the
+input and output audio units, sets `inputNode.volume` and `mainMixerNode.outputVolume`, and
+returns a message on failure while keeping the previous device; that message reaches the
+existing voice error path. Push-to-talk is stored only: nothing gates capture on the key yet, so
+the microphone stays open in either mode.
+
+### Pin and unpin
+
+`pc-ffi` adds `pin_message(channel, message)` and `unpin_message(channel, message)` next to
+`channel_pins`. Both reject a zero channel or message ID with `CoreError::InvalidState` before
+touching the transport and then delegate to the existing `set_message_pin` write path, which
+sends `PUT`/`DELETE /channels/{id}/pins/{message}` with no body. The Swift client still calls
+`set_message_pin(channel:message:pinned:)`, so the wrappers are an FFI convenience rather than a
+new UI path; the message menu's Pin/Unpin action and the authoritative re-read of the pin list
+are unchanged.
+
+### Inline code and backslash escapes
+
+`MessageContentRenderer` resolves inline code spans and backslash escapes before the Foundation
+markdown parse, so neither reaches the parser. A run of n backticks opens a span closed by the
+next run of exactly n backticks; the content becomes a literal substitution carrying `.code`,
+so it renders monospaced, scales with the surrounding heading, quote or embed size, and no
+emphasis, link, mention or emoji rule fires inside it. A single leading and trailing space is
+trimmed when the content is not all whitespace. An unclosed span stays literal, backticks
+included.
+
+A backslash before ASCII punctuation renders that character literally and drops the backslash.
+The escaped character is substituted in place, so it keeps the emphasis around it. The
+escapable set is ASCII punctuation spelled out as ranges, matching `pc-markdown`'s
+`is_ascii_punctuation`; a backslash before anything else keeps both characters. Neither rule
+fires inside a code span or a fenced block, because fenced blocks are split out before inline
+parsing and a code span consumes its content wholesale.
+
+`InlineCodeAndEscapeTests` covers the span lengths, the unclosed case, the escape set and the
+suppression inside code. The rendering has not been checked visually, and nothing in this
+section was verified against a live account.
