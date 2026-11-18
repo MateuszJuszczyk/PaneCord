@@ -107,6 +107,11 @@ public protocol DiscordClientService: Sendable {
     func guildEmojis(guild: Snowflake) async throws -> [CustomEmoji]
     /// Guild stickers that can be sent.
     func guildStickers(guild: Snowflake) async throws -> [Sticker]
+    /// Every AutoModeration rule the guild has, in the order the core reports them.
+    func automodRules(guild: Snowflake) async throws -> [AutoModRule]
+    /// Enable, disable or rename one rule. At least one field must be set.
+    func modifyAutomodRule(guild: Snowflake, rule: Snowflake, enabled: Bool?, name: String?) async throws -> AutoModRule
+    func deleteAutomodRule(guild: Snowflake, rule: Snowflake) async throws
     func sendSticker(channel: Snowflake, sticker: Snowflake, nonce: String) async throws -> Message
 }
 
@@ -331,4 +336,7 @@ public extension DiscordClientService {
     func guildEmojis(guild: Snowflake) async throws -> [CustomEmoji] { [] }
     func guildStickers(guild: Snowflake) async throws -> [Sticker] { [] }
     func sendSticker(channel: Snowflake, sticker: Snowflake, nonce: String) async throws -> Message { throw MessageSearchError.notImplemented }
+    func automodRules(guild: Snowflake) async throws -> [AutoModRule] { throw MessageSearchError.notImplemented }
+    func modifyAutomodRule(guild: Snowflake, rule: Snowflake, enabled: Bool?, name: String?) async throws -> AutoModRule { throw MessageSearchError.notImplemented }
+    func deleteAutomodRule(guild: Snowflake, rule: Snowflake) async throws { throw MessageSearchError.notImplemented }
 }

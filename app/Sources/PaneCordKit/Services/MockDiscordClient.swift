@@ -768,6 +768,53 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         stickerOverrides[guild] = list
     }
 
+    /// Deterministic per-guild AutoModeration rules: a keyword rule that is on, a mention
+    /// spam rule that is off and a keyword-preset rule.
+    public func automodRules(guild: Snowflake) async throws -> [AutoModRule] {
+        try await delay()
+        guard world.channels[guild] != nil else { throw DiscordServiceError.unknownChannel }
+        return moderationRules(guild: guild)
+    }
+
+    /// Rule mutations layered over the seeded world, so a toggle, rename or delete stays
+    /// observable through `automodRules`.
+    private var autoModOverrides: [Snowflake: [AutoModRule]] = [:]
+    private func moderationRules(guild: Snowflake) -> [AutoModRule] {
+        if let override = autoModOverrides[guild] { return override }
+        return [
+            AutoModRule(id: guild &+ 0x0A01, name: "Block banned words", enabled: true,
+                        eventType: .messageSend, triggerType: .keyword, keywordCount: 3,
+                        actionTitles: ["Block message", "Send alert"],
+                        exemptRoleCount: 1, exemptChannelCount: 2),
+            AutoModRule(id: guild &+ 0x0A02, name: "Mention spam", enabled: false,
+                        eventType: .messageSend, triggerType: .mentionSpam, mentionLimit: 5,
+                        actionTitles: ["Block message", "Timeout"], exemptChannelCount: 1),
+            AutoModRule(id: guild &+ 0x0A03, name: "Discord presets", enabled: true,
+                        eventType: .messageSend, triggerType: .keywordPreset, keywordCount: 2,
+                        actionTitles: ["Block message"]),
+        ]
+    }
+    public func modifyAutomodRule(guild: Snowflake, rule: Snowflake, enabled: Bool?, name: String?) async throws -> AutoModRule {
+        try await delay()
+        guard guild != 0, rule != 0, enabled != nil || name != nil, world.channels[guild] != nil else {
+            throw DiscordServiceError.unknownChannel
+        }
+        var list = moderationRules(guild: guild)
+        guard let index = list.firstIndex(where: { $0.id == rule }) else { throw DiscordServiceError.unknownChannel }
+        if let enabled { list[index].enabled = enabled }
+        if let name { list[index].name = name }
+        autoModOverrides[guild] = list
+        return list[index]
+    }
+    public func deleteAutomodRule(guild: Snowflake, rule: Snowflake) async throws {
+        try await delay()
+        guard guild != 0, rule != 0, world.channels[guild] != nil else { throw DiscordServiceError.unknownChannel }
+        var list = moderationRules(guild: guild)
+        guard let index = list.firstIndex(where: { $0.id == rule }) else { throw DiscordServiceError.unknownChannel }
+        list.remove(at: index)
+        autoModOverrides[guild] = list
+    }
+
     public func sendSticker(channel: Snowflake, sticker: Snowflake, nonce: String) async throws -> Message {
         try await delay()
         if failSends { throw DiscordServiceError.sendFailed("Mock send failure") }
