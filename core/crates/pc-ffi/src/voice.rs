@@ -1,5 +1,6 @@
 use crate::{CoreError, PaneClient, rt};
 use pc_voice::runtime::{ConnectionInfo, ReceivedUserPcm, VoiceRuntime};
+use pc_voice::video::{SendError, VideoSender};
 use std::collections::HashMap;
 use std::num::NonZeroU64;
 use std::sync::{Arc, Mutex};
@@ -50,10 +51,30 @@ struct State {
     /// Video signalling for the current call. The live transport does not ask for
     /// video, so nothing fills this in yet.
     video: Option<pc_voice::VideoState>,
+    /// Video send path for the current call. Nothing attaches one yet: the live
+    /// runtime owns no video socket or transport key.
+    video_transport: Option<Arc<tokio::sync::Mutex<VideoTransport>>>,
     muted: bool,
     deafened: bool,
     error: Option<String>,
     task: Option<tokio::task::JoinHandle<()>>,
+}
+/// The video send path for one call. The transport key is installed once and the
+/// same sender is reused for every frame, so the nonce counter advances instead
+/// of restarting.
+struct VideoTransport {
+    sender: pc_voice::aead::SenderOwner,
+    generation: u64,
+    stream: VideoSender,
+}
+impl VideoTransport {
+    async fn send(&mut self, frame: &[u8]) -> Result<usize, SendError> {
+        let sender = self
+            .sender
+            .sender(self.generation)
+            .ok_or(SendError::NotReady)?;
+        self.stream.send_frame(sender, frame).await
+    }
 }
 #[derive(Default)]
 pub(crate) struct VoiceCoordinator {
@@ -126,6 +147,7 @@ impl VoiceCoordinator {
         s.connecting = false;
         s.users.clear();
         s.video = None;
+        s.video_transport = None;
         s.error = None;
     }
     pub(crate) fn reset(&self) {
@@ -458,6 +480,36 @@ impl PaneClient {
             .ok_or_else(|| invalid("Voice session is not ready"))?
             .send_pcm(&samples)
             .map_err(|_| invalid("Voice audio queue unavailable"))
+    }
+    /// Packetize, encrypt and send one encoded video frame. Returns the number of
+    /// packets sent. The live runtime attaches no video socket or transport key,
+    /// so this reports that the video transport is not ready until one is wired in.
+    pub async fn submit_voice_video_frame(
+        &self,
+        generation: u64,
+        frame: Vec<u8>,
+    ) -> Result<u32, CoreError> {
+        let transport = {
+            let s = self.voice.state.lock().unwrap();
+            if generation != s.generation || s.target.is_none() {
+                return Err(invalid("Voice session is inactive"));
+            }
+            let video = s
+                .video
+                .ok_or_else(|| invalid("Video signalling is not ready"))?;
+            if !video.is_sendable() {
+                return Err(invalid("Video signalling is not ready"));
+            }
+            s.video_transport
+                .clone()
+                .ok_or_else(|| invalid("Video transport is not ready"))?
+        };
+        let mut transport = transport.lock().await;
+        transport
+            .send(&frame)
+            .await
+            .map(|count| count as u32)
+            .map_err(|error| invalid(&format!("Video frame was not sent: {error:?}")))
     }
     pub async fn receive_voice_pcm(&self, generation: u64) -> Option<VoicePcmFrame> {
         loop {
@@ -958,6 +1010,113 @@ mod tests {
         assert!(!c.snapshot().video.ready);
         assert_eq!(c.snapshot().video, VoiceVideoState::default());
         c.reset();
+    }
+    #[derive(Default)]
+    struct FakeDatagram {
+        sent: Mutex<Vec<(Vec<u8>, std::net::SocketAddr)>>,
+    }
+    #[async_trait::async_trait]
+    impl pc_voice::driver::Datagram for FakeDatagram {
+        async fn send_to(
+            &self,
+            data: &[u8],
+            peer: std::net::SocketAddr,
+        ) -> Result<usize, pc_transport::TransportError> {
+            self.sent.lock().unwrap().push((data.to_vec(), peer));
+            Ok(data.len())
+        }
+        async fn recv_from(
+            &self,
+            _: &mut [u8],
+        ) -> Result<(usize, std::net::SocketAddr), pc_transport::TransportError> {
+            std::future::pending().await
+        }
+    }
+    fn learned_video() -> pc_voice::VideoState {
+        pc_voice::VideoState {
+            ssrc: 77,
+            port: 50_000,
+            rtcp_port: 50_001,
+            sink_wants: None,
+        }
+    }
+    #[test]
+    fn video_frames_are_refused_without_signalling_or_a_transport() {
+        rt().block_on(async {
+            let (client, mut commands) = client_with_session();
+            client.join_voice(1, 2).unwrap();
+            commands.try_recv().unwrap();
+            let generation = client.voice_snapshot().generation;
+            // No video signalling has been learned.
+            assert!(
+                client
+                    .submit_voice_video_frame(generation, vec![0x65; 4])
+                    .await
+                    .is_err()
+            );
+            // Signalling without a transport is still not a send path.
+            client.voice.state.lock().unwrap().video = Some(learned_video());
+            assert!(
+                client
+                    .submit_voice_video_frame(generation, vec![0x65; 4])
+                    .await
+                    .is_err()
+            );
+            // A stale generation is refused before anything else.
+            assert!(
+                client
+                    .submit_voice_video_frame(generation.wrapping_add(1), vec![0x65; 4])
+                    .await
+                    .is_err()
+            );
+            client.voice.reset();
+        });
+    }
+    #[test]
+    fn video_frames_report_the_packet_count_when_a_transport_is_attached() {
+        rt().block_on(async {
+            let (client, mut commands) = client_with_session();
+            client.join_voice(1, 2).unwrap();
+            commands.try_recv().unwrap();
+            let generation = client.voice_snapshot().generation;
+            let socket = Arc::new(FakeDatagram::default());
+            let mut owner = pc_voice::aead::SenderOwner::new();
+            owner
+                .install(
+                    1,
+                    pc_voice::Mode::Aes256GcmRtpSize,
+                    pc_voice::TransportKey([5; 32]),
+                    pc_voice::aead::CounterEncoding::LittleEndian,
+                )
+                .unwrap();
+            let stream = VideoSender::new(
+                socket.clone(),
+                "127.0.0.1".parse().unwrap(),
+                learned_video(),
+                96,
+            )
+            .unwrap();
+            {
+                let mut s = client.voice.state.lock().unwrap();
+                s.video = Some(learned_video());
+                s.video_transport = Some(Arc::new(tokio::sync::Mutex::new(VideoTransport {
+                    sender: owner,
+                    generation: 1,
+                    stream,
+                })));
+            }
+            assert_eq!(
+                client
+                    .submit_voice_video_frame(generation, vec![0x65; 40])
+                    .await
+                    .unwrap(),
+                1
+            );
+            let sent = socket.sent.lock().unwrap();
+            assert_eq!(sent.len(), 1);
+            assert_eq!(sent[0].1.port(), 50_000);
+            client.voice.reset();
+        });
     }
     struct Http;
     #[async_trait::async_trait]
