@@ -2,6 +2,18 @@
 
 Stan uzgodniony z committed `main` na `8303ad8`. Ten plik opisuje pozostałą pracę i granice integracji; [status.md](status.md) opisuje funkcje, a [architecture.md](architecture.md) aktualne kontrakty. [Review z 2026-11-11](review-2026-11-11.md) zachowuje historyczne hipotezy P01–P24 i lokalizacje z wcześniejszego kodu; nie są one aktualnym wykazem błędów ani numerami linii. Obowiązują [CONTRIBUTING.md](../CONTRIBUTING.md), [DESIGN.md](../DESIGN.md) i [development.md](development.md).
 
+## Najnowsza partia — AutoModeration, zaplanowane wydarzenia i przypięcia (2026-11-18)
+
+AutoModeration ma rdzeń, mostek i arkusz. `pc-model` niesie `AutoModRule` z metadanymi wyzwalacza i listą akcji, `pc-http` udostępnia `automod_rules`, `modify_automod_rule` (włącz/wyłącz i zmiana nazwy) oraz `delete_automod_rule` na `/guilds/{guild}/auto-moderation/rules`, a `pc-ffi` eksponuje je z rekordami widoków. Zero ID, nazwa pusta, dłuższa niż 100 znaków albo ze znakami kontrolnymi oraz wywołanie bez żadnego pola są odrzucane przed transportem. Menu serwera ma **AutoMod…**: arkusz tylko do odczytu z jednym wierszem na regułę, odznaką wyzwalacza, linią podsumowania, przełącznikiem włączenia oraz zmianą nazwy i usunięciem za potwierdzeniem. `AppModel` cache'uje reguły per gildia i zgłasza błędy przez `autoModError`, który czyści najbliższy sukces. Nie ma trasy tworzenia reguły ani UI tworzenia.
+
+Zaplanowane wydarzenia gildii są w rdzeniu i mostku. `pc-model` niesie `ScheduledEvent` i `ScheduledEventMetadata`, `pc-http` udostępnia listę, tworzenie, zmianę, usunięcie i listę zainteresowanych na `/guilds/{guild}/scheduled-events`, a `pc-ffi` eksponuje wszystkie pięć wywołań jako `ScheduledEventView`. Walidacja przed transportem obejmuje ID, długość nazwy i opisu oraz znaki kontrolne, typ encji 1..=3, status 1..=4, kształt ISO-8601 czasu rozpoczęcia, koniec nie wcześniejszy niż początek, kanał wymagany dla Stage i głosu oraz zabroniony dla wydarzeń zewnętrznych, a także puste wywołanie zmiany. `DiscordClientService` nie ma tych metod, więc nie ma UI.
+
+Przypięcia mają UI. Menu kontekstowe wiadomości oferuje Pin/Unpin, gdy bieżący użytkownik ma `MANAGE_MESSAGES` w kanale, a etykieta idzie za stanem z cache; arkusz przypiętych wiadomości odpina wiersz na miejscu i usuwa go dopiero po potwierdzeniu przez usługę. `AppModel` trzyma `pinnedMessageIDs` per kanał i `pinError`, który czyści najbliższy sukces.
+
+Wszystko ma testy offline; wyglądu arkuszy nie sprawdzono wizualnie, a zrzuty ekranu są w tym środowisku zablokowane. Nie wykonano żadnych operacji na żywym koncie.
+
+Do wykonania: UI zaplanowanych wydarzeń (rdzeń i mostek gotowe, brak metod w `DiscordClientService`), tworzenie reguł AutoModeration, weryfikacja wizualna arkuszy oraz sprawdzenie na żywym koncie.
+
 ## Najnowsza partia — ustawienia konta, urządzenia audio i Markdown (2026-11-17)
 
 Edycja profilu i preferencji konta jest w rdzeniu i mostku: `modify_current_user` wysyła `PATCH /users/@me` z nazwą użytkownika, nazwą wyświetlaną, avatarem jako data URI albo jawnym usunięciem avatara, a `modify_user_settings` wysyła `PATCH /users/@me/settings` ze statusem, własnym statusem, motywem, językiem, kompaktowymi wiadomościami, mediami załączników w treści, embedami, autoodtwarzaniem GIF-ów i animowanymi emoji. Oba wywołania walidują pola przed transportem (nazwa użytkownika 2–32 znaki `a-z`, cyfry, `.` i `_`; nazwa wyświetlana 1–32 znaki; avatar `data:image/…;base64,`; własny status do 128 znaków; motyw `dark`/`light`; język do 35 znaków; puste wywołanie jest odrzucane), składają wynik do projekcji konta i emitują `AccountInvalidated`. Nieudane trafienie w projekcję nie przerywa zapisu.

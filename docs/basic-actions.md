@@ -284,11 +284,10 @@ mentionable, deletes behind a confirmation and moves a role one step up or down 
 swapping positions with its neighbour. Managed roles are read-only, and `@everyone` keeps
 its name, position and existence but can be recoloured.
 `Role` gained `isMentionable` and `isManaged`, and `CoreDiscordClient` maps
-`GuildRoleView` with colour 0 becoming `nil`. In the real client the list still comes
-from the READY projection, which carries no hoist, mentionable or managed flag, so
-those badges and the managed read-only state only appear on a role after a mutation
-response replaces it. `RoleManagementTests` covers the mock round-trip; the sheet has
-not been checked visually.
+`GuildRoleView` with colour 0 becoming `nil`. In the real client the list comes from the
+READY projection, which carries hoist, mentionable and managed, so the badges and the
+managed read-only state are visible from the first load. `RoleManagementTests` covers the
+mock round-trip; the sheet has not been checked visually.
 
 ## Voice participants, member roles and stickers (2026-11-17)
 
@@ -441,3 +440,81 @@ parsing and a code span consumes its content wholesale.
 `InlineCodeAndEscapeTests` covers the span lengths, the unclosed case, the escape set and the
 suppression inside code. The rendering has not been checked visually, and nothing in this
 section was verified against a live account.
+
+## AutoModeration rules (2026-11-18)
+
+`pc-model` carries `AutoModRule` with `AutoModTriggerMetadata` and a list of
+`AutoModAction`, and `pc-http` adds three calls over
+`/guilds/{guild}/auto-moderation/rules`:
+
+| Action | Route | Validation |
+|---|---|---|
+| List rules | `GET /guilds/{guild}/auto-moderation/rules` | non-zero guild |
+| Enable/disable and rename | `PATCH /guilds/{guild}/auto-moderation/rules/{rule}` | non-zero guild and rule, name 1–100 control-free characters, at least one field |
+| Delete | `DELETE /guilds/{guild}/auto-moderation/rules/{rule}` | non-zero guild and rule |
+
+The modify body carries only the supplied `enabled` and `name`, and a call with neither is
+`Error::InvalidChannelSettings` before the request. There is no create route, so a rule
+cannot be added from PaneCord.
+
+`pc-ffi` exposes `automod_rules`, `modify_automod_rule` and `delete_automod_rule` returning
+`AutoModRuleView` with the nested trigger, action and action-metadata records.
+`DiscordClientService` gained the three methods with throwing defaults, and
+`CoreDiscordClient` maps the record into the app's `AutoModRule`, which keeps the event and
+trigger kinds as enums with an `unknown` case so an unrecognised rule still lists, and
+builds a summary line from the keyword count, the mention limit, the action titles and the
+exemption counts.
+
+The server menu opens **AutoMod…**, a read-only sheet with one row per rule: the trigger
+badge, the summary line, an enable toggle, and a menu with **Rename…** and **Delete**
+behind a confirmation. `AppModel` caches the rules per guild in `autoModRulesByGuild`,
+resolves the owning guild from the rule id, folds each confirmed response back into the
+cache and surfaces failures through `autoModError`, which the next success clears. The
+sheet offers no creation. `AutoModerationTests` covers the mock round-trip, the cache, the
+error path and the summary; the sheet has not been checked visually.
+
+## Guild scheduled events (2026-11-18)
+
+`pc-model` carries `ScheduledEvent` and `ScheduledEventMetadata`, and `pc-http` adds five
+calls over `/guilds/{guild}/scheduled-events`:
+
+| Action | Route | Validation |
+|---|---|---|
+| List events | `GET /guilds/{guild}/scheduled-events` | non-zero guild |
+| Create | `POST /guilds/{guild}/scheduled-events` | name, description, entity type, start/end time, channel/location rules |
+| Modify | `PATCH /guilds/{guild}/scheduled-events/{event}` | non-zero ids, supplied fields only, at least one field |
+| Delete | `DELETE /guilds/{guild}/scheduled-events/{event}` | non-zero guild and event |
+| Interested users | `GET /guilds/{guild}/scheduled-events/{event}/users?limit=100&with_member=false` | non-zero guild and event |
+
+Validation runs before the transport. A zero guild, event or channel id is
+`Error::InvalidId`. The name uses the shared 1–100 character control-free rule. A
+description is at most 1 000 characters and may contain `\n` but no other control
+character. `entity_type` must be 1..=3 and `status` 1..=4. The start time must have the
+`YYYY-MM-DDTHH:MM:SS` shape with an optional fractional part and an optional `Z` or
+`±HH:MM` offset; only the shape is checked, because Discord owns the calendar. An end time
+earlier than the start is rejected. A stage or voice event requires a channel, and an
+external event forbids one and requires a non-empty location. A modify call with no fields
+is `Error::InvalidChannelSettings`. Creation always sends `privacy_level: 2`.
+
+`pc-ffi` exposes all five calls, with the four event calls returning `ScheduledEventView`
+and the interested-users call returning `AccountUser` records. `DiscordClientService`
+gained no scheduled-event method, so there is no Swift caller and no UI; the feature is
+core/bridge-only.
+
+## Pin and unpin from the UI (2026-11-18)
+
+`AppModel` keeps `pinnedMessageIDs` as a per-channel set and `pinError` as the last
+failure, cleared by the next success. `refreshPins(channel:)` re-reads `channel_pins`,
+records the ids and applies them to the timeline. `setPinned(_:pinned:)` writes through
+`set_message_pin` and then either re-reads the authoritative list when the channel already
+had a cache entry or folds the confirmed id into the cache and the timeline when it did
+not.
+
+The message context menu offers **Pin Message** or **Unpin Message** from `message.pinned`,
+gated on `canPin`, which `ChatView` binds to `AppModel.canModerateMessages(in:)` — the same
+`MANAGE_MESSAGES` check that guards deleting another member's message. The pinned-messages
+sheet unpins a row in place: it marks the row busy, calls `setPinned(_:pinned: false)` and
+removes the row only once the service confirms, showing `pinError` in the sheet otherwise.
+`MockDiscordClient` layers a per-channel pinned-id set over the seeded history and rejects
+unknown or zero ids. `PinActionsTests` covers the mock round-trip, the cache, the error
+path and the protocol default; the menu and sheet have not been checked visually.
