@@ -109,7 +109,7 @@ public struct RootView: View {
                         .disabled(model.selectedChannelID == nil || model.selectedChannel?.kind == .forum)
                         .popover(isPresented: $showingPins, arrowEdge: .bottom) {
                             if let channel = model.selectedChannelID {
-                                PinnedMessagesView(channel: channel, service: model.service)
+                                PinnedMessagesView(channel: channel)
                                     .id(channel)
                             }
                         }

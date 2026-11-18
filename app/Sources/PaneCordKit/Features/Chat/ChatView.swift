@@ -151,15 +151,10 @@ struct ChatView: View {
                     actions.canModerate = { [weak model] message in
                         message.author.id != model?.currentUser?.id && model?.canModerateMessages(in: channelID) == true
                     }
+                    actions.canPin = { [weak model] _ in model?.canModerateMessages(in: channelID) == true }
                     actions.pin = { message, pinned in
                         guard model.selectedChannelID == channelID, message.channelID == channelID else { return }
-                        Task {
-                            guard await model.setPin(message, pinned: pinned) else { return }
-                            timeline.setPinned(id: message.id, pinned: pinned)
-                            if let pins = try? await model.service.pins(channel: channelID) {
-                                timeline.applyPinState(Set(pins.map(\.id)))
-                            }
-                        }
+                        Task { await model.setPinned(message, pinned: pinned) }
                     }
                     actions.forward = { message in
                         guard model.selectedChannelID == channelID, message.channelID == channelID, message.delivery == .sent else { return }
@@ -213,15 +208,10 @@ struct ChatView: View {
                     actions.canModerate = { [weak model] message in
                         message.author.id != model?.currentUser?.id && model?.canModerateMessages(in: channelID) == true
                     }
+                    actions.canPin = { [weak model] _ in model?.canModerateMessages(in: channelID) == true }
                     actions.pin = { message, pinned in
                         guard model.selectedChannelID == channelID, message.channelID == channelID else { return }
-                        Task {
-                            guard await model.setPin(message, pinned: pinned) else { return }
-                            timeline.setPinned(id: message.id, pinned: pinned)
-                            if let pins = try? await model.service.pins(channel: channelID) {
-                                timeline.applyPinState(Set(pins.map(\.id)))
-                            }
-                        }
+                        Task { await model.setPinned(message, pinned: pinned) }
                     }
                     actions.forward = { message in
                         guard model.selectedChannelID == channelID, message.channelID == channelID, message.delivery == .sent else { return }

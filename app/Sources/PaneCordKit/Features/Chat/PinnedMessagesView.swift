@@ -2,12 +2,13 @@ import SwiftUI
 
 struct PinnedMessagesView: View {
     let channel: Snowflake
-    let service: any DiscordClientService
     @Environment(\.dismiss) private var dismiss
     @Environment(AppModel.self) private var model
     @State private var messages: [Message] = []
     @State private var loading = true
     @State private var error: String?
+    @State private var actionError: String?
+    @State private var unpinning: Set<Snowflake> = []
     @State private var retry = 0
 
     var body: some View {
@@ -27,15 +28,23 @@ struct PinnedMessagesView: View {
             } else {
                 ScrollView {
                     LazyVStack(spacing: 12) {
+                        if let actionError {
+                            Text(actionError).font(.callout).foregroundStyle(.red)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
                         ForEach(messages) { message in
                             MessageRowView(item: .message(message, groupStart: true), context: RowContext(
                                 density: model.appearance.density, accent: model.appearance.accent,
                                 meID: model.currentUser?.id, roleColors: [:], displayNames: [:]), actions: nil)
                             .padding(.bottom, 8)
                             .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
-                            Button("Jump to message", systemImage: "arrow.turn.down.right") {
-                                dismiss()
-                                Task { await model.openSearchResult(message) }
+                            HStack(spacing: 12) {
+                                Button("Jump to message", systemImage: "arrow.turn.down.right") {
+                                    dismiss()
+                                    Task { await model.openSearchResult(message) }
+                                }
+                                Button("Unpin", systemImage: "pin.slash") { unpin(message) }
+                                    .disabled(unpinning.contains(message.id))
                             }
                         }
                     }.padding()
@@ -46,15 +55,27 @@ struct PinnedMessagesView: View {
         .task(id: retry) {
             loading = true
             error = nil
-            do {
-                let result = try await service.pins(channel: channel)
-                try Task.checkCancellation()
-                messages = result
-            } catch {
-                if Task.isCancelled { return }
-                self.error = ServiceErrorMessage.text(error)
-            }
+            actionError = nil
+            let pins = await model.refreshPins(channel: channel)
+            if Task.isCancelled { return }
+            if let pins { messages = pins } else { error = model.pinError }
             loading = false
+        }
+    }
+
+    /// Removes the row only once the service confirms the unpin.
+    private func unpin(_ message: Message) {
+        guard !unpinning.contains(message.id) else { return }
+        unpinning.insert(message.id)
+        actionError = nil
+        Task {
+            await model.setPinned(message, pinned: false)
+            unpinning.remove(message.id)
+            if let failure = model.pinError {
+                actionError = failure
+            } else {
+                messages.removeAll { $0.id == message.id }
+            }
         }
     }
 }

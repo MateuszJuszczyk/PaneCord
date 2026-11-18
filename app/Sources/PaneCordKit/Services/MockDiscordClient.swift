@@ -13,6 +13,8 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     private var notificationSettings: [Snowflake: [Snowflake: ChannelNotificationSettings]] = [:]
     private let world: World
     private var messageCache: [Snowflake: [Message]] = [:]
+    /// Pinned message ids per channel, layered over the seeded history.
+    private var pinnedIDs: [Snowflake: Set<Snowflake>] = [:]
     private var sendSequence: UInt64 = 0
     private var friendOverrides: [Snowflake: UInt64] = [:]
     private var removedFriends: Set<Snowflake> = []
@@ -269,7 +271,8 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     public func pins(channel: Snowflake) async throws -> [Message] {
         try await delay()
         let all = try history(channel)
-        let pinned = all.filter(\.pinned)
+        let ids = pinnedIDs[channel] ?? []
+        let pinned = all.filter { ids.contains($0.id) }
         return pinned.isEmpty ? Array(all.suffix(3).reversed()) : Array(pinned.reversed())
     }
 
@@ -355,8 +358,11 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     }
     public func setPin(channel: Snowflake, message: Snowflake, pinned: Bool) async throws {
         try await delay()
+        guard channel != 0, message != 0 else { throw DiscordServiceError.unknownChannel }
         var all = try history(channel)
         guard let index = all.firstIndex(where: { $0.id == message }) else { throw DiscordServiceError.unknownChannel }
+        if pinned { pinnedIDs[channel, default: []].insert(message) }
+        else { pinnedIDs[channel, default: []].remove(message) }
         all[index].pinned = pinned
         messageCache[channel] = all
     }
