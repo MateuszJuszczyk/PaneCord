@@ -97,10 +97,14 @@ public struct User: Identifiable, Hashable, Sendable {
     public var isBot: Bool
     public var avatarURL: URL?
     public var activities: [String]
+    /// The same activities as `activities`, with images, timers, party and buttons.
+    /// Custom statuses are excluded: they stay in `activities`.
+    public var richActivities: [RichActivity]
 
-    public init(id: Snowflake, username: String, displayName: String, avatarHue: Double, status: PresenceStatus = .online, isBot: Bool = false, avatarURL: URL? = nil, activities: [String] = []) {
+    public init(id: Snowflake, username: String, displayName: String, avatarHue: Double, status: PresenceStatus = .online, isBot: Bool = false, avatarURL: URL? = nil, activities: [String] = [], richActivities: [RichActivity] = []) {
         self.id = id; self.username = username; self.displayName = displayName
         self.avatarHue = avatarHue; self.status = status; self.isBot = isBot; self.avatarURL = avatarURL; self.activities = activities
+        self.richActivities = richActivities
     }
 
     public var initials: String {

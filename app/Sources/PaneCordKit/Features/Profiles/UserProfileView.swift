@@ -69,8 +69,8 @@ struct UserProfileView: View {
                 Text(loadError).font(.caption).foregroundStyle(.secondary)
             }
 
-            if user.status != .unknown || !user.activities.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
+            if user.status != .unknown || !plainActivities.isEmpty || !user.richActivities.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
                     if user.status != .unknown {
                         HStack(spacing: 6) {
                             StatusDot(status: user.status, size: 9)
@@ -78,9 +78,12 @@ struct UserProfileView: View {
                         }
                         .font(.callout)
                     }
-                    ForEach(Array(user.activities.enumerated()), id: \.offset) { _, activity in
+                    ForEach(Array(plainActivities.enumerated()), id: \.offset) { _, activity in
                         Text(activity).font(.callout).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
+                    }
+                    ForEach(user.richActivities, id: \.self) { activity in
+                        RichActivityBlock(activity: activity)
                     }
                 }
             }
@@ -140,7 +143,15 @@ struct UserProfileView: View {
         }
         .padding(16)
         .frame(width: 280, alignment: .leading)
+        .environment(\.openURL, ExternalURLRouter.shared.action())
         .task { await load() }
+    }
+
+    /// Activity lines a rich block does not already cover, so a custom status keeps its
+    /// plain line and a playing activity is not drawn twice.
+    private var plainActivities: [String] {
+        let covered = Set(user.richActivities.compactMap(\.summary))
+        return user.activities.filter { !covered.contains($0) }
     }
 
     private var displayName: String {
@@ -155,5 +166,81 @@ struct UserProfileView: View {
         isLoading = false
         if let value { profile = value }
         else { loadError = "Full profile is unavailable." }
+    }
+}
+
+/// One Rich Presence activity: image, name, details, state, timer, party and buttons.
+private struct RichActivityBlock: View {
+    var activity: RichActivity
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            ActivityImage(activity: activity, size: 48)
+            VStack(alignment: .leading, spacing: 2) {
+                if let name = activity.name, !name.isEmpty {
+                    Text(name).font(.callout.weight(.semibold)).lineLimit(1)
+                }
+                if let details = activity.details, !details.isEmpty {
+                    Text(details).font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let state = activity.state, !state.isEmpty {
+                    Text(state).font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let party = activity.partyText {
+                    Text(party).font(.caption).foregroundStyle(.secondary)
+                }
+                if activity.start != nil {
+                    if activity.end == nil {
+                        TimelineView(.periodic(from: .now, by: 1)) { context in
+                            timerLine(now: context.date)
+                        }
+                    } else {
+                        timerLine(now: Date())
+                    }
+                }
+                ForEach(activity.buttons) { button in
+                    Link(button.label, destination: button.url).font(.caption)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    @ViewBuilder private func timerLine(now: Date) -> some View {
+        if let text = RichActivity.timerText(start: activity.start, end: activity.end, now: now) {
+            Text(text).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// Activity art through the avatar media pipeline, with a placeholder when the core could
+/// not resolve an image URL.
+private struct ActivityImage: View {
+    var activity: RichActivity
+    var size: CGFloat
+
+    var body: some View {
+        Group {
+            if let url = activity.largeImage {
+                MediaImage(url: url, size: size, initials: "")
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            } else {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(.primary.opacity(0.08))
+                    .overlay {
+                        if let emoji = activity.emojiName, !emoji.isEmpty {
+                            Text(emoji).font(.system(size: size * 0.42))
+                        } else {
+                            Image(systemName: "sparkles")
+                                .font(.system(size: size * 0.34))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+            }
+        }
+        .frame(width: size, height: size)
+        .help(activity.largeText ?? "")
     }
 }
