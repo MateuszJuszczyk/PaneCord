@@ -514,6 +514,68 @@ pub struct DiscoveryGuild {
     pub primary_category_id: Option<u64>,
 }
 
+/// One guild template. Discord nests the role and channel lists inside
+/// `serialized_source_guild`; both are kept as raw JSON because this client
+/// never interprets them.
+#[derive(Debug, Clone)]
+pub struct GuildTemplate {
+    pub code: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub usage_count: u64,
+    pub creator_id: pc_model::Snowflake,
+    pub created_at: String,
+    pub source_guild_id: pc_model::Snowflake,
+    pub is_dirty: Option<bool>,
+    pub roles: serde_json::Value,
+    pub channels: serde_json::Value,
+}
+
+/// The wire shape of a template; the role and channel lists sit one level down.
+#[derive(Debug, Clone, serde::Deserialize)]
+struct RawGuildTemplate {
+    code: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    usage_count: u64,
+    creator_id: pc_model::Snowflake,
+    #[serde(default)]
+    created_at: String,
+    source_guild_id: pc_model::Snowflake,
+    #[serde(default)]
+    is_dirty: Option<bool>,
+    #[serde(default)]
+    serialized_source_guild: serde_json::Value,
+}
+
+impl From<RawGuildTemplate> for GuildTemplate {
+    fn from(raw: RawGuildTemplate) -> Self {
+        let list = |key: &str| {
+            raw.serialized_source_guild
+                .get(key)
+                .cloned()
+                .unwrap_or_else(|| serde_json::Value::Array(Vec::new()))
+        };
+        let roles = list("roles");
+        let channels = list("channels");
+        Self {
+            code: raw.code,
+            name: raw.name,
+            description: raw.description,
+            usage_count: raw.usage_count,
+            creator_id: raw.creator_id,
+            created_at: raw.created_at,
+            source_guild_id: raw.source_guild_id,
+            is_dirty: raw.is_dirty,
+            roles,
+            channels,
+        }
+    }
+}
+
 fn encode_query(value: &str) -> String {
     value
         .bytes()
@@ -770,6 +832,18 @@ fn validate_invite_code(code: &str) -> Result<(), Error> {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
     {
         return Err(Error::InvalidInviteCode);
+    }
+    Ok(())
+}
+
+/// A guild template code is a short slug of ASCII letters, digits, `-` and `_`.
+fn validate_template_code(code: &str) -> Result<(), Error> {
+    if !(1..=64).contains(&code.len())
+        || !code
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    {
+        return Err(Error::InvalidName);
     }
     Ok(())
 }
@@ -1928,6 +2002,55 @@ impl HttpClient {
             .request("DELETE", format!("/users/@me/guilds/{guild}"), None)
             .await?;
         Ok(())
+    }
+
+    /// One guild template by its code.
+    pub async fn guild_template(&self, code: String) -> Result<GuildTemplate, Error> {
+        validate_template_code(&code)?;
+        let template: RawGuildTemplate = self
+            .request("GET", format!("/guilds/templates/{code}"), None)
+            .await?;
+        Ok(template.into())
+    }
+
+    /// Every template the guild has.
+    pub async fn guild_templates(&self, guild: u64) -> Result<Vec<GuildTemplate>, Error> {
+        validate_id(guild)?;
+        let templates: Vec<RawGuildTemplate> = self
+            .request("GET", format!("/guilds/{guild}/templates"), None)
+            .await?;
+        Ok(templates.into_iter().map(Into::into).collect())
+    }
+
+    /// Create a guild from a template. Returns the new guild's id.
+    pub async fn create_guild_from_template(
+        &self,
+        code: String,
+        name: String,
+        icon: Option<String>,
+    ) -> Result<u64, Error> {
+        validate_template_code(&code)?;
+        validate_name(&name)?;
+        let mut body = serde_json::Map::new();
+        body.insert("name".into(), name.into());
+        if let Some(icon) = icon {
+            validate_image_data(&icon)?;
+            body.insert("icon".into(), icon.into());
+        }
+        let response: serde_json::Value = self
+            .request(
+                "POST",
+                format!("/guilds/templates/{code}"),
+                Some(serde_json::Value::Object(body).to_string().into_bytes()),
+            )
+            .await?;
+        response
+            .get("id")
+            .cloned()
+            .and_then(|id| serde_json::from_value::<pc_model::Snowflake>(id).ok())
+            .filter(|id| id.0 != 0)
+            .map(|id| id.0)
+            .ok_or(Error::InvalidId)
     }
 
     /// Fetch one guild member, including the user object.
@@ -8710,5 +8833,239 @@ mod protection_tests {
             fake.requests.lock().unwrap().is_empty(),
             "rejected input never reaches the transport"
         );
+    }
+
+    fn guild_template_payload() -> serde_json::Value {
+        json!({
+            "code":"hgM48av5Q69A",
+            "name":"Friends & Family",
+            "description":"A cozy server",
+            "usage_count":49605,
+            "creator_id":"132837293881950208",
+            "created_at":"2020-04-02T21:10:38+00:00",
+            "source_guild_id":"197038834917228544",
+            "is_dirty":false,
+            "serialized_source_guild":{
+                "name":"Friends & Family",
+                "roles":[{"id":"1","name":"@everyone","permissions":"104324673"}],
+                "channels":[{"id":"2","name":"general","type":0}]
+            }
+        })
+    }
+
+    #[tokio::test]
+    async fn guild_template_uses_expected_route_and_projects_the_template() {
+        let (client, fake) = client(vec![response(200, guild_template_payload(), &[])]);
+        let template = client.guild_template("hgM48av5Q69A".into()).await.unwrap();
+        assert_eq!(template.code, "hgM48av5Q69A");
+        assert_eq!(template.name, "Friends & Family");
+        assert_eq!(template.description.as_deref(), Some("A cozy server"));
+        assert_eq!(template.usage_count, 49_605);
+        assert_eq!(
+            template.creator_id,
+            pc_model::Snowflake(132_837_293_881_950_208)
+        );
+        assert_eq!(template.created_at, "2020-04-02T21:10:38+00:00");
+        assert_eq!(
+            template.source_guild_id,
+            pc_model::Snowflake(197_038_834_917_228_544)
+        );
+        assert_eq!(template.is_dirty, Some(false));
+        assert_eq!(
+            template.roles,
+            json!([{"id":"1","name":"@everyone","permissions":"104324673"}])
+        );
+        assert_eq!(
+            template.channels,
+            json!([{"id":"2","name":"general","type":0}])
+        );
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].1.method, "GET");
+        assert_eq!(
+            requests[0].1.url,
+            "https://discord.com/api/v9/guilds/templates/hgM48av5Q69A"
+        );
+        assert_eq!(requests[0].1.body, None);
+    }
+
+    #[tokio::test]
+    async fn guild_templates_uses_expected_route_and_projects_every_template() {
+        let mut second = guild_template_payload();
+        second["code"] = json!("second");
+        second["name"] = json!("Second");
+        second["description"] = json!(null);
+        second["is_dirty"] = json!(true);
+        second["serialized_source_guild"] = json!({"name":"Second"});
+        let (client, fake) = client(vec![response(
+            200,
+            json!([guild_template_payload(), second]),
+            &[],
+        )]);
+        let templates = client.guild_templates(5).await.unwrap();
+        assert_eq!(templates.len(), 2);
+        assert_eq!(templates[0].code, "hgM48av5Q69A");
+        assert_eq!(templates[0].roles.as_array().unwrap().len(), 1);
+        assert_eq!(templates[1].code, "second");
+        assert_eq!(templates[1].description, None);
+        assert_eq!(templates[1].is_dirty, Some(true));
+        assert_eq!(templates[1].roles, json!([]));
+        assert_eq!(templates[1].channels, json!([]));
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].1.method, "GET");
+        assert_eq!(
+            requests[0].1.url,
+            "https://discord.com/api/v9/guilds/5/templates"
+        );
+        assert_eq!(requests[0].1.body, None);
+    }
+
+    #[tokio::test]
+    async fn create_guild_from_template_posts_the_body_and_reads_the_new_id() {
+        let (client, fake) = client(vec![
+            response(201, json!({"id":"99","name":"New"}), &[]),
+            response(201, json!({"id":100,"name":"Plain"}), &[]),
+        ]);
+        assert_eq!(
+            client
+                .create_guild_from_template(
+                    "hgM48av5Q69A".into(),
+                    "New".into(),
+                    Some("data:image/png;base64,AAA".into())
+                )
+                .await
+                .unwrap(),
+            99
+        );
+        assert_eq!(
+            client
+                .create_guild_from_template("hgM48av5Q69A".into(), "Plain".into(), None)
+                .await
+                .unwrap(),
+            100
+        );
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        for (index, body) in [
+            json!({"name":"New","icon":"data:image/png;base64,AAA"}),
+            json!({"name":"Plain"}),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(requests[index].1.method, "POST");
+            assert_eq!(
+                requests[index].1.url,
+                "https://discord.com/api/v9/guilds/templates/hgM48av5Q69A"
+            );
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(
+                    requests[index].1.body.as_ref().unwrap()
+                )
+                .unwrap(),
+                body
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn guild_template_rejects_bad_codes_before_the_transport() {
+        let (client, fake) = client(vec![]);
+        for code in [
+            String::new(),
+            "a".repeat(65),
+            "bad code".into(),
+            "bad/code".into(),
+            "zły".into(),
+        ] {
+            assert!(
+                matches!(
+                    client.guild_template(code.clone()).await,
+                    Err(Error::InvalidName)
+                ),
+                "{code:?} must be rejected"
+            );
+            assert!(
+                matches!(
+                    client
+                        .create_guild_from_template(code.clone(), "New".into(), None)
+                        .await,
+                    Err(Error::InvalidName)
+                ),
+                "{code:?} must be rejected"
+            );
+        }
+        assert!(
+            fake.requests.lock().unwrap().is_empty(),
+            "rejected input never reaches the transport"
+        );
+    }
+
+    #[tokio::test]
+    async fn guild_templates_rejects_a_zero_guild_before_the_transport() {
+        let (client, fake) = client(vec![]);
+        assert!(matches!(
+            client.guild_templates(0).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(
+            fake.requests.lock().unwrap().is_empty(),
+            "rejected input never reaches the transport"
+        );
+    }
+
+    #[tokio::test]
+    async fn create_guild_from_template_rejects_bad_input_before_the_transport() {
+        let (client, fake) = client(vec![]);
+        for name in [String::new(), "a".repeat(101), "bad\nname".into()] {
+            assert!(
+                matches!(
+                    client
+                        .create_guild_from_template("code".into(), name.clone(), None)
+                        .await,
+                    Err(Error::InvalidName)
+                ),
+                "{name:?} must be rejected"
+            );
+        }
+        for icon in [
+            String::new(),
+            "not-a-data-uri".into(),
+            "data:image/png;base64,AAA\u{7}".into(),
+        ] {
+            assert!(
+                matches!(
+                    client
+                        .create_guild_from_template("code".into(), "New".into(), Some(icon.clone()))
+                        .await,
+                    Err(Error::InvalidImage)
+                ),
+                "{icon:?} must be rejected"
+            );
+        }
+        assert!(
+            fake.requests.lock().unwrap().is_empty(),
+            "rejected input never reaches the transport"
+        );
+    }
+
+    #[tokio::test]
+    async fn create_guild_from_template_rejects_a_body_without_a_usable_id() {
+        let (client, fake) = client(vec![
+            response(201, json!({"name":"New"}), &[]),
+            response(201, json!({"id":"0"}), &[]),
+            response(201, json!({"id":"not-a-number"}), &[]),
+            response(201, json!({"id":null}), &[]),
+        ]);
+        for _ in 0..4 {
+            assert!(matches!(
+                client
+                    .create_guild_from_template("code".into(), "New".into(), None)
+                    .await,
+                Err(Error::InvalidId)
+            ));
+        }
+        assert_eq!(fake.requests.lock().unwrap().len(), 4);
     }
 }
