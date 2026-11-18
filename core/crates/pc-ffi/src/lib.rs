@@ -2569,6 +2569,71 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// Read the stage instance of one stage channel, if it is live.
+    pub async fn stage_instance(
+        &self,
+        channel: u64,
+    ) -> Result<Option<StageInstanceView>, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.stage_instance(channel)
+                .await
+                .map(|instance| instance.map(project_stage_instance))
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Start a stage instance in one stage channel.
+    pub async fn create_stage_instance(
+        &self,
+        channel: u64,
+        topic: String,
+        privacy_level: Option<u8>,
+        send_start_notification: Option<bool>,
+    ) -> Result<StageInstanceView, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.create_stage_instance(channel, topic, privacy_level, send_start_notification)
+                .await
+                .map(project_stage_instance)
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Modify the topic or privacy level of one stage instance.
+    pub async fn modify_stage_instance(
+        &self,
+        channel: u64,
+        topic: Option<String>,
+        privacy_level: Option<u8>,
+    ) -> Result<StageInstanceView, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.modify_stage_instance(channel, topic, privacy_level)
+                .await
+                .map(project_stage_instance)
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// End the stage instance of one stage channel.
+    pub async fn delete_stage_instance(&self, channel: u64) -> Result<(), CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.delete_stage_instance(channel)
+                .await
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     /// One page of guild bans, newest first. `before` is the last user ID of the
     /// previous page.
     pub async fn guild_bans(
@@ -3801,6 +3866,29 @@ pub(crate) fn project_welcome_screen(value: pc_model::WelcomeScreen) -> WelcomeS
                 emoji_name: channel.emoji_name,
             })
             .collect(),
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct StageInstanceView {
+    pub id: u64,
+    pub guild_id: Option<u64>,
+    pub channel_id: Option<u64>,
+    pub topic: String,
+    /// 1 live, 2 scheduled to end.
+    pub privacy_level: u8,
+    /// 0 not disclosed, 1 disclosed.
+    pub discoverable_disabled: bool,
+    pub guild_scheduled_event_id: Option<u64>,
+}
+pub(crate) fn project_stage_instance(value: pc_model::StageInstance) -> StageInstanceView {
+    StageInstanceView {
+        id: value.id.0,
+        guild_id: value.guild_id.map(|id| id.0),
+        channel_id: value.channel_id.map(|id| id.0),
+        topic: value.topic,
+        privacy_level: value.privacy_level,
+        discoverable_disabled: value.discoverable_disabled,
+        guild_scheduled_event_id: value.guild_scheduled_event_id.map(|id| id.0),
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
@@ -7374,6 +7462,169 @@ mod tests {
         assert_eq!(
             requests[0].url,
             "https://discord.com/api/v9/guilds/5/audit-logs?limit=50"
+        );
+        assert_eq!(requests[0].body, None);
+    }
+
+    const STAGE_INSTANCE: &str = r#"{"id":"7","guild_id":"5","channel_id":"3","topic":"Launch party","privacy_level":2,"discoverable_disabled":true,"guild_scheduled_event_id":"9"}"#;
+    struct StageInstanceHttp {
+        requests: std::sync::Mutex<Vec<HttpRequest>>,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for StageInstanceHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            // Channel 4 stands in for a stage channel with no live instance.
+            let (status, body) = if request.url.ends_with("/stage-instances/4") {
+                (
+                    404,
+                    r#"{"code":10067,"message":"Unknown Stage Instance"}"#.to_string(),
+                )
+            } else if request.method == "DELETE" {
+                (204, "{}".to_string())
+            } else {
+                (200, STAGE_INSTANCE.to_string())
+            };
+            self.requests.lock().unwrap().push(request);
+            Ok(HttpResponse {
+                status,
+                headers: vec![],
+                body: body.into_bytes(),
+            })
+        }
+    }
+    fn stage_instance_client() -> (Arc<PaneClient>, Arc<StageInstanceHttp>) {
+        let http = Arc::new(StageInstanceHttp {
+            requests: std::sync::Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        (client, http)
+    }
+    fn expected_stage_instance() -> StageInstanceView {
+        StageInstanceView {
+            id: 7,
+            guild_id: Some(5),
+            channel_id: Some(3),
+            topic: "Launch party".into(),
+            privacy_level: 2,
+            discoverable_disabled: true,
+            guild_scheduled_event_id: Some(9),
+        }
+    }
+    #[tokio::test]
+    async fn stage_instance_projects_the_response_and_maps_404_to_none() {
+        let (client, http) = stage_instance_client();
+        let instance = client.stage_instance(3).await.unwrap();
+        assert_eq!(instance, Some(expected_stage_instance()));
+        assert_eq!(client.stage_instance(4).await.unwrap(), None);
+        assert!(matches!(
+            client.stage_instance(0).await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(
+            requests.len(),
+            2,
+            "rejected input never reaches the transport"
+        );
+        assert_eq!(requests[0].method, "GET");
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/stage-instances/3"
+        );
+        assert_eq!(requests[0].body, None);
+    }
+    #[tokio::test]
+    async fn create_stage_instance_projects_the_response() {
+        let (client, http) = stage_instance_client();
+        let instance = client
+            .create_stage_instance(3, "Launch party".into(), Some(2), Some(true))
+            .await
+            .unwrap();
+        assert_eq!(instance, expected_stage_instance());
+        assert!(matches!(
+            client.create_stage_instance(3, "".into(), None, None).await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(
+            requests.len(),
+            1,
+            "rejected input never reaches the transport"
+        );
+        assert_eq!(requests[0].method, "POST");
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/stage-instances"
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].body.as_ref().unwrap())
+                .unwrap(),
+            serde_json::json!({
+                "channel_id":"3",
+                "topic":"Launch party",
+                "privacy_level":2,
+                "send_start_notification":true
+            })
+        );
+    }
+    #[tokio::test]
+    async fn modify_stage_instance_projects_the_response() {
+        let (client, http) = stage_instance_client();
+        let instance = client
+            .modify_stage_instance(3, Some("Launch party".into()), Some(2))
+            .await
+            .unwrap();
+        assert_eq!(instance, expected_stage_instance());
+        assert!(matches!(
+            client.modify_stage_instance(3, None, None).await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(
+            requests.len(),
+            1,
+            "rejected input never reaches the transport"
+        );
+        assert_eq!(requests[0].method, "PATCH");
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/stage-instances/3"
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].body.as_ref().unwrap())
+                .unwrap(),
+            serde_json::json!({"topic":"Launch party","privacy_level":2})
+        );
+    }
+    #[tokio::test]
+    async fn delete_stage_instance_uses_the_expected_route() {
+        let (client, http) = stage_instance_client();
+        client.delete_stage_instance(3).await.unwrap();
+        assert!(matches!(
+            client.delete_stage_instance(0).await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(
+            requests.len(),
+            1,
+            "rejected input never reaches the transport"
+        );
+        assert_eq!(requests[0].method, "DELETE");
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/stage-instances/3"
         );
         assert_eq!(requests[0].body, None);
     }

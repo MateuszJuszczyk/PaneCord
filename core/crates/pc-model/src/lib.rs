@@ -510,6 +510,24 @@ pub struct WelcomeChannel {
     #[serde(default)]
     pub emoji_name: Option<String>,
 }
+/// One live stage instance from `GET /stage-instances/{channel}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StageInstance {
+    pub id: Snowflake,
+    #[serde(default)]
+    pub guild_id: Option<Snowflake>,
+    #[serde(default)]
+    pub channel_id: Option<Snowflake>,
+    pub topic: String,
+    /// 1 live, 2 scheduled to end.
+    #[serde(default)]
+    pub privacy_level: u8,
+    /// 0 not disclosed, 1 disclosed.
+    #[serde(default)]
+    pub discoverable_disabled: bool,
+    #[serde(default)]
+    pub guild_scheduled_event_id: Option<Snowflake>,
+}
 /// `message_reference.type`: 0 = reply (default), 1 = forward.
 pub mod reference_kind {
     pub const DEFAULT: u8 = 0;
@@ -1404,6 +1422,36 @@ mod tests {
         assert_eq!(minimal.guild_id, Some(Snowflake(2)));
         assert_eq!(minimal.description, None);
         assert!(minimal.welcome_channels.is_empty());
+    }
+
+    #[test]
+    fn stage_instance_parses_full_and_minimal_payloads() {
+        let full: StageInstance = serde_json::from_value(serde_json::json!({
+            "id":"1",
+            "guild_id":"2",
+            "channel_id":"3",
+            "topic":"Launch party",
+            "privacy_level":2,
+            "discoverable_disabled":true,
+            "guild_scheduled_event_id":"4"
+        }))
+        .unwrap();
+        assert_eq!(full.id, Snowflake(1));
+        assert_eq!(full.guild_id, Some(Snowflake(2)));
+        assert_eq!(full.channel_id, Some(Snowflake(3)));
+        assert_eq!(full.topic, "Launch party");
+        assert_eq!(full.privacy_level, 2);
+        assert!(full.discoverable_disabled);
+        assert_eq!(full.guild_scheduled_event_id, Some(Snowflake(4)));
+        let minimal: StageInstance =
+            serde_json::from_value(serde_json::json!({"id":"1","topic":"Bare"})).unwrap();
+        assert_eq!(minimal.id, Snowflake(1));
+        assert_eq!(minimal.topic, "Bare");
+        assert_eq!(minimal.guild_id, None);
+        assert_eq!(minimal.channel_id, None);
+        assert_eq!(minimal.privacy_level, 0);
+        assert!(!minimal.discoverable_disabled);
+        assert_eq!(minimal.guild_scheduled_event_id, None);
     }
 
     #[test]
