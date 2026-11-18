@@ -2,64 +2,145 @@ import Foundation
 import Testing
 @testable import PaneCordKit
 
-/// Values the Polish catalog repeats verbatim: badges, format-only strings, Discord syntax,
-/// feature names and Polish words that are spelled exactly as in English.
-private let untranslatedKeys: Set<String> = [
-    // Badges and values that are only format specifiers.
-    "chat.row.botBadge",
-    "members.list.botBadge",
-    "profile.botBadge",
-    "sessions.botBadge",
-    "chat.embed.gif",
-    "members.audit.missingValue",
-    "members.audit.changeArrow",
-    "members.audit.actorTarget",
-    "members.events.summary",
-    "members.list.sectionHeader",
-    "members.welcome.counter",
-    "members.soundboard.volumeValue",
-    "chat.reaction.label",
+/// A translated catalog that sits beside the English source: the `.lproj` directory it lives in,
+/// the values it repeats verbatim, and a sample pair that proves the bundle resolves it.
+struct LocalizationCatalog {
+    let language: String
+    let localeIdentifier: String
+    let untranslatedKeys: Set<String>
+    let sampleKey: String
+    let sampleValue: String
 
-    // Discord syntax and feature names.
-    "search.suggestion.date",
-    "members.automod.title",
-    "sidebar.title.automod",
-    "members.soundboard.title",
-    "sidebar.title.soundboard",
-    "members.audit.change.nsfw",
+    var relativePath: String { "\(language).lproj/Localizable.strings" }
 
-    // Polish words spelled the same as the English ones.
-    "settings.account.statusField",
-    "settings.account.statusSection",
-    "members.emoji.title",
-    "sidebar.title.emoji",
-    "settings.account.customStatusEmojiField",
-    "members.welcome.emojiField",
-    "members.soundboard.emojiField",
-    "chat.composer.emojiSuggestion",
-    "members.automod.trigger.spam",
-]
+    static let polish = LocalizationCatalog(
+        language: "pl",
+        localeIdentifier: "pl-PL",
+        untranslatedKeys: [
+            // Badges and values that are only format specifiers.
+            "chat.row.botBadge",
+            "members.list.botBadge",
+            "profile.botBadge",
+            "sessions.botBadge",
+            "chat.embed.gif",
+            "members.audit.missingValue",
+            "members.audit.changeArrow",
+            "members.audit.actorTarget",
+            "members.events.summary",
+            "members.list.sectionHeader",
+            "members.welcome.counter",
+            "members.soundboard.volumeValue",
+            "chat.reaction.label",
 
-/// The Polish catalog has to cover the English one key for key, keep every format specifier
-/// and reach the resource bundle, or the app silently falls back to English.
-struct PolishLocalizationTests {
-    private static func catalog(at relativePath: String) throws -> [String: String] {
+            // Discord syntax and feature names.
+            "search.suggestion.date",
+            "members.automod.title",
+            "sidebar.title.automod",
+            "members.soundboard.title",
+            "sidebar.title.soundboard",
+            "members.audit.change.nsfw",
+
+            // Polish words spelled the same as the English ones.
+            "settings.account.statusField",
+            "settings.account.statusSection",
+            "members.emoji.title",
+            "sidebar.title.emoji",
+            "settings.account.customStatusEmojiField",
+            "members.welcome.emojiField",
+            "members.soundboard.emojiField",
+            "chat.composer.emojiSuggestion",
+            "members.automod.trigger.spam",
+        ],
+        sampleKey: "settings.common.save",
+        sampleValue: "Zapisz"
+    )
+
+    static let german = LocalizationCatalog(
+        language: "de",
+        localeIdentifier: "de-DE",
+        untranslatedKeys: [
+            // Badges and values that are only format specifiers.
+            "chat.row.botBadge",
+            "members.list.botBadge",
+            "profile.botBadge",
+            "sessions.botBadge",
+            "chat.embed.gif",
+            "members.audit.missingValue",
+            "members.audit.changeArrow",
+            "members.audit.actorTarget",
+            "members.events.summary",
+            "members.list.sectionHeader",
+            "members.welcome.counter",
+            "members.soundboard.volumeValue",
+            "chat.reaction.label",
+
+            // Discord syntax and feature names.
+            "search.suggestion.date",
+            "members.automod.title",
+            "sidebar.title.automod",
+            "members.soundboard.title",
+            "sidebar.title.soundboard",
+            "members.audit.change.nsfw",
+            "members.events.title",
+            "sidebar.title.events",
+            "members.onboarding.title",
+            "sidebar.title.onboarding",
+            "sidebar.webhooks.open",
+            "sidebar.webhooks.title",
+            "members.audit.change.bitrate",
+            "members.events.placeStage",
+
+            // German words spelled the same as the English ones.
+            "settings.account.statusField",
+            "settings.account.statusSection",
+            "members.emoji.title",
+            "sidebar.title.emoji",
+            "settings.account.customStatusEmojiField",
+            "members.welcome.emojiField",
+            "members.soundboard.emojiField",
+            "chat.composer.emojiSuggestion",
+            "members.automod.trigger.spam",
+            "settings.appearance.layoutSection",
+            "settings.about.version",
+            "chat.announcement.kind.video",
+            "chat.announcement.kind.audio",
+            "chat.attachment.sticker",
+            "sidebar.title.onlineCount",
+            "members.roles.color.orange",
+            "members.audit.change.name",
+            "members.stickers.tagsField",
+            "members.list.timeoutMenu",
+            "members.automod.action.timeout",
+            "members.audit.change.slowmode",
+            "chat.composer.slowmodeLabel",
+            "presence.online",
+            "presence.offline",
+            "sidebar.panel.online",
+            "members.list.sectionOnline",
+            "members.list.sectionOffline",
+            "profile.serverFallback",
+        ],
+        sampleKey: "settings.common.save",
+        sampleValue: "Speichern"
+    )
+
+    private static func parse(_ relativePath: String) throws -> [String: String] {
         let root = try #require(LocalizedString.bundle.resourceURL)
         let data = try Data(contentsOf: root.appendingPathComponent(relativePath))
         let parsed = try PropertyListSerialization.propertyList(from: data, options: [], format: nil)
         return try #require(parsed as? [String: String])
     }
 
-    private static func englishCatalog() throws -> [String: String] {
-        try catalog(at: "Localizable.strings")
+    static func english() throws -> [String: String] {
+        try parse("Localizable.strings")
     }
 
-    private static func polishCatalog() throws -> [String: String] {
-        try catalog(at: "pl.lproj/Localizable.strings")
+    func catalog() throws -> [String: String] {
+        try Self.parse(relativePath)
     }
 
     /// `%@`, `%lld`, `%1$@` and `%%`, in the order they appear.
-    private static func specifiers(in value: String) throws -> [String] {
+    static func specifiers(in value: String) throws -> [String] {
         let pattern = #"%(?:\d+\$)?[-+ #0]*[\d*]*(?:\.\d+)?(?:hh|h|ll|l|q|L|z|t|j)?[@dDiuUxXoOfeEgGcCsSpaAF%]"#
         let regex = try NSRegularExpression(pattern: pattern)
         let range = NSRange(value.startIndex..., in: value)
@@ -69,25 +150,25 @@ struct PolishLocalizationTests {
     }
 
     /// A key in one catalog and not the other falls back to English without a warning.
-    @Test func catalogsCoverTheSameKeys() throws {
-        let english = try Self.englishCatalog()
-        let polish = try Self.polishCatalog()
+    func expectSameKeysAsEnglish() throws {
+        let english = try Self.english()
+        let translated = try catalog()
         #expect(!english.isEmpty)
-        #expect(!polish.isEmpty)
+        #expect(!translated.isEmpty)
 
-        let missing = Set(english.keys).subtracting(polish.keys).sorted()
-        let orphans = Set(polish.keys).subtracting(english.keys).sorted()
-        #expect(missing.isEmpty, "no Polish entry for \(missing)")
-        #expect(orphans.isEmpty, "Polish entry without an English key: \(orphans)")
+        let missing = Set(english.keys).subtracting(translated.keys).sorted()
+        let orphans = Set(translated.keys).subtracting(english.keys).sorted()
+        #expect(missing.isEmpty, "no \(language) entry for \(missing)")
+        #expect(orphans.isEmpty, "\(language) entry without an English key: \(orphans)")
     }
 
-    /// Every Polish value is real text, and only the listed identifiers repeat the English one.
-    @Test func everyPolishValueIsTranslated() throws {
-        let english = try Self.englishCatalog()
-        let polish = try Self.polishCatalog()
-        for (key, value) in polish {
+    /// Every value is real text, and only the listed identifiers repeat the English one.
+    func expectEveryValueTranslated() throws {
+        let english = try Self.english()
+        let translated = try catalog()
+        for (key, value) in translated {
             #expect(!value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                    "empty Polish value for \(key)")
+                    "empty \(language) value for \(key)")
             guard let source = english[key] else { continue }
             if untranslatedKeys.contains(key) {
                 #expect(value == source, "\(key) is listed as untranslated but differs from English")
@@ -98,31 +179,53 @@ struct PolishLocalizationTests {
     }
 
     /// A dropped or duplicated specifier prints the wrong value or crashes `String(format:)`.
-    @Test func polishValuesKeepEveryFormatSpecifier() throws {
-        let english = try Self.englishCatalog()
-        let polish = try Self.polishCatalog()
-        for (key, value) in polish {
+    func expectFormatSpecifiersPreserved() throws {
+        let english = try Self.english()
+        let translated = try catalog()
+        for (key, value) in translated {
             guard let source = english[key] else { continue }
-            let translated = try Self.specifiers(in: value).sorted()
-            let original = try Self.specifiers(in: source).sorted()
-            #expect(translated == original,
-                    "specifiers differ for \(key): \(translated) against \(original)")
+            let actual = try Self.specifiers(in: value).sorted()
+            let expected = try Self.specifiers(in: source).sorted()
+            #expect(actual == expected,
+                    "specifiers differ for \(key): \(actual) against \(expected)")
         }
     }
 
     /// The catalog has to ship in the bundle, and the system locale has to select it.
-    @Test func polishCatalogIsBundledAndSelected() throws {
+    func expectBundledAndSelected() throws {
         let root = try #require(LocalizedString.bundle.resourceURL)
-        let url = root.appendingPathComponent("pl.lproj/Localizable.strings")
+        let url = root.appendingPathComponent(relativePath)
         #expect(FileManager.default.fileExists(atPath: url.path))
 
-        let polish = try Self.polishCatalog()
-        #expect(polish["settings.common.save"] == "Zapisz")
+        let translated = try catalog()
+        #expect(translated[sampleKey] == sampleValue)
 
-        let polishBundle = LocalizedString.catalog(for: ["pl-PL"])
-        #expect(polishBundle.localizedString(forKey: "settings.common.save", value: nil, table: nil) == "Zapisz")
+        let selected = LocalizedString.catalog(for: [localeIdentifier])
+        #expect(selected.localizedString(forKey: sampleKey, value: nil, table: nil) == sampleValue)
 
         let englishBundle = LocalizedString.catalog(for: ["en-US"])
-        #expect(englishBundle.localizedString(forKey: "settings.common.save", value: nil, table: nil) == "Save")
+        #expect(englishBundle.localizedString(forKey: sampleKey, value: nil, table: nil) == "Save")
+    }
+}
+
+/// The Polish catalog has to cover the English one key for key, keep every format specifier
+/// and reach the resource bundle, or the app silently falls back to English.
+struct PolishLocalizationTests {
+    private static let catalog = LocalizationCatalog.polish
+
+    @Test func catalogsCoverTheSameKeys() throws {
+        try Self.catalog.expectSameKeysAsEnglish()
+    }
+
+    @Test func everyPolishValueIsTranslated() throws {
+        try Self.catalog.expectEveryValueTranslated()
+    }
+
+    @Test func polishValuesKeepEveryFormatSpecifier() throws {
+        try Self.catalog.expectFormatSpecifiersPreserved()
+    }
+
+    @Test func polishCatalogIsBundledAndSelected() throws {
+        try Self.catalog.expectBundledAndSelected()
     }
 }
