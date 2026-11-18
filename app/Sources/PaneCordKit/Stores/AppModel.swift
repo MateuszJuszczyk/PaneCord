@@ -59,6 +59,8 @@ public final class AppModel {
     private var rolesByGuild: [Snowflake: [Role]] = [:]
     public private(set) var memberPresentation: MemberPresentation?
     public private(set) var memberLoadError: String?
+    /// The last profile or account-settings failure, cleared by the next success.
+    public private(set) var accountSettingsError: String?
     public var scope: SidebarScope = .home
     public private(set) var selectedChannelID: Snowflake?
     public private(set) var navigationIntent = UUID()
@@ -1328,6 +1330,29 @@ public final class AppModel {
             currentUser = user
         } catch {
             loadError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// Rename the account and/or replace its avatar. `avatar` is a base64 data URI.
+    public func updateProfile(username: String?, globalName: String?, avatar: String?, clearAvatar: Bool) async {
+        do {
+            currentUser = try await service.modifyCurrentUser(username: username, globalName: globalName,
+                                                              avatar: avatar, clearAvatar: clearAvatar)
+            accountSettingsError = nil
+        } catch {
+            accountSettingsError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// Modify only the supplied account settings, then re-read the projection so the
+    /// cached user carries the new status.
+    public func updateAccountSettings(_ patch: AccountSettingsPatch) async {
+        do {
+            try await service.modifyUserSettings(patch)
+            currentUser = try await service.currentUser()
+            accountSettingsError = nil
+        } catch {
+            accountSettingsError = ServiceErrorMessage.text(error)
         }
     }
 

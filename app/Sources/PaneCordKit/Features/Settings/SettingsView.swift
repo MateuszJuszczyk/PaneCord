@@ -4,6 +4,7 @@ public struct SettingsView: View {
     public init() {}
     public var body: some View {
         TabView {
+            Tab("My Account", systemImage: "person.crop.circle") { MyAccountPane() }
             Tab("Appearance", systemImage: "paintpalette") { AppearancePane() }
             Tab("Notifications", systemImage: "bell") { NotificationsPane() }
             Tab("Voice & Video", systemImage: "waveform") { VoiceVideoPane() }

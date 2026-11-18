@@ -23,6 +23,23 @@ public actor CoreDiscordClient: DiscordClientService {
         if let cached = client.accountProjection().user, cached.username != "Unknown user" { return Self.user(cached) }
         return Self.user(try await client.accountUser())
     }
+    public func modifyCurrentUser(username: String?, globalName: String?, avatar: String?, clearAvatar: Bool) async throws -> User {
+        guard username != nil || globalName != nil || avatar != nil || clearAvatar else {
+            throw DiscordServiceError.sendFailed("empty profile patch")
+        }
+        guard !(avatar != nil && clearAvatar) else { throw DiscordServiceError.sendFailed("avatar and clearAvatar") }
+        return Self.user(try await client.modifyCurrentUser(username: username, globalName: globalName,
+                                                            avatar: avatar, clearAvatar: clearAvatar))
+    }
+    public func modifyUserSettings(_ patch: AccountSettingsPatch) async throws {
+        guard !patch.isEmpty else { throw DiscordServiceError.sendFailed("empty settings patch") }
+        try await client.modifyUserSettings(patch: UserSettingsPatch(
+            status: patch.status?.rawValue, customStatusText: patch.customStatusText,
+            customStatusEmoji: patch.customStatusEmoji, clearCustomStatus: patch.clearCustomStatus,
+            theme: patch.theme, locale: patch.locale, messageDisplayCompact: patch.messageDisplayCompact,
+            inlineAttachmentMedia: patch.inlineAttachmentMedia, renderEmbeds: patch.renderEmbeds,
+            gifAutoPlay: patch.gifAutoPlay, animateEmoji: patch.animateEmoji))
+    }
     public func guilds() async throws -> [GuildNode] { Self.guilds(client.accountProjection()) }
     public func accountPresentation() async -> AccountPresentation? {
         let snapshot = client.accountProjection()

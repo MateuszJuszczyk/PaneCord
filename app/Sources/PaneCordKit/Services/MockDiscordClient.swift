@@ -19,6 +19,15 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     private var groupDMs: [PrivateChannel] = []
     private var presenceOverride: PresenceStatus?
     private var customStatusOverride: String?
+    private var profileOverride: ProfileOverride?
+    private var accountSettings = AccountSettingsPatch()
+
+    /// The account fields a profile edit replaces, so `currentUser()` reflects them.
+    private struct ProfileOverride {
+        var username: String
+        var displayName: String
+        var avatarURL: URL?
+    }
 
     public init(seed: UInt64 = 0x5EED_CAFE, now: Date = Date(), messagesPerChannel: Int = 300, latency: Duration = .zero) {
         self.seed = seed
@@ -37,12 +46,60 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     public func currentUser() async throws -> User {
         try await delay()
         var user = world.me
+        if let profileOverride {
+            user.username = profileOverride.username
+            user.displayName = profileOverride.displayName
+            user.avatarURL = profileOverride.avatarURL
+        }
         if let presenceOverride { user.status = presenceOverride }
         if let customStatusOverride {
             user.activities = customStatusOverride.isEmpty ? [] : [customStatusOverride]
         }
         return user
     }
+    public func modifyCurrentUser(username: String?, globalName: String?, avatar: String?, clearAvatar: Bool) async throws -> User {
+        guard username != nil || globalName != nil || avatar != nil || clearAvatar else {
+            throw DiscordServiceError.sendFailed("empty profile patch")
+        }
+        guard !(avatar != nil && clearAvatar) else { throw DiscordServiceError.sendFailed("avatar and clearAvatar") }
+        try await delay()
+        var profile = profileOverride ?? ProfileOverride(username: world.me.username,
+                                                         displayName: world.me.displayName,
+                                                         avatarURL: world.me.avatarURL)
+        if let username { profile.username = username }
+        if let globalName { profile.displayName = globalName }
+        if clearAvatar { profile.avatarURL = nil }
+        if let avatar { profile.avatarURL = URL(string: avatar) }
+        profileOverride = profile
+        return try await currentUser()
+    }
+    public func modifyUserSettings(_ patch: AccountSettingsPatch) async throws {
+        guard !patch.isEmpty else { throw DiscordServiceError.sendFailed("empty settings patch") }
+        try await delay()
+        if let status = patch.status {
+            accountSettings.status = status
+            presenceOverride = status.presence
+        }
+        if patch.clearCustomStatus {
+            accountSettings.customStatusText = nil
+            accountSettings.customStatusEmoji = nil
+            customStatusOverride = ""
+        }
+        if let text = patch.customStatusText {
+            accountSettings.customStatusText = text
+            customStatusOverride = text
+        }
+        if let emoji = patch.customStatusEmoji { accountSettings.customStatusEmoji = emoji }
+        if let theme = patch.theme { accountSettings.theme = theme }
+        if let locale = patch.locale { accountSettings.locale = locale }
+        if let value = patch.messageDisplayCompact { accountSettings.messageDisplayCompact = value }
+        if let value = patch.inlineAttachmentMedia { accountSettings.inlineAttachmentMedia = value }
+        if let value = patch.renderEmbeds { accountSettings.renderEmbeds = value }
+        if let value = patch.gifAutoPlay { accountSettings.gifAutoPlay = value }
+        if let value = patch.animateEmoji { accountSettings.animateEmoji = value }
+    }
+    /// The settings the mock has been told about, so a round-trip is observable.
+    public func mockAccountSettings() -> AccountSettingsPatch { accountSettings }
     public func guilds() async throws -> [GuildNode] { try await delay(); return world.nodes }
 
     public func channels(guild: Snowflake) async throws -> [Channel] {
