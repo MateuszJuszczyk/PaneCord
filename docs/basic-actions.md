@@ -720,7 +720,67 @@ number or boolean keeps its literal form. `invoke_application_command` takes the
 JSON string because uniffi has no JSON type, and returns the response body as compact JSON; an
 unparseable string maps to `CoreError::InvalidState`.
 
-`DiscordClientService` gained no application-command method, so there is no Swift caller, no
-composer entry point and no rendered interaction response; the feature is core/bridge-only.
-Offline tests cover the wire contract of both lists, the invocation body with and without a
-guild, the rejections and the projection; nothing was verified against a live account.
+`DiscordClientService` gained `applicationCommands(guild:)` and
+`invokeApplicationCommand(_:guild:channel:options:)` with throwing defaults, and
+`CoreDiscordClient` merges the guild and global lists per application, de-duplicates by id
+and sorts by name. The composer has an entry point: `SlashCommandAutocomplete` recognises a
+token only when the slash opens the buffer and the caret stays in the first word, so a slash
+mid-message never opens the list; suggestions are chat-input commands only, prefix matches
+before substring matches, capped at eight, and the highlighted row survives a narrowing
+query. `SlashCommandChoice.of` opens a form when the command has required options and sends
+it straight away otherwise. `ChatView` inserts `/name ` and then either presents
+`SlashCommandFormView` — one field per required option, a choice list as a picker, a boolean
+as a toggle and everything else as a text field, with Send disabled until every field has a
+value — or invokes the command and clears the composer on success. `AppModel` caches the
+list per guild in `applicationCommandsByGuild` and surfaces failures through `commandError`,
+which the next success clears.
+
+The interaction response body is returned as a JSON string and is **not** rendered as a
+message. The real client also has nothing to list yet: `CoreDiscordClient.applicationIDs`
+returns an empty list because the account projection carries no application id, so the
+composer's list stays empty until the core exposes one. `MockDiscordClient` seeds two
+chat-input commands, records the last accepted invocation and rejects an unknown command or
+a missing required option. `SlashCommandTests` covers the token, the filtering, the form
+fields, the options JSON, the mock round-trip, the cache and the error path; the list and the
+form have not been checked visually, and nothing here was verified against a live account.
+
+## Rich Presence (2026-11-18)
+
+`pc_account::Activity` kept only kind, name, state and details, so images, elapsed time,
+party size, buttons and the stream URL were dropped at parse time. It now carries `url`,
+`emoji`, `assets`, `timestamps`, `party` and `buttons`, parsed tolerantly: a sub-object that
+is not an object leaves the field absent instead of failing the activity, a button missing
+its label or url is skipped, and timestamps accept a numeric string as well as a number.
+
+`pc-ffi` mirrors the five sub-records as `ActivityEmojiView`, `ActivityAssetsView`,
+`ActivityTimestampsView`, `ActivityPartyView` and `ActivityButtonView`, and adds
+`ActivityView` to `AccountUser` as `activity_views`. The existing `activities: Vec<String>`
+rendering is unchanged and both lists are built from the same filter, so they stay
+index-aligned.
+
+The app maps the views into `RichActivity`, excluding kind 4 so a custom status keeps its
+plain status line. The profile card draws each activity as a block: the large image through
+the media pipeline with the emoji or a placeholder as fallback, the name, `details`, `state`,
+the party line as `2 of 5`, a ticking timer — a one-second `TimelineView` for a running
+activity, `… left` or `Ended` when it also carries an end — and the buttons as links
+routed through the existing URL policy. The small image and its text are carried but not
+drawn. The member row shows the activity name as a truncated secondary line.
+`MockDiscordClient` seeds one full activity and one bare one. `RichPresenceTests` covers the
+projection of every field, the custom-status exclusion, the empty optionals, the placeholder
+fallback, the timer text, the party line, the summary and the seeds; the card and the row
+have not been checked visually, and nothing here was verified against a live account.
+
+## Voice speaking state (2026-11-18)
+
+`pc_account::VoiceState` gained `speaking` and `speaking_soundboard`, filled from the
+gateway's `SPEAKING` event: bit 0 of the bitfield sets the microphone flag, bit 1 the
+soundboard flag, and a zero payload clears both. The event carries no channel, so it only
+refreshes an existing record and never creates one. A voice state update that moves a user
+to another channel clears both flags, because a stale indicator on a user who left is wrong,
+and leaving voice drops the entry with the flags. `VoiceStateView` carries both fields.
+
+The app does not read them yet: `VoiceParticipant` and `VoiceConnectionPanel` have no
+speaking indicator, so the state is a core and bridge projection only. The `pc-account`
+tests cover the bit mapping, the zero payload, the event for a user without a voice state,
+the payload without a user id, the channel move and the leave; nothing here was verified
+against a live account.

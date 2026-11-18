@@ -1,6 +1,18 @@
 # Kolejne kroki (plan wykonawczy z 2026-11-13)
 
-Stan uzgodniony z committed `main` na `7d9c611`. Ten plik opisuje pozostałą pracę i granice integracji; [status.md](status.md) opisuje funkcje, a [architecture.md](architecture.md) aktualne kontrakty. [Review z 2026-11-11](review-2026-11-11.md) zachowuje historyczne hipotezy P01–P24 i lokalizacje z wcześniejszego kodu; nie są one aktualnym wykazem błędów ani numerami linii. Obowiązują [CONTRIBUTING.md](../CONTRIBUTING.md), [DESIGN.md](../DESIGN.md) i [development.md](development.md).
+Stan uzgodniony z committed `main` na `82c70c8`. Ten plik opisuje pozostałą pracę i granice integracji; [status.md](status.md) opisuje funkcje, a [architecture.md](architecture.md) aktualne kontrakty. [Review z 2026-11-11](review-2026-11-11.md) zachowuje historyczne hipotezy P01–P24 i lokalizacje z wcześniejszego kodu; nie są one aktualnym wykazem błędów ani numerami linii. Obowiązują [CONTRIBUTING.md](../CONTRIBUTING.md), [DESIGN.md](../DESIGN.md) i [development.md](development.md).
+
+## Najnowsza partia — komendy w kompozytorze, Rich Presence i stan mówienia (2026-11-18)
+
+Komendy aplikacji mają punkt wejścia w kompozytorze. `SlashCommandAutocomplete` rozpoznaje token tylko wtedy, gdy ukośnik otwiera bufor kompozytora, a kursor zostaje w pierwszym słowie, więc ukośnik w środku wiadomości nigdy nie otwiera listy. Lista zawiera wyłącznie komendy chat-input, dopasowania prefiksu idą przed podciągiem, limit to osiem pozycji, a podświetlenie przeżywa zawężenie zapytania. `SlashCommandChoice.of` wybiera formularz, gdy komenda ma wymagane opcje, a w przeciwnym razie natychmiastowe wysłanie. `ChatView` wstawia `/nazwa ` i albo otwiera arkusz `SlashCommandFormView` z jednym polem na opcję (lista wyboru to picker, boolean to przełącznik, reszta to pole tekstowe, a Send jest zablokowany, dopóki każde pole nie ma wartości), albo wysyła komendę od razu i czyści kompozytor po sukcesie. `AppModel` cache'uje listę per gildia w `applicationCommandsByGuild` i zgłasza błędy przez `commandError`, który czyści najbliższy sukces. `CoreDiscordClient` scala komendy gildii i globalne po ID i sortuje po nazwie, ale `applicationIDs` zwraca pustą listę, bo projekcja konta nie niesie ID aplikacji — prawdziwy klient nie ma więc dziś czego listować, a mock seeduje dwie komendy chat-input. Treść odpowiedzi interakcji wraca jako ciąg JSON i nie jest renderowana.
+
+Rich Presence ma pełny ładunek w projekcji. `pc_account::Activity` niesie `url`, `emoji`, `assets`, `timestamps`, `party` i `buttons`; parsowanie jest tolerancyjne — podobiekt, który nie jest obiektem, zostawia pole nieobecne, przycisk bez etykiety albo URL jest pomijany, a znaczniki czasu przyjmują także napis z liczbą. `pc-ffi` rzutuje je na `ActivityEmojiView`, `ActivityAssetsView`, `ActivityTimestampsView`, `ActivityPartyView` i `ActivityButtonView` i dokłada `AccountUser.activityViews`; lista `activities` z jednolinijkowymi podsumowaniami zostaje i obie powstają z tego samego filtra, więc są wyrównane indeksem. Aplikacja mapuje to na `RichActivity` i pomija rodzaj 4, żeby własny status zachował zwykłą linię. Karta profilu rysuje blok na aktywność: duży obraz (albo emoji, albo placeholder), nazwę, `details`, `state`, linię składu drużyny, tykający czas (odliczanie co sekundę, „pozostało” albo „Ended” przy znaczniku końca) i przyciski przez istniejącą politykę URL; mały obraz i jego tekst są przenoszone, ale nie rysowane. Wiersz członka pokazuje nazwę aktywności jako przyciętą drugą linię. Mock seeduje jedną pełną i jedną minimalną aktywność.
+
+Stan mówienia jest projekcją. `pc_account::VoiceState` ma `speaking` i `speaking_soundboard`, wypełniane z gatewayowego `SPEAKING` (bit 0 mikrofon, bit 1 soundboard); zerowy ładunek czyści oba, zdarzenie nie niesie kanału, więc odświeża tylko istniejący wpis, przejście do innego kanału czyści oba znaczniki, a wyjście z głosu usuwa wpis razem z nimi. `VoiceStateView` niesie oba pola. Aplikacja ich nie czyta: `VoiceParticipant` i panel połączonego głosu nie mają wskaźnika mówienia.
+
+Wszystko ma testy offline; wyglądu listy komend, arkusza formularza, bloków aktywności i wskaźnika nie sprawdzono wizualnie, a zrzuty ekranu są w tym środowisku zablokowane. Nie wykonano żadnych operacji na żywym koncie.
+
+Do wykonania: ID aplikacji w projekcji konta (bez niego lista komend w prawdziwym kliencie pozostaje pusta), renderowana odpowiedź interakcji, wskaźnik mówienia w panelu głosu, mały obraz aktywności, weryfikacja wizualna oraz sprawdzenie na żywym koncie.
 
 ## Najnowsza partia — soundboard i komendy aplikacji (2026-11-18)
 
@@ -12,7 +24,7 @@ Komendy aplikacji są w rdzeniu i mostku. `pc-model` niesie `ApplicationCommand`
 
 Wszystko ma testy offline; wyglądu siatki i arkusza nie sprawdzono wizualnie, a zrzuty ekranu są w tym środowisku zablokowane. Nie wykonano żadnych operacji na żywym koncie.
 
-Do wykonania: punkt wejścia komend w kompozytorze i renderowana odpowiedź interakcji (rdzeń i mostek gotowe, brak metod w `DiscordClientService`, więc nie ma wywołania w Swift), wyrównanie dolnego limitu nazwy dźwięku (aplikacja wymaga 2 znaków, rdzeń odrzuca tylko nazwę pustą), weryfikacja wizualna siatki i arkusza oraz sprawdzenie na żywym koncie.
+Do wykonania: renderowana odpowiedź interakcji (punkt wejścia komend w kompozytorze jest już podłączony — patrz partia wyżej), wyrównanie dolnego limitu nazwy dźwięku (aplikacja wymaga 2 znaków, rdzeń odrzuca tylko nazwę pustą), weryfikacja wizualna siatki i arkusza oraz sprawdzenie na żywym koncie.
 
 ## Najnowsza partia — dziennik audytu, ekran powitalny, emoji unicode i Stage (2026-11-18)
 
