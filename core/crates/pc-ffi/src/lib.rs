@@ -2812,6 +2812,24 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// Pin one message in a channel.
+    pub async fn pin_message(&self, channel: u64, message: u64) -> Result<(), CoreError> {
+        if channel == 0 || message == 0 {
+            return Err(CoreError::InvalidState {
+                message: "Expected a channel and message ID".into(),
+            });
+        }
+        self.set_message_pin(channel, message, true).await
+    }
+    /// Unpin one message in a channel.
+    pub async fn unpin_message(&self, channel: u64, message: u64) -> Result<(), CoreError> {
+        if channel == 0 || message == 0 {
+            return Err(CoreError::InvalidState {
+                message: "Expected a channel and message ID".into(),
+            });
+        }
+        self.set_message_pin(channel, message, false).await
+    }
     pub async fn send_chat_message(
         &self,
         channel: u64,
@@ -6297,6 +6315,86 @@ mod tests {
         let plain = project_member(&snapshot, 1, "3").unwrap();
         assert_eq!(plain.mute, None);
         assert_eq!(plain.deaf, None);
+    }
+
+    struct PinHttp {
+        requests: std::sync::Mutex<Vec<HttpRequest>>,
+        fail: bool,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for PinHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            self.requests.lock().unwrap().push(request);
+            if self.fail {
+                return Err(TransportError::Timeout);
+            }
+            Ok(HttpResponse {
+                status: 204,
+                headers: vec![],
+                body: vec![],
+            })
+        }
+    }
+    fn pin_client(http: Arc<PinHttp>) -> Arc<PaneClient> {
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http,
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        client
+    }
+    #[tokio::test]
+    async fn pin_and_unpin_use_the_pin_route_and_reject_zero_ids() {
+        let http = Arc::new(PinHttp {
+            requests: std::sync::Mutex::new(vec![]),
+            fail: false,
+        });
+        let client = pin_client(http.clone());
+        client.pin_message(10, 20).await.unwrap();
+        client.unpin_message(10, 20).await.unwrap();
+        assert!(matches!(
+            client.pin_message(0, 20).await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        assert!(matches!(
+            client.unpin_message(10, 0).await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        {
+            let requests = http.requests.lock().unwrap();
+            assert_eq!(requests.len(), 2, "rejected ids never reach the transport");
+            assert_eq!(requests[0].method, "PUT");
+            assert_eq!(
+                requests[0].url,
+                "https://discord.com/api/v9/channels/10/pins/20"
+            );
+            assert!(requests[0].body.is_none(), "pinning sends no body");
+            assert_eq!(requests[1].method, "DELETE");
+            assert_eq!(
+                requests[1].url,
+                "https://discord.com/api/v9/channels/10/pins/20"
+            );
+            assert!(requests[1].body.is_none(), "unpinning sends no body");
+        }
+        let offline = pin_client(Arc::new(PinHttp {
+            requests: std::sync::Mutex::new(vec![]),
+            fail: true,
+        }));
+        assert!(matches!(
+            offline.pin_message(10, 20).await,
+            Err(CoreError::Network { message }) if message == "Request could not be completed"
+        ));
+        assert!(matches!(
+            offline.unpin_message(10, 20).await,
+            Err(CoreError::Network { .. })
+        ));
     }
 }
 
