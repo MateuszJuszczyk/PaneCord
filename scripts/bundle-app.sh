@@ -32,6 +32,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>$bundle_id</string>
 <key>NSMicrophoneUsageDescription</key><string>PaneCord uses your microphone when you join a voice channel.</string>
+<key>NSCameraUsageDescription</key><string>PaneCord uses your camera when you turn on the camera preview in a voice channel.</string>
 <key>CFBundleName</key><string>PaneCord</string>
 <key>CFBundleDisplayName</key><string>PaneCord</string>
 <key>CFBundleExecutable</key><string>PaneCord</string>

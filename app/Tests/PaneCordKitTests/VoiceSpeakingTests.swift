@@ -58,7 +58,8 @@ private actor GrowingRosterVoiceService: VoiceClientService {
     @Test func coreProjectionMapsBothSpeakingFlags() {
         let view = VoiceStateView(userId: 42, channelId: 7, guildId: 1, sessionId: "session",
                                   mute: true, deaf: false, selfMute: true, selfDeaf: false,
-                                  suppress: true, requestToSpeak: nil, speaking: true, speakingSoundboard: true)
+                                  suppress: true, requestToSpeak: nil, speaking: true, speakingSoundboard: true,
+                                  selfVideo: false, selfStream: false)
         let participant = CoreDiscordClient.voiceParticipant(view)
         #expect(participant.user == 42)
         #expect(participant.muted)
@@ -77,7 +78,8 @@ private actor GrowingRosterVoiceService: VoiceClientService {
 
         let view = VoiceStateView(userId: 5, channelId: nil, guildId: nil, sessionId: nil,
                                   mute: nil, deaf: nil, selfMute: nil, selfDeaf: nil, suppress: nil,
-                                  requestToSpeak: nil, speaking: false, speakingSoundboard: false)
+                                  requestToSpeak: nil, speaking: false, speakingSoundboard: false,
+                                  selfVideo: false, selfStream: false)
         let projected = CoreDiscordClient.voiceParticipant(view)
         #expect(!projected.speaking)
         #expect(!projected.speakingSoundboard)

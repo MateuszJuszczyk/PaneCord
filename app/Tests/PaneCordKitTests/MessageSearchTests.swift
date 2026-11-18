@@ -52,13 +52,13 @@ private let fixedNow = Date(timeIntervalSince1970: 1_793_000_000)
     @Test func suggestionsForKeysAndValues() {
         let alice = User(id: 1, username: "alice", displayName: "Alice Smith", avatarHue: 0)
         let bob = User(id: 2, username: "bob", displayName: "Bob", avatarHue: 0)
-        #expect(SearchQuery.suggestions(for: "hello f", users: [], channels: []).map(\.completion) == ["hello from:"])
-        #expect(SearchQuery.suggestions(for: "", users: [], channels: []).map(\.title) == ["from:", "has:", "before:", "after:"])
+        #expect(SearchQuery.suggestions(for: "hello f", users: [], channels: []).map(\.completion) == ["hello from:", "hello filename:"])
+        #expect(SearchQuery.suggestions(for: "", users: [], channels: []).map(\.title) == ["from:", "mention:", "has:", "link:", "embed:", "filename:", "ext:", "pinned:", "nsfw:", "slop:", "before:", "after:", "sort:"])
         #expect(SearchQuery.suggestions(for: "", users: [], channels: ["general"]).contains { $0.title == "in:" })
         #expect(SearchQuery.suggestions(for: "from:al", users: [alice, bob], channels: []).map(\.completion) == ["from:alice "])
         #expect(SearchQuery.suggestions(for: "x in:gen", users: [], channels: ["general", "random"]).map(\.completion) == ["x in:general "])
         #expect(SearchQuery.suggestions(for: "has:im", users: [], channels: []).map(\.completion) == ["has:image "])
-        #expect(SearchQuery.suggestions(for: "hello ", users: [], channels: []).count == 4)
+        #expect(SearchQuery.suggestions(for: "hello ", users: [], channels: []).count == 13)
         #expect(SearchQuery.suggestions(for: "hello", users: [], channels: []).isEmpty)
     }
 }
