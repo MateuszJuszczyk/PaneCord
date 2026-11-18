@@ -49,10 +49,68 @@ final class AnchoredScrollView: NSScrollView {
     }
 }
 
+/// Table that owns the list's keyboard path: it takes first responder so the list joins the
+/// window's key view loop, and turns the navigation keys into selection moves.
+final class MessageTable: NSTableView {
+    var onNavigate: ((MessageListKeyboard.Key) -> Void)?
+    var onFocusChange: ((Bool) -> Void)?
+    /// True when Tab moves backwards out of the list.
+    var onLeave: ((Bool) -> Void)?
+
+    override var acceptsFirstResponder: Bool { true }
+
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted { onFocusChange?(true) }
+        return accepted
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned { onFocusChange?(false) }
+        return resigned
+    }
+
+    override func keyDown(with event: NSEvent) {
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        guard modifiers.isDisjoint(with: [.command, .control, .option]), let special = event.specialKey else {
+            return super.keyDown(with: event)
+        }
+        switch special {
+        case .tab: onLeave?(false)
+        case .backTab: onLeave?(true)
+        case .upArrow: onNavigate?(.up)
+        case .downArrow: onNavigate?(.down)
+        case .pageUp: onNavigate?(.pageUp)
+        case .pageDown: onNavigate?(.pageDown)
+        case .home: onNavigate?(.home)
+        case .end: onNavigate?(.end)
+        default: super.keyDown(with: event)
+        }
+    }
+}
+
+/// Row background that draws the list's keyboard focus ring: the accent stroke the search
+/// results use for their selected row, so the list matches the rest of the app.
+final class MessageRowBackground: NSTableRowView {
+    var showsFocusRing = false { didSet { if showsFocusRing != oldValue { needsDisplay = true } } }
+    var accent: NSColor = .controlAccentColor { didSet { needsDisplay = true } }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard showsFocusRing else { return }
+        let ring = NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 1),
+                                xRadius: LayoutMetrics.rowRadius, yRadius: LayoutMetrics.rowRadius)
+        ring.lineWidth = 1.5
+        accent.withAlphaComponent(0.8).setStroke()
+        ring.stroke()
+    }
+}
+
 @MainActor
 final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     let scrollView = AnchoredScrollView()
-    let tableView = NSTableView()
+    let tableView = MessageTable()
     var onNearTop: () -> Void = {}
     var actions = RowActions()
     var onVisibleNewest: (Snowflake?, NSWindow?) -> Void = { _, _ in }
@@ -71,6 +129,11 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     private(set) var pinnedToBottom = true
     private var isAdjusting = false
     private var isAnimatingToBottom = false
+    /// Row carrying the keyboard focus ring; nil when the list has no keyboard selection.
+    private var ringRow: Int?
+    /// Message under the keyboard selection, so a prepend or a delete keeps it on the same row.
+    private var selectedItemID: TimelineItem.ID?
+    private var hasKeyboardFocus = false
 
     private struct HeightKey: Hashable { let id: TimelineItem.ID; let revision: Int; let layout: Density; let width: CGFloat; let divider: Bool }
     private var rowVersions: [TimelineItem.ID: Int] = [:]
@@ -98,6 +161,9 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         tableView.focusRingType = .none
         tableView.dataSource = self
         tableView.delegate = self
+        tableView.onNavigate = { [weak self] key in self?.navigate(key) }
+        tableView.onFocusChange = { [weak self] focused in self?.setKeyboardFocus(focused) }
+        tableView.onLeave = { [weak self] backwards in self?.leaveList(backwards: backwards) }
 
         scrollView.documentView = tableView
         // Fully transparent AppKit stack so the SwiftUI reading veil and the behind-window
@@ -113,7 +179,10 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         scrollView.contentView.postsBoundsChangedNotifications = true
         scrollView.contentView.postsFrameChangedNotifications = true
         scrollView.onEndLiveResize = { [weak self] in self?.relayout(full: true) }
-        scrollView.onWindowChange = { [weak self] in self?.queueVisibilityReport() }
+        scrollView.onWindowChange = { [weak self] in
+            self?.queueVisibilityReport()
+            self?.joinKeyViewLoop()
+        }
 
         NotificationCenter.default.addObserver(self, selector: #selector(boundsChanged), name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
         for name in [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification,
@@ -178,6 +247,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
             heights.removeAll()
             staleHeights.removeAll()
             reloadTable()
+            clearSelection()
             applyInsets()
             scrollToBottom(animated: false)
             return
@@ -202,6 +272,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
                 staleHeights.removeAll()
                 reloadVisibleCells()
                 tableView.noteHeightOfRows(withIndexesChanged: IndexSet(items.indices))
+                refreshFocusRing()
                 applyInsets()
                 if atBottom { scrollToBottom(animated: false) } else { restore(anchor) }
             } else if dividerChanged {
@@ -263,6 +334,8 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
             reloadTable()
         }
         if dividerChanged { setDivider(divider) }
+        syncSelection()
+        refreshFocusRing()
         applyInsets()
 
         switch change {
@@ -314,6 +387,109 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         tableView.reloadData(forRowIndexes: IndexSet(integersIn: range.location..<NSMaxRange(range)), columnIndexes: IndexSet(integer: 0))
     }
 
+    // MARK: Keyboard
+
+    /// Rows the viewport shows; a page move is one viewport.
+    private var pageSize: Int {
+        max(1, tableView.rows(in: clip.bounds).length)
+    }
+
+    private func navigate(_ key: MessageListKeyboard.Key) {
+        let move = MessageListKeyboard.move(key, selection: tableView.selectedRow >= 0 ? tableView.selectedRow : nil,
+                                            rowCount: items.count, pageSize: pageSize)
+        guard let row = move.selection else { return }
+        select(row, scroll: move.scroll)
+    }
+
+    /// The table's own selection carries the keyboard selection so VoiceOver reads the row's
+    /// existing announcement; the ring replaces the system highlight.
+    private func select(_ row: Int, scroll: MessageListKeyboard.Scroll) {
+        guard row >= 0, row < items.count else { return }
+        tableView.selectionHighlightStyle = .none
+        tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        selectedItemID = items[row].id
+        refreshFocusRing()
+        if case .row = scroll { scrollRowIntoView(row) }
+    }
+
+    private func clearSelection() {
+        selectedItemID = nil
+        tableView.deselectAll(nil)
+        refreshFocusRing()
+    }
+
+    /// Keeps the keyboard selection on the same message when rows are inserted or removed.
+    private func syncSelection() {
+        guard let id = selectedItemID else { return }
+        guard let row = items.firstIndex(where: { $0.id == id }) else {
+            clearSelection()
+            return
+        }
+        if row != tableView.selectedRow { select(row, scroll: .none) }
+    }
+
+    private func setKeyboardFocus(_ focused: Bool) {
+        hasKeyboardFocus = focused
+        let fromMouse = NSApp.currentEvent.map { [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains($0.type) } ?? false
+        if focused, !fromMouse, tableView.selectedRow < 0, !items.isEmpty {
+            // Focus lands where the reader already is, without moving the scroll position.
+            let range = tableView.rows(in: clip.bounds)
+            select(min(max(range.length > 0 ? range.location : 0, 0), items.count - 1), scroll: .none)
+        }
+        refreshFocusRing()
+    }
+
+    private func refreshFocusRing() {
+        let selected = hasKeyboardFocus ? tableView.selectedRow : -1
+        for row in [ringRow ?? -1, selected] where row >= 0 {
+            guard let rowView = tableView.rowView(atRow: row, makeIfNecessary: false) as? MessageRowBackground else { continue }
+            rowView.accent = NSColor(rowContext?.accent.color ?? AccentChoice.system.color)
+            rowView.showsFocusRing = row == selected
+        }
+        ringRow = selected >= 0 ? selected : nil
+    }
+
+    /// Scrolls the row into the viewport with the same clamping the anchor restore uses, so a
+    /// keyboard move never leaves the list outside its scrollable range.
+    private func scrollRowIntoView(_ row: Int) {
+        guard row >= 0, row < items.count else { return }
+        tableView.layoutSubtreeIfNeeded()
+        var visible = clip.bounds
+        visible.origin.y += topInset
+        visible.size.height = max(1, visible.height - topInset - bottomInset)
+        let rect = tableView.rect(ofRow: row)
+        let target: CGFloat
+        if rect.minY < visible.minY {
+            target = rect.minY - topInset
+        } else if rect.maxY > visible.maxY {
+            target = rect.maxY - visible.height - topInset
+        } else {
+            return
+        }
+        isAdjusting = true
+        let maxY = documentHeight + bottomInset - clip.bounds.height
+        clip.scroll(to: NSPoint(x: 0, y: min(max(target, minOriginY), max(maxY, minOriginY))))
+        scrollView.reflectScrolledClipView(clip)
+        isAdjusting = false
+        pinnedToBottom = isAtBottom
+    }
+
+    /// Tab leaves through the window's key view loop; without a neighbour the list gives the
+    /// focus back to the window so the key is never swallowed.
+    private func leaveList(backwards: Bool) {
+        guard let window = scrollView.window else { return }
+        let before = window.firstResponder
+        if backwards { window.selectPreviousKeyView(tableView) } else { window.selectNextKeyView(tableView) }
+        if window.firstResponder === before { window.makeFirstResponder(nil) }
+    }
+
+    /// The table joins the window's key view loop so Tab reaches the list from the composer.
+    private func joinKeyViewLoop() {
+        guard let window = scrollView.window, !window.autorecalculatesKeyViewLoop else { return }
+        window.autorecalculatesKeyViewLoop = true
+        window.recalculateKeyViewLoop()
+    }
+
     // MARK: Scroll geometry
 
     private var clip: NSClipView { scrollView.contentView }
@@ -342,6 +518,8 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         highlightTask?.cancel()
         tableView.deselectAll(nil)
         tableView.selectionHighlightStyle = .none
+        selectedItemID = nil
+        refreshFocusRing()
         focusedToken = request?.token
         guard let request, let row = items.firstIndex(where: {
             if case .message(let message, _) = $0 { return message.id == request.id }; return false
@@ -522,6 +700,13 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
             staleHeights.removeValue(forKey: key.id)
         }
         return max(height, 1)
+    }
+
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+        let rowView = MessageRowBackground()
+        rowView.accent = NSColor(rowContext?.accent.color ?? AccentChoice.system.color)
+        rowView.showsFocusRing = hasKeyboardFocus && row == tableView.selectedRow
+        return rowView
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
