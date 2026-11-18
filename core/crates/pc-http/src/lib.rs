@@ -2137,6 +2137,60 @@ impl HttpClient {
         Ok(())
     }
 
+    /// List one guild's AutoModeration rules.
+    pub async fn automod_rules(&self, guild: u64) -> Result<Vec<pc_model::AutoModRule>, Error> {
+        validate_id(guild)?;
+        self.request(
+            "GET",
+            format!("/guilds/{guild}/auto-moderation/rules"),
+            None,
+        )
+        .await
+    }
+
+    /// Enable or disable one rule, and optionally rename it. At least one field is required.
+    pub async fn modify_automod_rule(
+        &self,
+        guild: u64,
+        rule: u64,
+        enabled: Option<bool>,
+        name: Option<String>,
+    ) -> Result<pc_model::AutoModRule, Error> {
+        validate_id(guild)?;
+        validate_id(rule)?;
+        let mut body = serde_json::Map::new();
+        if let Some(enabled) = enabled {
+            body.insert("enabled".into(), enabled.into());
+        }
+        if let Some(name) = name {
+            validate_name(&name)?;
+            body.insert("name".into(), name.into());
+        }
+        if body.is_empty() {
+            return Err(Error::InvalidChannelSettings);
+        }
+        self.request(
+            "PATCH",
+            format!("/guilds/{guild}/auto-moderation/rules/{rule}"),
+            Some(serde_json::Value::Object(body).to_string().into_bytes()),
+        )
+        .await
+    }
+
+    /// Delete one rule.
+    pub async fn delete_automod_rule(&self, guild: u64, rule: u64) -> Result<(), Error> {
+        validate_id(guild)?;
+        validate_id(rule)?;
+        let _: serde_json::Value = self
+            .request(
+                "DELETE",
+                format!("/guilds/{guild}/auto-moderation/rules/{rule}"),
+                None,
+            )
+            .await?;
+        Ok(())
+    }
+
     async fn request<T: DeserializeOwned>(
         &self,
         method: &str,
@@ -5374,6 +5428,147 @@ mod protection_tests {
             serde_json::from_slice::<serde_json::Value>(requests[2].1.body.as_ref().unwrap())
                 .unwrap(),
             json!({"sticker_ids":["77"],"nonce":"n1","enforce_nonce":true})
+        );
+    }
+
+    fn automod_rule_payload() -> serde_json::Value {
+        json!({
+            "id":"7",
+            "guild_id":"5",
+            "name":"No spam",
+            "creator_id":"1",
+            "event_type":1,
+            "trigger_type":1,
+            "trigger_metadata":{"keyword_filter":["bad"],"mention_total_limit":3},
+            "actions":[{"type":1},{"type":3,"metadata":{"duration_seconds":60}}],
+            "enabled":true,
+            "exempt_roles":["8"],
+            "exempt_channels":["9"]
+        })
+    }
+
+    #[tokio::test]
+    async fn automod_rules_list_uses_expected_wire_contract() {
+        let (client, fake) = client(vec![response(200, json!([automod_rule_payload()]), &[])]);
+        let rules = client.automod_rules(5).await.unwrap();
+        assert_eq!(rules.len(), 1);
+        let rule = &rules[0];
+        assert_eq!(rule.id.0, 7);
+        assert_eq!(rule.guild_id, Some(pc_model::Snowflake(5)));
+        assert_eq!(rule.creator_id, Some(pc_model::Snowflake(1)));
+        assert_eq!(rule.trigger_metadata.keyword_filter, ["bad"]);
+        assert_eq!(rule.trigger_metadata.mention_total_limit, Some(3));
+        assert_eq!(rule.actions[0].kind, 1);
+        assert_eq!(
+            rule.actions[1].metadata.as_ref().unwrap().duration_seconds,
+            Some(60)
+        );
+        assert_eq!(rule.exempt_roles, [pc_model::Snowflake(8)]);
+        assert_eq!(rule.exempt_channels, [pc_model::Snowflake(9)]);
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].1.method, "GET");
+        assert_eq!(
+            requests[0].1.url,
+            "https://discord.com/api/v9/guilds/5/auto-moderation/rules"
+        );
+        assert_eq!(requests[0].1.body, None);
+    }
+
+    #[tokio::test]
+    async fn modify_automod_rule_builds_the_expected_body() {
+        let (client, fake) = client(vec![
+            response(200, automod_rule_payload(), &[]),
+            response(200, automod_rule_payload(), &[]),
+        ]);
+        let both = client
+            .modify_automod_rule(5, 7, Some(false), Some("Staff".into()))
+            .await
+            .unwrap();
+        assert_eq!(both.id.0, 7);
+        let enabled_only = client
+            .modify_automod_rule(5, 7, Some(true), None)
+            .await
+            .unwrap();
+        assert_eq!(enabled_only.id.0, 7);
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        for (index, body) in [
+            json!({"enabled":false,"name":"Staff"}),
+            json!({"enabled":true}),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let request = &requests[index].1;
+            assert_eq!(request.method, "PATCH");
+            assert_eq!(
+                request.url,
+                "https://discord.com/api/v9/guilds/5/auto-moderation/rules/7"
+            );
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(request.body.as_ref().unwrap())
+                    .unwrap(),
+                body
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn delete_automod_rule_uses_expected_wire_contract() {
+        let (client, fake) = client(vec![response(204, json!(null), &[])]);
+        client.delete_automod_rule(5, 7).await.unwrap();
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].1.method, "DELETE");
+        assert_eq!(
+            requests[0].1.url,
+            "https://discord.com/api/v9/guilds/5/auto-moderation/rules/7"
+        );
+        assert_eq!(requests[0].1.body, None);
+    }
+
+    #[tokio::test]
+    async fn automod_validation_rejects_bad_input() {
+        let (client, fake) = client(vec![]);
+        assert!(matches!(
+            client.automod_rules(0).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client.modify_automod_rule(0, 7, Some(true), None).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client.modify_automod_rule(5, 0, Some(true), None).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client.modify_automod_rule(5, 7, None, None).await,
+            Err(Error::InvalidChannelSettings)
+        ));
+        for bad in [String::new(), "a".repeat(101), "bad\nname".into()] {
+            assert!(
+                matches!(
+                    client
+                        .modify_automod_rule(5, 7, Some(true), Some(bad.clone()))
+                        .await,
+                    Err(Error::InvalidName)
+                ),
+                "{bad:?} must be rejected"
+            );
+        }
+        assert!(matches!(
+            client.delete_automod_rule(0, 7).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client.delete_automod_rule(5, 0).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(
+            fake.requests.lock().unwrap().is_empty(),
+            "rejected input never reaches the transport"
         );
     }
 }

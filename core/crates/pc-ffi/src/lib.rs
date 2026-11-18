@@ -2361,6 +2361,50 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// List one guild's AutoModeration rules.
+    pub async fn automod_rules(&self, guild: u64) -> Result<Vec<AutoModRuleView>, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.automod_rules(guild)
+                .await
+                .map(|rules| rules.into_iter().map(project_automod_rule).collect())
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Enable or disable one rule, and optionally rename it. At least one field is required.
+    pub async fn modify_automod_rule(
+        &self,
+        guild: u64,
+        rule: u64,
+        enabled: Option<bool>,
+        name: Option<String>,
+    ) -> Result<AutoModRuleView, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.modify_automod_rule(guild, rule, enabled, name)
+                .await
+                .map(project_automod_rule)
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Delete one rule.
+    pub async fn delete_automod_rule(&self, guild: u64, rule: u64) -> Result<(), CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.delete_automod_rule(guild, rule)
+                .await
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     /// One page of guild bans, newest first. `before` is the last user ID of the
     /// previous page.
     pub async fn guild_bans(
@@ -3462,6 +3506,71 @@ fn project_guild_role(value: pc_http::GuildRole) -> GuildRoleView {
         permissions: value.permissions,
         mentionable: value.mentionable,
         managed: value.managed,
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct AutoModTriggerMetadataView {
+    pub keyword_filter: Vec<String>,
+    pub regex_patterns: Vec<String>,
+    pub presets: Vec<u8>,
+    pub allow_list: Vec<String>,
+    pub mention_total_limit: Option<u64>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct AutoModActionMetadataView {
+    pub channel_id: Option<u64>,
+    pub duration_seconds: Option<u64>,
+    pub custom_message: Option<String>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct AutoModActionView {
+    pub kind: u8,
+    pub metadata: Option<AutoModActionMetadataView>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct AutoModRuleView {
+    pub id: u64,
+    pub guild_id: Option<u64>,
+    pub name: String,
+    pub creator_id: Option<u64>,
+    pub event_type: u8,
+    pub trigger_type: u8,
+    pub trigger_metadata: AutoModTriggerMetadataView,
+    pub actions: Vec<AutoModActionView>,
+    pub enabled: bool,
+    pub exempt_roles: Vec<u64>,
+    pub exempt_channels: Vec<u64>,
+}
+fn project_automod_rule(value: pc_model::AutoModRule) -> AutoModRuleView {
+    AutoModRuleView {
+        id: value.id.0,
+        guild_id: value.guild_id.map(|id| id.0),
+        name: value.name,
+        creator_id: value.creator_id.map(|id| id.0),
+        event_type: value.event_type,
+        trigger_type: value.trigger_type,
+        trigger_metadata: AutoModTriggerMetadataView {
+            keyword_filter: value.trigger_metadata.keyword_filter,
+            regex_patterns: value.trigger_metadata.regex_patterns,
+            presets: value.trigger_metadata.presets,
+            allow_list: value.trigger_metadata.allow_list,
+            mention_total_limit: value.trigger_metadata.mention_total_limit,
+        },
+        actions: value
+            .actions
+            .into_iter()
+            .map(|action| AutoModActionView {
+                kind: action.kind,
+                metadata: action.metadata.map(|metadata| AutoModActionMetadataView {
+                    channel_id: metadata.channel_id.map(|id| id.0),
+                    duration_seconds: metadata.duration_seconds,
+                    custom_message: metadata.custom_message,
+                }),
+            })
+            .collect(),
+        enabled: value.enabled,
+        exempt_roles: value.exempt_roles.into_iter().map(|id| id.0).collect(),
+        exempt_channels: value.exempt_channels.into_iter().map(|id| id.0).collect(),
     }
 }
 #[derive(Clone, uniffi::Record)]
@@ -6395,6 +6504,151 @@ mod tests {
             offline.unpin_message(10, 20).await,
             Err(CoreError::Network { .. })
         ));
+    }
+
+    const AUTOMOD_RULE: &str = r#"{"id":"7","guild_id":"5","name":"No spam","creator_id":"1","event_type":1,"trigger_type":1,"trigger_metadata":{"keyword_filter":["bad"],"regex_patterns":["^bad$"],"presets":[1],"allow_list":["ok"],"mention_total_limit":3},"actions":[{"type":1,"metadata":{"channel_id":"9","custom_message":"blocked"}},{"type":3,"metadata":{"duration_seconds":60}}],"enabled":true,"exempt_roles":["8"],"exempt_channels":["9"]}"#;
+    struct AutoModHttp {
+        requests: std::sync::Mutex<Vec<HttpRequest>>,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for AutoModHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            let body = match request.method.as_str() {
+                "GET" => format!("[{AUTOMOD_RULE}]"),
+                "DELETE" => "{}".to_string(),
+                _ => AUTOMOD_RULE.to_string(),
+            };
+            self.requests.lock().unwrap().push(request);
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: body.into_bytes(),
+            })
+        }
+    }
+    fn automod_client() -> (Arc<PaneClient>, Arc<AutoModHttp>) {
+        let http = Arc::new(AutoModHttp {
+            requests: std::sync::Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        (client, http)
+    }
+    #[tokio::test]
+    async fn automod_rules_project_the_list_response() {
+        let (client, http) = automod_client();
+        let rules = client.automod_rules(5).await.unwrap();
+        assert_eq!(rules.len(), 1);
+        let rule = &rules[0];
+        assert_eq!(rule.id, 7);
+        assert_eq!(rule.guild_id, Some(5));
+        assert_eq!(rule.name, "No spam");
+        assert_eq!(rule.creator_id, Some(1));
+        assert_eq!((rule.event_type, rule.trigger_type), (1, 1));
+        assert_eq!(
+            rule.trigger_metadata,
+            AutoModTriggerMetadataView {
+                keyword_filter: vec!["bad".into()],
+                regex_patterns: vec!["^bad$".into()],
+                presets: vec![1],
+                allow_list: vec!["ok".into()],
+                mention_total_limit: Some(3),
+            }
+        );
+        assert_eq!(
+            rule.actions,
+            vec![
+                AutoModActionView {
+                    kind: 1,
+                    metadata: Some(AutoModActionMetadataView {
+                        channel_id: Some(9),
+                        duration_seconds: None,
+                        custom_message: Some("blocked".into()),
+                    }),
+                },
+                AutoModActionView {
+                    kind: 3,
+                    metadata: Some(AutoModActionMetadataView {
+                        channel_id: None,
+                        duration_seconds: Some(60),
+                        custom_message: None,
+                    }),
+                },
+            ]
+        );
+        assert!(rule.enabled);
+        assert_eq!(rule.exempt_roles, vec![8]);
+        assert_eq!(rule.exempt_channels, vec![9]);
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].method, "GET");
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/guilds/5/auto-moderation/rules"
+        );
+        assert_eq!(requests[0].body, None);
+    }
+    #[tokio::test]
+    async fn modify_automod_rule_projects_the_response() {
+        let (client, http) = automod_client();
+        let rule = client
+            .modify_automod_rule(5, 7, Some(false), Some("Staff".into()))
+            .await
+            .unwrap();
+        assert_eq!(rule.id, 7);
+        assert_eq!(rule.name, "No spam");
+        assert!(rule.enabled);
+        assert!(matches!(
+            client.modify_automod_rule(5, 7, None, None).await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(
+            requests.len(),
+            1,
+            "rejected input never reaches the transport"
+        );
+        assert_eq!(requests[0].method, "PATCH");
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/guilds/5/auto-moderation/rules/7"
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].body.as_ref().unwrap())
+                .unwrap(),
+            serde_json::json!({"enabled":false,"name":"Staff"})
+        );
+    }
+    #[tokio::test]
+    async fn delete_automod_rule_uses_the_expected_route() {
+        let (client, http) = automod_client();
+        client.delete_automod_rule(5, 7).await.unwrap();
+        assert!(matches!(
+            client.delete_automod_rule(5, 0).await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(
+            requests.len(),
+            1,
+            "rejected input never reaches the transport"
+        );
+        assert_eq!(requests[0].method, "DELETE");
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/guilds/5/auto-moderation/rules/7"
+        );
+        assert_eq!(requests[0].body, None);
     }
 }
 

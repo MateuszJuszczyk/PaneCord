@@ -402,6 +402,59 @@ pub struct Sticker {
     #[serde(default)]
     pub guild_id: Option<Snowflake>,
 }
+/// One guild AutoModeration rule from `GET /guilds/{id}/auto-moderation/rules`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutoModRule {
+    pub id: Snowflake,
+    #[serde(default)]
+    pub guild_id: Option<Snowflake>,
+    pub name: String,
+    #[serde(default)]
+    pub creator_id: Option<Snowflake>,
+    /// 1 message send, 2 member update.
+    pub event_type: u8,
+    /// 1 keyword, 3 spam, 4 keyword preset, 5 mention spam, 6 member profile.
+    pub trigger_type: u8,
+    #[serde(default)]
+    pub trigger_metadata: AutoModTriggerMetadata,
+    #[serde(default)]
+    pub actions: Vec<AutoModAction>,
+    pub enabled: bool,
+    #[serde(default)]
+    pub exempt_roles: Vec<Snowflake>,
+    #[serde(default)]
+    pub exempt_channels: Vec<Snowflake>,
+}
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutoModTriggerMetadata {
+    #[serde(default)]
+    pub keyword_filter: Vec<String>,
+    #[serde(default)]
+    pub regex_patterns: Vec<String>,
+    #[serde(default)]
+    pub presets: Vec<u8>,
+    #[serde(default)]
+    pub allow_list: Vec<String>,
+    #[serde(default)]
+    pub mention_total_limit: Option<u64>,
+}
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutoModAction {
+    /// 1 block message, 2 send alert message, 3 timeout.
+    #[serde(rename = "type")]
+    pub kind: u8,
+    #[serde(default)]
+    pub metadata: Option<AutoModActionMetadata>,
+}
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutoModActionMetadata {
+    #[serde(default)]
+    pub channel_id: Option<Snowflake>,
+    #[serde(default)]
+    pub duration_seconds: Option<u64>,
+    #[serde(default)]
+    pub custom_message: Option<String>,
+}
 /// `message_reference.type`: 0 = reply (default), 1 = forward.
 pub mod reference_kind {
     pub const DEFAULT: u8 = 0;
@@ -1130,6 +1183,75 @@ mod tests {
         assert_eq!(sticker.guild_id, Some(Snowflake(5)));
         assert!(sticker.available);
     }
+    #[test]
+    fn automod_rule_parses_full_and_minimal_payloads() {
+        let full: AutoModRule = serde_json::from_value(serde_json::json!({
+            "id":"1",
+            "guild_id":"2",
+            "name":"No spam",
+            "creator_id":"3",
+            "event_type":1,
+            "trigger_type":1,
+            "trigger_metadata":{
+                "keyword_filter":["bad"],
+                "regex_patterns":["^bad$"],
+                "presets":[1,2],
+                "allow_list":["ok"],
+                "mention_total_limit":5
+            },
+            "actions":[
+                {"type":1,"metadata":{"custom_message":"blocked"}},
+                {"type":3,"metadata":{"duration_seconds":60}}
+            ],
+            "enabled":true,
+            "exempt_roles":["4"],
+            "exempt_channels":["5"]
+        }))
+        .unwrap();
+        assert_eq!(full.id, Snowflake(1));
+        assert_eq!(full.guild_id, Some(Snowflake(2)));
+        assert_eq!(full.creator_id, Some(Snowflake(3)));
+        assert_eq!((full.event_type, full.trigger_type), (1, 1));
+        assert_eq!(full.trigger_metadata.keyword_filter, ["bad"]);
+        assert_eq!(full.trigger_metadata.regex_patterns, ["^bad$"]);
+        assert_eq!(full.trigger_metadata.presets, [1, 2]);
+        assert_eq!(full.trigger_metadata.allow_list, ["ok"]);
+        assert_eq!(full.trigger_metadata.mention_total_limit, Some(5));
+        assert_eq!(full.actions[0].kind, 1);
+        assert_eq!(
+            full.actions[0]
+                .metadata
+                .as_ref()
+                .unwrap()
+                .custom_message
+                .as_deref(),
+            Some("blocked")
+        );
+        assert_eq!(
+            full.actions[1].metadata.as_ref().unwrap().duration_seconds,
+            Some(60)
+        );
+        assert!(full.enabled);
+        assert_eq!(full.exempt_roles, [Snowflake(4)]);
+        assert_eq!(full.exempt_channels, [Snowflake(5)]);
+        // `kind` is written back as the wire field `type`.
+        let wire = serde_json::to_value(&full).unwrap();
+        assert_eq!(wire["actions"][0]["type"], 1);
+        assert_eq!(wire["actions"][1]["metadata"]["duration_seconds"], 60);
+        let minimal: AutoModRule = serde_json::from_value(serde_json::json!({
+            "id":"1","name":"Bare","event_type":2,"trigger_type":3,"enabled":false
+        }))
+        .unwrap();
+        assert_eq!(minimal.name, "Bare");
+        assert_eq!(minimal.guild_id, None);
+        assert_eq!(minimal.creator_id, None);
+        assert_eq!(minimal.trigger_metadata, AutoModTriggerMetadata::default());
+        assert!(minimal.actions.is_empty());
+        assert!(minimal.exempt_roles.is_empty());
+        assert!(minimal.exempt_channels.is_empty());
+        assert!(!minimal.enabled);
+    }
+
     #[test]
     fn reply_states_and_forward() {
         let reply: Message = serde_json::from_value(fixture("reply")).unwrap();
