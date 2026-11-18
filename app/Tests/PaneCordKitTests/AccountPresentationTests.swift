@@ -17,10 +17,10 @@ import Testing
     #expect(folder.guilds[1].iconURL?.host == "cdn.discordapp.com")
 }
 @Test func projectedPresenceAndAvatarAreNotInvented() {
-    let unknown = AccountUser(id: 1, username: "friend", displayName: "Friend", bot: false, avatarUrl: "https://cdn.discordapp.com/avatars/1/hash.webp", status: nil, activities: [])
+    let unknown = AccountUser(id: 1, username: "friend", displayName: "Friend", bot: false, avatarUrl: "https://cdn.discordapp.com/avatars/1/hash.webp", status: nil, activities: [], activityViews: [])
     #expect(CoreDiscordClient.user(unknown).status == .unknown)
     #expect(CoreDiscordClient.user(unknown).avatarURL?.host == "cdn.discordapp.com")
-    let active = AccountUser(id: 1, username: "friend", displayName: "Friend", bot: false, avatarUrl: nil, status: "dnd", activities: ["Playing a game"])
+    let active = AccountUser(id: 1, username: "friend", displayName: "Friend", bot: false, avatarUrl: nil, status: "dnd", activities: ["Playing a game"], activityViews: [])
     #expect(CoreDiscordClient.user(active).status == .dnd)
     #expect(CoreDiscordClient.user(active).activities == ["Playing a game"])
 }
