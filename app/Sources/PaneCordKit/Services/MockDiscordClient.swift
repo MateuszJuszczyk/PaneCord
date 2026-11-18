@@ -1702,7 +1702,10 @@ extension MockDiscordClient {
     /// Searches generated history. Matches every term in the content (mentions as `@name`),
     /// `from:` by username/display-name prefix, `in:` by channel name (guild scope only),
     /// `has:` by attachments/links (no embeds in mock data, so `embed` means "has a link"),
-    /// `before:`/`after:` by local calendar day like Discord. Newest first, 25 per page.
+    /// `before:`/`after:` by local calendar day like Discord, `pinned:` by the pin state and
+    /// `mention:` by user id or name. `sort:` orders by timestamp (message id) or by how often the
+    /// terms appear; the direction defaults to newest first. The remaining filters are ignored.
+    /// 25 per page.
     public func searchMessages(_ query: SearchQuery, scope: SearchScope) async throws -> SearchResultsPage {
         try await delay()
         guard !query.isEmpty else { return SearchResultsPage(totalResults: 0, messages: []) }
@@ -1723,11 +1726,15 @@ extension MockDiscordClient {
         let terms = query.terms
         let from = query.from.map { $0.lowercased() }
         let has = query.has
+        let pinned = query.pinned
+        let mention = query.mention
         var matches: [Message] = []
         for channel in channelIDs {
             for message in try history(channel) {
                 if let before, message.timestamp >= before { continue }
                 if let after, message.timestamp < after { continue }
+                if let pinned, message.pinned != pinned { continue }
+                if let mention, !Self.mentions(message, name: mention) { continue }
                 if !from.isEmpty, !from.contains(where: { message.author.username.lowercased().hasPrefix($0) || message.author.displayName.lowercased().hasPrefix($0) }) { continue }
                 let hasLink = message.content.contains("http://") || message.content.contains("https://")
                 let hasOK = has.allSatisfy { kind in
@@ -1747,9 +1754,37 @@ extension MockDiscordClient {
                 matches.append(message)
             }
         }
-        matches.sort { $0.id > $1.id }
+        let ascending = query.sortOrder == .ascending
+        if query.sortBy == .relevance, !terms.isEmpty {
+            matches = matches
+                .map { (message: $0, score: Self.relevance($0, terms: terms)) }
+                .sorted { lhs, rhs in
+                    if lhs.score != rhs.score { return ascending ? lhs.score < rhs.score : lhs.score > rhs.score }
+                    return ascending ? lhs.message.id < rhs.message.id : lhs.message.id > rhs.message.id
+                }
+                .map(\.message)
+        } else {
+            matches.sort { ascending ? $0.id < $1.id : $0.id > $1.id }
+        }
         let start = min(max(0, query.offset), matches.count)
         return SearchResultsPage(totalResults: matches.count, messages: Array(matches[start..<min(start + SearchQuery.pageSize, matches.count)]))
+    }
+
+    /// `mention:` matches a user id or a username/display-name prefix, like `from:`.
+    private static func mentions(_ message: Message, name: String) -> Bool {
+        if let id = UInt64(name) { return message.mentions.contains { $0.id == id } }
+        let lowered = name.lowercased()
+        return message.mentions.contains {
+            $0.username.lowercased().hasPrefix(lowered) || $0.displayName.lowercased().hasPrefix(lowered)
+        }
+    }
+
+    /// How often the search terms appear in the message's plain text.
+    private static func relevance(_ message: Message, terms: [String]) -> Int {
+        var plain = message.content
+        for user in message.mentions { plain = plain.replacingOccurrences(of: "<@\(user.id)>", with: "@\(user.displayName)") }
+        plain = plain.lowercased()
+        return terms.reduce(0) { total, term in total + plain.components(separatedBy: term).count - 1 }
     }
 }
 
