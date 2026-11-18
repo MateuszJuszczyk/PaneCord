@@ -1560,6 +1560,87 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
             primaryCategoryID: category)
     }
 
+    /// The first guild has an onboarding configuration; every other guild has none, so the
+    /// sheet's empty state is reachable.
+    public func guildOnboarding(guild: Snowflake) async throws -> GuildOnboarding? {
+        try await delay()
+        guard guild != 0, world.channels[guild] != nil else { throw DiscordServiceError.unknownChannel }
+        return onboardingValue(guild: guild)
+    }
+
+    /// A save layered over the seeded configuration, so a modification stays observable
+    /// through `guildOnboarding`.
+    private var onboardingOverrides: [Snowflake: GuildOnboarding] = [:]
+    private func onboardingValue(guild: Snowflake) -> GuildOnboarding? {
+        if let override = onboardingOverrides[guild] { return override }
+        guard guild == world.nodes.flatMap(\.allGuilds).first?.id else { return nil }
+        let text = (world.channels[guild] ?? []).filter(\.kind.isMessageable).sorted { $0.position < $1.position }
+        let first = text.first?.id
+        let second = text.dropFirst().first?.id
+        return GuildOnboarding(
+            guildID: guild,
+            enabled: true,
+            defaultChannelIDs: [first, second].compactMap { $0 },
+            prompts: [
+                OnboardingPrompt(
+                    id: 0x0B0A_0000_0000_0001,
+                    title: "What brings you here?",
+                    singleSelect: true,
+                    required: true,
+                    inOnboarding: true,
+                    options: [
+                        OnboardingPromptOption(id: 0x0B0A_0000_0000_0011, title: "Chatting",
+                                               description: "Join the conversation",
+                                               channelIDs: [first].compactMap { $0 }),
+                        OnboardingPromptOption(id: 0x0B0A_0000_0000_0012, title: "Building",
+                                               description: "Follow the project",
+                                               channelIDs: [second].compactMap { $0 }),
+                    ]),
+                OnboardingPrompt(
+                    id: 0x0B0A_0000_0000_0002,
+                    title: "How did you find us?",
+                    singleSelect: false,
+                    required: false,
+                    inOnboarding: true,
+                    options: [
+                        OnboardingPromptOption(id: 0x0B0A_0000_0000_0021, title: "A friend",
+                                               description: "Someone sent me an invite"),
+                        OnboardingPromptOption(id: 0x0B0A_0000_0000_0022, title: "Search",
+                                               description: "I found the server while browsing"),
+                    ]),
+            ],
+            mode: 0)
+    }
+
+    /// A configuration the core would reject is refused here too, so a failed save leaves
+    /// the stored one alone.
+    public func modifyGuildOnboarding(guild: Snowflake, enabled: Bool, defaultChannelIDs: [Snowflake],
+                                      prompts: [OnboardingPrompt], mode: UInt8) async throws -> GuildOnboarding {
+        try await delay()
+        guard guild != 0, world.channels[guild] != nil else { throw DiscordServiceError.unknownChannel }
+        let configuration = GuildOnboarding(guildID: guild, enabled: enabled,
+                                            defaultChannelIDs: defaultChannelIDs,
+                                            prompts: prompts, mode: mode)
+        guard configuration.validationFailure == nil else { throw DiscordServiceError.unknownChannel }
+        onboardingOverrides[guild] = configuration
+        return configuration
+    }
+
+    /// The first guild has two integrations; every other guild has none, so the sheet's
+    /// empty state is reachable. Discord does not let a client add one.
+    public func guildIntegrations(guild: Snowflake) async throws -> [GuildIntegration] {
+        try await delay()
+        guard guild != 0, world.channels[guild] != nil else { throw DiscordServiceError.unknownChannel }
+        guard guild == world.nodes.flatMap(\.allGuilds).first?.id else { return [] }
+        let account = IntegrationAccount(id: world.me.id, name: world.me.username)
+        return [
+            GuildIntegration(id: 0x1A7E_0000_0000_0001, name: "Twitch", kind: "twitch",
+                             enabled: true, account: account, syncing: true, roleConnections: false),
+            GuildIntegration(id: 0x1A7E_0000_0000_0002, name: "YouTube", kind: "youtube",
+                             enabled: false, account: account, syncing: false, roleConnections: true),
+        ]
+    }
+
     public func sendSticker(channel: Snowflake, sticker: Snowflake, nonce: String) async throws -> Message {
         try await delay()
         if failSends { throw DiscordServiceError.sendFailed("Mock send failure") }

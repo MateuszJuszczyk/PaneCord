@@ -1042,6 +1042,78 @@ extension CoreDiscordClient {
         guard guild != 0 else { throw DiscordServiceError.unknownChannel }
         return try await client.guildDiscoveryValid(guild: guild)
     }
+    /// A guild without onboarding reads as nil rather than an empty configuration.
+    nonisolated static func guildOnboarding(_ view: GuildOnboardingView) -> GuildOnboarding {
+        GuildOnboarding(
+            guildID: view.guildId,
+            enabled: view.enabled,
+            defaultChannelIDs: view.defaultChannelIds,
+            prompts: view.prompts.map(onboardingPrompt),
+            mode: view.mode)
+    }
+    nonisolated static func onboardingPrompt(_ view: OnboardingPromptView) -> OnboardingPrompt {
+        OnboardingPrompt(
+            id: view.id,
+            title: view.title,
+            singleSelect: view.singleSelect,
+            required: view.required,
+            inOnboarding: view.inOnboarding,
+            options: view.options.map(onboardingPromptOption))
+    }
+    nonisolated static func onboardingPromptOption(_ view: OnboardingPromptOptionView) -> OnboardingPromptOption {
+        OnboardingPromptOption(
+            id: view.id,
+            title: view.title,
+            description: view.description ?? "",
+            channelIDs: view.channelIds,
+            roleIDs: view.roleIds,
+            emojiID: view.emojiId,
+            emojiName: view.emojiName)
+    }
+    nonisolated static func onboardingPromptView(_ prompt: OnboardingPrompt) -> OnboardingPromptView {
+        OnboardingPromptView(
+            id: prompt.id,
+            title: prompt.title,
+            singleSelect: prompt.singleSelect,
+            required: prompt.required,
+            inOnboarding: prompt.inOnboarding,
+            options: prompt.options.map { option in
+                OnboardingPromptOptionView(
+                    id: option.id,
+                    title: option.title,
+                    description: option.description.isEmpty ? nil : option.description,
+                    channelIds: option.channelIDs,
+                    roleIds: option.roleIDs,
+                    emojiId: option.emojiID,
+                    emojiName: option.emojiName)
+            })
+    }
+    public func guildOnboarding(guild: Snowflake) async throws -> GuildOnboarding? {
+        guard guild != 0 else { throw DiscordServiceError.unknownChannel }
+        return try await client.guildOnboarding(guild: guild).map(Self.guildOnboarding)
+    }
+    public func modifyGuildOnboarding(guild: Snowflake, enabled: Bool, defaultChannelIDs: [Snowflake],
+                                      prompts: [OnboardingPrompt], mode: UInt8) async throws -> GuildOnboarding {
+        guard guild != 0 else { throw DiscordServiceError.unknownChannel }
+        return Self.guildOnboarding(try await client.modifyGuildOnboarding(
+            guild: guild, enabled: enabled, defaultChannelIds: defaultChannelIDs,
+            prompts: prompts.map(Self.onboardingPromptView), mode: mode))
+    }
+    /// An integration Discord reports without an account keeps nil, so the row omits it.
+    nonisolated static func guildIntegration(_ view: GuildIntegrationView) -> GuildIntegration {
+        GuildIntegration(
+            id: view.id,
+            name: view.name,
+            kind: view.kind,
+            enabled: view.enabled,
+            account: view.account.map { IntegrationAccount(id: $0.id, name: $0.name) },
+            syncing: view.syncing,
+            roleConnections: view.roleConnections)
+    }
+    public func guildIntegrations(guild: Snowflake) async throws -> [GuildIntegration] {
+        guard guild != 0 else { throw DiscordServiceError.unknownChannel }
+        return try await client.guildIntegrations(guild: guild).map(Self.guildIntegration)
+    }
     public func guildTemplate(code: String) async throws -> GuildTemplate {
         guard !code.isEmpty else { throw DiscordServiceError.unknownChannel }
         return Self.guildTemplate(try await client.guildTemplate(code: code))

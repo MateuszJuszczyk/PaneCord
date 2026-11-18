@@ -3037,6 +3037,94 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// The guild's onboarding configuration, or `None` when the guild has none.
+    pub async fn guild_onboarding(
+        &self,
+        guild: u64,
+    ) -> Result<Option<GuildOnboardingView>, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.guild_onboarding(guild)
+                .await
+                .map(|onboarding| onboarding.map(project_guild_onboarding))
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Replace the guild's onboarding configuration.
+    pub async fn modify_guild_onboarding(
+        &self,
+        guild: u64,
+        enabled: bool,
+        default_channel_ids: Vec<u64>,
+        prompts: Vec<OnboardingPromptView>,
+        mode: u8,
+    ) -> Result<GuildOnboardingView, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            let prompts = prompts
+                .into_iter()
+                .map(|prompt| pc_http::OnboardingPrompt {
+                    id: prompt.id.map(pc_model::Snowflake),
+                    title: prompt.title,
+                    single_select: prompt.single_select,
+                    required: prompt.required,
+                    in_onboarding: prompt.in_onboarding,
+                    options: prompt
+                        .options
+                        .into_iter()
+                        .map(|option| pc_http::OnboardingPromptOption {
+                            id: option.id.map(pc_model::Snowflake),
+                            title: option.title,
+                            description: option.description,
+                            channel_ids: option
+                                .channel_ids
+                                .into_iter()
+                                .map(pc_model::Snowflake)
+                                .collect(),
+                            role_ids: option
+                                .role_ids
+                                .into_iter()
+                                .map(pc_model::Snowflake)
+                                .collect(),
+                            emoji_id: option.emoji_id.map(pc_model::Snowflake),
+                            emoji_name: option.emoji_name,
+                        })
+                        .collect(),
+                })
+                .collect();
+            rest.modify_guild_onboarding(guild, enabled, default_channel_ids, prompts, mode)
+                .await
+                .map(project_guild_onboarding)
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Every integration the guild has. Discord does not let a client add one.
+    pub async fn guild_integrations(
+        &self,
+        guild: u64,
+    ) -> Result<Vec<GuildIntegrationView>, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.guild_integrations(guild)
+                .await
+                .map(|integrations| {
+                    integrations
+                        .into_iter()
+                        .map(project_guild_integration)
+                        .collect()
+                })
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     /// One guild template by its code.
     pub async fn guild_template(&self, code: String) -> Result<GuildTemplateView, CoreError> {
         let rest = self.rest_client()?;
@@ -4646,6 +4734,114 @@ pub(crate) fn project_discovery_guild(value: pc_http::DiscoveryGuild) -> Discove
         verified: value.verified,
         partnered: value.partnered,
         primary_category_id: value.primary_category_id,
+    }
+}
+/// One option of an onboarding prompt. Discord requires a title and a description when
+/// the configuration is written back.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct OnboardingPromptOptionView {
+    pub id: Option<u64>,
+    pub title: String,
+    pub description: Option<String>,
+    pub channel_ids: Vec<u64>,
+    pub role_ids: Vec<u64>,
+    pub emoji_id: Option<u64>,
+    pub emoji_name: Option<String>,
+}
+pub(crate) fn project_onboarding_prompt_option(
+    value: pc_http::OnboardingPromptOption,
+) -> OnboardingPromptOptionView {
+    OnboardingPromptOptionView {
+        id: value.id.map(|id| id.0),
+        title: value.title,
+        description: value.description,
+        channel_ids: value.channel_ids.into_iter().map(|id| id.0).collect(),
+        role_ids: value.role_ids.into_iter().map(|id| id.0).collect(),
+        emoji_id: value.emoji_id.map(|id| id.0),
+        emoji_name: value.emoji_name,
+    }
+}
+/// One onboarding prompt: a question with the options a new member picks from.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct OnboardingPromptView {
+    pub id: Option<u64>,
+    pub title: String,
+    pub single_select: bool,
+    pub required: bool,
+    pub in_onboarding: bool,
+    pub options: Vec<OnboardingPromptOptionView>,
+}
+pub(crate) fn project_onboarding_prompt(value: pc_http::OnboardingPrompt) -> OnboardingPromptView {
+    OnboardingPromptView {
+        id: value.id.map(|id| id.0),
+        title: value.title,
+        single_select: value.single_select,
+        required: value.required,
+        in_onboarding: value.in_onboarding,
+        options: value
+            .options
+            .into_iter()
+            .map(project_onboarding_prompt_option)
+            .collect(),
+    }
+}
+/// A guild's onboarding configuration. Discord reports none for a guild without one.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct GuildOnboardingView {
+    pub guild_id: u64,
+    pub enabled: bool,
+    pub default_channel_ids: Vec<u64>,
+    pub prompts: Vec<OnboardingPromptView>,
+    /// 0 default, 1 advanced.
+    pub mode: u8,
+}
+pub(crate) fn project_guild_onboarding(value: pc_http::GuildOnboarding) -> GuildOnboardingView {
+    GuildOnboardingView {
+        guild_id: value.guild_id.0,
+        enabled: value.enabled,
+        default_channel_ids: value
+            .default_channel_ids
+            .into_iter()
+            .map(|id| id.0)
+            .collect(),
+        prompts: value
+            .prompts
+            .into_iter()
+            .map(project_onboarding_prompt)
+            .collect(),
+        mode: value.mode,
+    }
+}
+/// The account an integration belongs to.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct IntegrationAccountView {
+    pub id: u64,
+    pub name: String,
+}
+/// One guild integration. Discord does not let a client add one, so this is read-only.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct GuildIntegrationView {
+    pub id: u64,
+    pub name: String,
+    /// Discord's integration type, such as "twitch" or "youtube".
+    pub kind: String,
+    pub enabled: bool,
+    pub account: Option<IntegrationAccountView>,
+    pub syncing: bool,
+    pub role_connections: bool,
+}
+pub(crate) fn project_guild_integration(value: pc_http::GuildIntegration) -> GuildIntegrationView {
+    GuildIntegrationView {
+        id: value.id.0,
+        name: value.name,
+        kind: value.kind,
+        enabled: value.enabled,
+        account: value.account.map(|account| IntegrationAccountView {
+            id: account.id.0,
+            name: account.name,
+        }),
+        syncing: value.syncing,
+        role_connections: value.role_connections,
     }
 }
 /// One guild template. The role and channel lists stay serialized JSON because
@@ -10058,6 +10254,216 @@ mod tests {
         assert_eq!(
             requests[0].url,
             "https://discord.com/api/v9/guilds/5/discovery/valid-terminal"
+        );
+        assert_eq!(requests[0].body, None);
+    }
+
+    const GUILD_ONBOARDING: &str = r#"{"guild_id":"5","enabled":true,"default_channel_ids":["3","4"],"mode":1,"prompts":[{"id":"9","title":"What brings you here?","single_select":true,"required":true,"in_onboarding":true,"options":[{"id":"10","title":"Gaming","description":"Find a squad","channel_ids":["3"],"role_ids":["7"],"emoji_id":"8","emoji_name":"game"}]}]}"#;
+    const GUILD_INTEGRATIONS: &str = r#"[{"id":"7","name":"Twitch","type":"twitch","enabled":true,"account":{"id":"8","name":"streamer"},"syncing":true,"role_connections":false},{"id":"9","name":"YouTube","type":"youtube"}]"#;
+    struct OnboardingHttp {
+        requests: std::sync::Mutex<Vec<HttpRequest>>,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for OnboardingHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            // Guild 6 stands in for a guild that has no onboarding configuration.
+            let (status, body) = if request.url.ends_with("/guilds/6/onboarding") {
+                (
+                    404,
+                    r#"{"code":10004,"message":"Unknown Guild"}"#.to_string(),
+                )
+            } else if request.url.ends_with("/integrations") {
+                (200, GUILD_INTEGRATIONS.to_string())
+            } else {
+                (200, GUILD_ONBOARDING.to_string())
+            };
+            self.requests.lock().unwrap().push(request);
+            Ok(HttpResponse {
+                status,
+                headers: vec![],
+                body: body.into_bytes(),
+            })
+        }
+    }
+    fn onboarding_client() -> (Arc<PaneClient>, Arc<OnboardingHttp>) {
+        let http = Arc::new(OnboardingHttp {
+            requests: std::sync::Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        (client, http)
+    }
+    fn expected_guild_onboarding() -> GuildOnboardingView {
+        GuildOnboardingView {
+            guild_id: 5,
+            enabled: true,
+            default_channel_ids: vec![3, 4],
+            prompts: vec![OnboardingPromptView {
+                id: Some(9),
+                title: "What brings you here?".into(),
+                single_select: true,
+                required: true,
+                in_onboarding: true,
+                options: vec![OnboardingPromptOptionView {
+                    id: Some(10),
+                    title: "Gaming".into(),
+                    description: Some("Find a squad".into()),
+                    channel_ids: vec![3],
+                    role_ids: vec![7],
+                    emoji_id: Some(8),
+                    emoji_name: Some("game".into()),
+                }],
+            }],
+            mode: 1,
+        }
+    }
+    #[tokio::test]
+    async fn guild_onboarding_projects_the_response_and_maps_404_to_none() {
+        let (client, http) = onboarding_client();
+        assert_eq!(
+            client.guild_onboarding(5).await.unwrap(),
+            Some(expected_guild_onboarding())
+        );
+        assert_eq!(client.guild_onboarding(6).await.unwrap(), None);
+        assert!(matches!(
+            client.guild_onboarding(0).await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(
+            requests.len(),
+            2,
+            "rejected input never reaches the transport"
+        );
+        assert_eq!(requests[0].method, "GET");
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/guilds/5/onboarding"
+        );
+        assert_eq!(requests[0].body, None);
+    }
+    #[tokio::test]
+    async fn modify_guild_onboarding_projects_the_response() {
+        let (client, http) = onboarding_client();
+        let prompts = vec![OnboardingPromptView {
+            id: Some(9),
+            title: "What brings you here?".into(),
+            single_select: true,
+            required: true,
+            in_onboarding: true,
+            options: vec![OnboardingPromptOptionView {
+                id: Some(10),
+                title: "Gaming".into(),
+                description: Some("Find a squad".into()),
+                channel_ids: vec![3],
+                role_ids: vec![7],
+                emoji_id: Some(8),
+                emoji_name: Some("game".into()),
+            }],
+        }];
+        assert_eq!(
+            client
+                .modify_guild_onboarding(5, true, vec![3, 4], prompts.clone(), 1)
+                .await
+                .unwrap(),
+            expected_guild_onboarding()
+        );
+        // A prompt without options is rejected before the transport.
+        let empty = vec![OnboardingPromptView {
+            options: vec![],
+            ..prompts[0].clone()
+        }];
+        assert!(matches!(
+            client
+                .modify_guild_onboarding(5, true, vec![], empty, 0)
+                .await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        assert!(matches!(
+            client
+                .modify_guild_onboarding(0, true, vec![], prompts, 0)
+                .await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(
+            requests.len(),
+            1,
+            "rejected input never reaches the transport"
+        );
+        assert_eq!(requests[0].method, "PUT");
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/guilds/5/onboarding"
+        );
+        let body: serde_json::Value =
+            serde_json::from_slice(requests[0].body.as_ref().unwrap()).unwrap();
+        assert_eq!(body["enabled"], serde_json::json!(true));
+        assert_eq!(body["mode"], serde_json::json!(1));
+        assert_eq!(body["default_channel_ids"], serde_json::json!(["3", "4"]));
+        assert_eq!(body["prompts"][0]["id"], serde_json::json!("9"));
+        assert_eq!(
+            body["prompts"][0]["options"][0]["channel_ids"],
+            serde_json::json!(["3"])
+        );
+        assert_eq!(
+            body["prompts"][0]["options"][0]["emoji_name"],
+            serde_json::json!("game")
+        );
+    }
+    #[tokio::test]
+    async fn guild_integrations_projects_the_response() {
+        let (client, http) = onboarding_client();
+        assert_eq!(
+            client.guild_integrations(5).await.unwrap(),
+            vec![
+                GuildIntegrationView {
+                    id: 7,
+                    name: "Twitch".into(),
+                    kind: "twitch".into(),
+                    enabled: true,
+                    account: Some(IntegrationAccountView {
+                        id: 8,
+                        name: "streamer".into(),
+                    }),
+                    syncing: true,
+                    role_connections: false,
+                },
+                GuildIntegrationView {
+                    id: 9,
+                    name: "YouTube".into(),
+                    kind: "youtube".into(),
+                    enabled: false,
+                    account: None,
+                    syncing: false,
+                    role_connections: false,
+                },
+            ]
+        );
+        assert!(matches!(
+            client.guild_integrations(0).await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(
+            requests.len(),
+            1,
+            "rejected input never reaches the transport"
+        );
+        assert_eq!(requests[0].method, "GET");
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/guilds/5/integrations"
         );
         assert_eq!(requests[0].body, None);
     }

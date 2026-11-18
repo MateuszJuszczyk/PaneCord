@@ -98,6 +98,9 @@ pub enum Error {
 pub const MAX_ATTACHMENT_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_MULTIPART_BYTES: usize = 10 * 1024 * 1024;
 pub const MAX_ATTACHMENTS: usize = 10;
+pub const MAX_ONBOARDING_PROMPTS: usize = 5;
+pub const MAX_ONBOARDING_OPTIONS: usize = 15;
+pub const MAX_ONBOARDING_DEFAULT_CHANNELS: usize = 7;
 
 /// An already-loaded file. This client never reads attachment paths.
 #[derive(Debug, Clone)]
@@ -596,6 +599,84 @@ pub struct DiscoveryGuild {
     pub primary_category_id: Option<u64>,
 }
 
+/// One option of an onboarding prompt. Discord requires a title and a description
+/// when the configuration is written back.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct OnboardingPromptOption {
+    #[serde(default)]
+    pub id: Option<pc_model::Snowflake>,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub channel_ids: Vec<pc_model::Snowflake>,
+    #[serde(default)]
+    pub role_ids: Vec<pc_model::Snowflake>,
+    #[serde(default)]
+    pub emoji_id: Option<pc_model::Snowflake>,
+    #[serde(default)]
+    pub emoji_name: Option<String>,
+}
+
+/// One onboarding prompt: a question with the options a new member picks from.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct OnboardingPrompt {
+    #[serde(default)]
+    pub id: Option<pc_model::Snowflake>,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub single_select: bool,
+    #[serde(default)]
+    pub required: bool,
+    #[serde(default)]
+    pub in_onboarding: bool,
+    #[serde(default)]
+    pub options: Vec<OnboardingPromptOption>,
+}
+
+/// A guild's onboarding configuration. Discord answers 404 for a guild that has none.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct GuildOnboarding {
+    pub guild_id: pc_model::Snowflake,
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub default_channel_ids: Vec<pc_model::Snowflake>,
+    #[serde(default)]
+    pub prompts: Vec<OnboardingPrompt>,
+    /// 0 default, 1 advanced.
+    #[serde(default)]
+    pub mode: u8,
+}
+
+/// The account an integration belongs to.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct IntegrationAccount {
+    pub id: pc_model::Snowflake,
+    #[serde(default)]
+    pub name: String,
+}
+
+/// One guild integration. Discord does not let a client add one, so this is read-only.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct GuildIntegration {
+    pub id: pc_model::Snowflake,
+    #[serde(default)]
+    pub name: String,
+    #[serde(rename = "type", default)]
+    pub kind: String,
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub account: Option<IntegrationAccount>,
+    #[serde(default)]
+    pub syncing: bool,
+    #[serde(default)]
+    pub role_connections: bool,
+}
+
 /// One guild template. Discord nests the role and channel lists inside
 /// `serialized_source_guild`; both are kept as raw JSON because this client
 /// never interprets them.
@@ -857,6 +938,50 @@ fn validate_welcome_description(description: &str) -> Result<(), Error> {
 fn validate_welcome_channel_description(description: &str) -> Result<(), Error> {
     if description.chars().count() > 42 || description.chars().any(char::is_control) {
         return Err(Error::InvalidName);
+    }
+    Ok(())
+}
+
+/// An onboarding prompt needs a title and at least one option, and every option needs a
+/// title and a description.
+fn validate_onboarding_prompt(prompt: &OnboardingPrompt) -> Result<(), Error> {
+    if prompt.title.trim().is_empty()
+        || prompt.title.chars().count() > 100
+        || prompt.title.chars().any(char::is_control)
+    {
+        return Err(Error::InvalidName);
+    }
+    if prompt.options.is_empty() || prompt.options.len() > MAX_ONBOARDING_OPTIONS {
+        return Err(Error::InvalidChannelSettings);
+    }
+    for option in &prompt.options {
+        if option.title.trim().is_empty()
+            || option.title.chars().count() > 50
+            || option.title.chars().any(char::is_control)
+        {
+            return Err(Error::InvalidName);
+        }
+        let description = option.description.as_deref().unwrap_or_default();
+        if description.trim().is_empty()
+            || description.chars().count() > 100
+            || description.chars().any(char::is_control)
+        {
+            return Err(Error::InvalidName);
+        }
+        for channel in &option.channel_ids {
+            validate_id(channel.0)?;
+        }
+        for role in &option.role_ids {
+            validate_id(role.0)?;
+        }
+    }
+    Ok(())
+}
+
+/// 0 = default, 1 = advanced.
+fn validate_onboarding_mode(mode: u8) -> Result<(), Error> {
+    if mode > 1 {
+        return Err(Error::InvalidChannelSettings);
     }
     Ok(())
 }
@@ -3451,6 +3576,134 @@ impl HttpClient {
             None,
         )
         .await
+    }
+
+    /// The guild's onboarding configuration, or `None` when the guild has none.
+    pub async fn guild_onboarding(&self, guild: u64) -> Result<Option<GuildOnboarding>, Error> {
+        validate_id(guild)?;
+        not_found_is_none(
+            self.request("GET", format!("/guilds/{guild}/onboarding"), None)
+                .await,
+        )
+    }
+
+    /// Replace the guild's onboarding configuration. A prompt without a title or without
+    /// options, and an option without a title or a description, are rejected here.
+    pub async fn modify_guild_onboarding(
+        &self,
+        guild: u64,
+        enabled: bool,
+        default_channel_ids: Vec<u64>,
+        prompts: Vec<OnboardingPrompt>,
+        mode: u8,
+    ) -> Result<GuildOnboarding, Error> {
+        validate_id(guild)?;
+        validate_onboarding_mode(mode)?;
+        if default_channel_ids.len() > MAX_ONBOARDING_DEFAULT_CHANNELS {
+            return Err(Error::InvalidChannelSettings);
+        }
+        for channel in &default_channel_ids {
+            validate_id(*channel)?;
+        }
+        if prompts.len() > MAX_ONBOARDING_PROMPTS {
+            return Err(Error::InvalidChannelSettings);
+        }
+        for prompt in &prompts {
+            validate_onboarding_prompt(prompt)?;
+        }
+        let mut body = serde_json::Map::new();
+        body.insert("enabled".into(), enabled.into());
+        body.insert(
+            "default_channel_ids".into(),
+            serde_json::Value::Array(
+                default_channel_ids
+                    .into_iter()
+                    .map(|id| id.to_string().into())
+                    .collect(),
+            ),
+        );
+        body.insert("mode".into(), mode.into());
+        body.insert(
+            "prompts".into(),
+            serde_json::Value::Array(
+                prompts
+                    .into_iter()
+                    .map(|prompt| {
+                        let mut entry = serde_json::Map::new();
+                        if let Some(id) = prompt.id {
+                            entry.insert("id".into(), id.0.to_string().into());
+                        }
+                        entry.insert("title".into(), prompt.title.into());
+                        entry.insert("single_select".into(), prompt.single_select.into());
+                        entry.insert("required".into(), prompt.required.into());
+                        entry.insert("in_onboarding".into(), prompt.in_onboarding.into());
+                        entry.insert(
+                            "options".into(),
+                            serde_json::Value::Array(
+                                prompt
+                                    .options
+                                    .into_iter()
+                                    .map(|option| {
+                                        let mut entry = serde_json::Map::new();
+                                        if let Some(id) = option.id {
+                                            entry.insert("id".into(), id.0.to_string().into());
+                                        }
+                                        entry.insert("title".into(), option.title.into());
+                                        if let Some(description) = option.description {
+                                            entry.insert("description".into(), description.into());
+                                        }
+                                        entry.insert(
+                                            "channel_ids".into(),
+                                            serde_json::Value::Array(
+                                                option
+                                                    .channel_ids
+                                                    .into_iter()
+                                                    .map(|id| id.0.to_string().into())
+                                                    .collect(),
+                                            ),
+                                        );
+                                        entry.insert(
+                                            "role_ids".into(),
+                                            serde_json::Value::Array(
+                                                option
+                                                    .role_ids
+                                                    .into_iter()
+                                                    .map(|id| id.0.to_string().into())
+                                                    .collect(),
+                                            ),
+                                        );
+                                        if let Some(emoji_id) = option.emoji_id {
+                                            entry.insert(
+                                                "emoji_id".into(),
+                                                emoji_id.0.to_string().into(),
+                                            );
+                                        }
+                                        if let Some(emoji_name) = option.emoji_name {
+                                            entry.insert("emoji_name".into(), emoji_name.into());
+                                        }
+                                        serde_json::Value::Object(entry)
+                                    })
+                                    .collect(),
+                            ),
+                        );
+                        serde_json::Value::Object(entry)
+                    })
+                    .collect(),
+            ),
+        );
+        self.request(
+            "PUT",
+            format!("/guilds/{guild}/onboarding"),
+            Some(serde_json::Value::Object(body).to_string().into_bytes()),
+        )
+        .await
+    }
+
+    /// Every integration the guild has. Discord does not let a client add one.
+    pub async fn guild_integrations(&self, guild: u64) -> Result<Vec<GuildIntegration>, Error> {
+        validate_id(guild)?;
+        self.request("GET", format!("/guilds/{guild}/integrations"), None)
+            .await
     }
 
     /// Read the stage instance of one stage channel, if it is live.
@@ -9886,5 +10139,322 @@ mod protection_tests {
             ));
         }
         assert_eq!(fake.requests.lock().unwrap().len(), 4);
+    }
+
+    fn onboarding_payload() -> serde_json::Value {
+        json!({
+            "guild_id":"5",
+            "enabled":true,
+            "default_channel_ids":["3","4"],
+            "mode":1,
+            "prompts":[{
+                "id":"9",
+                "title":"What brings you here?",
+                "single_select":true,
+                "required":true,
+                "in_onboarding":true,
+                "options":[
+                    {
+                        "id":"10",
+                        "title":"Gaming",
+                        "description":"Find a squad",
+                        "channel_ids":["3"],
+                        "role_ids":["7"],
+                        "emoji_id":"8",
+                        "emoji_name":"game"
+                    },
+                    {"id":"11","title":"Music","description":"Share tracks"}
+                ]
+            }]
+        })
+    }
+
+    fn onboarding_option(
+        id: u64,
+        title: &str,
+        description: Option<&str>,
+    ) -> OnboardingPromptOption {
+        OnboardingPromptOption {
+            id: Some(pc_model::Snowflake(id)),
+            title: title.into(),
+            description: description.map(str::to_owned),
+            channel_ids: vec![],
+            role_ids: vec![],
+            emoji_id: None,
+            emoji_name: None,
+        }
+    }
+
+    fn onboarding_prompt(title: &str, options: Vec<OnboardingPromptOption>) -> OnboardingPrompt {
+        OnboardingPrompt {
+            id: Some(pc_model::Snowflake(9)),
+            title: title.into(),
+            single_select: true,
+            required: true,
+            in_onboarding: true,
+            options,
+        }
+    }
+
+    #[tokio::test]
+    async fn guild_onboarding_uses_expected_wire_contract() {
+        let (client, fake) = client(vec![
+            response(200, onboarding_payload(), &[]),
+            response(404, json!({"code":10004,"message":"Unknown Guild"}), &[]),
+        ]);
+        let onboarding = client.guild_onboarding(5).await.unwrap().unwrap();
+        assert_eq!(onboarding.guild_id, pc_model::Snowflake(5));
+        assert!(onboarding.enabled);
+        assert_eq!(
+            onboarding.default_channel_ids,
+            vec![pc_model::Snowflake(3), pc_model::Snowflake(4)]
+        );
+        assert_eq!(onboarding.mode, 1);
+        assert_eq!(onboarding.prompts.len(), 1);
+        let prompt = &onboarding.prompts[0];
+        assert_eq!(prompt.id, Some(pc_model::Snowflake(9)));
+        assert_eq!(prompt.title, "What brings you here?");
+        assert!(prompt.single_select);
+        assert!(prompt.required);
+        assert!(prompt.in_onboarding);
+        assert_eq!(prompt.options.len(), 2);
+        assert_eq!(prompt.options[0].title, "Gaming");
+        assert_eq!(
+            prompt.options[0].description.as_deref(),
+            Some("Find a squad")
+        );
+        assert_eq!(prompt.options[0].channel_ids, vec![pc_model::Snowflake(3)]);
+        assert_eq!(prompt.options[0].role_ids, vec![pc_model::Snowflake(7)]);
+        assert_eq!(prompt.options[0].emoji_id, Some(pc_model::Snowflake(8)));
+        assert_eq!(prompt.options[0].emoji_name.as_deref(), Some("game"));
+        assert_eq!(prompt.options[1].channel_ids, vec![]);
+        assert_eq!(prompt.options[1].emoji_id, None);
+        // A guild without onboarding is the normal case, not a failure.
+        assert!(client.guild_onboarding(5).await.unwrap().is_none());
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0].1.method, "GET");
+        assert_eq!(
+            requests[0].1.url,
+            "https://discord.com/api/v9/guilds/5/onboarding"
+        );
+        assert_eq!(requests[0].1.body, None);
+    }
+
+    #[tokio::test]
+    async fn modify_guild_onboarding_builds_the_expected_body() {
+        let (client, fake) = client(vec![response(200, onboarding_payload(), &[])]);
+        let prompts = vec![onboarding_prompt(
+            "What brings you here?",
+            vec![
+                OnboardingPromptOption {
+                    id: Some(pc_model::Snowflake(10)),
+                    title: "Gaming".into(),
+                    description: Some("Find a squad".into()),
+                    channel_ids: vec![pc_model::Snowflake(3)],
+                    role_ids: vec![pc_model::Snowflake(7)],
+                    emoji_id: Some(pc_model::Snowflake(8)),
+                    emoji_name: Some("game".into()),
+                },
+                onboarding_option(11, "Music", Some("Share tracks")),
+            ],
+        )];
+        let onboarding = client
+            .modify_guild_onboarding(5, true, vec![3, 4], prompts, 1)
+            .await
+            .unwrap();
+        assert_eq!(onboarding.guild_id, pc_model::Snowflake(5));
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].1.method, "PUT");
+        assert_eq!(
+            requests[0].1.url,
+            "https://discord.com/api/v9/guilds/5/onboarding"
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].1.body.as_ref().unwrap())
+                .unwrap(),
+            json!({
+                "enabled":true,
+                "default_channel_ids":["3","4"],
+                "mode":1,
+                "prompts":[{
+                    "id":"9",
+                    "title":"What brings you here?",
+                    "single_select":true,
+                    "required":true,
+                    "in_onboarding":true,
+                    "options":[
+                        {
+                            "id":"10",
+                            "title":"Gaming",
+                            "description":"Find a squad",
+                            "channel_ids":["3"],
+                            "role_ids":["7"],
+                            "emoji_id":"8",
+                            "emoji_name":"game"
+                        },
+                        {
+                            "id":"11",
+                            "title":"Music",
+                            "description":"Share tracks",
+                            "channel_ids":[],
+                            "role_ids":[]
+                        }
+                    ]
+                }]
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn guild_integrations_uses_expected_wire_contract() {
+        let (client, fake) = client(vec![response(
+            200,
+            json!([
+                {
+                    "id":"7",
+                    "name":"Twitch",
+                    "type":"twitch",
+                    "enabled":true,
+                    "account":{"id":"8","name":"streamer"},
+                    "syncing":true,
+                    "role_connections":false
+                },
+                {"id":"9","name":"YouTube","type":"youtube"}
+            ]),
+            &[],
+        )]);
+        let integrations = client.guild_integrations(5).await.unwrap();
+        assert_eq!(integrations.len(), 2);
+        assert_eq!(integrations[0].id, pc_model::Snowflake(7));
+        assert_eq!(integrations[0].name, "Twitch");
+        assert_eq!(integrations[0].kind, "twitch");
+        assert!(integrations[0].enabled);
+        assert!(integrations[0].syncing);
+        assert!(!integrations[0].role_connections);
+        let account = integrations[0].account.as_ref().unwrap();
+        assert_eq!(account.id, pc_model::Snowflake(8));
+        assert_eq!(account.name, "streamer");
+        // A field Discord omits reads as absent rather than failing the list.
+        assert!(integrations[1].account.is_none());
+        assert!(!integrations[1].enabled);
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].1.method, "GET");
+        assert_eq!(
+            requests[0].1.url,
+            "https://discord.com/api/v9/guilds/5/integrations"
+        );
+        assert_eq!(requests[0].1.body, None);
+    }
+
+    #[tokio::test]
+    async fn onboarding_and_integration_validation_never_reaches_the_transport() {
+        let (client, fake) = client(vec![]);
+        assert!(matches!(
+            client.guild_onboarding(0).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client.guild_integrations(0).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client
+                .modify_guild_onboarding(0, true, vec![], vec![], 0)
+                .await,
+            Err(Error::InvalidId)
+        ));
+        // A prompt needs a title and at least one option.
+        for prompt in [
+            onboarding_prompt(
+                "",
+                vec![onboarding_option(10, "Gaming", Some("Find a squad"))],
+            ),
+            onboarding_prompt("What brings you here?", vec![]),
+        ] {
+            assert!(matches!(
+                client
+                    .modify_guild_onboarding(5, true, vec![], vec![prompt], 0)
+                    .await,
+                Err(Error::InvalidName) | Err(Error::InvalidChannelSettings)
+            ));
+        }
+        // An option needs a title and a description.
+        for option in [
+            onboarding_option(10, "", Some("Find a squad")),
+            onboarding_option(10, "Gaming", None),
+            onboarding_option(10, "Gaming", Some("   ")),
+        ] {
+            assert!(matches!(
+                client
+                    .modify_guild_onboarding(
+                        5,
+                        true,
+                        vec![],
+                        vec![onboarding_prompt("Pick one", vec![option])],
+                        0
+                    )
+                    .await,
+                Err(Error::InvalidName)
+            ));
+        }
+        // Both counts have ceilings.
+        let too_many_prompts: Vec<_> = (0..=MAX_ONBOARDING_PROMPTS)
+            .map(|index| {
+                onboarding_prompt(
+                    &format!("Prompt {index}"),
+                    vec![onboarding_option(10, "Gaming", Some("Find a squad"))],
+                )
+            })
+            .collect();
+        assert!(matches!(
+            client
+                .modify_guild_onboarding(5, true, vec![], too_many_prompts, 0)
+                .await,
+            Err(Error::InvalidChannelSettings)
+        ));
+        let too_many_options: Vec<_> = (0..=MAX_ONBOARDING_OPTIONS)
+            .map(|index| onboarding_option(10 + index as u64, "Gaming", Some("Find a squad")))
+            .collect();
+        assert!(matches!(
+            client
+                .modify_guild_onboarding(
+                    5,
+                    true,
+                    vec![],
+                    vec![onboarding_prompt("Pick one", too_many_options)],
+                    0
+                )
+                .await,
+            Err(Error::InvalidChannelSettings)
+        ));
+        // The default channel list has a ceiling and every id has to be usable.
+        let too_many_channels: Vec<u64> =
+            (1..=MAX_ONBOARDING_DEFAULT_CHANNELS as u64 + 1).collect();
+        assert!(matches!(
+            client
+                .modify_guild_onboarding(5, true, too_many_channels, vec![], 0)
+                .await,
+            Err(Error::InvalidChannelSettings)
+        ));
+        assert!(matches!(
+            client
+                .modify_guild_onboarding(5, true, vec![0], vec![], 0)
+                .await,
+            Err(Error::InvalidId)
+        ));
+        // 0 default, 1 advanced.
+        assert!(matches!(
+            client
+                .modify_guild_onboarding(5, true, vec![], vec![], 2)
+                .await,
+            Err(Error::InvalidChannelSettings)
+        ));
+        assert!(
+            fake.requests.lock().unwrap().is_empty(),
+            "rejected input never reaches the transport"
+        );
     }
 }

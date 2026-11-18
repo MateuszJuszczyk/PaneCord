@@ -304,6 +304,8 @@
 "sidebar.title.soundboard" = "Soundboard…";
 "sidebar.title.discovery" = "Odkrywanie…";
 "sidebar.title.templates" = "Szablony…";
+"sidebar.title.onboarding" = "Wprowadzanie…";
+"sidebar.title.integrations" = "Integracje…";
 
 /* Channel webhooks sheet */
 "sidebar.webhooks.open" = "Webhooki…";
@@ -752,6 +754,56 @@
 "members.templates.usage.one" = "1 użycie";
 "members.templates.usage.other" = "Użycia: %@";
 
+/* Onboarding sheet */
+"members.onboarding.title" = "Wprowadzanie";
+"members.onboarding.done" = "Gotowe";
+"members.onboarding.loading" = "Wczytywanie wprowadzania…";
+"members.onboarding.empty" = "Ten serwer nie ma jeszcze konfiguracji wprowadzania.";
+"members.onboarding.tryAgain" = "Spróbuj ponownie";
+"members.onboarding.enabledToggle" = "Pokazuj wprowadzanie nowym członkom";
+"members.onboarding.defaultChannelsSection" = "Kanały domyślne";
+"members.onboarding.defaultChannelsHelp" = "Nowi członkowie zaczynają z tymi kanałami widocznymi.";
+"members.onboarding.addChannel" = "Dodaj kanał";
+"members.onboarding.channelField" = "Kanał";
+"members.onboarding.remove" = "Usuń";
+"members.onboarding.removeChannelHelp" = "Usuń ten kanał";
+"members.onboarding.modeSection" = "Tryb";
+"members.onboarding.modeDefault" = "Domyślny";
+"members.onboarding.modeAdvanced" = "Zaawansowany";
+"members.onboarding.promptsSection" = "Pytania";
+"members.onboarding.addPrompt" = "Dodaj pytanie";
+"members.onboarding.removePrompt" = "Usuń";
+"members.onboarding.removePromptHelp" = "Usuń to pytanie";
+"members.onboarding.promptTitleField" = "Tytuł pytania";
+"members.onboarding.promptSingleSelect" = "Członkowie wybierają jedną opcję";
+"members.onboarding.promptRequired" = "Członkowie muszą odpowiedzieć";
+"members.onboarding.promptInOnboarding" = "Pokazuj podczas wprowadzania";
+"members.onboarding.addOption" = "Dodaj opcję";
+"members.onboarding.removeOption" = "Usuń";
+"members.onboarding.removeOptionHelp" = "Usuń tę opcję";
+"members.onboarding.optionTitleField" = "Tytuł opcji";
+"members.onboarding.optionDescriptionField" = "Opis opcji";
+"members.onboarding.saving" = "Zapisywanie…";
+"members.onboarding.save" = "Zapisz";
+
+/* Integrations sheet */
+"members.integrations.title" = "Integracje";
+"members.integrations.done" = "Gotowe";
+"members.integrations.loading" = "Wczytywanie integracji…";
+"members.integrations.empty" = "Ten serwer nie ma żadnych integracji.";
+"members.integrations.tryAgain" = "Spróbuj ponownie";
+"members.integrations.readOnly" = "Discord nie pozwala klientowi dodawać integracji. Zarządzaj nimi w Discordzie.";
+"members.integrations.enabled" = "Włączona";
+"members.integrations.disabled" = "Wyłączona";
+"members.integrations.syncing" = "Synchronizacja";
+"members.integrations.roleConnections" = "Powiązania ról";
+"members.integrations.account" = "Konto: %@";
+"members.integrations.type.discord" = "Integracja Discord";
+"members.integrations.type.twitch" = "Integracja Twitch";
+"members.integrations.type.youtube" = "Integracja YouTube";
+"members.integrations.type.guildSubscription" = "Subskrypcja serwera";
+"members.integrations.type.unknown" = "Nieznana integracja";
+
 /* Model-level strings the member-management sheets render: the AutoMod draft and rule
    projections, the welcome-screen and soundboard validation messages. */
 "members.automod.validation.nameRequired" = "Reguła wymaga nazwy.";
@@ -793,6 +845,17 @@
 "members.welcome.validation.descriptionTooLong" = "Maksymalna długość wiadomości powitalnej: %lld znaków.";
 "members.welcome.validation.channelDescriptionTooLong" = "Maksymalna długość opisu kanału: %lld znaków.";
 "members.welcome.validation.controlCharacter" = "Usuń znaki sterujące.";
+"members.onboarding.validation.promptTitleRequired" = "Każde pytanie wymaga tytułu.";
+"members.onboarding.validation.promptTitleTooLong" = "Maksymalna długość tytułu pytania: %lld znaków.";
+"members.onboarding.validation.promptWithoutOptions" = "Każde pytanie wymaga co najmniej jednej opcji.";
+"members.onboarding.validation.tooManyPrompts" = "Maksymalna liczba pytań: %lld.";
+"members.onboarding.validation.tooManyOptions" = "Maksymalna liczba opcji w pytaniu: %lld.";
+"members.onboarding.validation.optionTitleRequired" = "Każda opcja wymaga tytułu.";
+"members.onboarding.validation.optionTitleTooLong" = "Maksymalna długość tytułu opcji: %lld znaków.";
+"members.onboarding.validation.optionDescriptionRequired" = "Każda opcja wymaga opisu.";
+"members.onboarding.validation.optionDescriptionTooLong" = "Maksymalna długość opisu opcji: %lld znaków.";
+"members.onboarding.validation.tooManyDefaultChannels" = "Maksymalna liczba kanałów domyślnych: %lld.";
+"members.onboarding.validation.controlCharacter" = "Usuń znaki sterujące.";
 "members.soundboard.validation.nameTooShort" = "Minimalna długość nazwy dźwięku: %lld znaków.";
 "members.soundboard.validation.nameTooLong" = "Maksymalna długość nazwy dźwięku: %lld znaków.";
 "members.soundboard.validation.controlCharacter" = "Usuń znaki sterujące.";

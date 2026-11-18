@@ -166,6 +166,13 @@ public protocol DiscordClientService: Sendable {
     func discoveryGuilds(category: Snowflake, offset: Int?, limit: Int?) async throws -> [DiscoveryGuild]
     /// Whether the guild satisfies the requirements to be listed.
     func guildDiscoveryValid(guild: Snowflake) async throws -> Bool
+    /// The guild's onboarding configuration, or nil when the guild has none.
+    func guildOnboarding(guild: Snowflake) async throws -> GuildOnboarding?
+    /// Replace the guild's onboarding configuration. `mode` is 0 default or 1 advanced.
+    func modifyGuildOnboarding(guild: Snowflake, enabled: Bool, defaultChannelIDs: [Snowflake],
+                               prompts: [OnboardingPrompt], mode: UInt8) async throws -> GuildOnboarding
+    /// Every integration the guild has. Discord does not let a client add one.
+    func guildIntegrations(guild: Snowflake) async throws -> [GuildIntegration]
     /// Discord's default soundboard sounds, available in every guild.
     func defaultSoundboardSounds() async throws -> [SoundboardSound]
     /// Guild soundboard sounds, including unavailable ones.
@@ -460,6 +467,10 @@ public extension DiscordClientService {
     func guildDiscoveryCategories(guild: Snowflake) async throws -> [DiscoveryCategory] { throw MessageSearchError.notImplemented }
     func discoveryGuilds(category: Snowflake, offset: Int?, limit: Int?) async throws -> [DiscoveryGuild] { throw MessageSearchError.notImplemented }
     func guildDiscoveryValid(guild: Snowflake) async throws -> Bool { throw MessageSearchError.notImplemented }
+    func guildOnboarding(guild: Snowflake) async throws -> GuildOnboarding? { throw MessageSearchError.notImplemented }
+    func modifyGuildOnboarding(guild: Snowflake, enabled: Bool, defaultChannelIDs: [Snowflake],
+                               prompts: [OnboardingPrompt], mode: UInt8) async throws -> GuildOnboarding { throw MessageSearchError.notImplemented }
+    func guildIntegrations(guild: Snowflake) async throws -> [GuildIntegration] { throw MessageSearchError.notImplemented }
     func defaultSoundboardSounds() async throws -> [SoundboardSound] { throw MessageSearchError.notImplemented }
     func guildSoundboardSounds(guild: Snowflake) async throws -> [SoundboardSound] { throw MessageSearchError.notImplemented }
     func createGuildSoundboardSound(guild: Snowflake, name: String, sound: String, volume: Double?, emojiName: String?) async throws -> SoundboardSound { throw MessageSearchError.notImplemented }
@@ -546,5 +557,204 @@ public struct AuthorizedApplication: Identifiable, Hashable, Sendable {
     /// The scopes as one line, or nil when Discord reported none.
     public var scopeSummary: String? {
         scopes.isEmpty ? nil : scopes.joined(separator: ", ")
+    }
+}
+
+/// One option of an onboarding prompt. Discord requires a title and a description when
+/// the configuration is written back, so both are checked before a save leaves the app.
+public struct OnboardingPromptOption: Hashable, Sendable {
+    /// Nil for an option the sheet has just added; Discord assigns one on the next read.
+    public var id: Snowflake?
+    public var title: String
+    public var description: String
+    public var channelIDs: [Snowflake]
+    public var roleIDs: [Snowflake]
+    public var emojiID: Snowflake?
+    public var emojiName: String?
+    public init(id: Snowflake? = nil, title: String = "", description: String = "",
+                channelIDs: [Snowflake] = [], roleIDs: [Snowflake] = [],
+                emojiID: Snowflake? = nil, emojiName: String? = nil) {
+        self.id = id; self.title = title; self.description = description
+        self.channelIDs = channelIDs; self.roleIDs = roleIDs
+        self.emojiID = emojiID; self.emojiName = emojiName
+    }
+}
+
+/// One onboarding prompt: a question with the options a new member picks from.
+public struct OnboardingPrompt: Hashable, Sendable {
+    public var id: Snowflake?
+    public var title: String
+    /// Whether a member may pick only one of the options.
+    public var singleSelect: Bool
+    /// Whether the prompt has to be answered before onboarding finishes.
+    public var required: Bool
+    /// Whether the prompt is shown during onboarding rather than only in the channel browser.
+    public var inOnboarding: Bool
+    public var options: [OnboardingPromptOption]
+    public init(id: Snowflake? = nil, title: String = "", singleSelect: Bool = false,
+                required: Bool = false, inOnboarding: Bool = true,
+                options: [OnboardingPromptOption] = []) {
+        self.id = id; self.title = title; self.singleSelect = singleSelect
+        self.required = required; self.inOnboarding = inOnboarding; self.options = options
+    }
+}
+
+/// A guild's onboarding configuration. Discord reports none for a guild without one, so a
+/// service that cannot tell returns nil rather than an empty configuration.
+public struct GuildOnboarding: Hashable, Sendable {
+    public var guildID: Snowflake
+    public var enabled: Bool
+    public var defaultChannelIDs: [Snowflake]
+    public var prompts: [OnboardingPrompt]
+    /// 0 default, 1 advanced.
+    public var mode: UInt8
+    public init(guildID: Snowflake, enabled: Bool = false, defaultChannelIDs: [Snowflake] = [],
+                prompts: [OnboardingPrompt] = [], mode: UInt8 = 0) {
+        self.guildID = guildID; self.enabled = enabled
+        self.defaultChannelIDs = defaultChannelIDs; self.prompts = prompts; self.mode = mode
+    }
+
+    /// The limits the core enforces, so the sheet refuses an update it would reject.
+    public enum Limits {
+        public static let promptCount = 5
+        public static let optionCount = 15
+        public static let defaultChannelCount = 7
+        public static let promptTitleLength = 100
+        public static let optionTitleLength = 50
+        public static let optionDescriptionLength = 100
+    }
+
+    public enum ValidationFailure: Equatable, Sendable {
+        case promptTitleRequired
+        case promptTitleTooLong
+        case promptWithoutOptions
+        case tooManyPrompts
+        case tooManyOptions
+        case optionTitleRequired
+        case optionTitleTooLong
+        case optionDescriptionRequired
+        case optionDescriptionTooLong
+        case tooManyDefaultChannels
+        case controlCharacter
+
+        public var message: String {
+            switch self {
+            case .promptTitleRequired:
+                LocalizedString.string("members.onboarding.validation.promptTitleRequired")
+            case .promptTitleTooLong:
+                LocalizedString.string("members.onboarding.validation.promptTitleTooLong",
+                                       GuildOnboarding.Limits.promptTitleLength)
+            case .promptWithoutOptions:
+                LocalizedString.string("members.onboarding.validation.promptWithoutOptions")
+            case .tooManyPrompts:
+                LocalizedString.string("members.onboarding.validation.tooManyPrompts",
+                                       GuildOnboarding.Limits.promptCount)
+            case .tooManyOptions:
+                LocalizedString.string("members.onboarding.validation.tooManyOptions",
+                                       GuildOnboarding.Limits.optionCount)
+            case .optionTitleRequired:
+                LocalizedString.string("members.onboarding.validation.optionTitleRequired")
+            case .optionTitleTooLong:
+                LocalizedString.string("members.onboarding.validation.optionTitleTooLong",
+                                       GuildOnboarding.Limits.optionTitleLength)
+            case .optionDescriptionRequired:
+                LocalizedString.string("members.onboarding.validation.optionDescriptionRequired")
+            case .optionDescriptionTooLong:
+                LocalizedString.string("members.onboarding.validation.optionDescriptionTooLong",
+                                       GuildOnboarding.Limits.optionDescriptionLength)
+            case .tooManyDefaultChannels:
+                LocalizedString.string("members.onboarding.validation.tooManyDefaultChannels",
+                                       GuildOnboarding.Limits.defaultChannelCount)
+            case .controlCharacter:
+                LocalizedString.string("members.onboarding.validation.controlCharacter")
+            }
+        }
+    }
+
+    /// The first limit this configuration breaks, or nil when the core would accept it.
+    public var validationFailure: ValidationFailure? {
+        if defaultChannelIDs.count > Limits.defaultChannelCount { return .tooManyDefaultChannels }
+        if prompts.count > Limits.promptCount { return .tooManyPrompts }
+        for prompt in prompts {
+            let title = prompt.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            if title.isEmpty { return .promptTitleRequired }
+            if title.count > Limits.promptTitleLength { return .promptTitleTooLong }
+            if Self.hasControlCharacter(prompt.title) { return .controlCharacter }
+            if prompt.options.isEmpty { return .promptWithoutOptions }
+            if prompt.options.count > Limits.optionCount { return .tooManyOptions }
+            for option in prompt.options {
+                let optionTitle = option.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                if optionTitle.isEmpty { return .optionTitleRequired }
+                if optionTitle.count > Limits.optionTitleLength { return .optionTitleTooLong }
+                let description = option.description.trimmingCharacters(in: .whitespacesAndNewlines)
+                if description.isEmpty { return .optionDescriptionRequired }
+                if description.count > Limits.optionDescriptionLength {
+                    return .optionDescriptionTooLong
+                }
+                if Self.hasControlCharacter(option.title)
+                    || Self.hasControlCharacter(option.description) {
+                    return .controlCharacter
+                }
+            }
+        }
+        return nil
+    }
+
+    /// Prompt titles and option text are single-line, so a newline counts as a control
+    /// character here.
+    private static func hasControlCharacter(_ text: String) -> Bool {
+        text.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
+    }
+}
+
+/// The account an integration belongs to.
+public struct IntegrationAccount: Hashable, Sendable {
+    public var id: Snowflake
+    public var name: String
+    public init(id: Snowflake, name: String = "") {
+        self.id = id; self.name = name
+    }
+}
+
+/// One guild integration. Discord does not let a client add one, so the sheet is read-only.
+public struct GuildIntegration: Identifiable, Hashable, Sendable {
+    public var id: Snowflake
+    public var name: String
+    /// Discord's integration type, such as "twitch" or "youtube".
+    public var kind: String
+    public var enabled: Bool
+    public var account: IntegrationAccount?
+    public var syncing: Bool
+    public var roleConnections: Bool
+    public init(id: Snowflake, name: String = "", kind: String = "", enabled: Bool = false,
+                account: IntegrationAccount? = nil, syncing: Bool = false,
+                roleConnections: Bool = false) {
+        self.id = id; self.name = name; self.kind = kind; self.enabled = enabled
+        self.account = account; self.syncing = syncing; self.roleConnections = roleConnections
+    }
+
+    /// The type as a readable label. A type this client does not know keeps its raw value.
+    public var kindLabel: String {
+        switch kind {
+        case "discord": LocalizedString.string("members.integrations.type.discord")
+        case "twitch": LocalizedString.string("members.integrations.type.twitch")
+        case "youtube": LocalizedString.string("members.integrations.type.youtube")
+        case "guild_subscription": LocalizedString.string("members.integrations.type.guildSubscription")
+        default: kind.isEmpty
+            ? LocalizedString.string("members.integrations.type.unknown")
+            : kind
+        }
+    }
+
+    /// The state badges the row shows, in a fixed order.
+    public var badges: [String] {
+        var badges = [enabled
+                      ? LocalizedString.string("members.integrations.enabled")
+                      : LocalizedString.string("members.integrations.disabled")]
+        if syncing { badges.append(LocalizedString.string("members.integrations.syncing")) }
+        if roleConnections {
+            badges.append(LocalizedString.string("members.integrations.roleConnections"))
+        }
+        return badges
     }
 }
