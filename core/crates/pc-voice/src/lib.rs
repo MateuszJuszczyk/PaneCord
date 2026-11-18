@@ -63,6 +63,17 @@ impl Mode {
         }
     }
 }
+/// Video signalling learned from the voice socket. It carries no media: no
+/// encoder, RTP sender, jitter buffer or decoder exists behind it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VideoState {
+    pub ssrc: u32,
+    pub port: u16,
+    pub rtcp_port: u16,
+    /// Bitrate the server asked for, in the unit it sent. Absent until a sink
+    /// wants payload arrives.
+    pub sink_wants: Option<u32>,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
     Idle,
@@ -108,6 +119,8 @@ pub enum Effect {
         target: Target,
         session: Secret,
         token: Secret,
+        /// Ask the server for video. The socket still carries no video media.
+        video: bool,
     },
     Resume {
         generation: u64,
@@ -180,6 +193,20 @@ pub enum Input {
         address: String,
         port: u16,
     },
+    /// The video SSRC and RTP ports announced by the server.
+    Video {
+        generation: u64,
+        socket_epoch: u64,
+        ssrc: u32,
+        port: u16,
+        rtcp_port: u16,
+    },
+    /// The video bitrate the server wants the client to send.
+    MediaSinkWants {
+        generation: u64,
+        socket_epoch: u64,
+        bitrate: u32,
+    },
     Description {
         generation: u64,
         socket_epoch: u64,
@@ -244,9 +271,20 @@ pub struct VoiceMachine {
     nonce: u64,
     seq: Option<u64>,
     last_now: u64,
+    video_requested: bool,
+    video_ssrc: Option<(u32, u16, u16)>,
+    sink_wants: Option<u32>,
 }
 impl VoiceMachine {
     pub fn new(timeout_ms: u64) -> Self {
+        Self::build(timeout_ms, false)
+    }
+    /// Identify asks for video. Nothing else changes: no video media is sent or
+    /// received, and the audio path is untouched.
+    pub fn new_with_video(timeout_ms: u64) -> Self {
+        Self::build(timeout_ms, true)
+    }
+    fn build(timeout_ms: u64, video: bool) -> Self {
         assert!(timeout_ms > 0);
         Self {
             generation: 0,
@@ -268,10 +306,23 @@ impl VoiceMachine {
             nonce: 0,
             seq: None,
             last_now: 0,
+            video_requested: video,
+            video_ssrc: None,
+            sink_wants: None,
         }
     }
     pub fn phase(&self) -> Phase {
         self.phase
+    }
+    /// Video signalling for the current call. `None` until a video SSRC arrives,
+    /// so it is also the readiness signal.
+    pub fn video(&self) -> Option<VideoState> {
+        self.video_ssrc.map(|(ssrc, port, rtcp_port)| VideoState {
+            ssrc,
+            port,
+            rtcp_port,
+            sink_wants: self.sink_wants,
+        })
     }
     pub fn next_deadline(&self) -> Option<u64> {
         self.deadline
@@ -312,6 +363,8 @@ impl VoiceMachine {
         self.pending_ack = None;
         self.seq = None;
         self.deadline = None;
+        self.video_ssrc = None;
+        self.sink_wants = None;
     }
     fn fail(&mut self, why: Failure, out: &mut Vec<Effect>) {
         self.clear(out, true);
@@ -447,6 +500,7 @@ impl VoiceMachine {
                             target: t,
                             session,
                             token,
+                            video: self.video_requested,
                         });
                         self.discover_if_complete(now, &mut out);
                     }
@@ -471,6 +525,28 @@ impl VoiceMachine {
                 } else {
                     self.fail(Failure::UnsupportedMode, &mut out);
                 }
+            }
+            Input::Video {
+                generation,
+                socket_epoch,
+                ssrc,
+                port,
+                rtcp_port,
+            } if generation == self.generation
+                && self.socket
+                && socket_epoch == self.socket_epoch =>
+            {
+                self.video_ssrc = Some((ssrc, port, rtcp_port));
+            }
+            Input::MediaSinkWants {
+                generation,
+                socket_epoch,
+                bitrate,
+            } if generation == self.generation
+                && self.socket
+                && socket_epoch == self.socket_epoch =>
+            {
+                self.sink_wants = Some(bitrate);
             }
             Input::Discovered {
                 generation,
@@ -709,6 +785,13 @@ mod tests {
     }
     fn connecting(stage: bool) -> VoiceMachine {
         let mut m = joining(stage);
+        m.step(1, state(1));
+        m.step(2, server(1, "token"));
+        m
+    }
+    fn video_connecting() -> VoiceMachine {
+        let mut m = VoiceMachine::new_with_video(100);
+        m.step(0, Input::Join(target(false)));
         m.step(1, state(1));
         m.step(2, server(1, "token"));
         m
@@ -1147,6 +1230,81 @@ mod tests {
         );
         assert!(e.contains(&Effect::Failed(Failure::DaveFailed)));
         assert!(e.contains(&Effect::Leave { guild: 1 }));
+    }
+    #[test]
+    fn identify_requests_video_only_when_configured() {
+        let mut m = video_connecting();
+        assert!(
+            m.step(3, hello(1))
+                .iter()
+                .any(|e| matches!(e, Effect::Identify { video: true, .. }))
+        );
+        let mut m = connecting(false);
+        assert!(
+            m.step(3, hello(1))
+                .iter()
+                .any(|e| matches!(e, Effect::Identify { video: false, .. }))
+        );
+    }
+    #[test]
+    fn video_opcodes_learn_ssrc_ports_and_sink_wants() {
+        let mut m = connecting(false);
+        assert_eq!(m.video(), None);
+        // A bitrate without an SSRC is not readiness.
+        m.step(
+            3,
+            Input::MediaSinkWants {
+                generation: 1,
+                socket_epoch: 1,
+                bitrate: 2500,
+            },
+        );
+        assert_eq!(m.video(), None);
+        m.step(
+            4,
+            Input::Video {
+                generation: 1,
+                socket_epoch: 1,
+                ssrc: 77,
+                port: 50000,
+                rtcp_port: 50001,
+            },
+        );
+        let learned = Some(VideoState {
+            ssrc: 77,
+            port: 50000,
+            rtcp_port: 50001,
+            sink_wants: Some(2500),
+        });
+        assert_eq!(m.video(), learned);
+        // Stale generation, stale epoch and a closed socket cannot change it.
+        for input in [
+            Input::Video {
+                generation: 2,
+                socket_epoch: 1,
+                ssrc: 88,
+                port: 1,
+                rtcp_port: 2,
+            },
+            Input::Video {
+                generation: 1,
+                socket_epoch: 9,
+                ssrc: 88,
+                port: 1,
+                rtcp_port: 2,
+            },
+            Input::MediaSinkWants {
+                generation: 1,
+                socket_epoch: 9,
+                bitrate: 1,
+            },
+        ] {
+            m.step(5, input);
+        }
+        assert_eq!(m.video(), learned);
+        // Leaving the call drops the learned signalling.
+        m.step(6, Input::Cancel);
+        assert_eq!(m.video(), None);
     }
     #[test]
     fn secret_debug_is_redacted() {

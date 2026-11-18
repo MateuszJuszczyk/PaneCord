@@ -13,6 +13,15 @@ pub struct VoiceSnapshot {
     pub muted: bool,
     pub deafened: bool,
     pub error: Option<String>,
+    pub video: VoiceVideoState,
+}
+/// Video signalling for the current call. `ready` means the video SSRC has been
+/// learned; it says nothing about media, which no transport carries yet.
+#[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Record)]
+pub struct VoiceVideoState {
+    pub ready: bool,
+    pub ssrc: Option<u32>,
+    pub sink_wants: Option<u32>,
 }
 #[derive(Clone, uniffi::Record)]
 pub struct VoicePcmFrame {
@@ -38,6 +47,9 @@ struct State {
     runtime: Option<VoiceRuntime>,
     /// SSRC to user, learned from the speaking opcode for the current call.
     users: HashMap<u32, u64>,
+    /// Video signalling for the current call. The live transport does not ask for
+    /// video, so nothing fills this in yet.
+    video: Option<pc_voice::VideoState>,
     muted: bool,
     deafened: bool,
     error: Option<String>,
@@ -90,6 +102,15 @@ fn map_user_frames(
         })
         .collect()
 }
+/// Report the learned video signalling. An absent SSRC is not readiness, even
+/// when a sink-wants bitrate arrived first.
+fn video_state(video: Option<pc_voice::VideoState>) -> VoiceVideoState {
+    video.map_or_default(|v| VoiceVideoState {
+        ready: true,
+        ssrc: Some(v.ssrc),
+        sink_wants: v.sink_wants,
+    })
+}
 impl VoiceCoordinator {
     fn clear(s: &mut State) {
         if let Some(task) = s.task.take() {
@@ -104,6 +125,7 @@ impl VoiceCoordinator {
         s.server = None;
         s.connecting = false;
         s.users.clear();
+        s.video = None;
         s.error = None;
     }
     pub(crate) fn reset(&self) {
@@ -262,6 +284,7 @@ impl VoiceCoordinator {
             .into(),
             muted: s.muted,
             deafened: s.deafened,
+            video: video_state(s.video),
             error: s.error.clone().or_else(|| {
                 s.runtime.as_ref().and_then(|r| {
                     if matches!(
@@ -910,6 +933,31 @@ mod tests {
             );
             client.voice.reset();
         });
+    }
+    #[test]
+    fn video_state_reports_readiness_only_once_the_ssrc_is_known() {
+        assert_eq!(video_state(None), VoiceVideoState::default());
+        assert_eq!(
+            video_state(Some(pc_voice::VideoState {
+                ssrc: 77,
+                port: 50000,
+                rtcp_port: 50001,
+                sink_wants: Some(2500),
+            })),
+            VoiceVideoState {
+                ready: true,
+                ssrc: Some(77),
+                sink_wants: Some(2500),
+            }
+        );
+    }
+    #[test]
+    fn snapshot_reports_video_not_ready_before_any_opcode() {
+        let c = Arc::new(VoiceCoordinator::default());
+        c.join(Some(1), 2, 3);
+        assert!(!c.snapshot().video.ready);
+        assert_eq!(c.snapshot().video, VoiceVideoState::default());
+        c.reset();
     }
     struct Http;
     #[async_trait::async_trait]
