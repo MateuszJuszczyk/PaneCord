@@ -1232,6 +1232,89 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         return stored
     }
 
+    /// Discovery categories are a fixed list, so the sheet's left column is stable across
+    /// launches. Category ids are small integers, as Discord sends them.
+    private static let mockDiscoveryCategories: [(id: Snowflake, name: String, primary: Bool)] = [
+        (1, "Gaming", true), (2, "Music", false), (3, "Science & Tech", false),
+        (4, "Education", false), (5, "Hobbies", false),
+    ]
+    /// The page size the core accepts, and the size the mock uses when a caller omits one.
+    private static let mockDiscoveryPageSize = 24
+    /// How many guilds each category lists, so a full first page leaves a short second one.
+    private static let mockDiscoveryGuildCount = 30
+    private static let mockDiscoveryNames = [
+        "Pixel Forge", "Night Owls", "Rust Belt", "Synth Garden", "Paper Planes",
+        "Deep Field", "Copper Kettle", "Slow Sunday", "Tide Pool", "Lantern Room",
+    ]
+
+    /// The first guild is listed under Gaming; every other guild is not listed, so the
+    /// sheet's unlisted state is reachable.
+    public func guildDiscovery(guild: Snowflake) async throws -> GuildDiscovery? {
+        try await delay()
+        guard guild != 0, world.channels[guild] != nil else { throw DiscordServiceError.unknownChannel }
+        return discoveryValue(guild: guild)
+    }
+
+    /// Only the first guild satisfies the listing requirements, so the ineligible state is
+    /// reachable too.
+    public func guildDiscoveryValid(guild: Snowflake) async throws -> Bool {
+        try await delay()
+        guard guild != 0, world.channels[guild] != nil else { throw DiscordServiceError.unknownChannel }
+        return guild == world.nodes.flatMap(\.allGuilds).first?.id
+    }
+
+    public func guildDiscoveryCategories(guild: Snowflake) async throws -> [DiscoveryCategory] {
+        try await delay()
+        guard guild != 0, world.channels[guild] != nil else { throw DiscordServiceError.unknownChannel }
+        return Self.mockDiscoveryCategories.map {
+            DiscoveryCategory(id: $0.id, name: $0.name, isPrimary: $0.primary)
+        }
+    }
+
+    /// A page of the category's guilds. The core accepts a limit of 1 to 24, so a limit
+    /// outside that range is rejected here as well.
+    public func discoveryGuilds(category: Snowflake, offset: Int?, limit: Int?) async throws -> [DiscoveryGuild] {
+        try await delay()
+        guard category != 0, Self.mockDiscoveryCategories.contains(where: { $0.id == category }) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        if let limit, !(1...Self.mockDiscoveryPageSize).contains(limit) {
+            throw DiscordServiceError.unknownChannel
+        }
+        let start = max(0, offset ?? 0)
+        guard start < Self.mockDiscoveryGuildCount else { return [] }
+        let end = min(start + (limit ?? Self.mockDiscoveryPageSize), Self.mockDiscoveryGuildCount)
+        return (start..<end).map { discoveryGuild(category: category, index: $0) }
+    }
+
+    private func discoveryValue(guild: Snowflake) -> GuildDiscovery {
+        guard guild == world.nodes.flatMap(\.allGuilds).first?.id else {
+            return GuildDiscovery(guildID: guild)
+        }
+        return GuildDiscovery(
+            guildID: guild, primaryCategoryID: 1, keywords: ["panecord", "swift", "rust"],
+            emojiDiscoverable: true, customBrowseEnabled: true,
+            customBrowseDescription: "A native Discord client, built in the open.",
+            customBrowsePrimaryColor: "#5865F2", customBrowseSecondaryColor: "#23272A",
+            customBrowseEmoji: "emoji_hash", customBrowseEmojiID: 0x0E0E_0000_0000_0001,
+            customBrowseEmojiName: "wave", customBrowseEmojiAnimated: false)
+    }
+
+    /// The id is derived from the category and the position, so paging is stable and every
+    /// guild has its own id.
+    private func discoveryGuild(category: Snowflake, index: Int) -> DiscoveryGuild {
+        let name = Self.mockDiscoveryNames[index % Self.mockDiscoveryNames.count]
+        return DiscoveryGuild(
+            id: 0x0D15_C0DE_0000_0000 &+ category &* 0x1000 &+ Snowflake(index + 1),
+            name: "\(name) \(index + 1)",
+            description: "A community for \(name.lowercased()) fans.",
+            memberCount: 1_200 + index * 137,
+            presenceCount: 90 + index * 11,
+            isVerified: index % 7 == 0,
+            isPartnered: index % 11 == 0,
+            primaryCategoryID: category)
+    }
+
     public func sendSticker(channel: Snowflake, sticker: Snowflake, nonce: String) async throws -> Message {
         try await delay()
         if failSends { throw DiscordServiceError.sendFailed("Mock send failure") }

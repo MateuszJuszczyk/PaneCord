@@ -899,6 +899,59 @@ extension CoreDiscordClient {
                                emojiID: $0.emojiId, emojiName: $0.emojiName)
             })
     }
+    /// The core reports the browse fields only for a guild that is listed, so an absent
+    /// field stays nil rather than taking a default here.
+    nonisolated static func guildDiscovery(_ view: GuildDiscoveryView) -> GuildDiscovery {
+        GuildDiscovery(
+            guildID: view.guildId,
+            primaryCategoryID: view.primaryCategoryId,
+            keywords: view.keywords,
+            emojiDiscoverable: view.emojiDiscoverable,
+            customBrowseEnabled: view.customBrowseEnabled,
+            customBrowseDescription: view.customBrowseDescription,
+            customBrowsePrimaryColor: view.customBrowsePrimaryColor,
+            customBrowseSecondaryColor: view.customBrowseSecondaryColor,
+            customBrowseBanner: view.customBrowseBanner,
+            customBrowseEmoji: view.customBrowseEmoji,
+            customBrowseEmojiID: view.customBrowseEmojiId,
+            customBrowseEmojiName: view.customBrowseEmojiName,
+            customBrowseEmojiAnimated: view.customBrowseEmojiAnimated)
+    }
+    nonisolated static func discoveryCategory(_ view: DiscoveryCategoryView) -> DiscoveryCategory {
+        DiscoveryCategory(id: view.id, name: view.name, isPrimary: view.primary)
+    }
+    /// A count the core did not report stays nil, so the row omits it instead of showing zero.
+    nonisolated static func discoveryGuild(_ view: DiscoveryGuildView) -> DiscoveryGuild {
+        DiscoveryGuild(
+            id: view.id,
+            name: view.name,
+            iconHash: view.icon,
+            description: view.description,
+            memberCount: view.approximateMemberCount.map { Int(clamping: $0) },
+            presenceCount: view.approximatePresenceCount.map { Int(clamping: $0) },
+            isVerified: view.verified,
+            isPartnered: view.partnered,
+            primaryCategoryID: view.primaryCategoryId)
+    }
+    public func guildDiscovery(guild: Snowflake) async throws -> GuildDiscovery? {
+        guard guild != 0 else { throw DiscordServiceError.unknownChannel }
+        return try await client.guildDiscovery(guild: guild).map(Self.guildDiscovery)
+    }
+    public func guildDiscoveryCategories(guild: Snowflake) async throws -> [DiscoveryCategory] {
+        guard guild != 0 else { throw DiscordServiceError.unknownChannel }
+        return try await client.guildDiscoveryCategories(guild: guild).map(Self.discoveryCategory)
+    }
+    public func discoveryGuilds(category: Snowflake, offset: Int?, limit: Int?) async throws -> [DiscoveryGuild] {
+        guard category != 0 else { throw DiscordServiceError.unknownChannel }
+        return try await client.discoveryGuilds(category: category,
+                                                 offset: offset.map { UInt64(clamping: $0) },
+                                                 limit: limit.map { UInt64(clamping: $0) })
+            .map(Self.discoveryGuild)
+    }
+    public func guildDiscoveryValid(guild: Snowflake) async throws -> Bool {
+        guard guild != 0 else { throw DiscordServiceError.unknownChannel }
+        return try await client.guildDiscoveryValid(guild: guild)
+    }
     /// The core reports status and entity type as raw numbers, so a kind this build does
     /// not know projects as `unknown` instead of failing the whole list.
     nonisolated static func scheduledEvent(_ view: ScheduledEventView) -> ScheduledEvent {

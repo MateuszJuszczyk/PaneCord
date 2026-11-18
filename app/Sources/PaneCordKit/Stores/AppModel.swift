@@ -93,6 +93,20 @@ public final class AppModel {
     public private(set) var soundboardSoundsByGuild: [Snowflake: [SoundboardSound]] = [:]
     /// The last soundboard failure, cleared by the next success.
     public private(set) var soundboardError: String?
+    /// Discovery categories per guild, as last read from the service.
+    public private(set) var discoveryCategoriesByGuild: [Snowflake: [DiscoveryCategory]] = [:]
+    /// Discovery guilds per category, as last read or appended by a page.
+    public private(set) var discoveryGuildsByCategory: [Snowflake: [DiscoveryGuild]] = [:]
+    /// The guild's own discovery metadata, as last read from the service.
+    public private(set) var guildDiscoveryByGuild: [Snowflake: GuildDiscovery] = [:]
+    /// Whether each guild satisfies the listing requirements, as last read.
+    public private(set) var guildDiscoveryEligibility: [Snowflake: Bool] = [:]
+    /// The offset the next page of a category starts at.
+    private var discoveryOffsets: [Snowflake: Int] = [:]
+    /// Categories whose last page came back short, so no further page exists.
+    private var discoveryExhausted: Set<Snowflake> = []
+    /// The last discovery failure, cleared by the next success.
+    public private(set) var discoveryError: String?
     /// Application commands per guild, as last read from the service. A nil guild caches
     /// under zero, which is the key the composer uses outside a guild.
     private var applicationCommandsByGuild: [Snowflake: [ApplicationCommand]] = [:]
@@ -155,6 +169,8 @@ public final class AppModel {
     @ObservationIgnored private var drafts: [Snowflake: String] = [:]
     @ObservationIgnored private let persistsDrafts: Bool
     private static let draftsKey = "PaneCordDraftsV1"
+    /// The page size the core accepts for a discovery category.
+    private static let discoveryPageSize = 24
     @ObservationIgnored private let typingState: TypingStateStore
     @ObservationIgnored private var typingSelectionReady = false
     @ObservationIgnored private var typingRevision: UInt64 = 0
@@ -748,6 +764,101 @@ public final class AppModel {
         } catch {
             welcomeScreenError = ServiceErrorMessage.text(error)
         }
+    }
+
+    /// Reads the guild's discovery metadata and whether it is eligible to be listed, and
+    /// caches both. The sheet calls this on every open, so a change made elsewhere shows up.
+    public func guildDiscovery(for guild: Snowflake) async {
+        guard guild != 0 else {
+            discoveryError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        do {
+            let discovery = try await service.guildDiscovery(guild: guild)
+            let eligible = try await service.guildDiscoveryValid(guild: guild)
+            guildDiscoveryByGuild[guild] = discovery
+            guildDiscoveryEligibility[guild] = eligible
+            discoveryError = nil
+        } catch {
+            discoveryError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// Reads whether the guild satisfies the listing requirements and caches the answer.
+    public func guildDiscoveryValid(for guild: Snowflake) async {
+        guard guild != 0 else {
+            discoveryError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        do {
+            guildDiscoveryEligibility[guild] = try await service.guildDiscoveryValid(guild: guild)
+            discoveryError = nil
+        } catch {
+            discoveryError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// Reads the guild's discovery categories and caches them.
+    public func discoveryCategories(guild: Snowflake) async {
+        guard guild != 0 else {
+            discoveryError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        do {
+            discoveryCategoriesByGuild[guild] = try await service.guildDiscoveryCategories(guild: guild)
+            discoveryError = nil
+        } catch {
+            discoveryError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// Reads the first page of a category's guilds and caches it, replacing any earlier
+    /// page. The sheet calls this when the selection changes.
+    public func discoveryGuilds(for category: Snowflake) async {
+        guard category != 0 else {
+            discoveryError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        do {
+            let page = try await service.discoveryGuilds(category: category, offset: nil,
+                                                         limit: Self.discoveryPageSize)
+            discoveryGuildsByCategory[category] = page
+            discoveryOffsets[category] = page.count
+            if page.count < Self.discoveryPageSize { discoveryExhausted.insert(category) }
+            else { discoveryExhausted.remove(category) }
+            discoveryError = nil
+        } catch {
+            discoveryError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// Appends the next page of a category's guilds. A page that comes back short ends the
+    /// list, so the sheet stops offering Load More.
+    public func loadMoreDiscoveryGuilds(for category: Snowflake) async {
+        guard category != 0 else {
+            discoveryError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        guard discoveryHasMore(category) else { return }
+        let offset = discoveryOffsets[category] ?? 0
+        do {
+            let page = try await service.discoveryGuilds(category: category, offset: offset,
+                                                         limit: Self.discoveryPageSize)
+            let known = Set((discoveryGuildsByCategory[category] ?? []).map(\.id))
+            discoveryGuildsByCategory[category, default: []].append(contentsOf: page.filter { !known.contains($0.id) })
+            discoveryOffsets[category] = offset + page.count
+            if page.count < Self.discoveryPageSize { discoveryExhausted.insert(category) }
+            discoveryError = nil
+        } catch {
+            discoveryError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// Whether a category has a further page to load. A category that was never read has
+    /// no list, so it offers no Load More.
+    public func discoveryHasMore(_ category: Snowflake) -> Bool {
+        guard discoveryGuildsByCategory[category] != nil else { return false }
+        return !discoveryExhausted.contains(category)
     }
 
     /// Reads one stage channel's live instance and caches it. The panel calls this on every

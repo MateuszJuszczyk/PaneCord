@@ -653,6 +653,96 @@ public struct AutoModRule: Identifiable, Hashable, Sendable {
     }
 }
 
+/// A guild's discovery metadata, projected from the core's record. Discord omits the
+/// browse fields for a guild that is not listed, so only the guild id is always present.
+public struct GuildDiscovery: Hashable, Sendable {
+    public var guildID: Snowflake
+    public var primaryCategoryID: Snowflake?
+    public var keywords: [String]
+    public var emojiDiscoverable: Bool
+    /// The core's custom-browse flag, which is what turns the browse listing on.
+    public var customBrowseEnabled: Bool
+    public var customBrowseDescription: String?
+    public var customBrowsePrimaryColor: String?
+    public var customBrowseSecondaryColor: String?
+    public var customBrowseBanner: String?
+    public var customBrowseEmoji: String?
+    public var customBrowseEmojiID: Snowflake?
+    public var customBrowseEmojiName: String?
+    public var customBrowseEmojiAnimated: Bool
+
+    public init(guildID: Snowflake, primaryCategoryID: Snowflake? = nil, keywords: [String] = [],
+                emojiDiscoverable: Bool = false, customBrowseEnabled: Bool = false,
+                customBrowseDescription: String? = nil, customBrowsePrimaryColor: String? = nil,
+                customBrowseSecondaryColor: String? = nil, customBrowseBanner: String? = nil,
+                customBrowseEmoji: String? = nil, customBrowseEmojiID: Snowflake? = nil,
+                customBrowseEmojiName: String? = nil, customBrowseEmojiAnimated: Bool = false) {
+        self.guildID = guildID; self.primaryCategoryID = primaryCategoryID
+        self.keywords = keywords; self.emojiDiscoverable = emojiDiscoverable
+        self.customBrowseEnabled = customBrowseEnabled
+        self.customBrowseDescription = customBrowseDescription
+        self.customBrowsePrimaryColor = customBrowsePrimaryColor
+        self.customBrowseSecondaryColor = customBrowseSecondaryColor
+        self.customBrowseBanner = customBrowseBanner
+        self.customBrowseEmoji = customBrowseEmoji
+        self.customBrowseEmojiID = customBrowseEmojiID
+        self.customBrowseEmojiName = customBrowseEmojiName
+        self.customBrowseEmojiAnimated = customBrowseEmojiAnimated
+    }
+
+    /// Whether the guild appears in the browse listing.
+    public var isListed: Bool { customBrowseEnabled }
+}
+
+/// One discovery category. Category ids are small integers, not snowflakes.
+public struct DiscoveryCategory: Identifiable, Hashable, Sendable {
+    public var id: Snowflake
+    public var name: String
+    /// Whether this is the guild's primary category rather than one it also appears in.
+    public var isPrimary: Bool
+
+    public init(id: Snowflake, name: String, isPrimary: Bool = false) {
+        self.id = id; self.name = name; self.isPrimary = isPrimary
+    }
+}
+
+/// One guild as listed by a discovery category.
+public struct DiscoveryGuild: Identifiable, Hashable, Sendable {
+    public var id: Snowflake
+    public var name: String
+    /// The guild's icon hash, not a URL. The core reports the raw field.
+    public var iconHash: String?
+    public var description: String?
+    public var memberCount: Int?
+    public var presenceCount: Int?
+    public var isVerified: Bool
+    public var isPartnered: Bool
+    public var primaryCategoryID: Snowflake?
+
+    public init(id: Snowflake, name: String, iconHash: String? = nil, description: String? = nil,
+                memberCount: Int? = nil, presenceCount: Int? = nil, isVerified: Bool = false,
+                isPartnered: Bool = false, primaryCategoryID: Snowflake? = nil) {
+        self.id = id; self.name = name; self.iconHash = iconHash; self.description = description
+        self.memberCount = memberCount; self.presenceCount = presenceCount
+        self.isVerified = isVerified; self.isPartnered = isPartnered
+        self.primaryCategoryID = primaryCategoryID
+    }
+
+    /// "1,234 members · 56 online", skipping a count the core did not report.
+    public var counts: String {
+        var parts: [String] = []
+        if let memberCount { parts.append("\(memberCount.formatted()) member\(memberCount == 1 ? "" : "s")") }
+        if let presenceCount { parts.append("\(presenceCount.formatted()) online") }
+        return parts.joined(separator: " · ")
+    }
+
+    /// The first letters of up to three words, for the row's placeholder tile.
+    public var initials: String {
+        let words = name.split(separator: " ").filter { $0.first?.isLetter ?? false }
+        return String(words.prefix(3).compactMap(\.first))
+    }
+}
+
 public struct ReplyPreview: Hashable, Sendable {
     public enum State: Hashable, Sendable { case present, deleted, unknown }
     public var messageID: Snowflake
