@@ -18,6 +18,7 @@ enum VoiceParticipantAnnouncement {
 
 struct VoiceConnectionPanel: View {
     @Environment(AppModel.self) private var model
+    @State private var camera = CameraCapture()
     var body: some View {
         let voice = model.voice
         if voice.isActive || voice.error != nil {
@@ -47,6 +48,7 @@ struct VoiceConnectionPanel: View {
                     if let channel = voice.channel, let guild = model.guild(owningChannel: channel) {
                         SoundboardPicker(guild: guild, channel: channel)
                     }
+                    CameraSection(camera: camera)
                 }
                 if let error = voice.error {
                     Text(error).font(.system(size: 11)).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
@@ -54,6 +56,9 @@ struct VoiceConnectionPanel: View {
             }
             .padding(.horizontal, 16).padding(.vertical, 8)
             .accessibilityElement(children: .contain)
+            .task { camera.refreshDevices() }
+            .onChange(of: voice.isActive) { _, active in if !active { camera.stop() } }
+            .onDisappear { camera.stop() }
         }
     }
     private func name(_ user: Snowflake) -> String {
@@ -66,6 +71,70 @@ struct VoiceConnectionPanel: View {
         case "idle": "Disconnected"
         default: "Connecting…"
         }
+    }
+}
+
+/// Camera toggle and local preview. The preview is local only: no frame is encoded or sent,
+/// because the core has no video transport yet. The section only exists inside a live call.
+private struct CameraSection: View {
+    let camera: CameraCapture
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Button { toggle() } label: {
+                    Image(systemName: camera.isRunning ? "video.fill" : "video")
+                }
+                .buttonStyle(.borderless)
+                .help(camera.isRunning ? "Turn the camera off" : "Turn the camera on")
+                .accessibilityLabel(camera.isRunning ? "Turn the camera off" : "Turn the camera on")
+                .disabled(camera.devices.isEmpty && !camera.isRunning)
+                Text("Camera").font(.system(size: 11))
+                Spacer(minLength: 0)
+                if camera.devices.count > 1 { picker }
+            }
+            if camera.isRunning, let session = camera.session {
+                CameraPreview(session: session)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 108)
+                    .accessibilityLabel("Local camera preview")
+            }
+            Text(status).font(.system(size: 11)).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var status: String {
+        switch camera.state {
+        case .idle: "Camera is off"
+        case .requestingPermission: "Waiting for camera permission"
+        case .denied: "Camera access is denied. Allow it in System Settings."
+        case .restricted: "Camera access is restricted on this Mac."
+        case .noCamera: "No camera found."
+        case .running: "Camera is not sent yet"
+        case .failed(let message): message
+        }
+    }
+
+    private var picker: some View {
+        Menu {
+            Picker("Camera", selection: Binding(get: { camera.selectedID ?? "" },
+                                                set: { camera.select($0.isEmpty ? nil : $0) })) {
+                ForEach(camera.devices) { device in Text(device.name).tag(device.id) }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Image(systemName: "chevron.up.chevron.down").font(.system(size: 10))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Choose a camera")
+        .accessibilityLabel("Choose a camera")
+    }
+
+    private func toggle() {
+        if camera.isRunning { camera.stop() } else { Task { await camera.start() } }
     }
 }
 
