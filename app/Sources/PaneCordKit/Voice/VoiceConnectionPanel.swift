@@ -52,7 +52,7 @@ struct VoiceConnectionPanel: View {
                         SoundboardPicker(guild: guild, channel: channel)
                     }
                     VStack(alignment: .leading, spacing: 6) {
-                        CameraSection(camera: camera)
+                        CameraSection(camera: camera, voice: voice)
                         ScreenSection(screen: screen)
                     }
                 }
@@ -68,12 +68,12 @@ struct VoiceConnectionPanel: View {
             }
             .onChange(of: voice.isActive) { _, active in
                 if !active {
-                    camera.stop()
+                    Task { await voice.setCameraEnabled(false) }
                     screen.stop()
                 }
             }
             .onDisappear {
-                camera.stop()
+                Task { await voice.setCameraEnabled(false) }
                 screen.stop()
             }
         }
@@ -91,10 +91,12 @@ struct VoiceConnectionPanel: View {
     }
 }
 
-/// Camera toggle and local preview. The preview is local only: no frame is encoded or sent,
-/// because the core has no video transport yet. The section only exists inside a live call.
+/// Camera toggle and local preview. The toggle drives the call's video send path: frames are
+/// encoded and sent while the camera is on, and Discord is told the camera is on. Remote video is
+/// not received yet, so the preview stays local. The section only exists inside a live call.
 private struct CameraSection: View {
     let camera: CameraCapture
+    let voice: VoiceController
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -128,7 +130,7 @@ private struct CameraSection: View {
         case .denied: "Camera access is denied. Allow it in System Settings."
         case .restricted: "Camera access is restricted on this Mac."
         case .noCamera: "No camera found."
-        case .running: "Camera is not sent yet"
+        case .running: LocalizedString.string("voice.camera.sent")
         case .failed(let message): message
         }
     }
@@ -151,7 +153,11 @@ private struct CameraSection: View {
     }
 
     private func toggle() {
-        if camera.isRunning { camera.stop() } else { Task { await camera.start() } }
+        if camera.isRunning {
+            Task { await voice.setCameraEnabled(false) }
+        } else {
+            Task { await voice.setCameraEnabled(true, camera: camera) }
+        }
     }
 }
 

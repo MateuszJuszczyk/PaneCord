@@ -1,4 +1,6 @@
 @preconcurrency import AVFoundation
+import CoreMedia
+import CoreVideo
 import Foundation
 import Observation
 
@@ -94,6 +96,7 @@ enum CameraCaptureState: Equatable, Sendable {
 
 enum CameraCaptureError: Error {
     case deviceUnavailable
+    case outputUnavailable
 }
 
 /// AVCaptureSession is safe to start and stop off the main actor but is not marked Sendable.
@@ -101,8 +104,37 @@ private struct CameraSessionBox: @unchecked Sendable {
     let session: AVCaptureSession
 }
 
-/// Local camera capture. The session feeds `CameraPreview` and nothing else: no frame is
-/// encoded, sent or recorded, because the core has no video transport yet.
+/// The frame consumer, replaced on the main actor and read on the capture queue.
+private final class CameraFrameSink: @unchecked Sendable {
+    private let lock = NSLock()
+    private var handler: (@Sendable (CVPixelBuffer, CMTime) -> Void)?
+
+    var onFrame: (@Sendable (CVPixelBuffer, CMTime) -> Void)? {
+        get { lock.lock(); defer { lock.unlock() }; return handler }
+        set { lock.lock(); handler = newValue; lock.unlock() }
+    }
+}
+
+/// Forwards captured frames to the sink. The output holds its delegate weakly, so the capture
+/// object keeps this alive for as long as the session exists.
+private final class CameraFrameOutput: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
+    private let sink: CameraFrameSink
+
+    init(sink: CameraFrameSink) {
+        self.sink = sink
+    }
+
+    func captureOutput(_ output: AVCaptureOutput,
+                       didOutput sampleBuffer: CMSampleBuffer,
+                       from connection: AVCaptureConnection) {
+        guard let handler = sink.onFrame,
+              let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        handler(buffer, CMSampleBufferGetPresentationTimeStamp(sampleBuffer))
+    }
+}
+
+/// Local camera capture. The session feeds `CameraPreview` and, when a consumer is attached,
+/// `onFrame`.
 @MainActor @Observable
 final class CameraCapture {
     private(set) var state: CameraCaptureState = .idle
@@ -112,10 +144,23 @@ final class CameraCapture {
     private(set) var selectedID: String?
     /// The session the preview renders. Nil while capture is stopped.
     private(set) var session: AVCaptureSession?
+    /// The session preset the next start uses. The video send path sets it to the size the
+    /// encoder was configured for, so a captured frame never has to be scaled before encoding.
+    var preset: AVCaptureSession.Preset = .high
+    /// Receives every captured frame with its presentation timestamp. Called on the capture
+    /// queue, so the consumer must return without waiting; the buffer is not copied and is only
+    /// valid for the duration of the call.
+    var onFrame: (@Sendable (CVPixelBuffer, CMTime) -> Void)? {
+        get { frameSink.onFrame }
+        set { frameSink.onFrame = newValue }
+    }
 
     var isRunning: Bool { state == .running }
 
     @ObservationIgnored private let queue = DispatchQueue(label: "PaneCord.camera.session")
+    @ObservationIgnored private let frameQueue = DispatchQueue(label: "PaneCord.camera.frames")
+    @ObservationIgnored private let frameSink: CameraFrameSink
+    @ObservationIgnored private let frameOutput: CameraFrameOutput
     @ObservationIgnored private let requestAccess: @Sendable () async -> Bool
     @ObservationIgnored private let authorization: @Sendable () -> CameraAuthorization
     @ObservationIgnored private var permission = CameraPermissionMachine()
@@ -130,6 +175,9 @@ final class CameraCapture {
          authorization: @escaping @Sendable () -> CameraAuthorization = {
              CameraAuthorization(AVCaptureDevice.authorizationStatus(for: .video))
          }) {
+        let sink = CameraFrameSink()
+        frameSink = sink
+        frameOutput = CameraFrameOutput(sink: sink)
         self.requestAccess = requestAccess
         self.authorization = authorization
     }
@@ -222,18 +270,30 @@ final class CameraCapture {
         }
     }
 
-    /// Builds a session with the device as its only input. Configuration stays on the main
-    /// actor; only `startRunning` and `stopRunning` go to the session queue.
+    /// Builds a session with the device as its only input and a video data output for `onFrame`.
+    /// Configuration stays on the main actor; only `startRunning` and `stopRunning` go to the
+    /// session queue.
     private func open(_ device: CameraDevice) throws -> AVCaptureSession {
         guard let captureDevice = Self.captureDevice(id: device.id) else { throw CameraCaptureError.deviceUnavailable }
         let input = try AVCaptureDeviceInput(device: captureDevice)
         let session = AVCaptureSession()
         session.beginConfiguration()
+        if session.canSetSessionPreset(preset) { session.sessionPreset = preset }
         guard session.canAddInput(input) else {
             session.commitConfiguration()
             throw CameraCaptureError.deviceUnavailable
         }
         session.addInput(input)
+        let output = AVCaptureVideoDataOutput()
+        // A frame the consumer cannot keep up with is dropped rather than queued, so the capture
+        // queue never backs up behind the encoder.
+        output.alwaysDiscardsLateVideoFrames = true
+        output.setSampleBufferDelegate(frameOutput, queue: frameQueue)
+        guard session.canAddOutput(output) else {
+            session.commitConfiguration()
+            throw CameraCaptureError.outputUnavailable
+        }
+        session.addOutput(output)
         session.commitConfiguration()
         self.input = input
         return session
