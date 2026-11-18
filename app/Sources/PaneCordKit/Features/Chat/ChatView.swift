@@ -330,6 +330,7 @@ struct Composer: View {
             }
             if autocomplete.isVisible { suggestionList }
             if slash.isVisible { slashCommandList }
+            if let notice = model.interactionNotice, notice.channel == channelID { noticeBanner(notice) }
             slowmodeHint
         GlassEffectContainer(spacing: 8) {
             HStack(alignment: .bottom, spacing: 8) {
@@ -561,6 +562,36 @@ struct Composer: View {
         })
     }
 
+    /// The command answer the client renders itself, because the gateway never delivers an
+    /// ephemeral message.
+    private func noticeBanner(_ notice: InteractionNotice) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: notice.ephemeral ? "eye.slash" : "info.circle")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(notice.text)
+                    .font(.callout)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                if notice.ephemeral {
+                    Text("Only you can see this").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 8)
+            Button { model.dismissInteractionNotice() } label: { Image(systemName: "xmark") }
+                .buttonStyle(.plain)
+                .help("Dismiss")
+                .accessibilityLabel("Dismiss command response")
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, 10)
+        .padding(.vertical, 8)
+        .glassEffect(.regular, in: .rect(cornerRadius: 16))
+        .accessibilityElement(children: .contain)
+    }
+
     /// Slowmode countdown above the composer. Ticks once a second while a cooldown is active.
     @ViewBuilder private var slowmodeHint: some View {
         if editState.message == nil, model.slowmodeSeconds(for: channelID) > 0 {
@@ -688,7 +719,8 @@ struct Composer: View {
         }
     }
 
-    /// Sends one command and clears the composer. The response body is not rendered.
+    /// Sends one command and clears the composer. The model keeps the part of the answer the
+    /// gateway will not deliver.
     private func runCommand(_ command: ApplicationCommand, options: [CommandOptionValue]) async {
         let body = await model.invokeApplicationCommand(command, guild: model.selectedChannel?.guildID,
                                                         channel: channelID, options: options)
