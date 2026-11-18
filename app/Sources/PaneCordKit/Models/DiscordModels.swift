@@ -273,17 +273,33 @@ public struct GuildBan: Identifiable, Hashable, Sendable {
     }
 }
 
-/// One guild audit log entry. `changes` is not projected; the viewer shows the
-/// action, actor, target and reason.
+/// One field an audit log entry changed. Both sides are already rendered as text;
+/// a nil `oldValue` means the field was created and a nil `newValue` that it was
+/// removed.
+public struct AuditLogChange: Hashable, Sendable {
+    public var key: String
+    public var oldValue: String?
+    public var newValue: String?
+    public init(key: String, oldValue: String? = nil, newValue: String? = nil) {
+        self.key = key; self.oldValue = oldValue; self.newValue = newValue
+    }
+}
+
+/// One guild audit log entry. `changes` holds the per-field diff and `options` the
+/// raw JSON object Discord attaches to a few actions, such as a bulk delete.
 public struct AuditLogEntry: Identifiable, Hashable, Sendable {
     public var id: Snowflake
     public var actionType: UInt64
     public var userID: Snowflake?
     public var targetID: String?
     public var reason: String?
-    public init(id: Snowflake, actionType: UInt64, userID: Snowflake?, targetID: String?, reason: String?) {
+    public var changes: [AuditLogChange]
+    public var options: String?
+    public init(id: Snowflake, actionType: UInt64, userID: Snowflake?, targetID: String?, reason: String?,
+                changes: [AuditLogChange] = [], options: String? = nil) {
         self.id = id; self.actionType = actionType; self.userID = userID
         self.targetID = targetID; self.reason = reason
+        self.changes = changes; self.options = options
     }
 
     /// Discord snowflakes encode the creation time in the high bits.

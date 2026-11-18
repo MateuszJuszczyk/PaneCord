@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// Guild audit log viewer. Discord pages by entry ID, so a full page offers
-/// **Load More** with the last entry ID as the cursor. Only the action, actor,
-/// target and reason are projected; per-field change diffs are not.
+/// **Load More** with the last entry ID as the cursor. Each entry shows the action,
+/// actor, target and reason, then its per-field change diff and raw options.
 struct AuditLogView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -78,6 +78,20 @@ struct AuditLogView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                 }
+                if !entry.changes.isEmpty {
+                    VStack(alignment: .leading, spacing: 1) {
+                        ForEach(Array(entry.changes.enumerated()), id: \.offset) { _, change in
+                            changeRow(change)
+                        }
+                    }
+                }
+                if let options = entry.options, !options.isEmpty {
+                    Text(options)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
             }
             Spacer(minLength: 0)
             Text(entry.timestamp.formatted(.relative(presentation: .named)))
@@ -98,6 +112,48 @@ struct AuditLogView: View {
             return "\(actor) → \(user.displayName)"
         }
         return "\(actor) → \(target)"
+    }
+
+    /// One changed field: the key, the old value struck through in red and the new
+    /// value in green. A missing side renders as an em dash.
+    private func changeRow(_ change: AuditLogChange) -> some View {
+        HStack(spacing: 4) {
+            Text(Self.changeLabel(change.key))
+                .font(.system(size: 10.5, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Text(change.oldValue ?? "—")
+                .font(.system(size: 10.5))
+                .foregroundStyle(change.oldValue == nil ? Color.secondary : Color.red)
+                .strikethrough(change.oldValue != nil)
+                .lineLimit(1)
+            Text("→")
+                .font(.system(size: 10.5))
+                .foregroundStyle(.secondary)
+            Text(change.newValue ?? "—")
+                .font(.system(size: 10.5))
+                .foregroundStyle(change.newValue == nil ? Color.secondary : Color.green)
+                .lineLimit(1)
+        }
+    }
+
+    /// Well-known change keys get a readable label; anything else keeps the raw key.
+    static func changeLabel(_ key: String) -> String {
+        switch key {
+        case "name": "Name"
+        case "color": "Color"
+        case "permissions": "Permissions"
+        case "hoist": "Hoisted"
+        case "mentionable": "Mentionable"
+        case "topic": "Topic"
+        case "nsfw": "NSFW"
+        case "bitrate": "Bitrate"
+        case "user_limit": "User Limit"
+        case "slowmode_seconds": "Slowmode"
+        case "$add": "Role Added"
+        case "$remove": "Role Removed"
+        default: key
+        }
     }
 
     private func load() async {

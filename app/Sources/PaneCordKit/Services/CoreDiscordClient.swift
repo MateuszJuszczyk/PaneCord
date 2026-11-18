@@ -588,12 +588,19 @@ extension CoreDiscordClient {
     public func guildAuditLog(guild: Snowflake, limit: Int, before: Snowflake?) async throws -> AuditLogPage {
         guard guild != 0 else { throw DiscordServiceError.unknownChannel }
         let page = try await client.guildAuditLog(guild: guild, limit: UInt32(clamping: limit), before: before)
-        return AuditLogPage(
-            entries: page.entries.map {
-                AuditLogEntry(id: $0.id, actionType: $0.actionType, userID: $0.userId,
-                              targetID: $0.targetId, reason: $0.reason)
-            },
-            users: page.users.map(Self.user))
+        return AuditLogPage(entries: page.entries.map(Self.auditLogEntry),
+                            users: page.users.map(Self.user))
+    }
+    /// The core renders both sides of a change as text, so a nil side means the field
+    /// was created or removed rather than left unchanged.
+    nonisolated static func auditLogChange(_ view: AuditLogChangeView) -> AuditLogChange {
+        AuditLogChange(key: view.key, oldValue: view.oldValue, newValue: view.newValue)
+    }
+    nonisolated static func auditLogEntry(_ view: AuditLogEntryView) -> AuditLogEntry {
+        AuditLogEntry(id: view.id, actionType: view.actionType, userID: view.userId,
+                      targetID: view.targetId, reason: view.reason,
+                      changes: view.changes.map { Self.auditLogChange($0) },
+                      options: view.options)
     }
     public func createGuildRole(guild: Snowflake, name: String?, color: UInt32?, hoist: Bool?, mentionable: Bool?) async throws -> Role {
         guard guild != 0 else { throw DiscordServiceError.unknownChannel }
