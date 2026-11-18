@@ -242,7 +242,7 @@ fn validate_channel(
         || !nav
             .channels
             .iter()
-            .any(|c| c.id == channel && c.guild_id == Some(guild) && c.kind == 2)
+            .any(|c| c.id == channel && c.guild_id == Some(guild) && matches!(c.kind, 2 | 13))
     {
         return Err(invalid("Unknown guild voice channel"));
     }
@@ -483,7 +483,9 @@ mod tests {
             kind: 13,
         });
         assert!(validate_channel(&nav, 1, 2).is_ok());
-        for (g, c) in [(0, 2), (1, 0), (1, 3), (9, 2), (1, 9)] {
+        // A stage channel carries the same audio call as a voice channel.
+        assert!(validate_channel(&nav, 1, 3).is_ok());
+        for (g, c) in [(0, 2), (1, 0), (9, 2), (1, 9)] {
             assert!(validate_channel(&nav, g, c).is_err());
         }
     }
