@@ -308,6 +308,53 @@ enum MessageContentRenderer {
 
     private static let emojiMarker: Character = "\u{FFFC}"
 
+    /// A literal run held out of the markdown source until the parse is done.
+    private enum Substitution {
+        /// An escaped character: substituted in place so it keeps the emphasis around it.
+        case literal(String)
+        /// A code span or mention pill: substituted wholesale, keeping only its own attributes.
+        case attributed(AttributedString)
+    }
+
+    private static func sentinel(_ index: Int) -> String { "\u{E000}\(index)\u{E001}" }
+
+    /// Discord escapes ASCII punctuation with a backslash; anything else keeps its backslash.
+    /// Spelled out as ranges because Unicode classifies `` ` ``, `$`, `+`, `<`, `=`, `>`, `^`, `|`
+    /// and `~` as symbols rather than punctuation.
+    private static func isEscapable(_ character: Character) -> Bool {
+        guard character.unicodeScalars.count == 1, let scalar = character.unicodeScalars.first else { return false }
+        switch scalar.value {
+        case 0x21...0x2F, 0x3A...0x40, 0x5B...0x60, 0x7B...0x7E: return true
+        default: return false
+        }
+    }
+
+    /// Start of the closing run of exactly `ticks` backticks, or nil when the span is unclosed.
+    private static func codeClose(_ text: Substring, ticks: Int) -> Substring.Index? {
+        var cursor = text.startIndex
+        while cursor < text.endIndex {
+            guard text[cursor] == "`" else { cursor = text.index(after: cursor); continue }
+            var end = cursor
+            while end < text.endIndex, text[end] == "`" { end = text.index(after: end) }
+            if text.distance(from: cursor, to: end) == ticks { return cursor }
+            cursor = end
+        }
+        return nil
+    }
+
+    /// Inline code is literal: no markdown, token or emoji substitution applies inside it.
+    /// `.code` is the inline presentation intent SwiftUI draws with a monospaced font, so the
+    /// span also scales with the surrounding heading, quote or embed size.
+    private static func codeSpan(_ body: Substring) -> AttributedString {
+        var text = body
+        if text.count >= 2, text.first == " ", text.last == " ", text.contains(where: { !$0.isWhitespace }) {
+            text = text.dropFirst().dropLast()
+        }
+        var result = AttributedString(String(text))
+        result.inlinePresentationIntent = .code
+        return result
+    }
+
     /// Inline markdown with tokens swapped for sentinels before parsing, so names containing
     /// markdown characters are never interpreted.
     static func rich(_ raw: String, _ mentions: [MentionRef], _ emojiTable: [CustomEmoji], _ accent: AccentChoice) -> RichText {
@@ -322,26 +369,30 @@ enum MessageContentRenderer {
 
     private static func richPlain(_ raw: String, _ mentions: [MentionRef], _ emojiTable: [CustomEmoji], _ accent: AccentChoice) -> RichText {
         var source = ""
-        var replacements: [AttributedString] = []
+        var substitutions: [Substitution] = []
         var emoji: [CustomEmoji] = []
         var rest = Substring(raw)
         while !rest.isEmpty {
-            // Code spans and escaped characters are opaque to Discord token substitution.
-            if rest.first == "\\", !rest.dropFirst().isEmpty {
-                source.append(rest.removeFirst())
-                source.append(rest.removeFirst())
+            // Escapes and code spans never reach the markdown parser, so no emphasis, link,
+            // mention or emoji rule can fire inside them.
+            if rest.first == "\\", let escaped = rest.dropFirst().first, isEscapable(escaped) {
+                source += sentinel(substitutions.count)
+                substitutions.append(.literal(String(escaped)))
+                rest = rest.dropFirst(2)
                 continue
             }
             if rest.first == "`" {
                 let ticks = rest.prefix { $0 == "`" }.count
-                let delimiter = String(repeating: "`", count: ticks)
                 let after = rest.index(rest.startIndex, offsetBy: ticks)
-                if let close = rest[after...].range(of: delimiter) {
-                    source += rest[..<close.upperBound]
-                    rest = rest[close.upperBound...]
+                if let close = codeClose(rest[after...], ticks: ticks) {
+                    source += sentinel(substitutions.count)
+                    substitutions.append(.attributed(codeSpan(rest[after..<close])))
+                    rest = rest[close...].dropFirst(ticks)
                     continue
                 }
-                source += delimiter
+                // An unclosed span stays literal, backticks included.
+                source += sentinel(substitutions.count)
+                substitutions.append(.literal(String(repeating: "`", count: ticks)))
                 rest = rest[after...]
                 continue
             }
@@ -358,8 +409,8 @@ enum MessageContentRenderer {
                 case .timestamp(let seconds, let style):
                     source += timestampText(seconds, style)
                 default:
-                    source += "\u{E000}\(replacements.count)\u{E001}"
-                    replacements.append(pill(token, mentions, accent))
+                    source += sentinel(substitutions.count)
+                    substitutions.append(.attributed(pill(token, mentions, accent)))
                 }
             } else {
                 source += "<" + inner + ">"
@@ -380,8 +431,13 @@ enum MessageContentRenderer {
             }
         }
         for run in attributed.runs where run.link != nil { attributed[run.range].foregroundColor = accent.color }
-        for (index, replacement) in replacements.enumerated() {
-            if let range = attributed.range(of: "\u{E000}\(index)\u{E001}") { attributed.replaceSubrange(range, with: replacement) }
+        for (index, substitution) in substitutions.enumerated() {
+            guard let range = attributed.range(of: sentinel(index)) else { continue }
+            switch substitution {
+            case .attributed(let replacement): attributed.replaceSubrange(range, with: replacement)
+            // In place, so an escaped character keeps the emphasis around it.
+            case .literal(let text): attributed.characters.replaceSubrange(range, with: text)
+            }
         }
         // Split at emoji markers.
         var parts: [AttributedString] = []
