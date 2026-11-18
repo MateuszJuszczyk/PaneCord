@@ -451,6 +451,69 @@ pub struct ConnectedAccount {
     pub verified: bool,
 }
 
+/// A guild's discovery metadata. Discord omits the browse fields for guilds that
+/// are not listed, so only the guild id is required.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct GuildDiscovery {
+    pub guild_id: pc_model::Snowflake,
+    #[serde(default)]
+    pub primary_category_id: Option<u64>,
+    #[serde(default)]
+    pub keywords: Vec<String>,
+    #[serde(rename = "emoji_discoverability_enabled", default)]
+    pub emoji_discoverable: bool,
+    #[serde(default)]
+    pub custom_browse_enabled: bool,
+    #[serde(default)]
+    pub custom_browse_description: Option<String>,
+    #[serde(default)]
+    pub custom_browse_primary_color: Option<String>,
+    #[serde(default)]
+    pub custom_browse_secondary_color: Option<String>,
+    #[serde(default)]
+    pub custom_browse_banner: Option<String>,
+    #[serde(default)]
+    pub custom_browse_emoji: Option<String>,
+    #[serde(default)]
+    pub custom_browse_emoji_id: Option<pc_model::Snowflake>,
+    #[serde(default)]
+    pub custom_browse_emoji_name: Option<String>,
+    #[serde(default)]
+    pub custom_browse_emoji_animated: bool,
+}
+
+/// One discovery category. Category ids are small integers, not snowflakes.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct DiscoveryCategory {
+    pub id: u64,
+    #[serde(default)]
+    pub name: String,
+    #[serde(rename = "is_primary", default)]
+    pub primary: bool,
+}
+
+/// One guild as listed by a discovery category.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct DiscoveryGuild {
+    pub id: pc_model::Snowflake,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub icon: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub approximate_member_count: Option<u64>,
+    #[serde(default)]
+    pub approximate_presence_count: Option<u64>,
+    #[serde(default)]
+    pub verified: bool,
+    #[serde(default)]
+    pub partnered: bool,
+    #[serde(default)]
+    pub primary_category_id: Option<u64>,
+}
+
 fn encode_query(value: &str) -> String {
     value
         .bytes()
@@ -2854,6 +2917,59 @@ impl HttpClient {
         .await
     }
 
+    /// The guild's discovery metadata, or `None` when the guild is not discoverable.
+    pub async fn guild_discovery(&self, guild: u64) -> Result<Option<GuildDiscovery>, Error> {
+        validate_id(guild)?;
+        not_found_is_none(
+            self.request("GET", format!("/guilds/{guild}/discovery"), None)
+                .await,
+        )
+    }
+
+    /// The discovery categories the guild is listed under.
+    pub async fn guild_discovery_categories(
+        &self,
+        guild: u64,
+    ) -> Result<Vec<DiscoveryCategory>, Error> {
+        validate_id(guild)?;
+        self.request("GET", format!("/guilds/{guild}/discovery/categories"), None)
+            .await
+    }
+
+    /// The guilds a discovery category lists, with the paging the route accepts.
+    pub async fn discovery_guilds(
+        &self,
+        category: u64,
+        offset: Option<u64>,
+        limit: Option<u64>,
+    ) -> Result<Vec<DiscoveryGuild>, Error> {
+        validate_id(category)?;
+        if let Some(limit) = limit
+            && !(1..=24).contains(&limit)
+        {
+            return Err(Error::InvalidChannelSettings);
+        }
+        let mut path = format!("/discovery/guilds?category_id={category}");
+        if let Some(offset) = offset {
+            path.push_str(&format!("&offset={offset}"));
+        }
+        if let Some(limit) = limit {
+            path.push_str(&format!("&limit={limit}"));
+        }
+        self.request("GET", path, None).await
+    }
+
+    /// Whether the guild satisfies the requirements to be listed.
+    pub async fn guild_discovery_valid(&self, guild: u64) -> Result<bool, Error> {
+        validate_id(guild)?;
+        self.request(
+            "GET",
+            format!("/guilds/{guild}/discovery/valid-terminal"),
+            None,
+        )
+        .await
+    }
+
     /// Read the stage instance of one stage channel, if it is live.
     pub async fn stage_instance(
         &self,
@@ -3199,6 +3315,15 @@ fn rate_error(delay: Duration, global: bool) -> Error {
         message: "Rate limit cooldown".into(),
         retry_after_ms: delay.as_millis().min(u128::from(u64::MAX)) as u64,
         global,
+    }
+}
+/// A 404 means the optional resource is absent, which is a normal answer rather
+/// than a failure. Every other error propagates.
+fn not_found_is_none<T>(result: Result<T, Error>) -> Result<Option<T>, Error> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(Error::Http { status: 404, .. }) => Ok(None),
+        Err(error) => Err(error),
     }
 }
 #[derive(Default)]
@@ -4875,6 +5000,214 @@ mod tests {
             client.modify_stage_instance(3, None, None).await,
             Err(Error::InvalidChannelSettings)
         ));
+        assert!(
+            fake.requests.lock().unwrap().is_empty(),
+            "rejected input never reaches the transport"
+        );
+    }
+
+    fn guild_discovery_payload() -> serde_json::Value {
+        json!({
+            "guild_id":"5",
+            "primary_category_id":1,
+            "keywords":["gaming","friends"],
+            "emoji_discoverability_enabled":true,
+            "custom_browse_enabled":true,
+            "custom_browse_description":"A cozy server",
+            "custom_browse_primary_color":"#5865f2",
+            "custom_browse_secondary_color":"#57f287",
+            "custom_browse_banner":"banner_hash",
+            "custom_browse_emoji":"emoji_hash",
+            "custom_browse_emoji_id":"9",
+            "custom_browse_emoji_name":"wave",
+            "custom_browse_emoji_animated":true
+        })
+    }
+
+    #[tokio::test]
+    async fn guild_discovery_uses_expected_wire_contract() {
+        let (client, fake) = client(vec![response(200, guild_discovery_payload(), &[])]);
+        let discovery = client.guild_discovery(5).await.unwrap().unwrap();
+        assert_eq!(discovery.guild_id, pc_model::Snowflake(5));
+        assert_eq!(discovery.primary_category_id, Some(1));
+        assert_eq!(discovery.keywords, vec!["gaming", "friends"]);
+        assert!(discovery.emoji_discoverable);
+        assert!(discovery.custom_browse_enabled);
+        assert_eq!(
+            discovery.custom_browse_description.as_deref(),
+            Some("A cozy server")
+        );
+        assert_eq!(
+            discovery.custom_browse_primary_color.as_deref(),
+            Some("#5865f2")
+        );
+        assert_eq!(
+            discovery.custom_browse_secondary_color.as_deref(),
+            Some("#57f287")
+        );
+        assert_eq!(
+            discovery.custom_browse_banner.as_deref(),
+            Some("banner_hash")
+        );
+        assert_eq!(discovery.custom_browse_emoji.as_deref(), Some("emoji_hash"));
+        assert_eq!(
+            discovery.custom_browse_emoji_id,
+            Some(pc_model::Snowflake(9))
+        );
+        assert_eq!(discovery.custom_browse_emoji_name.as_deref(), Some("wave"));
+        assert!(discovery.custom_browse_emoji_animated);
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].1.method, "GET");
+        assert_eq!(
+            requests[0].1.url,
+            "https://discord.com/api/v9/guilds/5/discovery"
+        );
+        assert_eq!(requests[0].1.body, None);
+    }
+
+    #[tokio::test]
+    async fn guild_discovery_maps_a_missing_guild_to_none() {
+        let (client, fake) = client(vec![
+            response(404, json!({"code":10004,"message":"Unknown Guild"}), &[]),
+            response(403, json!({"code":50001,"message":"Missing Access"}), &[]),
+        ]);
+        assert!(client.guild_discovery(5).await.unwrap().is_none());
+        assert!(matches!(
+            client.guild_discovery(5).await,
+            Err(Error::Http { status: 403, .. })
+        ));
+        assert_eq!(fake.requests.lock().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn guild_discovery_categories_uses_expected_wire_contract() {
+        let (client, fake) = client(vec![response(
+            200,
+            json!([
+                {"id":1,"name":"Gaming","is_primary":true},
+                {"id":2,"name":"Music"}
+            ]),
+            &[],
+        )]);
+        let categories = client.guild_discovery_categories(5).await.unwrap();
+        assert_eq!(categories.len(), 2);
+        assert_eq!(categories[0].id, 1);
+        assert_eq!(categories[0].name, "Gaming");
+        assert!(categories[0].primary);
+        assert_eq!(categories[1].id, 2);
+        assert_eq!(categories[1].name, "Music");
+        assert!(!categories[1].primary);
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].1.method, "GET");
+        assert_eq!(
+            requests[0].1.url,
+            "https://discord.com/api/v9/guilds/5/discovery/categories"
+        );
+        assert_eq!(requests[0].1.body, None);
+    }
+
+    #[tokio::test]
+    async fn discovery_guilds_uses_expected_wire_contract() {
+        let page = json!([
+            {
+                "id":"7",
+                "name":"Gaming Hub",
+                "icon":"icon_hash",
+                "description":"Play together",
+                "approximate_member_count":1200,
+                "approximate_presence_count":340,
+                "verified":true,
+                "partnered":false,
+                "primary_category_id":1
+            },
+            {"id":"8","name":"Bare"}
+        ]);
+        let (client, fake) = client(vec![
+            response(200, page.clone(), &[]),
+            response(200, page, &[]),
+        ]);
+        let guilds = client
+            .discovery_guilds(1, Some(24), Some(12))
+            .await
+            .unwrap();
+        assert_eq!(guilds.len(), 2);
+        assert_eq!(guilds[0].id, pc_model::Snowflake(7));
+        assert_eq!(guilds[0].name, "Gaming Hub");
+        assert_eq!(guilds[0].icon.as_deref(), Some("icon_hash"));
+        assert_eq!(guilds[0].description.as_deref(), Some("Play together"));
+        assert_eq!(guilds[0].approximate_member_count, Some(1200));
+        assert_eq!(guilds[0].approximate_presence_count, Some(340));
+        assert!(guilds[0].verified);
+        assert!(!guilds[0].partnered);
+        assert_eq!(guilds[0].primary_category_id, Some(1));
+        assert_eq!(guilds[1].id, pc_model::Snowflake(8));
+        assert_eq!(guilds[1].icon, None);
+        assert_eq!(guilds[1].approximate_member_count, None);
+        // Paging is optional and omitted rather than sent empty.
+        client.discovery_guilds(1, None, None).await.unwrap();
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        for request in requests.iter() {
+            assert_eq!(request.1.method, "GET");
+            assert_eq!(request.1.body, None);
+        }
+        assert_eq!(
+            requests[0].1.url,
+            "https://discord.com/api/v9/discovery/guilds?category_id=1&offset=24&limit=12"
+        );
+        assert_eq!(
+            requests[1].1.url,
+            "https://discord.com/api/v9/discovery/guilds?category_id=1"
+        );
+    }
+
+    #[tokio::test]
+    async fn guild_discovery_valid_reads_the_boolean_body() {
+        let (client, fake) = client(vec![
+            response(200, json!(true), &[]),
+            response(200, json!(false), &[]),
+        ]);
+        assert!(client.guild_discovery_valid(5).await.unwrap());
+        assert!(!client.guild_discovery_valid(5).await.unwrap());
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        for request in requests.iter() {
+            assert_eq!(request.1.method, "GET");
+            assert_eq!(
+                request.1.url,
+                "https://discord.com/api/v9/guilds/5/discovery/valid-terminal"
+            );
+            assert_eq!(request.1.body, None);
+        }
+    }
+
+    #[tokio::test]
+    async fn discovery_validation_errors_never_reach_the_transport() {
+        let (client, fake) = client(vec![]);
+        assert!(matches!(
+            client.guild_discovery(0).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client.guild_discovery_categories(0).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client.guild_discovery_valid(0).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client.discovery_guilds(0, None, None).await,
+            Err(Error::InvalidId)
+        ));
+        for limit in [0, 25] {
+            assert!(matches!(
+                client.discovery_guilds(1, None, Some(limit)).await,
+                Err(Error::InvalidChannelSettings)
+            ));
+        }
         assert!(
             fake.requests.lock().unwrap().is_empty(),
             "rejected input never reaches the transport"
