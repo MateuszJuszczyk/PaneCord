@@ -450,7 +450,7 @@ extension CoreDiscordClient {
             guard ms >= 0, ms <= Int64(UInt64.max >> 22) else { throw MessageSearchError.invalidFilter("Date is outside Discord's range") }
             return UInt64(ms) << 22
         }
-        let request = SearchRequest(content: query.text.isEmpty ? nil : query.text, authorIds: try query.from.map(resolveUser), channelIds: channelIDs, has: query.has.map(\.rawValue), minId: try snowflake(query.after, nextDay: true), maxId: try snowflake(query.before), offset: UInt32(query.offset))
+        let request = SearchRequest(content: query.text.isEmpty ? nil : query.text, authorIds: try query.from.map(resolveUser), channelIds: channelIDs, has: query.has.map(\.rawValue), minId: try snowflake(query.after, nextDay: true), maxId: try snowflake(query.before), offset: UInt32(query.offset), sortBy: nil, sortOrder: nil, pinned: nil, mention: nil, link: nil, embedType: nil, attachmentFilename: nil, attachmentExtension: nil, includeNsfw: nil, slop: nil)
         let page = try await client.searchMessages(id: id, guild: isGuild, query: request)
         return SearchResultsPage(totalResults: Int(clamping: page.totalResults), messages: page.messages.map(Self.message), consumedCount: Int(page.consumedCount))
     }
