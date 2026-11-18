@@ -274,9 +274,13 @@ and `GuildRolePosition { id, position }`.
 `POST /guilds/{id}/emojis` and `PATCH`/`DELETE /guilds/{id}/emojis/{emoji}`. An emoji
 name is 2–32 ASCII alphanumerics or underscores, `image` is a non-empty base64 data
 URI, a role allow-list rejects a zero ID and a modify call with no fields is
-`Error::InvalidChannelSettings`. They return the existing `GuildEmojiView`. Emoji
-management has no Swift caller: `DiscordClientService` gained no emoji mutation, so it
-is core/bridge-only.
+`Error::InvalidChannelSettings`. They return the existing `GuildEmojiView`.
+`DiscordClientService` gained the matching mutations with throwing defaults, and the server
+menu opens **Emoji…**: a sheet that lists the guild's emoji, uploads PNG, JPEG or GIF up to
+256 KB as a base64 data URI, renames one and deletes one behind a confirmation. The upload
+checks the extension and size before reading, so a rejected file never reaches the service.
+The sheet calls `model.service` directly rather than caching through `AppModel`, and keeps
+its own error state. It has not been checked visually.
 
 The server menu opens **Roles…**, a sheet listing roles highest position first with
 `@everyone` pinned last. It creates a role from a name, renames inline, recolours from
@@ -451,28 +455,42 @@ section was verified against a live account.
 | Action | Route | Validation |
 |---|---|---|
 | List rules | `GET /guilds/{guild}/auto-moderation/rules` | non-zero guild |
+| Create | `POST /guilds/{guild}/auto-moderation/rules` | non-zero ids, name, event and trigger types, trigger metadata lengths, timeout range, at least one action |
 | Enable/disable and rename | `PATCH /guilds/{guild}/auto-moderation/rules/{rule}` | non-zero guild and rule, name 1–100 control-free characters, at least one field |
 | Delete | `DELETE /guilds/{guild}/auto-moderation/rules/{rule}` | non-zero guild and rule |
 
 The modify body carries only the supplied `enabled` and `name`, and a call with neither is
-`Error::InvalidChannelSettings` before the request. There is no create route, so a rule
-cannot be added from PaneCord.
+`Error::InvalidChannelSettings` before the request.
 
-`pc-ffi` exposes `automod_rules`, `modify_automod_rule` and `delete_automod_rule` returning
-`AutoModRuleView` with the nested trigger, action and action-metadata records.
-`DiscordClientService` gained the three methods with throwing defaults, and
-`CoreDiscordClient` maps the record into the app's `AutoModRule`, which keeps the event and
-trigger kinds as enums with an `unknown` case so an unrecognised rule still lists, and
-builds a summary line from the keyword count, the mention limit, the action titles and the
-exemption counts.
+`create_automod_rule` takes the guild, name, `event_type`, `trigger_type`, the keyword
+filter, regex patterns, presets, allow list, mention limit, the block/alert/timeout flags
+with their channel and duration, the exempt role and channel lists and `enabled`. The guild,
+the alert channel and every exempt id must be non-zero; the name uses the shared rule;
+`event_type` must be 1..=2 and `trigger_type` 1..=6; a keyword rule needs at least one
+keyword or regex pattern and a mention-spam rule a mention limit of 1..=100; a keyword is at
+most 60 characters, a regex pattern 260 and an allow-list entry 60; a timeout must be
+60–2 419 200 seconds; and a call with no block, alert and timeout is
+`Error::InvalidChannelSettings`. Trigger-metadata keys are inserted only when supplied, so
+an empty list is omitted rather than sent as `[]`, and the actions array is assembled from
+the three flags in block, alert, timeout order.
+
+`pc-ffi` exposes `automod_rules`, `create_automod_rule`, `modify_automod_rule` and
+`delete_automod_rule` returning `AutoModRuleView` with the nested trigger, action and
+action-metadata records. `DiscordClientService` gained the list, modify and delete methods
+with throwing defaults, and `CoreDiscordClient` maps the record into the app's
+`AutoModRule`, which keeps the event and trigger kinds as enums with an `unknown` case so an
+unrecognised rule still lists, and builds a summary line from the keyword count, the mention
+limit, the action titles and the exemption counts.
 
 The server menu opens **AutoMod…**, a read-only sheet with one row per rule: the trigger
 badge, the summary line, an enable toggle, and a menu with **Rename…** and **Delete**
 behind a confirmation. `AppModel` caches the rules per guild in `autoModRulesByGuild`,
 resolves the owning guild from the rule id, folds each confirmed response back into the
-cache and surfaces failures through `autoModError`, which the next success clears. The
-sheet offers no creation. `AutoModerationTests` covers the mock round-trip, the cache, the
-error path and the summary; the sheet has not been checked visually.
+cache and surfaces failures through `autoModError`, which the next success clears. The sheet
+offers no creation: `DiscordClientService` gained no create method, so the core's create
+route has no Swift caller and a rule cannot be added from PaneCord. `AutoModerationTests`
+covers the mock round-trip, the cache, the error path and the summary; the sheet has not
+been checked visually.
 
 ## Guild scheduled events (2026-11-18)
 
@@ -498,9 +516,16 @@ external event forbids one and requires a non-empty location. A modify call with
 is `Error::InvalidChannelSettings`. Creation always sends `privacy_level: 2`.
 
 `pc-ffi` exposes all five calls, with the four event calls returning `ScheduledEventView`
-and the interested-users call returning `AccountUser` records. `DiscordClientService`
-gained no scheduled-event method, so there is no Swift caller and no UI; the feature is
-core/bridge-only.
+and the interested-users call returning `AccountUser` records. `DiscordClientService` gained
+the five methods with throwing defaults, and `AppModel` caches the events per guild in
+`scheduledEventsByGuild`, resolves the owning guild from the event id, folds each confirmed
+response back into the cache and surfaces failures through `scheduledEventError`.
+
+The server menu opens **Events…**: a sheet with one row per event showing its status, start
+time, place and interested count, a **New Event** button and an inline editor for the name,
+description, start, optional end, entity type, channel or location. A delete asks for a
+confirmation first. The sheet has not been checked visually, and nothing here was verified
+against a live account.
 
 ## Pin and unpin from the UI (2026-11-18)
 
@@ -609,13 +634,19 @@ case, not an error. A topic is single-line, and a privacy level outside 1..=2 is
 `create_stage_instance(channel, topic, privacy_level, send_start_notification)`,
 `modify_stage_instance(channel, topic, privacy_level)` and `delete_stage_instance(channel)`.
 
-`DiscordClientService` gained no stage-instance method, so there is no Swift caller and no
-stage panel; the feature is core/bridge-only. There is also no separate stage audio
+`DiscordClientService` gained `stageInstance(channel:)`, `startStage`, `modifyStage` and
+`endStage` with throwing defaults, and `AppModel` caches the live instance per channel in
+`stageInstances`, refuses a topic the core would reject before the network and surfaces
+failures through `stageError`. `StagePanel` sits above the chat whenever the selected channel
+is a stage channel: it shows the live topic and a privacy badge with **Edit Topic** and
+**End Stage** behind a confirmation, or a start form with a topic field and character
+counter, a privacy picker and a notify toggle. There is still no separate stage audio
 pipeline: stage audio would have to use the existing voice path, and `join_voice` accepts
 only a channel of kind 2 (guild voice), so a stage channel (kind 13) is rejected as an
-unknown guild voice channel. Offline tests cover the wire contract, the 404 mapping, the
-create and modify bodies, the delete route and the validation; nothing was verified against
-a live account.
+unknown guild voice channel and the panel's **Join Stage** ends in that error. Offline tests
+cover the wire contract, the 404 mapping, the create and modify bodies, the delete route and
+the validation; the panel has not been checked visually, and nothing was verified against a
+live account.
 
 ## Browsable unicode emoji picker (2026-11-18)
 
@@ -779,8 +810,49 @@ refreshes an existing record and never creates one. A voice state update that mo
 to another channel clears both flags, because a stale indicator on a user who left is wrong,
 and leaving voice drops the entry with the flags. `VoiceStateView` carries both fields.
 
-The app does not read them yet: `VoiceParticipant` and `VoiceConnectionPanel` have no
-speaking indicator, so the state is a core and bridge projection only. The `pc-account`
-tests cover the bit mapping, the zero payload, the event for a user without a voice state,
-the payload without a user id, the channel move and the leave; nothing here was verified
-against a live account.
+The app reads them: `VoiceParticipant` carries `speaking` and `speakingSoundboard`,
+projected from `VoiceStateView` through a static mapper. `VoiceConnectionPanel` rings a
+speaking participant's name in the accent colour and marks a soundboard sound with its own
+accent icon; both indicators are drawn outside the row's bounds, so a row keeps its height
+as people start and stop talking. `VoiceController` polls the roster once a second while a
+call is live so the indicator follows the gateway, and cancels that timer in `stop()`. The
+`pc-account` tests cover the bit mapping, the zero payload, the event for a user without a
+voice state, the payload without a user id, the channel move and the leave; nothing here was
+verified against a live account, and the panel has not been checked visually.
+
+## Announcement channels (2026-11-18)
+
+`pc-model` carries `FollowedChannel { channel_id, webhook_id }`, and `pc-http` adds two
+calls:
+
+| Action | Route | Validation |
+|---|---|---|
+| Publish a message | `POST /channels/{channel}/messages/{message}/crosspost` | non-zero channel and message |
+| Follow a channel | `POST /channels/{channel}/followers` | non-zero channel and target, target differs from the source |
+
+Crossposting sends no body. Following sends `webhook_channel_id` as a string. A zero id is
+`Error::InvalidId` and following a channel into itself is `Error::InvalidChannelSettings`,
+both before the transport. `pc-ffi` exposes `crosspost_message`, returning the projected
+`MessageView`, and `follow_announcement_channel`, returning
+`FollowedChannelView { channel_id, webhook_id }`.
+
+`DiscordClientService` gained `crosspostMessage(channel:message:)` and
+`followAnnouncementChannel(channel:webhookChannel:)` with throwing defaults, and
+`CoreDiscordClient` maps both. The app's `Message` gained `MessageFlags.crossposted` (bit 0)
+and `isCrossposted`, so a published message is recognisable from its flags alone.
+`AppModel.crosspostMessage` rejects a zero message or channel id, folds the confirmed row
+into its timeline through `receive` and surfaces failures through `announcementError`, which
+the next success clears; `followAnnouncementChannel` rejects a zero id and a self-follow the
+same way and records the result in `followedChannels`, keyed by source channel.
+`MockDiscordClient` sets the flag on the seeded row and records the follow.
+
+Publishing is a message context-menu entry: **Publish** appears only when the selected
+channel is an announcement channel and the current user holds `MANAGE_MESSAGES` there, and
+it is disabled with an "Already published" help once the message carries the `CROSSPOSTED`
+flag. Following is a channel-header entry: the header pill's context menu offers
+**Follow…** under the same permission, opening `FollowAnnouncementView`, which lists the
+guild's text channels in sidebar order with the source channel excluded, disables **Follow**
+until a target is chosen and reports `announcementError` inline. `AnnouncementTests` covers
+the mock round-trip, the rejections, the timeline fold, the follow record, the error path
+and the protocol defaults; the menu and the sheet have not been checked visually, and
+nothing here was verified against a live account.
