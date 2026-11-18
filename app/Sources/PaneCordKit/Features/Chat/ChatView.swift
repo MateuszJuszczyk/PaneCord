@@ -163,6 +163,13 @@ struct ChatView: View {
                         guard model.selectedChannelID == channelID, message.channelID == channelID, message.delivery == .sent else { return }
                         forwarding = message
                     }
+                    actions.canPublish = { [weak model] _ in
+                        model?.selectedChannel?.kind == .announcement && model?.canModerateMessages(in: channelID) == true
+                    }
+                    actions.publish = { message in
+                        guard model.selectedChannelID == channelID, message.channelID == channelID, message.delivery == .sent else { return }
+                        Task { await model.crosspostMessage(message) }
+                    }
                     actions.loadProfile = { id in await model.loadProfile(user: id) }
                 }
                 .onChange(of: channelID) {
@@ -219,6 +226,13 @@ struct ChatView: View {
                     actions.forward = { message in
                         guard model.selectedChannelID == channelID, message.channelID == channelID, message.delivery == .sent else { return }
                         forwarding = message
+                    }
+                    actions.canPublish = { [weak model] _ in
+                        model?.selectedChannel?.kind == .announcement && model?.canModerateMessages(in: channelID) == true
+                    }
+                    actions.publish = { message in
+                        guard model.selectedChannelID == channelID, message.channelID == channelID, message.delivery == .sent else { return }
+                        Task { await model.crosspostMessage(message) }
                     }
                     actions.loadProfile = { id in await model.loadProfile(user: id) }
                 }
@@ -874,6 +888,7 @@ struct ChannelHeaderPill: View {
     @State private var renamingGroup = false
     @State private var groupName = ""
     @State private var confirmingLeave = false
+    @State private var following: Channel?
 
     var body: some View {
         ZStack(alignment: .leading) {
@@ -899,7 +914,12 @@ struct ChannelHeaderPill: View {
                     confirmingLeave = true
                 }
             }
+            if let channel = model.selectedChannel, channel.kind == .announcement,
+               model.canModerateMessages(in: channel.id) {
+                Button("Follow…", systemImage: "megaphone") { following = channel }
+            }
         }
+        .sheet(item: $following) { channel in FollowAnnouncementView(channel: channel) }
         .sheet(isPresented: $renamingGroup) {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Rename Group").font(.headline)

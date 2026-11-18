@@ -485,6 +485,17 @@ extension CoreDiscordClient {
                                                    nonce: UUID().uuidString)
         return Self.message(view)
     }
+    public func crosspostMessage(channel: Snowflake, message: Snowflake) async throws -> Message {
+        guard channel != 0, message != 0 else { throw DiscordServiceError.unknownChannel }
+        return Self.message(try await client.crosspostMessage(channel: channel, message: message))
+    }
+    public func followAnnouncementChannel(channel: Snowflake, webhookChannel: Snowflake) async throws -> FollowedChannel {
+        guard channel != 0, webhookChannel != 0, channel != webhookChannel else {
+            throw DiscordServiceError.unknownChannel
+        }
+        let view = try await client.followAnnouncementChannel(channel: channel, webhookChannel: webhookChannel)
+        return FollowedChannel(channelID: view.channelId, webhookID: view.webhookId)
+    }
     public func userProfile(user: Snowflake, guild: Snowflake?) async throws -> UserProfile {
         guard user != 0 else { throw DiscordServiceError.unknownChannel }
         let value = try await client.userProfile(user: user, guild: guild)

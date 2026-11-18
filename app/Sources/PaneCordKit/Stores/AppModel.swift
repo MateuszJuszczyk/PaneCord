@@ -65,6 +65,10 @@ public final class AppModel {
     public private(set) var pinnedMessageIDs: [Snowflake: Set<Snowflake>] = [:]
     /// The last pin or unpin failure, cleared by the next success.
     public private(set) var pinError: String?
+    /// Announcement channels followed into a target channel, keyed by source channel.
+    public private(set) var followedChannels: [Snowflake: FollowedChannel] = [:]
+    /// The last crosspost or follow failure, cleared by the next success.
+    public private(set) var announcementError: String?
     /// AutoModeration rules per guild, as last read or confirmed by a mutation.
     public private(set) var autoModRulesByGuild: [Snowflake: [AutoModRule]] = [:]
     /// The last AutoModeration failure, cleared by the next success.
@@ -978,6 +982,8 @@ public final class AppModel {
         manageableByGuild = [:]
         pinnedMessageIDs = [:]
         pinError = nil
+        followedChannels = [:]
+        announcementError = nil
         autoModRulesByGuild = [:]
         autoModError = nil
         scheduledEventsByGuild = [:]
@@ -1458,6 +1464,42 @@ public final class AppModel {
             return true
         } catch {
             loadError = ServiceErrorMessage.text(error)
+            return false
+        }
+    }
+
+    /// Publish one announcement message, then fold the confirmed row into its timeline.
+    @discardableResult
+    public func crosspostMessage(_ message: Message) async -> Bool {
+        guard message.id != 0, message.channelID != 0 else {
+            announcementError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return false
+        }
+        do {
+            let published = try await service.crosspostMessage(channel: message.channelID, message: message.id)
+            announcementError = nil
+            timelines[message.channelID]?.receive(published)
+            return true
+        } catch {
+            announcementError = ServiceErrorMessage.text(error)
+            return false
+        }
+    }
+
+    /// Follow one announcement channel into a target channel.
+    @discardableResult
+    public func followAnnouncementChannel(_ channel: Snowflake, into webhookChannel: Snowflake) async -> Bool {
+        guard channel != 0, webhookChannel != 0, channel != webhookChannel else {
+            announcementError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return false
+        }
+        do {
+            let followed = try await service.followAnnouncementChannel(channel: channel, webhookChannel: webhookChannel)
+            announcementError = nil
+            followedChannels[channel] = followed
+            return true
+        } catch {
+            announcementError = ServiceErrorMessage.text(error)
             return false
         }
     }

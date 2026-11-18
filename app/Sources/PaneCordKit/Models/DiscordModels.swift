@@ -236,6 +236,16 @@ public struct Channel: Identifiable, Hashable, Sendable {
     }
 }
 
+/// One announcement channel followed into a target channel through a webhook.
+public struct FollowedChannel: Identifiable, Hashable, Sendable {
+    public var id: Snowflake { channelID }
+    public var channelID: Snowflake
+    public var webhookID: Snowflake
+    public init(channelID: Snowflake, webhookID: Snowflake) {
+        self.channelID = channelID; self.webhookID = webhookID
+    }
+}
+
 /// DM or group DM.
 public struct PrivateChannel: Identifiable, Hashable, Sendable {
     public let id: Snowflake
@@ -710,6 +720,8 @@ public struct MessageComponent: Hashable, Sendable {
 public enum DeliveryState: Hashable, Sendable { case sent, sending, failed }
 
 public enum MessageFlags {
+    /// Set once an announcement message is published to its followers.
+    public static let crossposted: UInt64 = 1 << 0
     public static let suppressEmbeds: UInt64 = 1 << 2
     public static let voiceMessage: UInt64 = 1 << 13
     public static let componentsV2: UInt64 = 1 << 15
@@ -761,6 +773,8 @@ public struct Message: Identifiable, Hashable, Sendable {
     }
     public var pendingUploadNames: [String] = []
     public var usesComponentsV2: Bool { flags & MessageFlags.componentsV2 != 0 }
+    /// Discord sets the CROSSPOSTED flag once an announcement message is published.
+    public var isCrossposted: Bool { flags & MessageFlags.crossposted != 0 }
 }
 
 public struct MessageUpload: Hashable, Sendable {
