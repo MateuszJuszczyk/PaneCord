@@ -38,14 +38,21 @@ public struct WelcomeScreen: Hashable, Sendable {
 
         public var message: String {
             switch self {
-            case .missingChannel: "Every channel row needs a channel."
-            case .tooManyChannels: "A welcome screen shows at most \(WelcomeScreen.Limits.channelCount) channels."
-            case .duplicateChannel: "Each channel can appear only once."
+            case .missingChannel:
+                LocalizedString.string("members.welcome.validation.missingChannel")
+            case .tooManyChannels:
+                LocalizedString.string("members.welcome.validation.tooManyChannels",
+                                       WelcomeScreen.Limits.channelCount)
+            case .duplicateChannel:
+                LocalizedString.string("members.welcome.validation.duplicateChannel")
             case .descriptionTooLong:
-                "The welcome message is limited to \(WelcomeScreen.Limits.descriptionLength) characters."
+                LocalizedString.string("members.welcome.validation.descriptionTooLong",
+                                       WelcomeScreen.Limits.descriptionLength)
             case .channelDescriptionTooLong:
-                "A channel description is limited to \(WelcomeScreen.Limits.channelDescriptionLength) characters."
-            case .controlCharacter: "Remove the control characters."
+                LocalizedString.string("members.welcome.validation.channelDescriptionTooLong",
+                                       WelcomeScreen.Limits.channelDescriptionLength)
+            case .controlCharacter:
+                LocalizedString.string("members.welcome.validation.controlCharacter")
             }
         }
     }

@@ -337,8 +337,20 @@ public extension SearchQuery {
             }
         }
         let keys: [(String, String, String)] = [
-            ("from", "user", "person"), ("in", "channel", "number"), ("has", "link, image, file or embed", "paperclip"),
-            ("before", "yyyy-mm-dd", "calendar"), ("after", "yyyy-mm-dd", "calendar"),
+            ("from", LocalizedString.string("search.suggestion.from"), "person"),
+            ("in", LocalizedString.string("search.suggestion.in"), "number"),
+            ("mention", LocalizedString.string("search.suggestion.mention"), "at"),
+            ("has", LocalizedString.string("search.suggestion.has"), "paperclip"),
+            ("link", LocalizedString.string("search.suggestion.link"), "link"),
+            ("embed", LocalizedString.string("search.suggestion.embed"), "rectangle.on.rectangle"),
+            ("filename", LocalizedString.string("search.suggestion.filename"), "doc"),
+            ("ext", LocalizedString.string("search.suggestion.ext"), "doc.badge.ellipsis"),
+            ("pinned", LocalizedString.string("search.suggestion.pinned"), "pin"),
+            ("nsfw", LocalizedString.string("search.suggestion.nsfw"), "exclamationmark.triangle"),
+            ("slop", LocalizedString.string("search.suggestion.slop"), "sparkles"),
+            ("before", LocalizedString.string("search.suggestion.date"), "calendar"),
+            ("after", LocalizedString.string("search.suggestion.date"), "calendar"),
+            ("sort", LocalizedString.string("search.suggestion.sort"), "arrow.up.arrow.down"),
         ]
         let lowered = last.lowercased()
         return keys.filter { (channels.isEmpty ? $0.0 != "in" : true) && $0.0.hasPrefix(lowered) && $0.0 != lowered }

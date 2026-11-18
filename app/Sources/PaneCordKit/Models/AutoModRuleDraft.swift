@@ -9,9 +9,9 @@ public enum AutoModPreset: UInt8, CaseIterable, Sendable {
 
     public var title: String {
         switch self {
-        case .profanity: "Profanity"
-        case .sexualContent: "Sexual content"
-        case .slurs: "Slurs"
+        case .profanity: LocalizedString.string("members.automod.preset.profanity")
+        case .sexualContent: LocalizedString.string("members.automod.preset.sexualContent")
+        case .slurs: LocalizedString.string("members.automod.preset.slurs")
         }
     }
 }
@@ -70,40 +70,43 @@ public struct AutoModRuleDraft: Hashable, Sendable {
     /// The first limit the draft breaks, or nil when the core would accept it.
     public var validationFailure: String? {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return "A rule needs a name." }
+        guard !name.isEmpty else { return LocalizedString.string("members.automod.validation.nameRequired") }
         guard name.count <= Self.nameLimit else {
-            return "A rule name can be at most \(Self.nameLimit) characters."
+            return LocalizedString.string("members.automod.validation.nameTooLong", Self.nameLimit)
         }
         guard eventType == .messageSend || eventType == .memberUpdate else {
-            return "Pick a message or member event."
+            return LocalizedString.string("members.automod.validation.eventRequired")
         }
-        guard (1...6).contains(triggerType.rawValue) else { return "Pick a trigger type." }
+        guard (1...6).contains(triggerType.rawValue) else {
+            return LocalizedString.string("members.automod.validation.triggerRequired")
+        }
         if triggerType == .keyword, keywords.isEmpty, regexPatterns.isEmpty {
-            return "A keyword rule needs at least one keyword or regex pattern."
+            return LocalizedString.string("members.automod.validation.keywordRequired")
         }
         if triggerType == .keywordPreset, presets.isEmpty {
-            return "A keyword-preset rule needs at least one preset."
+            return LocalizedString.string("members.automod.validation.presetRequired")
         }
         if keywords.contains(where: { $0.count > Self.keywordLimit }) {
-            return "A keyword can be at most \(Self.keywordLimit) characters."
+            return LocalizedString.string("members.automod.validation.keywordTooLong", Self.keywordLimit)
         }
         if regexPatterns.contains(where: { $0.count > Self.regexLimit }) {
-            return "A regex pattern can be at most \(Self.regexLimit) characters."
+            return LocalizedString.string("members.automod.validation.regexTooLong", Self.regexLimit)
         }
         if allowList.contains(where: { $0.count > Self.keywordLimit }) {
-            return "An allow-list entry can be at most \(Self.keywordLimit) characters."
+            return LocalizedString.string("members.automod.validation.allowListTooLong", Self.keywordLimit)
         }
         if triggerType == .mentionSpam {
             guard let mentionLimit, Self.mentionLimitRange.contains(mentionLimit) else {
-                return "A mention-spam rule needs a mention limit between "
-                    + "\(Self.mentionLimitRange.lowerBound) and \(Self.mentionLimitRange.upperBound)."
+                return LocalizedString.string("members.automod.validation.mentionLimitRange",
+                                              Self.mentionLimitRange.lowerBound,
+                                              Self.mentionLimitRange.upperBound)
             }
         }
         guard blockMessage || alertChannel != nil || timeoutSeconds != nil else {
-            return "Add at least one action: block the message, alert a channel or time the member out."
+            return LocalizedString.string("members.automod.validation.actionRequired")
         }
         if let timeoutSeconds, !Self.timeoutRange.contains(timeoutSeconds) {
-            return "A timeout must be between \(Self.timeoutRange.lowerBound) seconds and 28 days."
+            return LocalizedString.string("members.automod.validation.timeoutRange", Self.timeoutRange.lowerBound)
         }
         return nil
     }
@@ -111,9 +114,9 @@ public struct AutoModRuleDraft: Hashable, Sendable {
     /// One title per action the draft asks for, in the order the core reports them.
     public var actionTitles: [String] {
         var titles: [String] = []
-        if blockMessage { titles.append("Block message") }
-        if alertChannel != nil { titles.append("Send alert") }
-        if timeoutSeconds != nil { titles.append("Timeout") }
+        if blockMessage { titles.append(LocalizedString.string("members.automod.action.blockMessage")) }
+        if alertChannel != nil { titles.append(LocalizedString.string("members.automod.action.sendAlert")) }
+        if timeoutSeconds != nil { titles.append(LocalizedString.string("members.automod.action.timeout")) }
         return titles
     }
 }

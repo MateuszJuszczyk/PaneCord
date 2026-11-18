@@ -1,5 +1,5 @@
-/* Settings, chat, sidebar and member-management surfaces. Keys name the surface and the
-   meaning, never the English text. */
+/* Settings, chat, sidebar, member-management, profile, friends, quick-switcher, sign-in and
+   search surfaces. Keys name the surface and the meaning, never the English text. */
 
 /* Shared */
 "settings.common.save" = "Save";
@@ -725,3 +725,162 @@
 "members.templates.create" = "Create Server";
 "members.templates.use" = "Use";
 "members.templates.useHelp" = "Fill this code into the form below";
+"members.templates.usage.one" = "1 use";
+"members.templates.usage.other" = "%@ uses";
+
+/* Model-level strings the member-management sheets render: the AutoMod draft and rule
+   projections, the welcome-screen and soundboard validation messages. */
+"members.automod.validation.nameRequired" = "A rule needs a name.";
+"members.automod.validation.nameTooLong" = "A rule name can be at most %lld characters.";
+"members.automod.validation.eventRequired" = "Pick a message or member event.";
+"members.automod.validation.triggerRequired" = "Pick a trigger type.";
+"members.automod.validation.keywordRequired" = "A keyword rule needs at least one keyword or regex pattern.";
+"members.automod.validation.presetRequired" = "A keyword-preset rule needs at least one preset.";
+"members.automod.validation.keywordTooLong" = "A keyword can be at most %lld characters.";
+"members.automod.validation.regexTooLong" = "A regex pattern can be at most %lld characters.";
+"members.automod.validation.allowListTooLong" = "An allow-list entry can be at most %lld characters.";
+"members.automod.validation.mentionLimitRange" = "A mention-spam rule needs a mention limit between %lld and %lld.";
+"members.automod.validation.actionRequired" = "Add at least one action: block the message, alert a channel or time the member out.";
+"members.automod.validation.timeoutRange" = "A timeout must be between %lld seconds and 28 days.";
+"members.automod.action.blockMessage" = "Block message";
+"members.automod.action.sendAlert" = "Send alert";
+"members.automod.action.timeout" = "Timeout";
+"members.automod.summary.keywords.one" = "1 keyword";
+"members.automod.summary.keywords.other" = "%lld keywords";
+"members.automod.summary.mentionLimit" = "%lld mention limit";
+"members.automod.summary.exemptRoles.one" = "1 exempt role";
+"members.automod.summary.exemptRoles.other" = "%lld exempt roles";
+"members.automod.summary.exemptChannels.one" = "1 exempt channel";
+"members.automod.summary.exemptChannels.other" = "%lld exempt channels";
+"members.automod.trigger.keyword" = "Keyword";
+"members.automod.trigger.spam" = "Spam";
+"members.automod.trigger.keywordPreset" = "Keyword preset";
+"members.automod.trigger.mentionSpam" = "Mention spam";
+"members.automod.trigger.memberProfile" = "Member profile";
+"members.automod.trigger.unknown" = "Unknown trigger";
+"members.automod.preset.profanity" = "Profanity";
+"members.automod.preset.sexualContent" = "Sexual content";
+"members.automod.preset.slurs" = "Slurs";
+"members.automod.eventUnknown" = "Unknown event";
+"members.welcome.validation.missingChannel" = "Every channel row needs a channel.";
+"members.welcome.validation.tooManyChannels" = "A welcome screen shows at most %lld channels.";
+"members.welcome.validation.duplicateChannel" = "Each channel can appear only once.";
+"members.welcome.validation.descriptionTooLong" = "The welcome message is limited to %lld characters.";
+"members.welcome.validation.channelDescriptionTooLong" = "A channel description is limited to %lld characters.";
+"members.welcome.validation.controlCharacter" = "Remove the control characters.";
+"members.soundboard.validation.nameTooShort" = "A sound name needs at least %lld characters.";
+"members.soundboard.validation.nameTooLong" = "A sound name can be at most %lld characters.";
+"members.soundboard.validation.controlCharacter" = "Remove the control characters.";
+
+/* Channel permission flags, shared by the channel overwrite editor and the roles sheet. */
+"permissions.viewChannel.name" = "View Channel";
+"permissions.viewChannel.explanation" = "See the channel and open its messages.";
+"permissions.sendMessages.name" = "Send Messages";
+"permissions.sendMessages.explanation" = "Post new messages in the channel.";
+"permissions.readMessageHistory.name" = "Read Message History";
+"permissions.readMessageHistory.explanation" = "Read messages sent before joining.";
+"permissions.attachFiles.name" = "Attach Files";
+"permissions.attachFiles.explanation" = "Upload files and images.";
+"permissions.addReactions.name" = "Add Reactions";
+"permissions.addReactions.explanation" = "React to messages with emoji.";
+"permissions.embedLinks.name" = "Embed Links";
+"permissions.embedLinks.explanation" = "Post links that expand into previews.";
+"permissions.manageMessages.name" = "Manage Messages";
+"permissions.manageMessages.explanation" = "Delete and pin other members' messages.";
+"permissions.manageChannels.name" = "Manage Channels";
+"permissions.manageChannels.explanation" = "Rename, edit and delete this channel.";
+"permissions.manageRoles.name" = "Manage Roles";
+"permissions.manageRoles.explanation" = "Change this channel's permission overwrites.";
+"permissions.createInvite.name" = "Create Invite";
+"permissions.createInvite.explanation" = "Invite others to this channel.";
+"permissions.connect.name" = "Connect";
+"permissions.connect.explanation" = "Join the voice channel.";
+"permissions.speak.name" = "Speak";
+"permissions.speak.explanation" = "Talk in the voice channel.";
+"permissions.muteMembers.name" = "Mute Members";
+"permissions.muteMembers.explanation" = "Server-mute others in the voice channel.";
+"permissions.deafenMembers.name" = "Deafen Members";
+"permissions.deafenMembers.explanation" = "Server-deafen others in the voice channel.";
+"permissions.moveMembers.name" = "Move Members";
+"permissions.moveMembers.explanation" = "Move others between voice channels.";
+
+/* User profile popover */
+"profile.showFor" = "Show profile for %@";
+"profile.showForWithStatus" = "Show profile for %1$@, %2$@";
+"profile.showHelp" = "Show profile";
+"profile.botBadge" = "APP";
+"profile.loading" = "Loading profile…";
+"profile.rolesSection" = "Roles";
+"profile.mutualsSection" = "Mutuals";
+"profile.mutualFriends.one" = "1 mutual friend";
+"profile.mutualFriends.other" = "%lld mutual friends";
+"profile.serverFallback" = "Server %@";
+"profile.connectionsSection" = "Connections";
+"profile.copyUserID" = "Copy User ID";
+"profile.unavailable" = "Full profile is unavailable.";
+
+/* Friends list */
+"friends.title" = "Friends";
+"friends.userIDField" = "User ID";
+"friends.add" = "Add Friend";
+"friends.filterLabel" = "Relationship filter";
+"friends.filter.friends" = "Friends";
+"friends.filter.incoming" = "Incoming";
+"friends.filter.outgoing" = "Outgoing";
+"friends.filter.blocked" = "Blocked";
+"friends.filter.other" = "Other";
+"friends.loading" = "Loading friends…";
+"friends.empty.detail" = "There are no relationships in this list.";
+"friends.empty.friends" = "No friends";
+"friends.empty.incoming" = "No incoming";
+"friends.empty.outgoing" = "No outgoing";
+"friends.empty.blocked" = "No blocked";
+"friends.empty.other" = "No other";
+"friends.userFallback" = "User %@";
+"friends.message" = "Message";
+"friends.accept" = "Accept";
+"friends.remove" = "Remove Friend";
+"friends.unblock" = "Unblock";
+"friends.reject" = "Reject";
+"friends.cancelRequest" = "Cancel Request";
+"friends.block" = "Block";
+"friends.copyID" = "Copy ID";
+"friends.confirm" = "Confirm";
+"friends.confirmDetail" = "%1$@ user %2$@?";
+"friends.waiting" = "Waiting for confirmation…";
+
+/* Quick switcher */
+"switcher.placeholder" = "Where would you like to go?";
+"switcher.sectionRecent" = "UNREAD & RECENT";
+"switcher.sectionResults" = "RESULTS";
+"switcher.preparing" = "Preparing channels…";
+"switcher.empty" = "No channels available";
+"switcher.noMatches" = "No matching channels";
+"switcher.partial" = "Some servers have not supplied channel information yet.";
+"switcher.hint.navigate" = "navigate";
+"switcher.hint.open" = "open";
+"switcher.hint.close" = "close";
+"switcher.unavailable" = "That channel is no longer available. Choose another result.";
+
+/* Sign-in surface */
+"login.subtitle" = "Sign in with Discord";
+"login.preparingQR" = "Preparing the QR code";
+"login.instructions" = "Open Discord on your phone. In settings choose “Scan QR Code”, then approve the sign-in.";
+"login.retry" = "Try Again";
+"login.keychainNote" = "The session is stored in this Mac's keychain.";
+
+/* Search filter suggestions. The filter keys themselves are Discord syntax and stay
+   untranslated; only the hint under each one is text. */
+"search.suggestion.from" = "user";
+"search.suggestion.in" = "channel";
+"search.suggestion.mention" = "user";
+"search.suggestion.has" = "link, image, file or embed";
+"search.suggestion.link" = "domain";
+"search.suggestion.embed" = "embed type";
+"search.suggestion.filename" = "file name";
+"search.suggestion.ext" = "extension";
+"search.suggestion.pinned" = "true or false";
+"search.suggestion.nsfw" = "true or false";
+"search.suggestion.slop" = "0 to 100";
+"search.suggestion.date" = "yyyy-mm-dd";
+"search.suggestion.sort" = "relevance, timestamp, asc or desc";

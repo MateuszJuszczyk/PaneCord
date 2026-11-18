@@ -18,8 +18,10 @@ struct UserProfileButton: View {
             AvatarView(user: user, size: size, showsStatus: showsStatus, statusRing: statusRing)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Show profile for \(member?.displayName ?? user.displayName)" + (member == nil ? "" : ", \(user.status.label)"))
-        .help("Show profile")
+        .accessibilityLabel(member.map {
+            LocalizedString.string("profile.showForWithStatus", $0.displayName, user.status.label)
+        } ?? LocalizedString.string("profile.showFor", user.displayName))
+        .help(LocalizedString.string("profile.showHelp"))
         .popover(isPresented: $isPresented, arrowEdge: .trailing) {
             UserProfileView(user: user, member: member, loadProfile: loadProfile)
         }
@@ -50,7 +52,7 @@ struct UserProfileView: View {
                     Text("@\(user.username)").font(.subheadline).foregroundStyle(.secondary)
                         .textSelection(.enabled)
                     if user.isBot {
-                        Text("APP").font(.system(size: 9, weight: .bold))
+                        Text(LocalizedString.string("profile.botBadge")).font(.system(size: 9, weight: .bold))
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -64,7 +66,7 @@ struct UserProfileView: View {
                 Text(bio).font(.callout).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             } else if isLoading {
-                HStack { ProgressView().controlSize(.small); Text("Loading profile…").font(.caption) }
+                HStack { ProgressView().controlSize(.small); Text(LocalizedString.string("profile.loading")).font(.caption) }
             } else if let loadError {
                 Text(loadError).font(.caption).foregroundStyle(.secondary)
             }
@@ -90,7 +92,7 @@ struct UserProfileView: View {
 
             if let member, !member.roles.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Roles").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    Text(LocalizedString.string("profile.rolesSection")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                     ScrollView {
                         VStack(alignment: .leading, spacing: 6) {
                             ForEach(member.roles) { role in
@@ -110,18 +112,21 @@ struct UserProfileView: View {
             if let profile {
                 if !profile.mutualGuilds.isEmpty || (profile.mutualFriendsCount ?? 0) > 0 {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Mutuals").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        Text(LocalizedString.string("profile.mutualsSection")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                         if let count = profile.mutualFriendsCount, count > 0 {
-                            Text("\(count) mutual friend\(count == 1 ? "" : "s")").font(.callout)
+                            Text(count == 1
+                                 ? LocalizedString.string("profile.mutualFriends.one")
+                                 : LocalizedString.string("profile.mutualFriends.other", count)).font(.callout)
                         }
                         ForEach(profile.mutualGuilds.prefix(5), id: \.id) { guild in
-                            Text(guild.name ?? "Server \(guild.id)").font(.callout).foregroundStyle(.secondary)
+                            Text(guild.name ?? LocalizedString.string("profile.serverFallback", String(guild.id)))
+                                .font(.callout).foregroundStyle(.secondary)
                         }
                     }
                 }
                 if !profile.connectedAccounts.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Connections").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        Text(LocalizedString.string("profile.connectionsSection")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                         ForEach(profile.connectedAccounts, id: \.self) { account in
                             HStack(spacing: 4) {
                                 Text(account.name ?? account.id).font(.callout)
@@ -135,7 +140,7 @@ struct UserProfileView: View {
             }
 
             Divider()
-            Button("Copy User ID", systemImage: "doc.on.doc") {
+            Button(LocalizedString.string("profile.copyUserID"), systemImage: "doc.on.doc") {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(String(user.id), forType: .string)
             }
@@ -165,7 +170,7 @@ struct UserProfileView: View {
         let value = await loadProfile()
         isLoading = false
         if let value { profile = value }
-        else { loadError = "Full profile is unavailable." }
+        else { loadError = LocalizedString.string("profile.unavailable") }
     }
 }
 
