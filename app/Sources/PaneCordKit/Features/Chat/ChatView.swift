@@ -386,6 +386,7 @@ struct Composer: View {
                         EmojiPickerView(guild: model.selectedChannel?.guildID,
                                         onEmoji: insertEmoji,
                                         onSticker: sendSticker,
+                                        onUnicodeEmoji: insertUnicodeEmoji,
                                         onConvertLinks: convertEmojiLinks,
                                         canConvertLinks: EmojiLinkConversion.convert(activeText) != nil)
                     }
@@ -580,6 +581,12 @@ struct Composer: View {
     private func insertEmoji(_ emoji: CustomEmoji) {
         guard emoji.available else { return }
         input.insert(emoji.token, compose: &draft, edit: &editState.draft,
+                     editing: editState.message != nil, context: inputContext)
+        focused = true
+    }
+
+    private func insertUnicodeEmoji(_ character: String) {
+        input.insert(character, compose: &draft, edit: &editState.draft,
                      editing: editState.message != nil, context: inputContext)
         focused = true
     }
