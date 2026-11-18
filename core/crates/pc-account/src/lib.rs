@@ -330,6 +330,10 @@ pub struct VoiceState {
     pub speaking: bool,
     /// Soundboard activity, the second bit of the same speaking bitfield.
     pub speaking_soundboard: bool,
+    /// Camera activity, from the `self_video` flag on the voice state payload.
+    pub self_video: bool,
+    /// Screen-share activity, from the `self_stream` flag on the voice state payload.
+    pub self_stream: bool,
 }
 /// A payload without a channel means the user left voice, so the entry is dropped
 /// instead of kept as a half-empty record. Malformed payloads are ignored.
@@ -379,6 +383,14 @@ fn voice_state(s: &mut AccountSnapshot, guild: Option<&str>, v: &Value) {
         "request_to_speak_timestamp",
         |v| v.as_str().map(str::to_owned),
     );
+    // A payload that omits a flag leaves the stored value alone, so a partial
+    // update cannot clear a camera or a screen share that is still running.
+    if let Some(value) = v.get("self_video").and_then(Value::as_bool) {
+        entry.self_video = value;
+    }
+    if let Some(value) = v.get("self_stream").and_then(Value::as_bool) {
+        entry.self_stream = value;
+    }
 }
 fn project_voice_states(s: &mut AccountSnapshot, guild: Option<&str>, v: &Value) {
     if let Some(states) = v.as_array() {
@@ -3214,6 +3226,101 @@ mod voice_state_tests {
             )
             .unwrap();
         assert!(state.snapshot().voice_states.is_empty());
+    }
+
+    #[test]
+    fn self_video_lands_from_the_update_and_survives_an_omitted_key() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({"guilds": [{"id": "1", "voice_states": [
+                {"user_id": "2", "channel_id": "10"}
+            ]}]}))
+            .unwrap();
+        // Seeding from READY leaves the camera off.
+        assert!(!state.snapshot().voice_states["2"].self_video);
+        state
+            .apply_dispatch(
+                "VOICE_STATE_UPDATE",
+                json!({"guild_id": "1", "user_id": "2", "channel_id": "10",
+                       "self_video": true}),
+            )
+            .unwrap();
+        assert!(state.snapshot().voice_states["2"].self_video);
+        // A payload without the key leaves the camera on.
+        state
+            .apply_dispatch(
+                "VOICE_STATE_UPDATE",
+                json!({"guild_id": "1", "user_id": "2", "channel_id": "10", "mute": true}),
+            )
+            .unwrap();
+        let snapshot = state.snapshot();
+        assert!(snapshot.voice_states["2"].self_video);
+        assert_eq!(snapshot.voice_states["2"].mute, Some(true));
+        // An explicit false turns it off.
+        state
+            .apply_dispatch(
+                "VOICE_STATE_UPDATE",
+                json!({"guild_id": "1", "user_id": "2", "channel_id": "10",
+                       "self_video": false}),
+            )
+            .unwrap();
+        assert!(!state.snapshot().voice_states["2"].self_video);
+    }
+
+    #[test]
+    fn self_stream_lands_from_the_update_and_survives_an_omitted_key() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({"guilds": [{"id": "1", "voice_states": [
+                {"user_id": "2", "channel_id": "10"}
+            ]}]}))
+            .unwrap();
+        // Seeding from READY leaves the screen share off.
+        assert!(!state.snapshot().voice_states["2"].self_stream);
+        state
+            .apply_dispatch(
+                "VOICE_STATE_UPDATE",
+                json!({"guild_id": "1", "user_id": "2", "channel_id": "10",
+                       "self_stream": true}),
+            )
+            .unwrap();
+        assert!(state.snapshot().voice_states["2"].self_stream);
+        // A payload without the key leaves the screen share on.
+        state
+            .apply_dispatch(
+                "VOICE_STATE_UPDATE",
+                json!({"guild_id": "1", "user_id": "2", "channel_id": "10", "deaf": true}),
+            )
+            .unwrap();
+        let snapshot = state.snapshot();
+        assert!(snapshot.voice_states["2"].self_stream);
+        assert_eq!(snapshot.voice_states["2"].deaf, Some(true));
+        // An explicit false stops it.
+        state
+            .apply_dispatch(
+                "VOICE_STATE_UPDATE",
+                json!({"guild_id": "1", "user_id": "2", "channel_id": "10",
+                       "self_stream": false}),
+            )
+            .unwrap();
+        assert!(!state.snapshot().voice_states["2"].self_stream);
+    }
+
+    #[test]
+    fn a_ready_seed_carries_the_camera_and_screen_share_flags() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({"guilds": [{"id": "1", "voice_states": [
+                {"user_id": "2", "channel_id": "10", "self_video": true, "self_stream": true},
+                {"user_id": "3", "channel_id": "10"}
+            ]}]}))
+            .unwrap();
+        let snapshot = state.snapshot();
+        assert!(snapshot.voice_states["2"].self_video);
+        assert!(snapshot.voice_states["2"].self_stream);
+        // A seed without the flags leaves both off.
+        assert!(!snapshot.voice_states["3"].self_video);
+        assert!(!snapshot.voice_states["3"].self_stream);
     }
 
     #[test]

@@ -635,6 +635,10 @@ pub struct VoiceStateView {
     pub speaking: bool,
     /// Soundboard activity reported by the speaking opcode.
     pub speaking_soundboard: bool,
+    /// Camera activity reported by the voice state.
+    pub self_video: bool,
+    /// Screen-share activity reported by the voice state.
+    pub self_stream: bool,
 }
 #[derive(Clone, uniffi::Record)]
 pub struct MemberRole {
@@ -896,6 +900,8 @@ fn project_voice_state(state: &pc_account::VoiceState) -> Option<VoiceStateView>
         request_to_speak: state.request_to_speak.clone(),
         speaking: state.speaking,
         speaking_soundboard: state.speaking_soundboard,
+        self_video: state.self_video,
+        self_stream: state.self_stream,
     })
 }
 fn project_member_list(s: &pc_account::AccountSnapshot) -> Option<MemberListSnapshot> {
@@ -2450,6 +2456,19 @@ impl PaneClient {
             project_fetched_member(guild, member).ok_or_else(|| CoreError::InvalidState {
                 message: "The member response did not include a user".into(),
             })
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Turn your own camera on or off. Discord negotiates screen sharing over the
+    /// voice websocket, so there is no REST route for it.
+    pub async fn set_self_video(&self, guild: u64, self_video: bool) -> Result<(), CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.set_self_video(guild, self_video)
+                .await
+                .map_err(|error| rest_error(error, &changes))
         })
         .await
         .map_err(|_| CoreError::Cancelled)?
@@ -7917,6 +7936,56 @@ mod tests {
             )
             .unwrap();
         assert_eq!(client.voice_states(1, 10)[0].request_to_speak, None);
+    }
+    #[test]
+    fn voice_states_project_the_camera_and_screen_share_flags() {
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            Arc::new(Http),
+            Arc::new(Ws),
+        );
+        client
+            .account
+            .apply_ready(serde_json::json!({"guilds":[{"id":"1","voice_states":[
+                {"user_id":"30","channel_id":"10","self_video":true,"self_stream":true},
+                {"user_id":"4","channel_id":"10","self_video":true},
+                {"user_id":"5","channel_id":"10"}
+            ]}]}))
+            .unwrap();
+        let participants = client.voice_states(1, 10);
+        assert!(participants[0].self_video);
+        assert!(participants[0].self_stream);
+        assert!(participants[1].self_video);
+        assert!(!participants[1].self_stream);
+        // A member with neither flag carries both as false.
+        assert!(!participants[2].self_video);
+        assert!(!participants[2].self_stream);
+        // A partial update that omits the flags leaves them alone.
+        client
+            .account
+            .apply_dispatch(
+                "VOICE_STATE_UPDATE",
+                serde_json::json!({"guild_id":"1","user_id":"30","channel_id":"10","mute":true}),
+            )
+            .unwrap();
+        let participants = client.voice_states(1, 10);
+        assert!(participants[0].self_video);
+        assert!(participants[0].self_stream);
+        // An explicit false clears them.
+        client
+            .account
+            .apply_dispatch(
+                "VOICE_STATE_UPDATE",
+                serde_json::json!({"guild_id":"1","user_id":"30","channel_id":"10",
+                                   "self_video":false,"self_stream":false}),
+            )
+            .unwrap();
+        let participants = client.voice_states(1, 10);
+        assert!(!participants[0].self_video);
+        assert!(!participants[0].self_stream);
     }
     #[test]
     fn member_view_carries_server_mute_and_deafen() {
