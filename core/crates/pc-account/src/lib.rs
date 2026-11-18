@@ -177,6 +177,44 @@ pub struct GuildNotificationSettings {
     pub muted: Option<bool>,
     pub channel_overrides: BTreeMap<String, ChannelNotificationSettings>,
 }
+/// The account preferences the client can change. A field stays `None` until the
+/// gateway reports it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UserSettings {
+    pub theme: Option<String>,
+    pub locale: Option<String>,
+    pub message_display_compact: Option<bool>,
+    pub inline_attachment_media: Option<bool>,
+    pub render_embeds: Option<bool>,
+    pub gif_auto_play: Option<bool>,
+    pub animate_emoji: Option<bool>,
+}
+/// An omitted key leaves the stored preference alone and a supplied one overwrites it.
+/// A value of the wrong type is ignored rather than treated as a reset.
+fn user_settings(s: &mut AccountSnapshot, v: &Value) {
+    let settings = &mut s.user_settings;
+    if let Some(theme) = v.get("theme").and_then(Value::as_str) {
+        settings.theme = Some(theme.to_owned());
+    }
+    if let Some(locale) = v.get("locale").and_then(Value::as_str) {
+        settings.locale = Some(locale.to_owned());
+    }
+    if let Some(b) = v.get("message_display_compact").and_then(Value::as_bool) {
+        settings.message_display_compact = Some(b);
+    }
+    if let Some(b) = v.get("inline_attachment_media").and_then(Value::as_bool) {
+        settings.inline_attachment_media = Some(b);
+    }
+    if let Some(b) = v.get("render_embeds").and_then(Value::as_bool) {
+        settings.render_embeds = Some(b);
+    }
+    if let Some(b) = v.get("gif_auto_play").and_then(Value::as_bool) {
+        settings.gif_auto_play = Some(b);
+    }
+    if let Some(b) = v.get("animate_emoji").and_then(Value::as_bool) {
+        settings.animate_emoji = Some(b);
+    }
+}
 fn notification_fields(level: &mut Option<NotificationLevel>, muted: &mut Option<bool>, v: &Value) {
     if let Some(n) = v.get("message_notifications").and_then(Value::as_u64) {
         *level = Some(NotificationLevel::from_raw(n));
@@ -507,6 +545,8 @@ pub struct AccountSnapshot {
     pub guild_positions: Vec<String>,
     /// Applications the account has commands for, as received from the gateway.
     pub application_ids: BTreeSet<String>,
+    /// Account preferences as last reported by the gateway.
+    pub user_settings: UserSettings,
     // Retained verbatim for forward compatibility; no settings write-back is performed.
     pub settings_payloads: Vec<Vec<u8>>,
 }
@@ -552,6 +592,10 @@ impl AccountSnapshot {
     }
     pub fn current_user(&self) -> Option<&User> {
         self.current_user_id.as_deref().and_then(|id| self.user(id))
+    }
+    /// The account preferences as last reported by the gateway.
+    pub fn user_settings(&self) -> &UserSettings {
+        &self.user_settings
     }
     /// Application ids parsed and sorted ascending. Entries that do not parse as a
     /// snowflake are skipped rather than reported as zero.
@@ -1221,6 +1265,7 @@ fn custom_status(user: &mut User, v: &Value) {
     }
 }
 fn legacy(s: &mut AccountSnapshot, v: &Value) {
+    user_settings(s, v);
     if let Some(positions) = v.get("guild_positions").and_then(Value::as_array) {
         s.guild_positions = positions.iter().filter_map(string).collect();
     }
@@ -2302,6 +2347,134 @@ mod fidelity_tests {
             custom_status_pair(&state),
             Some((Some("shipping".to_owned()), Some("🚀".to_owned())))
         );
+    }
+
+    fn ready_with_user_settings(settings: Value) -> AccountState {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({"user": {"id": "1", "username": "me"}, "user_settings": settings}))
+            .unwrap();
+        state
+    }
+
+    #[test]
+    fn ready_carries_the_theme() {
+        let state = ready_with_user_settings(json!({"theme": "light"}));
+        assert_eq!(
+            state.snapshot().user_settings().theme.as_deref(),
+            Some("light")
+        );
+    }
+
+    #[test]
+    fn ready_carries_the_locale() {
+        let state = ready_with_user_settings(json!({"locale": "en-GB"}));
+        assert_eq!(
+            state.snapshot().user_settings().locale.as_deref(),
+            Some("en-GB")
+        );
+    }
+
+    #[test]
+    fn ready_carries_compact_messages() {
+        let state = ready_with_user_settings(json!({"message_display_compact": true}));
+        assert_eq!(
+            state.snapshot().user_settings().message_display_compact,
+            Some(true)
+        );
+    }
+
+    #[test]
+    fn ready_carries_inline_attachment_media() {
+        let state = ready_with_user_settings(json!({"inline_attachment_media": false}));
+        assert_eq!(
+            state.snapshot().user_settings().inline_attachment_media,
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn ready_carries_render_embeds() {
+        let state = ready_with_user_settings(json!({"render_embeds": true}));
+        assert_eq!(state.snapshot().user_settings().render_embeds, Some(true));
+    }
+
+    #[test]
+    fn ready_carries_gif_auto_play() {
+        let state = ready_with_user_settings(json!({"gif_auto_play": false}));
+        assert_eq!(state.snapshot().user_settings().gif_auto_play, Some(false));
+    }
+
+    #[test]
+    fn ready_carries_animate_emoji() {
+        let state = ready_with_user_settings(json!({"animate_emoji": true}));
+        assert_eq!(state.snapshot().user_settings().animate_emoji, Some(true));
+    }
+
+    #[test]
+    fn settings_update_overwrites_only_the_supplied_preferences() {
+        let state = ready_with_user_settings(json!({
+            "theme": "dark",
+            "locale": "en-US",
+            "message_display_compact": false,
+            "inline_attachment_media": true,
+            "render_embeds": true,
+            "gif_auto_play": true,
+            "animate_emoji": true
+        }));
+        state
+            .apply_dispatch(
+                "USER_SETTINGS_UPDATE",
+                json!({"theme": "light", "message_display_compact": true}),
+            )
+            .unwrap();
+        let snapshot = state.snapshot();
+        let settings = snapshot.user_settings();
+        assert_eq!(settings.theme.as_deref(), Some("light"));
+        assert_eq!(settings.message_display_compact, Some(true));
+        assert_eq!(settings.locale.as_deref(), Some("en-US"));
+        assert_eq!(settings.inline_attachment_media, Some(true));
+        assert_eq!(settings.render_embeds, Some(true));
+        assert_eq!(settings.gif_auto_play, Some(true));
+        assert_eq!(settings.animate_emoji, Some(true));
+    }
+
+    #[test]
+    fn malformed_preferences_keep_the_stored_values() {
+        let state = ready_with_user_settings(json!({
+            "theme": "dark",
+            "locale": "en-US",
+            "message_display_compact": true,
+            "inline_attachment_media": false,
+            "render_embeds": true,
+            "gif_auto_play": false,
+            "animate_emoji": true
+        }));
+        for payload in [
+            json!({
+                "theme": 4,
+                "locale": ["en-US"],
+                "message_display_compact": "yes",
+                "inline_attachment_media": null,
+                "render_embeds": 1,
+                "gif_auto_play": "false",
+                "animate_emoji": {}
+            }),
+            json!({"theme": null, "locale": null}),
+        ] {
+            state
+                .apply_dispatch("USER_SETTINGS_UPDATE", payload)
+                .unwrap();
+        }
+        let snapshot = state.snapshot();
+        let settings = snapshot.user_settings();
+        assert_eq!(settings.theme.as_deref(), Some("dark"));
+        assert_eq!(settings.locale.as_deref(), Some("en-US"));
+        assert_eq!(settings.message_display_compact, Some(true));
+        assert_eq!(settings.inline_attachment_media, Some(false));
+        assert_eq!(settings.render_embeds, Some(true));
+        assert_eq!(settings.gif_auto_play, Some(false));
+        assert_eq!(settings.animate_emoji, Some(true));
     }
 
     #[test]

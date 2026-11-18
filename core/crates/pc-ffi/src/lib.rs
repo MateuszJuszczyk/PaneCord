@@ -4914,6 +4914,31 @@ pub struct AccountProjection {
     pub private_channels: Vec<AccountChannel>,
     /// Applications the account has commands for, sorted ascending.
     pub application_ids: Vec<u64>,
+    /// Account preferences as last reported by the gateway.
+    pub settings: UserSettingsView,
+}
+/// The account preferences the client can change. A field is `None` until the gateway
+/// reports it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Record)]
+pub struct UserSettingsView {
+    pub theme: Option<String>,
+    pub locale: Option<String>,
+    pub message_display_compact: Option<bool>,
+    pub inline_attachment_media: Option<bool>,
+    pub render_embeds: Option<bool>,
+    pub gif_auto_play: Option<bool>,
+    pub animate_emoji: Option<bool>,
+}
+fn project_user_settings(settings: &pc_account::UserSettings) -> UserSettingsView {
+    UserSettingsView {
+        theme: settings.theme.clone(),
+        locale: settings.locale.clone(),
+        message_display_compact: settings.message_display_compact,
+        inline_attachment_media: settings.inline_attachment_media,
+        render_embeds: settings.render_embeds,
+        gif_auto_play: settings.gif_auto_play,
+        animate_emoji: settings.animate_emoji,
+    }
 }
 fn project_account(snapshot: &pc_account::AccountSnapshot) -> AccountProjection {
     let guilds =
@@ -4990,6 +5015,7 @@ fn project_account(snapshot: &pc_account::AccountSnapshot) -> AccountProjection 
         folders,
         private_channels,
         application_ids: snapshot.application_ids(),
+        settings: project_user_settings(snapshot.user_settings()),
     }
 }
 
@@ -7276,6 +7302,37 @@ mod tests {
             .unwrap();
         let snapshot = project_account(&state.snapshot());
         assert_eq!(snapshot.application_ids, vec![5, 7, 9]);
+    }
+    #[test]
+    fn account_projection_carries_the_user_settings() {
+        let state = pc_account::AccountState::default();
+        state
+            .apply_ready(serde_json::json!({
+                "user": {"id": "1"},
+                "user_settings": {
+                    "theme": "light",
+                    "locale": "en-GB",
+                    "message_display_compact": true,
+                    "inline_attachment_media": false,
+                    "render_embeds": true,
+                    "gif_auto_play": false,
+                    "animate_emoji": true
+                }
+            }))
+            .unwrap();
+        let snapshot = project_account(&state.snapshot());
+        assert_eq!(
+            snapshot.settings,
+            UserSettingsView {
+                theme: Some("light".into()),
+                locale: Some("en-GB".into()),
+                message_display_compact: Some(true),
+                inline_attachment_media: Some(false),
+                render_embeds: Some(true),
+                gif_auto_play: Some(false),
+                animate_emoji: Some(true),
+            }
+        );
     }
     #[test]
     fn activity_projection_carries_every_rich_presence_field() {

@@ -19,6 +19,8 @@ public protocol DiscordClientService: Sendable {
     func modifyCurrentUser(username: String?, globalName: String?, avatar: String?, clearAvatar: Bool) async throws -> User
     /// Modify only the supplied account settings.
     func modifyUserSettings(_ patch: AccountSettingsPatch) async throws
+    /// The account preferences the core projects, or nil when it reports none.
+    func userSettings() async -> UserSettings?
     func guilds() async throws -> [GuildNode]
     func channelVisibilities(guild: Snowflake) async -> [Snowflake: ChannelVisibilityState]
     /// Channels where the current user may delete other members' messages.
@@ -222,6 +224,7 @@ public extension DiscordClientService {
     func setChannelPermissionOverwrite(channel: Snowflake, target: Snowflake, isRole: Bool, allow: UInt64, deny: UInt64) async throws { throw MessageSearchError.notImplemented }
     func deleteChannelPermissionOverwrite(channel: Snowflake, target: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func accountPresentation() async -> AccountPresentation? { nil }
+    func userSettings() async -> UserSettings? { nil }
     func knownUsers(ids: [Snowflake]) async -> [User] { [] }
     var loadsChannelsOnDemand: Bool { false }
     var supportsReadStates: Bool { false }

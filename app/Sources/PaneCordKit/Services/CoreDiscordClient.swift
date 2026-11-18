@@ -45,6 +45,7 @@ public actor CoreDiscordClient: DiscordClientService {
         let snapshot = client.accountProjection()
         return AccountPresentation(user: snapshot.user.map(Self.user), guilds: Self.guilds(snapshot), privateChannels: Self.privateChannels(snapshot))
     }
+    public func userSettings() async -> UserSettings? { Self.userSettings(client.accountProjection()) }
     public func knownUsers(ids: [Snowflake]) async -> [User] { client.projectedUsers(ids: ids).map(Self.user) }
     nonisolated static func guilds(_ snapshot: AccountProjection) -> [GuildNode] {
         let guilds = Dictionary(uniqueKeysWithValues: snapshot.guilds.map {
@@ -1020,6 +1021,16 @@ extension CoreDiscordClient {
     /// dropped so a malformed payload cannot produce a request for application 0.
     nonisolated static func applicationIDs(_ snapshot: AccountProjection) -> [UInt64] {
         snapshot.applicationIds.filter { $0 != 0 }
+    }
+    /// The account preferences the core projected. A preference the core has not
+    /// reported stays nil rather than taking a default here.
+    nonisolated static func userSettings(_ snapshot: AccountProjection) -> UserSettings {
+        UserSettings(theme: snapshot.settings.theme, locale: snapshot.settings.locale,
+                     messageDisplayCompact: snapshot.settings.messageDisplayCompact,
+                     inlineAttachmentMedia: snapshot.settings.inlineAttachmentMedia,
+                     renderEmbeds: snapshot.settings.renderEmbeds,
+                     gifAutoPlay: snapshot.settings.gifAutoPlay,
+                     animateEmoji: snapshot.settings.animateEmoji)
     }
     /// Guild commands come first, so a guild command wins over a global command with the
     /// same id. The result is sorted by name so the composer shows a stable order.
