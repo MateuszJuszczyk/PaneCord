@@ -1189,6 +1189,11 @@ extension CoreDiscordClient {
         return try await client.invokeApplicationCommand(application: application, guild: guild, channel: channel,
                                                          command: command.id, optionsJson: Self.optionsJSON(options))
     }
+    /// The core owns the token and the REST client, and exposes no component interaction
+    /// endpoint yet, so this build cannot post one.
+    public func sendComponentInteraction(_ interaction: ComponentInteraction) async throws -> String {
+        throw DiscordServiceError.sendFailed("component interactions need a core endpoint")
+    }
     /// Every application the gateway has named a command for, ascending. A zero id is
     /// dropped so a malformed payload cannot produce a request for application 0.
     nonisolated static func applicationIDs(_ snapshot: AccountProjection) -> [UInt64] {

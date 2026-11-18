@@ -1334,6 +1334,22 @@ public final class AppModel {
         }
     }
 
+    /// Presses a button or picks a select option on a message and folds the answer into the
+    /// same notice a slash command produces.
+    public func sendComponentInteraction(_ interaction: ComponentInteraction) async {
+        guard interaction.channel != 0 else {
+            commandError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        do {
+            let body = try await service.sendComponentInteraction(interaction)
+            commandError = nil
+            applyInteractionResponse(body, channel: interaction.channel)
+        } catch {
+            commandError = ServiceErrorMessage.text(error)
+        }
+    }
+
     /// Dismisses the notice the user closed.
     public func dismissInteractionNotice() { interactionNotice = nil }
 

@@ -182,6 +182,9 @@ public protocol DiscordClientService: Sendable {
     func applicationCommands(guild: Snowflake?) async throws -> [ApplicationCommand]
     /// Invoke one command in a channel and return the interaction response body.
     func invokeApplicationCommand(_ command: ApplicationCommand, guild: Snowflake?, channel: Snowflake, options: [CommandOptionValue]) async throws -> String
+    /// Press a button or pick a select option on a message and return the interaction
+    /// response body.
+    func sendComponentInteraction(_ interaction: ComponentInteraction) async throws -> String
     /// Every place the account is signed in.
     func activeSessions() async throws -> [ActiveSession]
     /// End one signed-in session. The id is the hash the session list reports.
@@ -275,6 +278,7 @@ public extension DiscordClientService {
     func readStates(ids: [Snowflake]) async throws -> [ChannelReadState] { [] }
     func acknowledge(channel: Snowflake, message: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func activate(channel: Snowflake?) async {}
+    func sendComponentInteraction(_ interaction: ComponentInteraction) async throws -> String { throw MessageSearchError.notImplemented }
 }
 
 public extension DiscordClientService {
