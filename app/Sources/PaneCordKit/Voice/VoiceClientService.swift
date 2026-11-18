@@ -17,7 +17,9 @@ protocol VoiceClientService: Sendable {
     func setVoiceControls(muted: Bool, deafened: Bool) async throws
     func voiceState() async -> VoiceSessionState
     func submitVoicePCM(generation: UInt64, samples: [Int16]) async throws
-    func receiveVoicePCM(generation: UInt64) async -> [Int16]?
+    /// Per-speaker audio for one playout tick. An empty list means the call can no longer deliver
+    /// audio, matching the conditions under which the mixed path returned `nil`.
+    func receiveVoicePCM(generation: UInt64) async -> [VoiceUserAudioFrame]
     func voiceParticipants(guild: UInt64, channel: UInt64) async throws -> [VoiceParticipant]
 }
 
@@ -42,7 +44,9 @@ extension CoreDiscordClient: VoiceClientService {
     func submitVoicePCM(generation: UInt64, samples: [Int16]) async throws {
         try client.submitVoicePcm(generation: generation, samples: samples)
     }
-    func receiveVoicePCM(generation: UInt64) async -> [Int16]? {
-        await client.receiveVoicePcm(generation: generation)?.samples
+    func receiveVoicePCM(generation: UInt64) async -> [VoiceUserAudioFrame] {
+        await client.receiveVoicePcmPerUser(generation: generation).map {
+            VoiceUserAudioFrame(generation: $0.generation, userId: $0.userId, samples: $0.samples)
+        }
     }
 }

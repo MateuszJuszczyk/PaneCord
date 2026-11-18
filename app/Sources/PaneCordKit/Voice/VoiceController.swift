@@ -36,6 +36,8 @@ extension VoiceAudioEngine: VoiceAudioDevice {}
     @ObservationIgnored private let makeDeviceObserver: @MainActor (@escaping @Sendable () -> Void) -> any VoiceDeviceObserving
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let keyMonitor = PushToTalkKeyMonitor()
+    @ObservationIgnored private let mixer = VoiceMixer()
+    @ObservationIgnored private var userAudio = VoiceUserAudioSettings()
     @ObservationIgnored private var audio: (any VoiceAudioDevice)?
     @ObservationIgnored private var deviceHotPlug: (any VoiceDeviceObserving)?
     @ObservationIgnored private var inputMode: VoiceInputMode = .voiceActivity
@@ -51,6 +53,7 @@ extension VoiceAudioEngine: VoiceAudioDevice {}
     @ObservationIgnored private var guild: UInt64?
     @ObservationIgnored private var ticket = UUID()
     @ObservationIgnored nonisolated(unsafe) private var deviceObserver: NSObjectProtocol?
+    @ObservationIgnored nonisolated(unsafe) private var userAudioObserver: NSObjectProtocol?
 
     init(service: (any VoiceClientService)?,
          permission: @escaping @Sendable () async -> Bool = {
@@ -65,6 +68,7 @@ extension VoiceAudioEngine: VoiceAudioDevice {}
          defaults: UserDefaults = .standard) {
         self.service = service; self.permission = permission; self.makeAudio = makeAudio
         self.makeDeviceObserver = makeDeviceObserver; self.defaults = defaults
+        userAudio = VoiceUserAudioSettings.load(from: defaults)
         // A saved selection re-applies to the running engine; a disconnected call picks it up on start.
         deviceObserver = NotificationCenter.default.addObserver(forName: .voiceDeviceSettingsChanged,
                                                                 object: nil,
@@ -74,10 +78,20 @@ extension VoiceAudioEngine: VoiceAudioDevice {}
                 self?.applyInputMode()
             }
         }
+        // A changed per-user level applies to the next mixed tick of a running call.
+        userAudioObserver = NotificationCenter.default.addObserver(forName: .voiceUserAudioChanged,
+                                                                   object: nil,
+                                                                   queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.userAudio = VoiceUserAudioSettings.load(from: self.defaults)
+            }
+        }
     }
 
     deinit {
         if let deviceObserver { NotificationCenter.default.removeObserver(deviceObserver) }
+        if let userAudioObserver { NotificationCenter.default.removeObserver(userAudioObserver) }
     }
 
     func join(guild: UInt64, channel: UInt64, name: String) {
@@ -129,9 +143,15 @@ extension VoiceAudioEngine: VoiceAudioDevice {}
                             startDeviceHotPlug()
                             playbackTask = Task { [weak self] in
                                 while !Task.isCancelled {
-                                    guard let samples = await service.receiveVoicePCM(generation: generation) else { return }
+                                    let frames = await service.receiveVoicePCM(generation: generation)
                                     guard let self, self.ticket == id, !Task.isCancelled else { return }
-                                    if !self.deafened { self.audio?.enqueuePlayback(samples) }
+                                    // An empty list means the call can no longer deliver audio.
+                                    guard !frames.isEmpty else { return }
+                                    guard !self.deafened else { continue }
+                                    let mixed = self.mixer.mix(frames, generation: generation,
+                                                               settings: self.userAudio)
+                                    guard !mixed.isEmpty else { continue }
+                                    self.audio?.enqueuePlayback(mixed)
                                 }
                             }
                         }
