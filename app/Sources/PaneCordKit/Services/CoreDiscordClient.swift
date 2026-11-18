@@ -108,7 +108,8 @@ public actor CoreDiscordClient: DiscordClientService {
             case 4: kind = .category
             case 5: kind = .announcement
             case 15, 16: kind = .forum
-            case 2, 13: kind = .voice
+            case 2: kind = .voice
+            case 13: kind = .stage
             case 10, 11, 12: kind = .text // Stored separately; never a sidebar text channel.
             default: continue
             }
@@ -133,7 +134,8 @@ public actor CoreDiscordClient: DiscordClientService {
             case 4: kind = .category
             case 5: kind = .announcement
             case 15, 16: kind = .forum
-            case 2, 13: kind = .voice
+            case 2: kind = .voice
+            case 13: kind = .stage
             default: return nil
             }
             return Channel(id: c.id, guildID: guild, name: c.name, kind: kind, parentID: c.parentId, position: Int(c.position), topic: c.topic, slowmode: Int(c.slowmode))
@@ -565,6 +567,37 @@ extension CoreDiscordClient {
                              suppressed: $0.suppress ?? false)
         }
     }
+    public func stageInstance(channel: Snowflake) async throws -> StageInstance? {
+        guard channel != 0 else { throw DiscordServiceError.unknownChannel }
+        return try await client.stageInstance(channel: channel).map(Self.stageInstance)
+    }
+    public func startStage(channel: Snowflake, topic: String, privacyLevel: UInt8?, sendStartNotification: Bool?) async throws -> StageInstance {
+        guard channel != 0, StageInstance.validationFailure(topic: topic) == nil else {
+            throw DiscordServiceError.unknownChannel
+        }
+        return Self.stageInstance(try await client.createStageInstance(
+            channel: channel, topic: topic, privacyLevel: privacyLevel,
+            sendStartNotification: sendStartNotification))
+    }
+    public func modifyStage(channel: Snowflake, topic: String?, privacyLevel: UInt8?) async throws -> StageInstance {
+        guard channel != 0, topic != nil || privacyLevel != nil,
+              topic.map({ StageInstance.validationFailure(topic: $0) == nil }) ?? true else {
+            throw DiscordServiceError.unknownChannel
+        }
+        return Self.stageInstance(try await client.modifyStageInstance(
+            channel: channel, topic: topic, privacyLevel: privacyLevel))
+    }
+    public func endStage(channel: Snowflake) async throws {
+        guard channel != 0 else { throw DiscordServiceError.unknownChannel }
+        try await client.deleteStageInstance(channel: channel)
+    }
+    /// The core reports the privacy level as a raw number, so a level this build does not
+    /// know reads as guild-only.
+    nonisolated static func stageInstance(_ view: StageInstanceView) -> StageInstance {
+        StageInstance(id: view.id, channelID: view.channelId ?? 0, topic: view.topic,
+                      privacyLevel: StageInstance.PrivacyLevel(rawValue: view.privacyLevel) ?? .guildOnly,
+                      discoverableDisabled: view.discoverableDisabled)
+    }
 
     nonisolated static func isoString(_ date: Date) -> String {
         let formatter = ISO8601DateFormatter()
@@ -679,6 +712,7 @@ extension CoreDiscordClient {
         case .voice: 2
         case .category: 4
         case .announcement: 5
+        case .stage: 13
         case .forum: 15
         }
         let value = try await client.createGuildChannel(guild: guild, name: name, kind: wireKind, parent: parent, topic: topic)
@@ -849,9 +883,10 @@ extension CoreDiscordClient {
     nonisolated static func channelKind(_ kind: UInt8) -> ChannelKind? {
         switch kind {
         case 0: .text
-        case 2, 13: .voice
+        case 2: .voice
         case 4: .category
         case 5: .announcement
+        case 13: .stage
         case 15, 16: .forum
         default: nil
         }

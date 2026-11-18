@@ -522,6 +522,71 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     func mockLeaveVoice(channel: Snowflake, user: Snowflake) {
         voiceOccupancy[channel] = occupancy(channel).filter { $0.user != user }
     }
+    /// Stage mutations layered over the seeded world, so a start, edit or end stays
+    /// observable through `stageInstance`. An ended stage is remembered so the seeded
+    /// instance does not come back.
+    private var stageOverrides: [Snowflake: StageInstance] = [:]
+    private var endedStages: Set<Snowflake> = []
+    private var nextStageInstanceID: Snowflake = 0x0E7E_0000_0000_0100
+    private func isStageChannel(_ channel: Snowflake) -> Bool {
+        world.channels.values.contains { $0.contains { $0.id == channel && $0.kind == .stage } }
+    }
+    /// The first guild's stage channel starts live so the panel has something to show.
+    private func seededStageInstance(_ channel: Snowflake) -> StageInstance? {
+        guard let guild = world.nodes.flatMap(\.allGuilds).first?.id,
+              world.channels[guild]?.first(where: { $0.kind == .stage })?.id == channel else { return nil }
+        return StageInstance(id: channel &+ 0x0E7E, channelID: channel,
+                             topic: "Launch party", privacyLevel: .guildOnly)
+    }
+    private func liveStage(_ channel: Snowflake) -> StageInstance? {
+        if let override = stageOverrides[channel] { return override }
+        return endedStages.contains(channel) ? nil : seededStageInstance(channel)
+    }
+    public func stageInstance(channel: Snowflake) async throws -> StageInstance? {
+        try await delay()
+        guard channel != 0, isStageChannel(channel) else { throw DiscordServiceError.unknownChannel }
+        return liveStage(channel)
+    }
+    public func startStage(channel: Snowflake, topic: String, privacyLevel: UInt8?, sendStartNotification: Bool?) async throws -> StageInstance {
+        try await delay()
+        guard channel != 0, isStageChannel(channel) else { throw DiscordServiceError.unknownChannel }
+        guard StageInstance.validationFailure(topic: topic) == nil else {
+            throw DiscordServiceError.sendFailed("invalid stage topic")
+        }
+        if let privacyLevel, StageInstance.PrivacyLevel(rawValue: privacyLevel) == nil {
+            throw DiscordServiceError.sendFailed("invalid privacy level")
+        }
+        guard liveStage(channel) == nil else { throw DiscordServiceError.sendFailed("a stage is already live") }
+        nextStageInstanceID += 1
+        let instance = StageInstance(id: nextStageInstanceID, channelID: channel, topic: topic,
+                                     privacyLevel: privacyLevel.flatMap(StageInstance.PrivacyLevel.init(rawValue:)) ?? .guildOnly)
+        stageOverrides[channel] = instance
+        endedStages.remove(channel)
+        return instance
+    }
+    public func modifyStage(channel: Snowflake, topic: String?, privacyLevel: UInt8?) async throws -> StageInstance {
+        try await delay()
+        guard channel != 0, isStageChannel(channel) else { throw DiscordServiceError.unknownChannel }
+        guard topic != nil || privacyLevel != nil else { throw DiscordServiceError.sendFailed("empty stage patch") }
+        if let topic, StageInstance.validationFailure(topic: topic) != nil {
+            throw DiscordServiceError.sendFailed("invalid stage topic")
+        }
+        if let privacyLevel, StageInstance.PrivacyLevel(rawValue: privacyLevel) == nil {
+            throw DiscordServiceError.sendFailed("invalid privacy level")
+        }
+        guard var instance = liveStage(channel) else { throw DiscordServiceError.unknownChannel }
+        if let topic { instance.topic = topic }
+        if let level = privacyLevel.flatMap(StageInstance.PrivacyLevel.init(rawValue:)) { instance.privacyLevel = level }
+        stageOverrides[channel] = instance
+        return instance
+    }
+    public func endStage(channel: Snowflake) async throws {
+        try await delay()
+        guard channel != 0, isStageChannel(channel) else { throw DiscordServiceError.unknownChannel }
+        guard liveStage(channel) != nil else { throw DiscordServiceError.unknownChannel }
+        stageOverrides[channel] = nil
+        endedStages.insert(channel)
+    }
     public func banGuildMember(guild: Snowflake, user: Snowflake, deleteMessageSeconds: Int?) async throws { try await delay() }
     public func unbanGuildMember(guild: Snowflake, user: Snowflake) async throws { try await delay() }
     public func guildBans(guild: Snowflake, limit: Int, before: Snowflake?) async throws -> [GuildBan] {
@@ -1053,6 +1118,7 @@ extension MockDiscordClient {
                 ("Text Channels", [("general", .text), ("random", .text), ("help", .forum), ("showcase", .text), ("off-topic", .text)]),
                 ("Development", [("dev-chat", .text), ("code-review", .text), ("releases", .announcement)]),
                 ("Voice", [("Lounge", .voice), ("Pairing Room", .voice)]),
+                ("Stage", [("Town Hall", .stage)]),
             ]
             for guild in guilds {
                 var list: [Channel] = []
