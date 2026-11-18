@@ -61,6 +61,10 @@ public final class AppModel {
     public private(set) var memberLoadError: String?
     /// The last profile or account-settings failure, cleared by the next success.
     public private(set) var accountSettingsError: String?
+    /// Pinned message ids per channel, as last read from the service or confirmed by a mutation.
+    public private(set) var pinnedMessageIDs: [Snowflake: Set<Snowflake>] = [:]
+    /// The last pin or unpin failure, cleared by the next success.
+    public private(set) var pinError: String?
     public var scope: SidebarScope = .home
     public private(set) var selectedChannelID: Snowflake?
     public private(set) var navigationIntent = UUID()
@@ -575,6 +579,8 @@ public final class AppModel {
         projectedIDs = [:]
         visibilityByGuild = [:]
         manageableByGuild = [:]
+        pinnedMessageIDs = [:]
+        pinError = nil
         threads = [:]
         let resetScope = scope
         Task { await self.refreshChannelsAfterReset(scope: resetScope) }
@@ -993,16 +999,45 @@ public final class AppModel {
         }
     }
 
-    /// Pin or unpin one message. The pin list is refreshed from the server by the caller.
+    /// Re-reads one channel's pins and records them in the cache. Returns nil on failure.
     @discardableResult
-    public func setPin(_ message: Message, pinned: Bool) async -> Bool {
-        guard message.id != 0, message.channelID != 0 else { return false }
+    public func refreshPins(channel: Snowflake) async -> [Message]? {
+        guard channel != 0 else { return nil }
         do {
-            try await service.setPin(channel: message.channelID, message: message.id, pinned: pinned)
-            return true
+            let pins = try await service.pins(channel: channel)
+            let ids = Set(pins.map(\.id))
+            pinnedMessageIDs[channel] = ids
+            timelines[channel]?.applyPinState(ids)
+            pinError = nil
+            return pins
         } catch {
-            loadError = ServiceErrorMessage.text(error)
-            return false
+            pinError = ServiceErrorMessage.text(error)
+            return nil
+        }
+    }
+
+    /// Pin or unpin one message, then fold the confirmed state into the cache.
+    public func setPinned(_ message: Message, pinned: Bool) async {
+        guard message.id != 0, message.channelID != 0 else {
+            pinError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        let channel = message.channelID
+        let cached = pinnedMessageIDs[channel] != nil
+        do {
+            try await service.setPin(channel: channel, message: message.id, pinned: pinned)
+            pinError = nil
+            if cached, let pins = try? await service.pins(channel: channel) {
+                let ids = Set(pins.map(\.id))
+                pinnedMessageIDs[channel] = ids
+                timelines[channel]?.applyPinState(ids)
+            } else {
+                if pinned { pinnedMessageIDs[channel, default: []].insert(message.id) }
+                else { pinnedMessageIDs[channel, default: []].remove(message.id) }
+                timelines[channel]?.setPinned(id: message.id, pinned: pinned)
+            }
+        } catch {
+            pinError = ServiceErrorMessage.text(error)
         }
     }
 

@@ -32,6 +32,8 @@ final class RowActions {
     var createThread: ((Message) -> Void)?
     var canCreateThread: (Message) -> Bool = { _ in false }
     var pin: ((Message, Bool) -> Void)?
+    /// Whether the current user may pin or unpin messages in this channel.
+    var canPin: (Message) -> Bool = { _ in false }
     var forward: ((Message) -> Void)?
     var canForward: (Message) -> Bool = { _ in true }
     /// Whether the current user may delete another member's message here.
@@ -139,8 +141,8 @@ private struct MessageRow: View {
                 Button(message.pinned ? "Unpin Message" : "Pin Message", systemImage: message.pinned ? "pin.slash" : "pin") {
                     actions?.pin?(message, !message.pinned)
                 }
-                .disabled(actions?.pin == nil)
-                .help(actions?.pin == nil ? "Not available in this view" : "")
+                .disabled(actions?.pin == nil || actions?.canPin(message) != true)
+                .help(actions?.pin == nil || actions?.canPin(message) != true ? "Not available in this view" : "")
                 Button("Forward", systemImage: "arrowshape.turn.up.right") { actions?.forward?(message) }
                     .disabled(actions == nil || actions?.canForward(message) != true)
                     .help(actions == nil ? "Not available in this view" : "")
