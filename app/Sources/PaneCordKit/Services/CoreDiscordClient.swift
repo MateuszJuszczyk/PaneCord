@@ -729,6 +729,42 @@ extension CoreDiscordClient {
     public func sendSticker(channel: Snowflake, sticker: Snowflake, nonce: String) async throws -> Message {
         Self.message(try await client.sendSticker(channel: channel, sticker: sticker, nonce: nonce))
     }
+    public func automodRules(guild: Snowflake) async throws -> [AutoModRule] {
+        guard guild != 0 else { throw DiscordServiceError.unknownChannel }
+        return try await client.automodRules(guild: guild).map(Self.autoModRule)
+    }
+    public func modifyAutomodRule(guild: Snowflake, rule: Snowflake, enabled: Bool?, name: String?) async throws -> AutoModRule {
+        guard guild != 0, rule != 0, enabled != nil || name != nil else { throw DiscordServiceError.unknownChannel }
+        return Self.autoModRule(try await client.modifyAutomodRule(guild: guild, rule: rule, enabled: enabled, name: name))
+    }
+    public func deleteAutomodRule(guild: Snowflake, rule: Snowflake) async throws {
+        guard guild != 0, rule != 0 else { throw DiscordServiceError.unknownChannel }
+        try await client.deleteAutomodRule(guild: guild, rule: rule)
+    }
+    /// The core reports trigger and action kinds as raw numbers, so a kind this build does
+    /// not know projects as `unknown` instead of failing the whole list.
+    nonisolated static func autoModRule(_ view: AutoModRuleView) -> AutoModRule {
+        AutoModRule(
+            id: view.id,
+            name: view.name,
+            enabled: view.enabled,
+            eventType: AutoModRule.EventType(rawValue: view.eventType) ?? .unknown,
+            triggerType: AutoModRule.TriggerType(rawValue: view.triggerType) ?? .unknown,
+            keywordCount: view.triggerMetadata.keywordFilter.count + view.triggerMetadata.regexPatterns.count
+                + view.triggerMetadata.presets.count,
+            mentionLimit: view.triggerMetadata.mentionTotalLimit.map { Int(clamping: $0) },
+            actionTitles: view.actions.map { Self.autoModActionTitle($0.kind) },
+            exemptRoleCount: view.exemptRoles.count,
+            exemptChannelCount: view.exemptChannels.count)
+    }
+    nonisolated static func autoModActionTitle(_ kind: UInt8) -> String {
+        switch kind {
+        case 1: "Block message"
+        case 2: "Send alert"
+        case 3: "Timeout"
+        default: "Unknown action"
+        }
+    }
     nonisolated static func channelKind(_ kind: UInt8) -> ChannelKind? {
         switch kind {
         case 0: .text

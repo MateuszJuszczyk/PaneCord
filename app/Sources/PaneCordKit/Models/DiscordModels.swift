@@ -506,6 +506,85 @@ public struct Sticker: Hashable, Sendable, Identifiable {
     }
 }
 
+/// One guild AutoModeration rule, projected for the rules sheet. The core's FFI record
+/// stays behind the service boundary.
+public struct AutoModRule: Identifiable, Hashable, Sendable {
+    /// What fires the rule.
+    public enum EventType: UInt8, Sendable {
+        case messageSend = 1
+        case memberUpdate = 2
+        /// A kind this build does not know, so an unknown rule still lists.
+        case unknown = 0
+
+        public var title: String {
+            switch self {
+            case .messageSend: "Message sent"
+            case .memberUpdate: "Member updated"
+            case .unknown: "Unknown event"
+            }
+        }
+    }
+
+    /// What the rule matches.
+    public enum TriggerType: UInt8, Sendable {
+        case keyword = 1
+        case spam = 3
+        case keywordPreset = 4
+        case mentionSpam = 5
+        case memberProfile = 6
+        /// A kind this build does not know, so an unknown rule still lists.
+        case unknown = 0
+
+        public var title: String {
+            switch self {
+            case .keyword: "Keyword"
+            case .spam: "Spam"
+            case .keywordPreset: "Keyword preset"
+            case .mentionSpam: "Mention spam"
+            case .memberProfile: "Member profile"
+            case .unknown: "Unknown trigger"
+            }
+        }
+    }
+
+    public var id: Snowflake
+    public var name: String
+    public var enabled: Bool
+    public var eventType: EventType
+    public var triggerType: TriggerType
+    /// How many keyword, regex or preset entries the trigger carries.
+    public var keywordCount: Int
+    /// The mention cap a mention-spam rule enforces, nil for every other trigger.
+    public var mentionLimit: Int?
+    /// One title per action, in the order the core reported them.
+    public var actionTitles: [String]
+    public var exemptRoleCount: Int
+    public var exemptChannelCount: Int
+
+    public init(id: Snowflake, name: String, enabled: Bool, eventType: EventType, triggerType: TriggerType,
+                keywordCount: Int = 0, mentionLimit: Int? = nil, actionTitles: [String] = [],
+                exemptRoleCount: Int = 0, exemptChannelCount: Int = 0) {
+        self.id = id; self.name = name; self.enabled = enabled
+        self.eventType = eventType; self.triggerType = triggerType
+        self.keywordCount = keywordCount; self.mentionLimit = mentionLimit
+        self.actionTitles = actionTitles
+        self.exemptRoleCount = exemptRoleCount; self.exemptChannelCount = exemptChannelCount
+    }
+
+    /// "3 keywords · Block message · 2 exempt roles", skipping the parts that do not apply.
+    public var summary: String {
+        var parts: [String] = []
+        if keywordCount > 0 { parts.append("\(keywordCount) keyword\(keywordCount == 1 ? "" : "s")") }
+        if let mentionLimit { parts.append("\(mentionLimit) mention limit") }
+        parts.append(contentsOf: actionTitles)
+        if exemptRoleCount > 0 { parts.append("\(exemptRoleCount) exempt role\(exemptRoleCount == 1 ? "" : "s")") }
+        if exemptChannelCount > 0 {
+            parts.append("\(exemptChannelCount) exempt channel\(exemptChannelCount == 1 ? "" : "s")")
+        }
+        return parts.joined(separator: " · ")
+    }
+}
+
 public struct ReplyPreview: Hashable, Sendable {
     public enum State: Hashable, Sendable { case present, deleted, unknown }
     public var messageID: Snowflake

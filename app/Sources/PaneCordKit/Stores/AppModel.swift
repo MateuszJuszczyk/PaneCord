@@ -65,6 +65,10 @@ public final class AppModel {
     public private(set) var pinnedMessageIDs: [Snowflake: Set<Snowflake>] = [:]
     /// The last pin or unpin failure, cleared by the next success.
     public private(set) var pinError: String?
+    /// AutoModeration rules per guild, as last read or confirmed by a mutation.
+    public private(set) var autoModRulesByGuild: [Snowflake: [AutoModRule]] = [:]
+    /// The last AutoModeration failure, cleared by the next success.
+    public private(set) var autoModError: String?
     public var scope: SidebarScope = .home
     public private(set) var selectedChannelID: Snowflake?
     public private(set) var navigationIntent = UUID()
@@ -521,6 +525,66 @@ public final class AppModel {
         (rolesByGuild[guild] ?? []).filter { $0.id != guild && !$0.isManaged }
     }
 
+    /// Reads one guild's AutoModeration rules and caches them. The sheet calls this on every
+    /// open, so a rule changed elsewhere shows up instead of a stale list.
+    public func loadAutoModRules(guild: Snowflake) async {
+        guard guild != 0 else {
+            autoModError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        do {
+            autoModRulesByGuild[guild] = try await service.automodRules(guild: guild)
+            autoModError = nil
+        } catch {
+            autoModError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    public func setAutoModRuleEnabled(_ rule: Snowflake, enabled: Bool) async {
+        await modifyAutoModRule(rule, enabled: enabled, name: nil)
+    }
+
+    public func renameAutoModRule(_ rule: Snowflake, name: String) async {
+        await modifyAutoModRule(rule, enabled: nil, name: name)
+    }
+
+    public func deleteAutoModRule(_ rule: Snowflake) async {
+        guard let guild = autoModGuild(owning: rule) else {
+            autoModError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        do {
+            try await service.deleteAutomodRule(guild: guild, rule: rule)
+            autoModError = nil
+            autoModRulesByGuild[guild]?.removeAll { $0.id == rule }
+        } catch {
+            autoModError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    private func modifyAutoModRule(_ rule: Snowflake, enabled: Bool?, name: String?) async {
+        guard let guild = autoModGuild(owning: rule) else {
+            autoModError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        do {
+            let updated = try await service.modifyAutomodRule(guild: guild, rule: rule, enabled: enabled, name: name)
+            autoModError = nil
+            guard var list = autoModRulesByGuild[guild] else { return }
+            if let index = list.firstIndex(where: { $0.id == updated.id }) { list[index] = updated }
+            else { list.append(updated) }
+            autoModRulesByGuild[guild] = list
+        } catch {
+            autoModError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// The guild whose cached rule list holds `rule`, so a mutation targets the guild the
+    /// sheet was opened for even after the sidebar scope moved on.
+    private func autoModGuild(owning rule: Snowflake) -> Snowflake? {
+        autoModRulesByGuild.first { $0.value.contains { $0.id == rule } }?.key
+    }
+
     /// Categories in order, each with its visible children. Uncategorized channels use a nil category.
     public func sidebarSections(guild: Snowflake) -> [(category: Channel?, channels: [Channel])] {
         let all = (channelsByGuild[guild] ?? []).sorted { $0.position < $1.position }
@@ -581,6 +645,8 @@ public final class AppModel {
         manageableByGuild = [:]
         pinnedMessageIDs = [:]
         pinError = nil
+        autoModRulesByGuild = [:]
+        autoModError = nil
         threads = [:]
         let resetScope = scope
         Task { await self.refreshChannelsAfterReset(scope: resetScope) }
