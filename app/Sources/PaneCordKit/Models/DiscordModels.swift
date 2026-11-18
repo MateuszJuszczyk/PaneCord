@@ -743,6 +743,43 @@ public struct DiscoveryGuild: Identifiable, Hashable, Sendable {
     }
 }
 
+/// One guild template, projected from the core's record. The role and channel lists stay
+/// serialized JSON because the app never interprets them.
+public struct GuildTemplate: Hashable, Sendable {
+    public var code: String
+    public var name: String
+    public var description: String?
+    /// How many servers have been created from this template.
+    public var usageCount: Int
+    public var creatorID: Snowflake
+    /// Nil when the core reported a creation time this build cannot parse.
+    public var createdAt: Date?
+    /// The creation timestamp exactly as the core reported it, shown when `createdAt` is nil.
+    public var rawCreatedAt: String
+    /// The guild the template was made from.
+    public var sourceGuildID: Snowflake
+    /// Whether the template has unsynced changes. A flag the core does not report reads as false.
+    public var isDirty: Bool
+    public var rolesJSON: String
+    public var channelsJSON: String
+
+    public init(code: String, name: String, description: String? = nil, usageCount: Int = 0,
+                creatorID: Snowflake = 0, createdAt: Date? = nil, rawCreatedAt: String = "",
+                sourceGuildID: Snowflake = 0, isDirty: Bool = false,
+                rolesJSON: String = "[]", channelsJSON: String = "[]") {
+        self.code = code; self.name = name; self.description = description
+        self.usageCount = usageCount; self.creatorID = creatorID
+        self.createdAt = createdAt; self.rawCreatedAt = rawCreatedAt
+        self.sourceGuildID = sourceGuildID; self.isDirty = isDirty
+        self.rolesJSON = rolesJSON; self.channelsJSON = channelsJSON
+    }
+
+    /// "1 use" or "12 uses", so the row reads as a sentence.
+    public var usageText: String {
+        usageCount == 1 ? "1 use" : "\(usageCount.formatted()) uses"
+    }
+}
+
 public struct ReplyPreview: Hashable, Sendable {
     public enum State: Hashable, Sendable { case present, deleted, unknown }
     public var messageID: Snowflake

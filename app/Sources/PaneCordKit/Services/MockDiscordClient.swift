@@ -23,6 +23,8 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     private var friendOverrides: [Snowflake: UInt64] = [:]
     private var removedFriends: Set<Snowflake> = []
     private var groupDMs: [PrivateChannel] = []
+    /// Guilds created from a template, appended to the seeded rail so a create is observable.
+    private var createdGuilds: [Guild] = []
     private var presenceOverride: PresenceStatus?
     private var customStatusOverride: String?
     private var profileOverride: ProfileOverride?
@@ -117,7 +119,7 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
                      gifAutoPlay: accountSettings.gifAutoPlay,
                      animateEmoji: accountSettings.animateEmoji)
     }
-    public func guilds() async throws -> [GuildNode] { try await delay(); return world.nodes }
+    public func guilds() async throws -> [GuildNode] { try await delay(); return world.nodes + createdGuilds.map(GuildNode.guild) }
 
     public func channels(guild: Snowflake) async throws -> [Channel] {
         try await delay()
@@ -1268,6 +1270,63 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         try await delay()
         guard guild != 0, world.channels[guild] != nil else { throw DiscordServiceError.unknownChannel }
         return guild == world.nodes.flatMap(\.allGuilds).first?.id
+    }
+
+    /// Deterministic per-guild templates. Only the first guild has any, so the sheet's empty
+    /// state is reachable.
+    private static let mockTemplateSpecs: [(code: String, name: String, description: String, uses: UInt64)] = [
+        ("community", "Community Hub", "Announcements, rules and a general chat.", 1_284),
+        ("project", "Project Team", "A private space for a small team.", 96),
+        ("study", "Study Group", "Weekly sessions and a shared reading list.", 7),
+    ]
+
+    /// A guild the mock knows about: one of the seeded guilds or one created from a template.
+    private func guildExists(_ guild: Snowflake) -> Bool {
+        world.channels[guild] != nil || createdGuilds.contains { $0.id == guild }
+    }
+
+    private func templates(guild: Snowflake) -> [GuildTemplate] {
+        guard guild == world.nodes.flatMap(\.allGuilds).first?.id else { return [] }
+        return Self.mockTemplateSpecs.enumerated().map { index, spec in
+            let created = now.addingTimeInterval(-Double(index + 1) * 86_400)
+            return GuildTemplate(
+                code: spec.code, name: spec.name, description: spec.description,
+                usageCount: Int(clamping: spec.uses), creatorID: world.me.id,
+                createdAt: created, rawCreatedAt: ISO8601DateFormatter().string(from: created),
+                sourceGuildID: guild, isDirty: false)
+        }
+    }
+
+    public func guildTemplates(guild: Snowflake) async throws -> [GuildTemplate] {
+        try await delay()
+        guard guild != 0, guildExists(guild) else { throw DiscordServiceError.unknownChannel }
+        return templates(guild: guild)
+    }
+
+    public func guildTemplate(code: String) async throws -> GuildTemplate {
+        try await delay()
+        guard !code.isEmpty,
+              let template = world.nodes.flatMap(\.allGuilds)
+                  .flatMap({ templates(guild: $0.id) })
+                  .first(where: { $0.code == code }) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        return template
+    }
+
+    /// A code the mock does not seed is rejected, so a failed create leaves the rail alone.
+    public func createGuildFromTemplate(code: String, name: String, icon: String?) async throws -> Snowflake {
+        try await delay()
+        guard !code.isEmpty, !name.isEmpty,
+              world.nodes.flatMap(\.allGuilds).contains(where: { guild in
+                  templates(guild: guild.id).contains { $0.code == code }
+              }) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        let id = 0x7E30_0000_0000_0000 &+ Snowflake(createdGuilds.count + 1)
+        createdGuilds.append(Guild(id: id, name: name, iconHue: 0,
+                                   iconURL: icon.flatMap(URL.init(string:))))
+        return id
     }
 
     public func guildDiscoveryCategories(guild: Snowflake) async throws -> [DiscoveryCategory] {

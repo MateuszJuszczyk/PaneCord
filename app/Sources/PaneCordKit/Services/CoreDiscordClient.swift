@@ -952,6 +952,33 @@ extension CoreDiscordClient {
         guard guild != 0 else { throw DiscordServiceError.unknownChannel }
         return try await client.guildDiscoveryValid(guild: guild)
     }
+    public func guildTemplate(code: String) async throws -> GuildTemplate {
+        guard !code.isEmpty else { throw DiscordServiceError.unknownChannel }
+        return Self.guildTemplate(try await client.guildTemplate(code: code))
+    }
+    public func guildTemplates(guild: Snowflake) async throws -> [GuildTemplate] {
+        guard guild != 0 else { throw DiscordServiceError.unknownChannel }
+        return try await client.guildTemplates(guild: guild).map(Self.guildTemplate)
+    }
+    public func createGuildFromTemplate(code: String, name: String, icon: String?) async throws -> Snowflake {
+        guard !code.isEmpty, !name.isEmpty else { throw DiscordServiceError.unknownChannel }
+        return try await client.createGuildFromTemplate(code: code, name: name, icon: icon)
+    }
+    /// The role and channel lists travel as the core's JSON, which the app never reads.
+    nonisolated static func guildTemplate(_ view: GuildTemplateView) -> GuildTemplate {
+        GuildTemplate(
+            code: view.code,
+            name: view.name,
+            description: view.description,
+            usageCount: Int(clamping: view.usageCount),
+            creatorID: view.creatorId,
+            createdAt: Self.isoDate(view.createdAt),
+            rawCreatedAt: view.createdAt,
+            sourceGuildID: view.sourceGuildId,
+            isDirty: view.isDirty ?? false,
+            rolesJSON: view.rolesJson,
+            channelsJSON: view.channelsJson)
+    }
     /// The core reports status and entity type as raw numbers, so a kind this build does
     /// not know projects as `unknown` instead of failing the whole list.
     nonisolated static func scheduledEvent(_ view: ScheduledEventView) -> ScheduledEvent {

@@ -144,6 +144,12 @@ public protocol DiscordClientService: Sendable {
     func welcomeScreen(guild: Snowflake) async throws -> WelcomeScreen
     /// Replace the guild's welcome screen. An empty description and no channels disables it.
     func modifyWelcomeScreen(guild: Snowflake, description: String?, channels: [WelcomeChannel], enabled: Bool) async throws -> WelcomeScreen
+    /// One guild template by its code.
+    func guildTemplate(code: String) async throws -> GuildTemplate
+    /// Every template the guild has.
+    func guildTemplates(guild: Snowflake) async throws -> [GuildTemplate]
+    /// Create a guild from a template. Returns the new guild's id.
+    func createGuildFromTemplate(code: String, name: String, icon: String?) async throws -> Snowflake
     /// The guild's discovery metadata, or nil when the guild is not discoverable.
     func guildDiscovery(guild: Snowflake) async throws -> GuildDiscovery?
     /// The discovery categories the guild is listed under.
@@ -418,6 +424,9 @@ public extension DiscordClientService {
     func welcomeScreen(guild: Snowflake) async throws -> WelcomeScreen { throw MessageSearchError.notImplemented }
     func modifyWelcomeScreen(guild: Snowflake, description: String?, channels: [WelcomeChannel], enabled: Bool) async throws -> WelcomeScreen { throw MessageSearchError.notImplemented }
     func guildDiscovery(guild: Snowflake) async throws -> GuildDiscovery? { throw MessageSearchError.notImplemented }
+    func guildTemplate(code: String) async throws -> GuildTemplate { throw MessageSearchError.notImplemented }
+    func guildTemplates(guild: Snowflake) async throws -> [GuildTemplate] { throw MessageSearchError.notImplemented }
+    func createGuildFromTemplate(code: String, name: String, icon: String?) async throws -> Snowflake { throw MessageSearchError.notImplemented }
     func guildDiscoveryCategories(guild: Snowflake) async throws -> [DiscoveryCategory] { throw MessageSearchError.notImplemented }
     func discoveryGuilds(category: Snowflake, offset: Int?, limit: Int?) async throws -> [DiscoveryGuild] { throw MessageSearchError.notImplemented }
     func guildDiscoveryValid(guild: Snowflake) async throws -> Bool { throw MessageSearchError.notImplemented }
