@@ -19,7 +19,8 @@ let package = Package(
     ],
     dependencies: [.package(path: "PaneCordCore")],
     targets: [
-        .target(name: "PaneCordKit", dependencies: [.product(name: "PaneCordCore", package: "PaneCordCore")]),
+        .target(name: "PaneCordKit", dependencies: [.product(name: "PaneCordCore", package: "PaneCordCore")],
+                resources: [.process("Resources")]),
         .executableTarget(name: "PaneCord", dependencies: ["PaneCordKit"]),
         .testTarget(name: "PaneCordKitTests", dependencies: ["PaneCordKit"], swiftSettings: testSettings),
     ],
