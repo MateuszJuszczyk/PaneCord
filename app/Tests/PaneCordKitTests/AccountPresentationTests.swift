@@ -8,7 +8,8 @@ import Testing
         AccountGuild(id: 1, name: "One", iconUrl: "https://cdn.discordapp.com/icons/1/hash.webp"),
         AccountGuild(id: 2, name: "Two", iconUrl: nil), AccountGuild(id: 3, name: "Three", iconUrl: nil)
     ], folders: [AccountFolder(id: nil, name: nil, color: nil, guildIds: [2]),
-                 AccountFolder(id: 90, name: "Saved folder", color: 0x334455, guildIds: [3, 1])], privateChannels: [])
+                 AccountFolder(id: 90, name: "Saved folder", color: 0x334455, guildIds: [3, 1])], privateChannels: [],
+       applicationIds: [])
     let nodes = CoreDiscordClient.guilds(snapshot)
     #expect(nodes.map(\.id) == [2, 90])
     guard case .folder(let folder) = nodes[1] else { Issue.record("Missing saved folder"); return }
@@ -23,6 +24,13 @@ import Testing
     let active = AccountUser(id: 1, username: "friend", displayName: "Friend", bot: false, avatarUrl: nil, status: "dnd", activities: ["Playing a game"], activityViews: [])
     #expect(CoreDiscordClient.user(active).status == .dnd)
     #expect(CoreDiscordClient.user(active).activities == ["Playing a game"])
+}
+@Test func applicationIDsComeFromTheProjectionAndDropZero() {
+    let snapshot = AccountProjection(user: nil, guilds: [], folders: [], privateChannels: [],
+                                     applicationIds: [7, 0, 3])
+    #expect(CoreDiscordClient.applicationIDs(snapshot) == [7, 0, 3].filter { $0 != 0 })
+    #expect(CoreDiscordClient.applicationIDs(AccountProjection(user: nil, guilds: [], folders: [],
+                                                               privateChannels: [], applicationIds: [])).isEmpty)
 }
 @Test func mediaRejectsUnexpectedHostsAndCredentials() {
     for value in ["http://cdn.discordapp.com/a.png", "https://cdn.discordapp.com.evil.test/a.png", "https://user@cdn.discordapp.com/a.png", "https://cdn.discordapp.com:8443/a.png", "file:///tmp/image.png"] {

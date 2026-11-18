@@ -995,8 +995,8 @@ extension CoreDiscordClient {
 
 extension CoreDiscordClient {
     /// Guild commands and global commands for every application the account projection
-    /// names, merged into one list. The projection carries no application id yet, so the
-    /// list is empty rather than a failed load.
+    /// names, merged into one list. The list is empty until the gateway has named an
+    /// application, which is a normal state rather than a failed load.
     public func applicationCommands(guild: Snowflake?) async throws -> [ApplicationCommand] {
         var merged: [ApplicationCommand] = []
         for application in Self.applicationIDs(client.accountProjection()) {
@@ -1016,9 +1016,11 @@ extension CoreDiscordClient {
         return try await client.invokeApplicationCommand(application: application, guild: guild, channel: channel,
                                                          command: command.id, optionsJson: Self.optionsJSON(options))
     }
-    /// The account projection has no application id field, so there is nothing to query
-    /// until the core exposes one.
-    nonisolated static func applicationIDs(_ snapshot: AccountProjection) -> [UInt64] { [] }
+    /// Every application the gateway has named a command for, ascending. A zero id is
+    /// dropped so a malformed payload cannot produce a request for application 0.
+    nonisolated static func applicationIDs(_ snapshot: AccountProjection) -> [UInt64] {
+        snapshot.applicationIds.filter { $0 != 0 }
+    }
     /// Guild commands come first, so a guild command wins over a global command with the
     /// same id. The result is sorted by name so the composer shows a stable order.
     nonisolated static func mergedCommands(_ commands: [ApplicationCommand]) -> [ApplicationCommand] {
