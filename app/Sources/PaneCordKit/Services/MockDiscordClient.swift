@@ -9,6 +9,8 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     public var latency: Duration
     /// When true, `sendMessage` throws (used by tests and to demo the failed state).
     public var failSends = false
+    /// When true, the application-command calls throw.
+    public var failCommands = false
 
     private var notificationSettings: [Snowflake: [Snowflake: ChannelNotificationSettings]] = [:]
     private let world: World
@@ -41,6 +43,7 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     }
 
     public func setFailSends(_ value: Bool) { failSends = value }
+    public func setFailCommands(_ value: Bool) { failCommands = value }
     public func setLatency(_ value: Duration) { latency = value }
 
     // MARK: DiscordClientService
@@ -931,6 +934,58 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         guard match.available else { throw DiscordServiceError.sendFailed("That sound is unavailable.") }
         lastPlayedSound = (channel, sound)
     }
+
+    /// Deterministic chat-input commands: one with a required string option and a choice
+    /// list, one with a required boolean.
+    public func applicationCommands(guild: Snowflake?) async throws -> [ApplicationCommand] {
+        try await delay()
+        guard !failCommands else { throw DiscordServiceError.sendFailed("commands unavailable") }
+        return Self.mockCommands
+    }
+
+    /// The last command `invokeApplicationCommand` accepted, so a test can observe it.
+    public private(set) var lastCommandInvocation: CommandInvocation?
+
+    public struct CommandInvocation: Equatable, Sendable {
+        public var command: ApplicationCommand
+        public var guild: Snowflake?
+        public var channel: Snowflake
+        public var options: [CommandOptionValue]
+    }
+
+    /// A command the mock does not seed, or one missing a required option, fails the way the
+    /// core would.
+    public func invokeApplicationCommand(_ command: ApplicationCommand, guild: Snowflake?, channel: Snowflake, options: [CommandOptionValue]) async throws -> String {
+        try await delay()
+        guard channel != 0 else { throw DiscordServiceError.unknownChannel }
+        guard !failCommands else { throw DiscordServiceError.sendFailed("commands unavailable") }
+        guard let seeded = Self.mockCommands.first(where: { $0.id == command.id }) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        let provided = Set(options.map(\.name))
+        guard seeded.requiredOptions.allSatisfy({ provided.contains($0.name) }) else {
+            throw DiscordServiceError.sendFailed("A required option is missing.")
+        }
+        lastCommandInvocation = CommandInvocation(command: seeded, guild: guild, channel: channel, options: options)
+        return "{\"type\":4,\"data\":{\"content\":\"\(seeded.name)\"}}"
+    }
+
+    static let mockCommands: [ApplicationCommand] = [
+        ApplicationCommand(
+            id: 0x0C00_0000_0000_0001, applicationID: 0x0C00_0000_0000_0100, name: "poll",
+            description: "Ask the channel a question",
+            options: [
+                CommandOption(name: "question", description: "What to ask", kind: .string, required: true,
+                              choices: [CommandChoice(name: "Yes or no", value: "yesno"),
+                                        CommandChoice(name: "Pick one", value: "pick")]),
+            ]),
+        ApplicationCommand(
+            id: 0x0C00_0000_0000_0002, applicationID: 0x0C00_0000_0000_0100, name: "shrug",
+            description: "Post a shrug",
+            options: [
+                CommandOption(name: "loud", description: "Uppercase the shrug", kind: .boolean, required: true),
+            ]),
+    ]
 
     /// Deterministic per-guild AutoModeration rules: a keyword rule that is on, a mention
     /// spam rule that is off and a keyword-preset rule.

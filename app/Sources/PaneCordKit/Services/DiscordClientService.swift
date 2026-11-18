@@ -144,6 +144,10 @@ public protocol DiscordClientService: Sendable {
     /// Play one sound in a voice channel.
     func sendSoundboardSound(channel: Snowflake, sound: Snowflake) async throws
     func sendSticker(channel: Snowflake, sticker: Snowflake, nonce: String) async throws -> Message
+    /// Application commands the account can use, guild commands and global commands merged.
+    func applicationCommands(guild: Snowflake?) async throws -> [ApplicationCommand]
+    /// Invoke one command in a channel and return the interaction response body.
+    func invokeApplicationCommand(_ command: ApplicationCommand, guild: Snowflake?, channel: Snowflake, options: [CommandOptionValue]) async throws -> String
 }
 
 public enum DiscordServiceError: Error, Equatable, Sendable {
@@ -387,4 +391,6 @@ public extension DiscordClientService {
     func modifyGuildSoundboardSound(guild: Snowflake, sound: Snowflake, name: String?, volume: Double?, emojiName: String?) async throws -> SoundboardSound { throw MessageSearchError.notImplemented }
     func deleteGuildSoundboardSound(guild: Snowflake, sound: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func sendSoundboardSound(channel: Snowflake, sound: Snowflake) async throws { throw MessageSearchError.notImplemented }
+    func applicationCommands(guild: Snowflake?) async throws -> [ApplicationCommand] { throw MessageSearchError.notImplemented }
+    func invokeApplicationCommand(_ command: ApplicationCommand, guild: Snowflake?, channel: Snowflake, options: [CommandOptionValue]) async throws -> String { throw MessageSearchError.notImplemented }
 }
