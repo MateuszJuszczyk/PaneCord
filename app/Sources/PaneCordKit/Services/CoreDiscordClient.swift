@@ -229,6 +229,12 @@ public actor CoreDiscordClient: DiscordClientService {
     public func messages(channel: Snowflake, before: Snowflake?, limit: Int) async throws -> [Message] {
         return try await client.channelMessages(channel: channel, before: before, limit: UInt32(clamping: limit)).map(Self.message)
     }
+    public func messages(channel: Snowflake, after: Snowflake, limit: Int) async throws -> [Message] {
+        return try await client.channelMessagesAfter(channel: channel, after: after, limit: UInt32(clamping: limit)).map(Self.message)
+    }
+    public func messages(channel: Snowflake, around: Snowflake, limit: Int) async throws -> [Message] {
+        return try await client.channelMessagesAround(channel: channel, around: around, limit: UInt32(clamping: limit)).map(Self.message)
+    }
     public func selectMembers(guild: Snowflake?, channel: Snowflake?) async {
         if let guild, let channel { client.selectMemberList(guildId: guild, channelId: channel) }
         else { client.clearMemberList() }
