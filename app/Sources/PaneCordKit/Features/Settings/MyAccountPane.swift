@@ -9,16 +9,16 @@ enum AccountProfileValidation {
 
     /// Discord's username rule: lowercase letters, digits, dot and underscore.
     static func usernameError(_ value: String) -> String? {
-        guard usernameLength.contains(value.count) else { return "A username is 2 to 32 characters." }
+        guard usernameLength.contains(value.count) else { return LocalizedString.string("settings.account.usernameLengthError") }
         let allowed = Set("abcdefghijklmnopqrstuvwxyz0123456789._")
         guard value.allSatisfy({ allowed.contains($0) }) else {
-            return "Use only a-z, 0-9, dot and underscore."
+            return LocalizedString.string("settings.account.usernameCharactersError")
         }
         return nil
     }
 
     static func displayNameError(_ value: String) -> String? {
-        displayNameLength.contains(value.count) ? nil : "A display name is 1 to 32 characters."
+        displayNameLength.contains(value.count) ? nil : LocalizedString.string("settings.account.displayNameLengthError")
     }
 }
 
@@ -34,9 +34,9 @@ enum AvatarUpload {
 
         var message: String {
             switch self {
-            case .unsupportedType: "Pick a PNG, JPEG or GIF image."
-            case .tooLarge: "That image is larger than 8 MB."
-            case .unreadable: "Couldn't read that file."
+            case .unsupportedType: LocalizedString.string("settings.account.avatarUnsupportedType")
+            case .tooLarge: LocalizedString.string("settings.account.avatarTooLarge")
+            case .unreadable: LocalizedString.string("settings.account.avatarUnreadable")
             }
         }
     }
@@ -78,63 +78,63 @@ struct MyAccountPane: View {
 
     var body: some View {
         Form {
-            Section("Profile") {
+            Section(LocalizedString.string("settings.account.profileSection")) {
                 HStack(spacing: 12) {
                     AvatarView(user: previewUser, size: 56)
                     VStack(alignment: .leading, spacing: 6) {
-                        Button("Change Avatar…") { importingAvatar = true }
-                        Button("Remove Avatar") {
+                        Button(LocalizedString.string("settings.account.changeAvatar")) { importingAvatar = true }
+                        Button(LocalizedString.string("settings.account.removeAvatar")) {
                             Task { await model.updateProfile(username: nil, globalName: nil, avatar: nil, clearAvatar: true) }
                         }
                         .disabled(model.currentUser?.avatarURL == nil)
                     }
                 }
-                TextField("Username", text: $username)
+                TextField(LocalizedString.string("settings.account.usernameField"), text: $username)
                 if let error = AccountProfileValidation.usernameError(username) {
                     Text(error).font(.caption).foregroundStyle(.secondary)
                 }
-                TextField("Display name", text: $displayName)
+                TextField(LocalizedString.string("settings.account.displayNameField"), text: $displayName)
                 if let error = AccountProfileValidation.displayNameError(displayName) {
                     Text(error).font(.caption).foregroundStyle(.secondary)
                 }
                 if let avatarError {
                     Text(avatarError).font(.caption).foregroundStyle(.secondary)
                 }
-                Button(savingProfile ? "Saving…" : "Save") { Task { await saveProfile() } }
+                Button(savingProfile ? LocalizedString.string("settings.common.saving") : LocalizedString.string("settings.common.save")) { Task { await saveProfile() } }
                     .disabled(!canSaveProfile)
             }
-            Section("Status") {
-                Picker("Status", selection: $status) {
+            Section(LocalizedString.string("settings.account.statusSection")) {
+                Picker(LocalizedString.string("settings.account.statusField"), selection: $status) {
                     ForEach(AccountStatus.allCases) { Text($0.title).tag($0) }
                 }
-                TextField("Custom status", text: $customStatusText)
+                TextField(LocalizedString.string("settings.account.customStatusField"), text: $customStatusText)
                     .onChange(of: customStatusText) { _, value in
                         if value.count > AccountProfileValidation.customStatusLimit {
                             customStatusText = String(value.prefix(AccountProfileValidation.customStatusLimit))
                         }
                     }
-                TextField("Emoji", text: $customStatusEmoji)
-                Text("\(customStatusText.count)/\(AccountProfileValidation.customStatusLimit) characters.")
+                TextField(LocalizedString.string("settings.account.customStatusEmojiField"), text: $customStatusEmoji)
+                Text(LocalizedString.string("settings.account.customStatusCounter", customStatusText.count, AccountProfileValidation.customStatusLimit))
                     .font(.caption).foregroundStyle(.secondary)
                 HStack(spacing: 8) {
-                    Button(savingSettings ? "Saving…" : "Save Status") { Task { await saveStatus() } }
+                    Button(savingSettings ? LocalizedString.string("settings.common.saving") : LocalizedString.string("settings.account.saveStatus")) { Task { await saveStatus() } }
                         .disabled(savingSettings)
-                    Button("Clear Custom Status") { Task { await clearCustomStatus() } }
+                    Button(LocalizedString.string("settings.account.clearCustomStatus")) { Task { await clearCustomStatus() } }
                         .disabled(savingSettings)
                 }
             }
-            Section("Preferences") {
-                Picker("Theme", selection: $theme) {
-                    Text("Dark").tag("dark")
-                    Text("Light").tag("light")
+            Section(LocalizedString.string("settings.account.preferencesSection")) {
+                Picker(LocalizedString.string("settings.account.themeField"), selection: $theme) {
+                    Text(LocalizedString.string("settings.account.themeDark")).tag("dark")
+                    Text(LocalizedString.string("settings.account.themeLight")).tag("light")
                 }
-                TextField("Locale", text: $locale)
-                Toggle("Compact messages", isOn: $compactMessages)
-                Toggle("Inline attachment media", isOn: $inlineAttachmentMedia)
-                Toggle("Show embeds", isOn: $renderEmbeds)
-                Toggle("Autoplay GIFs", isOn: $gifAutoPlay)
-                Toggle("Animate emoji", isOn: $animateEmoji)
-                Button(savingPreferences ? "Saving…" : "Save Preferences") { Task { await savePreferences() } }
+                TextField(LocalizedString.string("settings.account.localeField"), text: $locale)
+                Toggle(LocalizedString.string("settings.account.compactMessages"), isOn: $compactMessages)
+                Toggle(LocalizedString.string("settings.account.inlineAttachmentMedia"), isOn: $inlineAttachmentMedia)
+                Toggle(LocalizedString.string("settings.account.showEmbeds"), isOn: $renderEmbeds)
+                Toggle(LocalizedString.string("settings.account.autoplayGIFs"), isOn: $gifAutoPlay)
+                Toggle(LocalizedString.string("settings.account.animateEmoji"), isOn: $animateEmoji)
+                Button(savingPreferences ? LocalizedString.string("settings.common.saving") : LocalizedString.string("settings.account.savePreferences")) { Task { await savePreferences() } }
                     .disabled(savingPreferences)
             }
             if let error = model.accountSettingsError {
@@ -165,7 +165,7 @@ struct MyAccountPane: View {
 
     /// The avatar preview follows the typed names until they are saved.
     private var previewUser: User {
-        var user = model.currentUser ?? User(id: 0, username: "you", displayName: "You", avatarHue: 0)
+        var user = model.currentUser ?? User(id: 0, username: "you", displayName: LocalizedString.string("settings.account.placeholderDisplayName"), avatarHue: 0)
         if !username.isEmpty { user.username = username }
         if !displayName.isEmpty { user.displayName = displayName }
         return user

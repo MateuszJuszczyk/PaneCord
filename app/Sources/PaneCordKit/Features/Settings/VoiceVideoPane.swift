@@ -9,34 +9,34 @@ struct VoiceVideoPane: View {
 
     var body: some View {
         Form {
-            Section("Devices") {
-                Picker("Input device", selection: $settings.inputUID) {
-                    Text("System Default").tag(String?.none)
+            Section(LocalizedString.string("settings.voice.devicesSection")) {
+                Picker(LocalizedString.string("settings.voice.inputDevice"), selection: $settings.inputUID) {
+                    Text(LocalizedString.string("settings.voice.systemDefault")).tag(String?.none)
                     ForEach(inputs) { Text($0.name).tag(String?.some($0.uid)) }
                 }
-                Picker("Output device", selection: $settings.outputUID) {
-                    Text("System Default").tag(String?.none)
+                Picker(LocalizedString.string("settings.voice.outputDevice"), selection: $settings.outputUID) {
+                    Text(LocalizedString.string("settings.voice.systemDefault")).tag(String?.none)
                     ForEach(outputs) { Text($0.name).tag(String?.some($0.uid)) }
                 }
                 if loaded, inputs.isEmpty || outputs.isEmpty {
-                    Text("No audio devices were reported by the system. The system default is used.")
+                    Text(LocalizedString.string("settings.voice.noDevices"))
                         .font(.caption).foregroundStyle(.secondary)
                 } else if missingSelection {
-                    Text("A selected device is not connected. The system default is used until it returns.")
+                    Text(LocalizedString.string("settings.voice.missingDevice"))
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                Text("Device switching applies immediately while connected, and on the next connection otherwise.")
+                Text(LocalizedString.string("settings.voice.switchingNote"))
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Section("Volume") {
-                LabeledContent("Input volume") {
+            Section(LocalizedString.string("settings.voice.volumeSection")) {
+                LabeledContent(LocalizedString.string("settings.voice.inputVolume")) {
                     HStack(spacing: 8) {
                         Slider(value: $settings.inputVolume, in: 0...1)
                         Text(settings.inputVolume, format: .percent.precision(.fractionLength(0)))
                             .monospacedDigit().frame(width: 44, alignment: .trailing)
                     }
                 }
-                LabeledContent("Output volume") {
+                LabeledContent(LocalizedString.string("settings.voice.outputVolume")) {
                     HStack(spacing: 8) {
                         Slider(value: $settings.outputVolume, in: 0...1)
                         Text(settings.outputVolume, format: .percent.precision(.fractionLength(0)))
@@ -44,16 +44,16 @@ struct VoiceVideoPane: View {
                     }
                 }
             }
-            Section("Input mode") {
-                Picker("Mode", selection: $settings.inputMode) {
+            Section(LocalizedString.string("settings.voice.inputModeSection")) {
+                Picker(LocalizedString.string("settings.voice.mode"), selection: $settings.inputMode) {
                     ForEach(VoiceInputMode.allCases) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
-                TextField("Push-to-talk key", text: $settings.pushToTalkKey)
+                TextField(LocalizedString.string("settings.voice.pushToTalkKey"), text: $settings.pushToTalkKey)
                     .disabled(settings.inputMode != .pushToTalk)
             }
             Section {
-                Button("Reset to Defaults") { settings = VoiceDeviceSettings() }
+                Button(LocalizedString.string("settings.voice.reset")) { settings = VoiceDeviceSettings() }
             }
         }
         .formStyle(.grouped)

@@ -13,15 +13,17 @@ struct BuildInfo {
     }
 
     var displayString: String {
-        let version = nonemptyString("CFBundleShortVersionString").map { "Version \($0)" } ?? "Development build"
+        let version = nonemptyString("CFBundleShortVersionString")
+            .map { LocalizedString.string("settings.about.version", $0) }
+            ?? LocalizedString.string("settings.about.developmentBuild")
         guard let revision = nonemptyString("PaneCordGitRevision"),
               (revision.count == 40 || revision.count == 64),
               revision.allSatisfy({ $0.isASCII && $0.isHexDigit }),
               let dirty = values["PaneCordGitDirty"] as? Bool else {
-            return "\(version) · revision unknown"
+            return LocalizedString.string("settings.about.revisionUnknown", version)
         }
         let configuration = nonemptyString("PaneCordBuildConfiguration")
-        let parts = [version, String(revision.prefix(12)), dirty ? "modified" : nil, configuration]
+        let parts = [version, String(revision.prefix(12)), dirty ? LocalizedString.string("settings.about.modified") : nil, configuration]
         return parts.compactMap { $0 }.joined(separator: " · ")
     }
 

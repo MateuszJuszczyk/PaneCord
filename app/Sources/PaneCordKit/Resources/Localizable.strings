@@ -1,0 +1,86 @@
+/* Settings surfaces. Keys name the surface and the meaning, never the English text. */
+
+/* Shared */
+"settings.common.save" = "Save";
+"settings.common.saving" = "Saving…";
+
+/* Settings window tabs */
+"settings.tab.account" = "My Account";
+"settings.tab.appearance" = "Appearance";
+"settings.tab.notifications" = "Notifications";
+"settings.tab.voiceVideo" = "Voice & Video";
+"settings.tab.about" = "About";
+
+/* Notifications pane */
+"settings.notifications.section" = "Desktop notifications";
+"settings.notifications.enable" = "Show notifications for mentions and direct messages";
+"settings.notifications.detail" = "Notifications are suppressed for the channel you are currently reading while PaneCord is active. Permission is requested from macOS on first launch.";
+
+/* Appearance pane */
+"settings.appearance.section" = "Appearance";
+"settings.appearance.mode" = "Appearance";
+"settings.appearance.accent" = "Accent color";
+"settings.appearance.background" = "Background";
+"settings.appearance.contrastNote" = "Reduce Transparency and Increase Contrast take precedence over your background choice.";
+"settings.appearance.layoutSection" = "Layout";
+"settings.appearance.density" = "Message density";
+"settings.appearance.reset" = "Reset to Defaults";
+
+/* About pane */
+"settings.about.version" = "Version %@";
+"settings.about.developmentBuild" = "Development build";
+"settings.about.revisionUnknown" = "%@ · revision unknown";
+"settings.about.modified" = "modified";
+"settings.about.tagline" = "A free, open-source, native macOS Discord client.\nGPL-3.0 · no telemetry";
+
+/* My Account pane: profile */
+"settings.account.profileSection" = "Profile";
+"settings.account.changeAvatar" = "Change Avatar…";
+"settings.account.removeAvatar" = "Remove Avatar";
+"settings.account.usernameField" = "Username";
+"settings.account.displayNameField" = "Display name";
+"settings.account.placeholderDisplayName" = "You";
+"settings.account.usernameLengthError" = "A username is 2 to 32 characters.";
+"settings.account.usernameCharactersError" = "Use only a-z, 0-9, dot and underscore.";
+"settings.account.displayNameLengthError" = "A display name is 1 to 32 characters.";
+"settings.account.avatarUnsupportedType" = "Pick a PNG, JPEG or GIF image.";
+"settings.account.avatarTooLarge" = "That image is larger than 8 MB.";
+"settings.account.avatarUnreadable" = "Couldn't read that file.";
+
+/* My Account pane: status */
+"settings.account.statusSection" = "Status";
+"settings.account.statusField" = "Status";
+"settings.account.customStatusField" = "Custom status";
+"settings.account.customStatusEmojiField" = "Emoji";
+"settings.account.customStatusCounter" = "%1$lld/%2$lld characters.";
+"settings.account.saveStatus" = "Save Status";
+"settings.account.clearCustomStatus" = "Clear Custom Status";
+
+/* My Account pane: preferences */
+"settings.account.preferencesSection" = "Preferences";
+"settings.account.themeField" = "Theme";
+"settings.account.themeDark" = "Dark";
+"settings.account.themeLight" = "Light";
+"settings.account.localeField" = "Locale";
+"settings.account.compactMessages" = "Compact messages";
+"settings.account.inlineAttachmentMedia" = "Inline attachment media";
+"settings.account.showEmbeds" = "Show embeds";
+"settings.account.autoplayGIFs" = "Autoplay GIFs";
+"settings.account.animateEmoji" = "Animate emoji";
+"settings.account.savePreferences" = "Save Preferences";
+
+/* Voice & Video pane */
+"settings.voice.devicesSection" = "Devices";
+"settings.voice.inputDevice" = "Input device";
+"settings.voice.outputDevice" = "Output device";
+"settings.voice.systemDefault" = "System Default";
+"settings.voice.noDevices" = "No audio devices were reported by the system. The system default is used.";
+"settings.voice.missingDevice" = "A selected device is not connected. The system default is used until it returns.";
+"settings.voice.switchingNote" = "Device switching applies immediately while connected, and on the next connection otherwise.";
+"settings.voice.volumeSection" = "Volume";
+"settings.voice.inputVolume" = "Input volume";
+"settings.voice.outputVolume" = "Output volume";
+"settings.voice.inputModeSection" = "Input mode";
+"settings.voice.mode" = "Mode";
+"settings.voice.pushToTalkKey" = "Push-to-talk key";
+"settings.voice.reset" = "Reset to Defaults";
