@@ -2830,6 +2830,49 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// One guild template by its code.
+    pub async fn guild_template(&self, code: String) -> Result<GuildTemplateView, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.guild_template(code)
+                .await
+                .map(project_guild_template)
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Every template the guild has.
+    pub async fn guild_templates(&self, guild: u64) -> Result<Vec<GuildTemplateView>, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.guild_templates(guild)
+                .await
+                .map(|templates| templates.into_iter().map(project_guild_template).collect())
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Create a guild from a template. Returns the new guild's id.
+    pub async fn create_guild_from_template(
+        &self,
+        code: String,
+        name: String,
+        icon: Option<String>,
+    ) -> Result<u64, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.create_guild_from_template(code, name, icon)
+                .await
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     /// Read the stage instance of one stage channel, if it is live.
     pub async fn stage_instance(
         &self,
@@ -4305,6 +4348,35 @@ pub(crate) fn project_discovery_guild(value: pc_http::DiscoveryGuild) -> Discove
         verified: value.verified,
         partnered: value.partnered,
         primary_category_id: value.primary_category_id,
+    }
+}
+/// One guild template. The role and channel lists stay serialized JSON because
+/// the client never interprets them.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct GuildTemplateView {
+    pub code: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub usage_count: u64,
+    pub creator_id: u64,
+    pub created_at: String,
+    pub source_guild_id: u64,
+    pub is_dirty: Option<bool>,
+    pub roles_json: String,
+    pub channels_json: String,
+}
+pub(crate) fn project_guild_template(value: pc_http::GuildTemplate) -> GuildTemplateView {
+    GuildTemplateView {
+        code: value.code,
+        name: value.name,
+        description: value.description,
+        usage_count: value.usage_count,
+        creator_id: value.creator_id.0,
+        created_at: value.created_at,
+        source_guild_id: value.source_guild_id.0,
+        is_dirty: value.is_dirty,
+        roles_json: value.roles.to_string(),
+        channels_json: value.channels.to_string(),
     }
 }
 /// One announcement channel followed into a target channel through a webhook.
@@ -9312,6 +9384,156 @@ mod tests {
             "https://discord.com/api/v9/guilds/5/discovery/valid-terminal"
         );
         assert_eq!(requests[0].body, None);
+    }
+
+    const GUILD_TEMPLATE: &str = r#"{"code":"hgM48av5Q69A","name":"Friends & Family","description":"A cozy server","usage_count":49605,"creator_id":"132837293881950208","created_at":"2020-04-02T21:10:38+00:00","source_guild_id":"197038834917228544","is_dirty":false,"serialized_source_guild":{"name":"Friends & Family","roles":[{"id":"1","name":"@everyone"}],"channels":[{"id":"2","name":"general","type":0}]}}"#;
+    struct TemplateHttp {
+        requests: std::sync::Mutex<Vec<HttpRequest>>,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for TemplateHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            let (status, body) = if request.method == "POST" {
+                (201, r#"{"id":"99","name":"New"}"#.to_string())
+            } else if request.url.ends_with("/guilds/5/templates") {
+                (200, format!("[{GUILD_TEMPLATE}]"))
+            } else {
+                (200, GUILD_TEMPLATE.to_string())
+            };
+            self.requests.lock().unwrap().push(request);
+            Ok(HttpResponse {
+                status,
+                headers: vec![],
+                body: body.into_bytes(),
+            })
+        }
+    }
+    fn template_client() -> (Arc<PaneClient>, Arc<TemplateHttp>) {
+        let http = Arc::new(TemplateHttp {
+            requests: std::sync::Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        (client, http)
+    }
+    fn expected_guild_template() -> GuildTemplateView {
+        GuildTemplateView {
+            code: "hgM48av5Q69A".into(),
+            name: "Friends & Family".into(),
+            description: Some("A cozy server".into()),
+            usage_count: 49_605,
+            creator_id: 132_837_293_881_950_208,
+            created_at: "2020-04-02T21:10:38+00:00".into(),
+            source_guild_id: 197_038_834_917_228_544,
+            is_dirty: Some(false),
+            roles_json: serde_json::json!([{"id":"1","name":"@everyone"}]).to_string(),
+            channels_json: serde_json::json!([{"id":"2","name":"general","type":0}]).to_string(),
+        }
+    }
+    #[tokio::test]
+    async fn guild_template_projects_the_response() {
+        let (client, http) = template_client();
+        assert_eq!(
+            client.guild_template("hgM48av5Q69A".into()).await.unwrap(),
+            expected_guild_template()
+        );
+        assert!(matches!(
+            client.guild_template("bad code".into()).await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(
+            requests.len(),
+            1,
+            "rejected input never reaches the transport"
+        );
+        assert_eq!(requests[0].method, "GET");
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/guilds/templates/hgM48av5Q69A"
+        );
+        assert_eq!(requests[0].body, None);
+    }
+    #[tokio::test]
+    async fn guild_templates_projects_every_template() {
+        let (client, http) = template_client();
+        assert_eq!(
+            client.guild_templates(5).await.unwrap(),
+            vec![expected_guild_template()]
+        );
+        assert!(matches!(
+            client.guild_templates(0).await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(
+            requests.len(),
+            1,
+            "rejected input never reaches the transport"
+        );
+        assert_eq!(requests[0].method, "GET");
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/guilds/5/templates"
+        );
+        assert_eq!(requests[0].body, None);
+    }
+    #[tokio::test]
+    async fn create_guild_from_template_posts_the_body_and_returns_the_new_id() {
+        let (client, http) = template_client();
+        assert_eq!(
+            client
+                .create_guild_from_template(
+                    "hgM48av5Q69A".into(),
+                    "New".into(),
+                    Some("data:image/png;base64,AAA".into())
+                )
+                .await
+                .unwrap(),
+            99
+        );
+        assert!(matches!(
+            client
+                .create_guild_from_template("hgM48av5Q69A".into(), String::new(), None)
+                .await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        assert!(matches!(
+            client
+                .create_guild_from_template(
+                    "hgM48av5Q69A".into(),
+                    "New".into(),
+                    Some("not-a-data-uri".into())
+                )
+                .await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(
+            requests.len(),
+            1,
+            "rejected input never reaches the transport"
+        );
+        assert_eq!(requests[0].method, "POST");
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/guilds/templates/hgM48av5Q69A"
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].body.as_ref().unwrap())
+                .unwrap(),
+            serde_json::json!({"name":"New","icon":"data:image/png;base64,AAA"})
+        );
     }
 }
 
