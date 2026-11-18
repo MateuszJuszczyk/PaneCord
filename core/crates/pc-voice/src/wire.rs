@@ -49,6 +49,18 @@ pub enum Event {
         ssrc: u32,
         speaking: u64,
     },
+    /// Video SSRC and RTP ports announced by the server.
+    Video {
+        ssrc: u32,
+        port: u16,
+        rtcp_port: u16,
+    },
+    /// Video bitrate the server wants the client to send.
+    MediaSinkWants {
+        bitrate: u32,
+    },
+    /// An opcode this codec does not act on, or a known opcode whose payload
+    /// carried nothing usable. Neither fails the session.
     Unknown {
         opcode: u64,
     },
@@ -63,6 +75,11 @@ fn number(v: Option<&Value>) -> Result<u64, WireError> {
 }
 fn narrow<T: TryFrom<u64>>(v: Option<&Value>) -> Result<T, WireError> {
     T::try_from(number(v)?).map_err(|_| WireError::MalformedKnown)
+}
+/// Read a field whose absence is not an error. Advisory payloads use this so a
+/// partial frame is ignored instead of failing the session.
+fn optional<T: TryFrom<u64>>(v: Option<&Value>) -> Option<T> {
+    T::try_from(v?.as_u64()?).ok()
 }
 fn string(v: Option<&Value>, max: usize) -> Result<String, WireError> {
     let s = v.and_then(Value::as_str).ok_or(WireError::MalformedKnown)?;
@@ -160,6 +177,21 @@ pub fn decode_text(text: &str) -> Result<Message, WireError> {
             }
             Event::Resumed
         }
+        12 => match (
+            optional::<u32>(d.and_then(|v| v.get("ssrc"))),
+            optional::<u16>(d.and_then(|v| v.get("port"))),
+        ) {
+            (Some(ssrc), Some(port)) if ssrc != 0 && port != 0 => Event::Video {
+                ssrc,
+                port,
+                rtcp_port: optional(d.and_then(|v| v.get("rtcp_port"))).unwrap_or(0),
+            },
+            _ => Event::Unknown { opcode: op },
+        },
+        15 => match optional::<u32>(d.and_then(|v| v.get("any"))) {
+            Some(bitrate) => Event::MediaSinkWants { bitrate },
+            None => Event::Unknown { opcode: op },
+        },
         _ => Event::Unknown { opcode: op },
     };
     Ok(Message { sequence, event })
@@ -190,6 +222,22 @@ impl Message {
             Event::Resumed => out.push(Input::Resumed {
                 generation,
                 socket_epoch,
+            }),
+            Event::Video {
+                ssrc,
+                port,
+                rtcp_port,
+            } => out.push(Input::Video {
+                generation,
+                socket_epoch,
+                ssrc,
+                port,
+                rtcp_port,
+            }),
+            Event::MediaSinkWants { bitrate } => out.push(Input::MediaSinkWants {
+                generation,
+                socket_epoch,
+                bitrate,
             }),
             _ => {}
         }
@@ -232,9 +280,10 @@ pub fn encode_effect(effect: &Effect, max_dave_protocol_version: u16) -> Result<
             target,
             session,
             token,
+            video,
             ..
         } => {
-            json!({"op":0,"d":{"server_id":target.guild.to_string(),"user_id":target.user.to_string(),"session_id":credential(session)?,"token":credential(token)?,"max_dave_protocol_version":max_dave_protocol_version}})
+            json!({"op":0,"d":{"server_id":target.guild.to_string(),"user_id":target.user.to_string(),"session_id":credential(session)?,"token":credential(token)?,"max_dave_protocol_version":max_dave_protocol_version,"video":video}})
         }
         Effect::Resume {
             guild,
@@ -288,6 +337,7 @@ mod tests {
             target,
             session: session.clone(),
             token: token.clone(),
+            video: false,
         };
         let resume = Effect::Resume {
             generation: 9,
@@ -313,7 +363,7 @@ mod tests {
         for (effect, expected) in [
             (
                 &identify,
-                json!({"op":0,"d":{"server_id":"1","user_id":"3","session_id":"session-secret","token":"token-secret","max_dave_protocol_version":1}}),
+                json!({"op":0,"d":{"server_id":"1","user_id":"3","session_id":"session-secret","token":"token-secret","max_dave_protocol_version":1,"video":false}}),
             ),
             (
                 &resume,
@@ -421,6 +471,119 @@ mod tests {
             Err(WireError::LimitExceeded)
         );
         assert_eq!(decode_text(&json!({"op":2,"d":{"ssrc":1,"ip":"x".repeat(MAX_ADDRESS_LENGTH+1),"port":1,"modes":[]}}).to_string()), Err(WireError::LimitExceeded));
+    }
+}
+
+#[cfg(test)]
+mod video_tests {
+    use super::*;
+    use crate::Target;
+
+    fn identify(video: bool) -> String {
+        encode_effect(
+            &Effect::Identify {
+                generation: 1,
+                socket_epoch: 2,
+                target: Target {
+                    guild: 1,
+                    channel: 2,
+                    user: 3,
+                    stage: false,
+                },
+                session: Secret::new("session-secret"),
+                token: Secret::new("token-secret"),
+                video,
+            },
+            1,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn identify_requests_video_only_when_asked() {
+        assert_eq!(
+            identify(true),
+            r#"{"d":{"max_dave_protocol_version":1,"server_id":"1","session_id":"session-secret","token":"token-secret","user_id":"3","video":true},"op":0}"#
+        );
+        assert_eq!(
+            identify(false),
+            r#"{"d":{"max_dave_protocol_version":1,"server_id":"1","session_id":"session-secret","token":"token-secret","user_id":"3","video":false},"op":0}"#
+        );
+    }
+
+    #[test]
+    fn video_and_sink_wants_opcodes_become_inputs() {
+        let message =
+            decode_text(r#"{"op":12,"seq":5,"d":{"ssrc":77,"port":50000,"rtcp_port":50001}}"#)
+                .unwrap();
+        assert_eq!(
+            message.event,
+            Event::Video {
+                ssrc: 77,
+                port: 50000,
+                rtcp_port: 50001
+            }
+        );
+        assert_eq!(
+            message.coordinator_inputs(1, 2),
+            vec![
+                Input::Sequence {
+                    generation: 1,
+                    socket_epoch: 2,
+                    seq: 5
+                },
+                Input::Video {
+                    generation: 1,
+                    socket_epoch: 2,
+                    ssrc: 77,
+                    port: 50000,
+                    rtcp_port: 50001
+                }
+            ]
+        );
+        // The RTCP port is advisory; its absence still yields the SSRC and RTP port.
+        assert_eq!(
+            decode_text(r#"{"op":12,"d":{"ssrc":77,"port":50000}}"#)
+                .unwrap()
+                .event,
+            Event::Video {
+                ssrc: 77,
+                port: 50000,
+                rtcp_port: 0
+            }
+        );
+        let message = decode_text(r#"{"op":15,"d":{"any":2500}}"#).unwrap();
+        assert_eq!(message.event, Event::MediaSinkWants { bitrate: 2500 });
+        assert_eq!(
+            message.coordinator_inputs(1, 2),
+            vec![Input::MediaSinkWants {
+                generation: 1,
+                socket_epoch: 2,
+                bitrate: 2500
+            }]
+        );
+    }
+
+    #[test]
+    fn partial_video_payloads_are_ignored_without_failing_the_frame() {
+        for text in [
+            r#"{"op":12}"#,
+            r#"{"op":12,"d":{}}"#,
+            r#"{"op":12,"d":{"ssrc":0,"port":50000}}"#,
+            r#"{"op":12,"d":{"ssrc":77,"port":0}}"#,
+            r#"{"op":12,"d":{"ssrc":77}}"#,
+            r#"{"op":12,"d":{"port":50000}}"#,
+            r#"{"op":12,"d":{"ssrc":"77","port":50000}}"#,
+            r#"{"op":12,"d":{"ssrc":77,"port":70000}}"#,
+            r#"{"op":15}"#,
+            r#"{"op":15,"d":{}}"#,
+            r#"{"op":15,"d":{"any":-1}}"#,
+            r#"{"op":15,"d":{"any":"2500"}}"#,
+        ] {
+            let message = decode_text(text).expect("a partial payload must not fail the frame");
+            assert!(matches!(message.event, Event::Unknown { .. }), "{text}");
+            assert!(message.coordinator_inputs(1, 2).is_empty(), "{text}");
+        }
     }
 }
 
