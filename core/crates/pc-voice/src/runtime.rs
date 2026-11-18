@@ -12,6 +12,7 @@ use std::{
     num::NonZeroU64,
     sync::{
         Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, SyncSender, TrySendError},
     },
     time::Duration,
@@ -39,6 +40,12 @@ pub enum Status {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReceivedPcm {
+    pub ssrc: u32,
+    pub samples: Vec<i16>,
+}
+/// One speaker's audio for a single playout tick, before any mixing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReceivedUserPcm {
     pub ssrc: u32,
     pub samples: Vec<i16>,
 }
@@ -91,6 +98,8 @@ impl MediaSource for PcmReader {
 }
 struct Events {
     output: async_mpsc::Sender<ReceivedPcm>,
+    users: async_mpsc::Sender<Vec<ReceivedUserPcm>>,
+    users_wanted: Arc<AtomicBool>,
     status: watch::Sender<Status>,
 }
 #[async_trait::async_trait]
@@ -104,6 +113,15 @@ impl EventHandler for Events {
                     .filter_map(|data| data.decoded_voice.as_deref());
                 if let Some(samples) = mix_tick(voices) {
                     let _ = self.output.try_send(ReceivedPcm { ssrc: 0, samples });
+                }
+                // The per-speaker split is only built once a caller asks for it.
+                if self.users_wanted.load(Ordering::Relaxed) {
+                    let frames = split_tick(tick.speaking.iter().filter_map(|(&ssrc, data)| {
+                        data.decoded_voice.as_deref().map(|samples| (ssrc, samples))
+                    }));
+                    if !frames.is_empty() {
+                        let _ = self.users.try_send(frames);
+                    }
                 }
             }
             EventContext::DriverConnect(_) | EventContext::DriverReconnect(_) => {
@@ -123,6 +141,8 @@ pub struct VoiceRuntime {
     input: SyncSender<Vec<u8>>,
     input_rx: Arc<Mutex<Receiver<Vec<u8>>>>,
     output: async_mpsc::Receiver<ReceivedPcm>,
+    users: async_mpsc::Receiver<Vec<ReceivedUserPcm>>,
+    users_wanted: Arc<AtomicBool>,
     status: watch::Sender<Status>,
     muted: bool,
 }
@@ -149,6 +169,8 @@ impl VoiceRuntime {
         let (input, rx) = mpsc::sync_channel(QUEUE_FRAMES);
         let input_rx = Arc::new(Mutex::new(rx));
         let (output_tx, output) = async_mpsc::channel(QUEUE_FRAMES);
+        let (users_tx, users) = async_mpsc::channel(QUEUE_FRAMES);
+        let users_wanted = Arc::new(AtomicBool::new(false));
         let (status, _) = watch::channel(Status::Connecting);
         let mut driver = Driver::new(Config::default().decode_mode(DecodeMode::Decode(
             DecodeConfig::new(Channels::Stereo, SampleRate::Hz48000),
@@ -163,6 +185,8 @@ impl VoiceRuntime {
                 event.into(),
                 Events {
                     output: output_tx.clone(),
+                    users: users_tx.clone(),
+                    users_wanted: users_wanted.clone(),
                     status: status.clone(),
                 },
             );
@@ -181,6 +205,8 @@ impl VoiceRuntime {
             input,
             input_rx,
             output,
+            users,
+            users_wanted,
             status,
             muted: false,
         })
@@ -216,6 +242,15 @@ impl VoiceRuntime {
     }
     pub fn try_receive_pcm(&mut self) -> Option<ReceivedPcm> {
         self.output.try_recv().ok()
+    }
+    /// Take the per-speaker frames for one playout tick. The mixed path is unaffected.
+    pub async fn receive_pcm_per_user(&mut self) -> Option<Vec<ReceivedUserPcm>> {
+        self.users_wanted.store(true, Ordering::Relaxed);
+        self.users.recv().await
+    }
+    pub fn try_receive_pcm_per_user(&mut self) -> Option<Vec<ReceivedUserPcm>> {
+        self.users_wanted.store(true, Ordering::Relaxed);
+        self.users.try_recv().ok()
     }
     pub fn mute(&mut self, muted: bool) {
         if self.muted == muted {
@@ -262,6 +297,17 @@ fn mix_tick<'a>(voices: impl Iterator<Item = &'a [i16]>) -> Option<Vec<i16>> {
     })
 }
 
+// Per-speaker view of the same tick. SSRCs without audio are omitted.
+fn split_tick<'a>(voices: impl Iterator<Item = (u32, &'a [i16])>) -> Vec<ReceivedUserPcm> {
+    voices
+        .filter(|(_, samples)| !samples.is_empty())
+        .map(|(ssrc, samples)| ReceivedUserPcm {
+            ssrc,
+            samples: samples.to_vec(),
+        })
+        .collect()
+}
+
 fn play_microphone(driver: &mut Driver, rx: Arc<Mutex<Receiver<Vec<u8>>>>) {
     driver.play_only_input(
         RawAdapter::new(
@@ -287,6 +333,33 @@ mod runtime_tests {
         assert_eq!(&mixed[..4], &[i16::MAX, i16::MIN, 30, 0]);
         assert_eq!(mixed.len(), PCM_SAMPLES_PER_FRAME);
         assert!(mix_tick(std::iter::empty()).is_none());
+    }
+    #[test]
+    fn splits_one_tick_into_per_user_frames_that_sum_to_the_mix() {
+        let a = [1_000, -2_000, 30];
+        let b = [500, 2_000, -10];
+        let mixed = mix_tick([a.as_slice(), b.as_slice()].into_iter()).unwrap();
+        let frames = split_tick([(7, a.as_slice()), (9, b.as_slice())].into_iter());
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[0].ssrc, 7);
+        assert_eq!(frames[1].ssrc, 9);
+        let mut sum = vec![0_i32; PCM_SAMPLES_PER_FRAME];
+        for frame in &frames {
+            for (total, sample) in sum.iter_mut().zip(&frame.samples) {
+                *total += i32::from(*sample);
+            }
+        }
+        let summed: Vec<i16> = sum.into_iter().map(|s| s as i16).collect();
+        assert_eq!(summed, mixed);
+    }
+    #[test]
+    fn omits_ssrcs_without_audio_in_a_tick() {
+        let a = [10, 20];
+        let frames = split_tick([(7, a.as_slice()), (9, &[][..])].into_iter());
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].ssrc, 7);
+        assert_eq!(frames[0].samples, vec![10, 20]);
+        assert!(split_tick(std::iter::empty()).is_empty());
     }
     #[test]
     fn pcm_reader_preserves_bytes_and_fills_silence() {
