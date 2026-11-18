@@ -49,6 +49,14 @@ cp THIRD_PARTY_VOICE_NOTICES.txt "$app/Contents/Resources/"
 # Replace the executable atomically (new inode), so a running copy is never modified in place.
 cp "$bin_dir/PaneCord" "$app/Contents/MacOS/.PaneCord.new"
 mv -f "$app/Contents/MacOS/.PaneCord.new" "$app/Contents/MacOS/PaneCord"
+# SwiftPM emits one resource bundle per target that declares resources. The
+# generated accessor looks for it beside the executable, so a bundle left in the
+# build directory makes the app trap on launch.
+for bundle in "$bin_dir"/*.bundle; do
+  [[ -d "$bundle" ]] || continue
+  rm -rf "$app/Contents/Resources/$(basename "$bundle")"
+  cp -R "$bundle" "$app/Contents/Resources/"
+done
 # Keep codesign's default designated requirement. An identifier-only requirement
 # lets unrelated ad-hoc binaries claim the same Keychain identity.
 # Supply an existing certificate identity for stable identity across local builds.
