@@ -17,7 +17,7 @@ struct QuickSwitcher: View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass").font(.system(size: 18)).foregroundStyle(.secondary)
-                TextField("Where would you like to go?", text: $query)
+                TextField(LocalizedString.string("switcher.placeholder"), text: $query)
                     .textFieldStyle(.plain)
                     .font(.system(size: 20, weight: .medium))
                     .focused($focused)
@@ -31,17 +31,21 @@ struct QuickSwitcher: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(query.isEmpty ? "UNREAD & RECENT" : "RESULTS")
+                        Text(query.isEmpty
+                             ? LocalizedString.string("switcher.sectionRecent")
+                             : LocalizedString.string("switcher.sectionResults"))
                             .font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.secondary)
                             .padding(.horizontal, 10).padding(.vertical, 6)
                         if index.isLoading {
-                            ProgressView("Preparing channels…").padding(10)
+                            ProgressView(LocalizedString.string("switcher.preparing")).padding(10)
                         } else if entries.isEmpty {
-                            Text(query.isEmpty ? "No channels available" : "No matching channels")
+                            Text(query.isEmpty
+                                 ? LocalizedString.string("switcher.empty")
+                                 : LocalizedString.string("switcher.noMatches"))
                                 .foregroundStyle(.secondary).padding(10)
                         }
                         if index.isPartial {
-                            Text("Some servers have not supplied channel information yet.")
+                            Text(LocalizedString.string("switcher.partial"))
                                 .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 10)
                         }
                         if let openError {
@@ -72,9 +76,9 @@ struct QuickSwitcher: View {
             }
             .frame(height: 340)
             HStack(spacing: 14) {
-                Label("navigate", systemImage: "arrow.up.arrow.down")
-                Label("open", systemImage: "return")
-                Label("close", systemImage: "escape")
+                Label(LocalizedString.string("switcher.hint.navigate"), systemImage: "arrow.up.arrow.down")
+                Label(LocalizedString.string("switcher.hint.open"), systemImage: "return")
+                Label(LocalizedString.string("switcher.hint.close"), systemImage: "escape")
             }
             .font(.system(size: 11)).foregroundStyle(.secondary)
             .padding(10)
@@ -101,7 +105,7 @@ struct QuickSwitcher: View {
             guard !Task.isCancelled, generation == openGeneration, model.navigationIntent == intent else { return }
             switch result {
             case .opened: dismiss()
-            case .unavailable: openError = "That channel is no longer available. Choose another result."
+            case .unavailable: openError = LocalizedString.string("switcher.unavailable")
             case .superseded: break
             }
         }

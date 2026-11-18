@@ -586,9 +586,9 @@ public struct AutoModRule: Identifiable, Hashable, Sendable {
 
         public var title: String {
             switch self {
-            case .messageSend: "Message sent"
-            case .memberUpdate: "Member updated"
-            case .unknown: "Unknown event"
+            case .messageSend: LocalizedString.string("members.automod.eventMessageSend")
+            case .memberUpdate: LocalizedString.string("members.automod.eventMemberUpdate")
+            case .unknown: LocalizedString.string("members.automod.eventUnknown")
             }
         }
     }
@@ -605,12 +605,12 @@ public struct AutoModRule: Identifiable, Hashable, Sendable {
 
         public var title: String {
             switch self {
-            case .keyword: "Keyword"
-            case .spam: "Spam"
-            case .keywordPreset: "Keyword preset"
-            case .mentionSpam: "Mention spam"
-            case .memberProfile: "Member profile"
-            case .unknown: "Unknown trigger"
+            case .keyword: LocalizedString.string("members.automod.trigger.keyword")
+            case .spam: LocalizedString.string("members.automod.trigger.spam")
+            case .keywordPreset: LocalizedString.string("members.automod.trigger.keywordPreset")
+            case .mentionSpam: LocalizedString.string("members.automod.trigger.mentionSpam")
+            case .memberProfile: LocalizedString.string("members.automod.trigger.memberProfile")
+            case .unknown: LocalizedString.string("members.automod.trigger.unknown")
             }
         }
     }
@@ -642,12 +642,24 @@ public struct AutoModRule: Identifiable, Hashable, Sendable {
     /// "3 keywords · Block message · 2 exempt roles", skipping the parts that do not apply.
     public var summary: String {
         var parts: [String] = []
-        if keywordCount > 0 { parts.append("\(keywordCount) keyword\(keywordCount == 1 ? "" : "s")") }
-        if let mentionLimit { parts.append("\(mentionLimit) mention limit") }
+        if keywordCount > 0 {
+            parts.append(keywordCount == 1
+                         ? LocalizedString.string("members.automod.summary.keywords.one")
+                         : LocalizedString.string("members.automod.summary.keywords.other", keywordCount))
+        }
+        if let mentionLimit {
+            parts.append(LocalizedString.string("members.automod.summary.mentionLimit", mentionLimit))
+        }
         parts.append(contentsOf: actionTitles)
-        if exemptRoleCount > 0 { parts.append("\(exemptRoleCount) exempt role\(exemptRoleCount == 1 ? "" : "s")") }
+        if exemptRoleCount > 0 {
+            parts.append(exemptRoleCount == 1
+                         ? LocalizedString.string("members.automod.summary.exemptRoles.one")
+                         : LocalizedString.string("members.automod.summary.exemptRoles.other", exemptRoleCount))
+        }
         if exemptChannelCount > 0 {
-            parts.append("\(exemptChannelCount) exempt channel\(exemptChannelCount == 1 ? "" : "s")")
+            parts.append(exemptChannelCount == 1
+                         ? LocalizedString.string("members.automod.summary.exemptChannels.one")
+                         : LocalizedString.string("members.automod.summary.exemptChannels.other", exemptChannelCount))
         }
         return parts.joined(separator: " · ")
     }
@@ -776,7 +788,9 @@ public struct GuildTemplate: Hashable, Sendable {
 
     /// "1 use" or "12 uses", so the row reads as a sentence.
     public var usageText: String {
-        usageCount == 1 ? "1 use" : "\(usageCount.formatted()) uses"
+        usageCount == 1
+            ? LocalizedString.string("members.templates.usage.one")
+            : LocalizedString.string("members.templates.usage.other", usageCount.formatted())
     }
 }
 
@@ -994,27 +1008,31 @@ public enum PermissionState: Hashable, Sendable, CaseIterable {
 public struct PermissionFlag: Identifiable, Hashable, Sendable {
     public var id: UInt64 { bit }
     public let bit: UInt64
-    public let name: String
-    public let explanation: String
-    public init(bit: UInt64, name: String, explanation: String) {
-        self.bit = bit; self.name = name; self.explanation = explanation
+    /// The catalog namespace for this permission's title and explanation. Resolved on
+    /// every read so the text follows the app's locale rather than the launch locale.
+    private let key: String
+    public init(bit: UInt64, key: String) {
+        self.bit = bit; self.key = key
     }
 
-    public static let viewChannel = PermissionFlag(bit: 1 << 10, name: "View Channel", explanation: "See the channel and open its messages.")
-    public static let sendMessages = PermissionFlag(bit: 1 << 11, name: "Send Messages", explanation: "Post new messages in the channel.")
-    public static let readMessageHistory = PermissionFlag(bit: 1 << 16, name: "Read Message History", explanation: "Read messages sent before joining.")
-    public static let attachFiles = PermissionFlag(bit: 1 << 15, name: "Attach Files", explanation: "Upload files and images.")
-    public static let addReactions = PermissionFlag(bit: 1 << 6, name: "Add Reactions", explanation: "React to messages with emoji.")
-    public static let embedLinks = PermissionFlag(bit: 1 << 14, name: "Embed Links", explanation: "Post links that expand into previews.")
-    public static let manageMessages = PermissionFlag(bit: 1 << 13, name: "Manage Messages", explanation: "Delete and pin other members' messages.")
-    public static let manageChannels = PermissionFlag(bit: 1 << 4, name: "Manage Channels", explanation: "Rename, edit and delete this channel.")
-    public static let manageRoles = PermissionFlag(bit: 1 << 28, name: "Manage Roles", explanation: "Change this channel's permission overwrites.")
-    public static let createInvite = PermissionFlag(bit: 1 << 0, name: "Create Invite", explanation: "Invite others to this channel.")
-    public static let connect = PermissionFlag(bit: 1 << 20, name: "Connect", explanation: "Join the voice channel.")
-    public static let speak = PermissionFlag(bit: 1 << 21, name: "Speak", explanation: "Talk in the voice channel.")
-    public static let muteMembers = PermissionFlag(bit: 1 << 22, name: "Mute Members", explanation: "Server-mute others in the voice channel.")
-    public static let deafenMembers = PermissionFlag(bit: 1 << 23, name: "Deafen Members", explanation: "Server-deafen others in the voice channel.")
-    public static let moveMembers = PermissionFlag(bit: 1 << 24, name: "Move Members", explanation: "Move others between voice channels.")
+    public var name: String { LocalizedString.string("permissions.\(key).name") }
+    public var explanation: String { LocalizedString.string("permissions.\(key).explanation") }
+
+    public static let viewChannel = PermissionFlag(bit: 1 << 10, key: "viewChannel")
+    public static let sendMessages = PermissionFlag(bit: 1 << 11, key: "sendMessages")
+    public static let readMessageHistory = PermissionFlag(bit: 1 << 16, key: "readMessageHistory")
+    public static let attachFiles = PermissionFlag(bit: 1 << 15, key: "attachFiles")
+    public static let addReactions = PermissionFlag(bit: 1 << 6, key: "addReactions")
+    public static let embedLinks = PermissionFlag(bit: 1 << 14, key: "embedLinks")
+    public static let manageMessages = PermissionFlag(bit: 1 << 13, key: "manageMessages")
+    public static let manageChannels = PermissionFlag(bit: 1 << 4, key: "manageChannels")
+    public static let manageRoles = PermissionFlag(bit: 1 << 28, key: "manageRoles")
+    public static let createInvite = PermissionFlag(bit: 1 << 0, key: "createInvite")
+    public static let connect = PermissionFlag(bit: 1 << 20, key: "connect")
+    public static let speak = PermissionFlag(bit: 1 << 21, key: "speak")
+    public static let muteMembers = PermissionFlag(bit: 1 << 22, key: "muteMembers")
+    public static let deafenMembers = PermissionFlag(bit: 1 << 23, key: "deafenMembers")
+    public static let moveMembers = PermissionFlag(bit: 1 << 24, key: "moveMembers")
 
     /// Every permission the editor offers, in display order.
     public static let all: [PermissionFlag] = [

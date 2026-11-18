@@ -17,7 +17,7 @@ public struct LoginView: View {
             Text("PaneCord")
                 .font(.system(size: 32, weight: .semibold, design: .rounded))
                 .padding(.bottom, 10)
-            Text("Zaloguj się przez Discorda")
+            Text(LocalizedString.string("login.subtitle"))
                 .font(.title3).foregroundStyle(.secondary)
                 .padding(.bottom, 28)
             ZStack {
@@ -27,7 +27,7 @@ public struct LoginView: View {
                         .scaledToFit().padding(18).accessibilityHidden(true)
                 } else if isBusy {
                     ProgressView().controlSize(.large).tint(.black)
-                        .accessibilityLabel("Przygotowywanie kodu QR")
+                        .accessibilityLabel(LocalizedString.string("login.preparingQR"))
                 } else {
                     Image(systemName: "qrcode").font(.system(size: 80)).foregroundStyle(.gray)
                         .accessibilityHidden(true)
@@ -38,7 +38,7 @@ public struct LoginView: View {
             Text(status).font(.headline).multilineTextAlignment(.center)
                 .accessibilityAddTraits(.updatesFrequently)
                 .padding(.bottom, 12)
-            Text("Otwórz Discorda na telefonie. W ustawieniach wybierz „Zeskanuj kod QR”, a następnie zatwierdź logowanie.")
+            Text(LocalizedString.string("login.instructions"))
                 .foregroundStyle(.secondary).multilineTextAlignment(.center)
                 .frame(maxWidth: 360).fixedSize(horizontal: false, vertical: true)
             if let error {
@@ -46,12 +46,12 @@ public struct LoginView: View {
                     .multilineTextAlignment(.center).textSelection(.enabled)
                     .frame(maxWidth: 380).padding(.top, 16)
             }
-            Button("Spróbuj ponownie", systemImage: "arrow.clockwise", action: onRetry)
+            Button(LocalizedString.string("login.retry"), systemImage: "arrow.clockwise", action: onRetry)
                 .buttonStyle(.glass).controlSize(.large)
                 .keyboardShortcut("r", modifiers: [.command])
                 .disabled(isBusy && qrCode == nil && error == nil && !hasShownQr)
                 .padding(.top, 24)
-            Text("Sesja jest zapisywana w pęku kluczy tego Maca.")
+            Text(LocalizedString.string("login.keychainNote"))
                 .font(.footnote).foregroundStyle(.secondary).padding(.top, 18)
         }
         .onChange(of: qrCode) { if qrCode != nil { hasShownQr = true } }

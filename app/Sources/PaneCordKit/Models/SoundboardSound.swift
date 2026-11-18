@@ -18,10 +18,13 @@ public struct SoundboardSound: Identifiable, Hashable, Sendable {
         public var message: String {
             switch self {
             case .nameTooShort:
-                "A sound name needs at least \(SoundboardSound.Limits.nameLength.lowerBound) characters."
+                LocalizedString.string("members.soundboard.validation.nameTooShort",
+                                       SoundboardSound.Limits.nameLength.lowerBound)
             case .nameTooLong:
-                "A sound name can be at most \(SoundboardSound.Limits.nameLength.upperBound) characters."
-            case .controlCharacter: "Remove the control characters."
+                LocalizedString.string("members.soundboard.validation.nameTooLong",
+                                       SoundboardSound.Limits.nameLength.upperBound)
+            case .controlCharacter:
+                LocalizedString.string("members.soundboard.validation.controlCharacter")
             }
         }
     }

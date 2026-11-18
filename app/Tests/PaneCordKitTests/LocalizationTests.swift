@@ -703,8 +703,190 @@ private let membersKeys = [
     "members.templates.useHelp",
 ]
 
+/// Every key the model-level strings use: the AutoMod draft and rule projections, the
+/// welcome-screen and soundboard validation messages, and the template usage line.
+private let modelKeys = [
+    "members.templates.usage.one",
+    "members.templates.usage.other",
+
+    "members.automod.validation.nameRequired",
+    "members.automod.validation.nameTooLong",
+    "members.automod.validation.eventRequired",
+    "members.automod.validation.triggerRequired",
+    "members.automod.validation.keywordRequired",
+    "members.automod.validation.presetRequired",
+    "members.automod.validation.keywordTooLong",
+    "members.automod.validation.regexTooLong",
+    "members.automod.validation.allowListTooLong",
+    "members.automod.validation.mentionLimitRange",
+    "members.automod.validation.actionRequired",
+    "members.automod.validation.timeoutRange",
+
+    "members.automod.action.blockMessage",
+    "members.automod.action.sendAlert",
+    "members.automod.action.timeout",
+
+    "members.automod.summary.keywords.one",
+    "members.automod.summary.keywords.other",
+    "members.automod.summary.mentionLimit",
+    "members.automod.summary.exemptRoles.one",
+    "members.automod.summary.exemptRoles.other",
+    "members.automod.summary.exemptChannels.one",
+    "members.automod.summary.exemptChannels.other",
+
+    "members.automod.trigger.keyword",
+    "members.automod.trigger.spam",
+    "members.automod.trigger.keywordPreset",
+    "members.automod.trigger.mentionSpam",
+    "members.automod.trigger.memberProfile",
+    "members.automod.trigger.unknown",
+
+    "members.automod.preset.profanity",
+    "members.automod.preset.sexualContent",
+    "members.automod.preset.slurs",
+    "members.automod.eventUnknown",
+
+    "members.welcome.validation.missingChannel",
+    "members.welcome.validation.tooManyChannels",
+    "members.welcome.validation.duplicateChannel",
+    "members.welcome.validation.descriptionTooLong",
+    "members.welcome.validation.channelDescriptionTooLong",
+    "members.welcome.validation.controlCharacter",
+
+    "members.soundboard.validation.nameTooShort",
+    "members.soundboard.validation.nameTooLong",
+    "members.soundboard.validation.controlCharacter",
+]
+
+/// Every permission flag's title and explanation, shared by the channel overwrite editor
+/// and the roles sheet.
+private let permissionKeys = [
+    "permissions.viewChannel.name",
+    "permissions.viewChannel.explanation",
+    "permissions.sendMessages.name",
+    "permissions.sendMessages.explanation",
+    "permissions.readMessageHistory.name",
+    "permissions.readMessageHistory.explanation",
+    "permissions.attachFiles.name",
+    "permissions.attachFiles.explanation",
+    "permissions.addReactions.name",
+    "permissions.addReactions.explanation",
+    "permissions.embedLinks.name",
+    "permissions.embedLinks.explanation",
+    "permissions.manageMessages.name",
+    "permissions.manageMessages.explanation",
+    "permissions.manageChannels.name",
+    "permissions.manageChannels.explanation",
+    "permissions.manageRoles.name",
+    "permissions.manageRoles.explanation",
+    "permissions.createInvite.name",
+    "permissions.createInvite.explanation",
+    "permissions.connect.name",
+    "permissions.connect.explanation",
+    "permissions.speak.name",
+    "permissions.speak.explanation",
+    "permissions.muteMembers.name",
+    "permissions.muteMembers.explanation",
+    "permissions.deafenMembers.name",
+    "permissions.deafenMembers.explanation",
+    "permissions.moveMembers.name",
+    "permissions.moveMembers.explanation",
+]
+
+/// Every key the user profile popover uses.
+private let profileKeys = [
+    "profile.showFor",
+    "profile.showForWithStatus",
+    "profile.showHelp",
+    "profile.botBadge",
+    "profile.loading",
+    "profile.rolesSection",
+    "profile.mutualsSection",
+    "profile.mutualFriends.one",
+    "profile.mutualFriends.other",
+    "profile.serverFallback",
+    "profile.connectionsSection",
+    "profile.copyUserID",
+    "profile.unavailable",
+]
+
+/// Every key the friends list uses, including its filter titles and empty states.
+private let friendsKeys = [
+    "friends.title",
+    "friends.userIDField",
+    "friends.add",
+    "friends.filterLabel",
+    "friends.filter.friends",
+    "friends.filter.incoming",
+    "friends.filter.outgoing",
+    "friends.filter.blocked",
+    "friends.filter.other",
+    "friends.loading",
+    "friends.empty.detail",
+    "friends.empty.friends",
+    "friends.empty.incoming",
+    "friends.empty.outgoing",
+    "friends.empty.blocked",
+    "friends.empty.other",
+    "friends.userFallback",
+    "friends.message",
+    "friends.accept",
+    "friends.remove",
+    "friends.unblock",
+    "friends.reject",
+    "friends.cancelRequest",
+    "friends.block",
+    "friends.copyID",
+    "friends.confirm",
+    "friends.confirmDetail",
+    "friends.waiting",
+]
+
+/// Every key the quick switcher uses.
+private let switcherKeys = [
+    "switcher.placeholder",
+    "switcher.sectionRecent",
+    "switcher.sectionResults",
+    "switcher.preparing",
+    "switcher.empty",
+    "switcher.noMatches",
+    "switcher.partial",
+    "switcher.hint.navigate",
+    "switcher.hint.open",
+    "switcher.hint.close",
+    "switcher.unavailable",
+]
+
+/// Every key the sign-in surface uses.
+private let loginKeys = [
+    "login.subtitle",
+    "login.preparingQR",
+    "login.instructions",
+    "login.retry",
+    "login.keychainNote",
+]
+
+/// Every hint the search filter suggestions show. The filter keys themselves are Discord
+/// syntax and stay out of the catalog.
+private let searchKeys = [
+    "search.suggestion.from",
+    "search.suggestion.in",
+    "search.suggestion.mention",
+    "search.suggestion.has",
+    "search.suggestion.link",
+    "search.suggestion.embed",
+    "search.suggestion.filename",
+    "search.suggestion.ext",
+    "search.suggestion.pinned",
+    "search.suggestion.nsfw",
+    "search.suggestion.slop",
+    "search.suggestion.date",
+    "search.suggestion.sort",
+]
+
 /// Every key the app ships, so a key used without a catalog entry fails here.
 private let localizedKeys = settingsKeys + chatKeys + sidebarKeys + membersKeys
+    + modelKeys + permissionKeys + profileKeys + friendsKeys + switcherKeys + loginKeys + searchKeys
 
 struct LocalizationTests {
     /// The catalog has to reach the resource bundle, not just the source tree.
@@ -805,6 +987,117 @@ struct LocalizationTests {
 
         let unban = LocalizedString.string("members.bans.unbanTitle", "Ada")
         #expect(unban.contains("Ada"))
+    }
+
+    /// The model-level formats place their arguments rather than concatenating fragments.
+    @Test func modelFormatsKeepTheirArguments() {
+        let nameTooLong = LocalizedString.string("members.automod.validation.nameTooLong", 100)
+        #expect(nameTooLong.contains("100"))
+
+        let mentionRange = LocalizedString.string("members.automod.validation.mentionLimitRange", 1, 100)
+        #expect(mentionRange.contains("1") && mentionRange.contains("100"))
+
+        let timeout = LocalizedString.string("members.automod.validation.timeoutRange", 60)
+        #expect(timeout.contains("60"))
+
+        let channels = LocalizedString.string("members.welcome.validation.tooManyChannels", 5)
+        #expect(channels.contains("5"))
+
+        let description = LocalizedString.string("members.welcome.validation.descriptionTooLong", 140)
+        #expect(description.contains("140"))
+
+        let soundName = LocalizedString.string("members.soundboard.validation.nameTooLong", 32)
+        #expect(soundName.contains("32"))
+
+        let uses = LocalizedString.string("members.templates.usage.other", "12")
+        #expect(uses.contains("12"))
+
+        let keywords = LocalizedString.string("members.automod.summary.keywords.other", 7)
+        #expect(keywords.contains("7"))
+
+        let mutuals = LocalizedString.string("profile.mutualFriends.other", 3)
+        #expect(mutuals.contains("3"))
+
+        let profileLabel = LocalizedString.string("profile.showForWithStatus", "Ada", "Online")
+        #expect(profileLabel.contains("Ada") && profileLabel.contains("Online"))
+
+        let confirm = LocalizedString.string("friends.confirmDetail", "Block", "42")
+        #expect(confirm.contains("Block") && confirm.contains("42"))
+    }
+
+    /// The model-level strings are computed properties, so they read the catalog on every
+    /// access instead of freezing the launch locale into a `static let`.
+    @Test func modelStringsResolveThroughTheCatalog() {
+        let draft = AutoModRuleDraft(name: "", keywords: ["bad"])
+        let failure = draft.validationFailure
+        #expect(failure != nil)
+        #expect(failure?.isEmpty == false)
+        #expect(failure?.contains("members.automod.") == false)
+
+        let welcomeFailures: [WelcomeScreen.ValidationFailure] = [
+            .missingChannel, .tooManyChannels, .duplicateChannel(1), .descriptionTooLong,
+            .channelDescriptionTooLong(1), .controlCharacter,
+        ]
+        for failure in welcomeFailures {
+            #expect(!failure.message.isEmpty)
+            #expect(!failure.message.contains("members.welcome."))
+        }
+
+        let soundboardFailures: [SoundboardSound.ValidationFailure] = [
+            .nameTooShort, .nameTooLong, .controlCharacter,
+        ]
+        for failure in soundboardFailures {
+            #expect(!failure.message.isEmpty)
+            #expect(!failure.message.contains("members.soundboard."))
+        }
+
+        for flag in PermissionFlag.all {
+            #expect(!flag.name.isEmpty, "no title for bit \(flag.bit)")
+            #expect(!flag.explanation.isEmpty, "no explanation for bit \(flag.bit)")
+            #expect(!flag.name.contains("permissions."), "unresolved title for bit \(flag.bit)")
+        }
+
+        let triggers: [AutoModRule.TriggerType] = [
+            .keyword, .spam, .keywordPreset, .mentionSpam, .memberProfile, .unknown,
+        ]
+        for trigger in triggers {
+            #expect(!trigger.title.isEmpty)
+            #expect(!trigger.title.contains("members.automod."))
+        }
+
+        let events: [AutoModRule.EventType] = [.messageSend, .memberUpdate, .unknown]
+        for event in events {
+            #expect(!event.title.isEmpty)
+            #expect(!event.title.contains("members.automod."))
+        }
+
+        for preset in AutoModPreset.allCases {
+            #expect(!preset.title.isEmpty)
+            #expect(!preset.title.contains("members.automod."))
+        }
+
+        let rule = AutoModRule(id: 1, name: "Rule", enabled: true, eventType: .messageSend,
+                               triggerType: .keyword, keywordCount: 3,
+                               actionTitles: [LocalizedString.string("members.automod.action.blockMessage")],
+                               exemptRoleCount: 2)
+        #expect(rule.summary.contains("3") && rule.summary.contains("2"))
+        #expect(!rule.summary.contains("members.automod."))
+
+        #expect(!GuildTemplate(code: "abc", name: "Template", usageCount: 1).usageText.isEmpty)
+        #expect(GuildTemplate(code: "abc", name: "Template", usageCount: 12).usageText.contains("12"))
+    }
+
+    /// The search field offers every filter the parser understands, each with a hint.
+    @Test func searchSuggestionsOfferEveryFilter() {
+        let offered = SearchQuery.suggestions(for: "", users: [], channels: ["general"])
+        let titles = Set(offered.map(\.title))
+        for key in ["from:", "in:", "mention:", "has:", "link:", "embed:", "filename:",
+                    "ext:", "pinned:", "nsfw:", "slop:", "before:", "after:", "sort:"] {
+            #expect(titles.contains(key), "no suggestion for \(key)")
+        }
+        for suggestion in offered {
+            #expect(!suggestion.detail.isEmpty, "no hint for \(suggestion.title)")
+        }
     }
 
     /// The About pane reads its identity through the same catalog.
