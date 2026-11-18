@@ -11,6 +11,43 @@ pub struct Activity {
     pub name: Option<String>,
     pub state: Option<String>,
     pub details: Option<String>,
+    /// Streaming URL; only kind-1 activities carry one.
+    pub url: Option<String>,
+    pub emoji: Option<ActivityEmoji>,
+    pub assets: Option<ActivityAssets>,
+    pub timestamps: Option<ActivityTimestamps>,
+    pub party: Option<ActivityParty>,
+    pub buttons: Vec<ActivityButton>,
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ActivityEmoji {
+    pub name: String,
+    pub id: Option<String>,
+    pub animated: Option<bool>,
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ActivityAssets {
+    pub large_image: Option<String>,
+    pub large_text: Option<String>,
+    pub small_image: Option<String>,
+    pub small_text: Option<String>,
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ActivityTimestamps {
+    /// Milliseconds since the Unix epoch.
+    pub start: Option<u64>,
+    pub end: Option<u64>,
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ActivityParty {
+    pub id: Option<String>,
+    pub current: Option<u64>,
+    pub max: Option<u64>,
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ActivityButton {
+    pub label: String,
+    pub url: String,
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct User {
@@ -596,16 +633,76 @@ fn presence(s: &mut AccountSnapshot, v: &Value) {
     });
     assign(&mut u.status, v, "status");
     if let Some(activities) = v.get("activities").and_then(Value::as_array) {
-        u.activities = activities
-            .iter()
-            .map(|a| Activity {
-                kind: a.get("type").and_then(Value::as_u64),
-                name: field(a, "name"),
-                state: field(a, "state"),
-                details: field(a, "details"),
-            })
-            .collect();
+        u.activities = activities.iter().map(activity).collect();
     }
+}
+fn activity(v: &Value) -> Activity {
+    Activity {
+        kind: v.get("type").and_then(Value::as_u64),
+        name: field(v, "name"),
+        state: field(v, "state"),
+        details: field(v, "details"),
+        url: field(v, "url"),
+        emoji: v.get("emoji").and_then(activity_emoji),
+        assets: v.get("assets").and_then(activity_assets),
+        timestamps: v.get("timestamps").and_then(activity_timestamps),
+        party: v.get("party").and_then(activity_party),
+        buttons: v
+            .get("buttons")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(activity_button).collect())
+            .unwrap_or_default(),
+    }
+}
+// A sub-object that is not an object leaves the field absent instead of failing the activity.
+fn activity_emoji(v: &Value) -> Option<ActivityEmoji> {
+    Some(ActivityEmoji {
+        name: field(v, "name")?,
+        id: field(v, "id"),
+        animated: v.get("animated").and_then(Value::as_bool),
+    })
+}
+fn activity_assets(v: &Value) -> Option<ActivityAssets> {
+    if !v.is_object() {
+        return None;
+    }
+    Some(ActivityAssets {
+        large_image: field(v, "large_image"),
+        large_text: field(v, "large_text"),
+        small_image: field(v, "small_image"),
+        small_text: field(v, "small_text"),
+    })
+}
+fn activity_timestamps(v: &Value) -> Option<ActivityTimestamps> {
+    if !v.is_object() {
+        return None;
+    }
+    Some(ActivityTimestamps {
+        start: v.get("start").and_then(epoch_millis),
+        end: v.get("end").and_then(epoch_millis),
+    })
+}
+fn activity_party(v: &Value) -> Option<ActivityParty> {
+    if !v.is_object() {
+        return None;
+    }
+    let size = v.get("size").and_then(Value::as_array);
+    Some(ActivityParty {
+        id: field(v, "id"),
+        current: size.and_then(|s| s.first()).and_then(Value::as_u64),
+        max: size.and_then(|s| s.get(1)).and_then(Value::as_u64),
+    })
+}
+fn activity_button(v: &Value) -> Option<ActivityButton> {
+    Some(ActivityButton {
+        label: field(v, "label")?,
+        url: field(v, "url")?,
+    })
+}
+// Discord sends epoch milliseconds as numbers, but some clients stringify them.
+fn epoch_millis(v: &Value) -> Option<u64> {
+    v.as_u64()
+        .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
 }
 fn presences(s: &mut AccountSnapshot, v: &Value) {
     if let Some(a) = v.as_array() {
@@ -1816,6 +1913,137 @@ mod tests {
         let u = v.user("1").unwrap();
         assert_eq!(u.avatar.as_deref(), Some("x"));
         assert_eq!(u.status.as_deref(), Some("idle"));
+    }
+    #[test]
+    fn activity_projects_every_rich_presence_field() {
+        let s = AccountState::default();
+        s.apply_dispatch(
+            "PRESENCE_UPDATE",
+            json!({"user":{"id":"1"},"status":"online","activities":[{
+                "type":1,
+                "name":"Stream",
+                "state":"In game",
+                "details":"Ranked",
+                "url":"https://twitch.tv/example",
+                "emoji":{"name":"wave","id":"9","animated":true},
+                "assets":{"large_image":"big","large_text":"Big","small_image":"small","small_text":"Small"},
+                "timestamps":{"start":1700000000000u64,"end":1700000600000u64},
+                "party":{"id":"p1","size":[2,5]},
+                "buttons":[{"label":"Join","url":"https://example.com/join"}]
+            }]}),
+        )
+        .unwrap();
+        let a = &s.user("1").unwrap().activities[0];
+        assert_eq!(a.kind, Some(1));
+        assert_eq!(a.name.as_deref(), Some("Stream"));
+        assert_eq!(a.state.as_deref(), Some("In game"));
+        assert_eq!(a.details.as_deref(), Some("Ranked"));
+        assert_eq!(a.url.as_deref(), Some("https://twitch.tv/example"));
+        assert_eq!(
+            a.emoji,
+            Some(ActivityEmoji {
+                name: "wave".into(),
+                id: Some("9".into()),
+                animated: Some(true),
+            })
+        );
+        assert_eq!(
+            a.assets,
+            Some(ActivityAssets {
+                large_image: Some("big".into()),
+                large_text: Some("Big".into()),
+                small_image: Some("small".into()),
+                small_text: Some("Small".into()),
+            })
+        );
+        assert_eq!(
+            a.timestamps,
+            Some(ActivityTimestamps {
+                start: Some(1_700_000_000_000),
+                end: Some(1_700_000_600_000),
+            })
+        );
+        assert_eq!(
+            a.party,
+            Some(ActivityParty {
+                id: Some("p1".into()),
+                current: Some(2),
+                max: Some(5),
+            })
+        );
+        assert_eq!(
+            a.buttons,
+            vec![ActivityButton {
+                label: "Join".into(),
+                url: "https://example.com/join".into(),
+            }]
+        );
+    }
+    #[test]
+    fn malformed_activity_assets_leave_the_rest_of_the_activity() {
+        let s = AccountState::default();
+        s.apply_dispatch(
+            "PRESENCE_UPDATE",
+            json!({"user":{"id":"1"},"activities":[{"type":0,"name":"Game","state":"Menu","assets":"broken","party":{"id":"p","size":[1,2]}}]}),
+        )
+        .unwrap();
+        let a = &s.user("1").unwrap().activities[0];
+        assert_eq!(a.assets, None);
+        assert_eq!(a.name.as_deref(), Some("Game"));
+        assert_eq!(a.state.as_deref(), Some("Menu"));
+        assert_eq!(a.party.as_ref().and_then(|p| p.max), Some(2));
+    }
+    #[test]
+    fn activity_party_size_with_one_element_leaves_max_absent() {
+        let s = AccountState::default();
+        s.apply_dispatch(
+            "PRESENCE_UPDATE",
+            json!({"user":{"id":"1"},"activities":[{"type":0,"name":"Game","party":{"id":"p","size":[3]}}]}),
+        )
+        .unwrap();
+        let a = &s.user("1").unwrap().activities[0];
+        assert_eq!(
+            a.party,
+            Some(ActivityParty {
+                id: Some("p".into()),
+                current: Some(3),
+                max: None,
+            })
+        );
+    }
+    #[test]
+    fn activity_button_missing_url_is_skipped() {
+        let s = AccountState::default();
+        s.apply_dispatch(
+            "PRESENCE_UPDATE",
+            json!({"user":{"id":"1"},"activities":[{"type":0,"name":"Game","buttons":[{"label":"Join"},{"label":"Watch","url":"https://example.com/watch"}]}]}),
+        )
+        .unwrap();
+        let a = &s.user("1").unwrap().activities[0];
+        assert_eq!(
+            a.buttons,
+            vec![ActivityButton {
+                label: "Watch".into(),
+                url: "https://example.com/watch".into(),
+            }]
+        );
+    }
+    #[test]
+    fn activity_timestamps_accept_numeric_strings() {
+        let s = AccountState::default();
+        s.apply_dispatch(
+            "PRESENCE_UPDATE",
+            json!({"user":{"id":"1"},"activities":[{"type":0,"name":"Game","timestamps":{"start":"1700000000000","end":"soon"}}]}),
+        )
+        .unwrap();
+        let a = &s.user("1").unwrap().activities[0];
+        assert_eq!(
+            a.timestamps,
+            Some(ActivityTimestamps {
+                start: Some(1_700_000_000_000),
+                end: None,
+            })
+        );
     }
     #[test]
     fn supplemental_and_partial_user() {
