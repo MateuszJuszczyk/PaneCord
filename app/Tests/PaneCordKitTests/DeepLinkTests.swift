@@ -1,0 +1,202 @@
+import Foundation
+import Testing
+@testable import PaneCordKit
+
+private actor DeepLinkFixture: DiscordClientService {
+    static let guild: Snowflake = 100
+    static let general: Snowflake = 101
+    static let random: Snowflake = 102
+    static let dm: Snowflake = 300
+    static let user: Snowflake = 400
+    static let message: Snowflake = 900
+
+    var jumped: [Snowflake] = []
+    var hidden: Set<Snowflake> = []
+
+    func hide(_ channel: Snowflake) { hidden.insert(channel) }
+    func jumps() -> [Snowflake] { jumped }
+
+    func currentUser() async throws -> User { User(id: 1, username: "me", displayName: "Me", avatarHue: 0) }
+    func guilds() async throws -> [GuildNode] { [.guild(Guild(id: Self.guild, name: "Guild", iconHue: 0))] }
+    func privateChannels() async throws -> [PrivateChannel] {
+        [PrivateChannel(id: Self.dm, recipients: [User(id: Self.user, username: "them", displayName: "Them", avatarHue: 0)])]
+    }
+    func channelVisibilities(guild: Snowflake) async -> [Snowflake: ChannelVisibilityState] {
+        Dictionary(uniqueKeysWithValues: hidden.map { ($0, ChannelVisibilityState.denied) })
+    }
+    func channels(guild: Snowflake) async throws -> [Channel] {
+        [Channel(id: Self.general, guildID: guild, name: "general", kind: .text, position: 0),
+         Channel(id: Self.random, guildID: guild, name: "random", kind: .text, position: 1)]
+    }
+    func members(guild: Snowflake) async throws -> [Member] { [] }
+    func messages(channel: Snowflake, before: Snowflake?, limit: Int) async throws -> [Message] {
+        [Message(id: Self.message, channelID: channel, author: User(id: 1, username: "me", displayName: "Me", avatarHue: 0),
+                 content: "fixture", timestamp: Date(timeIntervalSince1970: 1_700_000_000))]
+    }
+    func messagesAround(channel: Snowflake, message: Snowflake, limit: Int) async throws -> [Message] {
+        jumped.append(message)
+        return try await messages(channel: channel, before: nil, limit: limit)
+    }
+    func sendMessage(channel: Snowflake, draft: MessageDraft) async throws -> Message { throw DiscordServiceError.unknownChannel }
+}
+
+private func link(_ text: String) -> DeepLink? {
+    guard let url = URL(string: text) else { return nil }
+    return DeepLink.parse(url)
+}
+
+@Test func deepLinkAcceptsEveryChannelShape() {
+    #expect(link("discord://-/channels/100/101") == .channel(guild: 100, channel: 101, message: nil))
+    #expect(link("discord://-/channels/100/101/900") == .channel(guild: 100, channel: 101, message: 900))
+    #expect(link("https://discord.com/channels/100/101") == .channel(guild: 100, channel: 101, message: nil))
+    #expect(link("https://discord.com/channels/100/101/900") == .channel(guild: 100, channel: 101, message: 900))
+    // A trailing slash is the same path.
+    #expect(link("https://discord.com/channels/100/101/") == .channel(guild: 100, channel: 101, message: nil))
+    #expect(link("discord://-/users/400") == .directMessage(user: 400))
+}
+
+@Test func deepLinkRejectsEverythingElse() {
+    // Wrong scheme or host.
+    #expect(link("https://discordapp.com/channels/100/101") == nil)
+    #expect(link("https://example.com/channels/100/101") == nil)
+    #expect(link("http://discord.com/channels/100/101") == nil)
+    #expect(link("discord://discord.com/channels/100/101") == nil)
+    #expect(link("slack://-/channels/100/101") == nil)
+    // Non-numeric and zero ids.
+    #expect(link("discord://-/channels/100/@me") == nil)
+    #expect(link("https://discord.com/channels/@me/101") == nil)
+    #expect(link("discord://-/channels/100/101/abc") == nil)
+    #expect(link("discord://-/channels/0/101") == nil)
+    #expect(link("discord://-/channels/100/0") == nil)
+    #expect(link("discord://-/channels/100/101/0") == nil)
+    #expect(link("discord://-/users/0") == nil)
+    // `UInt64` accepts a leading sign, so a signed id is not a snowflake.
+    #expect(link("discord://-/channels/+100/101") == nil)
+    #expect(link("discord://-/users/-400") == nil)
+    // Missing or extra path segments.
+    #expect(link("discord://-/channels/100") == nil)
+    #expect(link("discord://-/channels/100/101/900/extra") == nil)
+    #expect(link("discord://-/users") == nil)
+    #expect(link("discord://-/users/400/extra") == nil)
+    #expect(link("discord://-/") == nil)
+    #expect(link("https://discord.com/") == nil)
+    #expect(link("discord://-/invite/abc") == nil)
+}
+
+@Suite @MainActor struct DeepLinkNavigationTests {
+    @Test func linkSelectsTheChannelItNames() async {
+        let service = DeepLinkFixture()
+        let model = AppModel(service: service, persistsAppearance: false)
+        await model.bootstrap()
+        #expect(model.selectedChannelID == DeepLinkFixture.general)
+
+        await model.open(link: .channel(guild: DeepLinkFixture.guild, channel: DeepLinkFixture.random, message: nil))
+        #expect(model.scope == .guild(DeepLinkFixture.guild))
+        #expect(model.selectedChannelID == DeepLinkFixture.random)
+        #expect(model.deepLinkError == nil)
+    }
+
+    @Test func linkWithAMessageJumpsThroughTheTimeline() async {
+        let service = DeepLinkFixture()
+        let model = AppModel(service: service, persistsAppearance: false)
+        await model.bootstrap()
+
+        await model.open(link: .channel(guild: DeepLinkFixture.guild, channel: DeepLinkFixture.random,
+                                        message: DeepLinkFixture.message))
+        #expect(model.selectedChannelID == DeepLinkFixture.random)
+        #expect(await service.jumps() == [DeepLinkFixture.message])
+        #expect(model.timeline(for: DeepLinkFixture.random).focus?.id == DeepLinkFixture.message)
+    }
+
+    @Test func linkToAnUnknownChannelSetsTheError() async {
+        let service = DeepLinkFixture()
+        let model = AppModel(service: service, persistsAppearance: false)
+        await model.bootstrap()
+
+        await model.open(link: .channel(guild: DeepLinkFixture.guild, channel: 999, message: nil))
+        #expect(model.deepLinkError != nil)
+        #expect(model.selectedChannelID == DeepLinkFixture.general)
+
+        // A link to a guild the account is not in fails the same way.
+        await model.open(link: .channel(guild: 555, channel: DeepLinkFixture.general, message: nil))
+        #expect(model.deepLinkError != nil)
+
+        // The next selection clears it.
+        await model.select(channel: DeepLinkFixture.random)
+        #expect(model.deepLinkError == nil)
+    }
+
+    @Test func linkToAHiddenChannelSetsTheError() async {
+        let service = DeepLinkFixture()
+        await service.hide(DeepLinkFixture.random)
+        let model = AppModel(service: service, persistsAppearance: false)
+        await model.bootstrap()
+
+        await model.open(link: .channel(guild: DeepLinkFixture.guild, channel: DeepLinkFixture.random, message: nil))
+        #expect(model.deepLinkError != nil)
+        #expect(model.selectedChannelID == DeepLinkFixture.general)
+    }
+
+    @Test func linkToAUserOpensTheDirectMessage() async {
+        let service = DeepLinkFixture()
+        let model = AppModel(service: service, persistsAppearance: false)
+        await model.bootstrap()
+
+        await model.open(link: .directMessage(user: DeepLinkFixture.user))
+        #expect(model.scope == .home)
+        #expect(model.selectedChannelID == DeepLinkFixture.dm)
+        #expect(model.deepLinkError == nil)
+
+        await model.open(link: .directMessage(user: 777))
+        #expect(model.deepLinkError != nil)
+    }
+
+    @Test func restoreReopensTheSavedChannel() async {
+        let service = DeepLinkFixture()
+        let model = AppModel(service: service, persistsAppearance: false)
+        model.restoredSelection = ChannelSelection(guild: DeepLinkFixture.guild, channel: DeepLinkFixture.random)
+        await model.bootstrap()
+        #expect(model.scope == .guild(DeepLinkFixture.guild))
+        #expect(model.selectedChannelID == DeepLinkFixture.random)
+    }
+
+    @Test func restoreFallsBackWhenTheSavedChannelIsGone() async {
+        let service = DeepLinkFixture()
+        let model = AppModel(service: service, persistsAppearance: false)
+        model.restoredSelection = ChannelSelection(guild: DeepLinkFixture.guild, channel: 999)
+        await model.bootstrap()
+        #expect(model.scope == .guild(DeepLinkFixture.guild))
+        #expect(model.selectedChannelID == DeepLinkFixture.general)
+    }
+
+    @Test func restoreFallsBackWhenTheSavedChannelIsHidden() async {
+        let service = DeepLinkFixture()
+        await service.hide(DeepLinkFixture.random)
+        let model = AppModel(service: service, persistsAppearance: false)
+        model.restoredSelection = ChannelSelection(guild: DeepLinkFixture.guild, channel: DeepLinkFixture.random)
+        await model.bootstrap()
+        #expect(model.selectedChannelID == DeepLinkFixture.general)
+    }
+
+    @Test func restoreFallsBackWhenTheSavedGuildIsGone() async {
+        let service = DeepLinkFixture()
+        let model = AppModel(service: service, persistsAppearance: false)
+        model.restoredSelection = ChannelSelection(guild: 555, channel: DeepLinkFixture.random)
+        await model.bootstrap()
+        #expect(model.scope == .guild(DeepLinkFixture.guild))
+        #expect(model.selectedChannelID == DeepLinkFixture.general)
+    }
+
+    @Test func selectionIsReportedForPersistence() async {
+        let service = DeepLinkFixture()
+        let model = AppModel(service: service, persistsAppearance: false)
+        var reported: [ChannelSelection] = []
+        model.selectionDidChange = { reported.append($0) }
+        await model.bootstrap()
+        await model.select(channel: DeepLinkFixture.random)
+        #expect(reported.last == ChannelSelection(guild: DeepLinkFixture.guild, channel: DeepLinkFixture.random))
+        // A direct message is not a guild channel, so it is not offered for persistence.
+        await model.open(link: .directMessage(user: DeepLinkFixture.user))
+        #expect(reported.last == ChannelSelection(guild: DeepLinkFixture.guild, channel: DeepLinkFixture.random))
+    }
+}

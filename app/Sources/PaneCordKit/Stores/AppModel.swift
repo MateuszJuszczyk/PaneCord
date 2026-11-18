@@ -50,6 +50,9 @@ public final class AppModel {
         }
     }
     public private(set) var loadError: String?
+    /// The last deep link that named something this account cannot open, cleared by the next
+    /// selection or by dismissing the banner.
+    public private(set) var deepLinkError: String?
     public private(set) var isBootstrapping = false
     public private(set) var currentUser: User?
     public private(set) var guildNodes: [GuildNode] = []
@@ -172,6 +175,10 @@ public final class AppModel {
     @ObservationIgnored private var timelineRecency: [Snowflake] = []
     @ObservationIgnored private let persistsAppearance: Bool
     @ObservationIgnored private var lastChannelByScope: [SidebarScope: Snowflake] = [:]
+    /// The guild channel a previous launch ended on, applied once the projection has loaded.
+    @ObservationIgnored public var restoredSelection: ChannelSelection?
+    /// Called after a selection settles, so the session can persist it.
+    @ObservationIgnored public var selectionDidChange: ((ChannelSelection) -> Void)?
     @ObservationIgnored private var typingTask: Task<Void, Never>?
     @ObservationIgnored private var typingLookup: Task<Void, Never>?
     @ObservationIgnored private var typingSentAt: [Snowflake: Date] = [:]
@@ -518,6 +525,12 @@ public final class AppModel {
                     return
                 }
                 #endif
+                let restored = restoredSelection
+                restoredSelection = nil
+                if let restored, await restoreSelection(restored) {
+                    guard reset == resetGeneration else { continue bootstrapLoop }
+                    return
+                }
                 if let first = guildNodes.first?.allGuilds.first {
                     await select(scope: .guild(first.id))
                 }
@@ -1503,6 +1516,7 @@ public final class AppModel {
 
     private func selectChannel(_ id: Snowflake, loadHistory: Bool = true) async {
         showingFriends = false
+        deepLinkError = nil
         if selectedChannelID != id { interactionNotice = nil }
         if case .guild(let guild) = scope, visibilityByGuild[guild]?[id] == .denied { return }
         selectionGeneration += 1
@@ -1533,6 +1547,7 @@ public final class AppModel {
         await refreshMembers()
         guard selectionGeneration == generation else { return }
         lastChannelByScope[scope] = id
+        if case .guild(let guild) = scope { selectionDidChange?(ChannelSelection(guild: guild, channel: id)) }
         if !service.supportsReadStates { markRead(id) }
         guard selectedChannel?.kind != .forum else { return }
         startTypingSimulation(channel: id)
@@ -1659,6 +1674,49 @@ public final class AppModel {
         } else { return }
         guard selectionGeneration == generation else { return }
         await selectChannel(id, loadHistory: loadHistory)
+    }
+
+    /// Opens a parsed link against the loaded projection. A target this account cannot see
+    /// sets `deepLinkError` instead of leaving the window on the previous channel.
+    public func open(link: DeepLink) async {
+        switch link {
+        case .channel(let guild, let channel, let message):
+            guard self.guild(guild) != nil else { deepLinkError = Self.unavailableLink; return }
+            if scope != .guild(guild) || channelsByGuild[guild] == nil {
+                await select(scope: .guild(guild))
+            }
+            guard scope == .guild(guild), channelsByGuild[guild] != nil else { deepLinkError = Self.unavailableLink; return }
+            guard channelsByGuild[guild]?.contains(where: { $0.id == channel }) == true || threads[channel]?.guildID == guild else {
+                deepLinkError = Self.unavailableLink
+                return
+            }
+            await select(channel: channel)
+            guard selectedChannelID == channel else { deepLinkError = Self.unavailableLink; return }
+            if let message { await timeline(for: channel).jump(to: message) }
+        case .directMessage(let user):
+            guard let dm = privateChannels.first(where: { $0.recipients.contains { $0.id == user } }) else {
+                deepLinkError = Self.unavailableLink
+                return
+            }
+            await open(channel: dm.id)
+            guard selectedChannelID == dm.id else { deepLinkError = Self.unavailableLink; return }
+        }
+    }
+
+    public func dismissDeepLinkError() { deepLinkError = nil }
+
+    private static let unavailableLink = LocalizedString.string("deeplink.unavailable")
+
+    /// Re-selects the channel a previous launch ended on. A guild the account has left falls
+    /// through to the default scope; a channel it can no longer see leaves the scope's own
+    /// fallback in place.
+    private func restoreSelection(_ saved: ChannelSelection) async -> Bool {
+        guard guild(saved.guild) != nil else { return false }
+        await select(scope: .guild(saved.guild))
+        guard scope == .guild(saved.guild) else { return false }
+        guard channelsByGuild[saved.guild]?.contains(where: { $0.id == saved.channel }) == true else { return true }
+        await select(channel: saved.channel)
+        return true
     }
 
     public func retryNavigation() async {

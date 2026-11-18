@@ -4,6 +4,13 @@ import Foundation
 import Observation
 import PaneCordCore
 
+/// The guild channel a launch ended on, so the next launch can reopen it. Only ids are kept.
+public struct ChannelSelection: Equatable, Sendable {
+    public let guild: Snowflake
+    public let channel: Snowflake
+    public init(guild: Snowflake, channel: Snowflake) { self.guild = guild; self.channel = channel }
+}
+
 @MainActor @Observable
 public final class AppSession {
     public private(set) var model: AppModel?
@@ -13,6 +20,8 @@ public final class AppSession {
     public private(set) var isBusy = false
     public private(set) var sessionWarning: String?
     public private(set) var connectionStatus: String?
+    /// The guild channel the last launch ended on, or nil before the first selection.
+    public private(set) var lastSelection: ChannelSelection?
     @ObservationIgnored private let credentials: any SessionCredentialStore
     @ObservationIgnored var mediaPipeline = MediaPipeline.shared
     @ObservationIgnored private let lifecycle: SessionLifecycle
@@ -28,7 +37,12 @@ public final class AppSession {
     @ObservationIgnored private var restored = false
     @ObservationIgnored private let clientFactory: (@Sendable () -> PaneClient)?
 
-    public init(credentials: any SessionCredentialStore = SessionKeychain(), clientFactory: (@Sendable () -> PaneClient)? = nil) { self.credentials = credentials; self.clientFactory = clientFactory; self.lifecycle = SessionLifecycle() }
+    public init(credentials: any SessionCredentialStore = SessionKeychain(), clientFactory: (@Sendable () -> PaneClient)? = nil) {
+        self.credentials = credentials
+        self.clientFactory = clientFactory
+        self.lifecycle = SessionLifecycle()
+        self.lastSelection = Self.loadSelection()
+    }
 
     public func restore() {
         guard !restored else { return }
@@ -95,6 +109,7 @@ public final class AppSession {
         _ = resetAttempt(logout: true)
         model = nil
         connectionStatus = nil
+        forgetSelection()
         do { try credentials.remove() }
         catch { fail(error.localizedDescription); return }
         isBusy = false
@@ -272,6 +287,29 @@ public final class AppSession {
 
     private static let persistenceWarning = "Sesja działa, ale nie udało się potwierdzić bezpiecznego zapisu w pęku kluczy. Po ponownym uruchomieniu może być wymagane logowanie."
 
+    private static let selectionKey = "PaneCordLastChannelV1"
+
+    private static func loadSelection() -> ChannelSelection? {
+        guard let stored = UserDefaults.standard.dictionary(forKey: selectionKey) as? [String: String],
+              let guild = stored["guild"].flatMap({ Snowflake($0) }),
+              let channel = stored["channel"].flatMap({ Snowflake($0) }),
+              guild != 0, channel != 0 else { return nil }
+        return ChannelSelection(guild: guild, channel: channel)
+    }
+
+    /// Records the channel the window is on. Only the two ids are stored.
+    private func remember(_ selection: ChannelSelection) {
+        guard selection != lastSelection else { return }
+        lastSelection = selection
+        UserDefaults.standard.set(["guild": String(selection.guild), "channel": String(selection.channel)],
+                                  forKey: Self.selectionKey)
+    }
+
+    private func forgetSelection() {
+        lastSelection = nil
+        UserDefaults.standard.removeObject(forKey: Self.selectionKey)
+    }
+
     private func fail(_ message: String) {
         error = message
         isBusy = false
@@ -290,6 +328,8 @@ public final class AppSession {
     private func install(core: PaneClient, generation: UUID, offline: Bool) {
         let model = AppModel(service: CoreDiscordClient(client: core))
         model.isMemberListVisible = false
+        model.restoredSelection = lastSelection
+        model.selectionDidChange = { [weak self] selection in self?.remember(selection) }
         self.model = model
         isBusy = false
         qrCode = nil

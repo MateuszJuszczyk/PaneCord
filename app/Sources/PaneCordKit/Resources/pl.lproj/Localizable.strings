@@ -922,3 +922,6 @@
 "error.cancelled" = "Operacja została anulowana.";
 "error.network" = "Nie udało się połączyć z Discordem. Sprawdź połączenie i spróbuj ponownie.";
 "error.generic" = "Nie udało się wczytać danych. Spróbuj ponownie.";
+/* Deep links: a discord:// or discord.com link that names something this account cannot open */
+"deeplink.unavailable" = "Ten link wskazuje kanał, którego to konto nie może otworzyć.";
+"deeplink.dismiss" = "Zamknij";
