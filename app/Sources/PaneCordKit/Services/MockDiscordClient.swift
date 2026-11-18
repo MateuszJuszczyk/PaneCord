@@ -11,6 +11,8 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     public var failSends = false
     /// When true, the application-command calls throw.
     public var failCommands = false
+    /// When true, `sendComponentInteraction` throws.
+    public var failComponentInteractions = false
 
     private var notificationSettings: [Snowflake: [Snowflake: ChannelNotificationSettings]] = [:]
     private let world: World
@@ -48,6 +50,7 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
 
     public func setFailSends(_ value: Bool) { failSends = value }
     public func setFailCommands(_ value: Bool) { failCommands = value }
+    public func setFailComponentInteractions(_ value: Bool) { failComponentInteractions = value }
     public func setLatency(_ value: Duration) { latency = value }
 
     // MARK: DiscordClientService
@@ -1208,6 +1211,18 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         }
         lastCommandInvocation = CommandInvocation(command: seeded, guild: guild, channel: channel, options: options)
         return "{\"type\":4,\"data\":{\"content\":\"\(seeded.name)\"}}"
+    }
+
+    /// The last component interaction the mock accepted, so a test can observe it.
+    public private(set) var lastComponentInteraction: ComponentInteraction?
+
+    /// Answers a press with an ephemeral message, the way a bot that only acknowledges does.
+    public func sendComponentInteraction(_ interaction: ComponentInteraction) async throws -> String {
+        try await delay()
+        guard interaction.channel != 0, !interaction.customID.isEmpty else { throw DiscordServiceError.unknownChannel }
+        guard !failComponentInteractions else { throw DiscordServiceError.sendFailed("interactions unavailable") }
+        lastComponentInteraction = interaction
+        return "{\"type\":4,\"data\":{\"content\":\"ok\",\"flags\":64}}"
     }
 
     static let mockCommands: [ApplicationCommand] = [

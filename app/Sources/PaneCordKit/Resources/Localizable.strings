@@ -223,6 +223,8 @@
 "chat.announcement.kind.audio" = "Audio";
 "chat.announcement.kind.voice" = "Voice message";
 "chat.announcement.kind.file" = "File";
+"chat.announcement.components.buttons" = "Buttons: %@";
+"chat.announcement.components.select" = "Select: %@";
 
 /* Chat: attachments, stickers and reactions */
 "chat.attachment.openImage" = "Open image: %@";
@@ -239,6 +241,9 @@
 "chat.embed.gif" = "GIF";
 "chat.forward.label" = "Forwarded";
 "chat.component.interactionsUnsupported" = "Interactions are not supported yet";
+"chat.components.selectPlaceholder" = "Choose an option";
+"chat.components.selectUnavailable" = "This picker is not available yet";
+"chat.components.disabled" = "This control is disabled";
 
 /* Chat: polls */
 "chat.poll.multipleAnswers" = "Multiple answers";

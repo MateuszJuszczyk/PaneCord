@@ -42,13 +42,16 @@ final class RowActions {
     /// Whether the current user may delete another member's message here.
     var canModerate: (Message) -> Bool = { _ in false }
     var loadProfile: ((Snowflake) async -> UserProfile?)?
+    /// Posts one component interaction. Nil leaves the controls visible but inert.
+    var componentInteraction: (@MainActor (ComponentInteraction) async -> Void)?
 }
 
 /// Spoken form of one message row: author and time, then the body, then reply, edit, reaction
 /// and attachment state. The row hides its own text fragments so VoiceOver reads this once.
 @MainActor
 enum MessageAnnouncement {
-    static func text(for message: Message, names: [Snowflake: String] = [:], calendar: Calendar = .current) -> String {
+    static func text(for message: Message, names: [Snowflake: String] = [:], calendar: Calendar = .current,
+                     components: MessageComponents = .none) -> String {
         var segments = ["\(names[message.author.id] ?? message.author.displayName), \(timestamp(message.timestamp, calendar: calendar))"]
         let spokenBody = bodyText(message)
         if !spokenBody.isEmpty { segments.append(spokenBody) }
@@ -58,7 +61,22 @@ enum MessageAnnouncement {
         if !spokenReactions.isEmpty { segments.append(spokenReactions) }
         let spokenAttachments = attachmentText(message.attachments)
         if !spokenAttachments.isEmpty { segments.append(spokenAttachments) }
+        let spokenComponents = componentText(components)
+        if !spokenComponents.isEmpty { segments.append(spokenComponents) }
         return segments.joined(separator: ". ")
+    }
+
+    /// The controls a message carries, row by row: a select's placeholder, or the button
+    /// labels. Each control keeps its own label, so this only names the row.
+    static func componentText(_ components: MessageComponents) -> String {
+        components.rows.compactMap { row -> String? in
+            if let select = row.select {
+                return LocalizedString.string("chat.announcement.components.select", select.title)
+            }
+            let labels = row.buttons.map(\.title).filter { !$0.isEmpty }
+            guard !labels.isEmpty else { return nil }
+            return LocalizedString.string("chat.announcement.components.buttons", labels.joined(separator: ", "))
+        }.joined(separator: ". ")
     }
 
     /// The header's timestamp in the same words it shows.
@@ -134,6 +152,9 @@ struct MessageRowView: View {
     var item: TimelineItem
     var context: RowContext
     var actions: RowActions?
+    /// The action rows the message carries. `Message` does not carry the raw component
+    /// payload yet, so the caller parses it and passes the result in.
+    var components: MessageComponents = .none
     @State private var localSpoilers = SpoilerRevealState()
 
     var body: some View {
@@ -144,7 +165,8 @@ struct MessageRowView: View {
                 if let text = message.systemText {
                     SystemMessageRow(message: message, text: text, context: context)
                 } else {
-                    MessageRow(message: message, groupStart: groupStart, context: context, actions: actions)
+                    MessageRow(message: message, groupStart: groupStart, context: context, actions: actions,
+                               components: components)
                         .id(MessagePresentationIdentity(channelID: message.channelID, messageID: message.id))
                         .environment(\.spoilerContext, SpoilerContext(state: actions?.spoilers ?? localSpoilers,
                             message: .init(channelID: message.channelID, messageID: message.id)))
@@ -182,6 +204,7 @@ private struct MessageRow: View {
     var groupStart: Bool
     var context: RowContext
     var actions: RowActions?
+    var components: MessageComponents
     @State private var hovering = false
 
     private var metrics: DensityMetrics { DensityMetrics(context.density) }
@@ -199,7 +222,7 @@ private struct MessageRow: View {
                 gutter
                 VStack(alignment: .leading, spacing: 4) {
                     if groupStart { header.accessibilityHidden(true) }
-                    MessageBody(message: message, context: context, actions: actions)
+                    MessageBody(message: message, context: context, actions: actions, components: components)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -267,7 +290,7 @@ private struct MessageRow: View {
     }
 
     private var announcement: String {
-        MessageAnnouncement.text(for: message, names: context.displayNames)
+        MessageAnnouncement.text(for: message, names: context.displayNames, components: components)
     }
 
     @ViewBuilder private var gutter: some View {
@@ -368,6 +391,7 @@ private struct MessageBody: View {
     var message: Message
     var context: RowContext
     var actions: RowActions?
+    var components: MessageComponents
 
     var body: some View {
         let mentions = MessageContentRenderer.mentionTable(message)
@@ -395,6 +419,11 @@ private struct MessageBody: View {
                 if !message.attachments.isEmpty { AttachmentsView(attachments: message.attachments) }
                 if !message.stickers.isEmpty { StickersView(stickers: message.stickers) }
                 if !message.embeds.isEmpty { EmbedsView(embeds: message.embeds, sourceContent: message.content, mentions: mentions, emoji: message.customEmoji, accent: accent) }
+            }
+            // A Components v2 message draws its own action rows, so the parsed payload only
+            // adds the rows a legacy message carries.
+            if !components.isEmpty && !message.usesComponentsV2 {
+                MessageComponentsView(components: components, message: message, send: actions?.componentInteraction)
             }
             if let poll = message.poll { PollMessageView(poll: poll, message: message, meID: context.meID, actions: actions) }
             if let forward = message.forward { ForwardedView(forward: forward, mentions: mentions, emoji: message.customEmoji, accent: accent) }

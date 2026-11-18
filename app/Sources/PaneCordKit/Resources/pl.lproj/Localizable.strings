@@ -207,6 +207,8 @@
 "chat.announcement.kind.audio" = "Dźwięk";
 "chat.announcement.kind.voice" = "Wiadomość głosowa";
 "chat.announcement.kind.file" = "Plik";
+"chat.announcement.components.buttons" = "Przyciski: %@";
+"chat.announcement.components.select" = "Wybór: %@";
 
 /* Chat: attachments, stickers and reactions */
 "chat.attachment.openImage" = "Otwórz obraz: %@";
@@ -223,6 +225,9 @@
 "chat.embed.gif" = "GIF";
 "chat.forward.label" = "Przekazano";
 "chat.component.interactionsUnsupported" = "Interakcje nie są jeszcze obsługiwane";
+"chat.components.selectPlaceholder" = "Wybierz opcję";
+"chat.components.selectUnavailable" = "Ten wybór nie jest jeszcze dostępny";
+"chat.components.disabled" = "Ta kontrolka jest wyłączona";
 
 /* Chat: polls */
 "chat.poll.multipleAnswers" = "Wiele odpowiedzi";
