@@ -216,6 +216,13 @@ public final class AppModel {
     public private(set) var friendActionNotice: String?
     private var friendActionTokens: [Snowflake: UUID] = [:]
     private var friendActionKinds: [Snowflake: FriendAction] = [:]
+    /// The relationship the service last reported per user, so the sidebar can tell a
+    /// message request from an accepted conversation.
+    private var relationshipsByUser: [Snowflake: RelationshipEntry] = [:]
+    /// The newest message text per message request, as last read for the sidebar preview.
+    public private(set) var requestPreviews: [Snowflake: String] = [:]
+    /// The last message-request failure, cleared by the next success.
+    public private(set) var requestError: String?
 
     private func clearFriendAction(_ user: Snowflake) {
         friendActions[user] = nil; friendActionTokens[user] = nil; friendActionKinds[user] = nil
@@ -330,6 +337,101 @@ public final class AppModel {
         await refreshFriends()
     }
 
+    // MARK: Message requests
+
+    /// One-to-one DMs the account has accepted: friends, blocked users, outgoing
+    /// requests and every group DM.
+    public var acceptedPrivateChannels: [PrivateChannel] {
+        privateChannels.filter { !MessageRequest.isRequest($0, relationship: relationship(of: $0)) }
+    }
+
+    /// One-to-one DMs held apart until the user accepts or blocks them.
+    public var messageRequests: [PrivateChannel] {
+        privateChannels.filter { MessageRequest.isRequest($0, relationship: relationship(of: $0)) }
+    }
+
+    public func isMessageRequest(_ channel: Snowflake) -> Bool {
+        guard let request = privateChannels.first(where: { $0.id == channel }) else { return false }
+        return MessageRequest.isRequest(request, relationship: relationship(of: request))
+    }
+
+    private func relationship(of channel: PrivateChannel) -> RelationshipEntry? {
+        guard channel.recipients.count == 1 else { return nil }
+        return relationshipsByUser[channel.recipients[0].id]
+    }
+
+    /// Reads the relationship kinds the sidebar needs to tell a request from an
+    /// accepted conversation.
+    public func refreshRelationships() async {
+        let generation = resetGeneration
+        let entries = await service.relationships()
+        guard generation == resetGeneration else { return }
+        relationshipsByUser = Dictionary(entries.map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
+    }
+
+    /// Reads the newest message of each request so the sidebar can preview it.
+    public func loadRequestPreviews() async {
+        let requests = messageRequests
+        guard !requests.isEmpty else { requestPreviews = [:]; return }
+        let generation = resetGeneration
+        var previews: [Snowflake: String] = [:]
+        for request in requests {
+            guard let message = try? await service.messages(channel: request.id, before: nil, limit: 1).last else { continue }
+            previews[request.id] = message.content.isEmpty ? "Sent an attachment" : MentionInboxStore.preview(message.content)
+        }
+        guard generation == resetGeneration else { return }
+        requestPreviews = previews
+    }
+
+    /// Accepts one message request through the relationship path, which moves the
+    /// conversation into the ordinary list.
+    @discardableResult
+    public func acceptMessageRequest(_ channel: Snowflake) async -> Bool {
+        guard let request = privateChannels.first(where: { $0.id == channel }),
+              let recipient = request.recipients.first, request.recipients.count == 1 else {
+            requestError = "This conversation is no longer a message request."
+            return false
+        }
+        let kind = relationshipsByUser[recipient.id]?.kind.flatMap(RelationshipKind.init(rawValue:))
+        return await resolveMessageRequest(request, user: recipient.id, action: kind == .incomingRequest ? .accept : .add)
+    }
+
+    /// Blocks the sender of one message request, which also moves the conversation
+    /// into the ordinary list.
+    @discardableResult
+    public func blockMessageRequest(_ channel: Snowflake) async -> Bool {
+        guard let request = privateChannels.first(where: { $0.id == channel }),
+              let recipient = request.recipients.first, request.recipients.count == 1 else {
+            requestError = "This conversation is no longer a message request."
+            return false
+        }
+        return await resolveMessageRequest(request, user: recipient.id, action: .block)
+    }
+
+    private func resolveMessageRequest(_ request: PrivateChannel, user: Snowflake, action: FriendAction) async -> Bool {
+        guard MessageRequest.isRequest(request, relationship: relationshipsByUser[user]) else {
+            requestError = "This conversation is no longer a message request."
+            return false
+        }
+        let epoch = resetGeneration
+        do {
+            try await service.relationshipAction(action, user: user)
+            guard resetGeneration == epoch else { return false }
+            await refreshRelationships()
+            guard resetGeneration == epoch else { return false }
+            guard !isMessageRequest(request.id) else {
+                requestError = "The request is still pending. Check the list before retrying."
+                return false
+            }
+            requestError = nil
+            return true
+        } catch {
+            guard resetGeneration == epoch else { return false }
+            requestError = ServiceErrorMessage.text(error)
+            return false
+        }
+    }
+
     public init(service: any DiscordClientService = MockDiscordClient(), persistsAppearance: Bool = true, persistsDrafts: Bool = true, typingLifetime: Duration = .seconds(9)) {
         self.service = service
         self.voice = VoiceController(service: service as? any VoiceClientService)
@@ -382,6 +484,7 @@ public final class AppModel {
                 guildNodes = guilds
                 privateChannels = privateList
                 if let settings { userSettings = settings }
+                await refreshRelationships()
                 await refreshReadStates(ids: Set(privateChannels.map(\.id)))
                 for guild in guildNodes.flatMap(\.allGuilds) where !service.loadsChannelsOnDemand {
                     let policy = await service.channelVisibilities(guild: guild.id)
@@ -424,6 +527,7 @@ public final class AppModel {
         guildNodes = presentation.guilds
         privateChannels = presentation.privateChannels
         if let settings = await service.userSettings(), accountRefreshGeneration == generation { userSettings = settings }
+        await refreshRelationships()
         await refreshReadStates(ids: Set(privateChannels.map(\.id)))
         let ids = Set(timelines.values.flatMap { $0.messages.map { $0.author.id } })
         let users = await service.knownUsers(ids: Array(ids))
@@ -466,6 +570,7 @@ public final class AppModel {
             let channels = try? await service.privateChannels()
             guard generation == accountRefreshGeneration else { return }
             if let channels { privateChannels = channels; await refreshReadStates(ids: Set(channels.map(\.id))) }
+            await refreshRelationships()
         }
     }
 
@@ -1132,6 +1237,9 @@ public final class AppModel {
         currentUser = nil
         guildNodes = []
         privateChannels = []
+        relationshipsByUser = [:]
+        requestPreviews = [:]
+        requestError = nil
         membersByGuild = [:]
         memberPresentation = nil
         channelReadGeneration += 1
