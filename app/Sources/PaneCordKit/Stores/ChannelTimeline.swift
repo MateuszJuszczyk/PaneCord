@@ -30,6 +30,7 @@ public final class ChannelTimeline {
     public private(set) var items: [TimelineItem] = []
     public private(set) var hasMoreOlder = true
     public private(set) var isLoadingOlder = false
+    public private(set) var isLoadingNewer = false
     public private(set) var isLoaded = false
     public private(set) var lastChange: TimelineChange = .reload
     /// Increments on every mutation, so views can cheaply detect changes.
@@ -87,6 +88,7 @@ public final class ChannelTimeline {
         isLoadingContext = true
         isLoadingInitial = false
         isLoadingOlder = false
+        isLoadingNewer = false
         lastError = nil
         beginSnapshot()
         defer { if generation == ticket { isLoadingContext = false; contextMutations.removeAll() }; endSnapshot() }
@@ -114,6 +116,27 @@ public final class ChannelTimeline {
         } catch { if generation == ticket { lastError = ServiceErrorMessage.text(error) } }
     }
 
+    /// Opens a jump target. A target already in the window keeps it and loads the side it
+    /// sits on; anything else loads an around page first, so both sides arrive together.
+    public func open(target: Snowflake) async {
+        guard !isRetired else { return }
+        if messages.contains(where: { $0.id == target && $0.delivery == .sent }) {
+            focus = Focus(id: target, token: UUID())
+        } else {
+            await jump(to: target)
+            guard focus?.id == target else { return }
+        }
+        await fillWindow(around: target)
+    }
+
+    /// Loads the messages after a target that ends the window, or before one that starts it,
+    /// so the user can read on from where the jump landed.
+    private func fillWindow(around target: Snowflake) async {
+        guard let index = messages.firstIndex(where: { $0.id == target && $0.delivery == .sent }) else { return }
+        if index == messages.count - 1 { await loadNewer() }
+        else if index == 0 { await loadOlder() }
+    }
+
     public func returnToLatest() async {
         guard !isRetired else { return }
         generation += 1
@@ -121,6 +144,7 @@ public final class ChannelTimeline {
         isLoadingContext = false
         isLoadingInitial = false
         isLoadingOlder = false
+        isLoadingNewer = false
         await refreshLatest(reconcile: false, restrictToLatest: true)
     }
 
@@ -153,6 +177,7 @@ public final class ChannelTimeline {
         isLoadingContext = false
         isLoadingInitial = false
         isLoadingOlder = false
+        isLoadingNewer = false
         let ticket = generation
         return Task { guard ticket == generation else { return }; await refreshLatest(reconcile: true, restrictToLatest: contextTarget != nil) }
     }
@@ -164,6 +189,7 @@ public final class ChannelTimeline {
             focus = nil
             isLoadingContext = false
             isLoadingOlder = false
+            isLoadingNewer = false
             isLoadingInitial = false
         }
         await refreshLatest(reconcile: false, restrictToLatest: leavingContext)
@@ -211,6 +237,18 @@ public final class ChannelTimeline {
         return result.sorted { $0.id < $1.id }
     }
 
+    /// Merges a page that may extend the window in either direction. Rows older than the
+    /// window prepend, newer rows append, and a row already present keeps its place.
+    public func mergeWindow(_ page: [Message]) {
+        guard !isRetired, !page.isEmpty else { return }
+        let baseline = Dictionary(messages.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+        let merged = merge(page: page, baseline: baseline)
+        guard merged != messages else { return }
+        let added = max(0, merged.count - messages.count)
+        let prepends = messages.first.map { oldest in page.contains { $0.id < oldest.id } } ?? true
+        commit(merged, change: prepends ? .prepend(count: added) : .append(fromMe: false))
+    }
+
     /// Fetches the page before the oldest loaded message. Concurrent calls are coalesced.
     public func loadOlder() async {
         guard !isLoadingContext, !isRetired, isLoaded, !isHistoryCapped, hasMoreOlder, !isLoadingOlder, let oldest = messages.first(where: { $0.delivery == .sent }) else { return }
@@ -227,6 +265,24 @@ public final class ChannelTimeline {
             let fresh = page.filter { !known.contains($0.id) && !deletedDuringSnapshots.contains($0.id) }
             guard !fresh.isEmpty else { return }
             commit(fresh + messages, change: .prepend(count: fresh.count))
+        } catch {
+            if ticket == generation { lastError = ServiceErrorMessage.text(error) }
+        }
+    }
+
+    /// Fetches the page after the newest loaded message. Concurrent calls are coalesced.
+    public func loadNewer() async {
+        guard !isRetired, isLoaded, !isLoadingNewer, let newest = messages.last(where: { $0.delivery == .sent }) else { return }
+        let ticket = generation
+        let requestLimit = min(pageSize, messageLimit - messages.filter { $0.delivery == .sent }.count)
+        guard requestLimit > 0 else { return }
+        isLoadingNewer = true
+        beginSnapshot()
+        defer { if ticket == generation { isLoadingNewer = false }; endSnapshot() }
+        do {
+            let page = try await service.messages(channel: channelID, after: newest.id, limit: requestLimit)
+            guard ticket == generation else { return }
+            mergeWindow(page.filter { $0.channelID == channelID })
         } catch {
             if ticket == generation { lastError = ServiceErrorMessage.text(error) }
         }

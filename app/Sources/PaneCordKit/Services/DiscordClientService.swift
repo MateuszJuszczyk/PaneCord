@@ -29,6 +29,10 @@ public protocol DiscordClientService: Sendable {
     /// Messages older than `before` (or newest when nil), ascending by id, at most `limit`.
     func messages(channel: Snowflake, before: Snowflake?, limit: Int) async throws -> [Message]
     func messagesAround(channel: Snowflake, message: Snowflake, limit: Int) async throws -> [Message]
+    /// Messages newer than `after`, ascending by id, at most `limit`.
+    func messages(channel: Snowflake, after: Snowflake, limit: Int) async throws -> [Message]
+    /// A window centred on `around`, ascending by id, at most `limit`.
+    func messages(channel: Snowflake, around: Snowflake, limit: Int) async throws -> [Message]
     func archivedThreads(guild: Snowflake, parent: Snowflake, kind: ThreadListKind, before: String?, limit: Int) async throws -> ArchivedThreadPage
     func activeThreads(guild: Snowflake, parent: Snowflake) async throws -> [Channel]
     func setThreadMembership(_ thread: Channel, parent: Snowflake, guild: Snowflake, join: Bool) async throws
@@ -327,6 +331,8 @@ public extension DiscordClientService {
 
 public extension DiscordClientService {
     func messagesAround(channel: Snowflake, message: Snowflake, limit: Int) async throws -> [Message] { throw MessageSearchError.notImplemented }
+    func messages(channel: Snowflake, after: Snowflake, limit: Int) async throws -> [Message] { throw MessageSearchError.notImplemented }
+    func messages(channel: Snowflake, around: Snowflake, limit: Int) async throws -> [Message] { throw MessageSearchError.notImplemented }
 }
 
 /// A relationship may precede its user profile or carry a future kind.

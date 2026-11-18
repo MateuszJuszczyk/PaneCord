@@ -1947,7 +1947,9 @@ public final class AppModel {
         return nil
     }
 
-    /// Opens a known result channel/thread and loads an isolated context window.
+    /// Opens a known result channel/thread and lands on the message with readable context:
+    /// the window keeps its rows when the target is already loaded, and an around page
+    /// supplies both sides when it is not.
     public func openSearchResult(_ message: Message) async {
         beginNavigationIntent()
         searchNavigationGeneration += 1
@@ -1959,7 +1961,7 @@ public final class AppModel {
             loadError = "The result's channel is not available. Open its server and retry."
             return
         }
-        await timeline(for: message.channelID).jump(to: message.id)
+        await timeline(for: message.channelID).open(target: message.id)
     }
 
     func clearTyping() {

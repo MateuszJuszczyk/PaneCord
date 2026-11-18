@@ -302,6 +302,19 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         let start = max(0, min(index - count / 2, all.count - count))
         return Array(all[start..<min(all.count, start + count)])
     }
+
+    public func messages(channel: Snowflake, after: Snowflake, limit: Int) async throws -> [Message] {
+        try await delay()
+        let all = try history(channel)
+        // First index whose id > after (ids are ascending).
+        var lo = 0, hi = all.count
+        while lo < hi { let mid = (lo + hi) / 2; if all[mid].id <= after { lo = mid + 1 } else { hi = mid } }
+        return Array(all[lo..<min(all.count, lo + max(0, limit))])
+    }
+
+    public func messages(channel: Snowflake, around: Snowflake, limit: Int) async throws -> [Message] {
+        try await messagesAround(channel: channel, message: around, limit: limit)
+    }
     public func sendMessage(channel: Snowflake, draft: MessageDraft) async throws -> Message {
         try await delay()
         if failSends { throw DiscordServiceError.sendFailed("Mock send failure") }
