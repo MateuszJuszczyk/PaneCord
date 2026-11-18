@@ -87,6 +87,11 @@ public final class AppModel {
     public private(set) var soundboardSoundsByGuild: [Snowflake: [SoundboardSound]] = [:]
     /// The last soundboard failure, cleared by the next success.
     public private(set) var soundboardError: String?
+    /// Application commands per guild, as last read from the service. A nil guild caches
+    /// under zero, which is the key the composer uses outside a guild.
+    private var applicationCommandsByGuild: [Snowflake: [ApplicationCommand]] = [:]
+    /// The last slash-command failure, cleared by the next success.
+    public private(set) var commandError: String?
     public var scope: SidebarScope = .home
     public private(set) var selectedChannelID: Snowflake?
     public private(set) var navigationIntent = UUID()
@@ -875,6 +880,41 @@ public final class AppModel {
             soundboardError = nil
         } catch {
             soundboardError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// The cached commands for one guild, or an empty list before the first load.
+    public func applicationCommands(guild: Snowflake?) -> [ApplicationCommand] {
+        applicationCommandsByGuild[guild ?? 0] ?? []
+    }
+
+    /// Reads one guild's commands and caches them. A failure leaves the previous list in
+    /// place, so the composer keeps offering what it already had.
+    public func loadApplicationCommands(guild: Snowflake?) async {
+        do {
+            let commands = try await service.applicationCommands(guild: guild)
+            applicationCommandsByGuild[guild ?? 0] = commands
+            commandError = nil
+        } catch {
+            commandError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// Invokes one command and returns the response body, or nil when the call failed.
+    public func invokeApplicationCommand(_ command: ApplicationCommand, guild: Snowflake?,
+                                         channel: Snowflake, options: [CommandOptionValue]) async -> String? {
+        guard channel != 0 else {
+            commandError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return nil
+        }
+        do {
+            let body = try await service.invokeApplicationCommand(command, guild: guild, channel: channel,
+                                                                  options: options)
+            commandError = nil
+            return body
+        } catch {
+            commandError = ServiceErrorMessage.text(error)
+            return nil
         }
     }
 

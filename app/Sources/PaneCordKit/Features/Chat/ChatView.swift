@@ -276,6 +276,10 @@ struct Composer: View {
     @State private var creatingPoll = false
     @State private var showsEmojiPicker = false
     @State private var autocomplete = ComposerAutocompleteModel()
+    @State private var slash = SlashCommandModel()
+    /// The form a command with required options opened, or nil when no form is showing.
+    @State private var slashForm: SlashCommandForm?
+    @State private var loadingCommands = false
     /// Server emoji for `:name:` autocomplete. The picker popover owns its own instance.
     @State private var emojiAutocomplete = EmojiPickerModel()
     @FocusState private var focused: Bool
@@ -311,6 +315,7 @@ struct Composer: View {
                 }.padding(.horizontal, 14)
             }
             if autocomplete.isVisible { suggestionList }
+            if slash.isVisible { slashCommandList }
             slowmodeHint
         GlassEffectContainer(spacing: 8) {
             HStack(alignment: .bottom, spacing: 8) {
@@ -347,26 +352,32 @@ struct Composer: View {
                                                     editing: editState.message != nil, context: inputContext)
                             case .submit:
                                 // A visible suggestion owns Return, so Enter never sends a half-typed mention.
-                                if autocomplete.isVisible { acceptSuggestion() } else { send() }
+                                if slash.isVisible { acceptSlashCommand() }
+                                else if autocomplete.isVisible { acceptSuggestion() }
+                                else { send() }
                             }
                             return .handled
                         }
                         .onKeyPress(.upArrow) {
+                            if slash.isVisible { slash.move(-1); return .handled }
                             guard autocomplete.isVisible else { return .ignored }
                             autocomplete.move(-1)
                             return .handled
                         }
                         .onKeyPress(.downArrow) {
+                            if slash.isVisible { slash.move(1); return .handled }
                             guard autocomplete.isVisible else { return .ignored }
                             autocomplete.move(1)
                             return .handled
                         }
                         .onKeyPress(.tab) {
+                            if slash.isVisible { acceptSlashCommand(); return .handled }
                             guard autocomplete.isVisible else { return .ignored }
                             acceptSuggestion()
                             return .handled
                         }
                         .onKeyPress(.escape) {
+                            if slash.isVisible { slash.dismiss(); return .handled }
                             guard autocomplete.isVisible else { return .ignored }
                             autocomplete.dismiss()
                             return .handled
@@ -424,6 +435,16 @@ struct Composer: View {
                 try await polls.createPoll(channel: channelID, draft: draft)
                 guard model.selectedChannelID == channelID else { return }
                 await model.timeline(for: channelID).refreshLatest()
+            }
+        }
+        .sheet(item: $slashForm) { form in
+            SlashCommandFormView(form: form) { values in
+                let body = await model.invokeApplicationCommand(form.command, guild: model.selectedChannel?.guildID,
+                                                                channel: channelID, options: values)
+                guard body != nil else { return model.commandError ?? "The command could not be sent." }
+                input.reset()
+                draft = ""
+                return nil
             }
         }
         .onChange(of: editState.generation) { input.reset(); if editState.message != nil { focused = true } }
@@ -603,8 +624,9 @@ struct Composer: View {
 
     private func refreshAutocomplete() {
         // Editing an existing message has no autocomplete; the draft is the only source.
-        guard editState.message == nil else { autocomplete.dismiss(); return }
+        guard editState.message == nil else { autocomplete.dismiss(); slash.dismiss(); return }
         let caret = caretOffset ?? activeText.utf16.count
+        refreshSlashCommands(caret: caret)
         let token = ComposerAutocomplete.token(in: activeText, caret: caret)
         // Emoji names come from the guild, so load them only when a `:` token appears.
         if token?.kind == .emoji {
@@ -613,6 +635,87 @@ struct Composer: View {
         autocomplete.update(text: activeText, caret: caret,
                             members: model.currentMembers, channels: model.mentionableChannels,
                             roles: model.mentionableRoles, emojis: emojiAutocomplete.emojis)
+    }
+
+    /// A leading slash opens the command list. The commands come from the guild cache, so
+    /// the first slash of a session loads them once and the list fills in when they arrive.
+    private func refreshSlashCommands(caret: Int) {
+        guard SlashCommandAutocomplete.token(in: activeText, caret: caret) != nil else {
+            slash.dismiss()
+            return
+        }
+        let guild = model.selectedChannel?.guildID
+        let commands = model.applicationCommands(guild: guild)
+        guard commands.isEmpty else {
+            slash.update(text: activeText, caret: caret, commands: commands)
+            return
+        }
+        guard !loadingCommands else { return }
+        loadingCommands = true
+        Task {
+            await model.loadApplicationCommands(guild: guild)
+            loadingCommands = false
+            guard model.selectedChannelID == channelID else { return }
+            slash.update(text: activeText, caret: caretOffset ?? activeText.utf16.count,
+                         commands: model.applicationCommands(guild: guild))
+        }
+    }
+
+    /// Inserts `/name ` and then either opens the form for its required options or sends it.
+    private func acceptSlashCommand() {
+        guard let accepted = slash.accept() else { return }
+        input.replace(accepted.start..<accepted.end, with: accepted.insert,
+                      compose: &draft, edit: &editState.draft,
+                      editing: editState.message != nil, context: inputContext)
+        focused = true
+        switch SlashCommandChoice.of(accepted.command) {
+        case .form(let command): slashForm = SlashCommandForm(command: command)
+        case .invoke(let command): Task { await runCommand(command, options: []) }
+        }
+    }
+
+    /// Sends one command and clears the composer. The response body is not rendered.
+    private func runCommand(_ command: ApplicationCommand, options: [CommandOptionValue]) async {
+        let body = await model.invokeApplicationCommand(command, guild: model.selectedChannel?.guildID,
+                                                        channel: channelID, options: options)
+        guard body != nil, model.selectedChannelID == channelID else { return }
+        input.reset()
+        draft = ""
+    }
+
+    private var slashCommandList: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(slash.suggestions.enumerated()), id: \.element.id) { index, command in
+                Button {
+                    slash.select(index)
+                    acceptSlashCommand()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "terminal")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 18, height: 18)
+                        Text("/\(command.name)")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .lineLimit(1)
+                        Text(command.description)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(index == slash.selected ? Color.accentColor.opacity(0.18) : .clear)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Command \(command.name), \(command.description)")
+            }
+        }
+        .frame(maxWidth: 340, alignment: .leading)
+        .glassEffect(.regular, in: .rect(cornerRadius: 12))
     }
 
     private func accessibilityLabel(for suggestion: ComposerSuggestion) -> String {

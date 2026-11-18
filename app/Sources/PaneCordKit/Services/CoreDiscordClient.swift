@@ -934,3 +934,65 @@ extension CoreDiscordClient {
                         available: view.available, isDefault: view.guildId == nil)
     }
 }
+
+extension CoreDiscordClient {
+    /// Guild commands and global commands for every application the account projection
+    /// names, merged into one list. The projection carries no application id yet, so the
+    /// list is empty rather than a failed load.
+    public func applicationCommands(guild: Snowflake?) async throws -> [ApplicationCommand] {
+        var merged: [ApplicationCommand] = []
+        for application in Self.applicationIDs(client.accountProjection()) {
+            if let guild {
+                merged += try await client.guildApplicationCommands(application: application, guild: guild)
+                    .map(Self.applicationCommand)
+            }
+            merged += try await client.globalApplicationCommands(application: application)
+                .map(Self.applicationCommand)
+        }
+        return Self.mergedCommands(merged)
+    }
+    public func invokeApplicationCommand(_ command: ApplicationCommand, guild: Snowflake?, channel: Snowflake, options: [CommandOptionValue]) async throws -> String {
+        guard let application = command.applicationID, application != 0, command.id != 0, channel != 0 else {
+            throw DiscordServiceError.unknownChannel
+        }
+        return try await client.invokeApplicationCommand(application: application, guild: guild, channel: channel,
+                                                         command: command.id, optionsJson: Self.optionsJSON(options))
+    }
+    /// The account projection has no application id field, so there is nothing to query
+    /// until the core exposes one.
+    nonisolated static func applicationIDs(_ snapshot: AccountProjection) -> [UInt64] { [] }
+    /// Guild commands come first, so a guild command wins over a global command with the
+    /// same id. The result is sorted by name so the composer shows a stable order.
+    nonisolated static func mergedCommands(_ commands: [ApplicationCommand]) -> [ApplicationCommand] {
+        var seen: Set<Snowflake> = []
+        let unique = commands.filter { seen.insert($0.id).inserted }
+        return unique.sorted { $0.name.lowercased() < $1.name.lowercased() }
+    }
+    /// The interaction payload's option array. Values travel as text, which is what the
+    /// core forwards unchanged.
+    nonisolated static func optionsJSON(_ options: [CommandOptionValue]) -> String {
+        struct Entry: Encodable {
+            let name: String
+            let value: String
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(options.map { Entry(name: $0.name, value: $0.value) }),
+              let json = String(data: data, encoding: .utf8) else { return "[]" }
+        return json
+    }
+    /// A kind this build does not know projects as `unknown` instead of failing the list.
+    nonisolated static func applicationCommand(_ view: ApplicationCommandView) -> ApplicationCommand {
+        ApplicationCommand(id: view.id, applicationID: view.applicationId, guildID: view.guildId,
+                           name: view.name, description: view.description,
+                           kind: ApplicationCommand.Kind(rawValue: view.kind) ?? .unknown,
+                           options: view.options.map(Self.commandOption))
+    }
+    nonisolated static func commandOption(_ view: CommandOptionView) -> CommandOption {
+        CommandOption(name: view.name, description: view.description,
+                      kind: CommandOption.Kind(rawValue: view.kind) ?? .unknown,
+                      required: view.required,
+                      options: view.options.map(Self.commandOption),
+                      choices: view.choices.map { CommandChoice(name: $0.name, value: $0.value) })
+    }
+}
