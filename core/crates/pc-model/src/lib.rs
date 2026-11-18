@@ -455,6 +455,42 @@ pub struct AutoModActionMetadata {
     #[serde(default)]
     pub custom_message: Option<String>,
 }
+/// One guild scheduled event from `GET /guilds/{id}/scheduled-events`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScheduledEvent {
+    pub id: Snowflake,
+    #[serde(default)]
+    pub guild_id: Option<Snowflake>,
+    #[serde(default)]
+    pub channel_id: Option<Snowflake>,
+    #[serde(default)]
+    pub creator_id: Option<Snowflake>,
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    /// ISO-8601 timestamp.
+    #[serde(default)]
+    pub scheduled_start_time: Option<String>,
+    #[serde(default)]
+    pub scheduled_end_time: Option<String>,
+    /// 2 = guild only.
+    pub privacy_level: u8,
+    /// 1 scheduled, 2 active, 3 completed, 4 cancelled.
+    pub status: u8,
+    /// 1 stage instance, 2 voice, 3 external.
+    pub entity_type: u8,
+    #[serde(default)]
+    pub entity_metadata: Option<ScheduledEventMetadata>,
+    #[serde(default)]
+    pub user_count: Option<u64>,
+    #[serde(default)]
+    pub image: Option<String>,
+}
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScheduledEventMetadata {
+    #[serde(default)]
+    pub location: Option<String>,
+}
 /// `message_reference.type`: 0 = reply (default), 1 = forward.
 pub mod reference_kind {
     pub const DEFAULT: u8 = 0;
@@ -1250,6 +1286,68 @@ mod tests {
         assert!(minimal.exempt_roles.is_empty());
         assert!(minimal.exempt_channels.is_empty());
         assert!(!minimal.enabled);
+    }
+
+    #[test]
+    fn scheduled_event_parses_full_and_minimal_payloads() {
+        let full: ScheduledEvent = serde_json::from_value(serde_json::json!({
+            "id":"1",
+            "guild_id":"2",
+            "channel_id":"3",
+            "creator_id":"4",
+            "name":"Launch party",
+            "description":"Bring snacks",
+            "scheduled_start_time":"2026-05-01T18:00:00.000000+02:00",
+            "scheduled_end_time":"2026-05-01T20:00:00Z",
+            "privacy_level":2,
+            "status":1,
+            "entity_type":3,
+            "entity_metadata":{"location":"The park"},
+            "user_count":12,
+            "image":"a1b2c3"
+        }))
+        .unwrap();
+        assert_eq!(full.id, Snowflake(1));
+        assert_eq!(full.guild_id, Some(Snowflake(2)));
+        assert_eq!(full.channel_id, Some(Snowflake(3)));
+        assert_eq!(full.creator_id, Some(Snowflake(4)));
+        assert_eq!(full.name, "Launch party");
+        assert_eq!(full.description.as_deref(), Some("Bring snacks"));
+        assert_eq!(
+            full.scheduled_start_time.as_deref(),
+            Some("2026-05-01T18:00:00.000000+02:00")
+        );
+        assert_eq!(
+            full.scheduled_end_time.as_deref(),
+            Some("2026-05-01T20:00:00Z")
+        );
+        assert_eq!(
+            (full.privacy_level, full.status, full.entity_type),
+            (2, 1, 3)
+        );
+        assert_eq!(
+            full.entity_metadata,
+            Some(ScheduledEventMetadata {
+                location: Some("The park".into())
+            })
+        );
+        assert_eq!(full.user_count, Some(12));
+        assert_eq!(full.image.as_deref(), Some("a1b2c3"));
+        let minimal: ScheduledEvent = serde_json::from_value(serde_json::json!({
+            "id":"1","name":"Bare","privacy_level":2,"status":1,"entity_type":2
+        }))
+        .unwrap();
+        assert_eq!(minimal.id, Snowflake(1));
+        assert_eq!(minimal.name, "Bare");
+        assert_eq!(minimal.guild_id, None);
+        assert_eq!(minimal.channel_id, None);
+        assert_eq!(minimal.creator_id, None);
+        assert_eq!(minimal.description, None);
+        assert_eq!(minimal.scheduled_start_time, None);
+        assert_eq!(minimal.scheduled_end_time, None);
+        assert_eq!(minimal.entity_metadata, None);
+        assert_eq!(minimal.user_count, None);
+        assert_eq!(minimal.image, None);
     }
 
     #[test]

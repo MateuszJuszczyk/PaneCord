@@ -477,6 +477,63 @@ fn validate_role_permissions(permissions: &str) -> Result<(), Error> {
     Ok(())
 }
 
+/// Event descriptions allow newlines but no other control characters.
+fn validate_event_description(description: &str) -> Result<(), Error> {
+    if description.chars().count() > 1000
+        || description.chars().any(|c| c != '\n' && c.is_control())
+    {
+        return Err(Error::InvalidName);
+    }
+    Ok(())
+}
+
+/// `YYYY-MM-DDTHH:MM:SS` with an optional fractional part and an optional `Z` or
+/// `±HH:MM` offset. Only the shape is checked; Discord owns the calendar.
+fn validate_event_time(value: &str) -> Result<(), Error> {
+    let bytes = value.as_bytes();
+    let digits = |start: usize, len: usize| {
+        bytes
+            .get(start..start + len)
+            .is_some_and(|slice| slice.iter().all(u8::is_ascii_digit))
+    };
+    let shaped = bytes.len() >= 19
+        && digits(0, 4)
+        && digits(5, 2)
+        && digits(8, 2)
+        && digits(11, 2)
+        && digits(14, 2)
+        && digits(17, 2)
+        && [(4, b'-'), (7, b'-'), (10, b'T'), (13, b':'), (16, b':')]
+            .iter()
+            .all(|(index, byte)| bytes[*index] == *byte);
+    if !shaped {
+        return Err(Error::InvalidChannelSettings);
+    }
+    let mut rest = &bytes[19..];
+    if rest.first() == Some(&b'.') {
+        let fraction = rest[1..].iter().take_while(|b| b.is_ascii_digit()).count();
+        if fraction == 0 {
+            return Err(Error::InvalidChannelSettings);
+        }
+        rest = &rest[1 + fraction..];
+    }
+    let offset = match rest.len() {
+        0 => true,
+        1 => rest[0] == b'Z',
+        6 => {
+            (rest[0] == b'+' || rest[0] == b'-')
+                && rest[1..3].iter().all(u8::is_ascii_digit)
+                && rest[3] == b':'
+                && rest[4..6].iter().all(u8::is_ascii_digit)
+        }
+        _ => false,
+    };
+    if !offset {
+        return Err(Error::InvalidChannelSettings);
+    }
+    Ok(())
+}
+
 fn validate_emoji_name(name: &str) -> Result<(), Error> {
     if !(2..=32).contains(&name.chars().count())
         || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
@@ -2189,6 +2246,176 @@ impl HttpClient {
             )
             .await?;
         Ok(())
+    }
+
+    /// List one guild's scheduled events.
+    pub async fn guild_scheduled_events(
+        &self,
+        guild: u64,
+    ) -> Result<Vec<pc_model::ScheduledEvent>, Error> {
+        validate_id(guild)?;
+        self.request("GET", format!("/guilds/{guild}/scheduled-events"), None)
+            .await
+    }
+
+    /// Create one scheduled event. `channel` is required for stage and voice events and
+    /// must be absent for external ones, which require `location` instead.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_guild_scheduled_event(
+        &self,
+        guild: u64,
+        name: String,
+        description: Option<String>,
+        scheduled_start_time: String,
+        scheduled_end_time: Option<String>,
+        entity_type: u8,
+        channel: Option<u64>,
+        location: Option<String>,
+    ) -> Result<pc_model::ScheduledEvent, Error> {
+        validate_id(guild)?;
+        if let Some(channel) = channel {
+            validate_id(channel)?;
+        }
+        validate_name(&name)?;
+        if let Some(description) = &description {
+            validate_event_description(description)?;
+        }
+        if !(1..=3).contains(&entity_type) {
+            return Err(Error::InvalidChannelSettings);
+        }
+        validate_event_time(&scheduled_start_time)?;
+        if let Some(end) = &scheduled_end_time
+            && end < &scheduled_start_time
+        {
+            return Err(Error::InvalidChannelSettings);
+        }
+        if entity_type == 3 {
+            if channel.is_some() || location.as_deref().is_none_or(str::is_empty) {
+                return Err(Error::InvalidChannelSettings);
+            }
+        } else if channel.is_none() {
+            return Err(Error::InvalidChannelSettings);
+        }
+        let mut body = serde_json::Map::new();
+        body.insert("name".into(), name.into());
+        if let Some(description) = description {
+            body.insert("description".into(), description.into());
+        }
+        body.insert("scheduled_start_time".into(), scheduled_start_time.into());
+        if let Some(end) = scheduled_end_time {
+            body.insert("scheduled_end_time".into(), end.into());
+        }
+        body.insert("privacy_level".into(), 2.into());
+        body.insert("entity_type".into(), entity_type.into());
+        if let Some(channel) = channel {
+            body.insert("channel_id".into(), channel.to_string().into());
+        }
+        if entity_type == 3 {
+            body.insert(
+                "entity_metadata".into(),
+                serde_json::json!({ "location": location }),
+            );
+        }
+        self.request(
+            "POST",
+            format!("/guilds/{guild}/scheduled-events"),
+            Some(serde_json::Value::Object(body).to_string().into_bytes()),
+        )
+        .await
+    }
+
+    /// Modify only the supplied fields of one event.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn modify_guild_scheduled_event(
+        &self,
+        guild: u64,
+        event: u64,
+        name: Option<String>,
+        description: Option<String>,
+        scheduled_start_time: Option<String>,
+        scheduled_end_time: Option<String>,
+        status: Option<u8>,
+        channel: Option<u64>,
+        location: Option<String>,
+    ) -> Result<pc_model::ScheduledEvent, Error> {
+        validate_id(guild)?;
+        validate_id(event)?;
+        let mut body = serde_json::Map::new();
+        if let Some(name) = name {
+            validate_name(&name)?;
+            body.insert("name".into(), name.into());
+        }
+        if let Some(description) = description {
+            validate_event_description(&description)?;
+            body.insert("description".into(), description.into());
+        }
+        if let Some(start) = scheduled_start_time {
+            validate_event_time(&start)?;
+            body.insert("scheduled_start_time".into(), start.into());
+        }
+        if let Some(end) = scheduled_end_time {
+            if let Some(start) = body.get("scheduled_start_time").and_then(|v| v.as_str())
+                && end.as_str() < start
+            {
+                return Err(Error::InvalidChannelSettings);
+            }
+            body.insert("scheduled_end_time".into(), end.into());
+        }
+        if let Some(status) = status {
+            if !(1..=4).contains(&status) {
+                return Err(Error::InvalidChannelSettings);
+            }
+            body.insert("status".into(), status.into());
+        }
+        if let Some(channel) = channel {
+            validate_id(channel)?;
+            body.insert("channel_id".into(), channel.to_string().into());
+        }
+        if let Some(location) = location {
+            body.insert(
+                "entity_metadata".into(),
+                serde_json::json!({ "location": location }),
+            );
+        }
+        if body.is_empty() {
+            return Err(Error::InvalidChannelSettings);
+        }
+        self.request(
+            "PATCH",
+            format!("/guilds/{guild}/scheduled-events/{event}"),
+            Some(serde_json::Value::Object(body).to_string().into_bytes()),
+        )
+        .await
+    }
+
+    /// Delete one event.
+    pub async fn delete_guild_scheduled_event(&self, guild: u64, event: u64) -> Result<(), Error> {
+        validate_id(guild)?;
+        validate_id(event)?;
+        let _: serde_json::Value = self
+            .request(
+                "DELETE",
+                format!("/guilds/{guild}/scheduled-events/{event}"),
+                None,
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// List the users interested in one event.
+    pub async fn guild_scheduled_event_users(
+        &self,
+        guild: u64,
+        event: u64,
+    ) -> Result<Vec<pc_model::User>, Error> {
+        validate_id(guild)?;
+        validate_id(event)?;
+        self.request(
+            "GET",
+            format!("/guilds/{guild}/scheduled-events/{event}/users?limit=100&with_member=false"),
+            None,
+        )
+        .await
     }
 
     async fn request<T: DeserializeOwned>(
@@ -5564,6 +5791,419 @@ mod protection_tests {
         ));
         assert!(matches!(
             client.delete_automod_rule(5, 0).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(
+            fake.requests.lock().unwrap().is_empty(),
+            "rejected input never reaches the transport"
+        );
+    }
+
+    fn scheduled_event_payload() -> serde_json::Value {
+        json!({
+            "id":"7",
+            "guild_id":"5",
+            "channel_id":"3",
+            "creator_id":"1",
+            "name":"Launch",
+            "description":"Bring snacks",
+            "scheduled_start_time":"2026-05-01T18:00:00Z",
+            "scheduled_end_time":"2026-05-01T20:00:00Z",
+            "privacy_level":2,
+            "status":1,
+            "entity_type":2,
+            "user_count":4,
+            "image":"abc"
+        })
+    }
+
+    #[tokio::test]
+    async fn guild_scheduled_events_list_uses_expected_wire_contract() {
+        let (client, fake) = client(vec![response(200, json!([scheduled_event_payload()]), &[])]);
+        let events = client.guild_scheduled_events(5).await.unwrap();
+        assert_eq!(events.len(), 1);
+        let event = &events[0];
+        assert_eq!(event.id.0, 7);
+        assert_eq!(event.guild_id, Some(pc_model::Snowflake(5)));
+        assert_eq!(event.channel_id, Some(pc_model::Snowflake(3)));
+        assert_eq!(event.creator_id, Some(pc_model::Snowflake(1)));
+        assert_eq!(event.name, "Launch");
+        assert_eq!(event.description.as_deref(), Some("Bring snacks"));
+        assert_eq!(
+            event.scheduled_start_time.as_deref(),
+            Some("2026-05-01T18:00:00Z")
+        );
+        assert_eq!(
+            event.scheduled_end_time.as_deref(),
+            Some("2026-05-01T20:00:00Z")
+        );
+        assert_eq!(
+            (event.privacy_level, event.status, event.entity_type),
+            (2, 1, 2)
+        );
+        assert_eq!(event.user_count, Some(4));
+        assert_eq!(event.image.as_deref(), Some("abc"));
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].1.method, "GET");
+        assert_eq!(
+            requests[0].1.url,
+            "https://discord.com/api/v9/guilds/5/scheduled-events"
+        );
+        assert_eq!(requests[0].1.body, None);
+    }
+
+    #[tokio::test]
+    async fn create_guild_scheduled_event_builds_the_expected_body() {
+        let (client, fake) = client(vec![
+            response(200, scheduled_event_payload(), &[]),
+            response(200, scheduled_event_payload(), &[]),
+        ]);
+        let voice = client
+            .create_guild_scheduled_event(
+                5,
+                "Launch".into(),
+                Some("Bring snacks\nand a friend".into()),
+                "2026-05-01T18:00:00Z".into(),
+                Some("2026-05-01T20:00:00Z".into()),
+                2,
+                Some(3),
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(voice.id.0, 7);
+        let external = client
+            .create_guild_scheduled_event(
+                5,
+                "Meetup".into(),
+                None,
+                "2026-05-01T18:00:00.500+02:00".into(),
+                None,
+                3,
+                None,
+                Some("The park".into()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(external.id.0, 7);
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        for (index, body) in [
+            json!({
+                "name":"Launch",
+                "description":"Bring snacks\nand a friend",
+                "scheduled_start_time":"2026-05-01T18:00:00Z",
+                "scheduled_end_time":"2026-05-01T20:00:00Z",
+                "privacy_level":2,
+                "entity_type":2,
+                "channel_id":"3"
+            }),
+            json!({
+                "name":"Meetup",
+                "scheduled_start_time":"2026-05-01T18:00:00.500+02:00",
+                "privacy_level":2,
+                "entity_type":3,
+                "entity_metadata":{"location":"The park"}
+            }),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let request = &requests[index].1;
+            assert_eq!(request.method, "POST");
+            assert_eq!(
+                request.url,
+                "https://discord.com/api/v9/guilds/5/scheduled-events"
+            );
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(request.body.as_ref().unwrap())
+                    .unwrap(),
+                body
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn modify_guild_scheduled_event_builds_the_expected_body() {
+        let (client, fake) = client(vec![
+            response(200, scheduled_event_payload(), &[]),
+            response(200, scheduled_event_payload(), &[]),
+        ]);
+        let renamed = client
+            .modify_guild_scheduled_event(
+                5,
+                7,
+                Some("Renamed".into()),
+                Some("New blurb".into()),
+                Some("2026-05-01T18:00:00Z".into()),
+                Some("2026-05-01T20:00:00Z".into()),
+                Some(2),
+                Some(3),
+                Some("The park".into()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(renamed.id.0, 7);
+        let cancelled = client
+            .modify_guild_scheduled_event(5, 7, None, None, None, None, Some(4), None, None)
+            .await
+            .unwrap();
+        assert_eq!(cancelled.id.0, 7);
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        for (index, body) in [
+            json!({
+                "name":"Renamed",
+                "description":"New blurb",
+                "scheduled_start_time":"2026-05-01T18:00:00Z",
+                "scheduled_end_time":"2026-05-01T20:00:00Z",
+                "status":2,
+                "channel_id":"3",
+                "entity_metadata":{"location":"The park"}
+            }),
+            json!({"status":4}),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let request = &requests[index].1;
+            assert_eq!(request.method, "PATCH");
+            assert_eq!(
+                request.url,
+                "https://discord.com/api/v9/guilds/5/scheduled-events/7"
+            );
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(request.body.as_ref().unwrap())
+                    .unwrap(),
+                body
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn delete_guild_scheduled_event_uses_expected_wire_contract() {
+        let (client, fake) = client(vec![response(204, json!(null), &[])]);
+        client.delete_guild_scheduled_event(5, 7).await.unwrap();
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].1.method, "DELETE");
+        assert_eq!(
+            requests[0].1.url,
+            "https://discord.com/api/v9/guilds/5/scheduled-events/7"
+        );
+        assert_eq!(requests[0].1.body, None);
+    }
+
+    #[tokio::test]
+    async fn guild_scheduled_event_users_uses_expected_wire_contract() {
+        let (client, fake) = client(vec![response(
+            200,
+            json!([{"id":"9","username":"ali","global_name":"Ali","avatar":"abc","bot":false}]),
+            &[],
+        )]);
+        let users = client.guild_scheduled_event_users(5, 7).await.unwrap();
+        assert_eq!(users.len(), 1);
+        assert_eq!(users[0].id.0, 9);
+        assert_eq!(users[0].username, "ali");
+        assert_eq!(users[0].global_name.as_deref(), Some("Ali"));
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].1.method, "GET");
+        assert_eq!(
+            requests[0].1.url,
+            "https://discord.com/api/v9/guilds/5/scheduled-events/7/users?limit=100&with_member=false"
+        );
+        assert_eq!(requests[0].1.body, None);
+    }
+
+    #[tokio::test]
+    async fn scheduled_event_validation_rejects_bad_input() {
+        let (client, fake) = client(vec![]);
+        let create = |guild: u64,
+                      name: &str,
+                      description: Option<&str>,
+                      start: &str,
+                      end: Option<&str>,
+                      entity_type: u8,
+                      channel: Option<u64>,
+                      location: Option<&str>| {
+            let client = &client;
+            let name = name.to_string();
+            let description = description.map(str::to_string);
+            let start = start.to_string();
+            let end = end.map(str::to_string);
+            let location = location.map(str::to_string);
+            async move {
+                client
+                    .create_guild_scheduled_event(
+                        guild,
+                        name,
+                        description,
+                        start,
+                        end,
+                        entity_type,
+                        channel,
+                        location,
+                    )
+                    .await
+            }
+        };
+        let start = "2026-05-01T18:00:00Z";
+        assert!(matches!(
+            create(0, "Launch", None, start, None, 2, Some(3), None).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            create(5, "Launch", None, start, None, 2, Some(0), None).await,
+            Err(Error::InvalidId)
+        ));
+        for bad in [String::new(), "a".repeat(101), "bad\nname".into()] {
+            assert!(
+                matches!(
+                    create(5, &bad, None, start, None, 2, Some(3), None).await,
+                    Err(Error::InvalidName)
+                ),
+                "{bad:?} must be rejected"
+            );
+        }
+        for bad in ["a".repeat(1001), "bad\u{7}blurb".into()] {
+            assert!(
+                matches!(
+                    create(5, "Launch", Some(&bad), start, None, 2, Some(3), None).await,
+                    Err(Error::InvalidName)
+                ),
+                "{bad:?} must be rejected"
+            );
+        }
+        for bad in [0, 4] {
+            assert!(matches!(
+                create(5, "Launch", None, start, None, bad, Some(3), None).await,
+                Err(Error::InvalidChannelSettings)
+            ));
+        }
+        for bad in [
+            "",
+            "2026-05-01",
+            "2026-05-01 18:00:00",
+            "2026-05-01T18:00:00.",
+            "2026-05-01T18:00:00+0200",
+            "2026-05-01T18:00:00Z ",
+        ] {
+            assert!(
+                matches!(
+                    create(5, "Launch", None, bad, None, 2, Some(3), None).await,
+                    Err(Error::InvalidChannelSettings)
+                ),
+                "{bad:?} must be rejected"
+            );
+        }
+        assert!(matches!(
+            create(
+                5,
+                "Launch",
+                None,
+                start,
+                Some("2026-05-01T17:00:00Z"),
+                2,
+                Some(3),
+                None
+            )
+            .await,
+            Err(Error::InvalidChannelSettings)
+        ));
+        for entity_type in [1, 2] {
+            assert!(matches!(
+                create(5, "Launch", None, start, None, entity_type, None, None).await,
+                Err(Error::InvalidChannelSettings)
+            ));
+        }
+        assert!(matches!(
+            create(5, "Launch", None, start, None, 3, Some(3), Some("The park")).await,
+            Err(Error::InvalidChannelSettings)
+        ));
+        for location in [None, Some("")] {
+            assert!(matches!(
+                create(5, "Launch", None, start, None, 3, None, location).await,
+                Err(Error::InvalidChannelSettings)
+            ));
+        }
+        assert!(matches!(
+            client.guild_scheduled_events(0).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client
+                .modify_guild_scheduled_event(0, 7, None, None, None, None, None, None, None)
+                .await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client
+                .modify_guild_scheduled_event(5, 0, None, None, None, None, None, None, None)
+                .await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client
+                .modify_guild_scheduled_event(5, 7, None, None, None, None, None, None, None)
+                .await,
+            Err(Error::InvalidChannelSettings)
+        ));
+        for bad in [0, 5] {
+            assert!(matches!(
+                client
+                    .modify_guild_scheduled_event(
+                        5,
+                        7,
+                        None,
+                        None,
+                        None,
+                        None,
+                        Some(bad),
+                        None,
+                        None
+                    )
+                    .await,
+                Err(Error::InvalidChannelSettings)
+            ));
+        }
+        assert!(matches!(
+            client
+                .modify_guild_scheduled_event(
+                    5,
+                    7,
+                    None,
+                    None,
+                    Some(start.into()),
+                    Some("2026-05-01T17:00:00Z".into()),
+                    None,
+                    None,
+                    None
+                )
+                .await,
+            Err(Error::InvalidChannelSettings)
+        ));
+        assert!(matches!(
+            client
+                .modify_guild_scheduled_event(5, 7, None, None, None, None, None, Some(0), None)
+                .await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client.delete_guild_scheduled_event(0, 7).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client.delete_guild_scheduled_event(5, 0).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client.guild_scheduled_event_users(0, 7).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client.guild_scheduled_event_users(5, 0).await,
             Err(Error::InvalidId)
         ));
         assert!(

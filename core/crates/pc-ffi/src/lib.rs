@@ -2405,6 +2405,129 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// List one guild's scheduled events.
+    pub async fn guild_scheduled_events(
+        &self,
+        guild: u64,
+    ) -> Result<Vec<ScheduledEventView>, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.guild_scheduled_events(guild)
+                .await
+                .map(|events| {
+                    events
+                        .into_iter()
+                        .map(project_scheduled_event)
+                        .collect::<Vec<_>>()
+                })
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Create one scheduled event. `channel` is required for stage and voice events and
+    /// must be absent for external ones, which require `location` instead.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_guild_scheduled_event(
+        &self,
+        guild: u64,
+        name: String,
+        description: Option<String>,
+        scheduled_start_time: String,
+        scheduled_end_time: Option<String>,
+        entity_type: u8,
+        channel: Option<u64>,
+        location: Option<String>,
+    ) -> Result<ScheduledEventView, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.create_guild_scheduled_event(
+                guild,
+                name,
+                description,
+                scheduled_start_time,
+                scheduled_end_time,
+                entity_type,
+                channel,
+                location,
+            )
+            .await
+            .map(project_scheduled_event)
+            .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Modify only the supplied fields of one event.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn modify_guild_scheduled_event(
+        &self,
+        guild: u64,
+        event: u64,
+        name: Option<String>,
+        description: Option<String>,
+        scheduled_start_time: Option<String>,
+        scheduled_end_time: Option<String>,
+        status: Option<u8>,
+        channel: Option<u64>,
+        location: Option<String>,
+    ) -> Result<ScheduledEventView, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.modify_guild_scheduled_event(
+                guild,
+                event,
+                name,
+                description,
+                scheduled_start_time,
+                scheduled_end_time,
+                status,
+                channel,
+                location,
+            )
+            .await
+            .map(project_scheduled_event)
+            .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Delete one event.
+    pub async fn delete_guild_scheduled_event(
+        &self,
+        guild: u64,
+        event: u64,
+    ) -> Result<(), CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.delete_guild_scheduled_event(guild, event)
+                .await
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// List the users interested in one event.
+    pub async fn guild_scheduled_event_users(
+        &self,
+        guild: u64,
+        event: u64,
+    ) -> Result<Vec<AccountUser>, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.guild_scheduled_event_users(guild, event)
+                .await
+                .map(|users| users.into_iter().map(AccountUser::from).collect())
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     /// One page of guild bans, newest first. `before` is the last user ID of the
     /// previous page.
     pub async fn guild_bans(
@@ -3571,6 +3694,49 @@ fn project_automod_rule(value: pc_model::AutoModRule) -> AutoModRuleView {
         enabled: value.enabled,
         exempt_roles: value.exempt_roles.into_iter().map(|id| id.0).collect(),
         exempt_channels: value.exempt_channels.into_iter().map(|id| id.0).collect(),
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ScheduledEventMetadataView {
+    pub location: Option<String>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ScheduledEventView {
+    pub id: u64,
+    pub guild_id: Option<u64>,
+    pub channel_id: Option<u64>,
+    pub creator_id: Option<u64>,
+    pub name: String,
+    pub description: Option<String>,
+    pub scheduled_start_time: Option<String>,
+    pub scheduled_end_time: Option<String>,
+    pub privacy_level: u8,
+    pub status: u8,
+    pub entity_type: u8,
+    pub entity_metadata: Option<ScheduledEventMetadataView>,
+    pub user_count: Option<u64>,
+    pub image: Option<String>,
+}
+pub(crate) fn project_scheduled_event(value: pc_model::ScheduledEvent) -> ScheduledEventView {
+    ScheduledEventView {
+        id: value.id.0,
+        guild_id: value.guild_id.map(|id| id.0),
+        channel_id: value.channel_id.map(|id| id.0),
+        creator_id: value.creator_id.map(|id| id.0),
+        name: value.name,
+        description: value.description,
+        scheduled_start_time: value.scheduled_start_time,
+        scheduled_end_time: value.scheduled_end_time,
+        privacy_level: value.privacy_level,
+        status: value.status,
+        entity_type: value.entity_type,
+        entity_metadata: value
+            .entity_metadata
+            .map(|metadata| ScheduledEventMetadataView {
+                location: metadata.location,
+            }),
+        user_count: value.user_count,
+        image: value.image,
     }
 }
 #[derive(Clone, uniffi::Record)]
@@ -6647,6 +6813,243 @@ mod tests {
         assert_eq!(
             requests[0].url,
             "https://discord.com/api/v9/guilds/5/auto-moderation/rules/7"
+        );
+        assert_eq!(requests[0].body, None);
+    }
+
+    const SCHEDULED_EVENT: &str = r#"{"id":"7","guild_id":"5","channel_id":"3","creator_id":"1","name":"Launch","description":"Bring snacks","scheduled_start_time":"2026-05-01T18:00:00Z","scheduled_end_time":"2026-05-01T20:00:00Z","privacy_level":2,"status":1,"entity_type":2,"user_count":4,"image":"abc"}"#;
+    const SCHEDULED_EVENT_USER: &str =
+        r#"{"id":"9","username":"ali","global_name":"Ali","avatar":"abc","bot":false}"#;
+    struct ScheduledEventHttp {
+        requests: std::sync::Mutex<Vec<HttpRequest>>,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for ScheduledEventHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            let body = if request.url.ends_with("/users?limit=100&with_member=false") {
+                format!("[{SCHEDULED_EVENT_USER}]")
+            } else if request.method == "GET" {
+                format!("[{SCHEDULED_EVENT}]")
+            } else if request.method == "DELETE" {
+                "{}".to_string()
+            } else {
+                SCHEDULED_EVENT.to_string()
+            };
+            self.requests.lock().unwrap().push(request);
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: body.into_bytes(),
+            })
+        }
+    }
+    fn scheduled_event_client() -> (Arc<PaneClient>, Arc<ScheduledEventHttp>) {
+        let http = Arc::new(ScheduledEventHttp {
+            requests: std::sync::Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        (client, http)
+    }
+    fn expected_scheduled_event() -> ScheduledEventView {
+        ScheduledEventView {
+            id: 7,
+            guild_id: Some(5),
+            channel_id: Some(3),
+            creator_id: Some(1),
+            name: "Launch".into(),
+            description: Some("Bring snacks".into()),
+            scheduled_start_time: Some("2026-05-01T18:00:00Z".into()),
+            scheduled_end_time: Some("2026-05-01T20:00:00Z".into()),
+            privacy_level: 2,
+            status: 1,
+            entity_type: 2,
+            entity_metadata: None,
+            user_count: Some(4),
+            image: Some("abc".into()),
+        }
+    }
+    #[tokio::test]
+    async fn guild_scheduled_events_project_the_list_response() {
+        let (client, http) = scheduled_event_client();
+        let events = client.guild_scheduled_events(5).await.unwrap();
+        assert_eq!(events, vec![expected_scheduled_event()]);
+        assert!(matches!(
+            client.guild_scheduled_events(0).await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(
+            requests.len(),
+            1,
+            "rejected input never reaches the transport"
+        );
+        assert_eq!(requests[0].method, "GET");
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/guilds/5/scheduled-events"
+        );
+        assert_eq!(requests[0].body, None);
+    }
+    #[tokio::test]
+    async fn create_guild_scheduled_event_projects_the_response() {
+        let (client, http) = scheduled_event_client();
+        let event = client
+            .create_guild_scheduled_event(
+                5,
+                "Launch".into(),
+                Some("Bring snacks".into()),
+                "2026-05-01T18:00:00Z".into(),
+                Some("2026-05-01T20:00:00Z".into()),
+                2,
+                Some(3),
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(event, expected_scheduled_event());
+        assert!(matches!(
+            client
+                .create_guild_scheduled_event(
+                    5,
+                    "Launch".into(),
+                    None,
+                    "2026-05-01T18:00:00Z".into(),
+                    None,
+                    3,
+                    Some(3),
+                    Some("The park".into()),
+                )
+                .await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(
+            requests.len(),
+            1,
+            "rejected input never reaches the transport"
+        );
+        assert_eq!(requests[0].method, "POST");
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/guilds/5/scheduled-events"
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].body.as_ref().unwrap())
+                .unwrap(),
+            serde_json::json!({
+                "name":"Launch",
+                "description":"Bring snacks",
+                "scheduled_start_time":"2026-05-01T18:00:00Z",
+                "scheduled_end_time":"2026-05-01T20:00:00Z",
+                "privacy_level":2,
+                "entity_type":2,
+                "channel_id":"3"
+            })
+        );
+    }
+    #[tokio::test]
+    async fn modify_guild_scheduled_event_projects_the_response() {
+        let (client, http) = scheduled_event_client();
+        let event = client
+            .modify_guild_scheduled_event(
+                5,
+                7,
+                Some("Launch".into()),
+                None,
+                None,
+                None,
+                Some(2),
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(event, expected_scheduled_event());
+        assert!(matches!(
+            client
+                .modify_guild_scheduled_event(5, 7, None, None, None, None, None, None, None)
+                .await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(
+            requests.len(),
+            1,
+            "rejected input never reaches the transport"
+        );
+        assert_eq!(requests[0].method, "PATCH");
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/guilds/5/scheduled-events/7"
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].body.as_ref().unwrap())
+                .unwrap(),
+            serde_json::json!({"name":"Launch","status":2})
+        );
+    }
+    #[tokio::test]
+    async fn delete_guild_scheduled_event_uses_the_expected_route() {
+        let (client, http) = scheduled_event_client();
+        client.delete_guild_scheduled_event(5, 7).await.unwrap();
+        assert!(matches!(
+            client.delete_guild_scheduled_event(5, 0).await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(
+            requests.len(),
+            1,
+            "rejected input never reaches the transport"
+        );
+        assert_eq!(requests[0].method, "DELETE");
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/guilds/5/scheduled-events/7"
+        );
+        assert_eq!(requests[0].body, None);
+    }
+    #[tokio::test]
+    async fn guild_scheduled_event_users_project_the_list_response() {
+        let (client, http) = scheduled_event_client();
+        let users = client.guild_scheduled_event_users(5, 7).await.unwrap();
+        assert_eq!(users.len(), 1);
+        let user = &users[0];
+        assert_eq!(user.id, 9);
+        assert_eq!(user.username, "ali");
+        assert_eq!(user.display_name, "Ali");
+        assert!(!user.bot);
+        assert_eq!(
+            user.avatar_url.as_deref(),
+            Some("https://cdn.discordapp.com/avatars/9/abc.webp?size=128")
+        );
+        assert_eq!(user.status, None);
+        assert!(user.activities.is_empty());
+        assert!(matches!(
+            client.guild_scheduled_event_users(5, 0).await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(
+            requests.len(),
+            1,
+            "rejected input never reaches the transport"
+        );
+        assert_eq!(requests[0].method, "GET");
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/guilds/5/scheduled-events/7/users?limit=100&with_member=false"
         );
         assert_eq!(requests[0].body, None);
     }
