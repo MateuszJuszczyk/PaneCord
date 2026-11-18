@@ -9,6 +9,7 @@ private let untranslatedKeys: Set<String> = [
     "chat.row.botBadge",
     "members.list.botBadge",
     "profile.botBadge",
+    "sessions.botBadge",
     "chat.embed.gif",
     "members.audit.missingValue",
     "members.audit.changeArrow",

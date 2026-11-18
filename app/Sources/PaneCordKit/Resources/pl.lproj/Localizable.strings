@@ -881,3 +881,19 @@
 "search.suggestion.slop" = "od 0 do 100";
 "search.suggestion.date" = "yyyy-mm-dd";
 "search.suggestion.sort" = "relevance, timestamp, asc lub desc";
+
+/* Sessions and authorized apps pane */
+"sessions.tab" = "Sesje";
+"sessions.devicesSection" = "Twoje urządzenia";
+"sessions.devicesEmpty" = "Żadne inne urządzenie nie jest zalogowane.";
+"sessions.appsSection" = "Autoryzowane aplikacje";
+"sessions.appsEmpty" = "Żadna aplikacja nie została autoryzowana.";
+"sessions.currentBadge" = "TO URZĄDZENIE";
+"sessions.botBadge" = "BOT";
+"sessions.unknownClient" = "Nieznany klient";
+"sessions.scopes" = "Dostęp: %@";
+"sessions.revoke" = "Odbierz dostęp";
+"sessions.cancel" = "Anuluj";
+"sessions.revokeTitle" = "Odebrać dostęp dla %@?";
+"sessions.revokeTitleFallback" = "Odebrać dostęp?";
+"sessions.revokeDetail" = "Urządzenie lub aplikacja natychmiast traci dostęp. Tej operacji nie można cofnąć.";
