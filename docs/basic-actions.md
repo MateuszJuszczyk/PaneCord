@@ -371,8 +371,10 @@ write.
 `pc-account` folds `USER_SETTINGS_UPDATE` with one rule set: an absent key leaves the stored
 value, `custom_status: null` clears the custom status, and a value that is not an object is
 ignored rather than treated as a clear. The custom status is stored as a kind-4 activity with
-the text in `state` and the emoji name in `name`, a field kind 4 never uses otherwise. Keys the
-projection does not model, such as `theme` and `locale`, are ignored.
+the text in `state` and the emoji name in `name`, a field kind 4 never uses otherwise.
+`UserSettings` models `theme`, `locale`, `message_display_compact`, `inline_attachment_media`,
+`render_embeds`, `gif_auto_play` and `animate_emoji`, each `None` until the gateway reports it;
+a key the projection does not model is ignored.
 
 ### My Account pane
 
@@ -388,17 +390,35 @@ settings patch. Failures land in `AppModel.accountSettingsError` and render as a
 
 `AppModel.updateProfile` replaces `currentUser` with the returned projection;
 `AppModel.updateAccountSettings` re-reads `currentUser()` after the write so the cached user
-carries the new status. Theme, locale, compact messages, inline attachment media, embeds, GIF
-autoplay and animated emoji are accepted by the core and the bridge but have no control in the
-pane. The custom-status text is prefilled from the first projected activity string and the
-emoji field starts empty, because `AccountUser` carries activity display strings only, so
-saving a status after loading sends the text without the emoji.
+carries the new status. The custom-status text is prefilled from the first projected activity
+string and the emoji field starts empty, because `AccountUser` carries activity display strings
+only, so saving a status after loading sends the text without the emoji.
+
+### Account preference controls (2026-11-18)
+
+`pc_account::UserSettings` holds `theme`, `locale`, `message_display_compact`,
+`inline_attachment_media`, `render_embeds`, `gif_auto_play` and `animate_emoji`, each `None`
+until the gateway reports it. `pc-ffi` projects it as `UserSettingsView` on
+`AccountProjection.settings`, and `CoreDiscordClient.userSettings` maps it into the app's
+`UserSettings` without inventing a default for a preference the core has not reported.
+
+`AppModel.userSettings` exposes the projection, and `AppModel.setUserSettings` writes through
+`modify_user_settings` and then re-reads the projection, merging the patch locally only when
+the read returns nothing, so a failed projection read does not discard the write.
+
+The **Preferences** section of Settings → **My Account** has a theme picker (dark or light), a
+locale field, and toggles for compact messages, inline attachment media, embeds, GIF autoplay
+and animated emoji, with **Save Preferences** sending the patch. The controls are seeded once
+from the projection, so a later projection refresh cannot overwrite an edit in progress.
+`AccountPreferencesTests` covers the projection mapping, the seeding and the write; the pane has
+not been checked visually, and nothing here was verified against a live account.
 
 ### Voice & Video pane
 
 Settings → **Voice & Video** selects the input and output endpoint by CoreAudio device UID,
-sets input and output volume, picks the input mode (voice activity or push to talk) and
-describes the push-to-talk key. `VoiceDeviceSettings` is persisted in `UserDefaults` under
+sets input and output volume, picks the input mode (voice activity or push to talk) and edits
+the push-to-talk key name, which stays disabled unless the mode is push to talk.
+`VoiceDeviceSettings` is persisted in `UserDefaults` under
 `PaneCord.voiceDevices` with tolerant decoding: unknown values and out-of-range levels fall
 back to defaults, and a blank push-to-talk key becomes `Control`. Devices are enumerated
 through the CoreAudio HAL behind `VoiceDeviceListing`, so output devices are listed too; blank
@@ -412,8 +432,33 @@ selection to the running engine, and `VoiceAudioEngine.start()` applies the save
 before starting. `VoiceAudioEngine.apply` sets `kAudioOutputUnitProperty_CurrentDevice` on the
 input and output audio units, sets `inputNode.volume` and `mainMixerNode.outputVolume`, and
 returns a message on failure while keeping the previous device; that message reaches the
-existing voice error path. Push-to-talk is stored only: nothing gates capture on the key yet, so
-the microphone stays open in either mode.
+existing voice error path. Push-to-talk is enforced; see
+[push-to-talk and device recovery](#push-to-talk-and-device-recovery-2026-11-18).
+
+### Push-to-talk and device recovery (2026-11-18)
+
+`PushToTalkGate { mode, held }` decides whether a captured buffer is forwarded: voice activity
+always forwards, push to talk forwards only while the key is held, and `PushToTalkGate.closed`
+drops capture regardless of mode so a held key cannot leak into the next call.
+`VoiceAudioEngine` stores the gate in an atomic flag the capture tap reads without locking or
+allocating, and `start()` resets it.
+
+`PushToTalkKeyMonitor` maps the stored name to a modifier (`Control`, `Option`, `Command`,
+`Shift`) or a single character, installs a global and a local `NSEvent` monitor for the
+matching event mask and reports the held state through a callback. An unrecognised name keeps
+the gate closed and returns a note; a missing global monitor returns a note that the key only
+responds while PaneCord is in front, because global events need accessibility trust.
+
+`VoiceController` applies the saved mode on start and on `.voiceDeviceSettingsChanged`: leaving
+push to talk stops the monitors and opens the gate for voice activity, and entering it starts
+the monitors for the configured key. A level change alone leaves the monitors in place, and
+`stop()` closes the gate and stops the monitors.
+
+A device that disappears falls back to the system default through `VoiceAudioEngine.apply`,
+which keeps the previous device and returns a message on failure, and a hot-plug observer
+re-applies the saved selection mid-call. `PushToTalkTests` and `VoiceControllerTests` cover the
+gate, the key mapping and the controller transitions; the key, the accessibility prompt and
+real device removal were not exercised, and nothing here was verified against a live account.
 
 ### Pin and unpin
 
@@ -476,21 +521,39 @@ the three flags in block, alert, timeout order.
 
 `pc-ffi` exposes `automod_rules`, `create_automod_rule`, `modify_automod_rule` and
 `delete_automod_rule` returning `AutoModRuleView` with the nested trigger, action and
-action-metadata records. `DiscordClientService` gained the list, modify and delete methods
-with throwing defaults, and `CoreDiscordClient` maps the record into the app's
+action-metadata records. `DiscordClientService` gained the list, create, modify and delete
+methods with throwing defaults, and `CoreDiscordClient` maps the record into the app's
 `AutoModRule`, which keeps the event and trigger kinds as enums with an `unknown` case so an
 unrecognised rule still lists, and builds a summary line from the keyword count, the mention
 limit, the action titles and the exemption counts.
 
-The server menu opens **AutoMod…**, a read-only sheet with one row per rule: the trigger
-badge, the summary line, an enable toggle, and a menu with **Rename…** and **Delete**
-behind a confirmation. `AppModel` caches the rules per guild in `autoModRulesByGuild`,
-resolves the owning guild from the rule id, folds each confirmed response back into the
-cache and surfaces failures through `autoModError`, which the next success clears. The sheet
-offers no creation: `DiscordClientService` gained no create method, so the core's create
-route has no Swift caller and a rule cannot be added from PaneCord. `AutoModerationTests`
-covers the mock round-trip, the cache, the error path and the summary; the sheet has not
-been checked visually.
+The server menu opens **AutoMod…**, a sheet with one row per rule: the trigger badge, the
+summary line, an enable toggle, and a menu with **Rename…** and **Delete** behind a
+confirmation. `AppModel` caches the rules per guild in `autoModRulesByGuild`, resolves the
+owning guild from the rule id, folds each confirmed response back into the cache and surfaces
+failures through `autoModError`, which the next success clears.
+
+**New Rule…** opens `AutoModRuleForm`, which builds an `AutoModRuleDraft` and calls
+`createAutoModRule`. The form has a rule-name field, a segmented event picker (message sent or
+member updated), a trigger menu over the five kinds Discord defines (keyword, spam, keyword
+preset, mention spam, member profile), and the fields the chosen trigger reads: keyword and
+regex token lists for a keyword rule, the three preset checkboxes for a keyword-preset rule,
+and a mention-limit stepper bounded to 1–100 for a mention-spam rule. The action section has a
+block-the-message checkbox, a send-an-alert checkbox that reveals a text-channel picker, and a
+time-the-member-out checkbox that reveals a minute stepper bounded to 1–40 320; exempt roles
+and exempt channels are picked from the guild's roles and text channels, and an enabled
+checkbox sits last.
+
+`AutoModRuleDraft.validationFailure` mirrors the core's limits in the same order — a non-empty
+name of at most 100 characters, a valid event and trigger, at least one keyword or pattern for
+a keyword rule, at least one preset for a preset rule, the 60-character keyword and allow-list
+caps, the 260-character pattern cap, a mention limit of 1–100 for a mention-spam rule, at least
+one action, and a timeout of 60–2 419 200 seconds — so **Create** stays disabled and an invalid
+draft never reaches the service. A successful create dismisses the form; a failure leaves it
+open with `autoModError` under the fields. `AutoModerationTests` covers the mock round-trip,
+the cache, the error path and the summary, and `AutoModCreationTests` the draft limits, the
+create round-trip and the form; the sheet has not been checked visually,
+and nothing here was verified against a live account.
 
 ## Guild scheduled events (2026-11-18)
 
@@ -765,14 +828,37 @@ value — or invokes the command and clears the composer on success. `AppModel` 
 list per guild in `applicationCommandsByGuild` and surfaces failures through `commandError`,
 which the next success clears.
 
-The interaction response body is returned as a JSON string and is **not** rendered as a
-message. The real client also has nothing to list yet: `CoreDiscordClient.applicationIDs`
-returns an empty list because the account projection carries no application id, so the
-composer's list stays empty until the core exposes one. `MockDiscordClient` seeds two
+The interaction response body is classified by `InteractionResponse` and rendered as a notice
+above the composer; see [interaction responses](#interaction-responses-2026-11-18). The real
+client lists commands because `CoreDiscordClient.applicationIDs` reads
+`AccountProjection.applicationIds`, which the core fills from READY and from the
+application-command gateway events; the list is empty only until the gateway has named an
+application. `MockDiscordClient` seeds two
 chat-input commands, records the last accepted invocation and rejects an unknown command or
 a missing required option. `SlashCommandTests` covers the token, the filtering, the form
 fields, the options JSON, the mock round-trip, the cache and the error path; the list and the
 form have not been checked visually, and nothing here was verified against a live account.
+
+## Interaction responses (2026-11-18)
+
+`InteractionResponse.parse` classifies one `POST /interactions` callback body by its `type`:
+4 and 7 are a message carrying the content, the embed count and the ephemeral flag 64, 5 and 6
+a deferral, 8 an autocomplete result and 9 a modal with its title. An empty body returns
+`nil`; anything else, including a body that is not JSON, is `.unknown`.
+
+`AppModel.applyInteractionResponse` renders only what the gateway will not deliver. An
+ephemeral message becomes an `InteractionNotice` holding the channel, the text and the
+ephemeral flag, with a placeholder when the body carried only embeds; a modal becomes a notice
+that the command opened a form this build cannot display. A non-ephemeral message arrives
+through the gateway, so it is not duplicated, and a deferral, an autocomplete result or an
+unknown body clears the notice. `AppModel` also clears it on channel change and on reset.
+
+`ChatView` draws the notice above the composer, only in the channel the command ran in: an
+eye-slash icon and an "Only you can see this" line for the ephemeral case, an info icon
+otherwise, with the text selectable and a dismiss button. `InteractionResponseTests` covers the
+classification of every callback type, the ephemeral flag, the empty and malformed bodies and
+the notice mapping; the banner has not been checked visually, and nothing here was verified
+against a live account.
 
 ## Rich Presence (2026-11-18)
 
@@ -855,3 +941,48 @@ until a target is chosen and reports `announcementError` inline. `AnnouncementTe
 the mock round-trip, the rejections, the timeline fold, the follow record, the error path
 and the protocol defaults; the menu and the sheet have not been checked visually, and
 nothing here was verified against a live account.
+
+## Guild discovery (2026-11-18)
+
+`pc_http::GuildDiscovery` carries the guild id, an optional primary category, the keywords,
+`emoji_discoverable` and the custom-browse fields (enabled flag, description, two colours,
+banner and an emoji with its id, name and animated flag). `DiscoveryCategory { id, name,
+is_primary }` is one listing, and `DiscoveryGuild` carries the id, name, icon hash, description,
+member and presence counts, the verified and partnered flags and an optional primary category.
+
+`pc-http` adds four reads:
+
+| Action | Route | Validation |
+|---|---|---|
+| Guild metadata | `GET /guilds/{guild}/discovery` | non-zero guild; a 404 reads as absent |
+| Guild categories | `GET /guilds/{guild}/discovery/categories` | non-zero guild |
+| Category guilds | `GET /discovery/guilds?category_id=…` with optional `offset` and `limit` | non-zero category, limit 1–24 |
+| Listing eligibility | `GET /guilds/{guild}/discovery/valid-terminal` | non-zero guild; reads a boolean body |
+
+A zero guild or category id is `Error::InvalidId` and a limit outside 1..=24 is
+`Error::InvalidChannelSettings`, both before the transport. A guild that is not listed returns
+no metadata rather than an error, because that is the normal state.
+
+`pc-ffi` exposes `guild_discovery`, `guild_discovery_categories`, `discovery_guilds` and
+`guild_discovery_valid`, projecting `GuildDiscoveryView`, `DiscoveryCategoryView` and
+`DiscoveryGuildView`.
+
+`DiscordClientService` gained the four methods with throwing defaults, and `CoreDiscordClient`
+maps the records into the app's `GuildDiscovery`, `DiscoveryCategory` and `DiscoveryGuild`.
+`AppModel` caches the metadata in `guildDiscoveryByGuild`, the eligibility flag in
+`guildDiscoveryEligibility`, the categories in `discoveryCategoriesByGuild` and each category's
+page in `discoveryGuildsByCategory`, and surfaces failures through `discoveryError`.
+`discoveryGuilds(for:)` reads the first page at the 24-row page size and marks a category
+exhausted when the page comes back short; `loadMoreDiscoveryGuilds(for:)` appends the next page
+at the recorded offset, drops ids it already holds and ends the list on a short page;
+`discoveryHasMore(_:)` answers false for a category that was never read.
+
+The server menu opens **Discovery…**. The sheet reads the guild's own metadata and its
+categories on every open and shows a Listed/Not listed badge next to an Eligible/Not eligible
+badge, the custom-browse description and the keywords. Below that, a category column sits on the
+left and the selected category's guilds on the right, each row with an initials tile, the name,
+Verified and Partnered badges, the member and online counts and the description. A full page
+offers **Load More**; a category with no rows, a guild listed nowhere and a failed read each
+have their own message, and a failure offers **Try Again**. `GuildDiscoveryTests` covers the
+wire contracts, the 404 mapping, the validation, the projection, the paging and the exhaustion;
+the sheet has not been checked visually, and nothing here was verified against a live account.

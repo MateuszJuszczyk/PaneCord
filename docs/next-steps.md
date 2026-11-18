@@ -1,6 +1,24 @@
 # Kolejne kroki (plan wykonawczy z 2026-11-13)
 
-Stan uzgodniony z committed `main` na `878a214`. Ten plik opisuje pozostałą pracę i granice integracji; [status.md](status.md) opisuje funkcje, a [architecture.md](architecture.md) aktualne kontrakty. [Review z 2026-11-11](review-2026-11-11.md) zachowuje historyczne hipotezy P01–P24 i lokalizacje z wcześniejszego kodu; nie są one aktualnym wykazem błędów ani numerami linii. Obowiązują [CONTRIBUTING.md](../CONTRIBUTING.md), [DESIGN.md](../DESIGN.md) i [development.md](development.md).
+Stan uzgodniony z committed `main` na `6d9eeb7`. Ten plik opisuje pozostałą pracę i granice integracji; [status.md](status.md) opisuje funkcje, a [architecture.md](architecture.md) aktualne kontrakty. [Review z 2026-11-11](review-2026-11-11.md) zachowuje historyczne hipotezy P01–P24 i lokalizacje z wcześniejszego kodu; nie są one aktualnym wykazem błędów ani numerami linii. Obowiązują [CONTRIBUTING.md](../CONTRIBUTING.md), [DESIGN.md](../DESIGN.md) i [development.md](development.md).
+
+## Najnowsza partia — odkrywanie gildii, dźwięk per użytkownik i egzekwowany push-to-talk (2026-11-18)
+
+Odkrywanie gildii ma rdzeń, mostek i przeglądarkę. `pc-http` udostępnia `guild_discovery` (`GET /guilds/{guild}/discovery`, gdzie 404 daje brak wartości), `guild_discovery_categories`, `discovery_guilds` (kategoria, `offset`, limit 1–24) i `guild_discovery_valid`; zero ID to `Error::InvalidId`, a limit poza 1..=24 to `Error::InvalidChannelSettings`, oba przed transportem. `pc-ffi` eksponuje cztery wywołania jako `GuildDiscoveryView`, `DiscoveryCategoryView` i `DiscoveryGuildView`. `DiscordClientService` ma cztery metody, a `AppModel` cache'uje metadane, kategorię i strony per kategoria i zgłasza błędy przez `discoveryError`. Menu serwera ma **Discovery…**: arkusz pokazuje stan własnej gildii, kategorie po lewej i gildie wybranej kategorii po prawej, z **Load More** przy pełnej stronie (24 pozycje).
+
+Dźwięk per użytkownik jest w rdzeniu. `pc_voice::runtime::VoiceRuntime` dzieli jeden tick miksowania na ramki per mówca, a `pc-ffi` eksponuje `receive_voice_pcm_per_user(generation)` zwracające `VoiceUserPcmFrame { generation, user_id, samples }`. SSRC jest przypisywany do użytkownika z gatewayowego `SPEAKING`, a ramka nieznanego SSRC jest odrzucana. Aplikacja czyta nadal wyłącznie miks przez `receive_voice_pcm`, więc suwaka głośności per użytkownik nie ma.
+
+Push-to-talk jest egzekwowany, a urządzenie wraca do domyślnego. `PushToTalkGate` przepuszcza bufor przy aktywności głosowej zawsze, a przy push-to-talk tylko przy wciśniętym klawiszu; `PushToTalkKeyMonitor` instaluje monitor globalny i lokalny, a bez zaufania dostępności zgłasza, że klawisz działa tylko przy aktywnym oknie. `VoiceController` stosuje tryb przy starcie i przy zmianie, zamyka bramkę przy zakończeniu połączenia i obserwuje listę urządzeń, żeby podłączony ponownie endpoint został wybrany w trakcie rozmowy.
+
+Preferencje konta mają kontrolki. `pc_account::UserSettings` trzyma motyw, język, kompaktowe wiadomości, media załączników w treści, embedy, autoodtwarzanie GIF-ów i animowane emoji; `AccountProjection.settings` rzutuje je jako `UserSettingsView`, a `AppModel.setUserSettings` wysyła `modify_user_settings` i odświeża projekcję. Sekcja **Preferences** panelu **My Account** ma picker motywu, pole języka, pięć przełączników i **Save Preferences**.
+
+AutoModeration można tworzyć z aplikacji. `DiscordClientService` ma `createAutoModRule`, a arkusz **AutoMod…** otwiera **New Rule…** z formularzem `AutoModRuleForm` nad `AutoModRuleDraft`, którego `validationFailure` powtarza limity rdzenia w tej samej kolejności, więc odrzucany szkic nie trafia do usługi.
+
+Odpowiedź interakcji jest renderowana. `InteractionResponse.parse` klasyfikuje treść callbacku po typie, a `AppModel.applyInteractionResponse` zamienia efemeryczną wiadomość na `InteractionNotice` z linią „Only you can see this”, a modal na komunikat, że ten build nie pokazuje formularza; `ChatView` rysuje powiadomienie nad kompozytorem tylko w kanale, w którym komenda poszła.
+
+Wszystko ma testy offline; wyglądu arkuszy, panelu i powiadomienia nie sprawdzono wizualnie, a zrzuty ekranu są w tym środowisku zablokowane. Nie wykonano żadnych operacji na żywym koncie.
+
+Do wykonania: suwak głośności per użytkownik nad `receive_voice_pcm_per_user`, podział na role mówcy i słuchacza na Stage oraz prośba o głos, lista obserwowanych kanałów w UI (dziś `followedChannels` jest tylko cache'em w `AppModel`), mały obraz aktywności, picker GIF-ów, rozmowy DM, video i screenshare, multi-account, lokalizacja, dostępność, prośby o wiadomość, dystrybucja i podpis, weryfikacja wizualna oraz sprawdzenie na żywym koncie.
 
 ## Najnowsza partia — kanały ogłoszeniowe, tworzenie reguł AutoModeration i dopełnianie okna (2026-11-18)
 
@@ -12,7 +30,7 @@ Okno wiadomości dopełnia się po skoku w obie strony. `pc-http` udostępnia `m
 
 Wszystko ma testy offline; wyglądu menu, arkusza obserwacji i arkusza AutoModeration nie sprawdzono wizualnie, a zrzuty ekranu są w tym środowisku zablokowane. Nie wykonano żadnych operacji na żywym koncie.
 
-Do wykonania: UI tworzenia reguł AutoModeration nad istniejącym wywołaniem rdzenia, lista obserwowanych kanałów w UI (dziś `followedChannels` jest tylko cache'em w `AppModel`), weryfikacja wizualna oraz sprawdzenie na żywym koncie.
+Do wykonania: lista obserwowanych kanałów w UI (dziś `followedChannels` jest tylko cache'em w `AppModel`), weryfikacja wizualna oraz sprawdzenie na żywym koncie.
 
 ## Najnowsza partia — komendy w kompozytorze, Rich Presence i stan mówienia (2026-11-18)
 
@@ -24,7 +42,7 @@ Stan mówienia jest projekcją. `pc_account::VoiceState` ma `speaking` i `speaki
 
 Wszystko ma testy offline; wyglądu listy komend, arkusza formularza, bloków aktywności i wskaźnika nie sprawdzono wizualnie, a zrzuty ekranu są w tym środowisku zablokowane. Nie wykonano żadnych operacji na żywym koncie.
 
-Do wykonania: ID aplikacji w projekcji konta (bez niego lista komend w prawdziwym kliencie pozostaje pusta), renderowana odpowiedź interakcji, mały obraz aktywności, weryfikacja wizualna oraz sprawdzenie na żywym koncie.
+Do wykonania: mały obraz aktywności, weryfikacja wizualna oraz sprawdzenie na żywym koncie.
 
 ## Najnowsza partia — soundboard i komendy aplikacji (2026-11-18)
 
@@ -36,7 +54,7 @@ Komendy aplikacji są w rdzeniu i mostku. `pc-model` niesie `ApplicationCommand`
 
 Wszystko ma testy offline; wyglądu siatki i arkusza nie sprawdzono wizualnie, a zrzuty ekranu są w tym środowisku zablokowane. Nie wykonano żadnych operacji na żywym koncie.
 
-Do wykonania: renderowana odpowiedź interakcji (punkt wejścia komend w kompozytorze jest już podłączony — patrz partia wyżej), wyrównanie dolnego limitu nazwy dźwięku (aplikacja wymaga 2 znaków, rdzeń odrzuca tylko nazwę pustą), weryfikacja wizualna siatki i arkusza oraz sprawdzenie na żywym koncie.
+Do wykonania: wyrównanie dolnego limitu nazwy dźwięku (aplikacja wymaga 2 znaków, rdzeń odrzuca tylko nazwę pustą), weryfikacja wizualna siatki i arkusza oraz sprawdzenie na żywym koncie.
 
 ## Najnowsza partia — dziennik audytu, ekran powitalny, emoji unicode i Stage (2026-11-18)
 
@@ -62,7 +80,7 @@ Przypięcia mają UI. Menu kontekstowe wiadomości oferuje Pin/Unpin, gdy bież�
 
 Wszystko ma testy offline; wyglądu arkuszy nie sprawdzono wizualnie, a zrzuty ekranu są w tym środowisku zablokowane. Nie wykonano żadnych operacji na żywym koncie.
 
-Do wykonania: UI tworzenia reguł AutoModeration nad istniejącym wywołaniem rdzenia, weryfikacja wizualna arkuszy oraz sprawdzenie na żywym koncie.
+Do wykonania: weryfikacja wizualna arkuszy oraz sprawdzenie na żywym koncie.
 
 ## Najnowsza partia — ustawienia konta, urządzenia audio i Markdown (2026-11-17)
 
@@ -80,7 +98,7 @@ Renderer wiadomości obsługuje span kodu w linii i backslash przed interpunkcj�
 
 Wszystko ma testy offline; wyglądu nowych paneli nie sprawdzono wizualnie, a zrzuty ekranu są w tym środowisku zablokowane.
 
-Do wykonania: kontrolki dla motywu, języka, kompaktowych wiadomości, embedów, autoodtwarzania GIF-ów i animowanych emoji, egzekwowanie push-to-talk, odzyskiwanie urządzeń i hot-plug, dźwięk per użytkownik i wskaźnik mówienia, rozmowy DM, Stage, video i screenshare, UI zarządzania emoji serwera, weryfikacja wizualna paneli oraz sprawdzenie na żywym koncie.
+Do wykonania: dźwięk per użytkownik w aplikacji, rozmowy DM, Stage, video i screenshare, weryfikacja wizualna paneli oraz sprawdzenie na żywym koncie.
 
 ## Najnowsza partia — uczestnicy głosu, przypisywanie ról i naklejki (2026-11-17)
 
@@ -96,7 +114,7 @@ Stan wyciszenia i ogłuszenia serwera jest widoczny: `Member` niesie `isServerMu
 
 Wszystko ma testy offline; wyglądu nowych widoków nie sprawdzono wizualnie, a zrzuty ekranu są w tym środowisku zablokowane.
 
-Do wykonania: dźwięk per użytkownik i wskaźnik mówienia, odzyskiwanie urządzeń i hot-plug, egzekwowanie push-to-talk, rozmowy DM, Stage, video i screenshare, UI zarządzania emoji serwera, weryfikacja wizualna arkuszy oraz sprawdzenie na żywym koncie.
+Do wykonania: dźwięk per użytkownik w aplikacji, rozmowy DM, Stage, video i screenshare, weryfikacja wizualna arkuszy oraz sprawdzenie na żywym koncie.
 
 ## Najnowsza partia — moderacja głosu, role, emoji i separator (2026-11-17)
 
@@ -116,7 +134,7 @@ Do wykonania: weryfikacja wizualna arkuszy oraz sprawdzenie na żywym koncie.
 
 ## Najnowsza partia — 2026-11-17
 
-Podstawowe akcje konta są podłączone: wpisywanie, pin/unpin, forward, pełny profil, grupowe DM (utwórz/zmień/dodaj/usuń/opuść), zaproszenia i opuszczanie serwera, wyszukiwanie członków, zmiana nicku/kick/ban/timeout, lista banów z odbanowaniem, dziennik audytu serwera, slowmode kanału z odliczaniem w kompozytorze, usuwanie cudzych wiadomości przy `MANAGE_MESSAGES` oraz edycja/tworzenie/usuwanie kanałów. Presence/status (op 3), znane liczniki wzmianek, trwałe szkice i powiadomienia macOS są podłączone; typing ma globalny backoff, a `join_invite` parsuje rzeczywistą odpowiedź zaproszenia i zgłasza CAPTCHA. Pełna synchronizacja członków gildii przez op 8 i chunki jest podłączona do inspektora z limitem 10 000 członków. Bounded SQLite cache przywraca konto, nawigację i ostatnie wiadomości przed READY. Parser markdown w Rust istnieje i zasila podglądy powiadomień. Picker emoji i naklejek serwera wstawia tokeny w miejscu kursora i wysyła naklejki przez `sticker_ids`. Autouzupełnianie `@`/`#`/`:` podpowiada członków, role, kanały i emoji serwera, a Return/Tab zatwierdza podpowiedź tylko przy widocznej liście. Inbox wzmianek w pasku narzędzi zbiera najnowsze wzmianki, oznacza kanał jako przeczytany przy otwarciu i uzupełnia historię jako przeczytaną. Wszystko ma testy offline; brak weryfikacji na koncie. [Kontrakt](basic-actions.md), [cache](offline-cache.md), [emoji i naklejki](emoji-stickers.md), [autouzupełnianie](composer-autocomplete.md), [inbox](mention-inbox.md). Kolejne podstawowe luki: picker GIF-ów, video/Stage/DM calls, aplikacje/boty, kontrolki pozostałych preferencji konta, multi-account i premium.
+Podstawowe akcje konta są podłączone: wpisywanie, pin/unpin, forward, pełny profil, grupowe DM (utwórz/zmień/dodaj/usuń/opuść), zaproszenia i opuszczanie serwera, wyszukiwanie członków, zmiana nicku/kick/ban/timeout, lista banów z odbanowaniem, dziennik audytu serwera, slowmode kanału z odliczaniem w kompozytorze, usuwanie cudzych wiadomości przy `MANAGE_MESSAGES` oraz edycja/tworzenie/usuwanie kanałów. Presence/status (op 3), znane liczniki wzmianek, trwałe szkice i powiadomienia macOS są podłączone; typing ma globalny backoff, a `join_invite` parsuje rzeczywistą odpowiedź zaproszenia i zgłasza CAPTCHA. Pełna synchronizacja członków gildii przez op 8 i chunki jest podłączona do inspektora z limitem 10 000 członków. Bounded SQLite cache przywraca konto, nawigację i ostatnie wiadomości przed READY. Parser markdown w Rust istnieje i zasila podglądy powiadomień. Picker emoji i naklejek serwera wstawia tokeny w miejscu kursora i wysyła naklejki przez `sticker_ids`. Autouzupełnianie `@`/`#`/`:` podpowiada członków, role, kanały i emoji serwera, a Return/Tab zatwierdza podpowiedź tylko przy widocznej liście. Inbox wzmianek w pasku narzędzi zbiera najnowsze wzmianki, oznacza kanał jako przeczytany przy otwarciu i uzupełnia historię jako przeczytaną. Wszystko ma testy offline; brak weryfikacji na koncie. [Kontrakt](basic-actions.md), [cache](offline-cache.md), [emoji i naklejki](emoji-stickers.md), [autouzupełnianie](composer-autocomplete.md), [inbox](mention-inbox.md). Kolejne podstawowe luki: picker GIF-ów, video/Stage/DM calls, multi-account i premium.
 
 ## Najnowsza partia — 2026-11-14
 
@@ -199,7 +217,7 @@ Po budżetach B6: player-owned plik w cache sesji, limity rozmiaru i istniejąca
 
 ## Później
 
-SQLite i cache konta, `client_state`/`capabilities`, prefetch, pełne okno w Rust, M05 rezerwacje bucketów, M10 parsowanie odpowiedzi, M20 anulowanie pojedynczych odczytów i L05 lokalizacja wymagają osobnych decyzji/partii. Bez dodawania capabilities bez fixture zgodnego READY. Kolejny review po integracji B7 powinien ocenić finalny kod, nie historyczne numery linii.
+`client_state`/`capabilities`, prefetch, pełne okno w Rust, M05 rezerwacje bucketów, M10 parsowanie odpowiedzi, M20 anulowanie pojedynczych odczytów i L05 lokalizacja wymagają osobnych decyzji/partii. Bounded SQLite cache (`pc-cache`) jest już podłączony i przywraca konto, nawigację i ostatnie wiadomości przed READY. Bez dodawania capabilities bez fixture zgodnego READY. Kolejny review po integracji B7 powinien ocenić finalny kod, nie historyczne numery linii.
 
 HTTP `messages_around` i `messages_after` są zaimplementowane i testowane offline; skok z wyszukiwarki/przypięcia jest podłączony do FFI i osobnego okna kontekstu, które dopełnia się po stronie celu. [Kontrakt](message-around.md).
 
