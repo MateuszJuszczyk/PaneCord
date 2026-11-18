@@ -96,6 +96,8 @@ public final class AppModel {
     private var applicationCommandsByGuild: [Snowflake: [ApplicationCommand]] = [:]
     /// The last slash-command failure, cleared by the next success.
     public private(set) var commandError: String?
+    /// The last command answer the client has to render itself, or nil when there is none.
+    public private(set) var interactionNotice: InteractionNotice?
     public var scope: SidebarScope = .home
     public private(set) var selectedChannelID: Snowflake?
     public private(set) var navigationIntent = UUID()
@@ -937,10 +939,31 @@ public final class AppModel {
             let body = try await service.invokeApplicationCommand(command, guild: guild, channel: channel,
                                                                   options: options)
             commandError = nil
+            applyInteractionResponse(body, channel: channel)
             return body
         } catch {
             commandError = ServiceErrorMessage.text(error)
             return nil
+        }
+    }
+
+    /// Dismisses the notice the user closed.
+    public func dismissInteractionNotice() { interactionNotice = nil }
+
+    /// Renders the part of a callback response the gateway will not deliver. A non-ephemeral
+    /// message arrives through the gateway, so only an ephemeral one becomes a notice.
+    private func applyInteractionResponse(_ body: String, channel: Snowflake) {
+        switch InteractionResponse.parse(body) {
+        case .message(let content, let embeds, true):
+            let text = content.isEmpty ? (embeds > 0 ? "This command returned an embed." : "") : content
+            interactionNotice = text.isEmpty ? nil : InteractionNotice(channel: channel, text: text, ephemeral: true)
+        case .modal:
+            interactionNotice = InteractionNotice(
+                channel: channel,
+                text: "This command opened a form that this client cannot display yet.",
+                ephemeral: false)
+        case .message, .deferred, .autocomplete, .unknown, nil:
+            interactionNotice = nil
         }
     }
 
@@ -1017,6 +1040,7 @@ public final class AppModel {
         defaultSoundboardSounds = []
         soundboardSoundsByGuild = [:]
         soundboardError = nil
+        interactionNotice = nil
         threads = [:]
         let resetScope = scope
         Task { await self.refreshChannelsAfterReset(scope: resetScope) }
@@ -1161,6 +1185,7 @@ public final class AppModel {
 
     private func selectChannel(_ id: Snowflake, loadHistory: Bool = true) async {
         showingFriends = false
+        if selectedChannelID != id { interactionNotice = nil }
         if case .guild(let guild) = scope, visibilityByGuild[guild]?[id] == .denied { return }
         selectionGeneration += 1
         let generation = selectionGeneration
