@@ -10,6 +10,11 @@ struct MessageSearchPanel: View {
         let search = model.search
         VStack(alignment: .leading, spacing: 0) {
             header(search)
+            FilterControls(query: SearchQuery.parse(search.text)) { filter, slot in
+                apply(filter, replacing: slot, to: search)
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 8)
             if !search.query.filters.isEmpty {
                 FilterChips(filters: search.query.filters, namespace: chips) { filter in
                     withAnimation(.smooth(duration: 0.25)) { _ = search.remove(filter) }
@@ -22,6 +27,22 @@ struct MessageSearchPanel: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .onExitCommand { withAnimation(.smooth(duration: 0.3)) { search.close() } }
+    }
+
+    /// Rewrites the field with `filter` in `slot` (or without it when `filter` is nil) and re-runs
+    /// the search. Reads the field text, so a control applies to what is typed, not only to the
+    /// last submitted query.
+    private func apply(_ filter: SearchFilter?, replacing slot: String, to search: MessageSearchModel) {
+        var query = SearchQuery.parse(search.text)
+        query.filters.removeAll { $0.slot == slot }
+        if let filter { query.filters.append(filter) }
+        search.text = query.rawValue
+        guard let scope = search.scope else { return }
+        if search.begin(scope: scope) {
+            Task { await search.load() }
+        } else {
+            search.close()
+        }
     }
 
     private func header(_ search: MessageSearchModel) -> some View {
@@ -226,6 +247,104 @@ private struct ResultRow: View {
             rest = rest[range.upperBound...]
         }
         return result
+    }
+}
+
+/// Sort, pinned and NSFW controls. These three do not read well as typed text, so they are
+/// toggles; every other filter stays a chip.
+private struct FilterControls: View {
+    var query: SearchQuery
+    var apply: (SearchFilter?, String) -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            sortMenu
+            toggle("Pinned", symbol: "pin", active: query.pinned == true,
+                   help: query.pinned == true ? "Show any message" : "Show only pinned messages") {
+                apply(query.pinned == true ? nil : .pinned(true), "pinned")
+            }
+            toggle("NSFW", symbol: "eye", active: query.includeNSFW == true,
+                   help: query.includeNSFW == true ? "Hide NSFW results" : "Include NSFW results") {
+                apply(query.includeNSFW == true ? nil : .nsfw(true), "nsfw")
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var sortMenu: some View {
+        Menu {
+            Picker("Sort by", selection: field) {
+                Text("Default").tag(SearchSortField?.none)
+                ForEach(SearchSortField.allCases, id: \.self) { Text($0.title).tag(SearchSortField?.some($0)) }
+            }
+            Picker("Order", selection: direction) {
+                Text("Default").tag(SearchSortDirection?.none)
+                ForEach(SearchSortDirection.allCases, id: \.self) { Text($0.title).tag(SearchSortDirection?.some($0)) }
+            }
+        } label: {
+            pill(query.sortBy?.title ?? "Sort", symbol: sortSymbol, active: query.sortBy != nil || query.sortOrder != nil)
+        }
+        .menuIndicator(.hidden)
+        .buttonStyle(.plain)
+        .fixedSize()
+        .help("Sort results")
+        .accessibilityLabel("Sort results")
+    }
+
+    private var field: Binding<SearchSortField?> {
+        Binding(get: { query.sortBy }, set: { apply($0.map(SearchFilter.sort), "sort.field") })
+    }
+
+    private var direction: Binding<SearchSortDirection?> {
+        Binding(get: { query.sortOrder }, set: { apply($0.map(SearchFilter.sortOrder), "sort.order") })
+    }
+
+    private var sortSymbol: String {
+        switch query.sortOrder {
+        case .ascending: "arrow.up"
+        case .descending: "arrow.down"
+        case nil: "arrow.up.arrow.down"
+        }
+    }
+
+    private func toggle(_ title: String, symbol: String, active: Bool, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            pill(title, symbol: symbol, active: active)
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+
+    private func pill(_ title: String, symbol: String, active: Bool) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: symbol).font(.system(size: 9.5, weight: .semibold))
+            Text(title).font(.system(size: 11.5, weight: active ? .semibold : .regular)).lineLimit(1)
+        }
+        .foregroundStyle(active ? .primary : .secondary)
+        .padding(.horizontal, 9)
+        .frame(height: 24)
+        .background(Capsule().fill(.primary.opacity(active ? 0.14 : 0.06)))
+        .contentShape(Capsule())
+    }
+}
+
+private extension SearchSortField {
+    var title: String {
+        switch self {
+        case .relevance: "Relevance"
+        case .timestamp: "Timestamp"
+        }
+    }
+}
+
+private extension SearchSortDirection {
+    var title: String {
+        switch self {
+        case .descending: "Newest first"
+        case .ascending: "Oldest first"
+        }
     }
 }
 

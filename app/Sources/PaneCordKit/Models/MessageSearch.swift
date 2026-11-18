@@ -7,6 +7,26 @@ public enum SearchHas: String, CaseIterable, Hashable, Sendable {
     case link, image, file, embed
 }
 
+/// `sort:` field values understood by Discord's message search.
+public enum SearchSortField: String, CaseIterable, Hashable, Sendable {
+    case relevance, timestamp
+}
+
+/// `sort:` direction values. `asc`/`desc` are the canonical spellings; the parser also accepts
+/// `ascending`/`descending`.
+public enum SearchSortDirection: String, CaseIterable, Hashable, Sendable {
+    case descending = "desc"
+    case ascending = "asc"
+
+    init?(text: String) {
+        switch text.lowercased() {
+        case "asc", "ascending": self = .ascending
+        case "desc", "descending": self = .descending
+        default: return nil
+        }
+    }
+}
+
 /// A calendar day typed as `yyyy-MM-dd`. Kept as components (not a `Date`) so the query
 /// round-trips exactly and the time zone is applied only when the search runs.
 public struct SearchDay: Hashable, Sendable, CustomStringConvertible {
@@ -38,13 +58,26 @@ public struct SearchDay: Hashable, Sendable, CustomStringConvertible {
     public var description: String { String(format: "%04d-%02d-%02d", year, month, day) }
 }
 
-/// One structured filter typed into the search field (`from:`, `in:`, `has:`, `before:`, `after:`).
+/// One structured filter typed into the search field (`from:`, `in:`, `has:`, `before:`, `after:`,
+/// `pinned:`, `mention:`, `link:`, `embed:`, `filename:`, `ext:`, `nsfw:`, `slop:`, `sort:`).
 public enum SearchFilter: Hashable, Sendable {
     case from(String)
     case channel(String)
     case has(SearchHas)
     case before(SearchDay)
     case after(SearchDay)
+    case pinned(Bool)
+    case mention(String)
+    case link(String)
+    case embed(String)
+    case filename(String)
+    case ext(String)
+    case nsfw(Bool)
+    case slop(Int)
+    /// `sort:relevance` / `sort:timestamp`.
+    case sort(SearchSortField)
+    /// `sort:asc` / `sort:desc`.
+    case sortOrder(SearchSortDirection)
 
     public var key: String {
         switch self {
@@ -53,14 +86,38 @@ public enum SearchFilter: Hashable, Sendable {
         case .has: "has"
         case .before: "before"
         case .after: "after"
+        case .pinned: "pinned"
+        case .mention: "mention"
+        case .link: "link"
+        case .embed: "embed"
+        case .filename: "filename"
+        case .ext: "ext"
+        case .nsfw: "nsfw"
+        case .slop: "slop"
+        case .sort, .sortOrder: "sort"
+        }
+    }
+
+    /// Filters that replace each other when edited from the panel. Both `sort:` cases share a key
+    /// but carry different fields, so they get separate slots.
+    public var slot: String {
+        switch self {
+        case .sort: "sort.field"
+        case .sortOrder: "sort.order"
+        default: key
         }
     }
 
     public var value: String {
         switch self {
-        case .from(let v), .channel(let v): v
+        case .from(let v), .channel(let v), .mention(let v), .link(let v), .embed(let v),
+             .filename(let v), .ext(let v): v
         case .has(let v): v.rawValue
         case .before(let d), .after(let d): d.description
+        case .pinned(let v), .nsfw(let v): v ? "true" : "false"
+        case .slop(let v): String(v)
+        case .sort(let v): v.rawValue
+        case .sortOrder(let v): v.rawValue
         }
     }
 
@@ -93,6 +150,23 @@ public struct SearchQuery: Hashable, Sendable {
     /// Latest `after:` wins.
     public var after: SearchDay? { filters.compactMap { if case .after(let d) = $0 { d } else { nil } }.max { $0.description < $1.description } }
 
+    /// The remaining filters take the last value typed, so a later `pinned:false` overrides an
+    /// earlier `pinned:true`.
+    public var pinned: Bool? { last { if case .pinned(let v) = $0 { v } else { nil } } }
+    public var mention: String? { last { if case .mention(let v) = $0 { v } else { nil } } }
+    public var link: String? { last { if case .link(let v) = $0 { v } else { nil } } }
+    public var embedType: String? { last { if case .embed(let v) = $0 { v } else { nil } } }
+    public var filename: String? { last { if case .filename(let v) = $0 { v } else { nil } } }
+    public var ext: String? { last { if case .ext(let v) = $0 { v } else { nil } } }
+    public var includeNSFW: Bool? { last { if case .nsfw(let v) = $0 { v } else { nil } } }
+    public var slop: Int? { last { if case .slop(let v) = $0 { v } else { nil } } }
+    public var sortBy: SearchSortField? { last { if case .sort(let v) = $0 { v } else { nil } } }
+    public var sortOrder: SearchSortDirection? { last { if case .sortOrder(let v) = $0 { v } else { nil } } }
+
+    private func last<T>(_ value: (SearchFilter) -> T?) -> T? {
+        filters.reversed().lazy.compactMap(value).first
+    }
+
     /// Lowercased search terms; quoted phrases stay one term.
     public var terms: [String] {
         Self.tokenize(text).map { $0.replacingOccurrences(of: "\"", with: "").lowercased() }.filter { !$0.isEmpty }
@@ -110,7 +184,8 @@ public struct SearchQuery: Hashable, Sendable {
     }
 
     /// Parses `hello from:alice in:#general has:image before:2026-11-01 "exact phrase"`.
-    /// Unknown keys, empty values and invalid `has:`/date values stay in the free text.
+    /// Unknown keys, empty values and invalid values (`has:`, dates, booleans, `slop:`, `sort:`)
+    /// stay in the free text.
     public static func parse(_ raw: String) -> SearchQuery {
         var filters: [SearchFilter] = []
         var words: [String] = []
@@ -141,8 +216,35 @@ public struct SearchQuery: Hashable, Sendable {
         case "has": return SearchHas(rawValue: value.lowercased()).map(SearchFilter.has)
         case "before": return SearchDay(value).map(SearchFilter.before)
         case "after": return SearchDay(value).map(SearchFilter.after)
+        case "pinned": return boolean(value).map(SearchFilter.pinned)
+        case "mention":
+            let name = value.hasPrefix("@") ? String(value.dropFirst()) : value
+            return name.isEmpty ? nil : .mention(name)
+        case "link": return .link(value)
+        case "embed": return .embed(value)
+        case "filename": return .filename(value)
+        case "ext": return .ext(value)
+        case "nsfw": return boolean(value).map(SearchFilter.nsfw)
+        case "slop": return Int(value).flatMap { (0...100).contains($0) ? SearchFilter.slop($0) : nil }
+        case "sort": return sortFilter(value)
         default: return nil
         }
+    }
+
+    /// `true`/`false`, also `yes`/`no` and `1`/`0`.
+    static func boolean(_ value: String) -> Bool? {
+        switch value.lowercased() {
+        case "true", "yes", "1": true
+        case "false", "no", "0": false
+        default: nil
+        }
+    }
+
+    /// `sort:` carries either the field (`relevance`, `timestamp`) or the direction (`asc`, `desc`).
+    static func sortFilter(_ value: String) -> SearchFilter? {
+        let lowered = value.lowercased()
+        if let field = SearchSortField(rawValue: lowered) { return .sort(field) }
+        return SearchSortDirection(text: lowered).map(SearchFilter.sortOrder)
     }
 
     /// Splits on whitespace, keeping `"quoted runs"` (also `key:"quoted value"`) together.

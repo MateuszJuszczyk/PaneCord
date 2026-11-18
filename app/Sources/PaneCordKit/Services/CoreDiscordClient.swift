@@ -450,9 +450,45 @@ extension CoreDiscordClient {
             guard ms >= 0, ms <= Int64(UInt64.max >> 22) else { throw MessageSearchError.invalidFilter("Date is outside Discord's range") }
             return UInt64(ms) << 22
         }
-        let request = SearchRequest(content: query.text.isEmpty ? nil : query.text, authorIds: try query.from.map(resolveUser), channelIds: channelIDs, has: query.has.map(\.rawValue), minId: try snowflake(query.after, nextDay: true), maxId: try snowflake(query.before), offset: UInt32(query.offset), sortBy: nil, sortOrder: nil, pinned: nil, mention: nil, link: nil, embedType: nil, attachmentFilename: nil, attachmentExtension: nil, includeNsfw: nil, slop: nil)
+        let request = Self.searchRequest(query, authorIds: try query.from.map(resolveUser), channelIds: channelIDs,
+                                         minId: try snowflake(query.after, nextDay: true), maxId: try snowflake(query.before),
+                                         mention: try query.mention.map(resolveUser))
         let page = try await client.searchMessages(id: id, guild: isGuild, query: request)
         return SearchResultsPage(totalResults: Int(clamping: page.totalResults), messages: page.messages.map(Self.message), consumedCount: Int(page.consumedCount))
+    }
+
+    /// Core search request for `query`. Authors, channels, date bounds and the mentioned user are
+    /// resolved by the caller, since they need the account projection.
+    nonisolated static func searchRequest(_ query: SearchQuery, authorIds: [UInt64], channelIds: [UInt64],
+                                          minId: UInt64?, maxId: UInt64?, mention: UInt64?) -> SearchRequest {
+        SearchRequest(
+            content: query.text.isEmpty ? nil : query.text,
+            authorIds: authorIds,
+            channelIds: channelIds,
+            has: query.has.map(\.rawValue),
+            minId: minId,
+            maxId: maxId,
+            offset: UInt32(query.offset),
+            sortBy: query.sortBy.map { field in
+                switch field {
+                case .relevance: .relevance
+                case .timestamp: .timestamp
+                }
+            },
+            sortOrder: query.sortOrder.map { direction in
+                switch direction {
+                case .descending: .descending
+                case .ascending: .ascending
+                }
+            },
+            pinned: query.pinned,
+            mention: mention,
+            link: query.link,
+            embedType: query.embedType,
+            attachmentFilename: query.filename,
+            attachmentExtension: query.ext,
+            includeNsfw: query.includeNSFW,
+            slop: query.slop.flatMap { UInt32(exactly: $0) })
     }
 }
 
