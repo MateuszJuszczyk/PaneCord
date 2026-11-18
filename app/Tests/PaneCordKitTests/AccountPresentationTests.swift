@@ -3,13 +3,19 @@ import PaneCordCore
 import Testing
 @testable import PaneCordKit
 
+/// A projection with no preference reported yet, which is the state before READY.
+private func noSettings() -> UserSettingsView {
+    UserSettingsView(theme: nil, locale: nil, messageDisplayCompact: nil, inlineAttachmentMedia: nil,
+                     renderEmbeds: nil, gifAutoPlay: nil, animateEmoji: nil)
+}
+
 @Test func folderAndGuildOrderFollowSettingsRatherThanReadyOrder() {
     let snapshot = AccountProjection(user: nil, guilds: [
         AccountGuild(id: 1, name: "One", iconUrl: "https://cdn.discordapp.com/icons/1/hash.webp"),
         AccountGuild(id: 2, name: "Two", iconUrl: nil), AccountGuild(id: 3, name: "Three", iconUrl: nil)
     ], folders: [AccountFolder(id: nil, name: nil, color: nil, guildIds: [2]),
                  AccountFolder(id: 90, name: "Saved folder", color: 0x334455, guildIds: [3, 1])], privateChannels: [],
-       applicationIds: [])
+       applicationIds: [], settings: noSettings())
     let nodes = CoreDiscordClient.guilds(snapshot)
     #expect(nodes.map(\.id) == [2, 90])
     guard case .folder(let folder) = nodes[1] else { Issue.record("Missing saved folder"); return }
@@ -27,10 +33,10 @@ import Testing
 }
 @Test func applicationIDsComeFromTheProjectionAndDropZero() {
     let snapshot = AccountProjection(user: nil, guilds: [], folders: [], privateChannels: [],
-                                     applicationIds: [7, 0, 3])
+                                     applicationIds: [7, 0, 3], settings: noSettings())
     #expect(CoreDiscordClient.applicationIDs(snapshot) == [7, 0, 3].filter { $0 != 0 })
     #expect(CoreDiscordClient.applicationIDs(AccountProjection(user: nil, guilds: [], folders: [],
-                                                               privateChannels: [], applicationIds: [])).isEmpty)
+                                                               privateChannels: [], applicationIds: [], settings: noSettings())).isEmpty)
 }
 @Test func mediaRejectsUnexpectedHostsAndCredentials() {
     for value in ["http://cdn.discordapp.com/a.png", "https://cdn.discordapp.com.evil.test/a.png", "https://user@cdn.discordapp.com/a.png", "https://cdn.discordapp.com:8443/a.png", "file:///tmp/image.png"] {
