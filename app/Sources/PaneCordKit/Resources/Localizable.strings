@@ -325,6 +325,8 @@
 "sidebar.title.soundboard" = "Soundboard…";
 "sidebar.title.discovery" = "Discovery…";
 "sidebar.title.templates" = "Templates…";
+"sidebar.title.onboarding" = "Onboarding…";
+"sidebar.title.integrations" = "Integrations…";
 
 /* Channel webhooks sheet */
 "sidebar.webhooks.open" = "Webhooks…";
@@ -776,6 +778,56 @@
 "members.templates.usage.one" = "1 use";
 "members.templates.usage.other" = "%@ uses";
 
+/* Onboarding sheet */
+"members.onboarding.title" = "Onboarding";
+"members.onboarding.done" = "Done";
+"members.onboarding.loading" = "Loading onboarding…";
+"members.onboarding.empty" = "This server has no onboarding configuration yet.";
+"members.onboarding.tryAgain" = "Try Again";
+"members.onboarding.enabledToggle" = "Show onboarding to new members";
+"members.onboarding.defaultChannelsSection" = "Default Channels";
+"members.onboarding.defaultChannelsHelp" = "New members start with these channels visible.";
+"members.onboarding.addChannel" = "Add Channel";
+"members.onboarding.channelField" = "Channel";
+"members.onboarding.remove" = "Remove";
+"members.onboarding.removeChannelHelp" = "Remove this channel";
+"members.onboarding.modeSection" = "Mode";
+"members.onboarding.modeDefault" = "Default";
+"members.onboarding.modeAdvanced" = "Advanced";
+"members.onboarding.promptsSection" = "Prompts";
+"members.onboarding.addPrompt" = "Add Prompt";
+"members.onboarding.removePrompt" = "Remove";
+"members.onboarding.removePromptHelp" = "Remove this prompt";
+"members.onboarding.promptTitleField" = "Prompt title";
+"members.onboarding.promptSingleSelect" = "Members pick one option";
+"members.onboarding.promptRequired" = "Members must answer";
+"members.onboarding.promptInOnboarding" = "Show during onboarding";
+"members.onboarding.addOption" = "Add Option";
+"members.onboarding.removeOption" = "Remove";
+"members.onboarding.removeOptionHelp" = "Remove this option";
+"members.onboarding.optionTitleField" = "Option title";
+"members.onboarding.optionDescriptionField" = "Option description";
+"members.onboarding.saving" = "Saving…";
+"members.onboarding.save" = "Save";
+
+/* Integrations sheet */
+"members.integrations.title" = "Integrations";
+"members.integrations.done" = "Done";
+"members.integrations.loading" = "Loading integrations…";
+"members.integrations.empty" = "This server has no integrations.";
+"members.integrations.tryAgain" = "Try Again";
+"members.integrations.readOnly" = "Discord does not let a client add an integration. Manage them in Discord.";
+"members.integrations.enabled" = "Enabled";
+"members.integrations.disabled" = "Disabled";
+"members.integrations.syncing" = "Syncing";
+"members.integrations.roleConnections" = "Role connections";
+"members.integrations.account" = "Account: %@";
+"members.integrations.type.discord" = "Discord integration";
+"members.integrations.type.twitch" = "Twitch integration";
+"members.integrations.type.youtube" = "YouTube integration";
+"members.integrations.type.guildSubscription" = "Server subscription";
+"members.integrations.type.unknown" = "Unknown integration";
+
 /* Model-level strings the member-management sheets render: the AutoMod draft and rule
    projections, the welcome-screen and soundboard validation messages. */
 "members.automod.validation.nameRequired" = "A rule needs a name.";
@@ -817,6 +869,17 @@
 "members.welcome.validation.descriptionTooLong" = "The welcome message is limited to %lld characters.";
 "members.welcome.validation.channelDescriptionTooLong" = "A channel description is limited to %lld characters.";
 "members.welcome.validation.controlCharacter" = "Remove the control characters.";
+"members.onboarding.validation.promptTitleRequired" = "Every prompt needs a title.";
+"members.onboarding.validation.promptTitleTooLong" = "A prompt title is limited to %lld characters.";
+"members.onboarding.validation.promptWithoutOptions" = "Every prompt needs at least one option.";
+"members.onboarding.validation.tooManyPrompts" = "Onboarding shows at most %lld prompts.";
+"members.onboarding.validation.tooManyOptions" = "A prompt offers at most %lld options.";
+"members.onboarding.validation.optionTitleRequired" = "Every option needs a title.";
+"members.onboarding.validation.optionTitleTooLong" = "An option title is limited to %lld characters.";
+"members.onboarding.validation.optionDescriptionRequired" = "Every option needs a description.";
+"members.onboarding.validation.optionDescriptionTooLong" = "An option description is limited to %lld characters.";
+"members.onboarding.validation.tooManyDefaultChannels" = "Onboarding lists at most %lld default channels.";
+"members.onboarding.validation.controlCharacter" = "Remove the control characters.";
 "members.soundboard.validation.nameTooShort" = "A sound name needs at least %lld characters.";
 "members.soundboard.validation.nameTooLong" = "A sound name can be at most %lld characters.";
 "members.soundboard.validation.controlCharacter" = "Remove the control characters.";

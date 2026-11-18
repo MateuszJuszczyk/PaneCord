@@ -118,6 +118,18 @@ public final class AppModel {
     private var discoveryExhausted: Set<Snowflake> = []
     /// The last discovery failure, cleared by the next success.
     public private(set) var discoveryError: String?
+    /// The guild onboarding configuration per guild, as last read or confirmed by a save.
+    public private(set) var onboardingByGuild: [Snowflake: GuildOnboarding] = [:]
+    /// The last onboarding failure, cleared by the next success.
+    public private(set) var onboardingError: String?
+    /// Whether an onboarding read or save is in flight.
+    public private(set) var isLoadingOnboarding = false
+    /// Integrations per guild, as last read from the service.
+    public private(set) var integrationsByGuild: [Snowflake: [GuildIntegration]] = [:]
+    /// The last integrations failure, cleared by the next success.
+    public private(set) var integrationsError: String?
+    /// Whether an integrations read is in flight.
+    public private(set) var isLoadingIntegrations = false
     /// Webhooks per channel, as last read or confirmed by a mutation.
     public private(set) var webhooksByChannel: [Snowflake: [Webhook]] = [:]
     /// The last webhook failure, cleared by the next success.
@@ -1026,6 +1038,70 @@ public final class AppModel {
         }
     }
 
+    /// Reads one guild's onboarding configuration and caches it. The sheet calls this on
+    /// every open, so a configuration changed elsewhere shows up instead of a stale copy.
+    public func loadOnboarding(guild: Snowflake) async {
+        guard guild != 0 else {
+            onboardingError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        isLoadingOnboarding = true
+        defer { isLoadingOnboarding = false }
+        do {
+            if let configuration = try await service.guildOnboarding(guild: guild) {
+                onboardingByGuild[guild] = configuration
+            } else {
+                onboardingByGuild[guild] = nil
+            }
+            onboardingError = nil
+        } catch {
+            onboardingError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// Replaces one guild's onboarding configuration. A configuration the core would reject
+    /// is refused here, so an invalid update never reaches the network.
+    public func saveOnboarding(_ guild: Snowflake, enabled: Bool, defaultChannelIDs: [Snowflake],
+                               prompts: [OnboardingPrompt], mode: UInt8) async {
+        guard guild != 0 else {
+            onboardingError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        let draft = GuildOnboarding(guildID: guild, enabled: enabled,
+                                    defaultChannelIDs: defaultChannelIDs,
+                                    prompts: prompts, mode: mode)
+        if let failure = draft.validationFailure {
+            onboardingError = failure.message
+            return
+        }
+        isLoadingOnboarding = true
+        defer { isLoadingOnboarding = false }
+        do {
+            onboardingByGuild[guild] = try await service.modifyGuildOnboarding(
+                guild: guild, enabled: enabled, defaultChannelIDs: defaultChannelIDs,
+                prompts: prompts, mode: mode)
+            onboardingError = nil
+        } catch {
+            onboardingError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// Reads one guild's integrations and caches them. The sheet calls this on every open.
+    public func loadIntegrations(guild: Snowflake) async {
+        guard guild != 0 else {
+            integrationsError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        isLoadingIntegrations = true
+        defer { isLoadingIntegrations = false }
+        do {
+            integrationsByGuild[guild] = try await service.guildIntegrations(guild: guild)
+            integrationsError = nil
+        } catch {
+            integrationsError = ServiceErrorMessage.text(error)
+        }
+    }
+
     /// Reads the guild's discovery categories and caches them.
     public func discoveryCategories(guild: Snowflake) async {
         guard guild != 0 else {
@@ -1441,6 +1517,12 @@ public final class AppModel {
         scheduledEventError = nil
         welcomeScreensByGuild = [:]
         welcomeScreenError = nil
+        onboardingByGuild = [:]
+        onboardingError = nil
+        isLoadingOnboarding = false
+        integrationsByGuild = [:]
+        integrationsError = nil
+        isLoadingIntegrations = false
         stageInstances = [:]
         stageError = nil
         defaultSoundboardSounds = []
