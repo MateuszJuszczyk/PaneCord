@@ -2520,6 +2520,54 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// Create one AutoModeration rule. A keyword rule needs at least one keyword or
+    /// regex pattern; a mention-spam rule needs a mention limit.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_automod_rule(
+        &self,
+        guild: u64,
+        name: String,
+        event_type: u8,
+        trigger_type: u8,
+        keyword_filter: Vec<String>,
+        regex_patterns: Vec<String>,
+        presets: Vec<u8>,
+        allow_list: Vec<String>,
+        mention_limit: Option<u64>,
+        block_message: bool,
+        alert_channel: Option<u64>,
+        timeout_seconds: Option<u64>,
+        exempt_roles: Vec<u64>,
+        exempt_channels: Vec<u64>,
+        enabled: bool,
+    ) -> Result<AutoModRuleView, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.create_automod_rule(
+                guild,
+                name,
+                event_type,
+                trigger_type,
+                keyword_filter,
+                regex_patterns,
+                presets,
+                allow_list,
+                mention_limit,
+                block_message,
+                alert_channel,
+                timeout_seconds,
+                exempt_roles,
+                exempt_channels,
+                enabled,
+            )
+            .await
+            .map(project_automod_rule)
+            .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     /// Enable or disable one rule, and optionally rename it. At least one field is required.
     pub async fn modify_automod_rule(
         &self,
@@ -7667,6 +7715,126 @@ mod tests {
             "https://discord.com/api/v9/guilds/5/auto-moderation/rules"
         );
         assert_eq!(requests[0].body, None);
+    }
+    #[tokio::test]
+    async fn create_automod_rule_sends_the_body_and_projects_the_response() {
+        let (client, http) = automod_client();
+        let rule = client
+            .create_automod_rule(
+                5,
+                "No spam".into(),
+                1,
+                1,
+                vec!["bad".into()],
+                vec!["^bad$".into()],
+                vec![1],
+                vec!["ok".into()],
+                Some(3),
+                true,
+                Some(9),
+                Some(60),
+                vec![8],
+                vec![9],
+                true,
+            )
+            .await
+            .unwrap();
+        assert_eq!(rule.id, 7);
+        assert_eq!(rule.guild_id, Some(5));
+        assert_eq!(rule.name, "No spam");
+        assert_eq!(rule.creator_id, Some(1));
+        assert_eq!((rule.event_type, rule.trigger_type), (1, 1));
+        assert_eq!(
+            rule.trigger_metadata,
+            AutoModTriggerMetadataView {
+                keyword_filter: vec!["bad".into()],
+                regex_patterns: vec!["^bad$".into()],
+                presets: vec![1],
+                allow_list: vec!["ok".into()],
+                mention_total_limit: Some(3),
+            }
+        );
+        assert_eq!(
+            rule.actions,
+            vec![
+                AutoModActionView {
+                    kind: 1,
+                    metadata: Some(AutoModActionMetadataView {
+                        channel_id: Some(9),
+                        duration_seconds: None,
+                        custom_message: Some("blocked".into()),
+                    }),
+                },
+                AutoModActionView {
+                    kind: 3,
+                    metadata: Some(AutoModActionMetadataView {
+                        channel_id: None,
+                        duration_seconds: Some(60),
+                        custom_message: None,
+                    }),
+                },
+            ]
+        );
+        assert!(rule.enabled);
+        assert_eq!(rule.exempt_roles, vec![8]);
+        assert_eq!(rule.exempt_channels, vec![9]);
+        assert!(matches!(
+            client
+                .create_automod_rule(
+                    0,
+                    "No spam".into(),
+                    1,
+                    1,
+                    vec!["bad".into()],
+                    vec![],
+                    vec![],
+                    vec![],
+                    None,
+                    true,
+                    Some(9),
+                    None,
+                    vec![8],
+                    vec![9],
+                    true,
+                )
+                .await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(
+            requests.len(),
+            1,
+            "rejected input never reaches the transport"
+        );
+        assert_eq!(requests[0].method, "POST");
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/guilds/5/auto-moderation/rules"
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].body.as_ref().unwrap())
+                .unwrap(),
+            serde_json::json!({
+                "name":"No spam",
+                "event_type":1,
+                "trigger_type":1,
+                "trigger_metadata":{
+                    "keyword_filter":["bad"],
+                    "regex_patterns":["^bad$"],
+                    "presets":[1],
+                    "allow_list":["ok"],
+                    "mention_total_limit":3
+                },
+                "actions":[
+                    {"type":1},
+                    {"type":2,"metadata":{"channel_id":"9"}},
+                    {"type":3,"metadata":{"duration_seconds":60}}
+                ],
+                "enabled":true,
+                "exempt_roles":["8"],
+                "exempt_channels":["9"]
+            })
+        );
     }
     #[tokio::test]
     async fn modify_automod_rule_projects_the_response() {
