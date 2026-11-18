@@ -900,3 +900,7 @@
 "search.suggestion.slop" = "0 to 100";
 "search.suggestion.date" = "yyyy-mm-dd";
 "search.suggestion.sort" = "relevance, timestamp, asc or desc";
+
+/* Deep links: a discord:// or discord.com link that names something this account cannot open */
+"deeplink.unavailable" = "That link points to a channel this account cannot open.";
+"deeplink.dismiss" = "Dismiss";

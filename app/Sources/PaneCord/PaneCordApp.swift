@@ -40,6 +40,10 @@ struct PaneCordApp: App {
                 }
             }
             .task { if mockModel == nil { session.restore() } }
+            .onOpenURL { url in
+                guard let link = DeepLink.parse(url) else { return }
+                Task { await activeModel?.open(link: link) }
+            }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
                 if mockModel == nil { session.stop() }
             }

@@ -897,3 +897,7 @@
 "sessions.revokeTitle" = "Odebrać dostęp dla %@?";
 "sessions.revokeTitleFallback" = "Odebrać dostęp?";
 "sessions.revokeDetail" = "Urządzenie lub aplikacja natychmiast traci dostęp. Tej operacji nie można cofnąć.";
+
+/* Deep links: a discord:// or discord.com link that names something this account cannot open */
+"deeplink.unavailable" = "Ten link wskazuje kanał, którego to konto nie może otworzyć.";
+"deeplink.dismiss" = "Zamknij";

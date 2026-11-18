@@ -74,6 +74,10 @@ public struct RootView: View {
                 GlassStatusBanner(message: error, isRetryDisabled: model.isBootstrapping) {
                     Task { await model.retryNavigation() }
                 }
+            } else if let error = model.deepLinkError {
+                GlassStatusBanner(message: error, retryTitle: LocalizedString.string("deeplink.dismiss")) {
+                    model.dismissDeepLinkError()
+                }
             }
         }
         .navigationTitle(title)
