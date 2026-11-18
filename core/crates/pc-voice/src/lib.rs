@@ -75,6 +75,12 @@ pub struct VideoState {
     /// wants payload arrives.
     pub sink_wants: Option<u32>,
 }
+impl VideoState {
+    /// A learned SSRC and a nonzero RTP port are what a video sender needs.
+    pub fn is_sendable(&self) -> bool {
+        self.ssrc != 0 && self.port != 0
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
     Idle,
@@ -1310,5 +1316,18 @@ mod tests {
     #[test]
     fn secret_debug_is_redacted() {
         assert!(!format!("{:?}", server(1, "private-token")).contains("private-token"));
+    }
+    #[test]
+    fn video_state_is_sendable_only_with_an_ssrc_and_a_port() {
+        let state = |ssrc, port| VideoState {
+            ssrc,
+            port,
+            rtcp_port: 0,
+            sink_wants: None,
+        };
+        assert!(state(77, 50_000).is_sendable());
+        assert!(!state(0, 50_000).is_sendable());
+        assert!(!state(77, 0).is_sendable());
+        assert!(!state(0, 0).is_sendable());
     }
 }

@@ -1,5 +1,9 @@
-//! Bounded H.264 RTP packetization for one encoded frame; no socket or sender.
-use crate::packet;
+//! Bounded H.264 RTP packetization and encrypted sending for one encoded frame.
+use crate::{VideoState, aead, driver::Datagram, packet};
+use std::{
+    net::{IpAddr, SocketAddr},
+    sync::Arc,
+};
 
 /// Largest encoded frame accepted, in bytes.
 pub const MAX_FRAME_SIZE: usize = 65_536;
@@ -24,6 +28,33 @@ pub enum VideoError {
     FragmentSize,
     /// The payload type does not fit the 7-bit RTP field.
     PayloadType,
+}
+
+/// Why a frame was not sent. Each refusal has its own variant so a caller can
+/// tell a missing SSRC from a zero port or a frame the packetizer rejected.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SendError {
+    /// No video SSRC has been learned for this call.
+    UnknownSsrc,
+    /// The video RTP port is zero.
+    Port,
+    /// The packetizer rejected the frame; nothing was encrypted or sent.
+    Packet(VideoError),
+    /// The packet is not a valid RTP packet.
+    Malformed,
+    /// The packet does not carry the video SSRC.
+    Ssrc,
+    /// No transport key is installed for this generation.
+    NotReady,
+    /// Transport encryption failed; nothing was sent in the clear.
+    Crypto(aead::Error),
+    /// The socket accepted fewer bytes than the datagram.
+    Transport,
+}
+impl From<VideoError> for SendError {
+    fn from(value: VideoError) -> Self {
+        Self::Packet(value)
+    }
 }
 
 /// Per-stream RTP state. `sequence` and `timestamp` advance only through
@@ -51,7 +82,7 @@ impl VideoStream {
         }
     }
     /// Takes the SSRC from the video signalling; ports and bitrate stay with the caller.
-    pub fn from_state(state: crate::VideoState, payload_type: u8) -> Self {
+    pub fn from_state(state: VideoState, payload_type: u8) -> Self {
         Self::new(state.ssrc, payload_type)
     }
     /// Appends the packets for one encoded frame to `out` and returns how many
@@ -134,10 +165,116 @@ pub fn encode_video_header(
     header
 }
 
+/// Encrypt one plaintext video packet with the transport AEAD the audio path
+/// uses. The packet must carry the video SSRC, which is authenticated as part of
+/// the clear header. A packet that fails to encrypt is an error and is never
+/// returned in the clear.
+pub fn encrypt_packet(
+    sender: &mut aead::Sender,
+    ssrc: u32,
+    packet: &[u8],
+) -> Result<Vec<u8>, SendError> {
+    if ssrc == 0 {
+        return Err(SendError::UnknownSsrc);
+    }
+    let header = packet::rtp_header(packet).map_err(|_| SendError::Malformed)?;
+    if header.ssrc != ssrc {
+        return Err(SendError::Ssrc);
+    }
+    sender.encrypt(packet).map_err(SendError::Crypto)
+}
+
+/// Packetize one encoded frame, encrypt every packet and send it to the video
+/// peer. Returns how many packets went out. The frame is rejected before any
+/// encryption when the packetizer refuses it, and nothing is sent when any check
+/// fails. The only await is the socket send itself.
+pub async fn send_frame(
+    socket: &dyn Datagram,
+    sender: &mut aead::Sender,
+    stream: &mut VideoStream,
+    peer: SocketAddr,
+    frame: &[u8],
+) -> Result<usize, SendError> {
+    if stream.ssrc == 0 {
+        return Err(SendError::UnknownSsrc);
+    }
+    if peer.port() == 0 {
+        return Err(SendError::Port);
+    }
+    let mut packets = Vec::new();
+    let count = stream.packetize(frame, &mut packets)?;
+    for packet in &packets {
+        let encrypted = encrypt_packet(sender, stream.ssrc, packet)?;
+        let written = socket
+            .send_to(&encrypted, peer)
+            .await
+            .map_err(|_| SendError::Transport)?;
+        if written != encrypted.len() {
+            return Err(SendError::Transport);
+        }
+    }
+    Ok(count)
+}
+
+/// Sends encrypted video packets for one stream over a voice socket. It owns no
+/// transport key: the caller passes the same `aead::Sender` the audio path uses,
+/// so both streams advance one nonce counter instead of reusing a key.
+pub struct VideoSender {
+    socket: Arc<dyn Datagram>,
+    stream: VideoStream,
+    peer: SocketAddr,
+}
+impl VideoSender {
+    /// Build a sender from the learned video signalling. The address is the
+    /// voice server address from discovery; the port comes from `VideoState`.
+    pub fn new(
+        socket: Arc<dyn Datagram>,
+        address: IpAddr,
+        state: VideoState,
+        payload_type: u8,
+    ) -> Result<Self, SendError> {
+        if state.ssrc == 0 {
+            return Err(SendError::UnknownSsrc);
+        }
+        if state.port == 0 {
+            return Err(SendError::Port);
+        }
+        Ok(Self {
+            socket,
+            stream: VideoStream::from_state(state, payload_type),
+            peer: SocketAddr::new(address, state.port),
+        })
+    }
+    pub fn stream(&self) -> &VideoStream {
+        &self.stream
+    }
+    /// Packetize, encrypt and send one encoded frame. Returns the packet count.
+    pub async fn send_frame(
+        &mut self,
+        sender: &mut aead::Sender,
+        frame: &[u8],
+    ) -> Result<usize, SendError> {
+        send_frame(
+            self.socket.as_ref(),
+            sender,
+            &mut self.stream,
+            self.peer,
+            frame,
+        )
+        .await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::packet::parse_rtp;
+    use crate::{
+        Mode, TransportKey,
+        aead::{CounterEncoding, Receiver, SenderOwner},
+        packet::parse_rtp,
+    };
+    use pc_transport::TransportError;
+    use std::sync::Mutex;
 
     fn stream() -> VideoStream {
         VideoStream::new(0x0102_0304, 96)
@@ -147,6 +284,51 @@ mod tests {
         let mut frame = vec![0x65];
         frame.extend((1..len).map(|n| n as u8));
         frame
+    }
+    const KEY: TransportKey = TransportKey([9; 32]);
+    fn owner() -> SenderOwner {
+        let mut owner = SenderOwner::new();
+        owner
+            .install(
+                1,
+                Mode::Aes256GcmRtpSize,
+                KEY,
+                CounterEncoding::LittleEndian,
+            )
+            .unwrap();
+        owner
+    }
+    fn receiver() -> Receiver {
+        Receiver::new(Mode::Aes256GcmRtpSize, KEY, CounterEncoding::LittleEndian)
+    }
+    fn peer() -> SocketAddr {
+        "127.0.0.1:50000".parse().unwrap()
+    }
+    /// Records every datagram and reports a short write when `partial` is set.
+    struct Fake {
+        sent: Mutex<Vec<(Vec<u8>, SocketAddr)>>,
+        partial: bool,
+    }
+    impl Fake {
+        fn new(partial: bool) -> Self {
+            Self {
+                sent: Mutex::new(Vec::new()),
+                partial,
+            }
+        }
+        fn sent(&self) -> Vec<(Vec<u8>, SocketAddr)> {
+            self.sent.lock().unwrap().clone()
+        }
+    }
+    #[async_trait::async_trait]
+    impl Datagram for Fake {
+        async fn send_to(&self, data: &[u8], peer: SocketAddr) -> Result<usize, TransportError> {
+            self.sent.lock().unwrap().push((data.to_vec(), peer));
+            Ok(if self.partial { 1 } else { data.len() })
+        }
+        async fn recv_from(&self, _: &mut [u8]) -> Result<(usize, SocketAddr), TransportError> {
+            std::future::pending().await
+        }
     }
     #[test]
     fn small_frame_becomes_one_marked_packet() {
@@ -311,5 +493,207 @@ mod tests {
         assert_eq!(stream.sequence, 0);
         assert_eq!(stream.timestamp, 0);
         assert_eq!(stream.fragment_size, MAX_FRAGMENT_SIZE);
+    }
+    #[test]
+    fn packet_encrypts_and_decrypts_with_the_video_ssrc() {
+        let mut owner = owner();
+        let sender = owner.sender(1).unwrap();
+        let mut stream = stream();
+        let mut out = Vec::new();
+        assert_eq!(stream.packetize(&frame(100), &mut out), Ok(1));
+        let encrypted = encrypt_packet(sender, stream.ssrc, &out[0]).unwrap();
+        assert_ne!(encrypted, out[0]);
+        assert_eq!(encrypted.len(), out[0].len() + 20);
+        // The clear header, including the video SSRC, is authenticated as AAD.
+        assert_eq!(&encrypted[..12], &out[0][..12]);
+        assert_eq!(&encrypted[encrypted.len() - 4..], &[0, 0, 0, 0]);
+        let mut receiver = receiver();
+        assert_eq!(receiver.decrypt(&encrypted).unwrap(), out[0]);
+        // Refusals happen before encryption and consume no nonce.
+        assert_eq!(
+            encrypt_packet(sender, 0xdead_beef, &out[0]),
+            Err(SendError::Ssrc)
+        );
+        assert_eq!(
+            encrypt_packet(sender, 0, &out[0]),
+            Err(SendError::UnknownSsrc)
+        );
+        assert_eq!(
+            encrypt_packet(sender, stream.ssrc, &[0; 4]),
+            Err(SendError::Malformed)
+        );
+        let next = encrypt_packet(sender, stream.ssrc, &out[0]).unwrap();
+        assert_eq!(&next[next.len() - 4..], &[1, 0, 0, 0]);
+        assert_eq!(receiver.decrypt(&next).unwrap(), out[0]);
+    }
+    #[tokio::test]
+    async fn frame_sends_the_packet_count_the_packetizer_reported() {
+        let fake = Fake::new(false);
+        let mut owner = owner();
+        let sender = owner.sender(1).unwrap();
+        let mut stream = stream();
+        stream.fragment_size = 10;
+        let mut probe = stream;
+        let mut expected = Vec::new();
+        let count = probe.packetize(&frame(26), &mut expected).unwrap();
+        assert_eq!(count, 4);
+        assert_eq!(
+            send_frame(&fake, sender, &mut stream, peer(), &frame(26)).await,
+            Ok(count)
+        );
+        let sent = fake.sent();
+        assert_eq!(sent.len(), count);
+        let mut receiver = receiver();
+        for (index, (datagram, address)) in sent.iter().enumerate() {
+            assert_eq!(*address, peer());
+            assert_eq!(receiver.decrypt(datagram).unwrap(), expected[index]);
+        }
+    }
+    #[tokio::test]
+    async fn refusals_send_nothing_and_advance_nothing() {
+        let fake = Fake::new(false);
+        let mut owner = owner();
+        let sender = owner.sender(1).unwrap();
+        let mut unknown = stream();
+        unknown.ssrc = 0;
+        assert_eq!(
+            send_frame(&fake, sender, &mut unknown, peer(), &frame(4)).await,
+            Err(SendError::UnknownSsrc)
+        );
+        let mut stream = stream();
+        assert_eq!(
+            send_frame(
+                &fake,
+                sender,
+                &mut stream,
+                "127.0.0.1:0".parse().unwrap(),
+                &frame(4)
+            )
+            .await,
+            Err(SendError::Port)
+        );
+        assert_eq!(
+            send_frame(
+                &fake,
+                sender,
+                &mut stream,
+                peer(),
+                &frame(MAX_FRAME_SIZE + 1)
+            )
+            .await,
+            Err(SendError::Packet(VideoError::FrameSize))
+        );
+        let largest = MAX_PACKETS * (MAX_FRAGMENT_SIZE - 2) + 1;
+        assert_eq!(
+            send_frame(&fake, sender, &mut stream, peer(), &frame(largest + 1)).await,
+            Err(SendError::Packet(VideoError::PacketCount))
+        );
+        assert!(fake.sent().is_empty());
+        assert_eq!(stream.sequence, 0);
+        assert_eq!(stream.timestamp, 0);
+    }
+    #[tokio::test]
+    async fn sequence_and_timestamp_advance_across_two_frames() {
+        let fake = Fake::new(false);
+        let mut owner = owner();
+        let sender = owner.sender(1).unwrap();
+        let mut stream = stream();
+        stream.fragment_size = 10;
+        assert_eq!(
+            send_frame(&fake, sender, &mut stream, peer(), &frame(26)).await,
+            Ok(4)
+        );
+        assert_eq!(
+            send_frame(&fake, sender, &mut stream, peer(), &frame(26)).await,
+            Ok(4)
+        );
+        let sent = fake.sent();
+        assert_eq!(sent.len(), 8);
+        let mut receiver = receiver();
+        for (index, (datagram, _)) in sent.iter().enumerate() {
+            let plain = receiver.decrypt(datagram).unwrap();
+            let parsed = parse_rtp(&plain).unwrap();
+            assert_eq!(parsed.header.sequence, index as u16);
+            assert_eq!(
+                parsed.header.timestamp,
+                (index / 4) as u32 * DEFAULT_TIMESTAMP_STEP
+            );
+        }
+        assert_eq!(stream.sequence, 8);
+        assert_eq!(stream.timestamp, 2 * DEFAULT_TIMESTAMP_STEP);
+    }
+    #[tokio::test]
+    async fn empty_frame_sends_nothing_and_reports_zero() {
+        let fake = Fake::new(false);
+        let mut owner = owner();
+        let sender = owner.sender(1).unwrap();
+        let mut stream = stream();
+        assert_eq!(
+            send_frame(&fake, sender, &mut stream, peer(), &[]).await,
+            Ok(0)
+        );
+        assert!(fake.sent().is_empty());
+        assert_eq!(stream.sequence, 0);
+        assert_eq!(stream.timestamp, 0);
+    }
+    #[tokio::test]
+    async fn a_short_send_is_a_transport_error() {
+        let fake = Fake::new(true);
+        let mut owner = owner();
+        let sender = owner.sender(1).unwrap();
+        let mut stream = stream();
+        assert_eq!(
+            send_frame(&fake, sender, &mut stream, peer(), &frame(4)).await,
+            Err(SendError::Transport)
+        );
+        assert_eq!(fake.sent().len(), 1);
+    }
+    #[test]
+    fn sender_refuses_unknown_ssrc_and_zero_port() {
+        let socket: Arc<dyn Datagram> = Arc::new(Fake::new(false));
+        let address: IpAddr = "127.0.0.1".parse().unwrap();
+        let state = |ssrc, port| VideoState {
+            ssrc,
+            port,
+            rtcp_port: 0,
+            sink_wants: None,
+        };
+        assert_eq!(
+            VideoSender::new(socket.clone(), address, state(0, 50_000), 96).err(),
+            Some(SendError::UnknownSsrc)
+        );
+        assert_eq!(
+            VideoSender::new(socket.clone(), address, state(7, 0), 96).err(),
+            Some(SendError::Port)
+        );
+        let sender = VideoSender::new(socket, address, state(7, 50_000), 96).unwrap();
+        assert_eq!(sender.stream().ssrc, 7);
+        assert_eq!(sender.stream().payload_type, 96);
+    }
+    #[tokio::test]
+    async fn sender_sends_to_the_video_port_from_state() {
+        let fake = Arc::new(Fake::new(false));
+        let socket: Arc<dyn Datagram> = fake.clone();
+        let mut owner = owner();
+        let sender = owner.sender(1).unwrap();
+        let mut video = VideoSender::new(
+            socket,
+            "127.0.0.1".parse().unwrap(),
+            VideoState {
+                ssrc: 0x0102_0304,
+                port: 50_000,
+                rtcp_port: 50_001,
+                sink_wants: Some(2_500_000),
+            },
+            96,
+        )
+        .unwrap();
+        assert_eq!(video.send_frame(sender, &frame(100)).await, Ok(1));
+        let sent = fake.sent();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].1.port(), 50_000);
+        let mut receiver = receiver();
+        let plain = receiver.decrypt(&sent[0].0).unwrap();
+        assert_eq!(parse_rtp(&plain).unwrap().payload, &frame(100)[..]);
     }
 }

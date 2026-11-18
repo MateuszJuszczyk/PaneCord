@@ -318,4 +318,44 @@ mod udp_tests {
         assert_eq!(result.port, 1234);
         task.await.unwrap();
     }
+    #[tokio::test]
+    async fn loopback_video_frame_uses_the_real_socket() {
+        use crate::{
+            Mode, TransportKey,
+            aead::{CounterEncoding, Receiver, SenderOwner},
+            video::{VideoStream, send_frame},
+        };
+        let client = UdpDatagram::bind("127.0.0.1:0".parse().unwrap())
+            .await
+            .unwrap();
+        let server = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let peer = server.local_addr().unwrap();
+        let key = TransportKey([3; 32]);
+        let mut owner = SenderOwner::new();
+        owner
+            .install(
+                1,
+                Mode::Aes256GcmRtpSize,
+                key.clone(),
+                CounterEncoding::LittleEndian,
+            )
+            .unwrap();
+        let sender = owner.sender(1).unwrap();
+        let mut stream = VideoStream::new(0x0102_0304, 96);
+        let frame = vec![0x65; 40];
+        let task = tokio::spawn(async move {
+            let mut buffer = [0; 1500];
+            let (n, _) = server.recv_from(&mut buffer).await.unwrap();
+            buffer[..n].to_vec()
+        });
+        assert_eq!(
+            send_frame(&client, sender, &mut stream, peer, &frame).await,
+            Ok(1)
+        );
+        let datagram = task.await.unwrap();
+        let mut receiver =
+            Receiver::new(Mode::Aes256GcmRtpSize, key, CounterEncoding::LittleEndian);
+        let plain = receiver.decrypt(&datagram).unwrap();
+        assert_eq!(packet::parse_rtp(&plain).unwrap().payload, &frame[..]);
+    }
 }
