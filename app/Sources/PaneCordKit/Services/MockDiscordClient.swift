@@ -535,15 +535,32 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         guard guild != 0 else { throw DiscordServiceError.unknownChannel }
         let actors = world.users.filter { $0.id % 7 == 0 }
         guard !actors.isEmpty else { return AuditLogPage(entries: [], users: []) }
-        let actions: [UInt64] = [10, 20, 22, 72, 80, 25]
+        let channel = world.channels[guild]?.first { $0.kind == .text }?.id ?? 0
+        // Each seed carries the diff Discord would report for that action, so the
+        // viewer has a created, a removed and a two-sided change to render.
+        let seeds: [(action: UInt64, changes: [AuditLogChange], options: String?)] = [
+            (31, [AuditLogChange(key: "color", oldValue: "0", newValue: "3447003")], nil),
+            (11, [AuditLogChange(key: "name", oldValue: "general", newValue: "welcome")], nil),
+            (25, [AuditLogChange(key: "$add", newValue: "Moderator")], nil),
+            (25, [AuditLogChange(key: "$remove", oldValue: "Moderator")], nil),
+            (73, [], "{\"channel_id\":\"\(channel)\",\"count\":\"5\"}"),
+            (10, [], nil),
+            (20, [], nil),
+            (22, [], nil),
+            (72, [], nil),
+            (80, [], nil),
+        ]
         let count = min(max(0, limit), 24)
         let entries = (0..<count).map { index -> AuditLogEntry in
             let actor = actors[index % actors.count]
+            let seed = seeds[index % seeds.count]
             let id = before.map { $0 > UInt64(index + 1) ? $0 - UInt64(index + 1) : 0 } ?? (9_000_000_000_000_000 - UInt64(index))
-            return AuditLogEntry(id: id, actionType: actions[index % actions.count],
+            return AuditLogEntry(id: id, actionType: seed.action,
                                  userID: actor.id,
                                  targetID: index % 3 == 0 ? String(actor.id) : nil,
-                                 reason: index % 4 == 0 ? "Routine cleanup" : nil)
+                                 reason: index % 4 == 0 ? "Routine cleanup" : nil,
+                                 changes: seed.changes,
+                                 options: seed.options)
         }
         return AuditLogPage(entries: entries, users: actors)
     }
