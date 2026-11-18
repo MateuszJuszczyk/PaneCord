@@ -2,6 +2,24 @@
 
 Stan uzgodniony z committed `main` na `8303ad8`. Ten plik opisuje pozostałą pracę i granice integracji; [status.md](status.md) opisuje funkcje, a [architecture.md](architecture.md) aktualne kontrakty. [Review z 2026-11-11](review-2026-11-11.md) zachowuje historyczne hipotezy P01–P24 i lokalizacje z wcześniejszego kodu; nie są one aktualnym wykazem błędów ani numerami linii. Obowiązują [CONTRIBUTING.md](../CONTRIBUTING.md), [DESIGN.md](../DESIGN.md) i [development.md](development.md).
 
+## Najnowsza partia — ustawienia konta, urządzenia audio i Markdown (2026-11-17)
+
+Edycja profilu i preferencji konta jest w rdzeniu i mostku: `modify_current_user` wysyła `PATCH /users/@me` z nazwą użytkownika, nazwą wyświetlaną, avatarem jako data URI albo jawnym usunięciem avatara, a `modify_user_settings` wysyła `PATCH /users/@me/settings` ze statusem, własnym statusem, motywem, językiem, kompaktowymi wiadomościami, mediami załączników w treści, embedami, autoodtwarzaniem GIF-ów i animowanymi emoji. Oba wywołania walidują pola przed transportem (nazwa użytkownika 2–32 znaki `a-z`, cyfry, `.` i `_`; nazwa wyświetlana 1–32 znaki; avatar `data:image/…;base64,`; własny status do 128 znaków; motyw `dark`/`light`; język do 35 znaków; puste wywołanie jest odrzucane), składają wynik do projekcji konta i emitują `AccountInvalidated`. Nieudane trafienie w projekcję nie przerywa zapisu.
+
+`pc-account` składa `USER_SETTINGS_UPDATE` według jednego zestawu reguł: brakujący klucz zostawia zapisaną wartość, `custom_status: null` czyści status, a wartość o złym kształcie jest ignorowana zamiast czyścić. Emoji własnego statusu jest przenoszone w polu `name` aktywności rodzaju 4, bo ten rodzaj nigdy nie używa `name` do niczego innego.
+
+Panel **My Account** w Ustawieniach zmienia i usuwa avatar (PNG, JPEG albo GIF do 8 MB jako data URI), edytuje nazwę użytkownika i wyświetlaną z walidacją po stronie klienta, wybiera status oraz tekst i emoji własnego statusu i pokazuje linię błędu z `accountSettingsError`. Motyw, język, kompaktowe wiadomości, embedy, autoodtwarzanie GIF-ów i animowane emoji są przyjmowane przez rdzeń i mostek, ale nie mają kontrolki.
+
+Panel **Voice & Video** wybiera wejście i wyjście po UID urządzenia CoreAudio, ustawia głośność wejścia i wyjścia, tryb wejścia (aktywność głosowa albo push-to-talk) i opis klawisza push-to-talk. Wybór jest zapisywany w `UserDefaults` pod `PaneCord.voiceDevices` i stosowany do węzłów `AVAudioEngine` przy starcie oraz przy zmianie w trakcie połączenia; nieudane przełączenie zachowuje poprzednie urządzenie i zgłasza błąd istniejącą ścieżką błędów głosu. Push-to-talk jest tylko zapisany i nie bramkuje przechwytywania.
+
+`StickerView` niesie `description` i `tags`, więc arkusz **Stickers…** pokazuje je i zapisuje na ścieżce rdzenia; naklejki w wiadomościach (`StickerItem`) nadal zgłaszają pusty opis i tagi, bo typ przewodowy ich nie ma. `pin_message` i `unpin_message` są w FFI obok `set_message_pin`, którego nadal używa klient Swift.
+
+Renderer wiadomości obsługuje span kodu w linii i backslash przed interpunkcją ASCII: run n backticków domyka run tej samej długości, treść jest monospace i wyłącza pozostałe reguły inline, niezamknięty span zostaje dosłowny, a backslash przed znakiem interpunkcyjnym renderuje ten znak i znika. Obie reguły nie działają w spanie kodu ani w bloku ogrodzonym.
+
+Wszystko ma testy offline; wyglądu nowych paneli nie sprawdzono wizualnie, a zrzuty ekranu są w tym środowisku zablokowane.
+
+Do wykonania: kontrolki dla motywu, języka, kompaktowych wiadomości, embedów, autoodtwarzania GIF-ów i animowanych emoji, egzekwowanie push-to-talk, odzyskiwanie urządzeń i hot-plug, dźwięk per użytkownik i wskaźnik mówienia, rozmowy DM, Stage, video i screenshare, UI zarządzania emoji serwera, weryfikacja wizualna paneli oraz sprawdzenie na żywym koncie.
+
 ## Najnowsza partia — uczestnicy głosu, przypisywanie ról i naklejki (2026-11-17)
 
 Głos ma projekcję uczestników: `pc-account` trzyma `VoiceState` i mapę `voice_states` kluczowaną po ID użytkownika, wypełnianą z READY i z `VOICE_STATE_UPDATE`; payload z `channel_id: null` usuwa wpis. `pc-ffi` udostępnia `VoiceStateView` i `voice_states(guild, channel)`, a `MemberView` niesie `mute` i `deaf`. `DiscordClientService` ma `VoiceParticipant` i `voiceParticipants(guild:channel:)`, `VoiceController` odświeża listę przy dołączeniu, przy wyjściu i na żądanie — nieudane odświeżenie zachowuje poprzednią listę i nie ustawia błędu połączenia — a `VoiceConnectionPanel` rysuje wiersz na uczestnika z ikonami wyciszenia i ogłuszenia serwera, własnego oraz wyciszenia przez serwer.
@@ -16,7 +34,7 @@ Stan wyciszenia i ogłuszenia serwera jest widoczny: `Member` niesie `isServerMu
 
 Wszystko ma testy offline; wyglądu nowych widoków nie sprawdzono wizualnie, a zrzuty ekranu są w tym środowisku zablokowane.
 
-Do wykonania: dźwięk per użytkownik i wskaźnik mówienia, wybór i odzyskiwanie urządzeń, rozmowy DM, Stage, video i screenshare, edycja uprawnień ról i nadpisywania uprawnień kanałów, weryfikacja wizualna arkuszy oraz sprawdzenie na żywym koncie.
+Do wykonania: dźwięk per użytkownik i wskaźnik mówienia, odzyskiwanie urządzeń i hot-plug, egzekwowanie push-to-talk, rozmowy DM, Stage, video i screenshare, UI zarządzania emoji serwera, weryfikacja wizualna arkuszy oraz sprawdzenie na żywym koncie.
 
 ## Najnowsza partia — moderacja głosu, role, emoji i separator (2026-11-17)
 
@@ -32,11 +50,11 @@ Separator nieprzeczytanych jest zasilany danymi: `AppModel.lastReadID(for:)` zwr
 
 Wszystko ma testy offline; wyglądu nowych widoków nie sprawdzono wizualnie, a zrzuty ekranu są w tym środowisku zablokowane.
 
-Do wykonania: UI zarządzania emoji serwera (rdzeń i mostek gotowe, brak metod w `DiscordClientService`), uprawnienia ról i nadpisywania uprawnień kanałów oraz weryfikacja wizualna arkuszy.
+Do wykonania: UI zarządzania emoji serwera (rdzeń i mostek gotowe, brak metod w `DiscordClientService`) oraz weryfikacja wizualna arkuszy.
 
 ## Najnowsza partia — 2026-11-17
 
-Podstawowe akcje konta są podłączone: wpisywanie, pin/unpin, forward, pełny profil, grupowe DM (utwórz/zmień/dodaj/usuń/opuść), zaproszenia i opuszczanie serwera, wyszukiwanie członków, zmiana nicku/kick/ban/timeout, lista banów z odbanowaniem, dziennik audytu serwera, slowmode kanału z odliczaniem w kompozytorze, usuwanie cudzych wiadomości przy `MANAGE_MESSAGES` oraz edycja/tworzenie/usuwanie kanałów. Presence/status (op 3), znane liczniki wzmianek, trwałe szkice i powiadomienia macOS są podłączone; typing ma globalny backoff, a `join_invite` parsuje rzeczywistą odpowiedź zaproszenia i zgłasza CAPTCHA. Pełna synchronizacja członków gildii przez op 8 i chunki jest podłączona do inspektora z limitem 10 000 członków. Bounded SQLite cache przywraca konto, nawigację i ostatnie wiadomości przed READY. Parser markdown w Rust istnieje i zasila podglądy powiadomień. Picker emoji i naklejek serwera wstawia tokeny w miejscu kursora i wysyła naklejki przez `sticker_ids`. Autouzupełnianie `@`/`#`/`:` podpowiada członków, role, kanały i emoji serwera, a Return/Tab zatwierdza podpowiedź tylko przy widocznej liście. Inbox wzmianek w pasku narzędzi zbiera najnowsze wzmianki, oznacza kanał jako przeczytany przy otwarciu i uzupełnia historię jako przeczytaną. Wszystko ma testy offline; brak weryfikacji na koncie. [Kontrakt](basic-actions.md), [cache](offline-cache.md), [emoji i naklejki](emoji-stickers.md), [autouzupełnianie](composer-autocomplete.md), [inbox](mention-inbox.md). Kolejne podstawowe luki: picker GIF-ów, video/Stage/DM calls, aplikacje/boty, uprawnienia ról i nadpisywania kanałów, ustawienia konta, multi-account i premium.
+Podstawowe akcje konta są podłączone: wpisywanie, pin/unpin, forward, pełny profil, grupowe DM (utwórz/zmień/dodaj/usuń/opuść), zaproszenia i opuszczanie serwera, wyszukiwanie członków, zmiana nicku/kick/ban/timeout, lista banów z odbanowaniem, dziennik audytu serwera, slowmode kanału z odliczaniem w kompozytorze, usuwanie cudzych wiadomości przy `MANAGE_MESSAGES` oraz edycja/tworzenie/usuwanie kanałów. Presence/status (op 3), znane liczniki wzmianek, trwałe szkice i powiadomienia macOS są podłączone; typing ma globalny backoff, a `join_invite` parsuje rzeczywistą odpowiedź zaproszenia i zgłasza CAPTCHA. Pełna synchronizacja członków gildii przez op 8 i chunki jest podłączona do inspektora z limitem 10 000 członków. Bounded SQLite cache przywraca konto, nawigację i ostatnie wiadomości przed READY. Parser markdown w Rust istnieje i zasila podglądy powiadomień. Picker emoji i naklejek serwera wstawia tokeny w miejscu kursora i wysyła naklejki przez `sticker_ids`. Autouzupełnianie `@`/`#`/`:` podpowiada członków, role, kanały i emoji serwera, a Return/Tab zatwierdza podpowiedź tylko przy widocznej liście. Inbox wzmianek w pasku narzędzi zbiera najnowsze wzmianki, oznacza kanał jako przeczytany przy otwarciu i uzupełnia historię jako przeczytaną. Wszystko ma testy offline; brak weryfikacji na koncie. [Kontrakt](basic-actions.md), [cache](offline-cache.md), [emoji i naklejki](emoji-stickers.md), [autouzupełnianie](composer-autocomplete.md), [inbox](mention-inbox.md). Kolejne podstawowe luki: picker GIF-ów, video/Stage/DM calls, aplikacje/boty, kontrolki pozostałych preferencji konta, multi-account i premium.
 
 ## Najnowsza partia — 2026-11-14
 
