@@ -3176,6 +3176,15 @@ impl PaneClient {
         self.message_snapshot(channel, MessageCursor::Before(before), limit)
             .await
     }
+    pub async fn channel_messages_after(
+        &self,
+        channel: u64,
+        after: u64,
+        limit: u32,
+    ) -> Result<Vec<MessageView>, CoreError> {
+        self.message_snapshot(channel, MessageCursor::After(after), limit)
+            .await
+    }
     pub async fn channel_messages_around(
         &self,
         channel: u64,
@@ -3679,6 +3688,7 @@ impl QrLogin {
 }
 enum MessageCursor {
     Before(Option<u64>),
+    After(u64),
     Around(u64),
 }
 
@@ -3704,6 +3714,7 @@ impl PaneClient {
             };
             let page = match cursor {
                 MessageCursor::Before(before) => rest.messages(channel, before, limit).await,
+                MessageCursor::After(after) => rest.messages_after(channel, after, limit).await,
                 MessageCursor::Around(around) => rest.messages_around(channel, around, limit).await,
             };
             let page = match page {
@@ -5213,7 +5224,7 @@ mod tests {
         client.messages.lock().unwrap().insert(second);
         let request_client = client.clone();
         let request =
-            tokio::spawn(async move { request_client.channel_messages_around(3, 10, 150).await });
+            tokio::spawn(async move { request_client.channel_messages_around(3, 10, 100).await });
         http.entered.notified().await;
         {
             let request = http.request.lock().unwrap();
@@ -5706,6 +5717,89 @@ mod tests {
         http.entered.notified().await;
         client.cancel_requests();
         assert!(matches!(request.await.unwrap(), Err(CoreError::Cancelled)));
+    }
+    struct MessagePageHttp {
+        requests: std::sync::Mutex<Vec<HttpRequest>>,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for MessagePageHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            self.requests.lock().unwrap().push(request);
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: br#"[{"id":"12","channel_id":"10","author":{"id":"2","username":"them"},"content":"later","timestamp":"2026-01-01T00:00:00Z"},{"id":"11","channel_id":"10","author":{"id":"2","username":"them"},"content":"earlier","timestamp":"2026-01-01T00:00:00Z"}]"#.to_vec(),
+            })
+        }
+    }
+    fn message_page_client(http: Arc<MessagePageHttp>) -> Arc<PaneClient> {
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http,
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        client
+    }
+    #[tokio::test]
+    async fn channel_messages_after_requests_the_after_cursor_and_projects_views() {
+        let http = Arc::new(MessagePageHttp {
+            requests: std::sync::Mutex::new(vec![]),
+        });
+        let client = message_page_client(http.clone());
+        let page = client.channel_messages_after(10, 10, 50).await.unwrap();
+        assert_eq!(page.iter().map(|m| m.id).collect::<Vec<_>>(), [11, 12]);
+        assert_eq!(page[0].content, "earlier");
+        assert_eq!(page[1].content, "later");
+        assert_eq!(page[0].channel_id, 10);
+        assert_eq!(page[0].author.id, 2);
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].method, "GET");
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/channels/10/messages?limit=50&after=10"
+        );
+        assert!(requests[0].body.is_none());
+        assert!(
+            requests[0]
+                .headers
+                .iter()
+                .any(|h| h.name.eq_ignore_ascii_case("authorization") && h.value == "fixture-token")
+        );
+    }
+    #[tokio::test]
+    async fn channel_messages_around_requests_the_around_cursor_and_projects_views() {
+        let http = Arc::new(MessagePageHttp {
+            requests: std::sync::Mutex::new(vec![]),
+        });
+        let client = message_page_client(http.clone());
+        let page = client.channel_messages_around(10, 11, 25).await.unwrap();
+        assert_eq!(page.iter().map(|m| m.id).collect::<Vec<_>>(), [11, 12]);
+        assert_eq!(page[0].content, "earlier");
+        assert_eq!(page[1].content, "later");
+        assert_eq!(page[0].channel_id, 10);
+        assert_eq!(page[0].author.id, 2);
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].method, "GET");
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/channels/10/messages?limit=25&around=11"
+        );
+        assert!(requests[0].body.is_none());
+        assert!(
+            requests[0]
+                .headers
+                .iter()
+                .any(|h| h.name.eq_ignore_ascii_case("authorization") && h.value == "fixture-token")
+        );
     }
     #[tokio::test]
     async fn upload_bridge_preserves_payload_and_cancellation() {

@@ -774,6 +774,7 @@ fn validate_image_data(data: &str) -> Result<(), Error> {
 // Exactly one cursor can be represented in a channel message request.
 enum MessageCursor {
     Before(u64),
+    After(u64),
     Around(u64),
 }
 
@@ -1442,20 +1443,36 @@ impl HttpClient {
         self.message_page(channel, before.map(MessageCursor::Before), limit)
             .await
     }
-    /// Fetch one bounded page around a message, sorted by ascending snowflake.
-    /// The requested limit is clamped to Discord's supported range of 1–100.
+    /// Messages after one message, oldest first. Used to fill the window below a jump target.
+    pub async fn messages_after(
+        &self,
+        channel: u64,
+        after: u64,
+        limit: u32,
+    ) -> Result<Vec<pc_model::Message>, Error> {
+        validate_id(channel)?;
+        validate_id(after)?;
+        if !(1..=100).contains(&limit) {
+            return Err(Error::InvalidLimit);
+        }
+        self.message_page(channel, Some(MessageCursor::After(after)), limit)
+            .await
+    }
+    /// A window centred on one message: up to `limit` messages before it, the message
+    /// itself, and up to `limit` messages after it, oldest first.
     pub async fn messages_around(
         &self,
         channel: u64,
         around: u64,
         limit: u32,
     ) -> Result<Vec<pc_model::Message>, Error> {
-        self.message_page(
-            channel,
-            Some(MessageCursor::Around(around)),
-            limit.clamp(1, 100),
-        )
-        .await
+        validate_id(channel)?;
+        validate_id(around)?;
+        if !(1..=100).contains(&limit) {
+            return Err(Error::InvalidLimit);
+        }
+        self.message_page(channel, Some(MessageCursor::Around(around)), limit)
+            .await
     }
     async fn message_page(
         &self,
@@ -1466,6 +1483,7 @@ impl HttpClient {
         let mut path = format!("/channels/{channel}/messages?limit={limit}");
         match cursor {
             Some(MessageCursor::Before(id)) => path.push_str(&format!("&before={id}")),
+            Some(MessageCursor::After(id)) => path.push_str(&format!("&after={id}")),
             Some(MessageCursor::Around(id)) => path.push_str(&format!("&around={id}")),
             None => {}
         }
@@ -4096,25 +4114,50 @@ mod tests {
         assert_eq!(fake.requests.lock().unwrap().len(), 2);
     }
     #[tokio::test]
-    async fn messages_around_authenticates_clamps_and_sorts() {
+    async fn messages_after_requests_the_after_cursor_and_returns_oldest_first() {
         let message = |id| json!({"id":id,"channel_id":"10","author":{"id":"2"},"timestamp":"2026-01-01T00:00:00Z"});
-        let (client, fake) = client(vec![
-            response(
-                200,
-                json!([message("12"), message("10"), message("11")]),
-                &[],
-            ),
-            response(200, json!([]), &[]),
-            response(200, json!([]), &[]),
-        ]);
+        let (client, fake) = client(vec![response(
+            200,
+            json!([message("13"), message("11"), message("12")]),
+            &[],
+        )]);
+        let page = client.messages_after(10, 10, 50).await.unwrap();
+        assert_eq!(
+            page.iter().map(|m| m.id.0).collect::<Vec<_>>(),
+            [11, 12, 13]
+        );
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].1.method, "GET");
+        assert_eq!(
+            requests[0].1.url,
+            "https://discord.com/api/v9/channels/10/messages?limit=50&after=10"
+        );
+        assert!(requests[0].1.body.is_none());
+        assert!(
+            requests[0]
+                .1
+                .headers
+                .iter()
+                .any(|h| h.name == "Authorization" && h.value == "secret-token")
+        );
+    }
+    #[tokio::test]
+    async fn messages_around_requests_the_around_cursor_and_returns_oldest_first() {
+        let message = |id| json!({"id":id,"channel_id":"10","author":{"id":"2"},"timestamp":"2026-01-01T00:00:00Z"});
+        let (client, fake) = client(vec![response(
+            200,
+            json!([message("12"), message("10"), message("11")]),
+            &[],
+        )]);
         let page = client.messages_around(10, u64::MAX, 50).await.unwrap();
         assert_eq!(
             page.iter().map(|m| m.id.0).collect::<Vec<_>>(),
             [10, 11, 12]
         );
-        client.messages_around(10, 11, 0).await.unwrap();
-        client.messages_around(10, 11, u32::MAX).await.unwrap();
         let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].1.method, "GET");
         assert_eq!(
             requests[0].1.url,
             format!(
@@ -4122,18 +4165,42 @@ mod tests {
                 u64::MAX
             )
         );
-        assert!(requests[1].1.url.ends_with("?limit=1&around=11"));
-        assert!(requests[2].1.url.ends_with("?limit=100&around=11"));
-        for (_, request) in requests.iter() {
-            assert_eq!(request.method, "GET");
-            assert!(request.body.is_none());
-            assert!(
-                request
-                    .headers
-                    .iter()
-                    .any(|h| h.name == "Authorization" && h.value == "secret-token")
-            );
+        assert!(requests[0].1.body.is_none());
+        assert!(
+            requests[0]
+                .1
+                .headers
+                .iter()
+                .any(|h| h.name == "Authorization" && h.value == "secret-token")
+        );
+    }
+    #[tokio::test]
+    async fn message_window_cursors_reject_invalid_ids_and_limits_without_transport() {
+        let (client, fake) = client(vec![]);
+        for (channel, cursor) in [(0, 10), (10, 0)] {
+            assert!(matches!(
+                client.messages_after(channel, cursor, 50).await,
+                Err(Error::InvalidId)
+            ));
+            assert!(matches!(
+                client.messages_around(channel, cursor, 50).await,
+                Err(Error::InvalidId)
+            ));
         }
+        for limit in [0, 101, u32::MAX] {
+            assert!(matches!(
+                client.messages_after(10, 11, limit).await,
+                Err(Error::InvalidLimit)
+            ));
+            assert!(matches!(
+                client.messages_around(10, 11, limit).await,
+                Err(Error::InvalidLimit)
+            ));
+        }
+        assert!(
+            fake.requests.lock().unwrap().is_empty(),
+            "rejected calls never reach the transport"
+        );
     }
     #[tokio::test]
     async fn messages_around_propagates_http_and_transport_errors() {
