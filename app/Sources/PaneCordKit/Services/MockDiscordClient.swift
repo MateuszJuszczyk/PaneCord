@@ -270,7 +270,7 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
 
     public func members(guild: Snowflake) async throws -> [Member] {
         try await delay()
-        return (world.members[guild] ?? []).map(applyingVoiceState)
+        return (world.members[guild] ?? []).map { applyingMuteMembers(applyingVoiceState($0), guild: guild) }
     }
 
     public func guildRoles(guild: Snowflake) async throws -> [Role] {
@@ -543,6 +543,22 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         if let deaf = state.deaf { member.isServerDeafened = deaf }
         return member
     }
+    /// Guilds where the signed-in account holds `MUTE_MEMBERS`, so the stage panel's
+    /// moderator path is reachable.
+    private var muteMemberGuilds: Set<Snowflake> = []
+    /// Grants the signed-in account `MUTE_MEMBERS` in one guild.
+    func mockGrantMuteMembers(guild: Snowflake) { muteMemberGuilds.insert(guild) }
+    /// The world is immutable, so a granted permission is layered on when a member is read.
+    private func applyingMuteMembers(_ member: Member, guild: Snowflake) -> Member {
+        guard muteMemberGuilds.contains(guild), member.id == world.me.id else { return member }
+        var member = member
+        member.roles = member.roles.map { role in
+            var role = role
+            role.permissions |= PermissionFlag.muteMembers.bit
+            return role
+        }
+        return member
+    }
     public func setMemberVoiceState(guild: Snowflake, user: Snowflake, mute: Bool?, deaf: Bool?) async throws -> Member {
         try await delay()
         guard let member = world.members[guild]?.first(where: { $0.id == user }) else {
@@ -552,25 +568,38 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         voiceStates[user] = MockVoiceState(mute: mute ?? previous?.mute, deaf: deaf ?? previous?.deaf)
         return applyingVoiceState(member)
     }
-    /// Voice occupancy per channel. The first voice channel of every guild starts with two
-    /// participants so the panel has something to show; one is speaking and one is playing a
-    /// soundboard sound, and the join, leave and speaking helpers mutate it.
+    /// Voice occupancy per channel. The first voice and the first stage channel of every guild
+    /// start with two participants so the panel has something to show; one is speaking and one
+    /// is playing a soundboard sound, and the join, leave and speaking helpers mutate it.
     private var voiceOccupancy: [Snowflake: [VoiceParticipant]] = [:]
+    /// Request-to-speak timestamps per channel and user, layered over the occupancy.
+    private var speakRequests: [Snowflake: [Snowflake: Date]] = [:]
     private func seededVoiceOccupancy(_ channel: Snowflake) -> [VoiceParticipant] {
         guard world.users.count >= 2,
-              let guild = world.channels.first(where: { $0.value.contains { $0.id == channel && $0.kind == .voice } })?.key,
-              world.channels[guild]?.first(where: { $0.kind == .voice })?.id == channel else { return [] }
+              let guild = world.channels.first(where: { $0.value.contains { $0.id == channel } })?.key,
+              let kind = world.channels[guild]?.first(where: { $0.id == channel })?.kind,
+              kind == .voice || kind == .stage,
+              world.channels[guild]?.first(where: { $0.kind == kind })?.id == channel else { return [] }
         return [VoiceParticipant(user: world.users[0].id, muted: true, speaking: true),
                 VoiceParticipant(user: world.users[1].id, selfMuted: true, selfDeafened: true,
                                  speakingSoundboard: true)]
     }
     private func occupancy(_ channel: Snowflake) -> [VoiceParticipant] {
-        voiceOccupancy[channel] ?? seededVoiceOccupancy(channel)
+        let base = voiceOccupancy[channel] ?? seededVoiceOccupancy(channel)
+        guard let requests = speakRequests[channel], !requests.isEmpty else { return base }
+        return base.map { participant in
+            guard requests[participant.user] != nil else { return participant }
+            var participant = participant
+            participant.requestedToSpeak = true
+            return participant
+        }
     }
     public func voiceParticipants(guild: Snowflake, channel: Snowflake) async throws -> [VoiceParticipant] {
         try await delay()
         guard guild != 0, channel != 0,
-              world.channels[guild]?.contains(where: { $0.id == channel && $0.kind == .voice }) == true else {
+              world.channels[guild]?.contains(where: {
+                  $0.id == channel && ($0.kind == .voice || $0.kind == .stage)
+              }) == true else {
             throw DiscordServiceError.unknownChannel
         }
         return occupancy(channel)
@@ -594,6 +623,26 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
             participant.speakingSoundboard = soundboard
             return participant
         }
+    }
+    public func requestToSpeak(guild: Snowflake, channel: Snowflake, user: Snowflake?,
+                               timestamp: Date?) async throws {
+        try await delay()
+        guard guild != 0, channel != 0, isStageChannel(channel) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        let target = user ?? world.me.id
+        guard occupancy(channel).contains(where: { $0.user == target }) else {
+            throw DiscordServiceError.sendFailed("the member is not in the stage channel")
+        }
+        if let timestamp {
+            speakRequests[channel, default: [:]][target] = timestamp
+        } else {
+            speakRequests[channel]?[target] = nil
+        }
+    }
+    /// The request-to-speak timestamp the mock holds for one member, so a write is observable.
+    func mockRequestToSpeak(channel: Snowflake, user: Snowflake) -> Date? {
+        speakRequests[channel]?[user]
     }
     /// Stage mutations layered over the seeded world, so a start, edit or end stays
     /// observable through `stageInstance`. An ended stage is remembered so the seeded

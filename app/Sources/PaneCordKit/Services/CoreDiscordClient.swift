@@ -611,6 +611,7 @@ extension CoreDiscordClient {
         VoiceParticipant(user: view.userId, muted: view.mute ?? false, deafened: view.deaf ?? false,
                          selfMuted: view.selfMute ?? false, selfDeafened: view.selfDeaf ?? false,
                          suppressed: view.suppress ?? false,
+                         requestedToSpeak: view.requestToSpeak != nil,
                          speaking: view.speaking, speakingSoundboard: view.speakingSoundboard)
     }
     public func stageInstance(channel: Snowflake) async throws -> StageInstance? {
@@ -636,6 +637,18 @@ extension CoreDiscordClient {
     public func endStage(channel: Snowflake) async throws {
         guard channel != 0 else { throw DiscordServiceError.unknownChannel }
         try await client.deleteStageInstance(channel: channel)
+    }
+    public func requestToSpeak(guild: Snowflake, channel: Snowflake, user: Snowflake?,
+                               timestamp: Date?) async throws {
+        guard guild != 0, channel != 0, user.map({ $0 != 0 }) ?? true else {
+            throw DiscordServiceError.unknownChannel
+        }
+        let stamp = timestamp.map(Self.isoString)
+        if let user {
+            try await client.requestToSpeakFor(guild: guild, channel: channel, user: user, timestamp: stamp)
+        } else {
+            try await client.requestToSpeak(guild: guild, channel: channel, timestamp: stamp)
+        }
     }
     /// The core reports the privacy level as a raw number, so a level this build does not
     /// know reads as guild-only.

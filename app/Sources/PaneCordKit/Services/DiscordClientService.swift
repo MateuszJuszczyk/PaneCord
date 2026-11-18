@@ -87,6 +87,9 @@ public protocol DiscordClientService: Sendable {
     /// Modify the topic and/or privacy level of a live stage. At least one field must be set.
     func modifyStage(channel: Snowflake, topic: String?, privacyLevel: UInt8?) async throws -> StageInstance
     func endStage(channel: Snowflake) async throws
+    /// Ask for the microphone on a stage channel, or withdraw the request with nil.
+    /// `user` defaults to the signed-in account; a moderator passes the requester.
+    func requestToSpeak(guild: Snowflake, channel: Snowflake, user: Snowflake?, timestamp: Date?) async throws
     func banGuildMember(guild: Snowflake, user: Snowflake, deleteMessageSeconds: Int?) async throws
     func unbanGuildMember(guild: Snowflake, user: Snowflake) async throws
     /// One page of guild bans, newest first. `before` is the last user ID of the previous page.
@@ -189,6 +192,8 @@ public struct VoiceParticipant: Identifiable, Equatable, Sendable {
     public var selfMuted: Bool
     public var selfDeafened: Bool
     public var suppressed: Bool
+    /// Whether the member asked for the microphone on a stage channel.
+    public var requestedToSpeak: Bool
     /// Microphone activity reported by the gateway's speaking opcode.
     public var speaking: Bool
     /// Soundboard activity reported by the gateway's speaking opcode.
@@ -196,9 +201,11 @@ public struct VoiceParticipant: Identifiable, Equatable, Sendable {
     public var id: Snowflake { user }
     public init(user: Snowflake, muted: Bool = false, deafened: Bool = false,
                 selfMuted: Bool = false, selfDeafened: Bool = false, suppressed: Bool = false,
+                requestedToSpeak: Bool = false,
                 speaking: Bool = false, speakingSoundboard: Bool = false) {
         self.user = user; self.muted = muted; self.deafened = deafened
         self.selfMuted = selfMuted; self.selfDeafened = selfDeafened; self.suppressed = suppressed
+        self.requestedToSpeak = requestedToSpeak
         self.speaking = speaking; self.speakingSoundboard = speakingSoundboard
     }
 }
@@ -224,6 +231,7 @@ public extension DiscordClientService {
     func startStage(channel: Snowflake, topic: String, privacyLevel: UInt8?, sendStartNotification: Bool?) async throws -> StageInstance { throw MessageSearchError.notImplemented }
     func modifyStage(channel: Snowflake, topic: String?, privacyLevel: UInt8?) async throws -> StageInstance { throw MessageSearchError.notImplemented }
     func endStage(channel: Snowflake) async throws { throw MessageSearchError.notImplemented }
+    func requestToSpeak(guild: Snowflake, channel: Snowflake, user: Snowflake?, timestamp: Date?) async throws { throw MessageSearchError.notImplemented }
     func createGuildRole(guild: Snowflake, name: String?, color: UInt32?, hoist: Bool?, mentionable: Bool?) async throws -> Role { throw MessageSearchError.notImplemented }
     func modifyGuildRole(guild: Snowflake, role: Snowflake, name: String?, color: UInt32?, hoist: Bool?, mentionable: Bool?, permissions: UInt64?) async throws -> Role { throw MessageSearchError.notImplemented }
     func deleteGuildRole(guild: Snowflake, role: Snowflake) async throws { throw MessageSearchError.notImplemented }
