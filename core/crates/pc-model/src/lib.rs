@@ -104,6 +104,12 @@ pub struct ChannelThreadMetadata {
     #[serde(default)]
     pub archived: Option<bool>,
 }
+/// One announcement channel followed into a target channel through a webhook.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FollowedChannel {
+    pub channel_id: Snowflake,
+    pub webhook_id: Snowflake,
+}
 /// Lists that skip elements which fail to parse, so one unknown shape never drops a whole message.
 pub mod lenient {
     use serde::{Deserialize, Deserializer, de::DeserializeOwned};
@@ -1716,6 +1722,22 @@ mod tests {
         assert!(minimal.options.is_empty());
         assert!(minimal.integration_types.is_empty());
         assert!(minimal.contexts.is_empty());
+    }
+    #[test]
+    fn followed_channel_parses_full_and_minimal_payloads() {
+        let full: FollowedChannel = serde_json::from_str(
+            r#"{"channel_id":"10","webhook_id":"20","guild_id":"5","extra":true}"#,
+        )
+        .unwrap();
+        assert_eq!(full.channel_id, Snowflake(10));
+        assert_eq!(full.webhook_id, Snowflake(20));
+        let minimal: FollowedChannel =
+            serde_json::from_str(r#"{"channel_id":"10","webhook_id":"20"}"#).unwrap();
+        assert_eq!(minimal, full);
+        assert_eq!(
+            serde_json::to_string(&minimal).unwrap(),
+            r#"{"channel_id":"10","webhook_id":"20"}"#
+        );
     }
 }
 
