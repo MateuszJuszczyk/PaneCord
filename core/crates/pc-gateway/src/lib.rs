@@ -56,10 +56,11 @@ struct Resume {
     seq: Option<u64>,
 }
 
-/// An explicit guild voice-state update. IDs cannot be zero.
+/// An explicit voice-state update. A guild call names its guild; a direct-message
+/// call leaves `guild_id` empty and names only the channel. IDs cannot be zero.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VoiceCommand {
-    pub guild_id: NonZeroU64,
+    pub guild_id: Option<NonZeroU64>,
     pub channel_id: Option<NonZeroU64>,
     pub self_mute: bool,
     pub self_deaf: bool,
@@ -79,7 +80,7 @@ async fn send_voice_command(sender: &GatewaySender, command: VoiceCommand) -> Re
         send(
             sender,
             json!({"op":4,"d":{
-                "guild_id":command.guild_id.to_string(),
+                "guild_id":command.guild_id.map(|id| id.to_string()),
                 "channel_id":command.channel_id.map(|id| id.to_string()),
                 "self_mute":command.self_mute,
                 "self_deaf":command.self_deaf
@@ -882,11 +883,40 @@ mod tests {
     }
     fn voice(guild: u64, channel: Option<u64>, mute: bool, deaf: bool) -> VoiceCommand {
         VoiceCommand {
-            guild_id: NonZeroU64::new(guild).unwrap(),
+            guild_id: NonZeroU64::new(guild),
             channel_id: channel.map(|id| NonZeroU64::new(id).unwrap()),
             self_mute: mute,
             self_deaf: deaf,
         }
+    }
+    fn direct(channel: u64, mute: bool, deaf: bool) -> VoiceCommand {
+        VoiceCommand {
+            guild_id: None,
+            channel_id: NonZeroU64::new(channel),
+            self_mute: mute,
+            self_deaf: deaf,
+        }
+    }
+
+    #[tokio::test]
+    async fn voice_command_serializes_an_absent_guild_as_null() {
+        let (conn, _input, mut sent) = fake();
+        let socket = GatewaySocket::spawn(conn.clone(), &tokio::runtime::Handle::current());
+        send_voice_command(&socket.sender(), voice(1, Some(2), false, false))
+            .await
+            .unwrap();
+        assert_eq!(
+            sent.recv().await.unwrap(),
+            json!({"op":4,"d":{"guild_id":"1","channel_id":"2","self_mute":false,"self_deaf":false}})
+        );
+        send_voice_command(&socket.sender(), direct(2, true, false))
+            .await
+            .unwrap();
+        assert_eq!(
+            sent.recv().await.unwrap(),
+            json!({"op":4,"d":{"guild_id":null,"channel_id":"2","self_mute":true,"self_deaf":false}})
+        );
+        drop(socket);
     }
 
     #[tokio::test(start_paused = true)]

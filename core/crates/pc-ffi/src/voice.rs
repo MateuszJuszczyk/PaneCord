@@ -29,7 +29,9 @@ pub struct VoiceUserPcmFrame {
 #[derive(Default)]
 struct State {
     generation: u64,
-    target: Option<(u64, u64, u64)>,
+    /// Guild, channel and user of the current call. The guild is empty for a
+    /// direct-message call, which is identified by its channel alone.
+    target: Option<(Option<u64>, u64, u64)>,
     session: Option<pc_voice::Secret>,
     server: Option<(String, pc_voice::Secret)>,
     connecting: bool,
@@ -49,9 +51,10 @@ fn id(v: &serde_json::Value, key: &str) -> Option<u64> {
     v.get(key)?.as_str()?.parse().ok()
 }
 /// Record the SSRC a speaking payload attributes to a user. Payloads that name a
-/// different guild or channel, or that carry a zero identifier, are ignored.
-fn learn_ssrc(s: &mut State, guild: u64, channel: u64, d: &serde_json::Value) {
-    if id(d, "guild_id").is_some_and(|g| g != guild)
+/// different guild or channel, or that carry a zero identifier, are ignored. A
+/// direct-message call has no guild, so any payload naming one is foreign.
+fn learn_ssrc(s: &mut State, guild: Option<u64>, channel: u64, d: &serde_json::Value) {
+    if id(d, "guild_id").is_some_and(|g| Some(g) != guild)
         || id(d, "channel_id").is_some_and(|c| c != channel)
     {
         return;
@@ -112,7 +115,7 @@ impl VoiceCoordinator {
             Self::clear(&mut state);
         }
     }
-    fn join(self: &Arc<Self>, guild: u64, channel: u64, user: u64) {
+    fn join(self: &Arc<Self>, guild: Option<u64>, channel: u64, user: u64) {
         let mut s = self.state.lock().unwrap();
         Self::clear(&mut s);
         s.target = Some((guild, channel, user));
@@ -140,7 +143,7 @@ impl VoiceCoordinator {
             return;
         };
         if kind == "VOICE_STATE_UPDATE"
-            && id(d, "guild_id") == Some(guild)
+            && id(d, "guild_id") == guild
             && id(d, "user_id") == Some(user)
             && id(d, "channel_id") != Some(channel)
             && (s.session.is_some() || s.connecting || s.runtime.is_some())
@@ -153,7 +156,7 @@ impl VoiceCoordinator {
             return;
         }
         if kind == "VOICE_STATE_UPDATE"
-            && id(d, "guild_id") == Some(guild)
+            && id(d, "guild_id") == guild
             && let Some(other) = id(d, "user_id").filter(|u| *u != user)
             && id(d, "channel_id") != Some(channel)
         {
@@ -164,7 +167,7 @@ impl VoiceCoordinator {
         }
         match kind {
             "VOICE_STATE_UPDATE"
-                if id(d, "guild_id") == Some(guild)
+                if id(d, "guild_id") == guild
                     && id(d, "user_id") == Some(user)
                     && id(d, "channel_id") == Some(channel) =>
             {
@@ -176,7 +179,7 @@ impl VoiceCoordinator {
                     s.session = Some(pc_voice::Secret::new(session));
                 }
             }
-            "VOICE_SERVER_UPDATE" if id(d, "guild_id") == Some(guild) => {
+            "VOICE_SERVER_UPDATE" if id(d, "guild_id") == guild => {
                 if let (Some(endpoint), Some(token)) = (
                     d.get("endpoint")
                         .and_then(|v| v.as_str())
@@ -206,7 +209,8 @@ impl VoiceCoordinator {
             let result = tokio::time::timeout(
                 std::time::Duration::from_secs(20),
                 VoiceRuntime::connect(ConnectionInfo {
-                    guild,
+                    // A direct-message call identifies its voice server by the channel id.
+                    guild: guild.unwrap_or(channel),
                     channel,
                     user,
                     session,
@@ -236,7 +240,7 @@ impl VoiceCoordinator {
         let s = self.state.lock().unwrap();
         VoiceSnapshot {
             generation: s.generation,
-            guild: s.target.map(|t| t.0),
+            guild: s.target.and_then(|t| t.0),
             channel: s.target.map(|t| t.1),
             phase: if s.error.is_some() {
                 "failed"
@@ -279,34 +283,44 @@ fn invalid(message: &str) -> CoreError {
     }
 }
 fn command(
-    guild: u64,
+    guild: Option<u64>,
     channel: Option<u64>,
     muted: bool,
     deafened: bool,
 ) -> pc_gateway::VoiceCommand {
     pc_gateway::VoiceCommand {
-        guild_id: NonZeroU64::new(guild).unwrap(),
+        guild_id: guild.and_then(NonZeroU64::new),
         channel_id: channel.and_then(NonZeroU64::new),
         self_mute: muted,
         self_deaf: deafened,
     }
 }
+/// Resolve the call a channel id names: the guild it belongs to, or `None` for a
+/// direct-message channel. Anything else is unknown.
 fn validate_channel(
     nav: &pc_store::NavigationSnapshot,
     guild: u64,
     channel: u64,
-) -> Result<(), CoreError> {
-    if guild == 0
-        || channel == 0
-        || !nav.guilds.iter().any(|g| g.id == guild)
-        || !nav
+) -> Result<Option<u64>, CoreError> {
+    if channel != 0
+        && guild != 0
+        && nav.guilds.iter().any(|g| g.id == guild)
+        && nav
             .channels
             .iter()
             .any(|c| c.id == channel && c.guild_id == Some(guild) && matches!(c.kind, 2 | 13))
     {
-        return Err(invalid("Unknown guild voice channel"));
+        return Ok(Some(guild));
     }
-    Ok(())
+    if channel != 0
+        && nav
+            .channels
+            .iter()
+            .any(|c| c.id == channel && c.guild_id.is_none() && matches!(c.kind, 1 | 3))
+    {
+        return Ok(None);
+    }
+    Err(invalid("Unknown guild voice channel"))
 }
 #[uniffi::export(async_runtime = "tokio")]
 impl PaneClient {
@@ -321,7 +335,7 @@ impl PaneClient {
             .user_id
             .filter(|u| *u != 0)
             .ok_or_else(|| invalid("Account is not ready"))?;
-        validate_channel(&nav, guild, channel)?;
+        let guild = validate_channel(&nav, guild, channel)?;
         if !self
             .gateway_ready
             .load(std::sync::atomic::Ordering::Acquire)
@@ -330,7 +344,9 @@ impl PaneClient {
         }
         let state = self.voice.snapshot();
         let mut batch = Vec::with_capacity(2);
-        if let Some(old_guild) = state.guild.filter(|old| *old != guild) {
+        // A call is active when it names a channel; a direct-message call has no guild.
+        let previous = state.channel.map(|active| (state.guild, active));
+        if let Some((old_guild, _)) = previous.filter(|(old_guild, _)| *old_guild != guild) {
             batch.push(command(old_guild, None, state.muted, state.deafened));
         }
         batch.push(command(guild, Some(channel), state.muted, state.deafened));
@@ -364,11 +380,11 @@ impl PaneClient {
         if snapshot.generation != generation {
             return Ok(());
         }
-        if let (Some(session), Some(guild)) = (&lifecycle.session, snapshot.guild)
+        if let (Some(session), Some(_)) = (&lifecycle.session, snapshot.channel)
             && session.voice_commands.same_channel(&sender)
         {
             permit.send(vec![command(
-                guild,
+                snapshot.guild,
                 None,
                 snapshot.muted,
                 snapshot.deafened,
@@ -490,11 +506,158 @@ impl PaneClient {
 mod tests {
     use super::*;
     use serde_json::json;
+    /// A client with a running session, one guild voice channel and one direct message.
+    fn client_with_session() -> (
+        Arc<PaneClient>,
+        tokio::sync::mpsc::Receiver<Vec<pc_gateway::VoiceCommand>>,
+    ) {
+        let client = PaneClient::new(
+            crate::ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            Arc::new(Http),
+            Arc::new(Ws),
+        );
+        let mut nav = pc_store::NavigationSnapshot {
+            user_id: Some(3),
+            ..Default::default()
+        };
+        nav.guilds.push(pc_store::GuildSummary {
+            id: 1,
+            name: "g".into(),
+        });
+        nav.channels.push(pc_store::ChannelSummary {
+            id: 2,
+            guild_id: Some(1),
+            name: "voice".into(),
+            kind: 2,
+        });
+        nav.channels.push(pc_store::ChannelSummary {
+            id: 7,
+            guild_id: None,
+            name: "dm".into(),
+            kind: 1,
+        });
+        client.navigation.restore(nav);
+        client
+            .gateway_ready
+            .store(true, std::sync::atomic::Ordering::Release);
+        let (voice_commands, commands) = tokio::sync::mpsc::channel(16);
+        let (stop, _stop_rx) = tokio::sync::watch::channel(false);
+        client.lifecycle.lock().unwrap().session = Some(crate::SessionTask {
+            stop,
+            task: rt().spawn(async {}),
+            voice_commands,
+            presence_commands: pc_gateway::presence_commands().0,
+            member_requests: pc_gateway::member_requests().0,
+        });
+        (client, commands)
+    }
+    #[test]
+    fn joining_a_direct_message_channel_sends_a_command_without_a_guild() {
+        rt().block_on(async {
+            let (client, mut commands) = client_with_session();
+            client.join_voice(0, 7).unwrap();
+            let batch = commands.try_recv().unwrap();
+            assert_eq!(batch.len(), 1);
+            assert_eq!(batch[0].guild_id, None);
+            assert_eq!(batch[0].channel_id, NonZeroU64::new(7));
+            let snapshot = client.voice_snapshot();
+            assert_eq!(snapshot.guild, None);
+            assert_eq!(snapshot.channel, Some(7));
+            // Moving to a guild channel leaves the direct-message call first.
+            client.join_voice(1, 2).unwrap();
+            let batch = commands.try_recv().unwrap();
+            assert_eq!(batch.len(), 2);
+            assert_eq!(batch[0].guild_id, None);
+            assert_eq!(batch[0].channel_id, None);
+            assert_eq!(batch[1].guild_id, NonZeroU64::new(1));
+            assert_eq!(batch[1].channel_id, NonZeroU64::new(2));
+            client.voice.reset();
+        });
+    }
+    #[test]
+    fn leaving_a_direct_message_call_sends_a_command_without_a_guild() {
+        rt().block_on(async {
+            let (client, mut commands) = client_with_session();
+            client.join_voice(0, 7).unwrap();
+            commands.try_recv().unwrap();
+            client.leave_voice().await.unwrap();
+            let batch = commands.try_recv().unwrap();
+            assert_eq!(batch.len(), 1);
+            assert_eq!(batch[0].guild_id, None);
+            assert_eq!(batch[0].channel_id, None);
+            assert_eq!(client.voice_snapshot().phase, "idle");
+            client.voice.reset();
+        });
+    }
+    #[test]
+    fn direct_message_handshake_matches_the_channel_alone() {
+        let c = Arc::new(VoiceCoordinator::default());
+        c.join(None, 2, 3);
+        // A payload naming a guild is foreign to a direct-message call.
+        c.dispatch_inner(
+            "VOICE_STATE_UPDATE",
+            &json!({"guild_id":"1","channel_id":"2","user_id":"3","session_id":"wrong"}),
+            false,
+        );
+        assert!(c.state.lock().unwrap().session.is_none());
+        c.dispatch_inner(
+            "VOICE_STATE_UPDATE",
+            &json!({"guild_id":null,"channel_id":"2","user_id":"3","session_id":"session"}),
+            false,
+        );
+        assert!(c.state.lock().unwrap().session.is_some());
+        c.dispatch_inner(
+            "VOICE_SERVER_UPDATE",
+            &json!({"guild_id":null,"channel_id":"2","endpoint":"invalid.example","token":"secret"}),
+            false,
+        );
+        assert!(c.state.lock().unwrap().connecting);
+        c.dispatch_inner(
+            "VOICE_STATE_UPDATE",
+            &json!({"guild_id":null,"channel_id":null,"user_id":"3"}),
+            false,
+        );
+        assert_eq!(c.snapshot().phase, "idle");
+        c.reset();
+    }
+    #[test]
+    fn guild_handshake_still_requires_both_ids() {
+        let c = Arc::new(VoiceCoordinator::default());
+        c.join(Some(1), 2, 3);
+        c.dispatch_inner(
+            "VOICE_STATE_UPDATE",
+            &json!({"guild_id":null,"channel_id":"2","user_id":"3","session_id":"wrong"}),
+            false,
+        );
+        assert!(c.state.lock().unwrap().session.is_none());
+        c.dispatch_inner(
+            "VOICE_STATE_UPDATE",
+            &json!({"guild_id":"1","channel_id":"2","user_id":"3","session_id":"session"}),
+            false,
+        );
+        assert!(c.state.lock().unwrap().session.is_some());
+        c.dispatch_inner(
+            "VOICE_SERVER_UPDATE",
+            &json!({"guild_id":null,"channel_id":"2","endpoint":"invalid.example","token":"secret"}),
+            false,
+        );
+        assert!(!c.state.lock().unwrap().connecting);
+        c.dispatch_inner(
+            "VOICE_SERVER_UPDATE",
+            &json!({"guild_id":"1","endpoint":"invalid.example","token":"secret"}),
+            false,
+        );
+        assert!(c.state.lock().unwrap().connecting);
+        c.reset();
+    }
     #[test]
     fn handshake_filters_and_accepts_either_order_then_cancel_fences() {
         for reverse in [false, true] {
             let c = Arc::new(VoiceCoordinator::default());
-            c.join(1, 2, 3);
+            c.join(Some(1), 2, 3);
             let generation = c.snapshot().generation;
             let state =
                 json!({"guild_id":"1","channel_id":"2","user_id":"3","session_id":"session"});
@@ -538,7 +701,7 @@ mod tests {
     fn queued_leave_does_not_clear_replacement_join() {
         rt().block_on(async {
             let coordinator = Arc::new(VoiceCoordinator::default());
-            coordinator.join(1, 2, 3);
+            coordinator.join(Some(1), 2, 3);
             let generation = coordinator.snapshot().generation;
             let (sender, mut receiver) = tokio::sync::mpsc::channel::<()>(1);
             sender.send(()).await.unwrap();
@@ -549,7 +712,7 @@ mod tests {
                     .await
                     .is_err()
             );
-            coordinator.join(1, 4, 3);
+            coordinator.join(Some(1), 4, 3);
             receiver.recv().await;
             let permit = pending.await.unwrap();
             coordinator.reset_if_generation(generation);
@@ -585,9 +748,42 @@ mod tests {
         }
     }
     #[test]
+    fn validates_a_direct_message_channel() {
+        let mut nav = pc_store::NavigationSnapshot::default();
+        nav.guilds.push(pc_store::GuildSummary {
+            id: 1,
+            name: "g".into(),
+        });
+        nav.channels.push(pc_store::ChannelSummary {
+            id: 2,
+            guild_id: Some(1),
+            name: "voice".into(),
+            kind: 2,
+        });
+        nav.channels.push(pc_store::ChannelSummary {
+            id: 7,
+            guild_id: None,
+            name: "dm".into(),
+            kind: 1,
+        });
+        nav.channels.push(pc_store::ChannelSummary {
+            id: 8,
+            guild_id: None,
+            name: "group".into(),
+            kind: 3,
+        });
+        assert_eq!(validate_channel(&nav, 1, 2).unwrap(), Some(1));
+        // A direct message and a group direct message both carry a call without a guild.
+        assert_eq!(validate_channel(&nav, 0, 7).unwrap(), None);
+        assert_eq!(validate_channel(&nav, 1, 8).unwrap(), None);
+        for (g, c) in [(0, 0), (0, 9), (1, 9)] {
+            assert!(validate_channel(&nav, g, c).is_err());
+        }
+    }
+    #[test]
     fn own_leave_cancels_pending_handshake() {
         let c = Arc::new(VoiceCoordinator::default());
-        c.join(1, 2, 3);
+        c.join(Some(1), 2, 3);
         let generation = c.snapshot().generation;
         c.dispatch_inner(
             "VOICE_STATE_UPDATE",
@@ -612,7 +808,7 @@ mod tests {
     fn stale_own_leave_before_new_state_does_not_cancel_join() {
         for server_first in [false, true] {
             let c = Arc::new(VoiceCoordinator::default());
-            c.join(1, 2, 3);
+            c.join(Some(1), 2, 3);
             let generation = c.snapshot().generation;
             let server = json!({"guild_id":"1","endpoint":"example","token":"token"});
             if server_first {
@@ -642,7 +838,7 @@ mod tests {
     #[test]
     fn speaking_maps_ssrc_to_user_and_leaving_drops_it() {
         let c = Arc::new(VoiceCoordinator::default());
-        c.join(1, 2, 3);
+        c.join(Some(1), 2, 3);
         c.dispatch_inner(
             "SPEAKING",
             &json!({"guild_id":"1","channel_id":"2","user_id":"30","ssrc":77,"speaking":1}),
@@ -704,7 +900,7 @@ mod tests {
                 Arc::new(Http),
                 Arc::new(Ws),
             );
-            client.voice.join(1, 2, 3);
+            client.voice.join(Some(1), 2, 3);
             let generation = client.voice.snapshot().generation;
             assert!(
                 client
