@@ -257,7 +257,7 @@ private func firstTextChannel(_ client: MockDiscordClient) async throws -> Snowf
         #expect(try await client.privateChannels().count == 6)
         let guild = nodes.first!.allGuilds.first!
         let channels = try await client.channels(guild: guild.id)
-        #expect(Set(channels.map(\.kind)) == [.category, .text, .announcement, .forum, .voice])
+        #expect(Set(channels.map(\.kind)) == [.category, .text, .announcement, .forum, .voice, .stage])
         #expect(try await client.members(guild: guild.id).count == 40)
         let messages = try await client.messages(channel: try await firstTextChannel(client), before: nil, limit: 300)
         #expect(messages.count == 300)

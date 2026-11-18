@@ -199,8 +199,9 @@ public enum GuildNode: Identifiable, Hashable, Sendable {
 }
 
 public enum ChannelKind: String, Sendable, Hashable, Codable {
-    case category, text, announcement, forum, voice
-    public var isMessageable: Bool { self == .text || self == .announcement }
+    case category, text, announcement, forum, voice, stage
+    /// A stage channel carries a text chat under its stage panel, so it takes messages too.
+    public var isMessageable: Bool { self == .text || self == .announcement || self == .stage }
 }
 
 public enum ThreadChannelKind: UInt32, Hashable, Sendable {

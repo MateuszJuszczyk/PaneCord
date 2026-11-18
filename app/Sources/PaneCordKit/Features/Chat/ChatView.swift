@@ -66,6 +66,9 @@ struct ChatView: View {
                     Button("Cancel", role: .cancel) { deleting = nil }
                 } message: { Text("This cannot be undone.") }
                 .safeAreaInset(edge: .top, spacing: 0) {
+                    if let stage = model.selectedChannel, stage.kind == .stage {
+                        StagePanel(channel: stage)
+                    }
                     if let target = timeline.contextTarget {
                         HStack {
                             if timeline.isLoadingContext { ProgressView().controlSize(.small) }

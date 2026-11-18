@@ -74,6 +74,7 @@ enum MockCorpus {
         "code-review": "Drop your PR links here",
         "releases": "Automated release feed",
         "off-topic": "Memes, music and everything else",
+        "Town Hall": "Community Q&A and launch talks",
     ]
 
     /// Channels that ship with a slowmode, in seconds, so the composer cooldown is reachable in mock mode.

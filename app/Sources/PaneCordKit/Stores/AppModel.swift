@@ -77,6 +77,10 @@ public final class AppModel {
     public private(set) var welcomeScreensByGuild: [Snowflake: WelcomeScreen] = [:]
     /// The last welcome-screen failure, cleared by the next success.
     public private(set) var welcomeScreenError: String?
+    /// The live stage instance per stage channel, as last read or confirmed by a change.
+    public private(set) var stageInstances: [Snowflake: StageInstance] = [:]
+    /// The last stage failure, cleared by the next success.
+    public private(set) var stageError: String?
     public var scope: SidebarScope = .home
     public private(set) var selectedChannelID: Snowflake?
     public private(set) var navigationIntent = UUID()
@@ -697,6 +701,77 @@ public final class AppModel {
         }
     }
 
+    /// Reads one stage channel's live instance and caches it. The panel calls this on every
+    /// open, so a stage started elsewhere shows up instead of a stale copy.
+    public func loadStageInstance(channel: Snowflake) async {
+        guard channel != 0 else {
+            stageError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        do {
+            let instance = try await service.stageInstance(channel: channel)
+            stageError = nil
+            if let instance { stageInstances[channel] = instance } else { stageInstances.removeValue(forKey: channel) }
+        } catch {
+            stageError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// Starts a stage. A topic the core would reject is refused here, so an invalid
+    /// request never reaches the network.
+    public func startStage(_ channel: Snowflake, topic: String, privacyLevel: StageInstance.PrivacyLevel = .guildOnly,
+                           notify: Bool = true) async {
+        guard channel != 0 else {
+            stageError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        if let failure = StageInstance.validationFailure(topic: topic) {
+            stageError = failure.message
+            return
+        }
+        do {
+            stageInstances[channel] = try await service.startStage(
+                channel: channel, topic: topic, privacyLevel: privacyLevel.rawValue,
+                sendStartNotification: notify)
+            stageError = nil
+        } catch {
+            stageError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// Changes the topic and/or privacy level of a live stage. At least one field must be set.
+    public func modifyStage(_ channel: Snowflake, topic: String?, privacyLevel: StageInstance.PrivacyLevel?) async {
+        guard channel != 0, topic != nil || privacyLevel != nil else {
+            stageError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        if let topic, let failure = StageInstance.validationFailure(topic: topic) {
+            stageError = failure.message
+            return
+        }
+        do {
+            stageInstances[channel] = try await service.modifyStage(
+                channel: channel, topic: topic, privacyLevel: privacyLevel?.rawValue)
+            stageError = nil
+        } catch {
+            stageError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    public func endStage(_ channel: Snowflake) async {
+        guard channel != 0 else {
+            stageError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        do {
+            try await service.endStage(channel: channel)
+            stageInstances.removeValue(forKey: channel)
+            stageError = nil
+        } catch {
+            stageError = ServiceErrorMessage.text(error)
+        }
+    }
+
     /// Categories in order, each with its visible children. Uncategorized channels use a nil category.
     public func sidebarSections(guild: Snowflake) -> [(category: Channel?, channels: [Channel])] {
         let all = (channelsByGuild[guild] ?? []).sorted { $0.position < $1.position }
@@ -763,6 +838,8 @@ public final class AppModel {
         scheduledEventError = nil
         welcomeScreensByGuild = [:]
         welcomeScreenError = nil
+        stageInstances = [:]
+        stageError = nil
         threads = [:]
         let resetScope = scope
         Task { await self.refreshChannelsAfterReset(scope: resetScope) }

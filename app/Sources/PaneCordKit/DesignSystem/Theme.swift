@@ -83,6 +83,7 @@ extension ChannelKind {
         case .announcement: "megaphone"
         case .forum: "bubble.left.and.text.bubble.right"
         case .voice: "speaker.wave.2"
+        case .stage: "person.wave.2"
         }
     }
 }

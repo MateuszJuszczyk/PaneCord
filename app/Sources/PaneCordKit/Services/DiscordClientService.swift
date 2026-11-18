@@ -70,6 +70,13 @@ public protocol DiscordClientService: Sendable {
     func setMemberVoiceState(guild: Snowflake, user: Snowflake, mute: Bool?, deaf: Bool?) async throws -> Member
     /// Members currently connected to one guild voice channel.
     func voiceParticipants(guild: Snowflake, channel: Snowflake) async throws -> [VoiceParticipant]
+    /// The live stage instance of one stage channel, or nil when no stage is running.
+    func stageInstance(channel: Snowflake) async throws -> StageInstance?
+    /// Start a stage in one stage channel. The topic is 1 to 120 characters.
+    func startStage(channel: Snowflake, topic: String, privacyLevel: UInt8?, sendStartNotification: Bool?) async throws -> StageInstance
+    /// Modify the topic and/or privacy level of a live stage. At least one field must be set.
+    func modifyStage(channel: Snowflake, topic: String?, privacyLevel: UInt8?) async throws -> StageInstance
+    func endStage(channel: Snowflake) async throws
     func banGuildMember(guild: Snowflake, user: Snowflake, deleteMessageSeconds: Int?) async throws
     func unbanGuildMember(guild: Snowflake, user: Snowflake) async throws
     /// One page of guild bans, newest first. `before` is the last user ID of the previous page.
@@ -166,6 +173,10 @@ public extension DiscordClientService {
     func pins(channel: Snowflake) async throws -> [Message] { throw MessageSearchError.notImplemented }
     func setMemberVoiceState(guild: Snowflake, user: Snowflake, mute: Bool?, deaf: Bool?) async throws -> Member { throw MessageSearchError.notImplemented }
     func voiceParticipants(guild: Snowflake, channel: Snowflake) async throws -> [VoiceParticipant] { throw MessageSearchError.notImplemented }
+    func stageInstance(channel: Snowflake) async throws -> StageInstance? { throw MessageSearchError.notImplemented }
+    func startStage(channel: Snowflake, topic: String, privacyLevel: UInt8?, sendStartNotification: Bool?) async throws -> StageInstance { throw MessageSearchError.notImplemented }
+    func modifyStage(channel: Snowflake, topic: String?, privacyLevel: UInt8?) async throws -> StageInstance { throw MessageSearchError.notImplemented }
+    func endStage(channel: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func createGuildRole(guild: Snowflake, name: String?, color: UInt32?, hoist: Bool?, mentionable: Bool?) async throws -> Role { throw MessageSearchError.notImplemented }
     func modifyGuildRole(guild: Snowflake, role: Snowflake, name: String?, color: UInt32?, hoist: Bool?, mentionable: Bool?, permissions: UInt64?) async throws -> Role { throw MessageSearchError.notImplemented }
     func deleteGuildRole(guild: Snowflake, role: Snowflake) async throws { throw MessageSearchError.notImplemented }
