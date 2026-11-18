@@ -81,6 +81,12 @@ public final class AppModel {
     public private(set) var stageInstances: [Snowflake: StageInstance] = [:]
     /// The last stage failure, cleared by the next success.
     public private(set) var stageError: String?
+    /// Discord's default soundboard sounds, as last read from the service.
+    public private(set) var defaultSoundboardSounds: [SoundboardSound] = []
+    /// Guild soundboard sounds per guild, as last read or confirmed by a mutation.
+    public private(set) var soundboardSoundsByGuild: [Snowflake: [SoundboardSound]] = [:]
+    /// The last soundboard failure, cleared by the next success.
+    public private(set) var soundboardError: String?
     public var scope: SidebarScope = .home
     public private(set) var selectedChannelID: Snowflake?
     public private(set) var navigationIntent = UUID()
@@ -470,6 +476,11 @@ public final class AppModel {
 
     public func guild(_ id: Snowflake) -> Guild? { allGuilds.first { $0.id == id } }
 
+    /// The guild that owns one channel, so a voice-scoped panel can load that guild's sounds.
+    public func guild(owningChannel channel: Snowflake) -> Snowflake? {
+        channelsByGuild.first { $0.value.contains { $0.id == channel } }?.key ?? threads[channel]?.guildID
+    }
+
     public var selectedGuild: Guild? {
         if case .guild(let id) = scope { guild(id) } else { nil }
     }
@@ -772,6 +783,101 @@ public final class AppModel {
         }
     }
 
+    /// Reads Discord's default sounds and one guild's sounds and caches both. The picker and
+    /// the sheet call this on every open, so a sound changed elsewhere shows up instead of a
+    /// stale copy.
+    public func loadSoundboard(guild: Snowflake) async {
+        guard guild != 0 else {
+            soundboardError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        do {
+            let defaults = try await service.defaultSoundboardSounds()
+            let guildSounds = try await service.guildSoundboardSounds(guild: guild)
+            defaultSoundboardSounds = defaults
+            soundboardSoundsByGuild[guild] = guildSounds
+            soundboardError = nil
+        } catch {
+            soundboardError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// Uploads one guild sound. A name the core would reject is refused here, so an invalid
+    /// request never reaches the network.
+    public func createSoundboardSound(_ guild: Snowflake, name: String, sound: String,
+                                      volume: Double?, emojiName: String?) async {
+        guard guild != 0 else {
+            soundboardError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        if let failure = SoundboardSound.validationFailure(name: name) {
+            soundboardError = failure.message
+            return
+        }
+        do {
+            let created = try await service.createGuildSoundboardSound(
+                guild: guild, name: name, sound: sound, volume: volume, emojiName: emojiName)
+            soundboardError = nil
+            guard var list = soundboardSoundsByGuild[guild] else { return }
+            list.append(created)
+            soundboardSoundsByGuild[guild] = list
+        } catch {
+            soundboardError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// Changes the name, volume and/or emoji of one guild sound. At least one field must be set.
+    public func modifySoundboardSound(_ guild: Snowflake, sound: Snowflake, name: String?,
+                                      volume: Double?, emojiName: String?) async {
+        guard guild != 0, sound != 0, name != nil || volume != nil || emojiName != nil else {
+            soundboardError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        if let name, let failure = SoundboardSound.validationFailure(name: name) {
+            soundboardError = failure.message
+            return
+        }
+        do {
+            let updated = try await service.modifyGuildSoundboardSound(
+                guild: guild, sound: sound, name: name, volume: volume, emojiName: emojiName)
+            soundboardError = nil
+            guard var list = soundboardSoundsByGuild[guild] else { return }
+            if let index = list.firstIndex(where: { $0.id == updated.id }) { list[index] = updated }
+            else { list.append(updated) }
+            soundboardSoundsByGuild[guild] = list
+        } catch {
+            soundboardError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    public func deleteSoundboardSound(_ guild: Snowflake, sound: Snowflake) async {
+        guard guild != 0, sound != 0 else {
+            soundboardError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        do {
+            try await service.deleteGuildSoundboardSound(guild: guild, sound: sound)
+            soundboardError = nil
+            soundboardSoundsByGuild[guild]?.removeAll { $0.id == sound }
+        } catch {
+            soundboardError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// Plays one sound in a voice channel. The picker reads the failure from `soundboardError`.
+    public func playSoundboardSound(_ channel: Snowflake, sound: Snowflake) async {
+        guard channel != 0, sound != 0 else {
+            soundboardError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        do {
+            try await service.sendSoundboardSound(channel: channel, sound: sound)
+            soundboardError = nil
+        } catch {
+            soundboardError = ServiceErrorMessage.text(error)
+        }
+    }
+
     /// Categories in order, each with its visible children. Uncategorized channels use a nil category.
     public func sidebarSections(guild: Snowflake) -> [(category: Channel?, channels: [Channel])] {
         let all = (channelsByGuild[guild] ?? []).sorted { $0.position < $1.position }
@@ -840,6 +946,9 @@ public final class AppModel {
         welcomeScreenError = nil
         stageInstances = [:]
         stageError = nil
+        defaultSoundboardSounds = []
+        soundboardSoundsByGuild = [:]
+        soundboardError = nil
         threads = [:]
         let resetScope = scope
         Task { await self.refreshChannelsAfterReset(scope: resetScope) }
@@ -1128,7 +1237,7 @@ public final class AppModel {
         let generation = selectionGeneration
         if privateChannels.contains(where: { $0.id == id }) {
             scope = .home
-        } else if let gid = channelsByGuild.first(where: { $0.value.contains { $0.id == id } })?.key ?? threads[id]?.guildID {
+        } else if let gid = guild(owningChannel: id) {
             scope = .guild(gid)
             selectedChannelID = nil
             if membersByGuild[gid] == nil {

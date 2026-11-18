@@ -132,6 +132,17 @@ public protocol DiscordClientService: Sendable {
     func welcomeScreen(guild: Snowflake) async throws -> WelcomeScreen
     /// Replace the guild's welcome screen. An empty description and no channels disables it.
     func modifyWelcomeScreen(guild: Snowflake, description: String?, channels: [WelcomeChannel], enabled: Bool) async throws -> WelcomeScreen
+    /// Discord's default soundboard sounds, available in every guild.
+    func defaultSoundboardSounds() async throws -> [SoundboardSound]
+    /// Guild soundboard sounds, including unavailable ones.
+    func guildSoundboardSounds(guild: Snowflake) async throws -> [SoundboardSound]
+    /// Upload one guild sound. `sound` is a base64 data URI.
+    func createGuildSoundboardSound(guild: Snowflake, name: String, sound: String, volume: Double?, emojiName: String?) async throws -> SoundboardSound
+    /// Modify one guild sound. At least one field must be set.
+    func modifyGuildSoundboardSound(guild: Snowflake, sound: Snowflake, name: String?, volume: Double?, emojiName: String?) async throws -> SoundboardSound
+    func deleteGuildSoundboardSound(guild: Snowflake, sound: Snowflake) async throws
+    /// Play one sound in a voice channel.
+    func sendSoundboardSound(channel: Snowflake, sound: Snowflake) async throws
     func sendSticker(channel: Snowflake, sticker: Snowflake, nonce: String) async throws -> Message
 }
 
@@ -370,4 +381,10 @@ public extension DiscordClientService {
     func scheduledEventInterested(guild: Snowflake, event: Snowflake) async throws -> [User] { throw MessageSearchError.notImplemented }
     func welcomeScreen(guild: Snowflake) async throws -> WelcomeScreen { throw MessageSearchError.notImplemented }
     func modifyWelcomeScreen(guild: Snowflake, description: String?, channels: [WelcomeChannel], enabled: Bool) async throws -> WelcomeScreen { throw MessageSearchError.notImplemented }
+    func defaultSoundboardSounds() async throws -> [SoundboardSound] { throw MessageSearchError.notImplemented }
+    func guildSoundboardSounds(guild: Snowflake) async throws -> [SoundboardSound] { throw MessageSearchError.notImplemented }
+    func createGuildSoundboardSound(guild: Snowflake, name: String, sound: String, volume: Double?, emojiName: String?) async throws -> SoundboardSound { throw MessageSearchError.notImplemented }
+    func modifyGuildSoundboardSound(guild: Snowflake, sound: Snowflake, name: String?, volume: Double?, emojiName: String?) async throws -> SoundboardSound { throw MessageSearchError.notImplemented }
+    func deleteGuildSoundboardSound(guild: Snowflake, sound: Snowflake) async throws { throw MessageSearchError.notImplemented }
+    func sendSoundboardSound(channel: Snowflake, sound: Snowflake) async throws { throw MessageSearchError.notImplemented }
 }

@@ -36,6 +36,9 @@ struct VoiceConnectionPanel: View {
                             }
                         }
                     }
+                    if let channel = voice.channel, let guild = model.guild(owningChannel: channel) {
+                        SoundboardPicker(guild: guild, channel: channel)
+                    }
                 }
                 if let error = voice.error {
                     Text(error).font(.system(size: 11)).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)

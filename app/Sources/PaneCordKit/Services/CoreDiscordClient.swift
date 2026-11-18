@@ -899,4 +899,38 @@ extension CoreDiscordClient {
         formatter.formatOptions = [.withInternetDateTime]
         return formatter.date(from: value)
     }
+    public func defaultSoundboardSounds() async throws -> [SoundboardSound] {
+        try await client.defaultSoundboardSounds().map(Self.soundboardSound)
+    }
+    public func guildSoundboardSounds(guild: Snowflake) async throws -> [SoundboardSound] {
+        guard guild != 0 else { throw DiscordServiceError.unknownChannel }
+        return try await client.guildSoundboardSounds(guild: guild).map(Self.soundboardSound)
+    }
+    public func createGuildSoundboardSound(guild: Snowflake, name: String, sound: String, volume: Double?, emojiName: String?) async throws -> SoundboardSound {
+        guard guild != 0, !name.isEmpty, !sound.isEmpty else { throw DiscordServiceError.unknownChannel }
+        return Self.soundboardSound(try await client.createGuildSoundboardSound(
+            guild: guild, name: name, sound: sound, volume: volume, emojiId: nil, emojiName: emojiName))
+    }
+    public func modifyGuildSoundboardSound(guild: Snowflake, sound: Snowflake, name: String?, volume: Double?, emojiName: String?) async throws -> SoundboardSound {
+        guard guild != 0, sound != 0, name != nil || volume != nil || emojiName != nil else {
+            throw DiscordServiceError.unknownChannel
+        }
+        return Self.soundboardSound(try await client.modifyGuildSoundboardSound(
+            guild: guild, sound: sound, name: name, volume: volume, emojiId: nil, emojiName: emojiName))
+    }
+    public func deleteGuildSoundboardSound(guild: Snowflake, sound: Snowflake) async throws {
+        guard guild != 0, sound != 0 else { throw DiscordServiceError.unknownChannel }
+        try await client.deleteGuildSoundboardSound(guild: guild, sound: sound)
+    }
+    public func sendSoundboardSound(channel: Snowflake, sound: Snowflake) async throws {
+        guard channel != 0, sound != 0 else { throw DiscordServiceError.unknownChannel }
+        try await client.sendSoundboardSound(channel: channel, sound: sound)
+    }
+    /// A sound the core did not attribute to a guild is one of Discord's defaults, and a
+    /// missing volume plays at full volume.
+    nonisolated static func soundboardSound(_ view: SoundboardSoundView) -> SoundboardSound {
+        SoundboardSound(id: view.id, guildID: view.guildId, name: view.name,
+                        volume: view.volume ?? 1, emojiName: view.emojiName,
+                        available: view.available, isDefault: view.guildId == nil)
+    }
 }
