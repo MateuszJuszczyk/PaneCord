@@ -180,7 +180,54 @@ fn multipart_body(
     Ok((format!("multipart/form-data; boundary={boundary}"), body))
 }
 
+/// Search result ordering; `Relevance` is the documented default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchSort {
+    Relevance,
+    Timestamp,
+}
+
+impl SearchSort {
+    fn wire(self) -> &'static str {
+        match self {
+            Self::Relevance => "relevance",
+            Self::Timestamp => "timestamp",
+        }
+    }
+}
+
+#[allow(clippy::derivable_impls)]
+impl Default for SearchSort {
+    fn default() -> Self {
+        Self::Relevance
+    }
+}
+
+/// Search result direction; `Descending` is the documented default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SortOrder {
+    Descending,
+    Ascending,
+}
+
+impl SortOrder {
+    fn wire(self) -> &'static str {
+        match self {
+            Self::Descending => "desc",
+            Self::Ascending => "asc",
+        }
+    }
+}
+
+#[allow(clippy::derivable_impls)]
+impl Default for SortOrder {
+    fn default() -> Self {
+        Self::Descending
+    }
+}
+
 /// Search filters use resolved Discord IDs; name and date resolution belongs to the caller.
+/// An absent field omits its parameter, so the server default applies.
 #[derive(Debug, Default, Clone)]
 pub struct SearchQuery {
     pub content: Option<String>,
@@ -190,6 +237,20 @@ pub struct SearchQuery {
     pub min_id: Option<u64>,
     pub max_id: Option<u64>,
     pub offset: u32,
+    pub sort_by: Option<SearchSort>,
+    pub sort_order: Option<SortOrder>,
+    pub pinned: Option<bool>,
+    /// A user id; zero is rejected.
+    pub mention: Option<u64>,
+    /// A URL fragment, not a full URL.
+    pub link: Option<String>,
+    /// One of `image`, `video`, `sound` or `article`.
+    pub embed_type: Option<String>,
+    pub attachment_filename: Option<String>,
+    pub attachment_extension: Option<String>,
+    pub include_nsfw: Option<bool>,
+    /// Fuzziness, `0..=2`.
+    pub slop: Option<u32>,
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -606,6 +667,48 @@ fn validate_id(id: u64) -> Result<(), Error> {
 fn validate_name(name: &str) -> Result<(), Error> {
     if name.is_empty() || name.chars().count() > 100 || name.chars().any(char::is_control) {
         return Err(Error::InvalidName);
+    }
+    Ok(())
+}
+
+/// Discord's documented `embed_type` values.
+const SEARCH_EMBED_TYPES: [&str; 4] = ["image", "video", "sound", "article"];
+/// Longest accepted `link`, `attachment_filename` and `attachment_extension`.
+const MAX_SEARCH_FILTER_CHARS: usize = 256;
+
+/// An empty filter string means "no filter", not an empty match.
+fn search_filter(value: &Option<String>) -> Option<&str> {
+    value.as_deref().filter(|value| !value.is_empty())
+}
+
+/// Search filters are checked before any transport call, so a rejected query
+/// never reaches the network.
+fn validate_search(query: &SearchQuery) -> Result<(), Error> {
+    if query.offset > 9975 {
+        return Err(Error::InvalidSearchOffset);
+    }
+    if query.mention == Some(0) {
+        return Err(Error::InvalidId);
+    }
+    if query.slop.is_some_and(|slop| slop > 2) {
+        return Err(Error::InvalidSearchOffset);
+    }
+    if let Some(embed_type) = &query.embed_type
+        && !SEARCH_EMBED_TYPES.contains(&embed_type.as_str())
+    {
+        return Err(Error::InvalidSearchOffset);
+    }
+    for value in [
+        &query.link,
+        &query.attachment_filename,
+        &query.attachment_extension,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if value.chars().count() > MAX_SEARCH_FILTER_CHARS {
+            return Err(Error::InvalidName);
+        }
     }
     Ok(())
 }
@@ -1651,9 +1754,7 @@ impl HttpClient {
         mut path: String,
         query: &SearchQuery,
     ) -> Result<SearchResultsPage, Error> {
-        if query.offset > 9975 {
-            return Err(Error::InvalidSearchOffset);
-        }
+        validate_search(query)?;
         path.push_str(&format!("?limit=25&offset={}", query.offset));
         if let Some(content) = &query.content {
             path.push_str(&format!("&content={}", encode_query(content)));
@@ -1672,6 +1773,39 @@ impl HttpClient {
         }
         if let Some(id) = query.max_id {
             path.push_str(&format!("&max_id={id}"));
+        }
+        if let Some(sort) = query.sort_by {
+            path.push_str(&format!("&sort_by={}", sort.wire()));
+        }
+        if let Some(order) = query.sort_order {
+            path.push_str(&format!("&sort_order={}", order.wire()));
+        }
+        if let Some(pinned) = query.pinned {
+            path.push_str(&format!("&pinned={pinned}"));
+        }
+        if let Some(mention) = query.mention {
+            path.push_str(&format!("&mention={mention}"));
+        }
+        if let Some(link) = search_filter(&query.link) {
+            path.push_str(&format!("&link={}", encode_query(link)));
+        }
+        if let Some(embed_type) = &query.embed_type {
+            path.push_str(&format!("&embed_type={}", encode_query(embed_type)));
+        }
+        if let Some(filename) = search_filter(&query.attachment_filename) {
+            path.push_str(&format!("&attachment_filename={}", encode_query(filename)));
+        }
+        if let Some(extension) = search_filter(&query.attachment_extension) {
+            path.push_str(&format!(
+                "&attachment_extension={}",
+                encode_query(extension)
+            ));
+        }
+        if let Some(include_nsfw) = query.include_nsfw {
+            path.push_str(&format!("&include_nsfw={include_nsfw}"));
+        }
+        if let Some(slop) = query.slop {
+            path.push_str(&format!("&slop={slop}"));
         }
         let mut cancelled = self.cancelled.subscribe();
         for attempt in 0..=3 {
@@ -3860,6 +3994,7 @@ mod tests {
             min_id: Some(4),
             max_id: Some(5),
             offset: 25,
+            ..Default::default()
         };
         let page = client.search_guild(9, &query).await.unwrap();
         assert_eq!(page.total_results, 42);
@@ -3868,6 +4003,137 @@ mod tests {
             fake.requests.lock().unwrap()[0].1.url,
             "https://discord.com/api/v9/guilds/9/messages/search?limit=25&offset=25&content=hello%20%26%20%C5%BC&author_id=1&author_id=2&channel_id=3&has=image&min_id=4&max_id=5"
         );
+    }
+
+    #[tokio::test]
+    async fn search_encodes_every_extended_filter() {
+        let (client, fake) = client(vec![response(
+            200,
+            json!({"total_results": 0, "messages": []}),
+            &[],
+        )]);
+        let query = SearchQuery {
+            sort_by: Some(SearchSort::Timestamp),
+            sort_order: Some(SortOrder::Ascending),
+            pinned: Some(true),
+            mention: Some(6),
+            link: Some("example.com/a b".into()),
+            embed_type: Some("image".into()),
+            attachment_filename: Some("report final.pdf".into()),
+            attachment_extension: Some("pdf".into()),
+            include_nsfw: Some(false),
+            slop: Some(2),
+            ..Default::default()
+        };
+        client.search_channel(7, &query).await.unwrap();
+        assert_eq!(
+            fake.requests.lock().unwrap()[0].1.url,
+            "https://discord.com/api/v9/channels/7/messages/search?limit=25&offset=0&sort_by=timestamp&sort_order=asc&pinned=true&mention=6&link=example.com%2Fa%20b&embed_type=image&attachment_filename=report%20final.pdf&attachment_extension=pdf&include_nsfw=false&slop=2"
+        );
+    }
+
+    #[tokio::test]
+    async fn search_omits_absent_and_empty_extended_filters() {
+        let (client, fake) = client(vec![
+            response(200, json!({"total_results": 0, "messages": []}), &[]),
+            response(200, json!({"total_results": 0, "messages": []}), &[]),
+        ]);
+        client
+            .search_guild(9, &SearchQuery::default())
+            .await
+            .unwrap();
+        let empty = SearchQuery {
+            link: Some(String::new()),
+            attachment_filename: Some(String::new()),
+            attachment_extension: Some(String::new()),
+            ..Default::default()
+        };
+        client.search_guild(9, &empty).await.unwrap();
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(
+            requests[0].1.url,
+            "https://discord.com/api/v9/guilds/9/messages/search?limit=25&offset=0"
+        );
+        assert_eq!(requests[1].1.url, requests[0].1.url);
+    }
+
+    #[tokio::test]
+    async fn search_rejects_invalid_extended_filters_before_transport() {
+        let (client, fake) = client(vec![]);
+        let long = "x".repeat(257);
+        assert!(matches!(
+            client
+                .search_guild(
+                    9,
+                    &SearchQuery {
+                        mention: Some(0),
+                        ..Default::default()
+                    }
+                )
+                .await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client
+                .search_guild(
+                    9,
+                    &SearchQuery {
+                        slop: Some(3),
+                        ..Default::default()
+                    }
+                )
+                .await,
+            Err(Error::InvalidSearchOffset)
+        ));
+        assert!(matches!(
+            client
+                .search_guild(
+                    9,
+                    &SearchQuery {
+                        embed_type: Some("gif".into()),
+                        ..Default::default()
+                    }
+                )
+                .await,
+            Err(Error::InvalidSearchOffset)
+        ));
+        assert!(matches!(
+            client
+                .search_guild(
+                    9,
+                    &SearchQuery {
+                        link: Some(long.clone()),
+                        ..Default::default()
+                    }
+                )
+                .await,
+            Err(Error::InvalidName)
+        ));
+        assert!(matches!(
+            client
+                .search_guild(
+                    9,
+                    &SearchQuery {
+                        attachment_filename: Some(long.clone()),
+                        ..Default::default()
+                    }
+                )
+                .await,
+            Err(Error::InvalidName)
+        ));
+        assert!(matches!(
+            client
+                .search_guild(
+                    9,
+                    &SearchQuery {
+                        attachment_extension: Some(long),
+                        ..Default::default()
+                    }
+                )
+                .await,
+            Err(Error::InvalidName)
+        ));
+        assert!(fake.requests.lock().unwrap().is_empty());
     }
 
     #[tokio::test(start_paused = true)]

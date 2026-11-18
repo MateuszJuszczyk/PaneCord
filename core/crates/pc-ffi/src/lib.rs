@@ -180,6 +180,36 @@ fn project_read_state(
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum SearchSort {
+    Relevance,
+    Timestamp,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum SortOrder {
+    Descending,
+    Ascending,
+}
+
+impl From<SearchSort> for pc_http::SearchSort {
+    fn from(value: SearchSort) -> Self {
+        match value {
+            SearchSort::Relevance => Self::Relevance,
+            SearchSort::Timestamp => Self::Timestamp,
+        }
+    }
+}
+
+impl From<SortOrder> for pc_http::SortOrder {
+    fn from(value: SortOrder) -> Self {
+        match value {
+            SortOrder::Descending => Self::Descending,
+            SortOrder::Ascending => Self::Ascending,
+        }
+    }
+}
+
 #[derive(uniffi::Record)]
 pub struct SearchRequest {
     pub content: Option<String>,
@@ -189,6 +219,38 @@ pub struct SearchRequest {
     pub min_id: Option<u64>,
     pub max_id: Option<u64>,
     pub offset: u32,
+    pub sort_by: Option<SearchSort>,
+    pub sort_order: Option<SortOrder>,
+    pub pinned: Option<bool>,
+    pub mention: Option<u64>,
+    pub link: Option<String>,
+    pub embed_type: Option<String>,
+    pub attachment_filename: Option<String>,
+    pub attachment_extension: Option<String>,
+    pub include_nsfw: Option<bool>,
+    pub slop: Option<u32>,
+}
+
+fn search_query(request: SearchRequest) -> pc_http::SearchQuery {
+    pc_http::SearchQuery {
+        content: request.content,
+        author_ids: request.author_ids,
+        channel_ids: request.channel_ids,
+        has: request.has,
+        min_id: request.min_id,
+        max_id: request.max_id,
+        offset: request.offset,
+        sort_by: request.sort_by.map(Into::into),
+        sort_order: request.sort_order.map(Into::into),
+        pinned: request.pinned,
+        mention: request.mention,
+        link: request.link,
+        embed_type: request.embed_type,
+        attachment_filename: request.attachment_filename,
+        attachment_extension: request.attachment_extension,
+        include_nsfw: request.include_nsfw,
+        slop: request.slop,
+    }
 }
 #[derive(uniffi::Record)]
 pub struct SearchPage {
@@ -3442,15 +3504,7 @@ impl PaneClient {
         let navigation = self.navigation.clone();
         let account = self.account.clone();
         rt().spawn(async move {
-            let query = pc_http::SearchQuery {
-                content: query.content,
-                author_ids: query.author_ids,
-                channel_ids: query.channel_ids,
-                has: query.has,
-                min_id: query.min_id,
-                max_id: query.max_id,
-                offset: query.offset,
-            };
+            let query = search_query(query);
             let page = if guild {
                 rest.search_guild(id, &query).await
             } else {
@@ -5295,6 +5349,74 @@ mod tests {
         assert_eq!(view.permissions, "8");
         assert!(!view.mentionable);
         assert!(view.managed);
+    }
+    #[test]
+    fn search_request_maps_every_filter_to_the_http_query() {
+        let query = search_query(SearchRequest {
+            content: Some("hello".into()),
+            author_ids: vec![1],
+            channel_ids: vec![2],
+            has: vec!["image".into()],
+            min_id: Some(3),
+            max_id: Some(4),
+            offset: 25,
+            sort_by: Some(SearchSort::Timestamp),
+            sort_order: Some(SortOrder::Ascending),
+            pinned: Some(true),
+            mention: Some(5),
+            link: Some("example.com".into()),
+            embed_type: Some("video".into()),
+            attachment_filename: Some("a.png".into()),
+            attachment_extension: Some("png".into()),
+            include_nsfw: Some(true),
+            slop: Some(1),
+        });
+        assert_eq!(query.content.as_deref(), Some("hello"));
+        assert_eq!(query.author_ids, vec![1]);
+        assert_eq!(query.channel_ids, vec![2]);
+        assert_eq!(query.has, vec!["image".to_string()]);
+        assert_eq!(query.min_id, Some(3));
+        assert_eq!(query.max_id, Some(4));
+        assert_eq!(query.offset, 25);
+        assert_eq!(query.sort_by, Some(pc_http::SearchSort::Timestamp));
+        assert_eq!(query.sort_order, Some(pc_http::SortOrder::Ascending));
+        assert_eq!(query.pinned, Some(true));
+        assert_eq!(query.mention, Some(5));
+        assert_eq!(query.link.as_deref(), Some("example.com"));
+        assert_eq!(query.embed_type.as_deref(), Some("video"));
+        assert_eq!(query.attachment_filename.as_deref(), Some("a.png"));
+        assert_eq!(query.attachment_extension.as_deref(), Some("png"));
+        assert_eq!(query.include_nsfw, Some(true));
+        assert_eq!(query.slop, Some(1));
+        let absent = search_query(SearchRequest {
+            content: None,
+            author_ids: vec![],
+            channel_ids: vec![],
+            has: vec![],
+            min_id: None,
+            max_id: None,
+            offset: 0,
+            sort_by: None,
+            sort_order: None,
+            pinned: None,
+            mention: None,
+            link: None,
+            embed_type: None,
+            attachment_filename: None,
+            attachment_extension: None,
+            include_nsfw: None,
+            slop: None,
+        });
+        assert_eq!(absent.sort_by, None);
+        assert_eq!(absent.sort_order, None);
+        assert_eq!(absent.pinned, None);
+        assert_eq!(absent.mention, None);
+        assert_eq!(absent.link, None);
+        assert_eq!(absent.embed_type, None);
+        assert_eq!(absent.attachment_filename, None);
+        assert_eq!(absent.attachment_extension, None);
+        assert_eq!(absent.include_nsfw, None);
+        assert_eq!(absent.slop, None);
     }
     #[test]
     fn invite_profile_and_member_projections_keep_optional_data_explicit() {
