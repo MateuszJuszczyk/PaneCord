@@ -32,6 +32,7 @@ private actor RosterVoiceService: VoiceClientService {
     func clearPlayback() {}
     func enqueuePlayback(_ samples: [Int16]) {}
     func apply(_ settings: VoiceDeviceSettings) -> String? { deviceError }
+    func setCaptureGate(_ gate: PushToTalkGate) {}
 }
 
 @MainActor @Suite struct VoiceParticipantTests {
