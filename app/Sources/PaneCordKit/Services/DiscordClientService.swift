@@ -198,15 +198,21 @@ public struct VoiceParticipant: Identifiable, Equatable, Sendable {
     public var speaking: Bool
     /// Soundboard activity reported by the gateway's speaking opcode.
     public var speakingSoundboard: Bool
+    /// Whether the member's camera is on. The flag is a presence signal; no video is received.
+    public var cameraOn: Bool
+    /// Whether the member is screen sharing. The flag is a presence signal; no video is received.
+    public var streaming: Bool
     public var id: Snowflake { user }
     public init(user: Snowflake, muted: Bool = false, deafened: Bool = false,
                 selfMuted: Bool = false, selfDeafened: Bool = false, suppressed: Bool = false,
                 requestedToSpeak: Bool = false,
-                speaking: Bool = false, speakingSoundboard: Bool = false) {
+                speaking: Bool = false, speakingSoundboard: Bool = false,
+                cameraOn: Bool = false, streaming: Bool = false) {
         self.user = user; self.muted = muted; self.deafened = deafened
         self.selfMuted = selfMuted; self.selfDeafened = selfDeafened; self.suppressed = suppressed
         self.requestedToSpeak = requestedToSpeak
         self.speaking = speaking; self.speakingSoundboard = speakingSoundboard
+        self.cameraOn = cameraOn; self.streaming = streaming
     }
 }
 

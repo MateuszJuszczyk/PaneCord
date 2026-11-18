@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import PaneCordCore
 @testable import PaneCordKit
 
 /// A voice service whose roster can be made to fail, so the controller's silent refresh is reachable.
@@ -111,5 +112,38 @@ private actor RosterVoiceService: VoiceClientService {
         #expect(controller.participants == roster)
         #expect(controller.error == nil)
         #expect(controller.isActive)
+    }
+
+    @Test func mockSeedsOneCameraAndOneScreenShare() async throws {
+        let mock = MockDiscordClient()
+        guard let target = try await voiceChannel(mock) else { Issue.record("mock account has no voice channel"); return }
+        let participants = try await mock.voiceParticipants(guild: target.guild, channel: target.channel)
+        #expect(participants.filter(\.cameraOn).count == 1)
+        #expect(participants.filter(\.streaming).count == 1)
+        #expect(participants.contains { $0.cameraOn && !$0.streaming })
+        #expect(participants.contains { $0.streaming && !$0.cameraOn })
+    }
+
+    @Test func coreProjectionCarriesTheCameraAndStreamFlags() {
+        let view = VoiceStateView(userId: 42, channelId: 7, guildId: 1, sessionId: "session",
+                                  mute: nil, deaf: nil, selfMute: nil, selfDeaf: nil, suppress: nil,
+                                  requestToSpeak: nil, speaking: false, speakingSoundboard: false,
+                                  selfVideo: true, selfStream: true)
+        let participant = CoreDiscordClient.voiceParticipant(view)
+        #expect(participant.cameraOn)
+        #expect(participant.streaming)
+    }
+
+    @Test func participantWithoutVideoFlagsIsNeitherCameraNorStream() {
+        let participant = VoiceParticipant(user: 5)
+        #expect(!participant.cameraOn)
+        #expect(!participant.streaming)
+    }
+
+    @Test func announcementNamesTheCameraAndTheScreenShare() {
+        let camera = VoiceParticipant(user: 1, cameraOn: true)
+        #expect(VoiceParticipantAnnouncement.text(name: "Ada", participant: camera) == "Ada, camera on")
+        let sharing = VoiceParticipant(user: 2, streaming: true)
+        #expect(VoiceParticipantAnnouncement.text(name: "Bo", participant: sharing) == "Bo, screen sharing")
     }
 }

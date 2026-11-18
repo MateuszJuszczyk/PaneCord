@@ -6,6 +6,8 @@ enum VoiceParticipantAnnouncement {
         var parts = [name]
         if participant.speaking { parts.append("speaking") }
         if participant.speakingSoundboard { parts.append("playing a soundboard sound") }
+        if participant.cameraOn { parts.append("camera on") }
+        if participant.streaming { parts.append("screen sharing") }
         if participant.suppressed { parts.append("suppressed") }
         if participant.muted { parts.append("server muted") }
         if participant.deafened { parts.append("server deafened") }
@@ -154,6 +156,8 @@ private struct VoiceParticipantRow: View {
             if participant.speakingSoundboard {
                 flag("music.note", "Playing a soundboard sound", accent: true)
             }
+            if participant.streaming { flag("rectangle.dashed.badge.record", "Screen sharing") }
+            if participant.cameraOn { flag("video.fill", "Camera on") }
             if participant.suppressed { flag("speaker.zzz.fill", "Suppressed") }
             if participant.muted { flag("mic.slash.fill", "Server muted") }
             if participant.deafened { flag("speaker.slash.fill", "Server deafened") }

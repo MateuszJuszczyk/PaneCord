@@ -648,7 +648,8 @@ extension CoreDiscordClient {
                          selfMuted: view.selfMute ?? false, selfDeafened: view.selfDeaf ?? false,
                          suppressed: view.suppress ?? false,
                          requestedToSpeak: view.requestToSpeak != nil,
-                         speaking: view.speaking, speakingSoundboard: view.speakingSoundboard)
+                         speaking: view.speaking, speakingSoundboard: view.speakingSoundboard,
+                         cameraOn: view.selfVideo, streaming: view.selfStream)
     }
     public func stageInstance(channel: Snowflake) async throws -> StageInstance? {
         guard channel != 0 else { throw DiscordServiceError.unknownChannel }

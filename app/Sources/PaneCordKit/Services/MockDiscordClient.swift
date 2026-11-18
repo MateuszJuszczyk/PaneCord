@@ -580,9 +580,9 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
               let kind = world.channels[guild]?.first(where: { $0.id == channel })?.kind,
               kind == .voice || kind == .stage,
               world.channels[guild]?.first(where: { $0.kind == kind })?.id == channel else { return [] }
-        return [VoiceParticipant(user: world.users[0].id, muted: true, speaking: true),
+        return [VoiceParticipant(user: world.users[0].id, muted: true, speaking: true, cameraOn: true),
                 VoiceParticipant(user: world.users[1].id, selfMuted: true, selfDeafened: true,
-                                 speakingSoundboard: true)]
+                                 speakingSoundboard: true, streaming: true)]
     }
     private func occupancy(_ channel: Snowflake) -> [VoiceParticipant] {
         let base = voiceOccupancy[channel] ?? seededVoiceOccupancy(channel)
