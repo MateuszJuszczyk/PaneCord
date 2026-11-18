@@ -118,6 +118,12 @@ public final class AppModel {
     private var discoveryExhausted: Set<Snowflake> = []
     /// The last discovery failure, cleared by the next success.
     public private(set) var discoveryError: String?
+    /// Webhooks per channel, as last read or confirmed by a mutation.
+    public private(set) var webhooksByChannel: [Snowflake: [Webhook]] = [:]
+    /// The last webhook failure, cleared by the next success.
+    public private(set) var webhookError: String?
+    /// Whether a webhook read or mutation is in flight.
+    public private(set) var isLoadingWebhooks = false
     /// Guild templates per guild, as last read from the service.
     public private(set) var guildTemplatesByGuild: [Snowflake: [GuildTemplate]] = [:]
     /// The last template failure, cleared by the next success.
@@ -714,6 +720,59 @@ public final class AppModel {
     /// the guild ID and is not a member.
     public func exemptableRoles(guild: Snowflake) -> [Role] {
         (rolesByGuild[guild] ?? []).filter { $0.id != guild }
+    }
+
+    /// Reads one channel's webhooks and caches them. The sheet calls this on every open,
+    /// so a webhook created elsewhere shows up instead of a stale list.
+    public func loadWebhooks(channel: Snowflake) async {
+        guard channel != 0 else {
+            webhookError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        isLoadingWebhooks = true
+        defer { isLoadingWebhooks = false }
+        do {
+            webhooksByChannel[channel] = try await service.channelWebhooks(channel: channel)
+            webhookError = nil
+        } catch {
+            webhookError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// Creates one webhook and folds it into the cache. A failure surfaces through
+    /// `webhookError` and leaves the cached list untouched.
+    public func createWebhook(channel: Snowflake, name: String, avatar: String?) async {
+        guard channel != 0, !name.isEmpty else {
+            webhookError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        isLoadingWebhooks = true
+        defer { isLoadingWebhooks = false }
+        do {
+            let webhook = try await service.createChannelWebhook(channel: channel, name: name, avatar: avatar)
+            webhookError = nil
+            webhooksByChannel[channel, default: []].append(webhook)
+        } catch {
+            webhookError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// Deletes one webhook. A failure surfaces through `webhookError` and leaves the
+    /// cached list untouched.
+    public func deleteWebhook(_ webhook: Snowflake, channel: Snowflake) async {
+        guard webhook != 0, channel != 0 else {
+            webhookError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        isLoadingWebhooks = true
+        defer { isLoadingWebhooks = false }
+        do {
+            try await service.deleteWebhook(webhook)
+            webhookError = nil
+            webhooksByChannel[channel]?.removeAll { $0.id == webhook }
+        } catch {
+            webhookError = ServiceErrorMessage.text(error)
+        }
     }
 
     /// Reads one guild's AutoModeration rules and caches them. The sheet calls this on every

@@ -304,6 +304,27 @@
 "sidebar.title.soundboard" = "Soundboard…";
 "sidebar.title.discovery" = "Odkrywanie…";
 "sidebar.title.templates" = "Szablony…";
+
+/* Channel webhooks sheet */
+"sidebar.webhooks.open" = "Webhooki…";
+"sidebar.webhooks.openHelp" = "Zarządzaj webhookami tego kanału";
+"sidebar.webhooks.title" = "Webhooki";
+"sidebar.webhooks.done" = "Gotowe";
+"sidebar.webhooks.nameField" = "Nazwa webhooka";
+"sidebar.webhooks.create" = "Utwórz";
+"sidebar.webhooks.creating" = "Tworzenie…";
+"sidebar.webhooks.loading" = "Wczytywanie webhooków…";
+"sidebar.webhooks.empty" = "Ten kanał nie ma jeszcze webhooków.";
+"sidebar.webhooks.unnamed" = "Webhook bez nazwy";
+"sidebar.webhooks.showToken" = "Pokaż token";
+"sidebar.webhooks.hideToken" = "Ukryj token";
+"sidebar.webhooks.delete" = "Usuń";
+"sidebar.webhooks.deleteTitle" = "Usunąć %@?";
+"sidebar.webhooks.deleteTitleFallback" = "Usunąć webhook?";
+"sidebar.webhooks.deleteDetail" = "Wszystko, co wysyła przez ten webhook, przestanie działać. Tej operacji nie można cofnąć.";
+"sidebar.webhooks.cancel" = "Anuluj";
+"sidebar.webhooks.nameEmpty" = "Webhook musi mieć nazwę.";
+"sidebar.webhooks.nameTooLong" = "Nazwa webhooka może mieć najwyżej 80 znaków.";
 "sidebar.title.invitePeople" = "Zaproś osoby";
 "sidebar.title.notificationSettings" = "Ustawienia powiadomień";
 "sidebar.title.notAvailableYet" = "Jeszcze niedostępne";

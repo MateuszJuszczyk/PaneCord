@@ -443,6 +443,27 @@ pub struct AuditLogPage {
     pub users: Vec<pc_model::User>,
 }
 
+/// One channel webhook. `token` is a credential: it is carried so a caller can build a
+/// webhook URL, and must never be logged or shown unmasked.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct Webhook {
+    pub id: pc_model::Snowflake,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub channel_id: Option<pc_model::Snowflake>,
+    #[serde(default)]
+    pub token: Option<String>,
+    #[serde(default)]
+    pub avatar: Option<String>,
+    /// The user that created the webhook, when Discord reports one.
+    #[serde(default)]
+    pub user: Option<pc_model::User>,
+    /// Set when an application owns the webhook instead of a user.
+    #[serde(default)]
+    pub application_id: Option<pc_model::Snowflake>,
+}
+
 /// The profile payload used by the native profile card.
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct UserProfileResponse {
@@ -2940,6 +2961,47 @@ impl HttpClient {
                 format!("/channels/{channel}/permissions/{target}"),
                 None,
             )
+            .await?;
+        Ok(())
+    }
+
+    /// The webhooks a channel owns. The token is a credential and is never logged.
+    pub async fn channel_webhooks(&self, channel: u64) -> Result<Vec<Webhook>, Error> {
+        validate_id(channel)?;
+        self.request("GET", format!("/channels/{channel}/webhooks"), None)
+            .await
+    }
+
+    /// Create one channel webhook. `avatar` is a base64 data URI.
+    pub async fn create_channel_webhook(
+        &self,
+        channel: u64,
+        name: String,
+        avatar: Option<String>,
+    ) -> Result<Webhook, Error> {
+        validate_id(channel)?;
+        validate_name(&name)?;
+        let mut body = serde_json::Map::new();
+        body.insert("name".into(), name.into());
+        if let Some(avatar) = avatar {
+            if avatar.is_empty() {
+                return Err(Error::InvalidImage);
+            }
+            body.insert("avatar".into(), avatar.into());
+        }
+        self.request(
+            "POST",
+            format!("/channels/{channel}/webhooks"),
+            Some(serde_json::Value::Object(body).to_string().into_bytes()),
+        )
+        .await
+    }
+
+    /// Delete one webhook.
+    pub async fn delete_webhook(&self, webhook: u64) -> Result<(), Error> {
+        validate_id(webhook)?;
+        let _: serde_json::Value = self
+            .request("DELETE", format!("/webhooks/{webhook}"), None)
             .await?;
         Ok(())
     }
@@ -7422,6 +7484,122 @@ mod protection_tests {
         ));
         assert!(matches!(
             client.delete_guild_sticker(5, 0).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(fake.requests.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn channel_webhook_routes_use_the_expected_urls_and_bodies() {
+        let webhook = json!({
+            "id":"77",
+            "name":"Build bot",
+            "channel_id":"10",
+            "token":"abc123",
+            "avatar":"a1b2c3",
+            "user":{"id":"2","username":"two","global_name":"Two"},
+            "application_id":"9"
+        });
+        let (client, fake) = client(vec![
+            response(200, json!([webhook.clone()]), &[]),
+            response(200, webhook.clone(), &[]),
+            response(200, webhook.clone(), &[]),
+            response(204, json!(null), &[]),
+        ]);
+        let listed = client.channel_webhooks(10).await.unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id.0, 77);
+        assert_eq!(listed[0].name.as_deref(), Some("Build bot"));
+        assert_eq!(listed[0].channel_id.map(|id| id.0), Some(10));
+        assert_eq!(listed[0].token.as_deref(), Some("abc123"));
+        assert_eq!(listed[0].avatar.as_deref(), Some("a1b2c3"));
+        assert_eq!(listed[0].user.as_ref().map(|u| u.id.0), Some(2));
+        assert_eq!(listed[0].application_id.map(|id| id.0), Some(9));
+        let created = client
+            .create_channel_webhook(10, "Build bot".into(), None)
+            .await
+            .unwrap();
+        assert_eq!(created.id.0, 77);
+        let with_avatar = client
+            .create_channel_webhook(
+                10,
+                "Build bot".into(),
+                Some("data:image/png;base64,AAA".into()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(with_avatar.id.0, 77);
+        client.delete_webhook(77).await.unwrap();
+        {
+            let requests = fake.requests.lock().unwrap();
+            for (index, (method, path, body)) in [
+                ("GET", "/channels/10/webhooks", None),
+                (
+                    "POST",
+                    "/channels/10/webhooks",
+                    Some(json!({"name":"Build bot"})),
+                ),
+                (
+                    "POST",
+                    "/channels/10/webhooks",
+                    Some(json!({"name":"Build bot","avatar":"data:image/png;base64,AAA"})),
+                ),
+                ("DELETE", "/webhooks/77", None),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let request = &requests[index].1;
+                assert_eq!(request.method, method);
+                assert_eq!(request.url, format!("https://discord.com/api/v9{path}"));
+                assert_eq!(
+                    request
+                        .body
+                        .as_ref()
+                        .map(|b| serde_json::from_slice::<serde_json::Value>(b).unwrap()),
+                    body
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn channel_webhook_validation_rejects_bad_input() {
+        let (client, fake) = client(vec![]);
+        assert!(matches!(
+            client.channel_webhooks(0).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client
+                .create_channel_webhook(0, "Build bot".into(), None)
+                .await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client.create_channel_webhook(10, String::new(), None).await,
+            Err(Error::InvalidName)
+        ));
+        assert!(matches!(
+            client
+                .create_channel_webhook(10, "n".repeat(101), None)
+                .await,
+            Err(Error::InvalidName)
+        ));
+        assert!(matches!(
+            client
+                .create_channel_webhook(10, "two\nlines".into(), None)
+                .await,
+            Err(Error::InvalidName)
+        ));
+        assert!(matches!(
+            client
+                .create_channel_webhook(10, "Build bot".into(), Some(String::new()))
+                .await,
+            Err(Error::InvalidImage)
+        ));
+        assert!(matches!(
+            client.delete_webhook(0).await,
             Err(Error::InvalidId)
         ));
         assert!(fake.requests.lock().unwrap().is_empty());
