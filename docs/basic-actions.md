@@ -205,8 +205,9 @@ confirmation. A full page offers **Load More**; a short page ends the list.
 The server menu also opens **Audit Log…**, which pages `GET /guilds/{guild}/audit-logs`
 100 entries at a time with the last entry ID as the cursor. Each row shows the action
 name, the actor, the target and the reason, with the timestamp derived from the entry
-snowflake. Only the action, actor, target and reason are projected — per-field change
-diffs are not — and unknown action numbers fall back to `Action N`.
+snowflake. Unknown action numbers fall back to `Action N`. The per-field change diff and
+the raw options were not projected in this batch; the audit log diff section below adds
+them.
 
 Offline tests cover the AppModel calls and the fixture service counters. Live
 permission behavior and visuals remain unverified.
@@ -518,3 +519,123 @@ removes the row only once the service confirms, showing `pinError` in the sheet 
 `MockDiscordClient` layers a per-channel pinned-id set over the seeded history and rejects
 unknown or zero ids. `PinActionsTests` covers the mock round-trip, the cache, the error
 path and the protocol default; the menu and sheet have not been checked visually.
+
+## Audit log change diffs (2026-11-18)
+
+`pc_http::AuditLogEntry` now keeps the `changes` array and the `options` object that the
+wire payload carries. `AuditLogChange { key, old_value, new_value }` keeps both sides
+optional, because a create has no old value and a delete no new value. A custom
+deserialiser drops a change entry that carries no `key`, so one malformed element cannot
+fail the whole page.
+
+`pc-ffi` projects them into `AuditLogChangeView { key, old_value, new_value }` and a text
+`options` field. One helper renders every JSON value: a string loses its quotes, a number
+or boolean keeps its literal form, an array or object keeps its compact JSON, and `null`
+becomes `None`.
+
+`AuditLogView` draws each change under its entry as `label: old → new`, with the old value
+struck through in red and the new value in green; a missing side renders as an em dash.
+Well-known keys get a readable label (`name`, `color`, `permissions`, `hoist`,
+`mentionable`, `topic`, `nsfw`, `bitrate`, `user_limit`, `slowmode_seconds`, `$add`,
+`$remove`) and anything else keeps the raw key. The options object renders as a single
+truncated caption line under the diff.
+
+`MockDiscordClient` seeds a colour change, a channel rename, a role add, a role remove and
+a bulk delete that carries options, so the viewer has a created, a removed and a two-sided
+change to render. `AuditLogDiffTests` covers the seeds, the core projection of both sides
+and of options, the entry without changes, the label table and the raw-key fallback. The
+viewer has not been checked visually, and nothing here was verified against a live account.
+
+## Guild welcome screen (2026-11-18)
+
+`pc_model::WelcomeScreen` carries an optional guild id, an optional description and a list
+of `WelcomeChannel { channel_id, description, emoji_id, emoji_name }`. `pc-http` adds two
+calls over `/guilds/{guild}/welcome-screen`:
+
+| Action | Route | Validation |
+|---|---|---|
+| Read | `GET /guilds/{guild}/welcome-screen` | non-zero guild |
+| Replace | `PATCH /guilds/{guild}/welcome-screen` | non-zero guild, description ≤ 140 characters, ≤ 5 channels, each channel id non-zero, each channel description ≤ 42 characters, no duplicate channel |
+
+The description may contain `\n` but no other control character; a channel description
+allows no control character at all. The body carries only the supplied description, the
+channel list and `enabled`, so an empty description with no channels disables the screen.
+A guild without a screen returns an empty one rather than an error.
+
+`pc-ffi` exposes `guild_welcome_screen(guild)` and
+`modify_guild_welcome_screen(guild, description, channels, enabled)` returning
+`WelcomeScreenView { guild_id, description, welcome_channels }` with
+`WelcomeChannelView { channel_id, description, emoji_id, emoji_name }`.
+
+`DiscordClientService` gained `welcomeScreen(guild:)` and
+`modifyWelcomeScreen(guild:description:channels:enabled:)` with throwing defaults, and
+`CoreDiscordClient` maps the record into the app's `WelcomeScreen`, which projects an
+unattributed screen onto guild zero instead of failing the read. The app's `WelcomeScreen`
+carries the limits as `WelcomeScreen.Limits` and a `validationFailure` that mirrors the
+core's checks in the same order — the 140-character description, the five-channel limit,
+then each channel's id, its 42-character description and uniqueness — so the sheet and
+`AppModel` both refuse a screen the core would reject and an invalid update never reaches
+the network.
+
+The server menu opens **Welcome Screen…**, a sheet with a welcome-message field, up to five
+channel rows (a channel picker, a description field and an emoji name), an enable toggle
+and a character counter per field. `AppModel` caches the screen per guild in
+`welcomeScreensByGuild` and surfaces failures through `welcomeScreenError`, which the next
+success clears. The core reports no `enabled` flag, so `WelcomeScreen.isEnabled` is derived
+from the content: a screen disabled while keeping its description reads back as enabled.
+`MockDiscordClient` seeds a screen for the first guild only and layers a save over it,
+storing a disabled screen empty so a read reflects the toggle. `WelcomeScreenTests` covers
+the seeds, the round-trip, the limits, the duplicate rejection, the derived enable flag and
+the error path; the sheet has not been checked visually.
+
+## Stage instances (2026-11-18)
+
+`pc_model::StageInstance` carries the id, optional guild and channel ids, the topic,
+`privacy_level` (1 live, 2 scheduled to end), `discoverable_disabled` and an optional
+`guild_scheduled_event_id`. `pc-http` adds four calls:
+
+| Action | Route | Validation |
+|---|---|---|
+| Read | `GET /stage-instances/{channel}` | non-zero channel |
+| Create | `POST /stage-instances` | non-zero channel, topic 1–120 control-free characters, privacy level 1 or 2 |
+| Modify | `PATCH /stage-instances/{channel}` | non-zero channel, supplied fields only, at least one field |
+| Delete | `DELETE /stage-instances/{channel}` | non-zero channel |
+
+A 404 on the read maps to `Ok(None)`: a stage channel without a live instance is the normal
+case, not an error. A topic is single-line, and a privacy level outside 1..=2 is
+`Error::InvalidChannelSettings` before the request.
+
+`pc-ffi` exposes `stage_instance(channel)` returning `Option<StageInstanceView>`,
+`create_stage_instance(channel, topic, privacy_level, send_start_notification)`,
+`modify_stage_instance(channel, topic, privacy_level)` and `delete_stage_instance(channel)`.
+
+`DiscordClientService` gained no stage-instance method, so there is no Swift caller and no
+stage panel; the feature is core/bridge-only. There is also no separate stage audio
+pipeline: stage audio would have to use the existing voice path, and `join_voice` accepts
+only a channel of kind 2 (guild voice), so a stage channel (kind 13) is rejected as an
+unknown guild voice channel. Offline tests cover the wire contract, the 404 mapping, the
+create and modify bodies, the delete route and the validation; nothing was verified against
+a live account.
+
+## Browsable unicode emoji picker (2026-11-18)
+
+`UnicodeEmoji` gained a browsable catalogue next to the shortcode table. `Category` has
+eight cases — smileys and people, animals and nature, food and drink, activities, travel and
+places, objects, symbols, flags — each with a title and an SF Symbol for the strip.
+`Entry { character, name, keywords }` is one cell; every character is a single grapheme
+cluster, so a cell draws one glyph and an insertion adds one character to the draft.
+`catalogue` is the ordered list of `Section { category, entries }`, `entries(in:)` returns
+one category and `search(_:)` filters the whole catalogue by shortcode substring or keyword
+substring, case-insensitively, returning everything for an empty query.
+
+`EmojiPickerView` gained a `Scope` of either the guild's custom emoji or one unicode
+category, a horizontal category strip above the grid and one search field. The guild's
+custom emoji are the leading category, and a search spans both them and the unicode
+catalogue; a category button clears the query. Selecting a unicode emoji calls
+`onUnicodeEmoji`, which `ChatView` routes through `ComposerInput.insert`, so the character
+lands at the caret exactly like a custom emoji token and the message needs no client-side
+rendering. The catalogue is curated rather than Discord's full set, and an unknown name
+still produces no suggestion instead of a wrong glyph. `UnicodeEmojiCatalogueTests` covers
+the absence of duplicate characters and shortcodes, the keyword and grapheme invariants,
+the category grouping and the prefix, substring, keyword and case-insensitive searches; the
+picker has not been checked visually.
