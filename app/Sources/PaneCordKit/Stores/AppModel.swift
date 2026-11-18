@@ -2494,6 +2494,69 @@ public final class AppModel {
         NotificationService.shared.post(event, selectedChannel: selectedChannelID)
     }
 
+    /// Applies one notification response through the existing selection, send and read
+    /// paths. A channel this account can no longer see sets `deepLinkError`.
+    public func performNotificationAction(_ intent: NotificationIntent) async {
+        switch intent {
+        case .ignore:
+            return
+        case .open(let channel, let message):
+            guard await openNotificationChannel(channel) else { return }
+            await timeline(for: channel).jump(to: message)
+        case .reply(let channel, let text):
+            guard await openNotificationChannel(channel) else { return }
+            let remaining = slowmodeRemaining(for: channel)
+            guard remaining == 0 else {
+                deepLinkError = LocalizedString.string("notification.error.slowmode", remaining)
+                return
+            }
+            // A failed send marks the message and sets the timeline's own banner, which is
+            // visible because the channel is now selected.
+            await send(text)
+        case .markRead(let channel, let message):
+            guard notificationChannelIsVisible(channel) else {
+                deepLinkError = Self.unavailableLink
+                return
+            }
+            await acknowledgeNotification(channel: channel, message: message)
+        }
+    }
+
+    /// Whether the loaded projection still contains one channel.
+    private func notificationChannelIsVisible(_ channel: Snowflake) -> Bool {
+        privateChannels.contains { $0.id == channel }
+            || channelsByGuild.values.contains { $0.contains { $0.id == channel } }
+            || threads[channel] != nil
+    }
+
+    /// Selects a notification's channel, or reports it as unavailable.
+    private func openNotificationChannel(_ channel: Snowflake) async -> Bool {
+        guard notificationChannelIsVisible(channel) else {
+            deepLinkError = Self.unavailableLink
+            return false
+        }
+        await open(channel: channel)
+        guard selectedChannelID == channel else {
+            deepLinkError = Self.unavailableLink
+            return false
+        }
+        return true
+    }
+
+    /// Acknowledges one channel up to the notified message through the read path.
+    private func acknowledgeNotification(channel: Snowflake, message: Snowflake) async {
+        guard service.supportsReadStates else {
+            markRead(channel)
+            return
+        }
+        do {
+            try await service.acknowledge(channel: channel, message: message)
+            await refreshReadStates(ids: [channel])
+        } catch {
+            deepLinkError = ServiceErrorMessage.text(error)
+        }
+    }
+
     private func markRead(_ channel: Snowflake) {
         for (gid, list) in channelsByGuild {
             if let index = list.firstIndex(where: { $0.id == channel }) {
