@@ -1,5 +1,6 @@
 use crate::{CoreError, PaneClient, rt};
-use pc_voice::runtime::{ConnectionInfo, VoiceRuntime};
+use pc_voice::runtime::{ConnectionInfo, ReceivedUserPcm, VoiceRuntime};
+use std::collections::HashMap;
 use std::num::NonZeroU64;
 use std::sync::{Arc, Mutex};
 
@@ -18,6 +19,12 @@ pub struct VoicePcmFrame {
     pub generation: u64,
     pub samples: Vec<i16>,
 }
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct VoiceUserPcmFrame {
+    pub generation: u64,
+    pub user_id: u64,
+    pub samples: Vec<i16>,
+}
 
 #[derive(Default)]
 struct State {
@@ -27,6 +34,8 @@ struct State {
     server: Option<(String, pc_voice::Secret)>,
     connecting: bool,
     runtime: Option<VoiceRuntime>,
+    /// SSRC to user, learned from the speaking opcode for the current call.
+    users: HashMap<u32, u64>,
     muted: bool,
     deafened: bool,
     error: Option<String>,
@@ -35,6 +44,48 @@ struct State {
 #[derive(Default)]
 pub(crate) struct VoiceCoordinator {
     state: Mutex<State>,
+}
+fn id(v: &serde_json::Value, key: &str) -> Option<u64> {
+    v.get(key)?.as_str()?.parse().ok()
+}
+/// Record the SSRC a speaking payload attributes to a user. Payloads that name a
+/// different guild or channel, or that carry a zero identifier, are ignored.
+fn learn_ssrc(s: &mut State, guild: u64, channel: u64, d: &serde_json::Value) {
+    if id(d, "guild_id").is_some_and(|g| g != guild)
+        || id(d, "channel_id").is_some_and(|c| c != channel)
+    {
+        return;
+    }
+    let Some(user) = id(d, "user_id").filter(|u| *u != 0) else {
+        return;
+    };
+    let Some(ssrc) = d
+        .get("ssrc")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|ssrc| u32::try_from(ssrc).ok())
+        .filter(|ssrc| *ssrc != 0)
+    else {
+        return;
+    };
+    s.users.insert(ssrc, user);
+}
+/// Attach the user behind each SSRC. Frames for unknown SSRCs are dropped.
+fn map_user_frames(
+    generation: u64,
+    users: &HashMap<u32, u64>,
+    frames: Vec<ReceivedUserPcm>,
+) -> Vec<VoiceUserPcmFrame> {
+    frames
+        .into_iter()
+        .filter_map(|frame| {
+            let user_id = *users.get(&frame.ssrc)?;
+            Some(VoiceUserPcmFrame {
+                generation,
+                user_id,
+                samples: frame.samples,
+            })
+        })
+        .collect()
 }
 impl VoiceCoordinator {
     fn clear(s: &mut State) {
@@ -49,6 +100,7 @@ impl VoiceCoordinator {
         s.session = None;
         s.server = None;
         s.connecting = false;
+        s.users.clear();
         s.error = None;
     }
     pub(crate) fn reset(&self) {
@@ -83,9 +135,6 @@ impl VoiceCoordinator {
         self.dispatch_inner(kind, d, true);
     }
     fn dispatch_inner(self: &Arc<Self>, kind: &str, d: &serde_json::Value, connect: bool) {
-        fn id(v: &serde_json::Value, key: &str) -> Option<u64> {
-            v.get(key)?.as_str()?.parse().ok()
-        }
         let mut s = self.state.lock().unwrap();
         let Some((guild, channel, user)) = s.target else {
             return;
@@ -98,6 +147,17 @@ impl VoiceCoordinator {
         {
             Self::clear(&mut s);
             return;
+        }
+        if kind == "SPEAKING" {
+            learn_ssrc(&mut s, guild, channel, d);
+            return;
+        }
+        if kind == "VOICE_STATE_UPDATE"
+            && id(d, "guild_id") == Some(guild)
+            && let Some(other) = id(d, "user_id").filter(|u| *u != user)
+            && id(d, "channel_id") != Some(channel)
+        {
+            s.users.retain(|_, mapped| *mapped != other);
         }
         if s.connecting || s.runtime.is_some() || s.error.is_some() {
             return;
@@ -389,6 +449,41 @@ impl PaneClient {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
     }
+    /// Per-speaker audio for one playout tick. Empty when the call cannot deliver
+    /// audio, matching the conditions under which `receive_voice_pcm` returns `None`.
+    pub async fn receive_voice_pcm_per_user(&self, generation: u64) -> Vec<VoiceUserPcmFrame> {
+        loop {
+            {
+                let mut s = self.voice.state.lock().unwrap();
+                if generation != s.generation
+                    || s.target.is_none()
+                    || s.error.is_some()
+                    || s.deafened
+                {
+                    return Vec::new();
+                }
+                if s.runtime.as_ref().is_some_and(|r| {
+                    matches!(
+                        r.status(),
+                        pc_voice::runtime::Status::Disconnected | pc_voice::runtime::Status::Failed
+                    )
+                }) {
+                    return Vec::new();
+                }
+                let frames = s
+                    .runtime
+                    .as_mut()
+                    .and_then(|r| r.try_receive_pcm_per_user());
+                if let Some(frames) = frames {
+                    let mapped = map_user_frames(generation, &s.users, frames);
+                    if !mapped.is_empty() {
+                        return mapped;
+                    }
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -542,6 +637,111 @@ mod tests {
             }
             assert_eq!(c.snapshot().phase, "connecting");
             c.reset();
+        }
+    }
+    #[test]
+    fn speaking_maps_ssrc_to_user_and_leaving_drops_it() {
+        let c = Arc::new(VoiceCoordinator::default());
+        c.join(1, 2, 3);
+        c.dispatch_inner(
+            "SPEAKING",
+            &json!({"guild_id":"1","channel_id":"2","user_id":"30","ssrc":77,"speaking":1}),
+            false,
+        );
+        assert_eq!(c.state.lock().unwrap().users.get(&77), Some(&30));
+        // Malformed or foreign payloads leave the mapping untouched.
+        for payload in [
+            json!({"user_id":"30","ssrc":0}),
+            json!({"user_id":"0","ssrc":78}),
+            json!({"user_id":"30"}),
+            json!({"ssrc":79}),
+            json!({"user_id":"30","ssrc":"79"}),
+            json!({"guild_id":"9","user_id":"30","ssrc":80}),
+            json!({"channel_id":"9","user_id":"30","ssrc":81}),
+        ] {
+            c.dispatch_inner("SPEAKING", &payload, false);
+        }
+        assert_eq!(c.state.lock().unwrap().users.len(), 1);
+        c.dispatch_inner(
+            "VOICE_STATE_UPDATE",
+            &json!({"guild_id":"1","channel_id":null,"user_id":"30"}),
+            false,
+        );
+        assert!(c.state.lock().unwrap().users.is_empty());
+        c.reset();
+    }
+    #[test]
+    fn frames_for_unmapped_ssrcs_are_dropped() {
+        let mut users = HashMap::new();
+        users.insert(77, 30);
+        let frames = vec![
+            ReceivedUserPcm {
+                ssrc: 77,
+                samples: vec![1, 2],
+            },
+            ReceivedUserPcm {
+                ssrc: 78,
+                samples: vec![3, 4],
+            },
+        ];
+        assert_eq!(
+            map_user_frames(9, &users, frames),
+            vec![VoiceUserPcmFrame {
+                generation: 9,
+                user_id: 30,
+                samples: vec![1, 2],
+            }]
+        );
+    }
+    #[test]
+    fn stale_generation_returns_no_per_user_frames() {
+        rt().block_on(async {
+            let client = PaneClient::new(
+                crate::ClientConfig {
+                    locale: "en".into(),
+                    cache_dir: "".into(),
+                },
+                Arc::new(Http),
+                Arc::new(Ws),
+            );
+            client.voice.join(1, 2, 3);
+            let generation = client.voice.snapshot().generation;
+            assert!(
+                client
+                    .receive_voice_pcm_per_user(generation.wrapping_add(1))
+                    .await
+                    .is_empty()
+            );
+            client.voice.reset();
+        });
+    }
+    struct Http;
+    #[async_trait::async_trait]
+    impl crate::HttpTransport for Http {
+        async fn send(
+            &self,
+            _: crate::HttpRequest,
+        ) -> Result<crate::HttpResponse, crate::TransportError> {
+            Ok(crate::HttpResponse {
+                status: 204,
+                headers: vec![],
+                body: vec![],
+            })
+        }
+    }
+    struct Ws;
+    #[async_trait::async_trait]
+    impl crate::WsTransport for Ws {
+        async fn connect(
+            &self,
+            _: String,
+            _: Vec<crate::HttpHeader>,
+            _: u32,
+        ) -> Result<Arc<crate::WsConnectionHandle>, crate::TransportError> {
+            Err(crate::TransportError::Closed {
+                code: 1006,
+                reason: "fake".into(),
+            })
         }
     }
 }
