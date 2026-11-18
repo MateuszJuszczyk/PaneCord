@@ -44,7 +44,7 @@ struct SidebarFinderField: View {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 12, weight: .medium))
-                Text("Find or start a conversation")
+                Text(LocalizedString.string("sidebar.finder.placeholder"))
                     .font(.system(size: 12.5))
                     .lineLimit(1)
                     .layoutPriority(1)
@@ -62,9 +62,9 @@ struct SidebarFinderField: View {
         }
         .buttonStyle(.plain)
         .glassEffect(.regular.interactive(), in: .capsule)
-        .help("Quick Switcher (⌘K)")
-        .accessibilityLabel("Find or start a conversation")
-        .accessibilityHint("Opens the quick switcher for people, conversations, servers and channels")
+        .help(LocalizedString.string("sidebar.finder.help"))
+        .accessibilityLabel(LocalizedString.string("sidebar.finder.placeholder"))
+        .accessibilityHint(LocalizedString.string("sidebar.finder.hint"))
     }
 }
 
@@ -122,12 +122,12 @@ private struct CategoryHeader: View {
         }
         .buttonStyle(.plain)
         .contextMenu {
-            Button("Create Channel…", systemImage: "plus") { creating = true }
+            Button(LocalizedString.string("sidebar.category.createChannel"), systemImage: "plus") { creating = true }
         }
         .sheet(isPresented: $creating) {
             ChannelEditView(mode: .create(guild: category.guildID, parent: category.id))
         }
-        .accessibilityLabel("\(category.name), \(collapsed ? "collapsed" : "expanded")")
+        .accessibilityLabel(LocalizedString.string(collapsed ? "sidebar.category.collapsed" : "sidebar.category.expanded", category.name))
     }
 }
 
@@ -154,10 +154,12 @@ struct SidebarRowChrome: ViewModifier {
 /// Spoken form of one channel row: name, kind, then unread and mention state.
 enum ChannelAnnouncement {
     static func text(for channel: Channel) -> String {
-        var parts = [channel.name, "\(channel.kind.rawValue) channel"]
-        if channel.hasUnread { parts.append("unread") }
+        var parts = [channel.name, LocalizedString.string("sidebar.channel.kind", channel.kind.rawValue)]
+        if channel.hasUnread { parts.append(LocalizedString.string("sidebar.channel.unread")) }
         if channel.mentionCount > 0 {
-            parts.append(channel.mentionCount == 1 ? "1 mention" : "\(channel.mentionCount) mentions")
+            parts.append(channel.mentionCount == 1
+                         ? LocalizedString.string("sidebar.channel.mention.one")
+                         : LocalizedString.string("sidebar.channel.mention.other", channel.mentionCount))
         }
         return parts.joined(separator: ", ")
     }
@@ -202,21 +204,21 @@ private struct ChannelRow: View {
         }
         .buttonStyle(.plain)
         .contextMenu {
-            Button("Edit Channel…", systemImage: "pencil") { editing = true }
-            Button("Delete Channel", systemImage: "trash", role: .destructive) {
+            Button(LocalizedString.string("sidebar.channel.edit"), systemImage: "pencil") { editing = true }
+            Button(LocalizedString.string("sidebar.common.deleteChannel"), systemImage: "trash", role: .destructive) {
                 confirmingDelete = true
             }
         }
         .sheet(isPresented: $editing) {
             ChannelEditView(mode: .edit(channel))
         }
-        .confirmationDialog("Delete #\(channel.name)?", isPresented: $confirmingDelete, titleVisibility: .visible) {
-            Button("Delete Channel", role: .destructive) {
+        .confirmationDialog(LocalizedString.string("sidebar.channel.deleteTitle", channel.name), isPresented: $confirmingDelete, titleVisibility: .visible) {
+            Button(LocalizedString.string("sidebar.common.deleteChannel"), role: .destructive) {
                 Task { _ = await model.deleteChannel(channel) }
             }
-            Button("Cancel", role: .cancel) {}
+            Button(LocalizedString.string("sidebar.common.cancel"), role: .cancel) {}
         } message: {
-            Text("This cannot be undone.")
+            Text(LocalizedString.string("sidebar.common.thisCannotBeUndone"))
         }
         .accessibilityLabel(ChannelAnnouncement.text(for: channel))
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -232,7 +234,7 @@ struct DirectMessageList: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
                     Button { Task { await model.selectFriends() } } label: {
-                        Label("Friends", systemImage: "person.2")
+                        Label(LocalizedString.string("sidebar.dm.friends"), systemImage: "person.2")
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .modifier(SidebarRowChrome(selected: model.showingFriends, height: LayoutMetrics.sidebarRow))
                     }
@@ -250,7 +252,9 @@ struct DirectMessageList: View {
                                 }
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(dm.displayName).font(.system(size: 13.5, weight: dm.hasUnread || selected ? .semibold : .regular)).lineLimit(1)
-                                    let subtitle = dm.isGroup ? "\(dm.recipients.count + 1) members" : dm.recipients.first?.activities.first ?? dm.recipients.first?.status.label ?? ""
+                                    let subtitle = dm.isGroup
+                                        ? LocalizedString.string("sidebar.dm.memberCount", dm.recipients.count + 1)
+                                        : dm.recipients.first?.activities.first ?? dm.recipients.first?.status.label ?? ""
                                     if !subtitle.isEmpty {
                                         Text(subtitle)
                                             .font(.system(size: 11)).foregroundStyle(.secondary)
@@ -290,7 +294,7 @@ private struct MessageRequestSection: View {
                     Image(systemName: "chevron.down")
                         .font(.system(size: 8, weight: .heavy))
                         .rotationEffect(.degrees(expanded ? 0 : -90))
-                    Text("MESSAGE REQUESTS")
+                    Text(LocalizedString.string("sidebar.dm.requestsSection"))
                         .font(.system(size: 11, weight: .semibold))
                         .tracking(0.4)
                     Spacer()
@@ -304,7 +308,7 @@ private struct MessageRequestSection: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Message requests, \(expanded ? "expanded" : "collapsed")")
+            .accessibilityLabel(LocalizedString.string(expanded ? "sidebar.dm.requestsExpanded" : "sidebar.dm.requestsCollapsed"))
             if expanded {
                 ForEach(model.messageRequests) { dm in
                     let selected = model.selectedChannelID == dm.id
@@ -345,9 +349,10 @@ struct UserPanel: View {
     @State private var showingStatusEditor = false
     @State private var customStatus = ""
 
-    private static let statusOptions: [(String, PresenceStatus)] = [
-        ("Online", .online), ("Idle", .idle), ("Do Not Disturb", .dnd), ("Invisible", .offline),
-    ]
+    private static var statusOptions: [(String, PresenceStatus)] {
+        [(LocalizedString.string("sidebar.panel.online"), .online), (LocalizedString.string("sidebar.panel.idle"), .idle),
+         (LocalizedString.string("sidebar.panel.dnd"), .dnd), (LocalizedString.string("sidebar.panel.invisible"), .offline)]
+    }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -359,11 +364,11 @@ struct UserPanel: View {
                         }
                     }
                     Divider()
-                    Button("Set Custom Status…") {
+                    Button(LocalizedString.string("sidebar.panel.setCustomStatus")) {
                         customStatus = me.activities.first ?? ""
                         showingStatusEditor = true
                     }
-                    Button("Clear Custom Status") {
+                    Button(LocalizedString.string("sidebar.panel.clearCustomStatus")) {
                         Task { await model.setPresence(me.status, customStatus: nil) }
                     }
                 } label: {
@@ -378,13 +383,15 @@ struct UserPanel: View {
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .fixedSize()
-                .help("Set status")
+                .help(LocalizedString.string("sidebar.panel.setStatus"))
             }
             Spacer(minLength: 0)
             HStack(spacing: 0) {
-                PanelButton(symbol: model.micMuted ? "mic.slash.fill" : "mic.fill", active: model.micMuted, help: model.micMuted ? "Unmute" : "Mute") { model.voice.setControls(muted: !model.micMuted, deafened: model.deafened) }.disabled(!model.voice.isActive)
-                PanelButton(symbol: model.deafened ? "headphones.slash" : "headphones", active: model.deafened, help: model.deafened ? "Undeafen" : "Deafen") { model.voice.setControls(muted: model.micMuted, deafened: !model.deafened) }.disabled(!model.voice.isActive)
-                PanelButton(symbol: "gearshape.fill", active: false, help: "Settings") { openSettings() }
+                PanelButton(symbol: model.micMuted ? "mic.slash.fill" : "mic.fill", active: model.micMuted,
+                            help: LocalizedString.string(model.micMuted ? "sidebar.panel.unmute" : "sidebar.panel.mute")) { model.voice.setControls(muted: !model.micMuted, deafened: model.deafened) }.disabled(!model.voice.isActive)
+                PanelButton(symbol: model.deafened ? "headphones.slash" : "headphones", active: model.deafened,
+                            help: LocalizedString.string(model.deafened ? "sidebar.panel.undeafen" : "sidebar.panel.deafen")) { model.voice.setControls(muted: model.micMuted, deafened: !model.deafened) }.disabled(!model.voice.isActive)
+                PanelButton(symbol: "gearshape.fill", active: false, help: LocalizedString.string("sidebar.panel.settings")) { openSettings() }
             }
         }
         .padding(.leading, 8)
@@ -395,14 +402,14 @@ struct UserPanel: View {
         .overlay(Capsule(style: .continuous).strokeBorder(.primary.opacity(0.06), lineWidth: 0.5))
         .sheet(isPresented: $showingStatusEditor) {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Custom Status").font(.headline)
-                TextField("What's happening?", text: $customStatus)
+                Text(LocalizedString.string("sidebar.panel.customStatusTitle")).font(.headline)
+                TextField(LocalizedString.string("sidebar.panel.customStatusField"), text: $customStatus)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit(saveCustomStatus)
                 HStack {
                     Spacer()
-                    Button("Cancel") { showingStatusEditor = false }.keyboardShortcut(.cancelAction)
-                    Button("Save") { saveCustomStatus() }.keyboardShortcut(.defaultAction)
+                    Button(LocalizedString.string("sidebar.common.cancel")) { showingStatusEditor = false }.keyboardShortcut(.cancelAction)
+                    Button(LocalizedString.string("sidebar.common.save")) { saveCustomStatus() }.keyboardShortcut(.defaultAction)
                 }
             }
             .padding(18)

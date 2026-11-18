@@ -1,4 +1,4 @@
-/* Settings surfaces. Keys name the surface and the meaning, never the English text. */
+/* Settings, chat and sidebar surfaces. Keys name the surface and the meaning, never the English text. */
 
 /* Shared */
 "settings.common.save" = "Save";
@@ -84,3 +84,231 @@
 "settings.voice.mode" = "Mode";
 "settings.voice.pushToTalkKey" = "Push-to-talk key";
 "settings.voice.reset" = "Reset to Defaults";
+
+/* Chat: shared controls */
+"chat.common.cancel" = "Cancel";
+"chat.common.save" = "Save";
+"chat.common.retry" = "Retry";
+"chat.common.deleteMessage" = "Delete Message";
+"chat.common.thisCannotBeUndone" = "This cannot be undone.";
+"chat.common.notAvailableInThisView" = "Not available in this view";
+
+/* Chat: message timeline */
+"chat.timeline.deleteOwnMessageTitle" = "Delete this message?";
+"chat.timeline.deleteOtherMessageTitle" = "Delete %@'s message?";
+"chat.timeline.contextBanner" = "Message context — return to latest to send";
+"chat.timeline.returnToLatest" = "Return to latest";
+"chat.timeline.historyLimit" = "History limit reached (%lld messages). Reopen the channel to return to recent messages.";
+"chat.timeline.updatingReactions" = "Updating reactions…";
+"chat.timeline.noChannelTitle" = "No channel selected";
+"chat.timeline.noChannelDetail" = "Pick a channel from the sidebar.";
+"chat.timeline.messagesLabelChannel" = "Messages in #%@";
+"chat.timeline.messagesLabelDirect" = "Messages in %@";
+"chat.timeline.messagesLabel" = "Messages";
+
+/* Chat: composer */
+"chat.composer.placeholderChannel" = "Message #%@";
+"chat.composer.placeholderDirect" = "Message %@";
+"chat.composer.placeholder" = "Message";
+"chat.composer.editing" = "Editing message";
+"chat.composer.replyingTo" = "Replying to %@";
+"chat.composer.attachmentPreview" = "Attachment";
+"chat.composer.cancelReply" = "Cancel reply";
+"chat.composer.attachHelp" = "Attach files (8 MiB each, 9 MiB total)";
+"chat.composer.attachLabel" = "Attach files";
+"chat.composer.attachHint" = "Opens a file picker for up to 10 files";
+"chat.composer.attachPrompt" = "Attach";
+"chat.composer.createPoll" = "Create poll";
+"chat.composer.fieldHint" = "Return sends, Shift-Return adds a line";
+"chat.composer.gift" = "Send a gift";
+"chat.composer.emoji" = "Emoji and stickers";
+"chat.composer.emojiHint" = "Opens the emoji and sticker picker";
+"chat.composer.sendHelp" = "Send (Return)";
+"chat.composer.sendLabel" = "Send message";
+"chat.composer.sendHint" = "Sends the message and clears the composer";
+"chat.composer.commandFailed" = "The command could not be sent.";
+"chat.composer.preparingAttachments" = "Preparing attachments…";
+"chat.composer.removeAttachment" = "Remove %@";
+"chat.composer.attachmentTooMany" = "Choose at most 10 files.";
+"chat.composer.attachmentTooLarge" = "A file exceeds the 8 MiB limit.";
+"chat.composer.attachmentTotalTooLarge" = "Attachments exceed the 9 MiB draft limit.";
+"chat.composer.attachmentDuplicate" = "That file is already attached.";
+"chat.composer.attachmentUnreadable" = "The file could not be read. Choose a regular file and retry.";
+"chat.composer.ephemeralNotice" = "Only you can see this";
+"chat.composer.dismiss" = "Dismiss";
+"chat.composer.dismissNotice" = "Dismiss command response";
+"chat.composer.slowmode" = "Slowmode: %llds";
+"chat.composer.slowmodeLabel" = "Slowmode";
+"chat.composer.slowmodeRemaining" = "%lld seconds remaining";
+"chat.composer.unavailable" = "%@ — Not available yet";
+"chat.composer.commandLabel" = "Command %1$@, %2$@";
+"chat.composer.mentionSuggestion" = "Mention %@";
+"chat.composer.roleSuggestion" = "Role %@";
+"chat.composer.channelSuggestion" = "Channel %@";
+"chat.composer.emojiSuggestion" = "Emoji %@";
+
+/* Chat: typing indicator */
+"chat.typing.one" = "%@ is typing…";
+"chat.typing.two" = "%1$@ and %2$@ are typing…";
+"chat.typing.several" = "Several people are typing…";
+
+/* Chat: message request bar */
+"chat.request.prompt" = "%@ is not your friend yet. Accept the request to reply, or block them.";
+"chat.request.accept" = "Accept";
+"chat.request.block" = "Block";
+
+/* Chat: channel header pill */
+"chat.header.renameGroup" = "Rename Group…";
+"chat.header.renameGroupTitle" = "Rename Group";
+"chat.header.groupNameField" = "Group name";
+"chat.header.leaveGroup" = "Leave Group";
+"chat.header.follow" = "Follow…";
+"chat.header.leaveGroupTitle" = "Leave this group?";
+"chat.header.leaveGroupDetail" = "You will stop receiving messages from this group.";
+"chat.header.memberCount" = "%lld members";
+
+/* Chat: message row */
+"chat.row.edited" = "Edited";
+"chat.row.editedSuffix" = " (edited)";
+"chat.row.todayAt" = "Today at %@";
+"chat.row.yesterdayAt" = "Yesterday at %@";
+"chat.row.today" = "Today";
+"chat.row.yesterday" = "Yesterday";
+"chat.row.react" = "React";
+"chat.row.createThread" = "Create thread…";
+"chat.row.reply" = "Reply";
+"chat.row.pin" = "Pin Message";
+"chat.row.unpin" = "Unpin Message";
+"chat.row.forward" = "Forward";
+"chat.row.publish" = "Publish";
+"chat.row.alreadyPublished" = "Already published";
+"chat.row.publishHelp" = "Publish to every channel that follows this one";
+"chat.row.edit" = "Edit Message";
+"chat.row.deleteOther" = "Delete another member's message";
+"chat.row.openMenu" = "Opens the message menu";
+"chat.row.botBadge" = "APP";
+"chat.row.clickToSeeAttachment" = "Click to see attachment";
+"chat.row.originalDeleted" = "Original message was deleted";
+"chat.row.originalUnavailable" = "Original message could not be loaded";
+"chat.row.uploadingAttachments" = "Uploading attachments…";
+"chat.row.sendFailed" = "Message failed to send.";
+
+/* Chat: spoken message summary */
+"chat.announcement.replyAttachment" = "Replying to %@, attachment";
+"chat.announcement.replyExcerpt" = "Replying to %1$@: %2$@";
+"chat.announcement.replyDeleted" = "Replying to %@, the original message was deleted";
+"chat.announcement.replyUnavailable" = "Replying to %@, the original message could not be loaded";
+"chat.announcement.reactions.one" = "1 reaction: %@";
+"chat.announcement.reactions.other" = "%1$lld reactions: %2$@";
+"chat.announcement.attachment" = "%1$@ attachment, %2$@";
+"chat.announcement.kind.image" = "Image";
+"chat.announcement.kind.video" = "Video";
+"chat.announcement.kind.audio" = "Audio";
+"chat.announcement.kind.voice" = "Voice message";
+"chat.announcement.kind.file" = "File";
+
+/* Chat: attachments, stickers and reactions */
+"chat.attachment.openImage" = "Open image: %@";
+"chat.attachment.download" = "Download %@";
+"chat.attachment.playVoice" = "Play voice message";
+"chat.attachment.voiceUnsupported" = "Voice message playback is not supported yet";
+"chat.attachment.voiceLabel" = "Voice message, %@";
+"chat.attachment.sticker" = "Sticker %@";
+"chat.attachment.imageFallback" = "image";
+"chat.reaction.label" = "%1$@, %2$lld";
+"chat.reaction.labelMine" = "%1$@, %2$lld, you reacted";
+
+/* Chat: embeds, forwards and components */
+"chat.embed.gif" = "GIF";
+"chat.forward.label" = "Forwarded";
+"chat.component.interactionsUnsupported" = "Interactions are not supported yet";
+
+/* Chat: polls */
+"chat.poll.multipleAnswers" = "Multiple answers";
+"chat.poll.singleAnswer" = "Single answer";
+"chat.poll.layout" = "Poll layout %lld";
+"chat.poll.youVoted" = "You voted";
+"chat.poll.resultsUnavailable" = "Results unavailable";
+"chat.poll.ended" = "Poll ended";
+"chat.poll.expires" = "Expires: %@";
+"chat.poll.vote" = "Vote";
+"chat.poll.withdraw" = "Withdraw vote";
+"chat.poll.end" = "End poll";
+
+/* Sidebar: shared controls */
+"sidebar.common.cancel" = "Cancel";
+"sidebar.common.save" = "Save";
+"sidebar.common.deleteChannel" = "Delete Channel";
+"sidebar.common.thisCannotBeUndone" = "This cannot be undone.";
+
+/* Sidebar: finder field */
+"sidebar.finder.placeholder" = "Find or start a conversation";
+"sidebar.finder.help" = "Quick Switcher (⌘K)";
+"sidebar.finder.hint" = "Opens the quick switcher for people, conversations, servers and channels";
+
+/* Sidebar: categories and channels */
+"sidebar.category.createChannel" = "Create Channel…";
+"sidebar.category.collapsed" = "%@, collapsed";
+"sidebar.category.expanded" = "%@, expanded";
+"sidebar.channel.kind" = "%@ channel";
+"sidebar.channel.unread" = "unread";
+"sidebar.channel.mention.one" = "1 mention";
+"sidebar.channel.mention.other" = "%lld mentions";
+"sidebar.channel.edit" = "Edit Channel…";
+"sidebar.channel.deleteTitle" = "Delete #%@?";
+
+/* Sidebar: direct messages */
+"sidebar.dm.friends" = "Friends";
+"sidebar.dm.memberCount" = "%lld members";
+"sidebar.dm.requestsSection" = "MESSAGE REQUESTS";
+"sidebar.dm.requestsCollapsed" = "Message requests, collapsed";
+"sidebar.dm.requestsExpanded" = "Message requests, expanded";
+
+/* Sidebar: user panel */
+"sidebar.panel.online" = "Online";
+"sidebar.panel.idle" = "Idle";
+"sidebar.panel.dnd" = "Do Not Disturb";
+"sidebar.panel.invisible" = "Invisible";
+"sidebar.panel.setCustomStatus" = "Set Custom Status…";
+"sidebar.panel.clearCustomStatus" = "Clear Custom Status";
+"sidebar.panel.setStatus" = "Set status";
+"sidebar.panel.mute" = "Mute";
+"sidebar.panel.unmute" = "Unmute";
+"sidebar.panel.deafen" = "Deafen";
+"sidebar.panel.undeafen" = "Undeafen";
+"sidebar.panel.settings" = "Settings";
+"sidebar.panel.customStatusTitle" = "Custom Status";
+"sidebar.panel.customStatusField" = "What's happening?";
+
+/* Sidebar: titlebar and server menu */
+"sidebar.title.directMessages" = "Direct Messages";
+"sidebar.title.markRead" = "Mark Channel as Read";
+"sidebar.title.retryMarkRead" = "Retry Mark Channel as Read";
+"sidebar.title.markingRead" = "Marking channel as read…";
+"sidebar.title.markReadAccepted" = "Request sent. Read status may take a moment to update.";
+"sidebar.title.markReadFailed" = "Couldn’t mark channel as read. Try again.";
+"sidebar.title.markAllRead" = "Mark All as Read";
+"sidebar.title.newGroupDM" = "New Group DM…";
+"sidebar.title.onlineCount" = "%lld online";
+"sidebar.title.markScopeRead" = "Mark as Read";
+"sidebar.title.createChannel" = "Create Channel…";
+"sidebar.title.bannedMembers" = "Banned Members…";
+"sidebar.title.auditLog" = "Audit Log…";
+"sidebar.title.automod" = "AutoMod…";
+"sidebar.title.events" = "Events…";
+"sidebar.title.welcomeScreen" = "Welcome Screen…";
+"sidebar.title.roles" = "Roles…";
+"sidebar.title.emoji" = "Emoji…";
+"sidebar.title.stickers" = "Stickers…";
+"sidebar.title.soundboard" = "Soundboard…";
+"sidebar.title.discovery" = "Discovery…";
+"sidebar.title.templates" = "Templates…";
+"sidebar.title.invitePeople" = "Invite People";
+"sidebar.title.notificationSettings" = "Notification Settings";
+"sidebar.title.notAvailableYet" = "Not available yet";
+"sidebar.title.copyServerID" = "Copy Server ID";
+"sidebar.title.leaveServer" = "Leave Server";
+"sidebar.title.dmOptions" = "Direct Message Options";
+"sidebar.title.serverOptions" = "Server Options";
+"sidebar.title.leaveServerTitle" = "Leave this server?";
+"sidebar.title.leaveServerDetail" = "You will stop receiving its messages. You can rejoin with an invite.";
