@@ -44,6 +44,90 @@ final class RowActions {
     var loadProfile: ((Snowflake) async -> UserProfile?)?
 }
 
+/// Spoken form of one message row: author and time, then the body, then reply, edit, reaction
+/// and attachment state. The row hides its own text fragments so VoiceOver reads this once.
+@MainActor
+enum MessageAnnouncement {
+    static func text(for message: Message, names: [Snowflake: String] = [:], calendar: Calendar = .current) -> String {
+        var segments = ["\(names[message.author.id] ?? message.author.displayName), \(timestamp(message.timestamp, calendar: calendar))"]
+        let spokenBody = bodyText(message)
+        if !spokenBody.isEmpty { segments.append(spokenBody) }
+        if let reply = message.reply { segments.append(replyText(reply, names: names)) }
+        if message.editedAt != nil { segments.append("Edited") }
+        let spokenReactions = reactionText(message.reactions)
+        if !spokenReactions.isEmpty { segments.append(spokenReactions) }
+        let spokenAttachments = attachmentText(message.attachments)
+        if !spokenAttachments.isEmpty { segments.append(spokenAttachments) }
+        return segments.joined(separator: ". ")
+    }
+
+    /// The header's timestamp in the same words it shows.
+    static func timestamp(_ date: Date, calendar: Calendar = .current) -> String {
+        let time = date.formatted(date: .omitted, time: .shortened)
+        if calendar.isDateInToday(date) { return "Today at \(time)" }
+        if calendar.isDateInYesterday(date) { return "Yesterday at \(time)" }
+        return date.formatted(date: .numeric, time: .shortened)
+    }
+
+    /// Markdown, mentions and custom emoji resolved to the text a reader would say aloud.
+    static func bodyText(_ message: Message) -> String {
+        guard !message.hideContent, !message.content.isEmpty else { return "" }
+        let mentions = MessageContentRenderer.mentionTable(message)
+        let key = BodyKey(content: message.content, emoji: message.customEmoji, mentions: mentions)
+        if let hit = bodyCache[key] { return hit }
+        let rich = MessageContentRenderer.rich(message.content, mentions, message.customEmoji, .system).presentation(revealed: [])
+        var text = ""
+        for (index, part) in rich.parts.enumerated() {
+            text += String(part.characters)
+            if index < rich.emoji.count { text += rich.emoji[index].name }
+        }
+        let spoken = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if bodyCache.count > 4_000 { bodyCache.removeAll(keepingCapacity: true) }
+        bodyCache[key] = spoken
+        return spoken
+    }
+
+    private struct BodyKey: Hashable {
+        var content: String
+        var emoji: [CustomEmoji]
+        var mentions: [MentionRef]
+    }
+    /// Rows ask for this on every body pass, so the parse is kept out of the scroll path.
+    private static var bodyCache: [BodyKey: String] = [:]
+
+    static func replyText(_ reply: ReplyPreview, names: [Snowflake: String] = [:]) -> String {
+        let author = names[reply.author.id] ?? reply.author.displayName
+        switch reply.state {
+        case .present:
+            guard !(reply.excerpt.isEmpty && reply.hasMedia) else { return "Replying to \(author), attachment" }
+            let excerpt = SpoilerParser.preview(reply.excerpt, mayBeTruncated: true).replacingOccurrences(of: "\n", with: " ")
+            return "Replying to \(author): \(excerpt)"
+        case .deleted: return "Replying to \(author), the original message was deleted"
+        case .unknown: return "Replying to \(author), the original message could not be loaded"
+        }
+    }
+
+    static func reactionText(_ reactions: [Reaction]) -> String {
+        guard !reactions.isEmpty else { return "" }
+        let counts = reactions.map { "\($0.custom?.name ?? $0.emoji) \($0.count)" }
+        return "\(reactions.count == 1 ? "1 reaction" : "\(reactions.count) reactions"): " + counts.joined(separator: ", ")
+    }
+
+    static func attachmentText(_ attachments: [Attachment]) -> String {
+        attachments.map { "\(kindWord($0.kind)) attachment, \($0.filename)" }.joined(separator: ". ")
+    }
+
+    private static func kindWord(_ kind: Attachment.Kind) -> String {
+        switch kind {
+        case .image: "Image"
+        case .video: "Video"
+        case .audio: "Audio"
+        case .voice: "Voice message"
+        case .file: "File"
+        }
+    }
+}
+
 struct MessageRowView: View {
     var item: TimelineItem
     var context: RowContext
@@ -105,11 +189,14 @@ private struct MessageRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            if groupStart, let reply = message.reply { ReplyLine(reply: reply, context: context, avatar: metrics.avatar) }
+            if groupStart, let reply = message.reply {
+                ReplyLine(reply: reply, context: context, avatar: metrics.avatar)
+                    .accessibilityHidden(true)
+            }
             HStack(alignment: .top, spacing: 12) {
                 gutter
                 VStack(alignment: .leading, spacing: 4) {
-                    if groupStart { header }
+                    if groupStart { header.accessibilityHidden(true) }
                     MessageBody(message: message, context: context, actions: actions)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -172,6 +259,13 @@ private struct MessageRow: View {
             }
         }
         .accessibilityElement(children: .contain)
+        .accessibilityLabel(announcement)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint("Opens the message menu")
+    }
+
+    private var announcement: String {
+        MessageAnnouncement.text(for: message, names: context.displayNames)
     }
 
     @ViewBuilder private var gutter: some View {
@@ -186,6 +280,7 @@ private struct MessageRow: View {
                 .frame(width: metrics.avatar, alignment: .trailing)
                 .padding(.top, 3)
                 .opacity(hovering ? 1 : 0)
+                .accessibilityHidden(true)
         }
     }
 
@@ -208,11 +303,7 @@ private struct MessageRow: View {
     }
 
     private var timestampLabel: String {
-        let calendar = Calendar.current
-        let time = message.timestamp.formatted(date: .omitted, time: .shortened)
-        if calendar.isDateInToday(message.timestamp) { return "Today at \(time)" }
-        if calendar.isDateInYesterday(message.timestamp) { return "Yesterday at \(time)" }
-        return message.timestamp.formatted(date: .numeric, time: .shortened)
+        MessageAnnouncement.timestamp(message.timestamp)
     }
 }
 
@@ -285,11 +376,12 @@ private struct MessageBody: View {
             } else {
                 if !message.hideContent && !message.content.isEmpty {
                     if let jumbo = MessageContentRenderer.jumbo(message.content, emoji: message.customEmoji) {
-                        JumboEmoji(items: jumbo)
+                        JumboEmoji(items: jumbo).accessibilityHidden(true)
                     } else {
                         MarkdownBlocks(blocks: MessageContentRenderer.blocks(message.content, mentions: mentions, emoji: message.customEmoji, accent: accent),
                                        lineSpacing: DensityMetrics(context.density).lineSpacing, suffix: editedSuffix, dimmed: message.delivery == .sending)
                             .tint(accent.color)
+                            .accessibilityHidden(true)
                     }
                 }
                 if !message.pendingUploadNames.isEmpty {
