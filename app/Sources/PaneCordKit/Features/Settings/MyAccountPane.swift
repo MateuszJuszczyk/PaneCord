@@ -66,6 +66,15 @@ struct MyAccountPane: View {
     @State private var savingProfile = false
     @State private var savingSettings = false
     @State private var loaded = false
+    @State private var theme = "dark"
+    @State private var locale = ""
+    @State private var compactMessages = false
+    @State private var inlineAttachmentMedia = true
+    @State private var renderEmbeds = true
+    @State private var gifAutoPlay = true
+    @State private var animateEmoji = true
+    @State private var savingPreferences = false
+    @State private var preferencesLoaded = false
 
     var body: some View {
         Form {
@@ -114,6 +123,20 @@ struct MyAccountPane: View {
                         .disabled(savingSettings)
                 }
             }
+            Section("Preferences") {
+                Picker("Theme", selection: $theme) {
+                    Text("Dark").tag("dark")
+                    Text("Light").tag("light")
+                }
+                TextField("Locale", text: $locale)
+                Toggle("Compact messages", isOn: $compactMessages)
+                Toggle("Inline attachment media", isOn: $inlineAttachmentMedia)
+                Toggle("Show embeds", isOn: $renderEmbeds)
+                Toggle("Autoplay GIFs", isOn: $gifAutoPlay)
+                Toggle("Animate emoji", isOn: $animateEmoji)
+                Button(savingPreferences ? "Saving…" : "Save Preferences") { Task { await savePreferences() } }
+                    .disabled(savingPreferences)
+            }
             if let error = model.accountSettingsError {
                 Section {
                     Text(error).font(.caption).foregroundStyle(.secondary)
@@ -137,6 +160,7 @@ struct MyAccountPane: View {
             }
         }
         .task(id: model.currentUser?.id) { load() }
+        .task(id: model.userSettings) { loadPreferences() }
     }
 
     /// The avatar preview follows the typed names until they are saved.
@@ -190,5 +214,33 @@ struct MyAccountPane: View {
         customStatusText = ""
         customStatusEmoji = ""
         await model.updateAccountSettings(AccountSettingsPatch(clearCustomStatus: true))
+    }
+
+    /// Seeds the preference controls once, so a later projection refresh cannot
+    /// overwrite an edit in progress.
+    private func loadPreferences() {
+        guard !preferencesLoaded, let settings = model.userSettings else { return }
+        if let value = settings.theme { theme = value }
+        if let value = settings.locale { locale = value }
+        if let value = settings.messageDisplayCompact { compactMessages = value }
+        if let value = settings.inlineAttachmentMedia { inlineAttachmentMedia = value }
+        if let value = settings.renderEmbeds { renderEmbeds = value }
+        if let value = settings.gifAutoPlay { gifAutoPlay = value }
+        if let value = settings.animateEmoji { animateEmoji = value }
+        preferencesLoaded = true
+    }
+
+    private func savePreferences() async {
+        savingPreferences = true
+        defer { savingPreferences = false }
+        let trimmed = locale.trimmingCharacters(in: .whitespacesAndNewlines)
+        await model.setUserSettings(AccountSettingsPatch(
+            theme: theme,
+            locale: trimmed.isEmpty ? nil : trimmed,
+            messageDisplayCompact: compactMessages,
+            inlineAttachmentMedia: inlineAttachmentMedia,
+            renderEmbeds: renderEmbeds,
+            gifAutoPlay: gifAutoPlay,
+            animateEmoji: animateEmoji))
     }
 }

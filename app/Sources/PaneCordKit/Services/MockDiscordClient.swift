@@ -107,6 +107,16 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     }
     /// The settings the mock has been told about, so a round-trip is observable.
     public func mockAccountSettings() -> AccountSettingsPatch { accountSettings }
+    /// The same preferences as the projection reports them, so a write is observable
+    /// through the path the app reads.
+    public func userSettings() async -> UserSettings? {
+        UserSettings(theme: accountSettings.theme, locale: accountSettings.locale,
+                     messageDisplayCompact: accountSettings.messageDisplayCompact,
+                     inlineAttachmentMedia: accountSettings.inlineAttachmentMedia,
+                     renderEmbeds: accountSettings.renderEmbeds,
+                     gifAutoPlay: accountSettings.gifAutoPlay,
+                     animateEmoji: accountSettings.animateEmoji)
+    }
     public func guilds() async throws -> [GuildNode] { try await delay(); return world.nodes }
 
     public func channels(guild: Snowflake) async throws -> [Channel] {

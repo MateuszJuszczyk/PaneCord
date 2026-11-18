@@ -61,6 +61,8 @@ public final class AppModel {
     public private(set) var memberLoadError: String?
     /// The last profile or account-settings failure, cleared by the next success.
     public private(set) var accountSettingsError: String?
+    /// The account preferences the core projects, or nil before the first read.
+    public private(set) var userSettings: UserSettings?
     /// Pinned message ids per channel, as last read from the service or confirmed by a mutation.
     public private(set) var pinnedMessageIDs: [Snowflake: Set<Snowflake>] = [:]
     /// The last pin or unpin failure, cleared by the next success.
@@ -358,10 +360,12 @@ public final class AppModel {
                 let user = try await service.currentUser()
                 let guilds = try await service.guilds()
                 let privateList = try await service.privateChannels()
+                let settings = await service.userSettings()
                 guard accountGeneration == accountRefreshGeneration else { continue bootstrapLoop }
                 currentUser = user
                 guildNodes = guilds
                 privateChannels = privateList
+                if let settings { userSettings = settings }
                 await refreshReadStates(ids: Set(privateChannels.map(\.id)))
                 for guild in guildNodes.flatMap(\.allGuilds) where !service.loadsChannelsOnDemand {
                     let policy = await service.channelVisibilities(guild: guild.id)
@@ -403,6 +407,7 @@ public final class AppModel {
         if let user = presentation.user { currentUser = user }
         guildNodes = presentation.guilds
         privateChannels = presentation.privateChannels
+        if let settings = await service.userSettings(), accountRefreshGeneration == generation { userSettings = settings }
         await refreshReadStates(ids: Set(privateChannels.map(\.id)))
         let ids = Set(timelines.values.flatMap { $0.messages.map { $0.author.id } })
         let users = await service.knownUsers(ids: Array(ids))
@@ -1882,6 +1887,19 @@ public final class AppModel {
         do {
             try await service.modifyUserSettings(patch)
             currentUser = try await service.currentUser()
+            accountSettingsError = nil
+        } catch {
+            accountSettingsError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// Write the supplied preferences, then fold the projection back so the pane shows
+    /// what the core stored. A service without a projection keeps the patch locally.
+    public func setUserSettings(_ patch: AccountSettingsPatch) async {
+        do {
+            try await service.modifyUserSettings(patch)
+            let projected = await service.userSettings()
+            userSettings = projected ?? (userSettings ?? UserSettings()).merging(patch)
             accountSettingsError = nil
         } catch {
             accountSettingsError = ServiceErrorMessage.text(error)

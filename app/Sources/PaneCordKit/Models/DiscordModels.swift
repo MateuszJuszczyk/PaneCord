@@ -87,6 +87,43 @@ public struct AccountSettingsPatch: Equatable, Sendable {
     }
 }
 
+/// The account preferences the core projects. A nil field means the core has not
+/// reported that preference, so its control keeps its default.
+public struct UserSettings: Equatable, Sendable {
+    public var theme: String?
+    public var locale: String?
+    public var messageDisplayCompact: Bool?
+    public var inlineAttachmentMedia: Bool?
+    public var renderEmbeds: Bool?
+    public var gifAutoPlay: Bool?
+    public var animateEmoji: Bool?
+
+    public init(theme: String? = nil, locale: String? = nil, messageDisplayCompact: Bool? = nil,
+                inlineAttachmentMedia: Bool? = nil, renderEmbeds: Bool? = nil,
+                gifAutoPlay: Bool? = nil, animateEmoji: Bool? = nil) {
+        self.theme = theme; self.locale = locale
+        self.messageDisplayCompact = messageDisplayCompact
+        self.inlineAttachmentMedia = inlineAttachmentMedia
+        self.renderEmbeds = renderEmbeds
+        self.gifAutoPlay = gifAutoPlay
+        self.animateEmoji = animateEmoji
+    }
+
+    /// These preferences with the supplied patch folded in, so a service without a
+    /// projection still shows the write.
+    public func merging(_ patch: AccountSettingsPatch) -> UserSettings {
+        var result = self
+        if let theme = patch.theme { result.theme = theme }
+        if let locale = patch.locale { result.locale = locale }
+        if let value = patch.messageDisplayCompact { result.messageDisplayCompact = value }
+        if let value = patch.inlineAttachmentMedia { result.inlineAttachmentMedia = value }
+        if let value = patch.renderEmbeds { result.renderEmbeds = value }
+        if let value = patch.gifAutoPlay { result.gifAutoPlay = value }
+        if let value = patch.animateEmoji { result.animateEmoji = value }
+        return result
+    }
+}
+
 public struct User: Identifiable, Hashable, Sendable {
     public let id: Snowflake
     public var username: String
