@@ -1133,9 +1133,14 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         let banned = world.users.filter { $0.id % 11 == 0 }.prefix(max(0, limit))
         return banned.map { GuildBan(user: $0, reason: $0.id % 22 == 0 ? "Repeated spam" : nil) }
     }
-    public func guildAuditLog(guild: Snowflake, limit: Int, before: Snowflake?) async throws -> AuditLogPage {
+    public func guildAuditLog(guild: Snowflake, limit: Int, filter: AuditLogFilter) async throws -> AuditLogPage {
         try await delay()
         guard guild != 0 else { throw DiscordServiceError.unknownChannel }
+        if let user = filter.userID, user == 0 { throw DiscordServiceError.unknownChannel }
+        if let action = filter.actionType, action == 0 || action > 1000 {
+            throw DiscordServiceError.unknownChannel
+        }
+        if filter.before == 0 || filter.after == 0 { throw DiscordServiceError.unknownChannel }
         let actors = world.users.filter { $0.id % 7 == 0 }
         guard !actors.isEmpty else { return AuditLogPage(entries: [], users: []) }
         let channel = world.channels[guild]?.first { $0.kind == .text }?.id ?? 0
@@ -1154,10 +1159,20 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
             (80, [], nil),
         ]
         let count = min(max(0, limit), 24)
-        let entries = (0..<count).map { index -> AuditLogEntry in
+        // The actor and action filters narrow the seeds before the page is cut, so a
+        // filtered page is shorter rather than padded with entries that do not match.
+        let matching = (0..<count).filter { index in
+            if let user = filter.userID, actors[index % actors.count].id != user { return false }
+            if let action = filter.actionType, UInt64(seeds[index % seeds.count].action) != action {
+                return false
+            }
+            return true
+        }
+        let entries = matching.map { index -> AuditLogEntry in
             let actor = actors[index % actors.count]
             let seed = seeds[index % seeds.count]
-            let id = before.map { $0 > UInt64(index + 1) ? $0 - UInt64(index + 1) : 0 } ?? (9_000_000_000_000_000 - UInt64(index))
+            let id = filter.before.map { $0 > UInt64(index + 1) ? $0 - UInt64(index + 1) : 0 }
+                ?? (9_000_000_000_000_000 - UInt64(index))
             return AuditLogEntry(id: id, actionType: seed.action,
                                  userID: actor.id,
                                  targetID: index % 3 == 0 ? String(actor.id) : nil,
@@ -1165,7 +1180,10 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
                                  changes: seed.changes,
                                  options: seed.options)
         }
-        return AuditLogPage(entries: entries, users: actors)
+        // `after` keeps only the entries newer than the cursor, which is the opposite end
+        // of the page from `before`.
+        let visible = filter.after.map { cursor in entries.filter { $0.id > cursor } } ?? entries
+        return AuditLogPage(entries: visible, users: actors)
     }
     /// Role mutations layered over the seeded world, so a create, edit, delete or
     /// reorder stays observable through `guildRoles`.

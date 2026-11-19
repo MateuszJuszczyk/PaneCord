@@ -15,7 +15,7 @@ import PaneCordCore
         let model = AppModel(service: MockDiscordClient(), persistsAppearance: false)
         await model.bootstrap()
         let guild = try #require(guild(model))
-        let page = try await model.service.guildAuditLog(guild: guild, limit: 100, before: nil)
+        let page = try await model.service.guildAuditLog(guild: guild, limit: 100, filter: AuditLogFilter())
         let changes = page.entries.flatMap(\.changes)
         #expect(changes.contains { $0.key == "color" && $0.oldValue == "0" && $0.newValue == "3447003" })
         #expect(changes.contains { $0.key == "name" && $0.oldValue == "general" && $0.newValue == "welcome" })
@@ -83,7 +83,7 @@ import PaneCordCore
         let model = AppModel(service: MockDiscordClient(), persistsAppearance: false)
         await model.bootstrap()
         let guild = try #require(guild(model))
-        let page = try await model.service.guildAuditLog(guild: guild, limit: 100, before: nil)
+        let page = try await model.service.guildAuditLog(guild: guild, limit: 100, filter: AuditLogFilter())
         #expect(page.entries.contains { $0.changes.isEmpty && $0.options == nil })
     }
 }

@@ -466,6 +466,24 @@ where
         .collect())
 }
 
+/// The audit log's server-side filters. Every field is optional, and an absent one is
+/// left out of the query rather than sent empty. `before` and `after` may both be set,
+/// which asks for the entries between the two ids.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AuditLogFilter {
+    /// Only entries whose actor is this user.
+    pub user_id: Option<u64>,
+    /// Only entries of this action type.
+    pub action_type: Option<u16>,
+    /// Entries older than this entry id.
+    pub before: Option<u64>,
+    /// Entries newer than this entry id.
+    pub after: Option<u64>,
+}
+/// Discord's highest audit log action type. The bound only rejects a value no action can
+/// carry, so a new action type does not need a code change here.
+pub const MAX_AUDIT_ACTION_TYPE: u16 = 1000;
+
 /// One page of the audit log plus the users it references.
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct AuditLogPage {
@@ -3126,16 +3144,38 @@ impl HttpClient {
         &self,
         guild: u64,
         limit: u32,
-        before: Option<u64>,
+        filter: &AuditLogFilter,
     ) -> Result<AuditLogPage, Error> {
         validate_id(guild)?;
         if !(1..=100).contains(&limit) {
             return Err(Error::InvalidLimit);
         }
-        let mut path = format!("/guilds/{guild}/audit-logs?limit={limit}");
-        if let Some(before) = before {
+        if let Some(user) = filter.user_id {
+            validate_id(user)?;
+        }
+        if let Some(action) = filter.action_type
+            && !(1..=MAX_AUDIT_ACTION_TYPE).contains(&action)
+        {
+            return Err(Error::InvalidLimit);
+        }
+        if let Some(before) = filter.before {
             validate_id(before)?;
+        }
+        if let Some(after) = filter.after {
+            validate_id(after)?;
+        }
+        let mut path = format!("/guilds/{guild}/audit-logs?limit={limit}");
+        if let Some(user) = filter.user_id {
+            path.push_str(&format!("&user_id={user}"));
+        }
+        if let Some(action) = filter.action_type {
+            path.push_str(&format!("&action_type={action}"));
+        }
+        if let Some(before) = filter.before {
             path.push_str(&format!("&before={before}"));
+        }
+        if let Some(after) = filter.after {
+            path.push_str(&format!("&after={after}"));
         }
         self.request("GET", path, None).await
     }
@@ -9434,7 +9474,17 @@ mod protection_tests {
             "webhooks":[],"integrations":[],"threads":[]
         });
         let (client, fake) = client(vec![response(200, page, &[])]);
-        let log = client.guild_audit_log(5, 50, Some(901)).await.unwrap();
+        let log = client
+            .guild_audit_log(
+                5,
+                50,
+                &AuditLogFilter {
+                    before: Some(901),
+                    ..AuditLogFilter::default()
+                },
+            )
+            .await
+            .unwrap();
         assert_eq!(log.audit_log_entries.len(), 2);
         assert_eq!(log.audit_log_entries[0].action_type, 20);
         assert_eq!(log.audit_log_entries[0].user_id.map(|id| id.0), Some(2));
@@ -9449,22 +9499,97 @@ mod protection_tests {
                 "https://discord.com/api/v9/guilds/5/audit-logs?limit=50&before=901"
             );
         }
+        let none = AuditLogFilter::default();
         assert!(matches!(
-            client.guild_audit_log(5, 0, None).await,
+            client.guild_audit_log(5, 0, &none).await,
             Err(Error::InvalidLimit)
         ));
         assert!(matches!(
-            client.guild_audit_log(5, 101, None).await,
+            client.guild_audit_log(5, 101, &none).await,
             Err(Error::InvalidLimit)
         ));
         assert!(matches!(
-            client.guild_audit_log(0, 50, None).await,
+            client.guild_audit_log(0, 50, &none).await,
             Err(Error::InvalidId)
         ));
         assert!(matches!(
-            client.guild_audit_log(5, 50, Some(0)).await,
+            client
+                .guild_audit_log(
+                    5,
+                    50,
+                    &AuditLogFilter {
+                        before: Some(0),
+                        ..AuditLogFilter::default()
+                    }
+                )
+                .await,
             Err(Error::InvalidId)
         ));
+    }
+
+    #[tokio::test]
+    async fn audit_log_encodes_every_filter_and_omits_absent_ones() {
+        let page =
+            json!({"audit_log_entries":[],"users":[],"webhooks":[],"integrations":[],"threads":[]});
+        let (client, fake) = client(vec![
+            response(200, page.clone(), &[]),
+            response(200, page, &[]),
+        ]);
+        client
+            .guild_audit_log(
+                5,
+                25,
+                &AuditLogFilter {
+                    user_id: Some(2),
+                    action_type: Some(72),
+                    before: Some(900),
+                    after: Some(800),
+                },
+            )
+            .await
+            .unwrap();
+        client
+            .guild_audit_log(5, 25, &AuditLogFilter::default())
+            .await
+            .unwrap();
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(
+            requests[0].1.url,
+            "https://discord.com/api/v9/guilds/5/audit-logs?limit=25&user_id=2&action_type=72&before=900&after=800"
+        );
+        assert_eq!(
+            requests[1].1.url,
+            "https://discord.com/api/v9/guilds/5/audit-logs?limit=25"
+        );
+    }
+
+    #[tokio::test]
+    async fn audit_log_rejects_an_impossible_filter_before_transport() {
+        let (client, fake) = client(vec![]);
+        for filter in [
+            AuditLogFilter {
+                user_id: Some(0),
+                ..AuditLogFilter::default()
+            },
+            AuditLogFilter {
+                action_type: Some(0),
+                ..AuditLogFilter::default()
+            },
+            AuditLogFilter {
+                action_type: Some(MAX_AUDIT_ACTION_TYPE + 1),
+                ..AuditLogFilter::default()
+            },
+            AuditLogFilter {
+                after: Some(0),
+                ..AuditLogFilter::default()
+            },
+        ] {
+            assert!(matches!(
+                client.guild_audit_log(5, 50, &filter).await,
+                Err(Error::InvalidId) | Err(Error::InvalidLimit)
+            ));
+        }
+        assert!(fake.requests.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -9485,7 +9610,10 @@ mod protection_tests {
             "users":[]
         });
         let (client, _fake) = client(vec![response(200, page, &[])]);
-        let log = client.guild_audit_log(5, 50, None).await.unwrap();
+        let log = client
+            .guild_audit_log(5, 50, &AuditLogFilter::default())
+            .await
+            .unwrap();
         let changed = &log.audit_log_entries[0];
         assert_eq!(changed.changes.len(), 3);
         assert_eq!(changed.changes[0].key, "name");
@@ -9519,7 +9647,10 @@ mod protection_tests {
             "users":[]
         });
         let (client, _fake) = client(vec![response(200, page, &[])]);
-        let log = client.guild_audit_log(5, 50, None).await.unwrap();
+        let log = client
+            .guild_audit_log(5, 50, &AuditLogFilter::default())
+            .await
+            .unwrap();
         assert_eq!(log.audit_log_entries.len(), 2);
         assert_eq!(log.audit_log_entries[0].changes.len(), 1);
         assert_eq!(log.audit_log_entries[0].changes[0].key, "name");

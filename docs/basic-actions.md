@@ -212,6 +212,37 @@ them.
 Offline tests cover the AppModel calls and the fixture service counters. Live
 permission behavior and visuals remain unverified.
 
+### Audit log filters (2026-11-18)
+
+`guild_audit_log` takes an `AuditLogFilter` instead of a bare `before` cursor:
+
+```rust
+pub struct AuditLogFilter {
+    pub user_id: Option<u64>,
+    pub action_type: Option<u16>,
+    pub before: Option<u64>,
+    pub after: Option<u64>,
+}
+pub const MAX_AUDIT_ACTION_TYPE: u16 = 1000;
+```
+
+An absent field is left out of the query rather than sent empty, and the parameters are
+appended in the order `user_id`, `action_type`, `before`, `after`. `before` and `after` may
+both be set, which asks for the entries between the two ids. Validation runs before the
+transport: a zero `user_id`, `before` or `after` is `Error::InvalidId`, and an
+`action_type` outside `1..=MAX_AUDIT_ACTION_TYPE` is `Error::InvalidLimit`. The bound only
+rejects a value no action can carry, so a new action type needs no code change.
+
+`pc-ffi` mirrors it as `AuditLogFilterView`, and the app's `AuditLogFilter` carries
+`userID`, `actionType`, `before` and `after` with `isEmpty` and `paging(before:)`, which
+keeps the actor and action while moving the cursor. The viewer gained a filter row above
+the list: an actor menu built from the users the log reported, an action menu built from
+the action types the viewer can name, and a **Clear Filters** button that appears only
+while something is filtered. Both filters are server-side, so changing one reloads the
+first page rather than narrowing what is already on screen. The mock honours the actor and
+action filters before cutting the page and applies `after` as a lower bound on the entry
+id. The filter row has not been checked visually.
+
 ## Voice moderation, mute windows and the unread divider (2026-11-17)
 
 `pc-http::set_member_voice_state` sends `PATCH /guilds/{guild}/members/{user}` with

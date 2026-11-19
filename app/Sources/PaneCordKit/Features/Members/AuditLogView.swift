@@ -13,6 +13,7 @@ struct AuditLogView: View {
     @State private var loadingMore = false
     @State private var error: String?
     @State private var retry = 0
+    @State private var filter = AuditLogFilter()
 
     private static let pageSize = 100
 
@@ -23,6 +24,7 @@ struct AuditLogView: View {
                 Spacer()
                 Button(LocalizedString.string("members.audit.done")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
+            filterRow
             Divider()
             if loading {
                 ProgressView(LocalizedString.string("members.audit.loading")).frame(maxWidth: .infinity, alignment: .center)
@@ -55,7 +57,65 @@ struct AuditLogView: View {
         .padding(16)
         .frame(width: 460)
         .task(id: retry) { await load() }
+        .onChange(of: filter) { _, _ in Task { await load() } }
     }
+
+    /// Actor and action filters. Both are server-side, so changing one reloads the first
+    /// page rather than narrowing what is already on screen.
+    private var filterRow: some View {
+        HStack(spacing: 8) {
+            Menu {
+                Button(LocalizedString.string("members.audit.filter.anyActor")) {
+                    filter.userID = nil
+                }
+                Divider()
+                ForEach(actors, id: \.id) { user in
+                    Button(user.displayName) { filter.userID = user.id }
+                }
+            } label: {
+                Text(filter.userID.flatMap { id in actors.first { $0.id == id }?.displayName }
+                     ?? LocalizedString.string("members.audit.filter.anyActor"))
+            }
+            .menuStyle(.borderlessButton)
+            .controlSize(.small)
+            .frame(maxWidth: 150)
+            .accessibilityLabel(LocalizedString.string("members.audit.filter.actor"))
+
+            Menu {
+                Button(LocalizedString.string("members.audit.filter.anyAction")) {
+                    filter.actionType = nil
+                }
+                Divider()
+                ForEach(Self.filterableActions, id: \.self) { action in
+                    Button(Self.actionName(action)) { filter.actionType = action }
+                }
+            } label: {
+                Text(filter.actionType.map(Self.actionName)
+                     ?? LocalizedString.string("members.audit.filter.anyAction"))
+            }
+            .menuStyle(.borderlessButton)
+            .controlSize(.small)
+            .frame(maxWidth: 170)
+            .accessibilityLabel(LocalizedString.string("members.audit.filter.action"))
+
+            if !filter.isEmpty {
+                Button(LocalizedString.string("members.audit.filter.clear")) { filter = AuditLogFilter() }
+                    .controlSize(.small)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    /// The actors the log has reported, so the menu offers people who actually appear.
+    private var actors: [User] {
+        users.values.sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
+    }
+
+    /// The action types the viewer can name, so the menu never offers a raw number.
+    static let filterableActions: [UInt64] = [
+        1, 10, 11, 12, 13, 14, 15, 20, 21, 22, 23, 24, 25, 26, 27, 28, 30, 31, 32,
+        40, 41, 42, 50, 51, 52, 60, 61, 62, 72, 73, 74, 75, 80, 81, 82, 83, 84, 85,
+    ]
 
     private func row(_ entry: AuditLogEntry) -> some View {
         HStack(alignment: .top, spacing: 8) {
@@ -163,7 +223,7 @@ struct AuditLogView: View {
         loading = true
         error = nil
         do {
-            let page = try await model.service.guildAuditLog(guild: guild, limit: Self.pageSize, before: nil)
+            let page = try await model.service.guildAuditLog(guild: guild, limit: Self.pageSize, filter: filter)
             entries = page.entries
             users = Dictionary(page.users.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         } catch {
@@ -180,7 +240,8 @@ struct AuditLogView: View {
         error = nil
         Task {
             do {
-                let page = try await model.service.guildAuditLog(guild: guild, limit: Self.pageSize, before: last)
+                let page = try await model.service.guildAuditLog(
+                    guild: guild, limit: Self.pageSize, filter: filter.paging(before: last))
                 let known = Set(entries.map(\.id))
                 entries += page.entries.filter { !known.contains($0.id) }
                 for user in page.users { users[user.id] = user }

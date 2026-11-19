@@ -737,6 +737,12 @@
 "members.audit.loadMore" = "Wczytaj więcej";
 "members.audit.reason" = "Powód: %@";
 "members.audit.unknownUser" = "Nieznany użytkownik";
+"members.audit.filter.actor" = "Autor";
+"members.audit.filter.action" = "Czynność";
+"members.audit.filter.anyActor" = "Ktokolwiek";
+"members.audit.filter.anyAction" = "Dowolna czynność";
+"members.audit.filter.clear" = "Wyczyść filtry";
+"members.audit.filter.active" = "Filtrowane";
 "members.audit.actorTarget" = "%1$@ → %2$@";
 "members.audit.missingValue" = "—";
 "members.audit.changeArrow" = "→";

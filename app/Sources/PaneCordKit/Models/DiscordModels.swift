@@ -558,6 +558,29 @@ public struct AuditLogEntry: Identifiable, Hashable, Sendable {
     }
 }
 
+/// The audit log's server-side filters. Every field is optional and an absent one is left
+/// out of the query rather than sent empty. `before` with `after` asks for the entries
+/// between the two ids.
+public struct AuditLogFilter: Hashable, Sendable {
+    public var userID: Snowflake?
+    public var actionType: UInt64?
+    public var before: Snowflake?
+    public var after: Snowflake?
+    public init(userID: Snowflake? = nil, actionType: UInt64? = nil,
+                before: Snowflake? = nil, after: Snowflake? = nil) {
+        self.userID = userID; self.actionType = actionType
+        self.before = before; self.after = after
+    }
+    /// True when nothing is filtered, so the viewer can say so instead of implying a filter.
+    public var isEmpty: Bool {
+        userID == nil && actionType == nil && before == nil && after == nil
+    }
+    /// The same filter with a different page cursor, keeping the actor and action.
+    public func paging(before: Snowflake?) -> AuditLogFilter {
+        AuditLogFilter(userID: userID, actionType: actionType, before: before, after: after)
+    }
+}
+
 /// One page of the audit log plus the users it references.
 public struct AuditLogPage: Hashable, Sendable {
     public var entries: [AuditLogEntry]

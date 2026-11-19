@@ -14,7 +14,7 @@ import Testing
         let model = AppModel(service: MockDiscordClient(), persistsAppearance: false)
         await model.bootstrap()
         let guild = try #require(guild(model))
-        let page = try await model.service.guildAuditLog(guild: guild, limit: 100, before: nil)
+        let page = try await model.service.guildAuditLog(guild: guild, limit: 100, filter: AuditLogFilter())
         #expect(!page.entries.isEmpty)
         #expect(page.entries.count <= 100)
         #expect(!page.users.isEmpty)
@@ -27,7 +27,7 @@ import Testing
         let model = AppModel(service: MockDiscordClient(), persistsAppearance: false)
         await model.bootstrap()
         let guild = try #require(guild(model))
-        let page = try await model.service.guildAuditLog(guild: guild, limit: 3, before: nil)
+        let page = try await model.service.guildAuditLog(guild: guild, limit: 3, filter: AuditLogFilter())
         #expect(page.entries.count == 3)
     }
 
@@ -35,19 +35,80 @@ import Testing
         let model = AppModel(service: MockDiscordClient(), persistsAppearance: false)
         await model.bootstrap()
         let guild = try #require(guild(model))
-        let first = try await model.service.guildAuditLog(guild: guild, limit: 5, before: nil)
+        let first = try await model.service.guildAuditLog(guild: guild, limit: 5, filter: AuditLogFilter())
         let last = try #require(first.entries.last?.id)
-        let second = try await model.service.guildAuditLog(guild: guild, limit: 5, before: last)
+        let second = try await model.service.guildAuditLog(guild: guild, limit: 5, filter: AuditLogFilter(before: last))
         #expect(!second.entries.isEmpty)
         #expect(second.entries.allSatisfy { $0.id < last })
         #expect(Set(first.entries.map(\.id)).isDisjoint(with: Set(second.entries.map(\.id))))
+    }
+
+    @Test func theActorFilterNarrowsThePage() async throws {
+        let model = AppModel(service: MockDiscordClient(), persistsAppearance: false)
+        await model.bootstrap()
+        let guild = try #require(guild(model))
+        let all = try await model.service.guildAuditLog(guild: guild, limit: 24, filter: AuditLogFilter())
+        let actor = try #require(all.entries.first?.userID)
+        let filtered = try await model.service.guildAuditLog(
+            guild: guild, limit: 24, filter: AuditLogFilter(userID: actor))
+        #expect(!filtered.entries.isEmpty)
+        #expect(filtered.entries.allSatisfy { $0.userID == actor })
+        #expect(filtered.entries.count <= all.entries.count)
+    }
+
+    @Test func theActionFilterNarrowsThePage() async throws {
+        let model = AppModel(service: MockDiscordClient(), persistsAppearance: false)
+        await model.bootstrap()
+        let guild = try #require(guild(model))
+        let filtered = try await model.service.guildAuditLog(
+            guild: guild, limit: 24, filter: AuditLogFilter(actionType: 25))
+        #expect(!filtered.entries.isEmpty)
+        #expect(filtered.entries.allSatisfy { $0.actionType == 25 })
+    }
+
+    @Test func theAfterCursorKeepsOnlyNewerEntries() async throws {
+        let model = AppModel(service: MockDiscordClient(), persistsAppearance: false)
+        await model.bootstrap()
+        let guild = try #require(guild(model))
+        let all = try await model.service.guildAuditLog(guild: guild, limit: 10, filter: AuditLogFilter())
+        let cursor = try #require(all.entries.dropFirst(3).first?.id)
+        let newer = try await model.service.guildAuditLog(
+            guild: guild, limit: 10, filter: AuditLogFilter(after: cursor))
+        #expect(!newer.entries.isEmpty)
+        #expect(newer.entries.allSatisfy { $0.id > cursor })
+        #expect(newer.entries.count < all.entries.count)
+    }
+
+    @Test func anImpossibleFilterIsRejected() async {
+        let model = AppModel(service: MockDiscordClient(), persistsAppearance: false)
+        await model.bootstrap()
+        for filter in [AuditLogFilter(userID: 0), AuditLogFilter(actionType: 0),
+                       AuditLogFilter(actionType: 1001), AuditLogFilter(before: 0),
+                       AuditLogFilter(after: 0)] {
+            await #expect(throws: DiscordServiceError.self) {
+                _ = try await model.service.guildAuditLog(guild: 1, limit: 10, filter: filter)
+            }
+        }
+    }
+
+    @Test func theFilterKnowsWhenItIsEmptyAndKeepsItsCursor() {
+        #expect(AuditLogFilter().isEmpty)
+        #expect(!AuditLogFilter(userID: 2).isEmpty)
+        #expect(!AuditLogFilter(actionType: 25).isEmpty)
+        #expect(!AuditLogFilter(before: 9).isEmpty)
+        #expect(!AuditLogFilter(after: 9).isEmpty)
+        let paged = AuditLogFilter(userID: 2, actionType: 25, after: 7).paging(before: 900)
+        #expect(paged.userID == 2)
+        #expect(paged.actionType == 25)
+        #expect(paged.after == 7)
+        #expect(paged.before == 900)
     }
 
     @Test func unknownGuildIsRejected() async {
         let model = AppModel(service: MockDiscordClient(), persistsAppearance: false)
         await model.bootstrap()
         await #expect(throws: DiscordServiceError.self) {
-            _ = try await model.service.guildAuditLog(guild: 0, limit: 100, before: nil)
+            _ = try await model.service.guildAuditLog(guild: 0, limit: 100, filter: AuditLogFilter())
         }
     }
 

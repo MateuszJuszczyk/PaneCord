@@ -3682,18 +3682,18 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
-    /// One page of the guild audit log, newest first. `before` is the last entry ID
-    /// of the previous page.
+    /// One page of the guild audit log, newest first. Every filter is optional; `before`
+    /// is the last entry ID of the previous page.
     pub async fn guild_audit_log(
         &self,
         guild: u64,
         limit: u32,
-        before: Option<u64>,
+        filter: AuditLogFilterView,
     ) -> Result<AuditLogPageView, CoreError> {
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
         rt().spawn(async move {
-            rest.guild_audit_log(guild, limit, before)
+            rest.guild_audit_log(guild, limit, &filter.into())
                 .await
                 .map(|page| AuditLogPageView {
                     entries: page
@@ -5604,6 +5604,25 @@ pub(crate) fn project_audit_log_entry(entry: pc_http::AuditLogEntry) -> AuditLog
             })
             .collect(),
         options: entry.options.as_ref().and_then(audit_log_value_text),
+    }
+}
+/// The audit log's server-side filters. An absent field is left out of the query rather
+/// than sent empty, and `before` with `after` asks for the entries between the two ids.
+#[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Record)]
+pub struct AuditLogFilterView {
+    pub user_id: Option<u64>,
+    pub action_type: Option<u16>,
+    pub before: Option<u64>,
+    pub after: Option<u64>,
+}
+impl From<AuditLogFilterView> for pc_http::AuditLogFilter {
+    fn from(view: AuditLogFilterView) -> Self {
+        Self {
+            user_id: view.user_id,
+            action_type: view.action_type,
+            before: view.before,
+            after: view.after,
+        }
     }
 }
 #[derive(Clone, uniffi::Record)]
@@ -10489,9 +10508,34 @@ mod tests {
         (client, http)
     }
     #[tokio::test]
+    async fn audit_log_filters_reach_the_wire_through_the_bridge() {
+        let (client, http) = audit_log_client();
+        client
+            .guild_audit_log(
+                5,
+                25,
+                AuditLogFilterView {
+                    user_id: Some(2),
+                    action_type: Some(72),
+                    before: Some(900),
+                    after: Some(800),
+                },
+            )
+            .await
+            .unwrap();
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/guilds/5/audit-logs?limit=25&user_id=2&action_type=72&before=900&after=800"
+        );
+    }
+    #[tokio::test]
     async fn guild_audit_log_projects_changes_and_options_as_text() {
         let (client, http) = audit_log_client();
-        let page = client.guild_audit_log(5, 50, None).await.unwrap();
+        let page = client
+            .guild_audit_log(5, 50, AuditLogFilterView::default())
+            .await
+            .unwrap();
         assert_eq!(page.entries.len(), 1);
         let entry = &page.entries[0];
         assert_eq!(entry.id, 900);

@@ -756,6 +756,12 @@
 "members.audit.loadMore" = "Mehr laden";
 "members.audit.reason" = "Grund: %@";
 "members.audit.unknownUser" = "Unbekannter Benutzer";
+"members.audit.filter.actor" = "Akteur";
+"members.audit.filter.action" = "Aktion";
+"members.audit.filter.anyActor" = "Beliebig";
+"members.audit.filter.anyAction" = "Jede Aktion";
+"members.audit.filter.clear" = "Filter löschen";
+"members.audit.filter.active" = "Gefiltert";
 "members.audit.actorTarget" = "%1$@ → %2$@";
 "members.audit.missingValue" = "—";
 "members.audit.changeArrow" = "→";

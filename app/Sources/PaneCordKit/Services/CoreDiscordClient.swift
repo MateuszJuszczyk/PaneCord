@@ -885,9 +885,12 @@ extension CoreDiscordClient {
         let bans = try await client.guildBans(guild: guild, limit: UInt32(clamping: limit), before: before)
         return bans.map { GuildBan(user: Self.user($0.user), reason: $0.reason) }
     }
-    public func guildAuditLog(guild: Snowflake, limit: Int, before: Snowflake?) async throws -> AuditLogPage {
+    public func guildAuditLog(guild: Snowflake, limit: Int, filter: AuditLogFilter) async throws -> AuditLogPage {
         guard guild != 0 else { throw DiscordServiceError.unknownChannel }
-        let page = try await client.guildAuditLog(guild: guild, limit: UInt32(clamping: limit), before: before)
+        let page = try await client.guildAuditLog(
+            guild: guild, limit: UInt32(clamping: limit),
+            filter: AuditLogFilterView(userId: filter.userID, actionType: filter.actionType.map(UInt16.init(clamping:)),
+                                       before: filter.before, after: filter.after))
         return AuditLogPage(entries: page.entries.map(Self.auditLogEntry),
                             users: page.users.map(Self.user))
     }

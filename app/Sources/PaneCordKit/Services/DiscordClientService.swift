@@ -133,7 +133,7 @@ public protocol DiscordClientService: Sendable {
     /// One page of guild bans, newest first. `before` is the last user ID of the previous page.
     func guildBans(guild: Snowflake, limit: Int, before: Snowflake?) async throws -> [GuildBan]
     /// One page of the guild audit log, newest first. `before` is the last entry ID of the previous page.
-    func guildAuditLog(guild: Snowflake, limit: Int, before: Snowflake?) async throws -> AuditLogPage
+    func guildAuditLog(guild: Snowflake, limit: Int, filter: AuditLogFilter) async throws -> AuditLogPage
     /// Create one guild role. Every field is optional.
     func createGuildRole(guild: Snowflake, name: String?, color: UInt32?, hoist: Bool?, mentionable: Bool?) async throws -> Role
     /// Modify one guild role. At least one field must be set.
@@ -559,7 +559,7 @@ public extension DiscordClientService {
     func banGuildMember(guild: Snowflake, user: Snowflake, deleteMessageSeconds: Int?) async throws { throw MessageSearchError.notImplemented }
     func unbanGuildMember(guild: Snowflake, user: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func guildBans(guild: Snowflake, limit: Int, before: Snowflake?) async throws -> [GuildBan] { throw MessageSearchError.notImplemented }
-    func guildAuditLog(guild: Snowflake, limit: Int, before: Snowflake?) async throws -> AuditLogPage { throw MessageSearchError.notImplemented }
+    func guildAuditLog(guild: Snowflake, limit: Int, filter: AuditLogFilter) async throws -> AuditLogPage { throw MessageSearchError.notImplemented }
     func editChannel(_ channel: Channel, name: String?, topic: String?, clearTopic: Bool, slowmode: Int?, nsfw: Bool?) async throws -> Channel { throw MessageSearchError.notImplemented }
     func createGuildChannel(guild: Snowflake, name: String, kind: ChannelKind, parent: Snowflake?, topic: String?, region: String?) async throws -> Channel { throw MessageSearchError.notImplemented }
     func deleteChannel(_ channel: Snowflake) async throws { throw MessageSearchError.notImplemented }
