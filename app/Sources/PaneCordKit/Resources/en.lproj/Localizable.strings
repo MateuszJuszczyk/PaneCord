@@ -443,6 +443,21 @@
 "sidebar.title.invitePeople" = "Invite People";
 "sidebar.title.notificationSettings" = "Notification Settings";
 "sidebar.title.serverSettings" = "Server Settings…";
+"sidebar.title.profile" = "Server profile";
+"guildProfile.title" = "Server profile";
+"guildProfile.done" = "Done";
+"guildProfile.loading" = "Loading profile…";
+"guildProfile.empty" = "This server has no profile to show.";
+"guildProfile.tryAgain" = "Try again";
+"guildProfile.noDescription" = "This server has no description.";
+"guildProfile.traitsLabel" = "Badges: %@";
+"guildProfile.brandColor" = "Brand colour %@";
+"guildProfile.counts" = "%lld online of %lld";
+"guildProfile.memberCount" = "%lld members";
+"guildProfile.onlineCount" = "%lld online";
+"mock.guildProfile.description" = "A mock server for trying PaneCord without an account.";
+"mock.guildProfile.community" = "Community";
+"mock.guildProfile.verified" = "Verified";
 
 /* Server settings sheet */
 "members.settings.title" = "Server Settings";

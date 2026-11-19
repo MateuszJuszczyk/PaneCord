@@ -1844,6 +1844,74 @@ pub const AFK_TIMEOUTS: [u32; 5] = [60, 300, 900, 1800, 3600];
 /// Discord's ceiling for a server description.
 pub const MAX_GUILD_DESCRIPTION: usize = 300;
 
+/// Discord's ceiling for the traits a guild profile may carry.
+pub const MAX_GUILD_PROFILE_TRAITS: usize = 5;
+
+/// One badge on a guild profile, e.g. "Community" or "Verified". Discord sends them with a
+/// position, and the list is only meaningful in that order.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct GuildProfileTrait {
+    pub label: String,
+    #[serde(default)]
+    pub emoji_name: Option<String>,
+    #[serde(default)]
+    pub emoji_id: Option<pc_model::Snowflake>,
+    #[serde(default)]
+    pub emoji_animated: bool,
+    #[serde(default)]
+    pub position: u8,
+}
+
+/// `GET /guilds/{guild}/profile`: the public-facing card of a guild, which is a different
+/// resource from the guild settings object. `brand_color` is decoded from the `#rrggbb`
+/// string Discord sends.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct GuildProfile {
+    pub id: pc_model::Snowflake,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub icon_hash: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(
+        default,
+        rename = "brand_color_primary",
+        deserialize_with = "brand_color_field"
+    )]
+    pub brand_color: Option<u32>,
+    #[serde(default)]
+    pub traits: Vec<GuildProfileTrait>,
+    #[serde(default)]
+    pub online_count: Option<u64>,
+    #[serde(default)]
+    pub member_count: Option<u64>,
+}
+
+/// Read `#rrggbb` into `0xRRGGBB`. Anything else is a malformed profile rather than a
+/// colour the UI could guess at.
+fn brand_color(value: &str) -> Option<u32> {
+    let hex = value.strip_prefix('#')?;
+    if hex.len() != 6 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    u32::from_str_radix(hex, 16).ok()
+}
+
+/// Discord sends the brand colour as a `#rrggbb` string, so the field needs its own reader.
+fn brand_color_field<'de, D>(deserializer: D) -> Result<Option<u32>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = <Option<String> as serde::Deserialize>::deserialize(deserializer)?;
+    match raw {
+        None => Ok(None),
+        Some(text) => brand_color(&text)
+            .map(Some)
+            .ok_or_else(|| serde::de::Error::custom("brand colour is not #rrggbb")),
+    }
+}
+
 impl GuildPatch {
     /// Validate the patch and build the PATCH body.
     pub fn body(&self) -> Result<serde_json::Value, Error> {
@@ -2338,6 +2406,42 @@ impl HttpClient {
         self.put_relationship(own_id, user_id, br#"{"type":2}"#)
             .await
     }
+    /// The public profile of one guild: its description, brand colour, badges and counts.
+    /// This is a different resource from the guild settings object, so it is a separate
+    /// request rather than a field on `Guild`.
+    pub async fn guild_profile(&self, guild: u64) -> Result<GuildProfile, Error> {
+        validate_id(guild)?;
+        let body: serde_json::Value = self
+            .request("GET", format!("/guilds/{guild}/profile"), None)
+            .await?;
+        let mut profile: GuildProfile =
+            serde_json::from_value(body).map_err(|_| Error::InvalidResponse)?;
+        if profile.id.0 != guild {
+            return Err(Error::InvalidResponse);
+        }
+        if profile.name.chars().count() > 100
+            || profile
+                .description
+                .as_ref()
+                .is_some_and(|text| text.chars().count() > MAX_GUILD_DESCRIPTION)
+            || profile.traits.len() > MAX_GUILD_PROFILE_TRAITS
+        {
+            return Err(Error::InvalidResponse);
+        }
+        // Discord sends the traits out of order, so sort by position and then require the
+        // positions to be a dense 0..n run. A gap means the payload is not what it claims.
+        profile.traits.sort_by_key(|value| value.position);
+        if profile
+            .traits
+            .iter()
+            .enumerate()
+            .any(|(index, value)| usize::from(value.position) != index)
+        {
+            return Err(Error::InvalidResponse);
+        }
+        Ok(profile)
+    }
+
     /// Ignore one user: their messages are hidden without blocking them, so they can still
     /// send friend requests and see the account. The state lives on the relationship, which
     /// reports it as `user_ignored`.
@@ -5841,6 +5945,89 @@ mod tests {
             client.set_user_note(1, 2, "x").await,
             Err(Error::InvalidResponse)
         ));
+    }
+
+    #[tokio::test]
+    async fn guild_profile_reads_the_card_and_sorts_its_traits() {
+        let (client, fake) = client(vec![response(
+            200,
+            json!({
+                "id": "3",
+                "name": "PaneCord",
+                "icon_hash": "abc",
+                "description": "A guild about panes",
+                "brand_color_primary": "#5865F2",
+                "traits": [
+                    {"label": "Verified", "position": 1},
+                    {"label": "Community", "emoji_name": "🌍", "position": 0}
+                ],
+                "online_count": 42,
+                "member_count": 900
+            }),
+            &[],
+        )]);
+        let profile = client.guild_profile(3).await.unwrap();
+        assert_eq!(profile.id.0, 3);
+        assert_eq!(profile.name, "PaneCord");
+        assert_eq!(profile.brand_color, Some(0x58_65F2));
+        assert_eq!(profile.online_count, Some(42));
+        assert_eq!(profile.member_count, Some(900));
+        let labels: Vec<&str> = profile.traits.iter().map(|t| t.label.as_str()).collect();
+        assert_eq!(labels, vec!["Community", "Verified"], "sorted by position");
+        assert_eq!(profile.traits[0].emoji_name.as_deref(), Some("🌍"));
+        assert_eq!(
+            fake.requests.lock().unwrap()[0].1.url,
+            "https://discord.com/api/v9/guilds/3/profile"
+        );
+    }
+
+    #[tokio::test]
+    async fn guild_profile_accepts_an_absent_brand_colour_and_no_traits() {
+        let (client, _fake) = client(vec![response(200, json!({"id": "3", "name": "Bare"}), &[])]);
+        let profile = client.guild_profile(3).await.unwrap();
+        assert_eq!(profile.brand_color, None);
+        assert!(profile.traits.is_empty());
+        assert_eq!(profile.description, None);
+    }
+
+    #[tokio::test]
+    async fn guild_profile_rejects_a_malformed_card() {
+        // A brand colour that is not #rrggbb, a trait gap, a foreign id and an over-long
+        // description are all malformed rather than something the UI could render.
+        let (client, _fake) = client(vec![
+            response(
+                200,
+                json!({"id":"3","name":"X","brand_color_primary":"blue"}),
+                &[],
+            ),
+            response(
+                200,
+                json!({"id":"3","name":"X","traits":[{"label":"A","position":0},{"label":"B","position":2}]}),
+                &[],
+            ),
+            response(200, json!({"id":"9","name":"X"}), &[]),
+            response(
+                200,
+                json!({"id":"3","name":"X","description":"x".repeat(301)}),
+                &[],
+            ),
+        ]);
+        for _ in 0..4 {
+            assert!(matches!(
+                client.guild_profile(3).await,
+                Err(Error::InvalidResponse)
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn guild_profile_rejects_a_zero_id_before_transport() {
+        let (client, fake) = client(vec![]);
+        assert!(matches!(
+            client.guild_profile(0).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(fake.requests.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

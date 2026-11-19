@@ -523,6 +523,42 @@ public struct GuildBan: Identifiable, Hashable, Sendable {
     }
 }
 
+/// One badge on a guild profile, e.g. "Community" or "Verified".
+public struct GuildProfileTrait: Identifiable, Hashable, Sendable {
+    public var id: Int { Int(position) }
+    public var label: String
+    public var emojiName: String?
+    public var emojiID: Snowflake?
+    public var emojiAnimated: Bool
+    public var position: UInt8
+    public init(label: String, emojiName: String? = nil, emojiID: Snowflake? = nil,
+                emojiAnimated: Bool = false, position: UInt8 = 0) {
+        self.label = label; self.emojiName = emojiName; self.emojiID = emojiID
+        self.emojiAnimated = emojiAnimated; self.position = position
+    }
+}
+
+/// The public card of a guild: its description, brand colour, badges and counts. This is a
+/// different resource from the guild settings object, so it is fetched on demand.
+public struct GuildProfile: Hashable, Sendable {
+    public var id: Snowflake
+    public var name: String
+    public var iconHash: String?
+    public var description: String?
+    /// `0xRRGGBB`, decoded from the `#rrggbb` string Discord sends.
+    public var brandColor: UInt32?
+    public var traits: [GuildProfileTrait]
+    public var onlineCount: Int?
+    public var memberCount: Int?
+    public init(id: Snowflake, name: String, iconHash: String? = nil, description: String? = nil,
+                brandColor: UInt32? = nil, traits: [GuildProfileTrait] = [],
+                onlineCount: Int? = nil, memberCount: Int? = nil) {
+        self.id = id; self.name = name; self.iconHash = iconHash
+        self.description = description; self.brandColor = brandColor
+        self.traits = traits; self.onlineCount = onlineCount; self.memberCount = memberCount
+    }
+}
+
 /// How a member search orders its results. Discord's `sort` field is a number, so the
 /// cases carry the wire value rather than a name.
 public enum MemberSearchSort: Int, CaseIterable, Hashable, Sendable {

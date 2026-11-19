@@ -912,6 +912,33 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         try await delay()
         return world.members[guild]?.first { $0.id == user }
     }
+    /// A deterministic card per guild: the first guild carries a description, a brand colour
+    /// and two badges so the sheet has something to render; every other guild is bare.
+    public func guildProfile(guild: Snowflake) async throws -> GuildProfile {
+        try await delay()
+        guard let node = world.nodes.flatMap(\.allGuilds).first(where: { $0.id == guild }) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        let members = world.members[guild] ?? []
+        let online = members.filter { $0.user.status != .offline && $0.user.status != .unknown }.count
+        guard guild == world.nodes.flatMap(\.allGuilds).first?.id else {
+            return GuildProfile(id: guild, name: node.name, memberCount: members.count)
+        }
+        return GuildProfile(
+            id: guild,
+            name: node.name,
+            iconHash: "mock",
+            description: LocalizedString.string("mock.guildProfile.description"),
+            brandColor: 0x58_65F2,
+            traits: [
+                GuildProfileTrait(label: LocalizedString.string("mock.guildProfile.community"), position: 0),
+                GuildProfileTrait(label: LocalizedString.string("mock.guildProfile.verified"),
+                                  emojiName: "✅", position: 1),
+            ],
+            onlineCount: online,
+            memberCount: members.count
+        )
+    }
     public func searchGuildMembers(guild: Snowflake, query: String, limit: Int) async throws -> [Member] {
         try await delay()
         let value = query.lowercased()

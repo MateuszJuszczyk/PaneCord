@@ -88,6 +88,7 @@ private struct SidebarMoreMenu: View {
         case notifications(Snowflake)
         case settings(Snowflake)
         case joinRequests(Snowflake)
+        case profile(Snowflake)
         var id: String {
             switch self {
             case .group: "group"
@@ -115,6 +116,7 @@ private struct SidebarMoreMenu: View {
             case .notifications(let id): "notifications-\(id)"
             case .settings(let id): "settings-\(id)"
             case .joinRequests(let id): "join-requests-\(id)"
+            case .profile(let id): "profile-\(id)"
             }
         }
     }
@@ -186,6 +188,7 @@ private struct SidebarMoreMenu: View {
                 Button(LocalizedString.string("sidebar.title.invitePeople"), systemImage: "person.badge.plus") { sheet = .invites(id) }
                 Button(LocalizedString.string("sidebar.title.invites"), systemImage: "link") { sheet = .guildInvites(id) }
                 Button(LocalizedString.string("sidebar.title.notificationSettings"), systemImage: "bell") { sheet = .notifications(id) }
+                Button(LocalizedString.string("sidebar.title.profile"), systemImage: "info.circle") { sheet = .profile(id) }
                 Button(LocalizedString.string("sidebar.title.serverSettings"), systemImage: "gearshape") { sheet = .settings(id) }
                 Divider()
                 Button(LocalizedString.string("sidebar.title.copyServerID"), systemImage: "number") {
@@ -280,6 +283,8 @@ private struct SidebarMoreMenu: View {
                 GuildSettingsSheet(guild: guild)
             case .joinRequests(let guild):
                 JoinRequestsView(guild: guild)
+            case .profile(let guild):
+                GuildProfileSheet(guild: guild)
             }
         }
     }

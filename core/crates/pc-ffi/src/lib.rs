@@ -3673,6 +3673,19 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// The public profile of one guild: its description, brand colour, badges and counts.
+    pub async fn guild_profile(&self, guild: u64) -> Result<GuildProfileView, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.guild_profile(guild)
+                .await
+                .map(project_guild_profile)
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     /// Every command available in one channel, in a single request. A guild channel passes
     /// its guild; a direct message passes `None` and is resolved by channel alone.
     pub async fn application_command_index(
@@ -4950,6 +4963,53 @@ pub enum RelationshipAction {
     Ignore,
     /// Stop hiding this user's messages.
     Unignore,
+}
+
+/// One badge on a guild profile.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct GuildProfileTraitView {
+    pub label: String,
+    pub emoji_name: Option<String>,
+    pub emoji_id: Option<u64>,
+    pub emoji_animated: bool,
+    pub position: u8,
+}
+
+/// The public card of a guild: description, brand colour, badges and counts.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct GuildProfileView {
+    pub id: u64,
+    pub name: String,
+    pub icon_hash: Option<String>,
+    pub description: Option<String>,
+    /// `0xRRGGBB`, decoded from the `#rrggbb` string Discord sends.
+    pub brand_color: Option<u32>,
+    pub traits: Vec<GuildProfileTraitView>,
+    pub online_count: Option<u64>,
+    pub member_count: Option<u64>,
+}
+
+pub(crate) fn project_guild_profile(value: pc_http::GuildProfile) -> GuildProfileView {
+    GuildProfileView {
+        id: value.id.0,
+        name: value.name,
+        icon_hash: value.icon_hash,
+        description: value.description,
+        brand_color: value.brand_color,
+        traits: value
+            .traits
+            .into_iter()
+            .map(|t| GuildProfileTraitView {
+                label: t.label,
+                emoji_name: t.emoji_name,
+                emoji_id: t.emoji_id.map(|id| id.0),
+                emoji_animated: t.emoji_animated,
+                position: t.position,
+            })
+            .collect(),
+        online_count: value.online_count,
+        member_count: value.member_count,
+    }
 }
 
 #[derive(Clone, uniffi::Record)]
@@ -11474,6 +11534,53 @@ mod tests {
         );
     }
     const APPLICATION_COMMAND: &str = r#"{"id":"7","application_id":"5","guild_id":"3","name":"moderate","description":"Moderate a member","type":2,"options":[{"name":"target","description":"Who to moderate","type":6,"required":true,"options":[{"name":"reason","description":"Why","type":3,"choices":[{"name":"Spam","value":"spam"},{"name":"Count","value":3}]}]}],"integration_types":[0],"contexts":[0,1]}"#;
+    struct GuildProfileHttp {
+        requests: std::sync::Mutex<Vec<HttpRequest>>,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for GuildProfileHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            self.requests.lock().unwrap().push(request);
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: br##"{"id":"3","name":"PaneCord","description":"Panes","brand_color_primary":"#5865F2","traits":[{"label":"Community","emoji_name":"globe","position":0}],"online_count":7,"member_count":90}"##
+                    .to_vec(),
+            })
+        }
+    }
+    #[tokio::test]
+    async fn guild_profile_projects_the_card() {
+        let http = Arc::new(GuildProfileHttp {
+            requests: std::sync::Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        let profile = client.guild_profile(3).await.unwrap();
+        assert_eq!(profile.id, 3);
+        assert_eq!(profile.name, "PaneCord");
+        assert_eq!(profile.description.as_deref(), Some("Panes"));
+        assert_eq!(profile.brand_color, Some(0x58_65F2));
+        assert_eq!(profile.online_count, Some(7));
+        assert_eq!(profile.member_count, Some(90));
+        assert_eq!(profile.traits.len(), 1);
+        assert_eq!(profile.traits[0].label, "Community");
+        assert_eq!(profile.traits[0].emoji_name.as_deref(), Some("globe"));
+        assert_eq!(
+            http.requests.lock().unwrap()[0].url,
+            "https://discord.com/api/v9/guilds/3/profile"
+        );
+    }
     struct CommandIndexHttp {
         requests: std::sync::Mutex<Vec<HttpRequest>>,
     }

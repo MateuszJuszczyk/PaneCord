@@ -257,6 +257,9 @@ public final class AppModel {
     /// Application commands per guild, as last read from the service. A nil guild caches
     /// under zero, which is the key the composer uses outside a guild.
     private var applicationCommandsByGuild: [Snowflake: [ApplicationCommand]] = [:]
+    /// The public card of each guild, filled on demand.
+    public private(set) var guildProfiles: [Snowflake: GuildProfile] = [:]
+    public private(set) var guildProfileError: String?
     /// The command index per channel, which is what the composer reads.
     private var applicationCommandsByChannel: [Snowflake: [ApplicationCommand]] = [:]
     /// The last slash-command failure, cleared by the next success.
@@ -3674,6 +3677,26 @@ public final class AppModel {
             memberLoadError = ServiceErrorMessage.text(error)
             return []
         }
+    }
+
+    /// The public card of one guild, cached per guild. A failure leaves the previous card in
+    /// place so a reopened sheet still shows what it had.
+    public func loadGuildProfile(_ guild: Snowflake) async -> GuildProfile? {
+        guard guild != 0 else { return nil }
+        do {
+            let profile = try await service.guildProfile(guild: guild)
+            guildProfiles[guild] = profile
+            guildProfileError = nil
+            return profile
+        } catch {
+            guildProfileError = ServiceErrorMessage.text(error)
+            return guildProfiles[guild]
+        }
+    }
+
+    /// The cached card for one guild, or nil before the first load.
+    public func guildProfile(_ guild: Snowflake) -> GuildProfile? {
+        guildProfiles[guild]
     }
 
     /// Search the guild directory with the full filter set. Unlike `searchMembers(_:)` this
