@@ -171,6 +171,7 @@ private struct ChannelRow: View {
     var height: CGFloat
     @State private var editing = false
     @State private var confirmingDelete = false
+    @State private var bulkDeleting = false
 
     var body: some View {
         let selected = model.selectedChannelID == channel.id
@@ -205,12 +206,17 @@ private struct ChannelRow: View {
         .buttonStyle(.plain)
         .contextMenu {
             Button(LocalizedString.string("sidebar.channel.edit"), systemImage: "pencil") { editing = true }
+            Button(LocalizedString.string("sidebar.channel.bulkDelete"), systemImage: "trash.slash") { bulkDeleting = true }
+                .disabled(!channel.kind.isMessageable)
             Button(LocalizedString.string("sidebar.common.deleteChannel"), systemImage: "trash", role: .destructive) {
                 confirmingDelete = true
             }
         }
         .sheet(isPresented: $editing) {
             ChannelEditView(mode: .edit(channel))
+        }
+        .sheet(isPresented: $bulkDeleting) {
+            BulkDeleteView(channel: channel)
         }
         .confirmationDialog(LocalizedString.string("sidebar.channel.deleteTitle", channel.name), isPresented: $confirmingDelete, titleVisibility: .visible) {
             Button(LocalizedString.string("sidebar.common.deleteChannel"), role: .destructive) {

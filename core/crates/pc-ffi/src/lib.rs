@@ -4049,6 +4049,24 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// Delete several messages in one request. Returns how many ids were sent, which is
+    /// what the caller asked for; Discord answers with no body.
+    pub async fn bulk_delete_messages(
+        &self,
+        channel: u64,
+        ids: Vec<u64>,
+    ) -> Result<u32, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.bulk_delete_messages(channel, &ids)
+                .await
+                .map_err(|error| rest_error(error, &changes))?;
+            Ok(ids.len() as u32)
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     pub async fn set_reaction(
         &self,
         channel: u64,
@@ -11471,5 +11489,104 @@ mod narrow_compatibility_tests {
             assert!(!narrow_event_fully_represented(kind, &users));
             assert!(!narrow_event_fully_represented(kind, &private));
         }
+    }
+}
+
+#[cfg(test)]
+mod bulk_delete_bridge_tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    struct DeleteHttp {
+        requests: Mutex<Vec<HttpRequest>>,
+    }
+
+    #[async_trait::async_trait]
+    impl HttpTransport for DeleteHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            self.requests.lock().unwrap().push(request);
+            Ok(HttpResponse {
+                status: 204,
+                headers: vec![],
+                body: vec![],
+            })
+        }
+    }
+
+    struct Ws;
+
+    #[async_trait::async_trait]
+    impl WsTransport for Ws {
+        async fn connect(
+            &self,
+            _: String,
+            _: Vec<HttpHeader>,
+            _: u32,
+        ) -> Result<Arc<WsConnectionHandle>, TransportError> {
+            unreachable!("offline bulk-delete fixture must not connect")
+        }
+    }
+
+    fn client_with(http: Arc<dyn HttpTransport>) -> Arc<PaneClient> {
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http,
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        client
+    }
+
+    #[tokio::test]
+    async fn bulk_delete_sends_every_id_and_reports_the_count() {
+        let http = Arc::new(DeleteHttp {
+            requests: Mutex::new(vec![]),
+        });
+        let client = client_with(http.clone());
+        let count = client
+            .bulk_delete_messages(10, vec![11, 12, 13])
+            .await
+            .unwrap();
+        assert_eq!(count, 3);
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].method, "POST");
+        assert!(
+            requests[0]
+                .url
+                .ends_with("/channels/10/messages/bulk-delete")
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].body.as_ref().unwrap())
+                .unwrap(),
+            serde_json::json!({"messages": ["11", "12", "13"]})
+        );
+    }
+
+    #[tokio::test]
+    async fn bulk_delete_rejects_bad_input_before_transport() {
+        let http = Arc::new(DeleteHttp {
+            requests: Mutex::new(vec![]),
+        });
+        let client = client_with(http.clone());
+        assert!(matches!(
+            client.bulk_delete_messages(10, vec![11]).await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        assert!(matches!(
+            client.bulk_delete_messages(10, vec![11, 11]).await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        assert!(matches!(
+            client.bulk_delete_messages(0, vec![11, 12]).await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        assert!(http.requests.lock().unwrap().is_empty());
     }
 }

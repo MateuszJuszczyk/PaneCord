@@ -409,6 +409,9 @@ public actor CoreDiscordClient: DiscordClientService {
     public func deleteMessage(channel: Snowflake, message: Snowflake) async throws {
         try await client.deleteChatMessage(channel: channel, message: message)
     }
+    public func bulkDeleteMessages(channel: Snowflake, ids: [Snowflake]) async throws -> Int {
+        Int(try await client.bulkDeleteMessages(channel: channel, ids: ids))
+    }
     public func setReaction(channel: Snowflake, message: Snowflake, reaction: Reaction, add: Bool) async throws {
         let emoji = reaction.custom.map { "\($0.name):\($0.id)" } ?? reaction.emoji
         try await client.setReaction(channel: channel, message: message, emoji: emoji, add: add)

@@ -400,6 +400,38 @@ public final class ChannelTimeline {
         catch { lastError = ServiceErrorMessage.text(error); return false }
     }
 
+    /// Delete several messages at once. A single sent message falls back to the
+    /// per-message route, because Discord's bulk route needs at least two ids. A local
+    /// failed send is dropped without a request, since the server never saw it.
+    @discardableResult
+    public func bulkDelete(ids: [Snowflake]) async -> Int {
+        guard !isRetired, !ids.isEmpty else { return 0 }
+        let wanted = Set(ids)
+        let failed = messages.filter { wanted.contains($0.id) && $0.delivery == .failed }
+        let sent = messages.filter { wanted.contains($0.id) && $0.delivery == .sent }
+        lastError = nil
+        beginSnapshot()
+        defer { endSnapshot() }
+        for message in failed { remove(id: message.id) }
+        guard !sent.isEmpty else { return failed.count }
+        guard sent.count <= 100 else {
+            lastError = LocalizedString.string("chat.bulkDelete.tooMany", 100)
+            return failed.count
+        }
+        do {
+            if sent.count == 1 {
+                try await service.deleteMessage(channel: channelID, message: sent[0].id)
+            } else {
+                _ = try await service.bulkDeleteMessages(channel: channelID, ids: sent.map(\.id))
+            }
+            for message in sent { remove(id: message.id) }
+            return failed.count + sent.count
+        } catch {
+            lastError = ServiceErrorMessage.text(error)
+            return failed.count
+        }
+    }
+
     private var pendingReactions: Set<String> = []
     public var hasPendingReactions: Bool { !pendingReactions.isEmpty }
     public func isReactionPending(message: Snowflake, reaction: Reaction) -> Bool {

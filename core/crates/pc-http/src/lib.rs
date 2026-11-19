@@ -79,6 +79,8 @@ pub enum Error {
     InvalidChannelSettings,
     #[error("invalid guild settings")]
     InvalidGuildSettings,
+    #[error("bulk delete needs between 2 and 100 distinct message ids")]
+    InvalidBulkDelete,
     #[error("invalid nonce")]
     InvalidNonce,
     #[error("CAPTCHA required")]
@@ -112,6 +114,9 @@ pub const MAX_ONBOARDING_DEFAULT_CHANNELS: usize = 7;
 pub const MAX_INVITE_AGE_SECONDS: u32 = 604_800;
 /// Discord's ceiling for invite uses; `0` means unlimited uses.
 pub const MAX_INVITE_USES: u32 = 100;
+/// Discord's ceiling for one bulk delete; the floor is two, since a single message has its
+/// own route.
+pub const MAX_BULK_DELETE: usize = 100;
 
 /// An already-loaded file. This client never reads attachment paths.
 #[derive(Debug, Clone)]
@@ -2345,6 +2350,31 @@ impl HttpClient {
             None,
         )
         .await
+    }
+    /// Delete several messages in one request. Discord accepts 2 to 100 distinct ids and
+    /// refuses messages older than two weeks; the age check is the server's, not ours.
+    pub async fn bulk_delete_messages(&self, channel: u64, ids: &[u64]) -> Result<(), Error> {
+        validate_id(channel)?;
+        if !(2..=MAX_BULK_DELETE).contains(&ids.len()) {
+            return Err(Error::InvalidBulkDelete);
+        }
+        let mut seen = HashSet::new();
+        for id in ids {
+            if *id == 0 || !seen.insert(*id) {
+                return Err(Error::InvalidBulkDelete);
+            }
+        }
+        let body = serde_json::json!({
+            "messages": ids.iter().map(|id| id.to_string()).collect::<Vec<_>>(),
+        });
+        let _: serde_json::Value = self
+            .request(
+                "POST",
+                format!("/channels/{channel}/messages/bulk-delete"),
+                Some(body.to_string().into_bytes()),
+            )
+            .await?;
+        Ok(())
     }
     /// Set the authenticated user's normal reaction; emoji is raw Unicode or name:id.
     pub async fn set_reaction(
@@ -5509,6 +5539,53 @@ mod tests {
         ));
         assert!(client.acknowledge_message(1, 2).await.is_ok());
         assert_eq!(fake.requests.lock().unwrap().len(), 4);
+    }
+    #[tokio::test]
+    async fn bulk_delete_posts_every_id_as_a_string() {
+        let (client, fake) = client(vec![response(204, json!(null), &[])]);
+        client
+            .bulk_delete_messages(10, &[11, 12, 13])
+            .await
+            .unwrap();
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests[0].1.method, "POST");
+        assert_eq!(
+            requests[0].1.url,
+            "https://discord.com/api/v9/channels/10/messages/bulk-delete"
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].1.body.as_ref().unwrap())
+                .unwrap(),
+            json!({"messages": ["11", "12", "13"]})
+        );
+    }
+    #[tokio::test]
+    async fn bulk_delete_rejects_bad_input_before_transport() {
+        let (client, fake) = client(vec![]);
+        // One id has its own route, and more than 100 is over the ceiling.
+        assert!(matches!(
+            client.bulk_delete_messages(10, &[11]).await,
+            Err(Error::InvalidBulkDelete)
+        ));
+        let too_many: Vec<u64> = (1..=101).collect();
+        assert!(matches!(
+            client.bulk_delete_messages(10, &too_many).await,
+            Err(Error::InvalidBulkDelete)
+        ));
+        // A zero id and a duplicate are both refused.
+        assert!(matches!(
+            client.bulk_delete_messages(10, &[0, 11]).await,
+            Err(Error::InvalidBulkDelete)
+        ));
+        assert!(matches!(
+            client.bulk_delete_messages(10, &[11, 11]).await,
+            Err(Error::InvalidBulkDelete)
+        ));
+        assert!(matches!(
+            client.bulk_delete_messages(0, &[11, 12]).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(fake.requests.lock().unwrap().is_empty());
     }
     #[tokio::test]
     async fn message_mutations_do_not_retry_transport_failures() {

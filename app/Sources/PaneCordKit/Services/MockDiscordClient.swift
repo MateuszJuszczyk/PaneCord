@@ -612,6 +612,19 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         messageCache[channel] = all
     }
 
+    public func bulkDeleteMessages(channel: Snowflake, ids: [Snowflake]) async throws -> Int {
+        try await delay()
+        guard channel != 0, (2...100).contains(ids.count), Set(ids).count == ids.count else {
+            throw DiscordServiceError.unknownChannel
+        }
+        var all = try history(channel)
+        let wanted = Set(ids)
+        let before = all.count
+        all.removeAll { wanted.contains($0.id) }
+        messageCache[channel] = all
+        return before - all.count
+    }
+
     public func setReaction(channel: Snowflake, message: Snowflake, reaction: Reaction, add: Bool) async throws {
         try await delay()
         var all = try history(channel)
