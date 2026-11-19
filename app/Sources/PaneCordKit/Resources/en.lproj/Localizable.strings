@@ -394,6 +394,10 @@
 /* Channel webhooks sheet */
 "sidebar.webhooks.open" = "Webhooks…";
 "sidebar.webhooks.openHelp" = "Manage this channel's webhooks";
+"sidebar.region.label" = "Region";
+"sidebar.region.automatic" = "Automatic (closest)";
+"sidebar.region.help" = "Pins this channel's calls to one voice region. Automatic lets Discord pick the closest one for each call.";
+"sidebar.region.pending" = "The region is saved with the channel.";
 "sidebar.webhooks.title" = "Webhooks";
 "sidebar.webhooks.done" = "Done";
 "sidebar.webhooks.nameField" = "Webhook name";

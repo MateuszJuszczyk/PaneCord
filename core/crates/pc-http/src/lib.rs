@@ -8,6 +8,7 @@ pub mod poll_actions;
 pub mod prune;
 pub mod screening;
 pub mod thread_actions;
+pub mod voice_regions;
 pub mod widget;
 
 use pc_transport::{Http, HttpHeader, HttpRequest, HttpResponse};

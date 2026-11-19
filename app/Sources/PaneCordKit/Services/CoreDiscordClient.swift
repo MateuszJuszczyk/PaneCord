@@ -178,7 +178,7 @@ public actor CoreDiscordClient: DiscordClientService {
             case 13: kind = .stage
             default: return nil
             }
-            return Channel(id: c.id, guildID: guild, name: c.name, kind: kind, parentID: c.parentId, position: Int(c.position), topic: c.topic, slowmode: Int(c.slowmode), appliedTags: c.appliedTags)
+            return Channel(id: c.id, guildID: guild, name: c.name, kind: kind, parentID: c.parentId, position: Int(c.position), topic: c.topic, slowmode: Int(c.slowmode), appliedTags: c.appliedTags, rtcRegion: c.rtcRegion)
         }
     }
     public func messagesAround(channel: Snowflake, message: Snowflake, limit: Int) async throws -> [Message] {
@@ -957,7 +957,8 @@ extension CoreDiscordClient {
         return Channel(id: value.id, guildID: channel.guildID, name: value.name, kind: kind,
                        parentID: value.parentId, position: Int(value.position), topic: value.topic,
                        isNSFW: channel.isNSFW, slowmode: Int(value.slowmode),
-                       threadKind: channel.threadKind, threadArchived: channel.threadArchived)
+                       threadKind: channel.threadKind, threadArchived: channel.threadArchived,
+                       rtcRegion: value.rtcRegion)
     }
     public func createGuildChannel(guild: Snowflake, name: String, kind: ChannelKind, parent: Snowflake?, topic: String?) async throws -> Channel {
         guard guild != 0, !name.isEmpty else { throw DiscordServiceError.unknownChannel }
@@ -973,11 +974,33 @@ extension CoreDiscordClient {
         guard let resultKind = Self.channelKind(value.kind) else { throw DiscordServiceError.unknownChannel }
         return Channel(id: value.id, guildID: guild, name: value.name, kind: resultKind,
                        parentID: value.parentId, position: Int(value.position), topic: value.topic,
-                       slowmode: Int(value.slowmode))
+                       slowmode: Int(value.slowmode), rtcRegion: value.rtcRegion)
     }
     public func deleteChannel(_ channel: Snowflake) async throws {
         guard channel != 0 else { throw DiscordServiceError.unknownChannel }
         try await client.deleteChannel(channel: channel)
+    }
+    nonisolated static func voiceRegion(_ view: VoiceRegionView) -> VoiceRegion {
+        VoiceRegion(id: view.id, name: view.name, isOptimal: view.optimal,
+                    isDeprecated: view.deprecated, isCustom: view.custom,
+                    isPrimary: view.primary)
+    }
+    public func voiceRegions() async throws -> [VoiceRegion] {
+        try await client.voiceRegions().map(Self.voiceRegion)
+    }
+    public func guildVoiceRegions(guild: Snowflake) async throws -> [VoiceRegion] {
+        guard guild != 0 else { throw DiscordServiceError.unknownChannel }
+        return try await client.guildVoiceRegions(guild: guild).map(Self.voiceRegion)
+    }
+    public func setChannelRegion(_ channel: Snowflake, region: String?) async throws -> Channel {
+        guard channel != 0 else { throw DiscordServiceError.unknownChannel }
+        let value = try await client.setChannelRegion(channel: channel, region: region)
+        guard let kind = Self.channelKind(value.kind), let guild = value.guildId else {
+            throw DiscordServiceError.unknownChannel
+        }
+        return Channel(id: value.id, guildID: guild, name: value.name, kind: kind,
+                       parentID: value.parentId, position: Int(value.position), topic: value.topic,
+                       slowmode: Int(value.slowmode), rtcRegion: value.rtcRegion)
     }
     public func channelPermissionOverwrites(channel: Snowflake) async throws -> [PermissionOverwrite] {
         guard channel != 0 else { throw DiscordServiceError.unknownChannel }

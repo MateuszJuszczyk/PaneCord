@@ -58,6 +58,12 @@ public final class AppModel {
     public private(set) var guildNodes: [GuildNode] = []
     public private(set) var privateChannels: [PrivateChannel] = []
     public private(set) var channelsByGuild: [Snowflake: [Channel]] = [:]
+    /// Every voice region Discord offers, as last read.
+    public private(set) var voiceRegions: [VoiceRegion] = []
+    /// The regions each guild may pick from, as last read.
+    public private(set) var guildVoiceRegionsByGuild: [Snowflake: [VoiceRegion]] = [:]
+    /// The last region read or write failure, cleared by the next success.
+    public private(set) var voiceRegionError: String?
     public private(set) var membersByGuild: [Snowflake: [Member]] = [:]
     private var rolesByGuild: [Snowflake: [Role]] = [:]
     public private(set) var memberPresentation: MemberPresentation?
@@ -3225,6 +3231,54 @@ public final class AppModel {
         }
     }
 
+    /// Reads every voice region Discord offers. The picker falls back to this list when the
+    /// guild's own subset has not been read.
+    public func loadVoiceRegions() async {
+        do {
+            voiceRegions = try await service.voiceRegions()
+            voiceRegionError = nil
+        } catch {
+            voiceRegionError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// Reads the regions a guild may pick from and caches them.
+    public func loadGuildVoiceRegions(for guild: Snowflake) async {
+        guard guild != 0 else {
+            voiceRegionError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        do {
+            guildVoiceRegionsByGuild[guild] = try await service.guildVoiceRegions(guild: guild)
+            voiceRegionError = nil
+        } catch {
+            voiceRegionError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// The regions a picker should offer for a guild: the guild's own subset when it was
+    /// read, otherwise the global list.
+    public func regions(for guild: Snowflake) -> [VoiceRegion] {
+        guildVoiceRegionsByGuild[guild] ?? voiceRegions
+    }
+
+    /// Pins a voice or stage channel to one region, or clears it so Discord picks the closest
+    /// one per call. The PATCH response is folded into the cached channel.
+    @discardableResult
+    public func setChannelRegion(_ channel: Channel, region: String?) async -> Bool {
+        guard channel.id != 0, channel.guildID != 0 else { return false }
+        guard channel.kind == .voice || channel.kind == .stage else { return false }
+        do {
+            let updated = try await service.setChannelRegion(channel.id, region: region)
+            applyChannelEdit(updated)
+            voiceRegionError = nil
+            return true
+        } catch {
+            voiceRegionError = ServiceErrorMessage.text(error)
+            return false
+        }
+    }
+
     /// Apply the fields an edit can change from the PATCH response, so the composer and
     /// sidebar see the new slowmode before the gateway echo arrives. Unread state is kept.
     private func applyChannelEdit(_ updated: Channel) {
@@ -3235,6 +3289,7 @@ public final class AppModel {
             list[index].topic = updated.topic
             list[index].isNSFW = updated.isNSFW
             list[index].slowmode = updated.slowmode
+            list[index].rtcRegion = updated.rtcRegion
         }
         if unfilteredChannelsByGuild[guild] != nil { merge(&unfilteredChannelsByGuild[guild]!) }
         if channelsByGuild[guild] != nil { merge(&channelsByGuild[guild]!) }

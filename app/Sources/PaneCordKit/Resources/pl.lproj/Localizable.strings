@@ -378,6 +378,10 @@
 /* Channel webhooks sheet */
 "sidebar.webhooks.open" = "Webhooki…";
 "sidebar.webhooks.openHelp" = "Zarządzaj webhookami tego kanału";
+"sidebar.region.label" = "Region głosowy";
+"sidebar.region.automatic" = "Automatycznie (najbliższy)";
+"sidebar.region.help" = "Przypina połączenia tego kanału do jednego regionu głosowego. Automatycznie pozwala Discordowi wybrać najbliższy dla każdego połączenia.";
+"sidebar.region.pending" = "Region zostanie zapisany razem z kanałem.";
 "sidebar.webhooks.title" = "Webhooki";
 "sidebar.webhooks.done" = "Gotowe";
 "sidebar.webhooks.nameField" = "Nazwa webhooka";

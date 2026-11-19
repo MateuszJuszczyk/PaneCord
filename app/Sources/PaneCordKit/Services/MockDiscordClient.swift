@@ -1194,6 +1194,51 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     }
     public func deleteChannel(_ channel: Snowflake) async throws { try await delay() }
 
+    /// The regions the mock offers. `us-east` is the closest one, `rotating` is deprecated,
+    /// so a picker has both states to show.
+    private static let mockRegions: [VoiceRegion] = [
+        VoiceRegion(id: "us-east", name: "US East", isOptimal: true, isPrimary: true),
+        VoiceRegion(id: "eu-central", name: "Central Europe"),
+        VoiceRegion(id: "ap-south", name: "South Asia"),
+        VoiceRegion(id: "rotating", name: "Rotating", isDeprecated: true),
+    ]
+
+    public func voiceRegions() async throws -> [VoiceRegion] {
+        try await delay()
+        return Self.mockRegions
+    }
+
+    /// The first guild restricts its regions to two, so the guild subset differs from the
+    /// global list.
+    public func guildVoiceRegions(guild: Snowflake) async throws -> [VoiceRegion] {
+        try await delay()
+        guard guild != 0, world.channels[guild] != nil else { throw DiscordServiceError.unknownChannel }
+        guard guild == world.nodes.flatMap(\.allGuilds).first?.id else { return Self.mockRegions }
+        return Array(Self.mockRegions.prefix(2))
+    }
+
+    /// Region overrides layered over the seeded world, so a set stays observable.
+    private var regionOverrides: [Snowflake: String?] = [:]
+
+    public func setChannelRegion(_ channel: Snowflake, region: String?) async throws -> Channel {
+        try await delay()
+        guard channel != 0 else { throw DiscordServiceError.unknownChannel }
+        guard let guild = world.channels.first(where: { $0.value.contains { $0.id == channel } })?.key,
+              let existing = world.channels[guild]?.first(where: { $0.id == channel }) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        guard existing.kind == .voice || existing.kind == .stage else {
+            throw DiscordServiceError.unknownChannel
+        }
+        if let region, !Self.mockRegions.contains(where: { $0.id == region }) {
+            throw DiscordServiceError.unknownChannel
+        }
+        regionOverrides[channel] = region
+        var updated = existing
+        updated.rtcRegion = region
+        return updated
+    }
+
     /// Permission overwrite mutations layered over the seeded world, so a set and a
     /// delete stay observable through `channelPermissionOverwrites`.
     private var overwriteOverrides: [Snowflake: [PermissionOverwrite]] = [:]

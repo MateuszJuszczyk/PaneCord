@@ -17,6 +17,7 @@ mod connections;
 mod guild_preview;
 mod messages;
 mod voice;
+mod voice_regions;
 pub use voice::{VoicePcmFrame, VoiceSnapshot, VoiceVideoState};
 mod forum_actions;
 mod guild_notifications;
@@ -5968,6 +5969,9 @@ pub struct AccountChannel {
     pub recipients: Vec<AccountUser>,
     /// The forum tags applied to a post. Empty for every channel that is not a forum post.
     pub applied_tags: Vec<u64>,
+    /// The RTP region a voice or stage channel is pinned to. Absent means Discord picks
+    /// the closest region for each call.
+    pub rtc_region: Option<String>,
 }
 impl From<pc_model::Channel> for AccountChannel {
     fn from(v: pc_model::Channel) -> Self {
@@ -5984,6 +5988,7 @@ impl From<pc_model::Channel> for AccountChannel {
             slowmode: v.rate_limit_per_user,
             recipients: v.recipients.into_iter().map(Into::into).collect(),
             applied_tags: v.applied_tags.into_iter().map(|t| t.0).collect(),
+            rtc_region: v.rtc_region,
         }
     }
 }
@@ -6241,6 +6246,7 @@ fn project_account(snapshot: &pc_account::AccountSnapshot) -> AccountProjection 
                     .filter_map(|id| snapshot.user(id).and_then(project_user))
                     .collect(),
                 applied_tags: Vec::new(),
+                rtc_region: None,
             })
         })
         .collect();
@@ -6508,6 +6514,7 @@ mod tests {
             rate_limit_per_user: 0,
             recipients: vec![user(2, "two")],
             applied_tags: Vec::new(),
+            rtc_region: None,
         });
         assert_eq!(payload["id"], 9);
         assert_eq!(payload["type"], 3);

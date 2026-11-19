@@ -394,6 +394,10 @@
 /* Channel webhooks sheet */
 "sidebar.webhooks.open" = "Webhooks…";
 "sidebar.webhooks.openHelp" = "Webhooks dieses Kanals verwalten";
+"sidebar.region.label" = "Sprachregion";
+"sidebar.region.automatic" = "Automatisch (nächstgelegen)";
+"sidebar.region.help" = "Bindet die Anrufe dieses Kanals an eine Sprachregion. Automatisch lässt Discord für jeden Anruf die nächstgelegene wählen.";
+"sidebar.region.pending" = "Die Region wird mit dem Kanal gespeichert.";
 "sidebar.webhooks.title" = "Webhooks";
 "sidebar.webhooks.done" = "Fertig";
 "sidebar.webhooks.nameField" = "Webhook-Name";

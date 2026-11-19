@@ -150,6 +150,12 @@ public protocol DiscordClientService: Sendable {
     func editChannel(_ channel: Channel, name: String?, topic: String?, clearTopic: Bool, slowmode: Int?, nsfw: Bool?) async throws -> Channel
     func createGuildChannel(guild: Snowflake, name: String, kind: ChannelKind, parent: Snowflake?, topic: String?) async throws -> Channel
     func deleteChannel(_ channel: Snowflake) async throws
+    /// Every voice region Discord offers.
+    func voiceRegions() async throws -> [VoiceRegion]
+    /// The regions a guild may pick from.
+    func guildVoiceRegions(guild: Snowflake) async throws -> [VoiceRegion]
+    /// Pin a channel to one RTP region, or pass nil to let Discord pick the closest one.
+    func setChannelRegion(_ channel: Snowflake, region: String?) async throws -> Channel
     /// Permission overwrites the core projected for one channel.
     func channelPermissionOverwrites(channel: Snowflake) async throws -> [PermissionOverwrite]
     /// Create or replace one channel permission overwrite.
@@ -541,6 +547,9 @@ public extension DiscordClientService {
     func editChannel(_ channel: Channel, name: String?, topic: String?, clearTopic: Bool, slowmode: Int?, nsfw: Bool?) async throws -> Channel { throw MessageSearchError.notImplemented }
     func createGuildChannel(guild: Snowflake, name: String, kind: ChannelKind, parent: Snowflake?, topic: String?) async throws -> Channel { throw MessageSearchError.notImplemented }
     func deleteChannel(_ channel: Snowflake) async throws { throw MessageSearchError.notImplemented }
+    func voiceRegions() async throws -> [VoiceRegion] { throw MessageSearchError.notImplemented }
+    func guildVoiceRegions(guild: Snowflake) async throws -> [VoiceRegion] { throw MessageSearchError.notImplemented }
+    func setChannelRegion(_ channel: Snowflake, region: String?) async throws -> Channel { throw MessageSearchError.notImplemented }
     func setPresence(status: PresenceStatus, customStatus: String?) async throws { throw MessageSearchError.notImplemented }
     func modifyCurrentUser(username: String?, globalName: String?, avatar: String?, clearAvatar: Bool) async throws -> User { throw MessageSearchError.notImplemented }
     func modifyUserSettings(_ patch: AccountSettingsPatch) async throws { throw MessageSearchError.notImplemented }

@@ -101,6 +101,10 @@ pub struct Channel {
     /// The forum tags applied to a post. Empty for every channel that is not a forum post.
     #[serde(default)]
     pub applied_tags: Vec<Snowflake>,
+    /// The RTP region a voice or stage channel is pinned to. Absent means Discord picks the
+    /// closest region for each call.
+    #[serde(default)]
+    pub rtc_region: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ChannelThreadMetadata {
