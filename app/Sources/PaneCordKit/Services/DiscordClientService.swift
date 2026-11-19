@@ -188,6 +188,10 @@ public protocol DiscordClientService: Sendable {
     func guildSettings(guild: Snowflake) async -> GuildSettings?
     /// Update only the supplied server settings and return the folded result.
     func modifyGuild(guild: Snowflake, patch: GuildSettingsPatch) async throws -> GuildSettings
+    /// The guild's vanity invite. A guild that never claimed one reports no code.
+    func guildVanityURL(guild: Snowflake) async throws -> GuildVanityURL
+    /// Claim or replace the guild's vanity code. An empty code clears it.
+    func modifyGuildVanityURL(guild: Snowflake, code: String) async throws -> GuildVanityURL
     /// The guild's discovery metadata, or nil when the guild is not discoverable.
     func guildDiscovery(guild: Snowflake) async throws -> GuildDiscovery?
     /// The discovery categories the guild is listed under.
@@ -545,6 +549,8 @@ public extension DiscordClientService {
     func createGuildFromTemplate(code: String, name: String, icon: String?) async throws -> Snowflake { throw MessageSearchError.notImplemented }
     func guildSettings(guild: Snowflake) async -> GuildSettings? { nil }
     func modifyGuild(guild: Snowflake, patch: GuildSettingsPatch) async throws -> GuildSettings { throw MessageSearchError.notImplemented }
+    func guildVanityURL(guild: Snowflake) async throws -> GuildVanityURL { throw MessageSearchError.notImplemented }
+    func modifyGuildVanityURL(guild: Snowflake, code: String) async throws -> GuildVanityURL { throw MessageSearchError.notImplemented }
     func guildDiscoveryCategories(guild: Snowflake) async throws -> [DiscoveryCategory] { throw MessageSearchError.notImplemented }
     func discoveryGuilds(category: Snowflake, offset: Int?, limit: Int?) async throws -> [DiscoveryGuild] { throw MessageSearchError.notImplemented }
     func guildDiscoveryValid(guild: Snowflake) async throws -> Bool { throw MessageSearchError.notImplemented }

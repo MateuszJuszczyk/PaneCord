@@ -814,6 +814,37 @@ impl JoinRequestAction {
 /// Discord's ceiling for one page of join requests.
 pub const MAX_JOIN_REQUESTS: u32 = 100;
 
+/// One guild's vanity invite. `code` is absent for a guild that has never claimed one, and
+/// `uses` counts the times the vanity link has been followed.
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+pub struct GuildVanityUrl {
+    #[serde(default)]
+    pub code: Option<String>,
+    #[serde(default)]
+    pub uses: u64,
+}
+
+/// Discord's bounds for a vanity code.
+pub const MIN_VANITY_CODE: usize = 3;
+pub const MAX_VANITY_CODE: usize = 32;
+
+/// A vanity code is lowercase alphanumerics and single hyphens, with no hyphen at either end.
+fn validate_vanity_code(code: &str) -> Result<(), Error> {
+    if code.len() < MIN_VANITY_CODE || code.len() > MAX_VANITY_CODE {
+        return Err(Error::InvalidInviteCode);
+    }
+    if !code
+        .chars()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    {
+        return Err(Error::InvalidInviteCode);
+    }
+    if code.starts_with('-') || code.ends_with('-') || code.contains("--") {
+        return Err(Error::InvalidInviteCode);
+    }
+    Ok(())
+}
+
 /// One guild template. Discord nests the role and channel lists inside
 /// `serialized_source_guild`; both are kept as raw JSON because this client
 /// never interprets them.
@@ -4203,6 +4234,30 @@ impl HttpClient {
         validate_id(guild)?;
         self.request("GET", format!("/guilds/{guild}/integrations"), None)
             .await
+    }
+
+    /// One guild's vanity invite. A guild that has never claimed one reports no code.
+    pub async fn guild_vanity_url(&self, guild: u64) -> Result<GuildVanityUrl, Error> {
+        validate_id(guild)?;
+        self.request("GET", format!("/guilds/{guild}/vanity-url"), None)
+            .await
+    }
+
+    /// Claim or change one guild's vanity code.
+    pub async fn modify_guild_vanity_url(
+        &self,
+        guild: u64,
+        code: &str,
+    ) -> Result<GuildVanityUrl, Error> {
+        validate_id(guild)?;
+        validate_vanity_code(code)?;
+        let body = serde_json::json!({ "code": code });
+        self.request(
+            "PATCH",
+            format!("/guilds/{guild}/vanity-url"),
+            Some(body.to_string().into_bytes()),
+        )
+        .await
     }
 
     /// One page of join requests in the given status. `after` pages forward by request id,
@@ -11830,6 +11885,79 @@ mod protection_tests {
         assert_eq!(JoinRequestStatus::parse("PENDING"), None);
         assert_eq!(JoinRequestAction::Approve.wire(), "APPROVED");
         assert_eq!(JoinRequestAction::Reject.wire(), "REJECTED");
+    }
+
+    #[tokio::test]
+    async fn guild_vanity_url_uses_expected_wire_contract() {
+        let (client, fake) = client(vec![
+            response(200, json!({"code":"panecord","uses":42}), &[]),
+            response(200, json!({"code":"new-code","uses":0}), &[]),
+            response(200, json!({"uses":0}), &[]),
+        ]);
+        let current = client.guild_vanity_url(5).await.unwrap();
+        assert_eq!(current.code.as_deref(), Some("panecord"));
+        assert_eq!(current.uses, 42);
+
+        let changed = client.modify_guild_vanity_url(5, "new-code").await.unwrap();
+        assert_eq!(changed.code.as_deref(), Some("new-code"));
+        assert_eq!(changed.uses, 0);
+
+        // A guild that has never claimed one reports no code rather than failing.
+        let none = client.guild_vanity_url(5).await.unwrap();
+        assert_eq!(none.code, None);
+        assert_eq!(none.uses, 0);
+
+        let sent = fake.requests.lock().unwrap();
+        assert_eq!(sent.len(), 3);
+        assert_eq!(sent[0].1.method, "GET");
+        assert_eq!(
+            sent[0].1.url,
+            "https://discord.com/api/v9/guilds/5/vanity-url"
+        );
+        assert_eq!(sent[0].1.body, None);
+        assert_eq!(sent[1].1.method, "PATCH");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(sent[1].1.body.as_ref().unwrap()).unwrap(),
+            json!({"code":"new-code"})
+        );
+    }
+
+    #[tokio::test]
+    async fn vanity_code_validation_never_reaches_the_transport() {
+        let (client, fake) = client(vec![]);
+        assert!(matches!(
+            client.guild_vanity_url(0).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client.modify_guild_vanity_url(0, "abc").await,
+            Err(Error::InvalidId)
+        ));
+        // Too short, too long, uppercase, a space, a leading or trailing hyphen, a doubled
+        // hyphen and a non-ASCII letter are all rejected.
+        for bad in [
+            "",
+            "ab",
+            &"a".repeat(33),
+            "PaneCord",
+            "pane cord",
+            "-pane",
+            "pane-",
+            "pa--ne",
+            "pane_cord",
+            "pane.cord",
+            "panećord",
+        ] {
+            assert!(
+                matches!(
+                    client.modify_guild_vanity_url(5, bad).await,
+                    Err(Error::InvalidInviteCode)
+                ),
+                "{bad} should be rejected"
+            );
+        }
+        // The shortest and longest legal codes pass validation and reach the transport.
+        assert!(fake.requests.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

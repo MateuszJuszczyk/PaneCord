@@ -1348,6 +1348,18 @@ extension CoreDiscordClient {
             systemChannelFlags: patch.systemChannelFlags,
             mfaLevel: patch.mfaLevel, preferredLocale: patch.preferredLocale)))
     }
+    public func guildVanityURL(guild: Snowflake) async throws -> GuildVanityURL {
+        guard guild != 0 else { throw DiscordServiceError.unknownChannel }
+        return Self.guildVanityURL(try await client.guildVanityUrl(guild: guild))
+    }
+    public func modifyGuildVanityURL(guild: Snowflake, code: String) async throws -> GuildVanityURL {
+        guard guild != 0 else { throw DiscordServiceError.unknownChannel }
+        guard !code.isEmpty else { throw DiscordServiceError.sendFailed("empty vanity code") }
+        return Self.guildVanityURL(try await client.modifyGuildVanityUrl(guild: guild, code: code))
+    }
+    nonisolated static func guildVanityURL(_ view: GuildVanityUrlView) -> GuildVanityURL {
+        GuildVanityURL(code: view.code, uses: view.uses)
+    }
     nonisolated static func guildSettings(_ view: GuildSettingsView) -> GuildSettings {
         GuildSettings(
             id: view.id,

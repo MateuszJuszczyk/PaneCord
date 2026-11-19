@@ -3249,6 +3249,36 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// One guild's vanity invite. A guild that has never claimed one reports no code.
+    pub async fn guild_vanity_url(&self, guild: u64) -> Result<GuildVanityUrlView, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.guild_vanity_url(guild)
+                .await
+                .map(project_guild_vanity_url)
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Claim or change one guild's vanity code.
+    pub async fn modify_guild_vanity_url(
+        &self,
+        guild: u64,
+        code: String,
+    ) -> Result<GuildVanityUrlView, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.modify_guild_vanity_url(guild, &code)
+                .await
+                .map(project_guild_vanity_url)
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     /// One page of join requests in the given status. `after` pages forward by request id.
     pub async fn guild_join_requests(
         &self,
@@ -5225,6 +5255,18 @@ pub(crate) fn project_join_request(value: pc_http::GuildJoinRequest) -> GuildJoi
             })
             .collect(),
         user: value.user.map(AccountUser::from),
+    }
+}
+/// One guild's vanity invite. `code` is absent for a guild that has never claimed one.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct GuildVanityUrlView {
+    pub code: Option<String>,
+    pub uses: u64,
+}
+pub(crate) fn project_guild_vanity_url(value: pc_http::GuildVanityUrl) -> GuildVanityUrlView {
+    GuildVanityUrlView {
+        code: value.code,
+        uses: value.uses,
     }
 }
 /// One guild template. The role and channel lists stay serialized JSON because
@@ -11412,6 +11454,116 @@ mod tests {
             client.delete_guild_join_request(5, "req/1".into()).await,
             Err(CoreError::InvalidState { .. })
         ));
+        assert!(http.requests.lock().unwrap().is_empty());
+    }
+
+    struct VanityHttp {
+        requests: std::sync::Mutex<Vec<HttpRequest>>,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for VanityHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            // Guild 6 stands in for a guild that has never claimed a vanity code.
+            let body = if request.url.contains("/guilds/6/") {
+                r#"{"uses":0}"#.to_string()
+            } else if request.method == "PATCH" {
+                r#"{"code":"new-code","uses":0}"#.to_string()
+            } else {
+                r#"{"code":"panecord","uses":42}"#.to_string()
+            };
+            self.requests.lock().unwrap().push(request);
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: body.into_bytes(),
+            })
+        }
+    }
+    fn vanity_client() -> (Arc<PaneClient>, Arc<VanityHttp>) {
+        let http = Arc::new(VanityHttp {
+            requests: std::sync::Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        (client, http)
+    }
+
+    #[tokio::test]
+    async fn guild_vanity_url_projects_the_response() {
+        let (client, http) = vanity_client();
+        assert_eq!(
+            client.guild_vanity_url(5).await.unwrap(),
+            GuildVanityUrlView {
+                code: Some("panecord".into()),
+                uses: 42,
+            }
+        );
+        assert_eq!(
+            client
+                .modify_guild_vanity_url(5, "new-code".into())
+                .await
+                .unwrap(),
+            GuildVanityUrlView {
+                code: Some("new-code".into()),
+                uses: 0,
+            }
+        );
+        // A guild that has never claimed one reports no code rather than failing.
+        assert_eq!(
+            client.guild_vanity_url(6).await.unwrap(),
+            GuildVanityUrlView {
+                code: None,
+                uses: 0,
+            }
+        );
+        let sent = http.requests.lock().unwrap();
+        assert_eq!(sent.len(), 3);
+        assert_eq!(sent[0].method, "GET");
+        assert_eq!(
+            sent[0].url,
+            "https://discord.com/api/v9/guilds/5/vanity-url"
+        );
+        assert_eq!(sent[1].method, "PATCH");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(sent[1].body.as_ref().unwrap()).unwrap(),
+            serde_json::json!({"code":"new-code"})
+        );
+    }
+
+    #[tokio::test]
+    async fn vanity_code_validation_never_reaches_the_transport() {
+        let (client, http) = vanity_client();
+        assert!(matches!(
+            client.guild_vanity_url(0).await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        for bad in [
+            "",
+            "ab",
+            "PaneCord",
+            "-pane",
+            "pane-",
+            "pa--ne",
+            "pane cord",
+        ] {
+            assert!(
+                matches!(
+                    client.modify_guild_vanity_url(5, bad.into()).await,
+                    Err(CoreError::InvalidState { .. })
+                ),
+                "{bad} should be rejected"
+            );
+        }
         assert!(http.requests.lock().unwrap().is_empty());
     }
 

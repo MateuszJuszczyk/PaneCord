@@ -122,6 +122,41 @@ free. `modify_guild` applies the response as a `GUILD_UPDATE` and pushes
 `guild_asset` builds the CDN URL and drops anything that is not a hash, so a `data:` URI
 echoed back by the server never becomes an image URL.
 
+## Vanity URL
+
+The vanity invite is a separate endpoint, so it has its own record and its own two routes.
+
+```rust
+// pc-http
+pub struct GuildVanityUrl { pub code: Option<String>, pub uses: u64 }
+pub const MIN_VANITY_CODE: usize = 3;
+pub const MAX_VANITY_CODE: usize = 32;
+fn validate_vanity_code(code: &str) -> Result<(), Error>;
+
+impl HttpClient {
+    pub async fn guild_vanity_url(&self, guild: u64) -> Result<GuildVanityUrl, Error>;
+    pub async fn modify_guild_vanity_url(&self, guild: u64, code: &str) -> Result<GuildVanityUrl, Error>;
+}
+
+// pc-ffi
+pub struct GuildVanityUrlView { pub code: Option<String>, pub uses: u64 }   // uniffi::Record
+fn project_guild_vanity_url(value: &pc_http::GuildVanityUrl) -> GuildVanityUrlView;
+
+impl PaneClient {
+    pub async fn guild_vanity_url(&self, guild: u64) -> Result<GuildVanityUrlView, CoreError>;
+    pub async fn modify_guild_vanity_url(&self, guild: u64, code: String) -> Result<GuildVanityUrlView, CoreError>;
+}
+```
+
+`code` is `None` for a guild that never claimed one, and also for a guild without the
+`VANITY_URL` feature — Discord answers `404` in both cases, so the two are indistinguishable
+from the client's side.
+
+`validate_vanity_code` rejects before the transport: lowercase ASCII letters, digits and
+single hyphens only, no leading or trailing hyphen, no doubled hyphen, length 3 to 32. A
+violation is `Error::InvalidInviteCode`, the same variant the invite routes use for a
+malformed code. A zero guild id is `Error::InvalidId`.
+
 ## App
 
 - `GuildSettings` and `GuildSettingsPatch` in `Models/DiscordModels.swift`. The patch carries
@@ -132,14 +167,25 @@ echoed back by the server never becomes an image URL.
 - `AppModel.guildSettingsByGuild`, `guildSettingsError`, `isSavingGuildSettings`,
   `guildSettings(for:)` (caches a load) and `updateGuildSettings(_:guild:)` (folds the answer
   into the cache and renames the rail node in place, so a rename shows without a refresh).
-- `GuildSettingsSheet` — 520 wide, a 340-point scroll area, four sections: identity (name,
+- `GuildSettingsSheet` — 520 wide, a 340-point scroll area, five sections: identity (name,
   description, icon, banner, splash), moderation (verification, explicit filter, MFA),
   channels (default notifications, system channel, join/boost suppression, AFK channel and
-  timeout) and advanced (preferred locale, community note). Images come from a file importer
-  through `AvatarUpload.dataURI(for:)`.
+  timeout), advanced (preferred locale, community note) and vanity. Images come from a file
+  importer through `AvatarUpload.dataURI(for:)`.
 - `GuildSettingsValidation` holds the client-side checks: name 2...100, description ≤ 300,
   the five AFK presets, `nearestTimeout` (snaps a server value to a preset so the picker
   always has a tag) and `timeoutTitle`.
+- `GuildVanityURL` (`code`, `uses`, `url`, `isClaimed`) and `GuildVanityValidation.codeError`
+  in `Models/DiscordModels.swift`. The validation mirrors the core rule so the sheet rejects
+  a bad code without a round trip; the field lowercases as you type.
+- `DiscordClientService.guildVanityURL(guild:)` and `modifyGuildVanityURL(guild:code:)`, with
+  throwing defaults.
+- `AppModel.vanityURLByGuild`, `vanityError`, `isSavingVanity`, `vanityURL(for:)` (caches a
+  load) and `updateVanityURL(code:guild:)` (trims and lowercases before validating, then
+  folds the answer into the cache).
+- The vanity section of `GuildSettingsSheet` has its own **Claim** button rather than riding
+  on the sheet's **Save**, because it is a different endpoint. It shows the full invite link
+  with a **Copy** button and the use count once a code is claimed.
 - `SidebarSheet.settings(Snowflake)` and a **Server Settings…** entry in the server menu.
 
 ## Tests
@@ -150,6 +196,9 @@ echoed back by the server never becomes an image URL.
 | `pc-http` | 4 new |
 | `pc-ffi` `guild_settings::tests` | 7 new |
 | `GuildSettingsTests` (Swift) | 16 |
+| `pc-http` vanity | 2 new |
+| `pc-ffi` vanity | 2 new |
+| `VanityURLTests` (Swift) | 13 |
 
 The FFI tests use a `SettingsHttp` fixture that echoes the request body back as a full guild
 and rewrites any `data:` value to `"{key}hash"`, so the round trip is exercised without a
@@ -166,3 +215,8 @@ network.
 - `preferred_locale` is a free-text field validated by shape, not a picker over Discord's
   locale list.
 - The sheet does not expose `features`, `owner_id` or the guild's roles.
+- The vanity section never clears a code: the core accepts an empty `code` as a clear, but
+  the sheet's **Claim** button is disabled while the field is empty, so clearing is only
+  reachable through the core. A **Clear** control is the obvious next step.
+- The mock seeds a claimed code on the first guild in the rail only, so the unclaimed state
+  is reachable; a created guild reports no code.

@@ -1,5 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import AppKit
 
 /// Client-side checks for the server-settings fields, so an invalid value never reaches
 /// the service. The core enforces the same limits.
@@ -65,6 +66,8 @@ struct GuildSettingsSheet: View {
     @State private var importing: ImageSlot?
     @State private var imageError: String?
     @State private var loaded = false
+    @State private var vanityCode = ""
+    @State private var vanityLoaded = false
 
     /// Which image the file importer is filling.
     private enum ImageSlot: String, Identifiable {
@@ -94,6 +97,8 @@ struct GuildSettingsSheet: View {
                         channels
                         Divider()
                         advanced
+                        Divider()
+                        vanity
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -268,6 +273,49 @@ struct GuildSettingsSheet: View {
         }
     }
 
+    /// The vanity invite is a separate endpoint from the rest of the sheet, so it has its own
+    /// field and its own button rather than riding on the main Save.
+    private var vanity: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(LocalizedString.string("members.settings.vanitySection")).font(.callout.bold())
+            HStack(spacing: 8) {
+                TextField(LocalizedString.string("members.settings.vanityField"), text: $vanityCode)
+                    .textFieldStyle(.roundedBorder)
+                    .autocorrectionDisabled()
+                    .onChange(of: vanityCode) { _, value in
+                        let lowered = value.lowercased()
+                        if lowered != value { vanityCode = lowered }
+                    }
+                Button(LocalizedString.string("members.settings.vanityClaim")) {
+                    Task { await saveVanity() }
+                }
+                .disabled(model.isSavingVanity || GuildVanityValidation.codeError(vanityCode) != nil)
+            }
+            if let claimed = model.vanityURLByGuild[guild], claimed.isClaimed, let url = claimed.url {
+                HStack(spacing: 8) {
+                    Text(url.absoluteString).font(.caption).textSelection(.enabled)
+                    Button(LocalizedString.string("members.settings.vanityCopy")) {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(url.absoluteString, forType: .string)
+                    }
+                    .controlSize(.small)
+                    Spacer()
+                    Text(LocalizedString.string("members.settings.vanityUses", claimed.uses))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if vanityCode.isEmpty {
+                Text(LocalizedString.string("members.settings.vanityHint"))
+                    .font(.caption).foregroundStyle(.secondary)
+            } else if let error = GuildVanityValidation.codeError(vanityCode) {
+                Text(error).font(.caption).foregroundStyle(.secondary)
+            }
+            if let error = model.vanityError {
+                Text(error).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
     private func channelName(_ id: Snowflake?) -> String {
         guard let id else { return LocalizedString.string("members.settings.noChannel") }
         let all = (model.channelsByGuild[guild] ?? [])
@@ -294,6 +342,21 @@ struct GuildSettingsSheet: View {
         mfaLevel = value.mfaLevel ?? 0
         locale = value.preferredLocale ?? ""
         loaded = true
+        await loadVanity()
+    }
+
+    /// The vanity read is a second round trip, so it runs after the settings are on screen
+    /// rather than holding the whole sheet behind it.
+    private func loadVanity() async {
+        guard !vanityLoaded else { return }
+        vanityLoaded = true
+        vanityCode = await model.vanityURL(for: guild)?.code ?? ""
+    }
+
+    private func saveVanity() async {
+        if await model.updateVanityURL(code: vanityCode, guild: guild) {
+            vanityCode = model.vanityURLByGuild[guild]?.code ?? ""
+        }
     }
 
     private func save() async {

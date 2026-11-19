@@ -47,6 +47,8 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     private var accountSettings = AccountSettingsPatch()
     /// Server settings written through the mock, keyed by guild.
     private var guildSettingsOverrides: [Snowflake: GuildSettings] = [:]
+    /// Vanity codes claimed through the mock, keyed by guild.
+    private var vanityOverrides: [Snowflake: GuildVanityURL] = [:]
     /// Membership screening forms saved over the seeded one, keyed by guild.
     private var screeningOverrides: [Snowflake: MembershipScreening] = [:]
 
@@ -1881,6 +1883,34 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         if let value = patch.preferredLocale { updated.preferredLocale = value }
         guildSettingsOverrides[guild] = updated
         return updated
+    }
+
+    public func guildVanityURL(guild: Snowflake) async throws -> GuildVanityURL {
+        guard let base = seededVanityURL(guild) else { throw DiscordServiceError.unknownChannel }
+        return vanityOverrides[guild] ?? base
+    }
+
+    public func modifyGuildVanityURL(guild: Snowflake, code: String) async throws -> GuildVanityURL {
+        try await delay()
+        guard guild != 0, let base = try? await guildVanityURL(guild: guild) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        if let error = GuildVanityValidation.codeError(code) {
+            throw DiscordServiceError.sendFailed(error)
+        }
+        let updated = GuildVanityURL(code: code, uses: base.uses)
+        vanityOverrides[guild] = updated
+        return updated
+    }
+
+    /// The vanity state before any write. The first guild in the rail has claimed a code so
+    /// the claimed controls are reachable; every other guild reports none.
+    private func seededVanityURL(_ guild: Snowflake) -> GuildVanityURL? {
+        guard guild != 0, world.nodes.flatMap(\.allGuilds).contains(where: { $0.id == guild }) else {
+            return nil
+        }
+        guard guild == world.nodes.flatMap(\.allGuilds).first?.id else { return GuildVanityURL() }
+        return GuildVanityURL(code: "panecord", uses: 42)
     }
 
     /// The settings the mock reports before any write, so the sheet has something to show.

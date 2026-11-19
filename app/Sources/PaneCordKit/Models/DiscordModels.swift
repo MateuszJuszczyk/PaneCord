@@ -970,6 +970,44 @@ public struct GuildSettings: Equatable, Sendable {
     public var isCommunity: Bool { features.contains("COMMUNITY") }
 }
 
+/// One guild's vanity invite. `code` is nil for a guild that has never claimed one, which
+/// is also what a guild without the VANITY_URL feature reports.
+public struct GuildVanityURL: Equatable, Sendable {
+    public var code: String?
+    public var uses: UInt64
+    public init(code: String? = nil, uses: UInt64 = 0) {
+        self.code = code; self.uses = uses
+    }
+
+    /// The full invite link, or nil when no code is claimed.
+    public var url: URL? {
+        code.flatMap { URL(string: "https://discord.gg/\($0)") }
+    }
+
+    /// Whether the guild has a code, which is what gates the copy and clear controls.
+    public var isClaimed: Bool { !(code ?? "").isEmpty }
+}
+
+/// The vanity-code shape the core enforces, mirrored here so the sheet can reject a code
+/// before the round trip. Lowercase letters, digits and single inner hyphens, 3 to 32.
+public enum GuildVanityValidation {
+    public static let minimumLength = 3
+    public static let maximumLength = 32
+
+    /// Nil when the code is acceptable, otherwise the reason it is not.
+    public static func codeError(_ code: String) -> String? {
+        if code.isEmpty { return LocalizedString.string("members.settings.vanityCodeEmpty") }
+        if code.count < minimumLength || code.count > maximumLength {
+            return LocalizedString.string("members.settings.vanityCodeLength")
+        }
+        if code.hasPrefix("-") || code.hasSuffix("-") || code.contains("--") {
+            return LocalizedString.string("members.settings.vanityCodeHyphen")
+        }
+        let allowed = code.allSatisfy { $0.isASCII && ($0.isLowercase || $0.isNumber || $0 == "-") }
+        return allowed ? nil : LocalizedString.string("members.settings.vanityCodeCharacters")
+    }
+}
+
 /// One server-settings update. Only the supplied fields change; the `clear` flags exist
 /// because a doubly optional field cannot cross the FFI boundary.
 public struct GuildSettingsPatch: Equatable, Sendable {

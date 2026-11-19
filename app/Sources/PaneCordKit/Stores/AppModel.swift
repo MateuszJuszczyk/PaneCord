@@ -164,6 +164,12 @@ public final class AppModel {
     public private(set) var guildSettingsError: String?
     /// Whether a server-settings write is in flight.
     public private(set) var isSavingGuildSettings = false
+    /// Vanity invites per guild, as last read or written.
+    public private(set) var vanityURLByGuild: [Snowflake: GuildVanityURL] = [:]
+    /// The last vanity failure, cleared by the next success.
+    public private(set) var vanityError: String?
+    /// Whether a vanity write is in flight.
+    public private(set) var isSavingVanity = false
     /// Widget settings per guild, as last read from the service.
     public private(set) var widgetSettingsByGuild: [Snowflake: GuildWidgetSettings] = [:]
     /// The public widget payload per guild, as last read from the service.
@@ -1158,6 +1164,39 @@ public final class AppModel {
         }
     }
 
+    /// The guild's vanity invite, read once and cached. Nil when the read fails.
+    public func vanityURL(for guild: Snowflake) async -> GuildVanityURL? {
+        if let cached = vanityURLByGuild[guild] { return cached }
+        do {
+            let value = try await service.guildVanityURL(guild: guild)
+            vanityURLByGuild[guild] = value
+            vanityError = nil
+            return value
+        } catch {
+            vanityError = ServiceErrorMessage.text(error)
+            return nil
+        }
+    }
+
+    /// Claims or replaces the guild's vanity code and folds the answer into the cache.
+    public func updateVanityURL(code: String, guild: Snowflake) async -> Bool {
+        let code = code.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let error = GuildVanityValidation.codeError(code) {
+            vanityError = error
+            return false
+        }
+        isSavingVanity = true
+        defer { isSavingVanity = false }
+        do {
+            vanityURLByGuild[guild] = try await service.modifyGuildVanityURL(guild: guild, code: code)
+            vanityError = nil
+            return true
+        } catch {
+            vanityError = ServiceErrorMessage.text(error)
+            return false
+        }
+    }
+
     /// Creates a guild from a template, folds it into the rail and selects it. The service
     /// reports only the new id, so the name comes from the form.
     @discardableResult
@@ -2101,6 +2140,9 @@ public final class AppModel {
         joinRequestsByGuild = [:]
         joinRequestError = nil
         isLoadingJoinRequests = false
+        vanityURLByGuild = [:]
+        vanityError = nil
+        isSavingVanity = false
         stageInstances = [:]
         stageError = nil
         defaultSoundboardSounds = []

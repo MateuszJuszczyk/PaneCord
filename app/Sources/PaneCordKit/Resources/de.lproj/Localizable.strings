@@ -456,6 +456,16 @@
 "members.settings.localeField" = "Bevorzugte Sprache";
 "members.settings.localeHint" = "Ein Sprach-Tag wie en-US oder pl. Discord nutzt es für die Systemnachrichten des Servers.";
 "members.settings.communityNote" = "Dies ist ein Community-Server, daher sind Willkommensbildschirm und Verzeichnis verfügbar.";
+"members.settings.vanitySection" = "Vanity-Einladung";
+"members.settings.vanityField" = "Vanity-Code";
+"members.settings.vanityHint" = "Kleinbuchstaben, Ziffern und einzelne Bindestriche, 3 bis 32 Zeichen. Erfordert das VANITY_URL-Merkmal.";
+"members.settings.vanityClaim" = "Beanspruchen";
+"members.settings.vanityCopy" = "Kopieren";
+"members.settings.vanityUses" = "%lld Verwendungen";
+"members.settings.vanityCodeEmpty" = "Gib einen Vanity-Code ein.";
+"members.settings.vanityCodeLength" = "Ein Vanity-Code hat 3 bis 32 Zeichen.";
+"members.settings.vanityCodeHyphen" = "Ein Vanity-Code darf nicht mit einem Bindestrich beginnen oder enden und keine zwei hintereinander enthalten.";
+"members.settings.vanityCodeCharacters" = "Ein Vanity-Code enthält nur Kleinbuchstaben, Ziffern und Bindestriche.";
 "sidebar.title.copyServerID" = "Server-ID kopieren";
 "sidebar.title.leaveServer" = "Server verlassen";
 "sidebar.title.dmOptions" = "Optionen für Direktnachrichten";
