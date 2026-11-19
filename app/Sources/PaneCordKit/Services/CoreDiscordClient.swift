@@ -805,7 +805,30 @@ extension CoreDiscordClient {
             mutualFriendsCount: value.mutualFriendsCount.map { Int(clamping: $0) },
             connectedAccounts: value.connectedAccounts.map {
                 ConnectedAccount(kind: $0.kind, id: $0.id, name: $0.name, verified: $0.verified)
-            })
+            },
+            profileEffectSKU: value.profileEffectSku)
+    }
+    public func profileEffect(sku: Snowflake) async throws -> ProfileEffect? {
+        guard sku != 0 else { return nil }
+        return Self.profileEffect(try await client.profileEffect(sku: sku))
+    }
+    /// A layer whose artwork address the core could not build is dropped rather than drawn as a
+    /// broken image; an effect with no usable layer is dropped entirely.
+    nonisolated static func profileEffect(_ value: ProfileEffectView?) -> ProfileEffect? {
+        guard let value else { return nil }
+        let layers = value.layers.compactMap { layer -> ProfileEffectLayer? in
+            guard let url = httpsURL(layer.url) else { return nil }
+            return ProfileEffectLayer(
+                url: url, z: Int(layer.z),
+                startMilliseconds: Int(clamping: layer.startMs),
+                durationMilliseconds: Int(clamping: layer.durationMs),
+                loopDelayMilliseconds: Int(clamping: layer.loopDelayMs),
+                isLooping: layer.looping, x: Int(layer.x), y: Int(layer.y),
+                width: layer.width == 0 ? nil : Int(layer.width),
+                height: layer.height == 0 ? nil : Int(layer.height))
+        }
+        guard !layers.isEmpty else { return nil }
+        return ProfileEffect(sku: value.sku, layers: layers)
     }
     public func createGroupDM(recipients: [Snowflake]) async throws -> PrivateChannel {
         guard let own = client.accountProjection().user?.id else { throw DiscordServiceError.unknownChannel }

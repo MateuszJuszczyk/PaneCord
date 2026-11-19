@@ -404,7 +404,8 @@ private struct MemberRow: View {
                               loadProfile: { await model.loadProfile(user: member.user.id) },
                               note: model.note(for: member.user.id),
                               saveNote: { await model.setUserNote(member.user.id, note: $0) },
-                              loadBadges: { await model.loadUserBadges(member.user.id) })
+                              loadBadges: { await model.loadUserBadges(member.user.id) },
+                              loadProfileEffect: { await model.loadProfileEffect($0) })
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
                     StyledName(text: member.displayName, style: member.user.nameStyle,

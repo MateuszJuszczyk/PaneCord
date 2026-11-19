@@ -259,6 +259,9 @@ public final class AppModel {
     private var applicationCommandsByGuild: [Snowflake: [ApplicationCommand]] = [:]
     /// Badge catalogs, keyed by user id with 0 for the signed-in account.
     private var badgesByUser: [Snowflake: [UserBadge]] = [:]
+    /// Catalog artwork per profile effect SKU. A SKU that resolved to nothing is cached as nil,
+    /// so a profile reopened in the same session does not repeat the read.
+    private var profileEffectsBySKU: [Snowflake: ProfileEffect?] = [:]
     /// The account's own badge display settings, loaded on demand.
     public private(set) var badgeSettings = BadgeSettings()
     /// The last badge-settings failure, cleared by the next success.
@@ -2516,6 +2519,7 @@ public final class AppModel {
         pinnedMessageIDs = [:]
         pinError = nil
         followedChannels = [:]
+        profileEffectsBySKU = [:]
         announcementError = nil
         autoModRulesByGuild = [:]
         autoModError = nil
@@ -3702,6 +3706,20 @@ public final class AppModel {
             return badges
         } catch {
             return []
+        }
+    }
+
+    /// The catalog artwork for one profile effect, or nil when the catalog has no usable effect
+    /// for that SKU. A failed read is not cached, so a transient error can be retried.
+    public func loadProfileEffect(_ sku: Snowflake?) async -> ProfileEffect? {
+        guard let sku, sku != 0 else { return nil }
+        if let cached = profileEffectsBySKU[sku] { return cached }
+        do {
+            let effect = try await service.profileEffect(sku: sku)
+            profileEffectsBySKU[sku] = effect
+            return effect
+        } catch {
+            return nil
         }
     }
 

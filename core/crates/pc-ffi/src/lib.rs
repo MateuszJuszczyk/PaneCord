@@ -778,6 +778,53 @@ pub struct ConnectedAccountView {
     pub name: Option<String>,
     pub verified: bool,
 }
+/// One layer of a profile effect, positioned on a 450 x 880 canvas.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct EffectLayerView {
+    /// The layer artwork, already resolved to a CDN address.
+    pub url: String,
+    /// Paint order; a lower value is painted first.
+    pub z: i32,
+    pub start_ms: u32,
+    pub duration_ms: u32,
+    pub loop_delay_ms: u32,
+    pub looping: bool,
+    pub x: i16,
+    pub y: i16,
+    /// The authored size, or 0 when the layer omits it.
+    pub width: u16,
+    pub height: u16,
+}
+/// One equipped profile effect: the layers to paint, ordered back to front.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ProfileEffectView {
+    pub sku: u64,
+    pub layers: Vec<EffectLayerView>,
+}
+/// The canvas profile effects are authored on.
+pub const EFFECT_CANVAS_WIDTH: u16 = pc_http::EFFECT_CANVAS[0];
+pub const EFFECT_CANVAS_HEIGHT: u16 = pc_http::EFFECT_CANVAS[1];
+fn project_effect(value: pc_http::ProfileEffect) -> ProfileEffectView {
+    ProfileEffectView {
+        sku: value.sku,
+        layers: value
+            .layers
+            .into_iter()
+            .map(|layer| EffectLayerView {
+                url: layer.url,
+                z: layer.z,
+                start_ms: layer.start_ms,
+                duration_ms: layer.duration_ms,
+                loop_delay_ms: layer.loop_delay_ms,
+                looping: layer.looping,
+                x: layer.x,
+                y: layer.y,
+                width: layer.width.unwrap_or(0),
+                height: layer.height.unwrap_or(0),
+            })
+            .collect(),
+    }
+}
 #[derive(Clone, uniffi::Record)]
 pub struct UserProfileView {
     pub user: AccountUser,
@@ -795,6 +842,9 @@ pub struct UserProfileView {
     pub mutual_friends: Vec<AccountUser>,
     pub mutual_friends_count: Option<u64>,
     pub connected_accounts: Vec<ConnectedAccountView>,
+    /// The profile effect SKU this profile has equipped, if any. The artwork is fetched
+    /// separately, because the catalog is a second request.
+    pub profile_effect_sku: Option<u64>,
 }
 fn project_invite(value: pc_http::InviteInfo) -> InvitePreview {
     InvitePreview {
@@ -846,6 +896,7 @@ fn project_fetched_member(guild: u64, value: pc_http::GuildMember) -> Option<Mem
 }
 fn project_profile(value: pc_http::UserProfileResponse) -> UserProfileView {
     let user_id = value.user.id.0;
+    let profile_effect_sku = value.profile_effect_sku();
     let details = value.user_profile.unwrap_or_default();
     let guild_member = value.guild_member.unwrap_or_default();
     let guild_id = value.guild.as_ref().map(|g| g.id.0);
@@ -894,6 +945,7 @@ fn project_profile(value: pc_http::UserProfileResponse) -> UserProfileView {
             .map(Into::into)
             .collect(),
         mutual_friends_count: value.mutual_friends_count,
+        profile_effect_sku,
         connected_accounts: value
             .connected_accounts
             .unwrap_or_default()
@@ -2451,6 +2503,20 @@ impl PaneClient {
             rest.user_profile(user, guild)
                 .await
                 .map(project_profile)
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// The catalog artwork for one profile effect, or `None` when the catalog has no usable
+    /// effect for that SKU. A refused or missing product is not an error.
+    pub async fn profile_effect(&self, sku: u64) -> Result<Option<ProfileEffectView>, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.profile_effect(sku)
+                .await
+                .map(|effect| effect.map(project_effect))
                 .map_err(|error| rest_error(error, &changes))
         })
         .await
@@ -7283,8 +7349,15 @@ mod tests {
                 name: Some("x".into()),
                 verified: true,
             }]),
+            collectibles: Some(vec![pc_http::ProfileCollectible {
+                sku_id: pc_model::Snowflake(20),
+                kind: pc_http::PROFILE_EFFECT_KIND,
+                expires_at: None,
+            }]),
+            profile_effect: None,
         });
         assert_eq!(profile.user.id, 2);
+        assert_eq!(profile.profile_effect_sku, Some(20));
         assert_eq!(profile.bio.as_deref(), Some("bio"));
         assert_eq!(profile.guild_nick.as_deref(), Some("nick"));
         assert_eq!(profile.guild_role_ids, vec![7]);
@@ -8903,6 +8976,65 @@ mod tests {
             };
             assert_eq!(project_name_style(&value).unwrap().effect, expected);
         }
+    }
+    struct EffectHttp {
+        requests: std::sync::Mutex<Vec<HttpRequest>>,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for EffectHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            let body: &[u8] = if request.url.contains("/collectibles-products/") {
+                br#"{"sku_id":"20","items":[{"type":1,"sku_id":"20","effects":[{"src":"https://cdn.discordapp.com/assets/content/bbb","loop":true,"duration":2000,"start":5146,"loopDelay":4000,"position":{"x":0,"y":0},"zIndex":101},{"src":"https://cdn.discordapp.com/assets/content/aaa","zIndex":100}]}]}"#
+            } else {
+                b"{}"
+            };
+            self.requests.lock().unwrap().push(request);
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: body.to_vec(),
+            })
+        }
+    }
+    #[tokio::test]
+    async fn a_profile_effect_reaches_the_projection_with_ordered_layers() {
+        let http = Arc::new(EffectHttp {
+            requests: std::sync::Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        let effect = client.profile_effect(20).await.unwrap().unwrap();
+        assert_eq!(effect.sku, 20);
+        assert_eq!(effect.layers.len(), 2);
+        assert_eq!(effect.layers[0].z, 100);
+        assert_eq!(
+            effect.layers[0].url,
+            "https://cdn.discordapp.com/assets/content/aaa"
+        );
+        assert_eq!(effect.layers[1].z, 101);
+        assert!(effect.layers[1].looping);
+        assert_eq!(effect.layers[1].start_ms, 5146);
+        assert_eq!(effect.layers[1].loop_delay_ms, 4000);
+        // A layer that omits its size reports 0 rather than a guessed canvas.
+        assert_eq!((effect.layers[0].width, effect.layers[0].height), (0, 0));
+        assert_eq!(
+            http.requests.lock().unwrap()[0].url,
+            "https://discord.com/api/v9/collectibles-products/20"
+        );
+    }
+    #[test]
+    fn the_effect_canvas_is_the_authored_one() {
+        assert_eq!((EFFECT_CANVAS_WIDTH, EFFECT_CANVAS_HEIGHT), (450, 880));
     }
     struct EmojiWriteHttp {
         requests: std::sync::Mutex<Vec<HttpRequest>>,

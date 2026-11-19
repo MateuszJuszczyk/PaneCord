@@ -226,6 +226,37 @@ struct StyledName: View {
     }
 }
 
+/// A profile effect drawn behind a card: every layer scaled from the authored 450 x 880 canvas
+/// onto the card, painted back to front. The layers are animated artwork, but only their first
+/// frame is drawn, so the effect is a still backdrop rather than a playing animation.
+struct ProfileEffectBackdrop: View {
+    var effect: ProfileEffect
+
+    var body: some View {
+        GeometryReader { proxy in
+            let scale = max(proxy.size.width / ProfileEffect.canvas.width,
+                            proxy.size.height / ProfileEffect.canvas.height)
+            ZStack(alignment: .topLeading) {
+                ForEach(Array(effect.layers.enumerated()), id: \.offset) { _, layer in
+                    let width = CGFloat(layer.width ?? Int(ProfileEffect.canvas.width)) * scale
+                    let height = CGFloat(layer.height ?? Int(ProfileEffect.canvas.height)) * scale
+                    RemoteImage(
+                        request: MediaRequest(
+                            url: layer.url,
+                            maxPixel: min(1024, max(64, Int(max(width, height) * mediaScale))),
+                            animated: false),
+                        fill: true, placeholder: .clear)
+                        .frame(width: width, height: height)
+                        .offset(x: CGFloat(layer.x) * scale, y: CGFloat(layer.y) * scale)
+                }
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
 /// A nameplate drawn behind a display name: an optional palette tint across the whole width and
 /// the artwork right-aligned at row height. Both are decoration, so neither takes a hit test or
 /// reaches VoiceOver.

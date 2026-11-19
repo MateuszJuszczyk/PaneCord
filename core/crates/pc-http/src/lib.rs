@@ -631,6 +631,201 @@ pub struct UserProfileResponse {
     pub mutual_friends_count: Option<u64>,
     #[serde(default)]
     pub connected_accounts: Option<Vec<ConnectedAccount>>,
+    /// The profile's equipped collectibles. Unofficial: a list of `{sku_id, type, expires_at}`,
+    /// which the official client reads to find the equipped effect and frame.
+    #[serde(default)]
+    pub collectibles: Option<Vec<ProfileCollectible>>,
+    /// Legacy effect metadata; its `id` is the effect SKU when `collectibles` is absent.
+    #[serde(default)]
+    pub profile_effect: Option<LegacyProfileEffect>,
+}
+/// One entry of a profile's `collectibles` list.
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+pub struct ProfileCollectible {
+    pub sku_id: pc_model::Snowflake,
+    #[serde(rename = "type")]
+    pub kind: u8,
+    /// A timestamp string or a number, so it is kept unparsed: only its presence matters here.
+    #[serde(default)]
+    pub expires_at: Option<serde_json::Value>,
+}
+/// Legacy `profile_effect` metadata; its `id` is used as the effect SKU.
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+pub struct LegacyProfileEffect {
+    pub id: pc_model::Snowflake,
+    #[serde(default)]
+    pub expires_at: Option<u64>,
+}
+/// One catalog product, as `GET /collectibles-products/{sku}` returns it. Items are kept as raw
+/// values because a product bundles several variants and only one of them is the effect.
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+pub struct CollectibleProduct {
+    pub sku_id: pc_model::Snowflake,
+    #[serde(default)]
+    pub items: Vec<serde_json::Value>,
+}
+/// One equipped profile effect: the layers to paint, ordered back to front.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProfileEffect {
+    pub sku: u64,
+    pub layers: Vec<EffectLayer>,
+}
+/// One layer of a profile effect, positioned on the [`EFFECT_CANVAS`] canvas.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EffectLayer {
+    /// The layer artwork, already resolved to a CDN address.
+    pub url: String,
+    /// Paint order; a lower value is painted first.
+    pub z: i32,
+    pub start_ms: u32,
+    pub duration_ms: u32,
+    pub loop_delay_ms: u32,
+    pub looping: bool,
+    pub x: i16,
+    pub y: i16,
+    /// The authored size, or `None` when the layer omits it.
+    pub width: Option<u16>,
+    pub height: Option<u16>,
+}
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EffectLayerDto {
+    src: String,
+    #[serde(default, rename = "loop")]
+    looping: bool,
+    #[serde(default)]
+    width: Option<u16>,
+    #[serde(default)]
+    height: Option<u16>,
+    #[serde(default)]
+    duration: u32,
+    #[serde(default)]
+    start: u32,
+    #[serde(default)]
+    loop_delay: u32,
+    #[serde(default)]
+    position: Option<EffectPositionDto>,
+    #[serde(default)]
+    z_index: i32,
+    #[serde(default)]
+    randomized_sources: Vec<serde_json::Value>,
+}
+#[derive(Debug, Clone, serde::Deserialize)]
+struct EffectPositionDto {
+    x: i16,
+    y: i16,
+}
+#[derive(Debug, Clone, serde::Deserialize)]
+struct EffectItemDto {
+    #[serde(rename = "type")]
+    kind: u8,
+    sku_id: pc_model::Snowflake,
+    #[serde(default)]
+    effects: Vec<serde_json::Value>,
+}
+/// A layer source is only usable when it is an absolute https address on Discord's CDN below
+/// `/assets/content/`, so a foreign host or a path that could escape the prefix never loads.
+pub fn effect_asset(src: &str) -> Option<String> {
+    let rest = src
+        .strip_prefix("https://cdn.discordapp.com/assets/content/")
+        .or_else(|| src.strip_prefix("https://media.discordapp.net/assets/content/"))?;
+    let hash = rest.strip_suffix(".png").unwrap_or(rest);
+    let usable = !hash.is_empty()
+        && hash.len() <= 128
+        && hash
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+        && !hash.contains("..");
+    usable.then(|| format!("https://cdn.discordapp.com/assets/content/{hash}"))
+}
+/// The effect sold as `sku`, or `None` when the product carries no usable effect. Randomized
+/// layer sources are resolved once here, sharing one index as the official client does.
+pub fn decode_effect(product: &CollectibleProduct, sku: u64) -> Option<ProfileEffect> {
+    if product.sku_id.0 != sku {
+        return None;
+    }
+    let item = product
+        .items
+        .iter()
+        .take(8)
+        .filter_map(|item| serde_json::from_value::<EffectItemDto>(item.clone()).ok())
+        .find(|item| item.kind == PROFILE_EFFECT_KIND && item.sku_id.0 == sku)?;
+    let layers: Vec<EffectLayerDto> = item
+        .effects
+        .into_iter()
+        .filter_map(|layer| serde_json::from_value(layer).ok())
+        .take(MAX_EFFECT_LAYERS)
+        .collect();
+    // Every layer that offers alternatives must offer the same number, so one index picks a
+    // coherent set; a layer with fewer choices is left out of the draw.
+    let choices = layers
+        .iter()
+        .map(|layer| layer.randomized_sources.len())
+        .filter(|count| *count > 0)
+        .min()
+        .unwrap_or(0);
+    let pick = if choices > 1 {
+        (std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.subsec_nanos()) as usize)
+            % choices
+    } else {
+        0
+    };
+    let mut layers: Vec<EffectLayer> = layers
+        .into_iter()
+        .filter_map(|layer| {
+            let source = layer
+                .randomized_sources
+                .get(pick)
+                .and_then(|value| value.get("src"))
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or(&layer.src);
+            Some(EffectLayer {
+                url: effect_asset(source)?,
+                z: layer.z_index,
+                start_ms: layer.start,
+                duration_ms: layer.duration,
+                loop_delay_ms: layer.loop_delay,
+                looping: layer.looping,
+                x: layer.position.as_ref().map_or(0, |p| p.x),
+                y: layer.position.as_ref().map_or(0, |p| p.y),
+                width: layer.width,
+                height: layer.height,
+            })
+        })
+        .collect();
+    if layers.is_empty() {
+        return None;
+    }
+    // Paint back to front, so a caller can stack them in order.
+    layers.sort_by_key(|layer| layer.z);
+    Some(ProfileEffect { sku, layers })
+}
+/// The catalog product type of a profile effect.
+pub const PROFILE_EFFECT_KIND: u8 = 1;
+/// A catalog response for one SKU, including bundled variants.
+pub const MAX_PRODUCT_WIRE: usize = 256 * 1024;
+/// Observed effects carry at most five layers; later layers are dropped.
+pub const MAX_EFFECT_LAYERS: usize = 8;
+/// Profile effects are authored on a 450 x 880 canvas.
+pub const EFFECT_CANVAS: [u16; 2] = [450, 880];
+impl UserProfileResponse {
+    /// The profile effect SKU equipped on this profile, or `None`. The `collectibles` list wins
+    /// over the legacy field, as in the official client.
+    pub fn profile_effect_sku(&self) -> Option<u64> {
+        if let Some(list) = &self.collectibles
+            && let Some(entry) = list
+                .iter()
+                .find(|entry| entry.kind == PROFILE_EFFECT_KIND && entry.sku_id.0 != 0)
+        {
+            return Some(entry.sku_id.0);
+        }
+        self.profile_effect
+            .as_ref()
+            .map(|legacy| legacy.id.0)
+            .filter(|sku| *sku != 0)
+    }
 }
 
 #[derive(Debug, Clone, Default, serde::Deserialize)]
@@ -4316,6 +4511,24 @@ impl HttpClient {
         self.request("GET", path, None).await
     }
 
+    /// The catalog product sold as `sku`, or `None` when the catalog has no usable effect for it.
+    /// A refused or oversized product is not an error: the profile simply shows no effect.
+    pub async fn profile_effect(&self, sku: u64) -> Result<Option<ProfileEffect>, Error> {
+        validate_id(sku)?;
+        let product: CollectibleProduct = match self
+            .request("GET", format!("/collectibles-products/{sku}"), None)
+            .await
+        {
+            Ok(product) => product,
+            // A refused or missing product will not change this session, so it is not an error.
+            Err(Error::Http {
+                status: 403 | 404, ..
+            }) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        Ok(decode_effect(&product, sku))
+    }
+
     /// Create a group DM. `own_id` is validated locally but not sent.
     pub async fn create_group_dm(
         &self,
@@ -6092,6 +6305,144 @@ mod tests {
         });
         (HttpClient::new(fake.clone(), "secret-token".into()), fake)
     }
+    #[tokio::test]
+    async fn a_profile_effect_reads_the_catalog_and_orders_its_layers() {
+        let (client, fake) = client(vec![response(
+            200,
+            json!({
+                "sku_id": "20",
+                "items": [
+                    {"type": 3, "sku_id": "20", "layers": []},
+                    {"type": 1, "sku_id": "20", "effects": [
+                        {"src": "https://cdn.discordapp.com/assets/content/bbb", "loop": true,
+                         "height": 880, "width": 450, "duration": 2000, "start": 5146,
+                         "loopDelay": 4000, "position": {"x": 0, "y": 0}, "zIndex": 101,
+                         "randomizedSources": []},
+                        {"src": "https://media.discordapp.net/assets/content/aaa.png", "loop": false,
+                         "duration": 2573, "start": 0, "loopDelay": 0, "zIndex": 100,
+                         "randomizedSources": []},
+                        {"src": "https://example.com/evil.png", "zIndex": 0},
+                        {"bad": true}
+                    ]}
+                ]
+            }),
+            &[],
+        )]);
+        let effect = client.profile_effect(20).await.unwrap().unwrap();
+        assert_eq!(effect.sku, 20);
+        // The foreign host is dropped, so two of the four layers survive.
+        assert_eq!(effect.layers.len(), 2);
+        // Painted back to front.
+        assert_eq!(effect.layers[0].z, 100);
+        assert_eq!(
+            effect.layers[0].url,
+            "https://cdn.discordapp.com/assets/content/aaa"
+        );
+        assert!(!effect.layers[0].looping);
+        assert_eq!(effect.layers[0].duration_ms, 2573);
+        assert_eq!(effect.layers[1].z, 101);
+        assert!(effect.layers[1].looping);
+        assert_eq!(effect.layers[1].start_ms, 5146);
+        assert_eq!(effect.layers[1].loop_delay_ms, 4000);
+        assert_eq!(
+            (effect.layers[1].width, effect.layers[1].height),
+            (Some(450), Some(880))
+        );
+        assert_eq!(
+            fake.requests.lock().unwrap()[0].1.url,
+            "https://discord.com/api/v9/collectibles-products/20"
+        );
+    }
+    #[tokio::test]
+    async fn a_refused_or_missing_product_is_not_an_error() {
+        for status in [403, 404] {
+            let (http, _) = client(vec![response(status, json!({"message": "no"}), &[])]);
+            assert!(http.profile_effect(20).await.unwrap().is_none(), "{status}");
+        }
+        // A product for another SKU, or one with no usable layer, yields nothing.
+        let (http, _) = client(vec![response(
+            200,
+            json!({"sku_id": "21", "items": []}),
+            &[],
+        )]);
+        assert!(http.profile_effect(20).await.unwrap().is_none());
+        let (http, _) = client(vec![response(
+            200,
+            json!({"sku_id": "20", "items": [{"type": 1, "sku_id": "20", "effects": []}]}),
+            &[],
+        )]);
+        assert!(http.profile_effect(20).await.unwrap().is_none());
+        // A zero SKU never reaches the transport.
+        let (http, fake) = client(vec![]);
+        assert!(matches!(
+            http.profile_effect(0).await.unwrap_err(),
+            Error::InvalidId
+        ));
+        assert!(fake.requests.lock().unwrap().is_empty());
+    }
+    #[test]
+    fn an_effect_layer_source_must_be_discord_cdn_artwork() {
+        assert_eq!(
+            effect_asset("https://cdn.discordapp.com/assets/content/abc123").as_deref(),
+            Some("https://cdn.discordapp.com/assets/content/abc123")
+        );
+        assert_eq!(
+            effect_asset("https://media.discordapp.net/assets/content/abc123.png").as_deref(),
+            Some("https://cdn.discordapp.com/assets/content/abc123")
+        );
+        for bad in [
+            "",
+            "https://example.com/assets/content/abc",
+            "http://cdn.discordapp.com/assets/content/abc",
+            "https://cdn.discordapp.com/assets/content/",
+            "https://cdn.discordapp.com/assets/content/../x",
+            "https://cdn.discordapp.com/media/v1/collectibles-shop/abc",
+            "https://cdn.discordapp.com/assets/content/a b",
+        ] {
+            assert!(effect_asset(bad).is_none(), "{bad:?}");
+        }
+        let long = format!(
+            "https://cdn.discordapp.com/assets/content/{}",
+            "a".repeat(129)
+        );
+        assert!(effect_asset(&long).is_none());
+    }
+    #[test]
+    fn a_profile_effect_sku_prefers_the_collectibles_list() {
+        let profile = |value: serde_json::Value| -> UserProfileResponse {
+            serde_json::from_value(value).unwrap()
+        };
+        let listed = profile(json!({
+            "user": {"id": "2"},
+            "collectibles": [
+                {"sku_id": "6", "type": 3, "expires_at": null},
+                {"sku_id": "5", "type": 1, "expires_at": null}
+            ]
+        }));
+        assert_eq!(listed.profile_effect_sku(), Some(5));
+        // The legacy field is the fallback when the list carries no effect.
+        let legacy = profile(json!({
+            "user": {"id": "2"},
+            "collectibles": [{"sku_id": "6", "type": 3}],
+            "profile_effect": {"id": "9", "expires_at": null}
+        }));
+        assert_eq!(legacy.profile_effect_sku(), Some(9));
+        let legacy_only = profile(json!({
+            "user": {"id": "2"},
+            "profile_effect": {"id": "9"}
+        }));
+        assert_eq!(legacy_only.profile_effect_sku(), Some(9));
+        // A zero SKU is not an effect.
+        let zero = profile(json!({
+            "user": {"id": "2"},
+            "collectibles": [{"sku_id": "0", "type": 1}],
+            "profile_effect": {"id": "0"}
+        }));
+        assert_eq!(zero.profile_effect_sku(), None);
+        let none = profile(json!({"user": {"id": "2"}}));
+        assert_eq!(none.profile_effect_sku(), None);
+    }
+
     #[tokio::test]
     async fn a_user_note_uses_the_expected_wire_contract() {
         let (client, fake) = client(vec![

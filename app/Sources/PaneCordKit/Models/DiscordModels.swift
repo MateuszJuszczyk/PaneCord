@@ -948,6 +948,44 @@ public struct ConnectedAccount: Hashable, Sendable {
 }
 
 /// Full profile fetched on demand; the account projection only carries names and avatars.
+/// One layer of a profile effect, positioned on a 450 x 880 canvas.
+public struct ProfileEffectLayer: Hashable, Sendable {
+    /// The layer artwork.
+    public var url: URL
+    /// Paint order; a lower value is painted first.
+    public var z: Int
+    public var startMilliseconds: Int
+    public var durationMilliseconds: Int
+    public var loopDelayMilliseconds: Int
+    public var isLooping: Bool
+    public var x: Int
+    public var y: Int
+    /// The authored size, or nil when the layer omits it.
+    public var width: Int?
+    public var height: Int?
+
+    public init(url: URL, z: Int, startMilliseconds: Int = 0, durationMilliseconds: Int = 0,
+                loopDelayMilliseconds: Int = 0, isLooping: Bool = false, x: Int = 0, y: Int = 0,
+                width: Int? = nil, height: Int? = nil) {
+        self.url = url; self.z = z; self.startMilliseconds = startMilliseconds
+        self.durationMilliseconds = durationMilliseconds
+        self.loopDelayMilliseconds = loopDelayMilliseconds; self.isLooping = isLooping
+        self.x = x; self.y = y; self.width = width; self.height = height
+    }
+}
+
+/// One equipped profile effect: the layers to paint, ordered back to front.
+public struct ProfileEffect: Hashable, Sendable {
+    public var sku: Snowflake
+    public var layers: [ProfileEffectLayer]
+    /// The canvas the layers are authored on.
+    public static let canvas = CGSize(width: 450, height: 880)
+
+    public init(sku: Snowflake, layers: [ProfileEffectLayer]) {
+        self.sku = sku; self.layers = layers
+    }
+}
+
 public struct UserProfile: Hashable, Sendable {
     public var user: User
     public var bio: String?
@@ -964,16 +1002,20 @@ public struct UserProfile: Hashable, Sendable {
     public var mutualFriends: [User]
     public var mutualFriendsCount: Int?
     public var connectedAccounts: [ConnectedAccount]
+    /// The profile effect SKU this profile has equipped, if any. The artwork is fetched
+    /// separately, because the catalog is a second request.
+    public var profileEffectSKU: Snowflake?
     public init(user: User, bio: String? = nil, pronouns: String? = nil, accentColor: UInt32? = nil,
                 bannerURL: URL? = nil, guildID: Snowflake? = nil, guildName: String? = nil, guildNick: String? = nil,
                 guildAvatarURL: URL? = nil, guildBio: String? = nil, guildRoleIDs: [Snowflake] = [],
                 mutualGuilds: [MutualGuild] = [], mutualFriends: [User] = [], mutualFriendsCount: Int? = nil,
-                connectedAccounts: [ConnectedAccount] = []) {
+                connectedAccounts: [ConnectedAccount] = [], profileEffectSKU: Snowflake? = nil) {
         self.user = user; self.bio = bio; self.pronouns = pronouns; self.accentColor = accentColor
         self.bannerURL = bannerURL; self.guildID = guildID; self.guildName = guildName; self.guildNick = guildNick
         self.guildAvatarURL = guildAvatarURL; self.guildBio = guildBio; self.guildRoleIDs = guildRoleIDs
         self.mutualGuilds = mutualGuilds; self.mutualFriends = mutualFriends
         self.mutualFriendsCount = mutualFriendsCount; self.connectedAccounts = connectedAccounts
+        self.profileEffectSKU = profileEffectSKU
     }
 }
 

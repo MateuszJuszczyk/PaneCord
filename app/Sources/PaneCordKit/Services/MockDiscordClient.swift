@@ -17,6 +17,12 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     public var failDetectableApplications = false
     /// When true, `saveBadgeSettings` throws.
     public var failBadgeSettings = false
+    /// Catalog artwork per profile effect SKU. A SKU with no entry has no effect.
+    public var profileEffects: [Snowflake: ProfileEffect] = [:]
+    /// SKUs whose effect lookup throws, so a caller can exercise the failure path.
+    public var profileEffectFailures: Set<Snowflake> = []
+    /// Every SKU whose effect was asked for, in order, including repeats.
+    public private(set) var profileEffectRequests: [Snowflake] = []
 
     /// The account's own badge display settings, written in this session.
     private var badgeSettings = BadgeSettings()
@@ -95,6 +101,16 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     public func setFailDetectableApplications(_ value: Bool) { failDetectableApplications = value }
     public func setFailBadgeSettings(_ value: Bool) { failBadgeSettings = value }
     public func setLatency(_ value: Duration) { latency = value }
+    /// Seeds the catalog artwork for one effect SKU.
+    public func setProfileEffect(_ effect: ProfileEffect?, sku: Snowflake) {
+        profileEffects[sku] = effect
+    }
+    /// Makes the effect lookup for one SKU throw.
+    public func setProfileEffectFailure(_ sku: Snowflake, failing: Bool) {
+        if failing { profileEffectFailures.insert(sku) } else { profileEffectFailures.remove(sku) }
+    }
+    /// Every SKU whose effect was asked for, in order.
+    public func requestedProfileEffects() -> [Snowflake] { profileEffectRequests }
 
     // MARK: DiscordClientService
 
@@ -921,6 +937,13 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     public func guildMember(guild: Snowflake, user: Snowflake) async throws -> Member? {
         try await delay()
         return world.members[guild]?.first { $0.id == user }
+    }
+    /// The catalog artwork for one effect SKU, or nil when the account owns no such effect.
+    public func profileEffect(sku: Snowflake) async throws -> ProfileEffect? {
+        try await delay()
+        profileEffectRequests.append(sku)
+        if profileEffectFailures.contains(sku) { throw DiscordServiceError.unknownChannel }
+        return profileEffects[sku]
     }
     /// A deterministic catalog: the signed-in account owns two badges, everyone else owns one,
     /// and an unknown user has none.

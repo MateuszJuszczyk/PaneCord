@@ -15,6 +15,8 @@ struct UserProfileButton: View {
     var saveNote: ((String) async -> Bool)? = nil
     /// The user's badge catalog. Nil hides the badge row.
     var loadBadges: (() async -> [UserBadge])? = nil
+    /// The catalog artwork for one profile effect SKU. Nil hides the effect.
+    var loadProfileEffect: ((Snowflake) async -> ProfileEffect?)? = nil
     @State private var isPresented = false
 
     var body: some View {
@@ -30,7 +32,8 @@ struct UserProfileButton: View {
         .help(LocalizedString.string("profile.showHelp"))
         .popover(isPresented: $isPresented, arrowEdge: .trailing) {
             UserProfileView(user: user, member: member, loadProfile: loadProfile, note: note,
-                            saveNote: saveNote, loadBadges: loadBadges)
+                            saveNote: saveNote, loadBadges: loadBadges,
+                            loadProfileEffect: loadProfileEffect)
         }
         .onChange(of: user.id) { _, _ in isPresented = false }
     }
@@ -44,7 +47,10 @@ struct UserProfileView: View {
     var saveNote: ((String) async -> Bool)? = nil
     /// The user's badge catalog. Nil hides the badge row.
     var loadBadges: (() async -> [UserBadge])? = nil
+    /// The catalog artwork for one profile effect SKU. Nil hides the effect.
+    var loadProfileEffect: ((Snowflake) async -> ProfileEffect?)? = nil
     @State private var badges: [UserBadge] = []
+    @State private var profileEffect: ProfileEffect?
     @State private var profile: UserProfile?
     @State private var isLoading = false
     @State private var loadError: String?
@@ -183,8 +189,14 @@ struct UserProfileView: View {
         }
         .padding(16)
         .frame(width: 280, alignment: .leading)
+        .background {
+            if let profileEffect {
+                ProfileEffectBackdrop(effect: profileEffect)
+            }
+        }
         .environment(\.openURL, ExternalURLRouter.shared.action())
         .task { await load() }
+        .task(id: profile?.profileEffectSKU) { await loadEffect() }
     }
 
     /// The account's private note about this user, editable in place. Only the account
@@ -271,6 +283,19 @@ struct UserProfileView: View {
 
     private var displayName: String {
         profile?.guildNick ?? member?.displayName ?? user.displayName
+    }
+
+    /// Fetches the effect artwork once the profile names a SKU. A profile without one
+    /// clears any effect left over from a previous user.
+    private func loadEffect() async {
+        guard let loadProfileEffect else { return }
+        let sku = profile?.profileEffectSKU
+        guard let sku else {
+            profileEffect = nil
+            return
+        }
+        let loaded = await loadProfileEffect(sku)
+        if !Task.isCancelled { profileEffect = loaded }
     }
 
     private func load() async {
