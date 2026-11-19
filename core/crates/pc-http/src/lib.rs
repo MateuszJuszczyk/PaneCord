@@ -1197,6 +1197,44 @@ fn validate_target(own_id: u64, user_id: u64) -> Result<(), Error> {
     Ok(())
 }
 
+/// The most commands one index may carry. Discord caps a guild well below this, so a
+/// larger answer is a malformed one rather than a big guild.
+pub const MAX_COMMAND_INDEX: usize = 500;
+
+/// Unpack `application-command-index`. Each entry is a JSON *string* holding the command
+/// object, which is why this cannot be a plain `Deserialize` on the response.
+fn command_index_entries(
+    body: &serde_json::Value,
+    guild: Option<u64>,
+) -> Vec<pc_model::ApplicationCommand> {
+    let Some(entries) = body.get("application_commands").and_then(|v| v.as_array()) else {
+        return Vec::new();
+    };
+    let mut commands = Vec::new();
+    for entry in entries.iter().take(MAX_COMMAND_INDEX) {
+        // Discord sends a string; accept a bare object too so a proxy that re-encodes the
+        // body does not empty the composer.
+        let parsed: Option<pc_model::ApplicationCommand> = match entry {
+            serde_json::Value::String(raw) => serde_json::from_str(raw).ok(),
+            other => serde_json::from_value(other.clone()).ok(),
+        };
+        let Some(command) = parsed else { continue };
+        if command.kind != 1 || command.nsfw {
+            continue;
+        }
+        if command.guild_id.is_some_and(|id| Some(id.0) != guild) {
+            continue;
+        }
+        // `contexts` is 0 for a guild channel and 1 for a direct message. An empty list
+        // means the command declares no restriction.
+        if !command.contexts.is_empty() && !command.contexts.contains(&u8::from(guild.is_none())) {
+            continue;
+        }
+        commands.push(command);
+    }
+    commands
+}
+
 fn validate_id(id: u64) -> Result<(), Error> {
     if id == 0 {
         return Err(Error::InvalidId);
@@ -5163,6 +5201,31 @@ impl HttpClient {
             None,
         )
         .await
+    }
+
+    /// The commands available in one channel, in a single request. Discord answers with an
+    /// index that already merges the guild's commands, the user-installed ones and the
+    /// built-ins, so this replaces walking every application the account knows about.
+    ///
+    /// A guild channel reads `/guilds/{guild}/application-command-index`; a direct message
+    /// reads `/channels/{channel}/application-command-index`. Commands that are not chat
+    /// input, are marked NSFW, belong to another guild or are not offered in this context
+    /// are dropped, because the composer cannot invoke them.
+    pub async fn application_command_index(
+        &self,
+        channel: u64,
+        guild: Option<u64>,
+    ) -> Result<Vec<pc_model::ApplicationCommand>, Error> {
+        validate_id(channel)?;
+        if let Some(guild) = guild {
+            validate_id(guild)?;
+        }
+        let path = match guild {
+            Some(guild) => format!("/guilds/{guild}/application-command-index"),
+            None => format!("/channels/{channel}/application-command-index"),
+        };
+        let body: serde_json::Value = self.request("GET", path, None).await?;
+        Ok(command_index_entries(&body, guild))
     }
 
     /// Invoke one command. Returns the raw interaction response body, which the caller
@@ -12384,6 +12447,103 @@ mod protection_tests {
             "integration_types":[0],
             "contexts":[0,1]
         })
+    }
+
+    /// One index entry: Discord sends each command as a JSON string, not an object.
+    fn command_index_entry(
+        id: &str,
+        name: &str,
+        kind: u8,
+        guild: Option<&str>,
+        contexts: &[u8],
+        nsfw: bool,
+    ) -> serde_json::Value {
+        let mut command = json!({
+            "id": id,
+            "application_id": "5",
+            "name": name,
+            "description": "Does a thing",
+            "type": kind,
+            "contexts": contexts,
+            "nsfw": nsfw,
+        });
+        if let Some(guild) = guild {
+            command["guild_id"] = json!(guild);
+        }
+        json!(command.to_string())
+    }
+
+    #[tokio::test]
+    async fn application_command_index_reads_a_guild_channel_in_one_request() {
+        let (client, fake) = client(vec![response(
+            200,
+            json!({
+                "applications": [{"id":"5","name":"Moderation"}],
+                "application_commands": [
+                    command_index_entry("1", "ban", 1, Some("3"), &[0], false),
+                    command_index_entry("2", "userinfo", 2, None, &[0, 1], false),
+                    command_index_entry("3", "nsfw-only", 1, None, &[0], true),
+                    command_index_entry("4", "elsewhere", 1, Some("9"), &[0], false),
+                    command_index_entry("5", "dm-only", 1, None, &[1], false),
+                    command_index_entry("6", "global", 1, None, &[], false),
+                ]
+            }),
+            &[],
+        )]);
+        let commands = client.application_command_index(11, Some(3)).await.unwrap();
+        let names: Vec<&str> = commands.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, vec!["ban", "global"]);
+        assert_eq!(fake.requests.lock().unwrap()[0].1.method, "GET");
+        assert_eq!(
+            fake.requests.lock().unwrap()[0].1.url,
+            "https://discord.com/api/v9/guilds/3/application-command-index"
+        );
+    }
+
+    #[tokio::test]
+    async fn application_command_index_reads_a_direct_message_by_channel() {
+        let (client, fake) = client(vec![response(
+            200,
+            json!({
+                "application_commands": [
+                    command_index_entry("1", "guild-only", 1, None, &[0], false),
+                    command_index_entry("2", "dm-ok", 1, None, &[1], false),
+                ]
+            }),
+            &[],
+        )]);
+        let commands = client.application_command_index(11, None).await.unwrap();
+        assert_eq!(commands.len(), 1);
+        assert_eq!(commands[0].name, "dm-ok");
+        assert_eq!(
+            fake.requests.lock().unwrap()[0].1.url,
+            "https://discord.com/api/v9/channels/11/application-command-index"
+        );
+    }
+
+    #[tokio::test]
+    async fn application_command_index_survives_a_malformed_entry() {
+        let (client, _fake) = client(vec![response(
+            200,
+            json!({
+                "application_commands": [
+                    "not json at all",
+                    command_index_entry("1", "fine", 1, None, &[], false),
+                ]
+            }),
+            &[],
+        )]);
+        let commands = client.application_command_index(11, None).await.unwrap();
+        assert_eq!(commands.len(), 1);
+        assert_eq!(commands[0].name, "fine");
+    }
+
+    #[tokio::test]
+    async fn application_command_index_rejects_bad_ids_before_transport() {
+        let (client, fake) = client(vec![]);
+        assert!(client.application_command_index(0, None).await.is_err());
+        assert!(client.application_command_index(11, Some(0)).await.is_err());
+        assert!(fake.requests.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

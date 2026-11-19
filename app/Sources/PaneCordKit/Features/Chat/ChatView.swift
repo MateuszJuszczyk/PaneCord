@@ -790,7 +790,7 @@ struct Composer: View {
             return
         }
         let guild = model.selectedChannel?.guildID
-        let commands = model.applicationCommands(guild: guild)
+        let commands = model.applicationCommands(channel: channelID)
         guard commands.isEmpty else {
             slash.update(text: activeText, caret: caret, commands: commands)
             return
@@ -798,11 +798,11 @@ struct Composer: View {
         guard !loadingCommands else { return }
         loadingCommands = true
         Task {
-            await model.loadApplicationCommands(guild: guild)
+            await model.loadApplicationCommands(channel: channelID, guild: guild)
             loadingCommands = false
             guard model.selectedChannelID == channelID else { return }
             slash.update(text: activeText, caret: caretOffset ?? activeText.utf16.count,
-                         commands: model.applicationCommands(guild: guild))
+                         commands: model.applicationCommands(channel: channelID))
         }
     }
 

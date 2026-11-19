@@ -3671,6 +3671,29 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// Every command available in one channel, in a single request. A guild channel passes
+    /// its guild; a direct message passes `None` and is resolved by channel alone.
+    pub async fn application_command_index(
+        &self,
+        channel: u64,
+        guild: Option<u64>,
+    ) -> Result<Vec<ApplicationCommandView>, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.application_command_index(channel, guild)
+                .await
+                .map(|commands| {
+                    commands
+                        .into_iter()
+                        .map(project_application_command)
+                        .collect()
+                })
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     /// List the commands one application registered in one guild.
     pub async fn guild_application_commands(
         &self,
@@ -11442,6 +11465,61 @@ mod tests {
         );
     }
     const APPLICATION_COMMAND: &str = r#"{"id":"7","application_id":"5","guild_id":"3","name":"moderate","description":"Moderate a member","type":2,"options":[{"name":"target","description":"Who to moderate","type":6,"required":true,"options":[{"name":"reason","description":"Why","type":3,"choices":[{"name":"Spam","value":"spam"},{"name":"Count","value":3}]}]}],"integration_types":[0],"contexts":[0,1]}"#;
+    struct CommandIndexHttp {
+        requests: std::sync::Mutex<Vec<HttpRequest>>,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for CommandIndexHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            self.requests.lock().unwrap().push(request);
+            // Discord sends each index entry as a JSON string, not an object.
+            let entry = serde_json::Value::String(
+                r#"{"id":"7","application_id":"5","name":"ban","description":"Ban someone","type":1}"#
+                    .into(),
+            );
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: serde_json::json!({"application_commands": [entry]})
+                    .to_string()
+                    .into_bytes(),
+            })
+        }
+    }
+    #[tokio::test]
+    async fn application_command_index_projects_the_merged_catalog() {
+        let http = Arc::new(CommandIndexHttp {
+            requests: std::sync::Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        let commands = client.application_command_index(11, Some(3)).await.unwrap();
+        assert_eq!(commands.len(), 1);
+        assert_eq!(commands[0].name, "ban");
+        assert_eq!(commands[0].application_id, Some(5));
+        assert_eq!(commands[0].kind, 1);
+        assert_eq!(
+            http.requests.lock().unwrap()[0].url,
+            "https://discord.com/api/v9/guilds/3/application-command-index"
+        );
+        // A direct message resolves by channel alone.
+        let dm = client.application_command_index(11, None).await.unwrap();
+        assert_eq!(dm.len(), 1);
+        assert_eq!(
+            http.requests.lock().unwrap()[1].url,
+            "https://discord.com/api/v9/channels/11/application-command-index"
+        );
+    }
     struct ApplicationCommandHttp {
         requests: std::sync::Mutex<Vec<HttpRequest>>,
     }

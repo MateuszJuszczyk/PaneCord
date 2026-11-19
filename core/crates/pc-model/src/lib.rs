@@ -598,6 +598,10 @@ pub struct ApplicationCommand {
     pub integration_types: Vec<u8>,
     #[serde(default)]
     pub contexts: Vec<u8>,
+    /// Set on a command the application marked age-restricted. The command index carries
+    /// it; the per-application command routes do not, so they report false.
+    #[serde(default)]
+    pub nsfw: bool,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CommandOption {

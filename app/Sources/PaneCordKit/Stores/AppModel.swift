@@ -257,6 +257,8 @@ public final class AppModel {
     /// Application commands per guild, as last read from the service. A nil guild caches
     /// under zero, which is the key the composer uses outside a guild.
     private var applicationCommandsByGuild: [Snowflake: [ApplicationCommand]] = [:]
+    /// The command index per channel, which is what the composer reads.
+    private var applicationCommandsByChannel: [Snowflake: [ApplicationCommand]] = [:]
     /// The last slash-command failure, cleared by the next success.
     public private(set) var commandError: String?
     /// The last command answer the client has to render itself, or nil when there is none.
@@ -2263,6 +2265,25 @@ public final class AppModel {
         do {
             let commands = try await service.applicationCommands(guild: guild)
             applicationCommandsByGuild[guild ?? 0] = commands
+            commandError = nil
+        } catch {
+            commandError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// The cached commands for one channel, or an empty list before the first load.
+    public func applicationCommands(channel: Snowflake) -> [ApplicationCommand] {
+        applicationCommandsByChannel[channel] ?? []
+    }
+
+    /// Reads one channel's command index and caches it. This is the route the composer
+    /// prefers: one request instead of one per installed application. A failure leaves the
+    /// previous list in place.
+    public func loadApplicationCommands(channel: Snowflake, guild: Snowflake?) async {
+        guard channel != 0 else { return }
+        do {
+            let commands = try await service.applicationCommandIndex(channel: channel, guild: guild)
+            applicationCommandsByChannel[channel] = commands
             commandError = nil
         } catch {
             commandError = ServiceErrorMessage.text(error)

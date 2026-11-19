@@ -1687,6 +1687,11 @@ extension CoreDiscordClient {
         }
         return Self.mergedCommands(merged)
     }
+    public func applicationCommandIndex(channel: Snowflake, guild: Snowflake?) async throws -> [ApplicationCommand] {
+        guard channel != 0, guild != 0 else { throw DiscordServiceError.unknownChannel }
+        return try await client.applicationCommandIndex(channel: channel, guild: guild)
+            .map(Self.applicationCommand)
+    }
     public func invokeApplicationCommand(_ command: ApplicationCommand, guild: Snowflake?, channel: Snowflake, options: [CommandOptionValue]) async throws -> String {
         guard let application = command.applicationID, application != 0, command.id != 0, channel != 0 else {
             throw DiscordServiceError.unknownChannel

@@ -289,6 +289,10 @@ public protocol DiscordClientService: Sendable {
     func sendSticker(channel: Snowflake, sticker: Snowflake, nonce: String) async throws -> Message
     /// Application commands the account can use, guild commands and global commands merged.
     func applicationCommands(guild: Snowflake?) async throws -> [ApplicationCommand]
+    /// Every command the composer can offer in one channel, in a single request. Discord
+    /// answers with an index that already merges the guild's commands, the user-installed
+    /// ones and the built-ins, so this is cheaper than walking every application.
+    func applicationCommandIndex(channel: Snowflake, guild: Snowflake?) async throws -> [ApplicationCommand]
     /// Invoke one command in a channel and return the interaction response body.
     func invokeApplicationCommand(_ command: ApplicationCommand, guild: Snowflake?, channel: Snowflake, options: [CommandOptionValue]) async throws -> String
     /// Ask an application for autocomplete suggestions for one focused option.
@@ -645,6 +649,7 @@ public extension DiscordClientService {
     func deleteGuildSoundboardSound(guild: Snowflake, sound: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func sendSoundboardSound(channel: Snowflake, sound: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func applicationCommands(guild: Snowflake?) async throws -> [ApplicationCommand] { throw MessageSearchError.notImplemented }
+    func applicationCommandIndex(channel: Snowflake, guild: Snowflake?) async throws -> [ApplicationCommand] { throw MessageSearchError.notImplemented }
     func invokeApplicationCommand(_ command: ApplicationCommand, guild: Snowflake?, channel: Snowflake, options: [CommandOptionValue]) async throws -> String { throw MessageSearchError.notImplemented }
     func autocompleteApplicationCommand(_ command: ApplicationCommand, guild: Snowflake?, channel: Snowflake, options: [CommandOptionValue], focused: String, value: String) async throws -> [CommandChoice] { throw MessageSearchError.notImplemented }
     func activeSessions() async throws -> [ActiveSession] { throw MessageSearchError.notImplemented }

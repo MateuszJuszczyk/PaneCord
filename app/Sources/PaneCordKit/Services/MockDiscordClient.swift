@@ -1724,6 +1724,15 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         return Self.mockCommands
     }
 
+    /// The index route answers with the same seeded commands, so the composer sees one
+    /// catalog whichever route it takes.
+    public func applicationCommandIndex(channel: Snowflake, guild: Snowflake?) async throws -> [ApplicationCommand] {
+        try await delay()
+        guard channel != 0 else { throw DiscordServiceError.unknownChannel }
+        guard !failCommands else { throw DiscordServiceError.sendFailed("commands unavailable") }
+        return Self.mockCommands
+    }
+
     /// The last command `invokeApplicationCommand` accepted, so a test can observe it.
     public private(set) var lastCommandInvocation: CommandInvocation?
 
