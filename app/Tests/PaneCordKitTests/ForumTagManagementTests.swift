@@ -268,4 +268,42 @@ private struct BareForumTagService: DiscordClientService, ForumClientService {
         let reread = try await mock.forumDetails(guild: forum.guildID, channel: forum.id)
         #expect(reread.tags.map(\.emoji) == [.unicode("🎉"), .custom(99)])
     }
+
+    @Test func movingARowReordersTheSet() {
+        let rows = ["a", "b", "c", "d"]
+        #expect(ForumTagOrder.move(rows, from: 0, to: 2) == ["b", "c", "a", "d"])
+        #expect(ForumTagOrder.move(rows, from: 3, to: 0) == ["d", "a", "b", "c"])
+        #expect(ForumTagOrder.move(rows, from: 1, to: 2) == ["a", "c", "b", "d"])
+        // A move onto itself and an index outside the list both leave the order alone.
+        #expect(ForumTagOrder.move(rows, from: 1, to: 1) == rows)
+        #expect(ForumTagOrder.move(rows, from: -1, to: 2) == rows)
+        #expect(ForumTagOrder.move(rows, from: 0, to: 4) == rows)
+        #expect(ForumTagOrder.move([String](), from: 0, to: 0) == [])
+    }
+
+    @Test func theEndsOfTheListCannotMoveFurther() {
+        #expect(!ForumTagOrder.canMove(0, in: 3, up: true))
+        #expect(ForumTagOrder.canMove(1, in: 3, up: true))
+        #expect(ForumTagOrder.canMove(1, in: 3, up: false))
+        #expect(!ForumTagOrder.canMove(2, in: 3, up: false))
+        // A single row can move nowhere, and an out-of-range index is never movable.
+        #expect(!ForumTagOrder.canMove(0, in: 1, up: true))
+        #expect(!ForumTagOrder.canMove(0, in: 1, up: false))
+        #expect(!ForumTagOrder.canMove(5, in: 3, up: true))
+        #expect(!ForumTagOrder.canMove(-1, in: 3, up: false))
+    }
+
+    @Test func aReorderedSetSavesInTheNewOrder() async throws {
+        let mock = MockDiscordClient()
+        let guild = try #require(try await mock.guilds().flatMap(\.allGuilds).first).id
+        let channel = try #require(try await mock.channels(guild: guild).first { $0.kind == .forum })
+        let before = try await mock.forumDetails(guild: guild, channel: channel.id).tags
+        #expect(before.count >= 2)
+        let drafts = before.map { ForumTagDraft(id: $0.id, name: $0.name, moderated: $0.moderated) }
+        let reordered = ForumTagOrder.move(drafts, from: 0, to: drafts.count - 1)
+        let saved = try await mock.setForumTags(guild: guild, channel: channel.id, tags: reordered)
+        #expect(saved.map(\.id) == reordered.map(\.id))
+        #expect(saved.first?.id == before[1].id)
+        #expect(saved.last?.id == before[0].id)
+    }
 }

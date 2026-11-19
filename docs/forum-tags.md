@@ -144,3 +144,25 @@ powodu co `moderationPermissions`: aplikacja nie cache'uje nadpisań.
   nadpisaniem kanału, nie zobaczy przycisku.
 - **Zapis nadpisuje cały zbiór.** Dwie osoby edytujące tagi równocześnie nadpiszą się
   nawzajem; ostatni zapis wygrywa, bo Discord nie ma wersjonowania tego zasobu.
+
+## Reordering (2026-11-18)
+
+Discord has no per-tag route, so the order of the `available_tags` array the client sends
+is the order the tags appear in. `ForumTagOrder` holds the pure part:
+
+```swift
+public enum ForumTagOrder {
+    public static func move<T>(_ items: [T], from: Int, to: Int) -> [T]
+    public static func canMove(_ index: Int, in count: Int, up: Bool) -> Bool
+}
+```
+
+`move` clamps nothing and traps nothing: an index outside the list, or a move onto itself,
+returns the list unchanged, so a stale row cannot crash the sheet. `canMove` reports
+whether a row has a neighbour in that direction, which is what disables the first row's up
+button and the last row's down button.
+
+Each row in the tag sheet carries a two-button chevron column. Buttons rather than drag,
+so the control is reachable from the keyboard and from VoiceOver; drag reordering is not
+implemented. A reorder is saved with the rest of the set, since every edit is one `PATCH`.
+The chevron column has not been checked visually.

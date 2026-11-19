@@ -108,8 +108,8 @@ struct ForumTagManagementSheet: View {
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 4) {
-                        ForEach($rows) { $row in
-                            self.row($row)
+                        ForEach(Array($rows.enumerated()), id: \.element.id) { index, $row in
+                            self.row($row, at: index)
                         }
                     }
                 }
@@ -144,8 +144,32 @@ struct ForumTagManagementSheet: View {
         .frame(width: 460)
     }
 
-    private func row(_ row: Binding<ForumTagRow>) -> some View {
+    private func row(_ row: Binding<ForumTagRow>, at index: Int) -> some View {
         HStack(spacing: 8) {
+            // Discord has no per-tag route, so the order of the rows is the order of the
+            // tags. Buttons rather than drag, so the control is reachable from the keyboard.
+            VStack(spacing: 0) {
+                Button {
+                    rows = ForumTagOrder.move(rows, from: index, to: index - 1)
+                } label: {
+                    Image(systemName: "chevron.up")
+                }
+                .buttonStyle(.plain)
+                .disabled(saving || !ForumTagOrder.canMove(index, in: rows.count, up: true))
+                .help(LocalizedString.string("forum.tags.moveUp"))
+                .accessibilityLabel(LocalizedString.string("forum.tags.moveUp"))
+                Button {
+                    rows = ForumTagOrder.move(rows, from: index, to: index + 1)
+                } label: {
+                    Image(systemName: "chevron.down")
+                }
+                .buttonStyle(.plain)
+                .disabled(saving || !ForumTagOrder.canMove(index, in: rows.count, up: false))
+                .help(LocalizedString.string("forum.tags.moveDown"))
+                .accessibilityLabel(LocalizedString.string("forum.tags.moveDown"))
+            }
+            .font(.system(size: 9))
+            .frame(width: 12)
             TextField(LocalizedString.string("forum.tags.emojiField"), text: row.emoji)
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 56)

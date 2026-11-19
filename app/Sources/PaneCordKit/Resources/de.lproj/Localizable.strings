@@ -1472,6 +1472,8 @@
 "forum.tags.moderated" = "Nur für Moderation";
 "forum.tags.moderatedHelp" = "Nur Moderatoren können diesen Tag auf einen Beitrag anwenden";
 "forum.tags.remove" = "Tag entfernen";
+"forum.tags.moveUp" = "Nach oben";
+"forum.tags.moveDown" = "Nach unten";
 "forum.tags.save" = "Speichern";
 "forum.tags.saving" = "Wird gespeichert…";
 "forum.tags.cancel" = "Abbrechen";

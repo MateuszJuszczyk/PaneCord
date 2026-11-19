@@ -1469,6 +1469,8 @@
 "forum.tags.moderated" = "Tylko moderacja";
 "forum.tags.moderatedHelp" = "Tylko moderatorzy mogą nadać ten tag postowi";
 "forum.tags.remove" = "Usuń tag";
+"forum.tags.moveUp" = "W górę";
+"forum.tags.moveDown" = "W dół";
 "forum.tags.save" = "Zapisz";
 "forum.tags.saving" = "Zapisywanie…";
 "forum.tags.cancel" = "Anuluj";

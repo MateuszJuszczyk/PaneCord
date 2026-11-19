@@ -62,6 +62,27 @@ public struct ForumTagDraft: Sendable, Equatable {
     }
 }
 /// The field rules Discord enforces on a forum tag set, checked before any call.
+/// Reordering for the tag sheet. Discord has no per-tag route, so the order of the array
+/// the client sends is the order the tags appear in.
+public enum ForumTagOrder {
+    /// Moves the element at `from` to `to`. An index outside the list leaves it unchanged
+    /// rather than trapping, so a stale row cannot crash the sheet.
+    public static func move<T>(_ items: [T], from: Int, to: Int) -> [T] {
+        guard items.indices.contains(from), items.indices.contains(to), from != to else {
+            return items
+        }
+        var copy = items
+        let element = copy.remove(at: from)
+        copy.insert(element, at: to)
+        return copy
+    }
+    /// Whether the row at `index` has a neighbour in that direction.
+    public static func canMove(_ index: Int, in count: Int, up: Bool) -> Bool {
+        guard index >= 0, index < count else { return false }
+        return up ? index > 0 : index < count - 1
+    }
+}
+
 public enum ForumTagRules {
     public static let maxTags = 20
     public static let maxNameLength = 20
