@@ -128,6 +128,10 @@ pub const MAX_BULK_DELETE: usize = 100;
 pub const MAX_BULK_ACK: usize = 1024;
 /// How many read states go into one `ack-bulk` request.
 pub const BULK_ACK_CHUNK: usize = 100;
+/// Discord's page size for `members-search`; the route takes no other value.
+pub const MEMBER_SEARCH_PAGE: usize = 100;
+/// Discord's ceiling for the role filter on `members-search`.
+pub const MAX_MEMBER_SEARCH_ROLES: usize = 100;
 
 /// An already-loaded file. This client never reads attachment paths.
 #[derive(Debug, Clone)]
@@ -401,6 +405,55 @@ pub struct GuildMember {
     pub flags: Option<u64>,
     #[serde(default)]
     pub user: Option<pc_model::User>,
+}
+
+/// The filters `POST /guilds/{guild}/members-search` accepts. An empty `query` means no
+/// name filter, and an empty `role_ids` means no role filter; both are omitted from the body
+/// rather than sent empty.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemberSearchQuery {
+    /// A username, a display name or a user id. Discord matches it as a prefix.
+    pub query: String,
+    /// Every listed role must be held. Discord ANDs them.
+    pub role_ids: Vec<u64>,
+    /// Only members who joined at or after this instant, in milliseconds since the epoch.
+    pub joined_after_ms: Option<i64>,
+    /// Discord's sort order, `1..=4`. `1` is the default.
+    pub sort: u8,
+    /// Pagination cursor: the last member of the previous page.
+    pub after: Option<MemberSearchCursor>,
+}
+
+impl Default for MemberSearchQuery {
+    fn default() -> Self {
+        Self {
+            query: String::new(),
+            role_ids: Vec::new(),
+            joined_after_ms: None,
+            // Discord's own default; a derived `Default` would give 0, which the route rejects.
+            sort: 1,
+            after: None,
+        }
+    }
+}
+
+/// Where the next member-search page starts. Discord needs both halves, so they travel
+/// together rather than as two independent options.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MemberSearchCursor {
+    pub user_id: u64,
+    /// The member's `joined_at`, in milliseconds since the epoch.
+    pub joined_at_ms: i64,
+}
+
+/// One page of `POST /guilds/{guild}/members-search`.
+#[derive(Debug, Clone)]
+pub struct MemberSearchPage {
+    pub members: Vec<GuildMember>,
+    /// How many members match in total, not just on this page.
+    pub total: u64,
+    /// Where the next page starts, or `None` when this is the last one.
+    pub next: Option<MemberSearchCursor>,
 }
 
 /// One guild role as returned by the role create/modify/position routes.
@@ -1037,6 +1090,91 @@ impl ActivityInvite {
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct ActivityInviteApplication {
     pub id: pc_model::Snowflake,
+}
+
+/// Days since 1970-01-01 for a proleptic Gregorian date, by Howard Hinnant's civil-from-days
+/// algorithm. Kept here rather than pulling in a date crate for one conversion.
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let year_of_era = year - era * 400;
+    let shifted_month = (month + 9) % 12;
+    let day_of_year = (153 * shifted_month + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
+}
+
+/// Parse Discord's `joined_at` into milliseconds since the epoch.
+///
+/// Discord sends `YYYY-MM-DDTHH:MM:SS.ffffff+00:00` or the same with a `Z`. A value this
+/// function cannot read returns `None`, which the caller treats as "no cursor" rather than
+/// as the epoch.
+fn iso_millis(value: &str) -> Option<i64> {
+    let bytes = value.as_bytes();
+    if bytes.len() < 19 || bytes[4] != b'-' || bytes[7] != b'-' || bytes[10] != b'T' {
+        return None;
+    }
+    let number = |range: std::ops::Range<usize>| -> Option<i64> {
+        let slice = value.get(range)?;
+        if !slice.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        slice.parse().ok()
+    };
+    let year = number(0..4)?;
+    let month = number(5..7)?;
+    let day = number(8..10)?;
+    let hour = number(11..13)?;
+    let minute = number(14..16)?;
+    let second = number(17..19)?;
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 60
+    {
+        return None;
+    }
+    let mut rest = &value[19..];
+    let mut millis = 0;
+    if let Some(fraction) = rest.strip_prefix('.') {
+        let digits: String = fraction.chars().take_while(char::is_ascii_digit).collect();
+        if digits.is_empty() {
+            return None;
+        }
+        // Only the first three digits matter; the rest is below millisecond resolution.
+        let mut padded = digits.chars().take(3).collect::<String>();
+        while padded.len() < 3 {
+            padded.push('0');
+        }
+        millis = padded.parse().ok()?;
+        rest = &fraction[digits.len()..];
+    }
+    let offset_seconds = match rest {
+        "" | "Z" | "z" => 0,
+        _ => {
+            let sign = match rest.as_bytes().first()? {
+                b'+' => 1,
+                b'-' => -1,
+                _ => return None,
+            };
+            let body = rest.get(1..)?;
+            let (hours, minutes) = match body.len() {
+                5 if body.as_bytes()[2] == b':' => (body.get(0..2)?, body.get(3..5)?),
+                4 => (body.get(0..2)?, body.get(2..4)?),
+                _ => return None,
+            };
+            let hours: i64 = hours.parse().ok()?;
+            let minutes: i64 = minutes.parse().ok()?;
+            if hours > 23 || minutes > 59 {
+                return None;
+            }
+            sign * (hours * 3600 + minutes * 60)
+        }
+    };
+    let days = days_from_civil(year, month, day);
+    let seconds = days * 86_400 + hour * 3_600 + minute * 60 + second - offset_seconds;
+    Some(seconds * 1_000 + millis)
 }
 
 fn encode_query(value: &str) -> String {
@@ -3281,6 +3419,133 @@ impl HttpClient {
             None,
         )
         .await
+    }
+
+    /// Search guild members through `POST /guilds/{guild}/members-search`, the route that
+    /// also filters by role and join date and reports a total.
+    ///
+    /// The older `GET .../members/search` above only takes a name and a limit. This one is
+    /// what the roles sheet needs to answer "who holds this role".
+    pub async fn member_search(
+        &self,
+        guild: u64,
+        query: &MemberSearchQuery,
+    ) -> Result<MemberSearchPage, Error> {
+        validate_id(guild)?;
+        let name = query.query.trim();
+        if name.chars().count() > 100 {
+            return Err(Error::InvalidLimit);
+        }
+        if !(1..=4).contains(&query.sort) {
+            return Err(Error::InvalidLimit);
+        }
+        if query.role_ids.len() > MAX_MEMBER_SEARCH_ROLES {
+            return Err(Error::InvalidLimit);
+        }
+        let mut seen = HashSet::new();
+        for role in &query.role_ids {
+            validate_id(*role)?;
+            if !seen.insert(*role) {
+                return Err(Error::InvalidRolePositions);
+            }
+        }
+        if query.joined_after_ms.is_some_and(|value| value < 0) {
+            return Err(Error::InvalidLimit);
+        }
+        if let Some(cursor) = query.after {
+            validate_id(cursor.user_id)?;
+            if cursor.joined_at_ms < 0 {
+                return Err(Error::InvalidLimit);
+            }
+        }
+
+        let mut body = serde_json::Map::new();
+        body.insert("limit".into(), serde_json::json!(MEMBER_SEARCH_PAGE));
+        body.insert("sort".into(), serde_json::json!(query.sort));
+        if !name.is_empty() {
+            // A numeric query is a user id; anything else is a name prefix.
+            let filter = if name.bytes().all(|byte| byte.is_ascii_digit()) {
+                serde_json::json!({"user_id": {"or_query": [name]}})
+            } else {
+                serde_json::json!({"usernames": {"or_query": [name]}})
+            };
+            body.insert("or_query".into(), filter);
+        }
+        let mut and_query = serde_json::Map::new();
+        if !query.role_ids.is_empty() {
+            let ids: Vec<String> = query.role_ids.iter().map(u64::to_string).collect();
+            and_query.insert("role_ids".into(), serde_json::json!({"and_query": ids}));
+        }
+        if let Some(after) = query.joined_after_ms {
+            and_query.insert(
+                "guild_joined_at".into(),
+                serde_json::json!({"range": {"gte": after}}),
+            );
+        }
+        if !and_query.is_empty() {
+            body.insert("and_query".into(), serde_json::Value::Object(and_query));
+        }
+        if let Some(cursor) = query.after {
+            body.insert(
+                "after".into(),
+                serde_json::json!({
+                    "user_id": cursor.user_id.to_string(),
+                    "guild_joined_at": cursor.joined_at_ms,
+                }),
+            );
+        }
+
+        #[derive(serde::Deserialize)]
+        struct Row {
+            #[serde(default)]
+            member: Option<GuildMember>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Page {
+            #[serde(default)]
+            members: Vec<Row>,
+            #[serde(default)]
+            total_result_count: u64,
+        }
+        let page: Page = self
+            .request(
+                "POST",
+                format!("/guilds/{guild}/members-search"),
+                Some(serde_json::Value::Object(body).to_string().into_bytes()),
+            )
+            .await?;
+        let members: Vec<GuildMember> = page
+            .members
+            .into_iter()
+            .filter_map(|row| row.member)
+            .filter(|member| member.user.is_some())
+            .collect();
+        // A full page means there may be more; the cursor is the last member's join instant.
+        // A member without a readable `joined_at` cannot be a cursor, so paging stops there
+        // rather than silently restarting from the top.
+        let next = if members.len() == MEMBER_SEARCH_PAGE {
+            members
+                .last()
+                .and_then(|member| member.joined_at.as_deref())
+                .and_then(iso_millis)
+                .zip(
+                    members
+                        .last()
+                        .and_then(|member| member.user.as_ref())
+                        .map(|user| user.id.0),
+                )
+                .map(|(joined_at_ms, user_id)| MemberSearchCursor {
+                    user_id,
+                    joined_at_ms,
+                })
+        } else {
+            None
+        };
+        Ok(MemberSearchPage {
+            members,
+            total: page.total_result_count,
+            next,
+        })
     }
 
     /// Modify one member's nickname and/or roles. `Some(None)` clears the nickname.
@@ -13007,6 +13272,242 @@ mod protection_tests {
             "https://discord.com/api/v9/guilds/5/integrations"
         );
         assert_eq!(requests[0].1.body, None);
+    }
+
+    #[test]
+    fn iso_millis_reads_every_shape_discord_sends() {
+        // 2026-05-01T18:00:00Z
+        assert_eq!(iso_millis("2026-05-01T18:00:00Z"), Some(1_777_658_400_000));
+        assert_eq!(
+            iso_millis("2026-05-01T18:00:00.000000+00:00"),
+            Some(1_777_658_400_000)
+        );
+        assert_eq!(
+            iso_millis("2026-05-01T18:00:00.123Z"),
+            Some(1_777_658_400_123)
+        );
+        assert_eq!(
+            iso_millis("2026-05-01T18:00:00.1Z"),
+            Some(1_777_658_400_100)
+        );
+        // A positive offset means the instant is earlier than the wall clock reads.
+        assert_eq!(
+            iso_millis("2026-05-01T20:00:00+02:00"),
+            Some(1_777_658_400_000)
+        );
+        assert_eq!(
+            iso_millis("2026-05-01T16:00:00-02:00"),
+            Some(1_777_658_400_000)
+        );
+        assert_eq!(
+            iso_millis("2026-05-01T20:00:00+0200"),
+            Some(1_777_658_400_000)
+        );
+        // The epoch itself, so a zero is not mistaken for a failure.
+        assert_eq!(iso_millis("1970-01-01T00:00:00Z"), Some(0));
+        // A bare time carries no offset, so it is read as UTC rather than refused.
+        assert_eq!(iso_millis("2026-05-01T18:00:00"), Some(1_777_658_400_000));
+        for bad in [
+            "",
+            "2026-05-01",
+            "2026-13-01T18:00:00Z",
+            "2026-05-01T25:00:00Z",
+            "2026-05-01T18:00:00.Z",
+            "2026-05-01T18:00:00+2:00",
+            "not-a-date-at-all!!",
+        ] {
+            assert_eq!(iso_millis(bad), None, "{bad} should not parse");
+        }
+    }
+
+    #[tokio::test]
+    async fn member_search_sends_every_filter_and_reads_the_cursor() {
+        let mut rows = Vec::new();
+        for index in 0..100u64 {
+            rows.push(json!({
+                "member": {
+                    "roles": ["5"],
+                    "joined_at": "2026-05-01T18:00:00.000000+00:00",
+                    "user": {"id": (100 + index).to_string(), "username": "u"}
+                }
+            }));
+        }
+        let (client, fake) = client(vec![response(
+            200,
+            json!({
+                "guild_id": "5",
+                "members": rows,
+                "page_result_count": 100,
+                "total_result_count": 250
+            }),
+            &[],
+        )]);
+        let page = client
+            .member_search(
+                5,
+                &MemberSearchQuery {
+                    query: "maya".into(),
+                    role_ids: vec![5, 6],
+                    joined_after_ms: Some(1_700_000_000_000),
+                    sort: 2,
+                    after: Some(MemberSearchCursor {
+                        user_id: 9,
+                        joined_at_ms: 1_600_000_000_000,
+                    }),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(page.members.len(), 100);
+        assert_eq!(page.total, 250);
+        let next = page.next.expect("a full page has a cursor");
+        assert_eq!(next.user_id, 199);
+        assert_eq!(next.joined_at_ms, 1_777_658_400_000);
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests[0].1.method, "POST");
+        assert_eq!(
+            requests[0].1.url,
+            "https://discord.com/api/v9/guilds/5/members-search"
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].1.body.as_ref().unwrap())
+                .unwrap(),
+            json!({
+                "limit": 100,
+                "sort": 2,
+                "or_query": {"usernames": {"or_query": ["maya"]}},
+                "and_query": {
+                    "role_ids": {"and_query": ["5", "6"]},
+                    "guild_joined_at": {"range": {"gte": 1_700_000_000_000i64}}
+                },
+                "after": {"user_id": "9", "guild_joined_at": 1_600_000_000_000i64}
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn member_search_omits_absent_filters_and_stops_paging_on_a_short_page() {
+        let (client, fake) = client(vec![response(
+            200,
+            json!({
+                "guild_id": "5",
+                "members": [{"member": {"user": {"id": "7", "username": "u"}}}],
+                "page_result_count": 1,
+                "total_result_count": 1
+            }),
+            &[],
+        )]);
+        let page = client
+            .member_search(5, &MemberSearchQuery::default())
+            .await
+            .unwrap();
+        assert_eq!(page.members.len(), 1);
+        assert_eq!(page.total, 1);
+        assert_eq!(page.next, None, "a short page is the last one");
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].1.body.as_ref().unwrap())
+                .unwrap(),
+            json!({"limit": 100, "sort": 1})
+        );
+    }
+
+    #[tokio::test]
+    async fn member_search_rejects_bad_input_before_transport() {
+        let (client, fake) = client(vec![]);
+        let base = MemberSearchQuery::default();
+        assert!(matches!(
+            client.member_search(0, &base).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client
+                .member_search(
+                    5,
+                    &MemberSearchQuery {
+                        sort: 0,
+                        ..base.clone()
+                    }
+                )
+                .await,
+            Err(Error::InvalidLimit)
+        ));
+        assert!(matches!(
+            client
+                .member_search(
+                    5,
+                    &MemberSearchQuery {
+                        sort: 5,
+                        ..base.clone()
+                    }
+                )
+                .await,
+            Err(Error::InvalidLimit)
+        ));
+        assert!(matches!(
+            client
+                .member_search(
+                    5,
+                    &MemberSearchQuery {
+                        role_ids: vec![5, 5],
+                        ..base.clone()
+                    }
+                )
+                .await,
+            Err(Error::InvalidRolePositions)
+        ));
+        assert!(matches!(
+            client
+                .member_search(
+                    5,
+                    &MemberSearchQuery {
+                        role_ids: vec![0],
+                        ..base.clone()
+                    }
+                )
+                .await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client
+                .member_search(
+                    5,
+                    &MemberSearchQuery {
+                        joined_after_ms: Some(-1),
+                        ..base.clone()
+                    }
+                )
+                .await,
+            Err(Error::InvalidLimit)
+        ));
+        assert!(matches!(
+            client
+                .member_search(
+                    5,
+                    &MemberSearchQuery {
+                        after: Some(MemberSearchCursor {
+                            user_id: 0,
+                            joined_at_ms: 1
+                        }),
+                        ..base.clone()
+                    }
+                )
+                .await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client
+                .member_search(
+                    5,
+                    &MemberSearchQuery {
+                        query: "x".repeat(101),
+                        ..base.clone()
+                    }
+                )
+                .await,
+            Err(Error::InvalidLimit)
+        ));
+        assert!(fake.requests.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

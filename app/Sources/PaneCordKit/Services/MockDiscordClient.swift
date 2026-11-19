@@ -912,6 +912,57 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
             $0.displayName.lowercased().contains(value) || $0.user.username.lowercased().contains(value)
         }.prefix(max(1, limit)).map { $0 }
     }
+    public func searchMembers(guild: Snowflake, filter: MemberSearchFilter) async throws -> MemberSearchPage {
+        try await delay()
+        guard guild != 0 else { throw DiscordServiceError.unknownChannel }
+        let needle = filter.query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let wanted = Set(filter.roleIDs)
+        var matches = (world.members[guild] ?? []).filter { member in
+            let named = needle.isEmpty
+                || member.displayName.lowercased().contains(needle)
+                || member.user.username.lowercased().contains(needle)
+            let roled = wanted.isEmpty || !wanted.isDisjoint(with: member.roles.map(\.id))
+            let joined = filter.joinedAfter.map { cutoff in
+                Self.mockJoinedAt(member).map { $0 >= cutoff } ?? false
+            } ?? true
+            return named && roled && joined
+        }
+        switch filter.sort {
+        case .relevance:
+            // Closest match first: an exact name beats a prefix, which beats a substring.
+            matches.sort { Self.mockRelevance($0, needle) > Self.mockRelevance($1, needle) }
+        case .joinedAt:
+            matches.sort { (Self.mockJoinedAt($0) ?? .distantPast) < (Self.mockJoinedAt($1) ?? .distantPast) }
+        case .joinedAtDescending:
+            matches.sort { (Self.mockJoinedAt($0) ?? .distantPast) > (Self.mockJoinedAt($1) ?? .distantPast) }
+        case .username:
+            matches.sort { $0.user.username.lowercased() < $1.user.username.lowercased() }
+        }
+        let total = matches.count
+        // The cursor is the last member of the previous page, so skip everything up to it.
+        if let after = filter.after, let index = matches.firstIndex(where: { $0.id == after.userID }) {
+            matches = Array(matches[(index + 1)...])
+        }
+        let page = Array(matches.prefix(Self.memberSearchPageSize))
+        let next = matches.count > page.count
+            ? page.last.flatMap { last in Self.mockJoinedAt(last).map { MemberSearchCursor(userID: last.id, joinedAt: $0) } }
+            : nil
+        return MemberSearchPage(members: page, total: total, next: next)
+    }
+    /// The mock has no join dates, so it derives a stable one from the user id. Two members
+    /// therefore never share a date, which keeps the cursor unambiguous.
+    static func mockJoinedAt(_ member: Member) -> Date? {
+        Date(timeIntervalSince1970: 1_600_000_000 + Double(member.id % 100_000) * 60)
+    }
+    static func mockRelevance(_ member: Member, _ needle: String) -> Int {
+        guard !needle.isEmpty else { return 0 }
+        let name = member.displayName.lowercased()
+        let username = member.user.username.lowercased()
+        if name == needle || username == needle { return 3 }
+        if name.hasPrefix(needle) || username.hasPrefix(needle) { return 2 }
+        return 1
+    }
+    static let memberSearchPageSize = 100
     public func modifyGuildMember(guild: Snowflake, user: Snowflake, nick: String?, clearNick: Bool, roles: [Snowflake]?) async throws -> Member {
         try await delay()
         guard var member = world.members[guild]?.first(where: { $0.id == user }) else { throw DiscordServiceError.unknownChannel }

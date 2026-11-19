@@ -3653,6 +3653,34 @@ public final class AppModel {
         }
     }
 
+    /// Search the guild directory with the full filter set. Unlike `searchMembers(_:)` this
+    /// reports the total match count and a cursor, so a caller can page a large guild.
+    public func searchMembers(guild: Snowflake, filter: MemberSearchFilter) async -> MemberSearchPage {
+        guard guild != 0 else { return .empty }
+        do {
+            return try await service.searchMembers(guild: guild, filter: filter)
+        } catch {
+            memberLoadError = ServiceErrorMessage.text(error)
+            return .empty
+        }
+    }
+
+    /// Every member holding one role, walking the cursor until the guild runs out. The
+    /// caller gets the whole list, not a page, because a role rarely holds more than a few
+    /// hundred members and the sheet shows them all at once.
+    public func membersHolding(role: Snowflake, guild: Snowflake, limit: Int = 5) async -> [Member] {
+        guard guild != 0, role != 0 else { return [] }
+        var collected: [Member] = []
+        var filter = MemberSearchFilter.holding(role)
+        for _ in 0..<max(1, limit) {
+            let page = await searchMembers(guild: guild, filter: filter)
+            collected.append(contentsOf: page.members)
+            guard let next = page.next else { break }
+            filter.after = next
+        }
+        return collected
+    }
+
     public func loadProfile(user: Snowflake) async -> UserProfile? {
         guard user != 0 else { return nil }
         var guild: Snowflake?

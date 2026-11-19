@@ -115,6 +115,10 @@ public protocol DiscordClientService: Sendable {
     func leaveGuild(_ guild: Snowflake) async throws
     func guildMember(guild: Snowflake, user: Snowflake) async throws -> Member?
     func searchGuildMembers(guild: Snowflake, query: String, limit: Int) async throws -> [Member]
+    /// Search the guild directory with role, join-date and sort filters. Unlike
+    /// `searchGuildMembers` this reports the total match count and a cursor, so a caller can
+    /// page through a large guild.
+    func searchMembers(guild: Snowflake, filter: MemberSearchFilter) async throws -> MemberSearchPage
     func modifyGuildMember(guild: Snowflake, user: Snowflake, nick: String?, clearNick: Bool, roles: [Snowflake]?) async throws -> Member
     /// Add one role to one member without replacing their other roles.
     func addGuildMemberRole(guild: Snowflake, user: Snowflake, role: Snowflake) async throws
@@ -570,6 +574,7 @@ public extension DiscordClientService {
     func leaveGuild(_ guild: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func guildMember(guild: Snowflake, user: Snowflake) async throws -> Member? { throw MessageSearchError.notImplemented }
     func searchGuildMembers(guild: Snowflake, query: String, limit: Int) async throws -> [Member] { throw MessageSearchError.notImplemented }
+    func searchMembers(guild: Snowflake, filter: MemberSearchFilter) async throws -> MemberSearchPage { throw MessageSearchError.notImplemented }
     func modifyGuildMember(guild: Snowflake, user: Snowflake, nick: String?, clearNick: Bool, roles: [Snowflake]?) async throws -> Member { throw MessageSearchError.notImplemented }
     func addGuildMemberRole(guild: Snowflake, user: Snowflake, role: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func removeGuildMemberRole(guild: Snowflake, user: Snowflake, role: Snowflake) async throws { throw MessageSearchError.notImplemented }

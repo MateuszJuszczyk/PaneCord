@@ -791,6 +791,28 @@ extension CoreDiscordClient {
         return try await client.searchGuildMembers(guild: guild, query: query, limit: UInt32(clamping: limit))
             .compactMap { Self.member($0, roles: roles) }
     }
+    public func searchMembers(guild: Snowflake, filter: MemberSearchFilter) async throws -> MemberSearchPage {
+        guard guild != 0 else { throw DiscordServiceError.unknownChannel }
+        let roles = client.guildMembers(guildId: guild).roles ?? []
+        let request = MemberSearchRequest(
+            query: filter.query.trimmingCharacters(in: .whitespacesAndNewlines),
+            roleIds: filter.roleIDs,
+            joinedAfterMs: filter.joinedAfter.map { Int64(($0.timeIntervalSince1970 * 1000).rounded()) },
+            sort: UInt8(clamping: filter.sort.rawValue),
+            afterUserId: filter.after?.userID,
+            afterJoinedAtMs: filter.after.map { Int64(($0.joinedAt.timeIntervalSince1970 * 1000).rounded()) }
+        )
+        let page = try await client.memberSearch(guild: guild, request: request)
+        let members = page.members.compactMap { Self.member($0, roles: roles) }
+        // Discord needs both cursor halves, so a page whose last member has no parseable
+        // join date ends the walk rather than guessing a position.
+        let next = page.nextUserId.flatMap { user in
+            page.nextJoinedAtMs.map { ms in
+                MemberSearchCursor(userID: user, joinedAt: Date(timeIntervalSince1970: Double(ms) / 1000))
+            }
+        }
+        return MemberSearchPage(members: members, total: Int(clamping: page.total), next: next)
+    }
     public func modifyGuildMember(guild: Snowflake, user: Snowflake, nick: String?, clearNick: Bool, roles: [Snowflake]?) async throws -> Member {
         guard guild != 0, user != 0, !(nick != nil && clearNick) else { throw DiscordServiceError.unknownChannel }
         let value = try await client.modifyGuildMember(guild: guild, user: user, nick: nick, clearNick: clearNick, roles: roles)

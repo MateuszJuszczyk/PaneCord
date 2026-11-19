@@ -2654,6 +2654,34 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// Search guild members through the route that also filters by role and join date and
+    /// reports a total. The older `search_guild_members` above only takes a name and a limit.
+    pub async fn member_search(
+        &self,
+        guild: u64,
+        request: MemberSearchRequest,
+    ) -> Result<MemberSearchPageView, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        let query: pc_http::MemberSearchQuery = request.into();
+        rt().spawn(async move {
+            rest.member_search(guild, &query)
+                .await
+                .map(|page| MemberSearchPageView {
+                    members: page
+                        .members
+                        .into_iter()
+                        .filter_map(|member| project_fetched_member(guild, member))
+                        .collect(),
+                    total: page.total,
+                    next_user_id: page.next.map(|cursor| cursor.user_id),
+                    next_joined_at_ms: page.next.map(|cursor| cursor.joined_at_ms),
+                })
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     /// Change one member's nickname and/or roles.
     pub async fn modify_guild_member(
         &self,
@@ -5695,6 +5723,47 @@ pub(crate) fn project_audit_log_entry(entry: pc_http::AuditLogEntry) -> AuditLog
             .collect(),
         options: entry.options.as_ref().and_then(audit_log_value_text),
     }
+}
+/// The filters `POST /guilds/{guild}/members-search` accepts. An empty `query` means no name
+/// filter and an empty `role_ids` means no role filter.
+#[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Record)]
+pub struct MemberSearchRequest {
+    pub query: String,
+    pub role_ids: Vec<u64>,
+    /// Only members who joined at or after this instant, in milliseconds since the epoch.
+    pub joined_after_ms: Option<i64>,
+    /// Discord's sort order, `1..=4`. `1` is the default.
+    pub sort: u8,
+    /// Pagination cursor: the last member of the previous page.
+    pub after_user_id: Option<u64>,
+    pub after_joined_at_ms: Option<i64>,
+}
+impl From<MemberSearchRequest> for pc_http::MemberSearchQuery {
+    fn from(request: MemberSearchRequest) -> Self {
+        Self {
+            query: request.query,
+            role_ids: request.role_ids,
+            joined_after_ms: request.joined_after_ms,
+            sort: request.sort,
+            // Both halves travel together; a lone half is dropped rather than guessed at.
+            after: request.after_user_id.zip(request.after_joined_at_ms).map(
+                |(user_id, joined_at_ms)| pc_http::MemberSearchCursor {
+                    user_id,
+                    joined_at_ms,
+                },
+            ),
+        }
+    }
+}
+/// One page of a member search.
+#[derive(Clone, uniffi::Record)]
+pub struct MemberSearchPageView {
+    pub members: Vec<MemberView>,
+    /// How many members match in total, not just on this page.
+    pub total: u64,
+    /// Where the next page starts, or `None` when this is the last one.
+    pub next_user_id: Option<u64>,
+    pub next_joined_at_ms: Option<i64>,
 }
 /// One channel to acknowledge in a bulk request: the channel and the message to mark read.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
@@ -10648,6 +10717,96 @@ mod tests {
             "fixture-token".into(),
         )));
         (client, http)
+    }
+    struct MemberSearchHttp {
+        requests: std::sync::Mutex<Vec<HttpRequest>>,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for MemberSearchHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            self.requests.lock().unwrap().push(request);
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: br#"{"guild_id":"5","members":[{"member":{"roles":["5"],"joined_at":"2026-05-01T18:00:00.000000+00:00","user":{"id":"7","username":"maya","global_name":"Maya"}}}],"page_result_count":1,"total_result_count":42}"#
+                    .to_vec(),
+            })
+        }
+    }
+    #[tokio::test]
+    async fn member_search_reaches_the_wire_and_projects_the_page() {
+        let http = Arc::new(MemberSearchHttp {
+            requests: std::sync::Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        let page = client
+            .member_search(
+                5,
+                MemberSearchRequest {
+                    query: "maya".into(),
+                    role_ids: vec![5],
+                    joined_after_ms: None,
+                    sort: 1,
+                    after_user_id: None,
+                    after_joined_at_ms: None,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(page.total, 42);
+        assert_eq!(page.members.len(), 1);
+        let user = page.members[0].user.as_ref().unwrap();
+        assert_eq!(user.id, 7);
+        assert_eq!(user.username, "maya");
+        assert_eq!(page.next_user_id, None, "a short page has no cursor");
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(requests[0].method, "POST");
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/guilds/5/members-search"
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].body.as_ref().unwrap())
+                .unwrap(),
+            serde_json::json!({
+                "limit": 100,
+                "sort": 1,
+                "or_query": {"usernames": {"or_query": ["maya"]}},
+                "and_query": {"role_ids": {"and_query": ["5"]}}
+            })
+        );
+    }
+    #[test]
+    fn a_lone_cursor_half_is_dropped_rather_than_guessed() {
+        let only_user = pc_http::MemberSearchQuery::from(MemberSearchRequest {
+            after_user_id: Some(9),
+            after_joined_at_ms: None,
+            ..MemberSearchRequest::default()
+        });
+        assert_eq!(only_user.after, None);
+        let both = pc_http::MemberSearchQuery::from(MemberSearchRequest {
+            after_user_id: Some(9),
+            after_joined_at_ms: Some(1_600),
+            ..MemberSearchRequest::default()
+        });
+        assert_eq!(
+            both.after,
+            Some(pc_http::MemberSearchCursor {
+                user_id: 9,
+                joined_at_ms: 1_600
+            })
+        );
     }
     struct IntegrationDeleteHttp {
         requests: std::sync::Mutex<Vec<HttpRequest>>,

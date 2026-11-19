@@ -523,6 +523,80 @@ public struct GuildBan: Identifiable, Hashable, Sendable {
     }
 }
 
+/// How a member search orders its results. Discord's `sort` field is a number, so the
+/// cases carry the wire value rather than a name.
+public enum MemberSearchSort: Int, CaseIterable, Hashable, Sendable {
+    /// Discord's default: closest match first.
+    case relevance = 1
+    case joinedAt = 2
+    case joinedAtDescending = 3
+    case username = 4
+
+    public var title: String {
+        switch self {
+        case .relevance: LocalizedString.string("members.search.sort.relevance")
+        case .joinedAt: LocalizedString.string("members.search.sort.joinedAt")
+        case .joinedAtDescending: LocalizedString.string("members.search.sort.joinedAtDescending")
+        case .username: LocalizedString.string("members.search.sort.username")
+        }
+    }
+}
+
+/// The filters `POST /guilds/{guild}/members-search` accepts. An empty `query` means no
+/// name filter and an empty `roleIDs` means no role filter, so an all-default value lists
+/// the whole guild.
+public struct MemberSearchFilter: Hashable, Sendable {
+    public var query: String
+    public var roleIDs: [Snowflake]
+    /// Only members who joined at or after this instant.
+    public var joinedAfter: Date?
+    public var sort: MemberSearchSort
+    /// Pagination cursor: the last member of the previous page.
+    public var after: MemberSearchCursor?
+
+    public init(query: String = "", roleIDs: [Snowflake] = [], joinedAfter: Date? = nil,
+                sort: MemberSearchSort = .relevance, after: MemberSearchCursor? = nil) {
+        self.query = query
+        self.roleIDs = roleIDs
+        self.joinedAfter = joinedAfter
+        self.sort = sort
+        self.after = after
+    }
+
+    /// A filter that only narrows by role, which is what the roles sheet asks for.
+    public static func holding(_ role: Snowflake) -> MemberSearchFilter {
+        MemberSearchFilter(roleIDs: [role])
+    }
+
+    public var isEmpty: Bool {
+        query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && roleIDs.isEmpty && joinedAfter == nil
+    }
+}
+
+/// Where the next page of a member search starts. Discord needs both halves, so they
+/// travel together.
+public struct MemberSearchCursor: Hashable, Sendable {
+    public var userID: Snowflake
+    public var joinedAt: Date
+    public init(userID: Snowflake, joinedAt: Date) {
+        self.userID = userID; self.joinedAt = joinedAt
+    }
+}
+
+/// One page of a member search. `total` counts every match, not just this page.
+public struct MemberSearchPage: Hashable, Sendable {
+    public var members: [Member]
+    public var total: Int
+    public var next: MemberSearchCursor?
+    public init(members: [Member], total: Int, next: MemberSearchCursor? = nil) {
+        self.members = members; self.total = total; self.next = next
+    }
+
+    public static let empty = MemberSearchPage(members: [], total: 0)
+    public var hasMore: Bool { next != nil }
+}
+
 /// One field an audit log entry changed. Both sides are already rendered as text;
 /// a nil `oldValue` means the field was created and a nil `newValue` that it was
 /// removed.

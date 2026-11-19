@@ -21,6 +21,8 @@ struct RolesView: View {
     /// How many members hold each role. A role Discord omits has no entry, so the row shows
     /// nothing rather than a zero it cannot vouch for.
     @State private var counts: [Snowflake: Int] = [:]
+    /// The role whose holders are being listed, if any.
+    @State private var holders: Role?
 
     /// A small fixed palette. A nil colour clears the role back to the default.
     private static let palette: [(name: String, color: UInt32?)] = [
@@ -77,6 +79,10 @@ struct RolesView: View {
         .padding(16)
         .frame(width: 460)
         .task(id: retry) { await load() }
+        .sheet(item: $holders) { role in
+            RoleMembersView(guild: guild, role: role)
+                .environment(model)
+        }
         .confirmationDialog(
             confirming.map { LocalizedString.string("members.roles.deleteTitle", $0.name) }
                 ?? LocalizedString.string("members.roles.deleteTitleFallback"),
@@ -161,6 +167,9 @@ struct RolesView: View {
                         .help(LocalizedString.string("members.roles.moveDown"))
                 }
                 Menu {
+                    Button(LocalizedString.string("members.roles.showMembers"), systemImage: "person.2") {
+                        holders = role
+                    }
                     if editable {
                         Button(LocalizedString.string("members.roles.rename"), systemImage: "pencil") { beginRename(role) }
                     }
