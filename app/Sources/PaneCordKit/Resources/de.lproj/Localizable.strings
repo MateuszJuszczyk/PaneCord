@@ -1220,6 +1220,27 @@
 "chat.recipients.full" = "Eine Gruppe kann zehn Personen umfassen.";
 "chat.recipients.noCandidates" = "Alle Freunde sind bereits in dieser Gruppe.";
 "sidebar.title.screening" = "Mitgliedsprüfung…";
+"sidebar.title.joinRequests" = "Beitrittsanfragen…";
+
+/* Join requests sheet */
+"members.requests.title" = "Beitrittsanfragen";
+"members.requests.done" = "Fertig";
+"members.requests.loading" = "Beitrittsanfragen werden geladen…";
+"members.requests.empty" = "Keine Anfragen in diesem Zustand.";
+"members.requests.tryAgain" = "Erneut versuchen";
+"members.requests.statusField" = "Status";
+"members.requests.status.submitted" = "Wartend";
+"members.requests.status.approved" = "Angenommen";
+"members.requests.status.rejected" = "Abgelehnt";
+"members.requests.approve" = "Annehmen";
+"members.requests.reject" = "Ablehnen";
+"members.requests.withdraw" = "Zurückziehen";
+"members.requests.showAnswers" = "%lld Antworten anzeigen";
+"members.requests.hideAnswers" = "Antworten ausblenden";
+"members.requests.noAnswer" = "Keine Antwort";
+"members.requests.actionedAt" = "Entschieden am %@";
+"members.requests.unknownApplicant" = "Unbekannte Person";
+"members.requests.note" = "Discord bietet dies nur für einen Server an, der eine Beitrittsgenehmigung verlangt. Eine Entscheidung ist endgültig; Zurückziehen entfernt die Anfrage ohne eine solche.";
 "members.screening.title" = "Mitgliedsprüfung";
 "members.screening.done" = "Fertig";
 "members.screening.loading" = "Prüfungsformular wird geladen…";

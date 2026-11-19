@@ -85,6 +85,7 @@ private struct SidebarMoreMenu: View {
         case guildInvites(Snowflake)
         case notifications(Snowflake)
         case settings(Snowflake)
+        case joinRequests(Snowflake)
         var id: String {
             switch self {
             case .group: "group"
@@ -109,6 +110,7 @@ private struct SidebarMoreMenu: View {
             case .guildInvites(let id): "guild-invites-\(id)"
             case .notifications(let id): "notifications-\(id)"
             case .settings(let id): "settings-\(id)"
+            case .joinRequests(let id): "join-requests-\(id)"
             }
         }
     }
@@ -155,6 +157,7 @@ private struct SidebarMoreMenu: View {
                 Button(LocalizedString.string("sidebar.title.onboarding"), systemImage: "sparkles") { sheet = .onboarding(id) }
                 Button(LocalizedString.string("sidebar.title.integrations"), systemImage: "puzzlepiece.extension") { sheet = .integrations(id) }
                 Button(LocalizedString.string("sidebar.title.screening"), systemImage: "checkmark.shield") { sheet = .screening(id) }
+                Button(LocalizedString.string("sidebar.title.joinRequests"), systemImage: "person.crop.circle.badge.questionmark") { sheet = .joinRequests(id) }
                 Button(LocalizedString.string("sidebar.title.prune"), systemImage: "person.badge.minus") { sheet = .prune(id) }
                 Button(LocalizedString.string("sidebar.title.widget"), systemImage: "square.on.square") { sheet = .widget(id) }
                 Button(LocalizedString.string("sidebar.title.invitePeople"), systemImage: "person.badge.plus") { sheet = .invites(id) }
@@ -248,6 +251,8 @@ private struct SidebarMoreMenu: View {
                 GuildNotificationsView(guild: guild)
             case .settings(let guild):
                 GuildSettingsSheet(guild: guild)
+            case .joinRequests(let guild):
+                JoinRequestsView(guild: guild)
             }
         }
     }

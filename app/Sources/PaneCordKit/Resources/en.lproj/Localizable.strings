@@ -1220,6 +1220,27 @@
 "chat.recipients.full" = "A group can hold ten people.";
 "chat.recipients.noCandidates" = "Every friend is already in this group.";
 "sidebar.title.screening" = "Membership Screening…";
+"sidebar.title.joinRequests" = "Join Requests…";
+
+/* Join requests sheet */
+"members.requests.title" = "Join Requests";
+"members.requests.done" = "Done";
+"members.requests.loading" = "Loading join requests…";
+"members.requests.empty" = "No requests in this state.";
+"members.requests.tryAgain" = "Try Again";
+"members.requests.statusField" = "Status";
+"members.requests.status.submitted" = "Waiting";
+"members.requests.status.approved" = "Approved";
+"members.requests.status.rejected" = "Rejected";
+"members.requests.approve" = "Approve";
+"members.requests.reject" = "Reject";
+"members.requests.withdraw" = "Withdraw";
+"members.requests.showAnswers" = "Show %lld answers";
+"members.requests.hideAnswers" = "Hide answers";
+"members.requests.noAnswer" = "No answer";
+"members.requests.actionedAt" = "Decided %@";
+"members.requests.unknownApplicant" = "Unknown applicant";
+"members.requests.note" = "Discord only offers this for a server that requires approval to join. A decision is final; withdrawing removes the request without one.";
 "members.screening.title" = "Membership Screening";
 "members.screening.done" = "Done";
 "members.screening.loading" = "Loading the screening form…";

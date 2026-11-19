@@ -2039,6 +2039,115 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         ]
     }
 
+    /// Join requests the mock has decided on, keyed by request id. The seeded page is
+    /// immutable, so a decision is layered on when the list is read.
+    private var joinRequestDecisions: [String: (JoinRequestStatus, Date)] = [:]
+    /// Requests the mock has withdrawn, which drop out of every list.
+    private var withdrawnJoinRequests: Set<String> = []
+
+    /// The seeded page of join requests. The first guild has three waiting and one already
+    /// approved; every other guild has none, so the empty state is reachable.
+    private func seededJoinRequests(_ guild: Snowflake) -> [GuildJoinRequest] {
+        guard guild == world.nodes.flatMap(\.allGuilds).first?.id else { return [] }
+        let applicants = Array(world.users.sorted { $0.id < $1.id }.prefix(3))
+        guard applicants.count == 3 else { return [] }
+        let base = now.addingTimeInterval(-86_400)
+        return [
+            GuildJoinRequest(
+                id: "req-1", guildID: guild, userID: applicants[0].id,
+                createdAt: base, applicationStatus: JoinRequestStatus.submitted.rawValue,
+                formResponses: [
+                    JoinRequestFormResponse(fieldType: "TERMS", label: "Rules", values: ["I agree"]),
+                    JoinRequestFormResponse(fieldType: "TEXT_INPUT", label: "Why do you want to join?",
+                                            values: ["To talk about the app."]),
+                ],
+                user: applicants[0]),
+            GuildJoinRequest(
+                id: "req-2", guildID: guild, userID: applicants[1].id,
+                createdAt: base.addingTimeInterval(3_600),
+                applicationStatus: JoinRequestStatus.submitted.rawValue,
+                formResponses: [
+                    JoinRequestFormResponse(fieldType: "MULTIPLE_CHOICE", label: "Interests",
+                                            values: ["Design", "Swift"]),
+                ],
+                user: applicants[1]),
+            GuildJoinRequest(
+                id: "req-3", guildID: guild, userID: applicants[2].id,
+                createdAt: base.addingTimeInterval(7_200),
+                applicationStatus: JoinRequestStatus.submitted.rawValue,
+                formResponses: [], user: applicants[2]),
+            GuildJoinRequest(
+                id: "req-4", guildID: guild, userID: applicants[0].id,
+                createdAt: base.addingTimeInterval(10_800),
+                actionedAt: base.addingTimeInterval(14_400),
+                actionedByUserID: world.me.id,
+                applicationStatus: JoinRequestStatus.approved.rawValue,
+                formResponses: [], user: applicants[0]),
+        ]
+    }
+
+    /// The seeded page with every decision and withdrawal applied.
+    private func joinRequests(_ guild: Snowflake) -> [GuildJoinRequest] {
+        seededJoinRequests(guild)
+            .filter { !withdrawnJoinRequests.contains($0.id) }
+            .map { request in
+                guard let decision = joinRequestDecisions[request.id] else { return request }
+                var request = request
+                request.applicationStatus = decision.0.rawValue
+                request.actionedAt = decision.1
+                request.actionedByUserID = world.me.id
+                return request
+            }
+    }
+
+    public func guildJoinRequests(guild: Snowflake, status: JoinRequestStatus, limit: UInt32?,
+                                  after: String?) async throws -> [GuildJoinRequest] {
+        try await delay()
+        guard guild != 0, world.channels[guild] != nil else { throw DiscordServiceError.unknownChannel }
+        let limit = limit ?? 100
+        guard limit > 0, limit <= 100 else { throw DiscordServiceError.unknownChannel }
+        var page = joinRequests(guild).filter { $0.status == status }
+        if let after {
+            guard let index = page.firstIndex(where: { $0.id == after }) else {
+                throw DiscordServiceError.unknownChannel
+            }
+            page = Array(page[(index + 1)...])
+        }
+        return Array(page.prefix(Int(limit)))
+    }
+
+    public func guildJoinRequest(guild: Snowflake, request: String) async throws -> GuildJoinRequest {
+        try await delay()
+        guard guild != 0, !request.isEmpty else { throw DiscordServiceError.unknownChannel }
+        guard let found = joinRequests(guild).first(where: { $0.id == request }) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        return found
+    }
+
+    public func actionGuildJoinRequest(guild: Snowflake, request: String,
+                                       action: JoinRequestAction) async throws -> GuildJoinRequest {
+        try await delay()
+        guard guild != 0, !request.isEmpty else { throw DiscordServiceError.unknownChannel }
+        guard let found = joinRequests(guild).first(where: { $0.id == request }) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        // Discord only moves a request that is still waiting.
+        guard found.isPending else { throw DiscordServiceError.sendFailed("request already actioned") }
+        let status: JoinRequestStatus = action == .approve ? .approved : .rejected
+        joinRequestDecisions[request] = (status, now)
+        return try await guildJoinRequest(guild: guild, request: request)
+    }
+
+    public func deleteGuildJoinRequest(guild: Snowflake, request: String) async throws {
+        try await delay()
+        guard guild != 0, !request.isEmpty else { throw DiscordServiceError.unknownChannel }
+        guard joinRequests(guild).contains(where: { $0.id == request }) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        withdrawnJoinRequests.insert(request)
+    }
+
     /// The first guild has a two-field form; every other guild has an empty one, so the
     /// sheet's "no form yet" state is reachable.
     public func membershipScreening(guild: Snowflake) async throws -> MembershipScreening {

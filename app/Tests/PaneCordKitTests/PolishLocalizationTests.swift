@@ -121,6 +121,7 @@ struct LocalizationCatalog {
             "profile.serverFallback",
             "members.settings.banner",
             "members.settings.moderationSection",
+            "members.requests.statusField",
         ],
         sampleKey: "settings.common.save",
         sampleValue: "Speichern"

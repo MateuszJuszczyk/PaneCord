@@ -1227,6 +1227,55 @@ extension CoreDiscordClient {
         guard guild != 0 else { throw DiscordServiceError.unknownChannel }
         return try await client.guildIntegrations(guild: guild).map(Self.guildIntegration)
     }
+    nonisolated static func joinRequest(_ view: GuildJoinRequestView) -> GuildJoinRequest {
+        GuildJoinRequest(
+            id: view.id,
+            guildID: view.guildId,
+            userID: view.userId,
+            createdAt: Self.isoDate(view.createdAt),
+            actionedAt: Self.isoDate(view.actionedAt),
+            actionedByUserID: view.actionedByUserId,
+            interviewChannelID: view.interviewChannelId,
+            applicationStatus: view.applicationStatus,
+            formResponses: view.formResponses.map {
+                JoinRequestFormResponse(fieldType: $0.fieldType, label: $0.label, values: $0.values)
+            },
+            user: view.user.map(Self.user))
+    }
+    nonisolated static func joinRequestStatus(_ status: JoinRequestStatus) -> JoinRequestStatusView {
+        switch status {
+        case .submitted: .submitted
+        case .approved: .approved
+        case .rejected: .rejected
+        }
+    }
+    nonisolated static func joinRequestAction(_ action: JoinRequestAction) -> JoinRequestActionView {
+        switch action {
+        case .approve: .approve
+        case .reject: .reject
+        }
+    }
+    public func guildJoinRequests(guild: Snowflake, status: JoinRequestStatus, limit: UInt32?,
+                                  after: String?) async throws -> [GuildJoinRequest] {
+        guard guild != 0 else { throw DiscordServiceError.unknownChannel }
+        return try await client.guildJoinRequests(guild: guild, status: Self.joinRequestStatus(status),
+                                                  limit: limit, after: after)
+            .map(Self.joinRequest)
+    }
+    public func guildJoinRequest(guild: Snowflake, request: String) async throws -> GuildJoinRequest {
+        guard guild != 0, !request.isEmpty else { throw DiscordServiceError.unknownChannel }
+        return Self.joinRequest(try await client.guildJoinRequest(guild: guild, request: request))
+    }
+    public func actionGuildJoinRequest(guild: Snowflake, request: String,
+                                       action: JoinRequestAction) async throws -> GuildJoinRequest {
+        guard guild != 0, !request.isEmpty else { throw DiscordServiceError.unknownChannel }
+        return Self.joinRequest(try await client.actionGuildJoinRequest(
+            guild: guild, request: request, action: Self.joinRequestAction(action)))
+    }
+    public func deleteGuildJoinRequest(guild: Snowflake, request: String) async throws {
+        guard guild != 0, !request.isEmpty else { throw DiscordServiceError.unknownChannel }
+        try await client.deleteGuildJoinRequest(guild: guild, request: request)
+    }
     public func membershipScreening(guild: Snowflake) async throws -> MembershipScreening {
         guard guild != 0 else { throw DiscordServiceError.unknownChannel }
         return Self.membershipScreening(try await client.membershipScreening(guild: guild), guild: guild)

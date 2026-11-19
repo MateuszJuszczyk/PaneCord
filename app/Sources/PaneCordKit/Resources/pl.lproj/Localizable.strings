@@ -1217,6 +1217,27 @@
 "chat.recipients.full" = "Grupa może liczyć dziesięć osób.";
 "chat.recipients.noCandidates" = "Wszyscy znajomi są już w tej grupie.";
 "sidebar.title.screening" = "Weryfikacja członków…";
+"sidebar.title.joinRequests" = "Prośby o dołączenie…";
+
+/* Join requests sheet */
+"members.requests.title" = "Prośby o dołączenie";
+"members.requests.done" = "Gotowe";
+"members.requests.loading" = "Wczytywanie próśb o dołączenie…";
+"members.requests.empty" = "Brak próśb w tym stanie.";
+"members.requests.tryAgain" = "Spróbuj ponownie";
+"members.requests.statusField" = "Stan";
+"members.requests.status.submitted" = "Oczekujące";
+"members.requests.status.approved" = "Zaakceptowane";
+"members.requests.status.rejected" = "Odrzucone";
+"members.requests.approve" = "Zaakceptuj";
+"members.requests.reject" = "Odrzuć";
+"members.requests.withdraw" = "Wycofaj";
+"members.requests.showAnswers" = "Pokaż odpowiedzi: %lld";
+"members.requests.hideAnswers" = "Ukryj odpowiedzi";
+"members.requests.noAnswer" = "Brak odpowiedzi";
+"members.requests.actionedAt" = "Rozstrzygnięto %@";
+"members.requests.unknownApplicant" = "Nieznana osoba";
+"members.requests.note" = "Discord pokazuje to tylko dla serwera, który wymaga zgody na dołączenie. Decyzja jest ostateczna; wycofanie usuwa prośbę bez niej.";
 "members.screening.title" = "Weryfikacja członków";
 "members.screening.done" = "Gotowe";
 "members.screening.loading" = "Wczytywanie formularza weryfikacji…";

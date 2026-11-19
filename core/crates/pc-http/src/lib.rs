@@ -728,6 +728,92 @@ pub struct GuildIntegration {
     pub role_connections: bool,
 }
 
+/// One answer on a join request's application form. Discord sends the field type as a
+/// word, so it stays a string here rather than an enum this client would have to keep
+/// in step with.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct JoinRequestFormResponse {
+    #[serde(rename = "field_type", default)]
+    pub field_type: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub values: Vec<String>,
+}
+
+/// One request to join a guild that requires approval. Discord identifies it by an
+/// opaque string, not a snowflake, so the id stays a `String` all the way through.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct GuildJoinRequest {
+    pub id: String,
+    #[serde(default)]
+    pub guild_id: Option<pc_model::Snowflake>,
+    #[serde(default)]
+    pub user_id: Option<pc_model::Snowflake>,
+    #[serde(default)]
+    pub created_at: Option<String>,
+    #[serde(default)]
+    pub actioned_at: Option<String>,
+    #[serde(default)]
+    pub actioned_by_user_id: Option<pc_model::Snowflake>,
+    #[serde(default)]
+    pub interview_channel_id: Option<pc_model::Snowflake>,
+    /// `SUBMITTED`, `APPROVED` or `REJECTED`.
+    #[serde(default)]
+    pub application_status: String,
+    #[serde(default)]
+    pub form_responses: Vec<JoinRequestFormResponse>,
+    #[serde(default)]
+    pub user: Option<pc_model::User>,
+}
+
+/// The status a join request can be filtered by or moved to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JoinRequestStatus {
+    Submitted,
+    Approved,
+    Rejected,
+}
+
+impl JoinRequestStatus {
+    pub const fn wire(self) -> &'static str {
+        match self {
+            Self::Submitted => "SUBMITTED",
+            Self::Approved => "APPROVED",
+            Self::Rejected => "REJECTED",
+        }
+    }
+
+    /// The status a request carries, or `None` for a word this client does not know.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "SUBMITTED" => Some(Self::Submitted),
+            "APPROVED" => Some(Self::Approved),
+            "REJECTED" => Some(Self::Rejected),
+            _ => None,
+        }
+    }
+}
+
+/// What a moderator does with one join request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JoinRequestAction {
+    Approve,
+    Reject,
+}
+
+impl JoinRequestAction {
+    pub const fn wire(self) -> &'static str {
+        match self {
+            Self::Approve => "APPROVED",
+            Self::Reject => "REJECTED",
+        }
+    }
+}
+
+/// Discord's ceiling for one page of join requests.
+pub const MAX_JOIN_REQUESTS: u32 = 100;
+
 /// One guild template. Discord nests the role and channel lists inside
 /// `serialized_source_guild`; both are kept as raw JSON because this client
 /// never interprets them.
@@ -897,6 +983,20 @@ fn validate_target(own_id: u64, user_id: u64) -> Result<(), Error> {
 
 fn validate_id(id: u64) -> Result<(), Error> {
     if id == 0 {
+        return Err(Error::InvalidId);
+    }
+    Ok(())
+}
+
+/// A join request id is an opaque string, not a snowflake. Discord's are URL-safe, so
+/// anything outside that set is rejected rather than escaped into the path.
+fn validate_request_id(id: &str) -> Result<(), Error> {
+    if id.is_empty()
+        || id.len() > 64
+        || !id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+    {
         return Err(Error::InvalidId);
     }
     Ok(())
@@ -4103,6 +4203,76 @@ impl HttpClient {
         validate_id(guild)?;
         self.request("GET", format!("/guilds/{guild}/integrations"), None)
             .await
+    }
+
+    /// One page of join requests in the given status. `after` pages forward by request id,
+    /// which is an opaque string rather than a snowflake.
+    pub async fn guild_join_requests(
+        &self,
+        guild: u64,
+        status: JoinRequestStatus,
+        limit: Option<u32>,
+        after: Option<&str>,
+    ) -> Result<Vec<GuildJoinRequest>, Error> {
+        validate_id(guild)?;
+        let limit = limit.unwrap_or(MAX_JOIN_REQUESTS);
+        if limit == 0 || limit > MAX_JOIN_REQUESTS {
+            return Err(Error::InvalidLimit);
+        }
+        let mut path = format!(
+            "/guilds/{guild}/requests?status={}&limit={limit}",
+            status.wire()
+        );
+        if let Some(after) = after {
+            validate_request_id(after)?;
+            path.push_str("&after=");
+            path.push_str(after);
+        }
+        self.request("GET", path, None).await
+    }
+
+    /// Read one join request.
+    pub async fn guild_join_request(
+        &self,
+        guild: u64,
+        request: &str,
+    ) -> Result<GuildJoinRequest, Error> {
+        validate_id(guild)?;
+        validate_request_id(request)?;
+        self.request("GET", format!("/guilds/{guild}/requests/{request}"), None)
+            .await
+    }
+
+    /// Approve or reject one join request and return the updated request.
+    pub async fn action_guild_join_request(
+        &self,
+        guild: u64,
+        request: &str,
+        action: JoinRequestAction,
+    ) -> Result<GuildJoinRequest, Error> {
+        validate_id(guild)?;
+        validate_request_id(request)?;
+        let body = serde_json::json!({ "action": action.wire() });
+        self.request(
+            "PATCH",
+            format!("/guilds/{guild}/requests/{request}"),
+            Some(body.to_string().into_bytes()),
+        )
+        .await
+    }
+
+    /// Delete one join request, which withdraws it without an approval or a rejection.
+    pub async fn delete_guild_join_request(&self, guild: u64, request: &str) -> Result<(), Error> {
+        validate_id(guild)?;
+        validate_request_id(request)?;
+        let _: serde_json::Value = self
+            .request(
+                "DELETE",
+                format!("/guilds/{guild}/requests/{request}"),
+                None,
+            )
+            .await?;
+        Ok(())
     }
 
     /// Read the stage instance of one stage channel, if it is live.
@@ -11467,6 +11637,199 @@ mod protection_tests {
             "https://discord.com/api/v9/guilds/5/integrations"
         );
         assert_eq!(requests[0].1.body, None);
+    }
+
+    #[tokio::test]
+    async fn guild_join_requests_use_expected_wire_contract() {
+        let page = json!([
+            {
+                "id":"req_abc-1",
+                "guild_id":"5",
+                "user_id":"9",
+                "created_at":"2026-05-01T18:00:00Z",
+                "application_status":"SUBMITTED",
+                "form_responses":[
+                    {"field_type":"TERMS","label":"Rules","values":["I agree"]},
+                    {"field_type":"TEXT_INPUT","label":"Why?","values":["To talk"]}
+                ],
+                "user":{"id":"9","username":"applicant","discriminator":"0"}
+            },
+            {"id":"req_2","application_status":"SUBMITTED"}
+        ]);
+        let (client, fake) = client(vec![response(200, page, &[])]);
+        let requests = client
+            .guild_join_requests(5, JoinRequestStatus::Submitted, None, None)
+            .await
+            .unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0].id, "req_abc-1");
+        assert_eq!(requests[0].guild_id, Some(pc_model::Snowflake(5)));
+        assert_eq!(requests[0].user_id, Some(pc_model::Snowflake(9)));
+        assert_eq!(
+            requests[0].created_at.as_deref(),
+            Some("2026-05-01T18:00:00Z")
+        );
+        assert_eq!(requests[0].application_status, "SUBMITTED");
+        assert_eq!(requests[0].form_responses.len(), 2);
+        assert_eq!(requests[0].form_responses[0].field_type, "TERMS");
+        assert_eq!(requests[0].form_responses[0].label, "Rules");
+        assert_eq!(requests[0].form_responses[0].values, ["I agree"]);
+        assert_eq!(
+            requests[0].user.as_ref().map(|user| user.id),
+            Some(pc_model::Snowflake(9))
+        );
+        // A request with only an id and a status still parses.
+        assert_eq!(requests[1].id, "req_2");
+        assert_eq!(requests[1].user_id, None);
+        assert!(requests[1].form_responses.is_empty());
+        assert!(requests[1].user.is_none());
+        let sent = fake.requests.lock().unwrap();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].1.method, "GET");
+        assert_eq!(
+            sent[0].1.url,
+            "https://discord.com/api/v9/guilds/5/requests?status=SUBMITTED&limit=100"
+        );
+        assert_eq!(sent[0].1.body, None);
+    }
+
+    #[tokio::test]
+    async fn guild_join_requests_page_forward_and_honour_the_limit() {
+        let (client, fake) = client(vec![
+            response(200, json!([]), &[]),
+            response(200, json!([]), &[]),
+        ]);
+        client
+            .guild_join_requests(5, JoinRequestStatus::Approved, Some(25), Some("req_9"))
+            .await
+            .unwrap();
+        client
+            .guild_join_requests(5, JoinRequestStatus::Rejected, Some(100), None)
+            .await
+            .unwrap();
+        let sent = fake.requests.lock().unwrap();
+        assert_eq!(
+            sent[0].1.url,
+            "https://discord.com/api/v9/guilds/5/requests?status=APPROVED&limit=25&after=req_9"
+        );
+        assert_eq!(
+            sent[1].1.url,
+            "https://discord.com/api/v9/guilds/5/requests?status=REJECTED&limit=100"
+        );
+    }
+
+    #[tokio::test]
+    async fn guild_join_request_actions_use_expected_wire_contract() {
+        let updated = json!({"id":"req_1","application_status":"APPROVED","actioned_at":"2026-05-02T09:00:00Z"});
+        let (client, fake) = client(vec![
+            response(200, updated.clone(), &[]),
+            response(200, updated, &[]),
+            response(200, json!({"id":"req_1"}), &[]),
+            response(204, json!(null), &[]),
+        ]);
+        let one = client.guild_join_request(5, "req_1").await.unwrap();
+        assert_eq!(one.id, "req_1");
+        let approved = client
+            .action_guild_join_request(5, "req_1", JoinRequestAction::Approve)
+            .await
+            .unwrap();
+        assert_eq!(approved.application_status, "APPROVED");
+        assert_eq!(
+            approved.actioned_at.as_deref(),
+            Some("2026-05-02T09:00:00Z")
+        );
+        client
+            .action_guild_join_request(5, "req_1", JoinRequestAction::Reject)
+            .await
+            .unwrap();
+        client.delete_guild_join_request(5, "req_1").await.unwrap();
+        let sent = fake.requests.lock().unwrap();
+        assert_eq!(sent.len(), 4);
+        assert_eq!(sent[0].1.method, "GET");
+        assert_eq!(
+            sent[0].1.url,
+            "https://discord.com/api/v9/guilds/5/requests/req_1"
+        );
+        assert_eq!(sent[1].1.method, "PATCH");
+        assert_eq!(
+            sent[1].1.url,
+            "https://discord.com/api/v9/guilds/5/requests/req_1"
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(sent[1].1.body.as_ref().unwrap()).unwrap(),
+            json!({"action":"APPROVED"})
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(sent[2].1.body.as_ref().unwrap()).unwrap(),
+            json!({"action":"REJECTED"})
+        );
+        assert_eq!(sent[3].1.method, "DELETE");
+        assert_eq!(sent[3].1.body, None);
+    }
+
+    #[tokio::test]
+    async fn join_request_validation_never_reaches_the_transport() {
+        let (client, fake) = client(vec![]);
+        assert!(matches!(
+            client
+                .guild_join_requests(0, JoinRequestStatus::Submitted, None, None)
+                .await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client
+                .guild_join_requests(5, JoinRequestStatus::Submitted, Some(0), None)
+                .await,
+            Err(Error::InvalidLimit)
+        ));
+        assert!(matches!(
+            client
+                .guild_join_requests(5, JoinRequestStatus::Submitted, Some(101), None)
+                .await,
+            Err(Error::InvalidLimit)
+        ));
+        // An id outside the URL-safe set is rejected rather than escaped into the path.
+        for bad in ["", "req 1", "req/1", "req?1", "req#1", "req\n1"] {
+            assert!(matches!(
+                client.guild_join_request(5, bad).await,
+                Err(Error::InvalidId)
+            ));
+            assert!(matches!(
+                client
+                    .action_guild_join_request(5, bad, JoinRequestAction::Approve)
+                    .await,
+                Err(Error::InvalidId)
+            ));
+            assert!(matches!(
+                client.delete_guild_join_request(5, bad).await,
+                Err(Error::InvalidId)
+            ));
+            assert!(matches!(
+                client
+                    .guild_join_requests(5, JoinRequestStatus::Submitted, None, Some(bad))
+                    .await,
+                Err(Error::InvalidId)
+            ));
+        }
+        assert!(matches!(
+            client.guild_join_request(5, &"a".repeat(65)).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(fake.requests.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn join_request_status_round_trips_through_its_wire_word() {
+        for status in [
+            JoinRequestStatus::Submitted,
+            JoinRequestStatus::Approved,
+            JoinRequestStatus::Rejected,
+        ] {
+            assert_eq!(JoinRequestStatus::parse(status.wire()), Some(status));
+        }
+        assert_eq!(JoinRequestStatus::parse("PENDING"), None);
+        assert_eq!(JoinRequestAction::Approve.wire(), "APPROVED");
+        assert_eq!(JoinRequestAction::Reject.wire(), "REJECTED");
     }
 
     #[tokio::test]

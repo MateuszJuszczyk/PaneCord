@@ -130,6 +130,12 @@ public final class AppModel {
     public private(set) var integrationsError: String?
     /// Whether an integrations read is in flight.
     public private(set) var isLoadingIntegrations = false
+    /// Join requests per guild and status, as last read from the service.
+    public private(set) var joinRequestsByGuild: [Snowflake: [JoinRequestStatus: [GuildJoinRequest]]] = [:]
+    /// The last join-request failure, cleared by the next success.
+    public private(set) var joinRequestError: String?
+    /// Whether a join-request read or decision is in flight.
+    public private(set) var isLoadingJoinRequests = false
     /// Membership screening forms per guild, as last read or confirmed by a save.
     public private(set) var screeningByGuild: [Snowflake: MembershipScreening] = [:]
     /// The last screening failure, cleared by the next success.
@@ -1420,6 +1426,85 @@ public final class AppModel {
         }
     }
 
+    /// Reads one page of join requests in one status and caches it. The sheet calls this on
+    /// every open and on every status change, so a decision made elsewhere shows up.
+    public func loadJoinRequests(guild: Snowflake, status: JoinRequestStatus) async {
+        guard guild != 0 else {
+            joinRequestError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        isLoadingJoinRequests = true
+        defer { isLoadingJoinRequests = false }
+        do {
+            let page = try await service.guildJoinRequests(guild: guild, status: status,
+                                                           limit: nil, after: nil)
+            joinRequestsByGuild[guild, default: [:]][status] = page
+            joinRequestError = nil
+        } catch {
+            joinRequestError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// The cached page for one status, or an empty list before the first read.
+    public func joinRequests(guild: Snowflake, status: JoinRequestStatus) -> [GuildJoinRequest] {
+        joinRequestsByGuild[guild]?[status] ?? []
+    }
+
+    /// Approves or rejects one request and folds the answer into the cached page, moving the
+    /// row from the pending list into the decided one.
+    @discardableResult
+    public func decideJoinRequest(_ request: GuildJoinRequest, guild: Snowflake,
+                                  action: JoinRequestAction) async -> Bool {
+        guard guild != 0, !request.id.isEmpty else {
+            joinRequestError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return false
+        }
+        isLoadingJoinRequests = true
+        defer { isLoadingJoinRequests = false }
+        do {
+            let updated = try await service.actionGuildJoinRequest(guild: guild, request: request.id,
+                                                                   action: action)
+            foldJoinRequest(updated, guild: guild)
+            joinRequestError = nil
+            return true
+        } catch {
+            joinRequestError = ServiceErrorMessage.text(error)
+            return false
+        }
+    }
+
+    /// Withdraws one request without an approval or a rejection.
+    @discardableResult
+    public func deleteJoinRequest(_ request: GuildJoinRequest, guild: Snowflake) async -> Bool {
+        guard guild != 0, !request.id.isEmpty else {
+            joinRequestError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return false
+        }
+        isLoadingJoinRequests = true
+        defer { isLoadingJoinRequests = false }
+        do {
+            try await service.deleteGuildJoinRequest(guild: guild, request: request.id)
+            for status in JoinRequestStatus.allCases {
+                joinRequestsByGuild[guild]?[status]?.removeAll { $0.id == request.id }
+            }
+            joinRequestError = nil
+            return true
+        } catch {
+            joinRequestError = ServiceErrorMessage.text(error)
+            return false
+        }
+    }
+
+    /// Replaces a request in every cached page, so a decision moves it between lists without
+    /// a refetch.
+    private func foldJoinRequest(_ request: GuildJoinRequest, guild: Snowflake) {
+        for status in JoinRequestStatus.allCases {
+            joinRequestsByGuild[guild]?[status]?.removeAll { $0.id == request.id }
+        }
+        guard let status = request.status else { return }
+        joinRequestsByGuild[guild, default: [:]][status, default: []].insert(request, at: 0)
+    }
+
     /// Reads one guild's membership screening form and caches it. The sheet calls this on
     /// every open, so a form changed elsewhere shows up instead of a stale copy.
     public func loadScreening(guild: Snowflake) async {
@@ -2013,6 +2098,9 @@ public final class AppModel {
         integrationsByGuild = [:]
         integrationsError = nil
         isLoadingIntegrations = false
+        joinRequestsByGuild = [:]
+        joinRequestError = nil
+        isLoadingJoinRequests = false
         stageInstances = [:]
         stageError = nil
         defaultSoundboardSounds = []

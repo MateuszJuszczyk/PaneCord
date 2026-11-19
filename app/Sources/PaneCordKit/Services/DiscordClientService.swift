@@ -203,6 +203,14 @@ public protocol DiscordClientService: Sendable {
                                prompts: [OnboardingPrompt], mode: UInt8) async throws -> GuildOnboarding
     /// Every integration the guild has. Discord does not let a client add one.
     func guildIntegrations(guild: Snowflake) async throws -> [GuildIntegration]
+    /// One page of join requests in the given status. `after` pages forward by request id.
+    func guildJoinRequests(guild: Snowflake, status: JoinRequestStatus, limit: UInt32?, after: String?) async throws -> [GuildJoinRequest]
+    /// Read one join request.
+    func guildJoinRequest(guild: Snowflake, request: String) async throws -> GuildJoinRequest
+    /// Approve or reject one join request and return the updated request.
+    func actionGuildJoinRequest(guild: Snowflake, request: String, action: JoinRequestAction) async throws -> GuildJoinRequest
+    /// Delete one join request, which withdraws it without an approval or a rejection.
+    func deleteGuildJoinRequest(guild: Snowflake, request: String) async throws
     /// The guild's membership screening form. Discord returns an empty form for a guild
     /// that has never configured one, so this never returns nil.
     func membershipScreening(guild: Snowflake) async throws -> MembershipScreening
@@ -544,6 +552,10 @@ public extension DiscordClientService {
     func modifyGuildOnboarding(guild: Snowflake, enabled: Bool, defaultChannelIDs: [Snowflake],
                                prompts: [OnboardingPrompt], mode: UInt8) async throws -> GuildOnboarding { throw MessageSearchError.notImplemented }
     func guildIntegrations(guild: Snowflake) async throws -> [GuildIntegration] { throw MessageSearchError.notImplemented }
+    func guildJoinRequests(guild: Snowflake, status: JoinRequestStatus, limit: UInt32?, after: String?) async throws -> [GuildJoinRequest] { throw MessageSearchError.notImplemented }
+    func guildJoinRequest(guild: Snowflake, request: String) async throws -> GuildJoinRequest { throw MessageSearchError.notImplemented }
+    func actionGuildJoinRequest(guild: Snowflake, request: String, action: JoinRequestAction) async throws -> GuildJoinRequest { throw MessageSearchError.notImplemented }
+    func deleteGuildJoinRequest(guild: Snowflake, request: String) async throws { throw MessageSearchError.notImplemented }
     func membershipScreening(guild: Snowflake) async throws -> MembershipScreening { throw MessageSearchError.notImplemented }
     func modifyMembershipScreening(guild: Snowflake, description: String?,
                                    fields: [ScreeningField]) async throws -> MembershipScreening { throw MessageSearchError.notImplemented }
@@ -837,4 +849,79 @@ public struct GuildIntegration: Identifiable, Hashable, Sendable {
         }
         return badges
     }
+}
+
+/// One answer on a join request's application form.
+public struct JoinRequestFormResponse: Hashable, Sendable {
+    /// `TERMS`, `TEXT_INPUT`, `PARAGRAPH` or `MULTIPLE_CHOICE`.
+    public var fieldType: String
+    public var label: String
+    public var values: [String]
+    public init(fieldType: String = "", label: String = "", values: [String] = []) {
+        self.fieldType = fieldType; self.label = label; self.values = values
+    }
+
+    /// The answer as one line, since a multiple choice can carry several values.
+    public var answer: String { values.joined(separator: ", ") }
+}
+
+/// The status a join request is filtered by.
+public enum JoinRequestStatus: String, CaseIterable, Hashable, Sendable {
+    case submitted = "SUBMITTED"
+    case approved = "APPROVED"
+    case rejected = "REJECTED"
+
+    public var title: String {
+        switch self {
+        case .submitted: LocalizedString.string("members.requests.status.submitted")
+        case .approved: LocalizedString.string("members.requests.status.approved")
+        case .rejected: LocalizedString.string("members.requests.status.rejected")
+        }
+    }
+}
+
+/// What a moderator does with one join request.
+public enum JoinRequestAction: Hashable, Sendable {
+    case approve
+    case reject
+}
+
+/// One request to join a guild that requires approval. Discord identifies it by an opaque
+/// string, so the id is a `String` rather than a snowflake.
+public struct GuildJoinRequest: Identifiable, Hashable, Sendable {
+    public var id: String
+    public var guildID: Snowflake?
+    public var userID: Snowflake?
+    public var createdAt: Date?
+    public var actionedAt: Date?
+    public var actionedByUserID: Snowflake?
+    public var interviewChannelID: Snowflake?
+    /// `SUBMITTED`, `APPROVED` or `REJECTED`.
+    public var applicationStatus: String
+    public var formResponses: [JoinRequestFormResponse]
+    public var user: User?
+    public init(id: String, guildID: Snowflake? = nil, userID: Snowflake? = nil,
+                createdAt: Date? = nil, actionedAt: Date? = nil,
+                actionedByUserID: Snowflake? = nil, interviewChannelID: Snowflake? = nil,
+                applicationStatus: String = "", formResponses: [JoinRequestFormResponse] = [],
+                user: User? = nil) {
+        self.id = id; self.guildID = guildID; self.userID = userID
+        self.createdAt = createdAt; self.actionedAt = actionedAt
+        self.actionedByUserID = actionedByUserID
+        self.interviewChannelID = interviewChannelID
+        self.applicationStatus = applicationStatus
+        self.formResponses = formResponses; self.user = user
+    }
+
+    /// The status as a value, or nil for a word this client does not know.
+    public var status: JoinRequestStatus? { JoinRequestStatus(rawValue: applicationStatus) }
+
+    /// The name the row shows: the applicant's display name, then username, then the id.
+    public var applicantName: String {
+        if let user { return user.displayName.isEmpty ? user.username : user.displayName }
+        return userID.map { "#\($0)" } ?? LocalizedString.string("members.requests.unknownApplicant")
+    }
+
+    /// Whether the request still waits for a decision, which is what gates the buttons.
+    public var isPending: Bool { status == .submitted }
 }
