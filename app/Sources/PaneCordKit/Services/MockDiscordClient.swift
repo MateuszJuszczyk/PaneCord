@@ -17,6 +17,8 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     public var failDetectableApplications = false
 
     private var notificationSettings: [Snowflake: [Snowflake: ChannelNotificationSettings]] = [:]
+    /// Guild-wide settings written in this session; a guild with no entry reads its default.
+    private var guildNotificationSettings: [Snowflake: GuildNotificationSettings] = [:]
     private let world: World
     private var messageCache: [Snowflake: [Message]] = [:]
     /// Pinned message ids per channel, layered over the seeded history.
@@ -505,6 +507,28 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         if let suppressEveryone { settings.suppressEveryone = suppressEveryone }
         if let suppressRoles { settings.suppressRoles = suppressRoles }
         notificationSettings[guild, default: [:]][channel] = settings
+        return settings
+    }
+    public func readGuildNotifications(guild: Snowflake) async throws -> GuildNotificationSettings {
+        try await delay()
+        guard guild != 0 else { throw DiscordServiceError.unknownChannel }
+        return guildNotificationSettings[guild]
+            ?? GuildNotificationSettings(known: true, messageNotifications: 1, muted: false,
+                                         suppressEveryone: false, suppressRoles: false,
+                                         mobilePush: true,
+                                         channelOverrideCount: notificationSettings[guild]?.count ?? 0)
+    }
+    public func updateGuildNotifications(guild: Snowflake, messageNotifications: UInt64?, muted: Bool?, muteWindow: ChannelMuteWindow? = nil, suppressEveryone: Bool? = nil, suppressRoles: Bool? = nil, mobilePush: Bool? = nil) async throws -> GuildNotificationSettings {
+        guard guild != 0 else { throw DiscordServiceError.unknownChannel }
+        if let messageNotifications, messageNotifications > 2 { throw DiscordServiceError.unknownChannel }
+        var settings = try await readGuildNotifications(guild: guild)
+        if let messageNotifications { settings.messageNotifications = messageNotifications }
+        if let muted { settings.muted = muted }
+        if let muteWindow { settings.muteWindow = muteWindow }
+        if let suppressEveryone { settings.suppressEveryone = suppressEveryone }
+        if let suppressRoles { settings.suppressRoles = suppressRoles }
+        if let mobilePush { settings.mobilePush = mobilePush }
+        guildNotificationSettings[guild] = settings
         return settings
     }
     public func pins(channel: Snowflake) async throws -> [Message] {

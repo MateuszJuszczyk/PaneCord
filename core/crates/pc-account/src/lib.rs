@@ -175,6 +175,10 @@ pub struct ChannelNotificationSettings {
 pub struct GuildNotificationSettings {
     pub message_notifications: Option<NotificationLevel>,
     pub muted: Option<bool>,
+    pub mute_config: Option<ChannelMuteConfig>,
+    pub suppress_everyone: Option<bool>,
+    pub suppress_roles: Option<bool>,
+    pub mobile_push: Option<bool>,
     pub channel_overrides: BTreeMap<String, ChannelNotificationSettings>,
 }
 /// The account preferences the client can change. A field stays `None` until the
@@ -254,6 +258,18 @@ fn guild_notification(s: &mut AccountSnapshot, v: &Value) {
     };
     let g = s.guild_notifications.entry(id).or_default();
     notification_fields(&mut g.message_notifications, &mut g.muted, v);
+    if let Some(config) = v.get("mute_config").and_then(mute_config) {
+        g.mute_config = Some(config);
+    }
+    if let Some(b) = v.get("suppress_everyone").and_then(Value::as_bool) {
+        g.suppress_everyone = Some(b);
+    }
+    if let Some(b) = v.get("suppress_roles").and_then(Value::as_bool) {
+        g.suppress_roles = Some(b);
+    }
+    if let Some(b) = v.get("mobile_push").and_then(Value::as_bool) {
+        g.mobile_push = Some(b);
+    }
     // A supplied array is the complete override list; an omitted one leaves it unchanged.
     if let Some(overrides) = v.get("channel_overrides").and_then(Value::as_array) {
         let mut channels = BTreeMap::new();
@@ -2024,6 +2040,41 @@ mod tests {
         let entry = &snapshot.guild_notifications["1"].channel_overrides["2"];
         assert_eq!(entry.suppress_everyone, Some(true));
         assert_eq!(entry.suppress_roles, Some(true));
+    }
+    #[test]
+    fn guild_level_notification_fields() {
+        let state = AccountState::default();
+        state.apply_dispatch("USER_GUILD_SETTINGS_UPDATE", json!({"guild_id":"1","message_notifications":2,"muted":true,"mute_config":{"selected_time_window":3600,"end_time":"2024-05-01T12:00:00+00:00"},"suppress_everyone":true,"suppress_roles":false,"mobile_push":false})).unwrap();
+        let snapshot = state.snapshot();
+        let guild = &snapshot.guild_notifications["1"];
+        assert_eq!(
+            guild.message_notifications,
+            Some(NotificationLevel::Nothing)
+        );
+        assert_eq!(guild.muted, Some(true));
+        assert_eq!(
+            guild.mute_config,
+            Some(ChannelMuteConfig {
+                selected_time_window: 3600,
+                end_time: Some("2024-05-01T12:00:00+00:00".into()),
+            })
+        );
+        assert_eq!(guild.suppress_everyone, Some(true));
+        assert_eq!(guild.suppress_roles, Some(false));
+        assert_eq!(guild.mobile_push, Some(false));
+        // Omitted fields keep their previous values, and a wrong type is ignored.
+        state.apply_dispatch("USER_GUILD_SETTINGS_UPDATE", json!({"guild_id":"1","suppress_roles":true,"mobile_push":"yes","mute_config":{"selected_time_window":"soon"}})).unwrap();
+        let snapshot = state.snapshot();
+        let guild = &snapshot.guild_notifications["1"];
+        assert_eq!(guild.suppress_everyone, Some(true));
+        assert_eq!(guild.suppress_roles, Some(true));
+        assert_eq!(guild.mobile_push, Some(false));
+        assert_eq!(
+            guild.mute_config.as_ref().map(|c| c.selected_time_window),
+            Some(3600)
+        );
+        // A guild-level update never touches the channel overrides.
+        assert!(guild.channel_overrides.is_empty());
     }
     #[test]
     fn legacy_folders_keep_order() {

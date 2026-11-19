@@ -310,6 +310,23 @@ public actor CoreDiscordClient: DiscordClientService {
                                                                             muteConfig: muteWindow.map { ChannelMuteConfig(selectedTimeWindow: $0.selectedTimeWindow, endTime: $0.endTime.map(Self.isoString)) },
                                                                             suppressEveryone: suppressEveryone, suppressRoles: suppressRoles))
     }
+    nonisolated static func guildNotificationSettings(_ value: GuildNotificationSettingsView) -> GuildNotificationSettings {
+        GuildNotificationSettings(known: value.known, messageNotifications: value.messageNotifications,
+                                  muted: value.muted,
+                                  muteWindow: value.muteConfig.map { ChannelMuteWindow(selectedTimeWindow: $0.selectedTimeWindow, endTime: $0.endTime.flatMap(Self.isoDate)) },
+                                  suppressEveryone: value.suppressEveryone, suppressRoles: value.suppressRoles,
+                                  mobilePush: value.mobilePush,
+                                  channelOverrideCount: Int(clamping: value.channelOverrideCount))
+    }
+    public func readGuildNotifications(guild: Snowflake) async throws -> GuildNotificationSettings {
+        Self.guildNotificationSettings(try await client.readGuildNotifications(guild: guild))
+    }
+    public func updateGuildNotifications(guild: Snowflake, messageNotifications: UInt64?, muted: Bool?, muteWindow: ChannelMuteWindow? = nil, suppressEveryone: Bool? = nil, suppressRoles: Bool? = nil, mobilePush: Bool? = nil) async throws -> GuildNotificationSettings {
+        Self.guildNotificationSettings(try await client.updateGuildNotifications(
+            guild: guild, messageNotifications: messageNotifications, muted: muted,
+            muteConfig: muteWindow.map { ChannelMuteConfig(selectedTimeWindow: $0.selectedTimeWindow, endTime: $0.endTime.map(Self.isoString)) },
+            suppressEveryone: suppressEveryone, suppressRoles: suppressRoles, mobilePush: mobilePush))
+    }
     public func pins(channel: Snowflake) async throws -> [Message] {
         try await client.channelPins(channel: channel).map(Self.message)
     }

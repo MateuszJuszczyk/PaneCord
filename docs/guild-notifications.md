@@ -1,0 +1,87 @@
+# Guild notification settings
+
+Every guild carries one settings object per account: the notification level, the mute
+state and window, the two mention-suppression flags and the mobile-push switch. PaneCord
+reads and writes the guild-wide fields; per-channel overrides live in the same object and
+are edited from the channel's own sheet.
+
+## Routes
+
+| Call | Route | Notes |
+|---|---|---|
+| `read_guild_notifications` | `GET /users/@me/guilds/{guild}/settings` | Returns the whole object, overrides included. |
+| `update_guild_notifications` | `PATCH /users/@me/guilds/{guild}/settings` | Body carries only the supplied guild-wide fields. |
+
+The channel override path (`update_channel_notifications`) patches the same route with a
+`channel_overrides` object; the two never collide because a guild patch sends no
+`channel_overrides` key and a channel patch sends nothing else.
+
+## Types
+
+`pc-http::guild_notifications`:
+
+```rust
+pub struct GuildNotificationPatch {
+    pub message_notifications: Option<NotificationLevel>,
+    pub muted: Option<bool>,
+    pub mute_config: Option<ChannelMuteConfig>,
+    pub suppress_everyone: Option<bool>,
+    pub suppress_roles: Option<bool>,
+    pub mobile_push: Option<bool>,
+}
+impl GuildNotificationPatch { pub fn body(&self) -> Result<serde_json::Value, Error>; }
+```
+
+`pc-account::GuildNotificationSettings` gained `mute_config`, `suppress_everyone`,
+`suppress_roles` and `mobile_push` alongside the existing `message_notifications`, `muted`
+and `channel_overrides`, so a `USER_GUILD_SETTINGS_UPDATE` dispatch fills them.
+
+`pc-ffi::guild_notifications` projects the snapshot as `GuildNotificationSettingsView`:
+`known`, the four flags, the level, the window and `channel_override_count`.
+
+## Reading and writing
+
+`read_guild_notifications` hits the route rather than reading the cached snapshot, then
+folds the response through `USER_GUILD_SETTINGS_UPDATE` and invalidates the account. That
+makes the sheet open on fresh values even for a guild whose settings never arrived over
+the gateway. A response whose `guild_id` is not the requested guild is rejected as
+`CoreError::InvalidState` instead of being folded in.
+
+`update_guild_notifications` rejects a level above 3 before any transport call, and an
+empty patch is refused by `GuildNotificationPatch::body` rather than sent — Discord would
+answer with the unchanged object and the caller could not tell a no-op from a success. A
+mute window whose `end_time` is empty or carries a control character is refused the same
+way. Both map to `Error::InvalidGuildSettings`, which the bridge reports as
+`CoreError::InvalidState`.
+
+A guild-level update never touches the channel overrides: the dispatch handler replaces
+the override map only when the payload carries a `channel_overrides` array.
+
+## App surface
+
+`AppModel` caches `guildNotificationsByGuild` plus `guildNotificationError` and
+`isLoadingGuildNotifications`. `loadGuildNotifications(guild:)` reads and caches;
+`saveGuildNotifications(guild:level:muted:muteWindow:suppressEveryone:suppressRoles:mobilePush:)`
+writes only what it is given and caches the result. `muteGuild(_:for:)` and
+`unmuteGuild(_:)` are internal conveniences over the same call, because
+`ChannelMuteDuration` is a view-level type.
+
+The sheet is `GuildNotificationsView`, opened from **Notification Settings…** in the
+server menu. It offers the three guild levels (all messages, mentions only, nothing), a
+mute switch with the five windows, the two suppression toggles — disabled while the guild
+is not muted, since Discord ignores them otherwise — the mobile-push switch, and a line
+saying how many channels carry their own override.
+
+## Not covered
+
+- Nothing was verified against a live account; the routes are exercised against fake
+  transports and the mock client only.
+- The sheet was never seen on screen, because screen capture is unavailable in this
+  environment.
+- The mute-duration titles come from `ChannelMuteDuration`, which is still English-only;
+  the rest of the sheet is localized.
+- An explicit `mute_config: null` does not clear a stored window, at guild level or at
+  channel level. The app works around it by sending `selected_time_window: 0`.
+- No per-channel override list is shown in this sheet, and no `flags` bitfield (the
+  "suppress highlights" and "all messages" bits) is read or written.
+- Mobile push is written but never exercised: the app sends no push notifications itself.

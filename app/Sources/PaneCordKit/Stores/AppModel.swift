@@ -166,6 +166,12 @@ public final class AppModel {
     public private(set) var inviteError: String?
     /// Whether an invite read or mutation is in flight.
     public private(set) var isLoadingInvites = false
+    /// Guild-wide notification settings per guild, as last read from the service.
+    public private(set) var guildNotificationsByGuild: [Snowflake: GuildNotificationSettings] = [:]
+    /// The last guild-notification failure, cleared by the next success.
+    public private(set) var guildNotificationError: String?
+    /// Whether a guild-notification read or write is in flight.
+    public private(set) var isLoadingGuildNotifications = false
     /// Application commands per guild, as last read from the service. A nil guild caches
     /// under zero, which is the key the composer uses outside a guild.
     private var applicationCommandsByGuild: [Snowflake: [ApplicationCommand]] = [:]
@@ -1181,6 +1187,63 @@ public final class AppModel {
         }
     }
 
+    /// Reads one guild's notification settings and caches them. The sheet calls this on
+    /// every open, so a change made elsewhere shows up.
+    public func loadGuildNotifications(guild: Snowflake) async {
+        guard guild != 0 else {
+            guildNotificationError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        isLoadingGuildNotifications = true
+        defer { isLoadingGuildNotifications = false }
+        do {
+            guildNotificationsByGuild[guild] = try await service.readGuildNotifications(guild: guild)
+            guildNotificationError = nil
+        } catch {
+            guildNotificationError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// Writes only the supplied guild-wide fields and caches what the server returns.
+    @discardableResult
+    public func saveGuildNotifications(guild: Snowflake, level: UInt64? = nil, muted: Bool? = nil,
+                                       muteWindow: ChannelMuteWindow? = nil,
+                                       suppressEveryone: Bool? = nil, suppressRoles: Bool? = nil,
+                                       mobilePush: Bool? = nil) async -> GuildNotificationSettings? {
+        guard guild != 0 else {
+            guildNotificationError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return nil
+        }
+        isLoadingGuildNotifications = true
+        defer { isLoadingGuildNotifications = false }
+        do {
+            let settings = try await service.updateGuildNotifications(
+                guild: guild, messageNotifications: level, muted: muted, muteWindow: muteWindow,
+                suppressEveryone: suppressEveryone, suppressRoles: suppressRoles,
+                mobilePush: mobilePush)
+            guildNotificationsByGuild[guild] = settings
+            guildNotificationError = nil
+            return settings
+        } catch {
+            guildNotificationError = ServiceErrorMessage.text(error)
+            return nil
+        }
+    }
+
+    /// Mute the guild for `duration`, ending `duration.seconds` after `now`. Internal because
+    /// `ChannelMuteDuration` is a view-level convenience, not part of the service surface.
+    func muteGuild(_ guild: Snowflake, for duration: ChannelMuteDuration,
+                   now: Date = Date()) async {
+        await saveGuildNotifications(guild: guild, muted: true, muteWindow: duration.window(from: now))
+    }
+
+    /// Drop the guild's mute override. The core cannot send an explicit null window, so
+    /// this unmutes the guild and clears the window.
+    func unmuteGuild(_ guild: Snowflake) async {
+        await saveGuildNotifications(guild: guild, muted: false,
+                                     muteWindow: ChannelMuteWindow(selectedTimeWindow: 0, endTime: nil))
+    }
+
     /// Reads one guild's widget settings and its public payload, and caches both. The
     /// sheet calls this on every open, so a change made elsewhere shows up.
     public func loadWidget(guild: Snowflake) async {
@@ -1832,6 +1895,8 @@ public final class AppModel {
         invitesByChannel = [:]
         guildInvitesByGuild = [:]
         inviteError = nil
+        guildNotificationsByGuild = [:]
+        guildNotificationError = nil
         membersByGuild = [:]
         memberPresentation = nil
         channelReadGeneration += 1

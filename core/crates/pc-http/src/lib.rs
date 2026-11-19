@@ -1,4 +1,5 @@
 //! Authenticated Discord REST client over an injected transport.
+pub mod guild_notifications;
 pub mod invites;
 pub mod poll_actions;
 pub mod prune;
@@ -76,6 +77,8 @@ pub enum Error {
     InvalidAudio,
     #[error("invalid channel settings")]
     InvalidChannelSettings,
+    #[error("invalid guild settings")]
+    InvalidGuildSettings,
     #[error("invalid nonce")]
     InvalidNonce,
     #[error("CAPTCHA required")]

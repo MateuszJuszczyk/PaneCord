@@ -87,12 +87,15 @@ struct ChannelMuteDuration: Identifiable, Hashable {
     let title: String
     let seconds: UInt64
 
+    /// The window that lasts until the user turns the mute off.
+    static let untilTurnedBackOn = ChannelMuteDuration(id: "0", title: "Until I turn it back on", seconds: 0)
+
     static let all: [ChannelMuteDuration] = [
         .init(id: "900", title: "15 minutes", seconds: 900),
         .init(id: "3600", title: "1 hour", seconds: 3600),
         .init(id: "28800", title: "8 hours", seconds: 28_800),
         .init(id: "86400", title: "24 hours", seconds: 86_400),
-        .init(id: "0", title: "Until I turn it back on", seconds: 0),
+        untilTurnedBackOn,
     ]
 
     func window(from now: Date) -> ChannelMuteWindow {
