@@ -382,16 +382,16 @@ enum MessageContentRenderer {
                 rest = rest[after...]
                 continue
             }
-            // `~~strike~~` and `__underline__` are intercepted before the CommonMark parse,
-            // which has no strikethrough and reads `__` as bold.
+            // `~~strike~~`, `__underline__` and `___bold underline___` are intercepted before
+            // the CommonMark parse, which has no strikethrough and reads `__` as bold.
             if let delimiter = rest.first, delimiter == "~" || delimiter == "_" {
                 let run = rest.prefix { $0 == delimiter }.count
                 if DiscordInlineMarkdown.opensDecoration(delimiter, count: run) {
                     let after = rest.index(rest.startIndex, offsetBy: run)
-                    if let close = DiscordInlineMarkdown.decorationClose(rest[after...], delimiter: delimiter) {
+                    if let close = DiscordInlineMarkdown.decorationClose(rest[after...], delimiter: delimiter, count: run) {
                         let inner = String(rest[after..<close])
                         source += sentinel(substitutions.count)
-                        substitutions.append(.attributed(decorated(inner, delimiter: delimiter, mentions, emojiTable, accent, depth: depth)))
+                        substitutions.append(.attributed(decorated(inner, delimiter: delimiter, count: run, mentions, emojiTable, accent, depth: depth)))
                         rest = rest[close...].dropFirst(run)
                         continue
                     }
@@ -458,7 +458,7 @@ enum MessageContentRenderer {
     /// apply. Inline emoji inside the span are flattened to their `:name:` text, because the
     /// parts are joined into one run; nesting is capped so a pathological message cannot
     /// recurse deeply.
-    private static func decorated(_ inner: String, delimiter: Character, _ mentions: [MentionRef], _ emojiTable: [CustomEmoji], _ accent: AccentChoice, depth: Int) -> AttributedString {
+    private static func decorated(_ inner: String, delimiter: Character, count: Int, _ mentions: [MentionRef], _ emojiTable: [CustomEmoji], _ accent: AccentChoice, depth: Int) -> AttributedString {
         guard depth < 4 else { return AttributedString(inner) }
         let parsed = richPlain(inner, mentions, emojiTable, accent, depth: depth + 1)
         var result = AttributedString()
@@ -478,6 +478,8 @@ enum MessageContentRenderer {
             result.strikethroughStyle = .single
         } else {
             result.underlineStyle = .single
+            // Discord reads `___text___` as bold and underlined; `__text__` is only underlined.
+            if count == 3 { result.inlinePresentationIntent = .stronglyEmphasized }
         }
         return result
     }

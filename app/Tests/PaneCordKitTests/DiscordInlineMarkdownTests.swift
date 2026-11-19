@@ -73,6 +73,28 @@ import Testing
         #expect(plain("__open") == "__open")
     }
 
+    @Test func tripleUnderscoreIsBoldAndUnderline() {
+        #expect(plain("___both___") == "both")
+        #expect(decorations("___both___") == ["both:bold+underline"])
+    }
+
+    @Test func tripleUnderscoreWorksInsideASentence() {
+        #expect(plain("a ___b___ c") == "a b c")
+        #expect(decorations("a ___b___ c").contains("b:bold+underline"))
+    }
+
+    @Test func anUnclosedTripleUnderscoreStaysLiteral() {
+        #expect(plain("___open") == "___open")
+    }
+
+    @Test func aTripleUnderscoreSpanDoesNotCloseOnADoubleRun() {
+        // The closing run must be the same length as the opening one. The scan then falls through
+        // to the shorter run, so `___a__` reads as a literal `_` followed by `__a__` underline —
+        // never as the bold-and-underline form.
+        #expect(!decorations("___a__").contains { $0.hasSuffix(":bold+underline") })
+        #expect(decorations("___a__").contains("a:underline"))
+    }
+
     // MARK: - Intra-word emphasis
 
     @Test func emphasisInsideAWordStaysLiteral() {
@@ -114,24 +136,30 @@ import Testing
         #expect(DiscordInlineMarkdown.escapeLiteralDelimiters("a\\*b") == "a\\*b")
     }
 
-    @Test func decorationCloseFindsOnlyARunOfExactlyTwo() {
+    @Test func decorationCloseFindsOnlyARunOfExactlyTheOpeningLength() {
         let text = Substring("a~~b")
-        #expect(DiscordInlineMarkdown.decorationClose(text, delimiter: "~") == text.index(text.startIndex, offsetBy: 1))
-        #expect(DiscordInlineMarkdown.decorationClose(Substring("a~~~b"), delimiter: "~") == nil)
-        #expect(DiscordInlineMarkdown.decorationClose(Substring("a~b"), delimiter: "~") == nil)
-        #expect(DiscordInlineMarkdown.decorationClose(Substring("ab"), delimiter: "~") == nil)
+        #expect(DiscordInlineMarkdown.decorationClose(text, delimiter: "~", count: 2) == text.index(text.startIndex, offsetBy: 1))
+        #expect(DiscordInlineMarkdown.decorationClose(Substring("a~~~b"), delimiter: "~", count: 2) == nil)
+        #expect(DiscordInlineMarkdown.decorationClose(Substring("a~b"), delimiter: "~", count: 2) == nil)
+        #expect(DiscordInlineMarkdown.decorationClose(Substring("ab"), delimiter: "~", count: 2) == nil)
+        let triple = Substring("a___b")
+        #expect(DiscordInlineMarkdown.decorationClose(triple, delimiter: "_", count: 3) == triple.index(triple.startIndex, offsetBy: 1))
+        #expect(DiscordInlineMarkdown.decorationClose(Substring("a__b"), delimiter: "_", count: 3) == nil)
     }
 
     @Test func decorationCloseSkipsAnEscapedDelimiter() {
-        #expect(DiscordInlineMarkdown.decorationClose(Substring("a\\~~b"), delimiter: "~") == nil)
+        #expect(DiscordInlineMarkdown.decorationClose(Substring("a\\~~b"), delimiter: "~", count: 2) == nil)
+        #expect(DiscordInlineMarkdown.decorationClose(Substring("a\\___b"), delimiter: "_", count: 3) == nil)
     }
 
-    @Test func onlyDoubleTildeAndDoubleUnderscoreOpenADecoration() {
+    @Test func onlyDoubleTildeAndDoubleOrTripleUnderscoreOpenADecoration() {
         #expect(DiscordInlineMarkdown.opensDecoration("~", count: 2))
         #expect(DiscordInlineMarkdown.opensDecoration("_", count: 2))
+        #expect(DiscordInlineMarkdown.opensDecoration("_", count: 3))
         #expect(!DiscordInlineMarkdown.opensDecoration("~", count: 1))
         #expect(!DiscordInlineMarkdown.opensDecoration("_", count: 1))
         #expect(!DiscordInlineMarkdown.opensDecoration("~", count: 3))
+        #expect(!DiscordInlineMarkdown.opensDecoration("_", count: 4))
         #expect(!DiscordInlineMarkdown.opensDecoration("*", count: 2))
     }
 

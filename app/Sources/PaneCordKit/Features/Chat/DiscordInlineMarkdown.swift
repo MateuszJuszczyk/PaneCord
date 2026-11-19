@@ -75,10 +75,10 @@ enum DiscordInlineMarkdown {
         return result
     }
 
-    /// Start of the closing run of exactly two `delimiter` characters, or nil when the span is
-    /// unclosed. A run of three does not close a run of two, and an escaped delimiter is
-    /// skipped, so `\~~` cannot close a span.
-    static func decorationClose(_ text: Substring, delimiter: Character) -> Substring.Index? {
+    /// Start of the closing run of exactly `count` `delimiter` characters, or nil when the span
+    /// is unclosed. A run of a different length does not close it, so `~~~` does not close a
+    /// `~~` span, and an escaped delimiter is skipped, so `\~~` cannot close one.
+    static func decorationClose(_ text: Substring, delimiter: Character, count: Int) -> Substring.Index? {
         var cursor = text.startIndex
         while cursor < text.endIndex {
             let character = text[cursor]
@@ -93,16 +93,20 @@ enum DiscordInlineMarkdown {
             }
             var end = cursor
             while end < text.endIndex, text[end] == delimiter { end = text.index(after: end) }
-            if text.distance(from: cursor, to: end) == 2 { return cursor }
+            if text.distance(from: cursor, to: end) == count { return cursor }
             cursor = end
         }
         return nil
     }
 
-    /// Whether a run of `count` `delimiter` characters opens a decoration span. Only `~~` and
-    /// `__` do; a single `~` is literal and a single `_` is italic, which CommonMark already
-    /// handles.
+    /// Whether a run of `count` `delimiter` characters opens a decoration span. `~~` is
+    /// strikethrough, `__` is underline and `___` is bold and underline; a single `~` is
+    /// literal and a single `_` is italic, which CommonMark already handles.
     static func opensDecoration(_ delimiter: Character, count: Int) -> Bool {
-        (delimiter == "~" || delimiter == "_") && count == 2
+        switch delimiter {
+        case "~": count == 2
+        case "_": count == 2 || count == 3
+        default: false
+        }
     }
 }
