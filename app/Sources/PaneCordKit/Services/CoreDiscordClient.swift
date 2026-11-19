@@ -1271,6 +1271,21 @@ extension CoreDiscordClient {
     nonisolated static func applicationIDs(_ snapshot: AccountProjection) -> [UInt64] {
         snapshot.applicationIds.filter { $0 != 0 }
     }
+    public func detectableApplications() async throws -> [DetectableApplication] {
+        try await client.detectableApplications().map(Self.detectableApplication)
+    }
+    public func createActivityInvite(channel: Snowflake, application: Snowflake, maxAge: Int, maxUses: Int) async throws -> ActivityInvite {
+        guard channel != 0, application != 0 else { throw DiscordServiceError.unknownChannel }
+        let view = try await client.createActivityInvite(channel: channel, application: application,
+                                                         maxAge: UInt32(clamping: maxAge),
+                                                         maxUses: UInt32(clamping: maxUses))
+        return ActivityInvite(code: view.code, applicationID: view.applicationId)
+    }
+    nonisolated static func detectableApplication(_ view: DetectableApplicationView) -> DetectableApplication {
+        DetectableApplication(id: view.id, name: view.name, icon: view.icon,
+                              description: view.description, summary: view.summary,
+                              isBotPublic: view.botPublic)
+    }
     /// The account preferences the core projected. A preference the core has not
     /// reported stays nil rather than taking a default here.
     nonisolated static func userSettings(_ snapshot: AccountProjection) -> UserSettings {

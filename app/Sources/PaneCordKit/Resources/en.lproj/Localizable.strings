@@ -1035,3 +1035,18 @@
 "notification.action.replyPlaceholder" = "Reply to message";
 "notification.action.markRead" = "Mark as Read";
 "notification.error.slowmode" = "Slow mode is on in this channel. Try again in %lld s.";
+
+/* Activities: embedded applications */
+"activities.menuItem" = "Activities…";
+"activities.title" = "Activities";
+"activities.done" = "Done";
+"activities.loading" = "Loading activities…";
+"activities.empty" = "No activities are available for this account.";
+"activities.tryAgain" = "Try Again";
+"activities.launch" = "Launch";
+"activities.launching" = "Launching…";
+"activities.inviteReady" = "Invite ready";
+"activities.copyLink" = "Copy Link";
+"activities.inviteHint" = "Share this invite so other members can join the activity in this channel.";
+"activities.invite.ageOutOfRange" = "The invite lifetime must be between 0 and 604800 seconds.";
+"activities.invite.usesOutOfRange" = "The invite use limit must be between 0 and 100.";

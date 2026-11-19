@@ -1032,3 +1032,18 @@
 "notification.action.replyPlaceholder" = "Odpowiedz na wiadomość";
 "notification.action.markRead" = "Oznacz jako przeczytane";
 "notification.error.slowmode" = "Tryb powolny jest włączony na tym kanale. Spróbuj ponownie za %lld s.";
+
+/* Activities: embedded applications */
+"activities.menuItem" = "Aktywności…";
+"activities.title" = "Aktywności";
+"activities.done" = "Gotowe";
+"activities.loading" = "Wczytywanie aktywności…";
+"activities.empty" = "Dla tego konta nie ma dostępnych aktywności.";
+"activities.tryAgain" = "Spróbuj ponownie";
+"activities.launch" = "Uruchom";
+"activities.launching" = "Uruchamianie…";
+"activities.inviteReady" = "Zaproszenie gotowe";
+"activities.copyLink" = "Kopiuj link";
+"activities.inviteHint" = "Udostępnij to zaproszenie, żeby inni członkowie dołączyli do aktywności na tym kanale.";
+"activities.invite.ageOutOfRange" = "Czas życia zaproszenia musi mieścić się między 0 a 604800 sekund.";
+"activities.invite.usesOutOfRange" = "Limit użyć zaproszenia musi mieścić się między 0 a 100.";

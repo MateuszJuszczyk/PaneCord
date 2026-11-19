@@ -147,6 +147,12 @@ public final class AppModel {
     public private(set) var commandError: String?
     /// The last command answer the client has to render itself, or nil when there is none.
     public private(set) var interactionNotice: InteractionNotice?
+    /// The applications the client can launch as an embedded activity, loaded once.
+    public private(set) var detectableApplications: [DetectableApplication] = []
+    /// The last activity failure, cleared by the next success.
+    public private(set) var activityError: String?
+    /// True while the activity list is being fetched.
+    public private(set) var isLoadingActivities = false
     public var scope: SidebarScope = .home
     public private(set) var selectedChannelID: Snowflake?
     public private(set) var navigationIntent = UUID()
@@ -1388,6 +1394,45 @@ public final class AppModel {
             commandError = nil
         } catch {
             commandError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// Reads the applications the client can launch as an activity. The list is the same
+    /// for every channel, so a second call is skipped once it has loaded.
+    public func loadDetectableApplications(force: Bool = false) async {
+        guard force || detectableApplications.isEmpty else { return }
+        isLoadingActivities = true
+        defer { isLoadingActivities = false }
+        do {
+            detectableApplications = try await service.detectableApplications()
+            activityError = nil
+        } catch {
+            activityError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// Creates the invite that launches an activity in a channel. Returns the invite, or
+    /// nil when the call failed or the limits were rejected before it was made.
+    @discardableResult
+    public func launchActivity(_ application: Snowflake, channel: Snowflake,
+                               maxAge: Int = ActivityInviteLimits.defaultAge,
+                               maxUses: Int = ActivityInviteLimits.defaultUses) async -> ActivityInvite? {
+        guard channel != 0, application != 0 else {
+            activityError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return nil
+        }
+        if let rejection = ActivityInviteLimits.rejection(maxAge: maxAge, maxUses: maxUses) {
+            activityError = rejection
+            return nil
+        }
+        do {
+            let invite = try await service.createActivityInvite(channel: channel, application: application,
+                                                                maxAge: maxAge, maxUses: maxUses)
+            activityError = nil
+            return invite
+        } catch {
+            activityError = ServiceErrorMessage.text(error)
+            return nil
         }
     }
 

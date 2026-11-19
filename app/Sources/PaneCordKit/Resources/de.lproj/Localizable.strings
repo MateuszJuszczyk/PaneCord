@@ -1035,3 +1035,18 @@
 "notification.action.replyPlaceholder" = "Auf Nachricht antworten";
 "notification.action.markRead" = "Als gelesen markieren";
 "notification.error.slowmode" = "In diesem Kanal ist der Slowmode aktiv. Versuche es in %lld s erneut.";
+
+/* Activities: embedded applications */
+"activities.menuItem" = "Aktivitäten…";
+"activities.title" = "Aktivitäten";
+"activities.done" = "Fertig";
+"activities.loading" = "Aktivitäten werden geladen…";
+"activities.empty" = "Für dieses Konto sind keine Aktivitäten verfügbar.";
+"activities.tryAgain" = "Erneut versuchen";
+"activities.launch" = "Starten";
+"activities.launching" = "Wird gestartet…";
+"activities.inviteReady" = "Einladung bereit";
+"activities.copyLink" = "Link kopieren";
+"activities.inviteHint" = "Teile diese Einladung, damit andere Mitglieder der Aktivität in diesem Kanal beitreten können.";
+"activities.invite.ageOutOfRange" = "Die Gültigkeitsdauer der Einladung muss zwischen 0 und 604800 Sekunden liegen.";
+"activities.invite.usesOutOfRange" = "Das Nutzungslimit der Einladung muss zwischen 0 und 100 liegen.";

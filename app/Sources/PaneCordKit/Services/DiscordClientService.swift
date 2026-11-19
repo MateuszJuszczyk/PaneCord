@@ -192,6 +192,10 @@ public protocol DiscordClientService: Sendable {
     /// Press a button or pick a select option on a message and return the interaction
     /// response body.
     func sendComponentInteraction(_ interaction: ComponentInteraction) async throws -> String
+    /// Applications the client can launch as an embedded activity.
+    func detectableApplications() async throws -> [DetectableApplication]
+    /// Create an invite that launches an embedded activity in a channel.
+    func createActivityInvite(channel: Snowflake, application: Snowflake, maxAge: Int, maxUses: Int) async throws -> ActivityInvite
     /// Every place the account is signed in.
     func activeSessions() async throws -> [ActiveSession]
     /// End one signed-in session. The id is the hash the session list reports.
@@ -286,6 +290,8 @@ public extension DiscordClientService {
     func acknowledge(channel: Snowflake, message: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func activate(channel: Snowflake?) async {}
     func sendComponentInteraction(_ interaction: ComponentInteraction) async throws -> String { throw MessageSearchError.notImplemented }
+    func detectableApplications() async throws -> [DetectableApplication] { throw MessageSearchError.notImplemented }
+    func createActivityInvite(channel: Snowflake, application: Snowflake, maxAge: Int, maxUses: Int) async throws -> ActivityInvite { throw MessageSearchError.notImplemented }
 }
 
 public extension DiscordClientService {

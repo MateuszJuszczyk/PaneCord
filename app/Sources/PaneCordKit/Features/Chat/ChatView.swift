@@ -998,6 +998,7 @@ struct ChannelHeaderPill: View {
     @State private var groupName = ""
     @State private var confirmingLeave = false
     @State private var following: Channel?
+    @State private var showingActivities = false
 
     var body: some View {
         ZStack(alignment: .leading) {
@@ -1027,8 +1028,16 @@ struct ChannelHeaderPill: View {
                model.canModerateMessages(in: channel.id) {
                 Button(LocalizedString.string("chat.header.follow"), systemImage: "megaphone") { following = channel }
             }
+            if let channel = model.selectedChannel, channel.kind.isMessageable {
+                Button(LocalizedString.string("activities.menuItem"), systemImage: "app.badge") {
+                    showingActivities = true
+                }
+            }
         }
         .sheet(item: $following) { channel in FollowAnnouncementView(channel: channel) }
+        .sheet(isPresented: $showingActivities) {
+            if let channel = model.selectedChannel { ActivitiesView(channel: channel.id) }
+        }
         .sheet(isPresented: $renamingGroup) {
             VStack(alignment: .leading, spacing: 12) {
                 Text(LocalizedString.string("chat.header.renameGroupTitle")).font(.headline)

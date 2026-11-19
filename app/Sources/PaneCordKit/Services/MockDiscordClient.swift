@@ -13,6 +13,8 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     public var failCommands = false
     /// When true, `sendComponentInteraction` throws.
     public var failComponentInteractions = false
+    /// When true, `detectableApplications` throws.
+    public var failDetectableApplications = false
 
     private var notificationSettings: [Snowflake: [Snowflake: ChannelNotificationSettings]] = [:]
     private let world: World
@@ -51,6 +53,7 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     public func setFailSends(_ value: Bool) { failSends = value }
     public func setFailCommands(_ value: Bool) { failCommands = value }
     public func setFailComponentInteractions(_ value: Bool) { failComponentInteractions = value }
+    public func setFailDetectableApplications(_ value: Bool) { failDetectableApplications = value }
     public func setLatency(_ value: Duration) { latency = value }
 
     // MARK: DiscordClientService
@@ -1226,6 +1229,8 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
 
     /// The last component interaction the mock accepted, so a test can observe it.
     public private(set) var lastComponentInteraction: ComponentInteraction?
+    /// The last activity invite the mock was asked to create.
+    public private(set) var lastActivityInvite: (channel: Snowflake, application: Snowflake, maxAge: Int, maxUses: Int)?
 
     /// Answers a press with an ephemeral message, the way a bot that only acknowledges does.
     public func sendComponentInteraction(_ interaction: ComponentInteraction) async throws -> String {
@@ -1234,6 +1239,41 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         guard !failComponentInteractions else { throw DiscordServiceError.sendFailed("interactions unavailable") }
         lastComponentInteraction = interaction
         return "{\"type\":4,\"data\":{\"content\":\"ok\",\"flags\":64}}"
+    }
+
+    /// The applications the mock offers as activities. Two have icons and one does not,
+    /// so the row's fallback is reachable.
+    static let mockDetectableApplications: [DetectableApplication] = [
+        DetectableApplication(id: 0x0C00_0000_0000_0200, name: "Watch Together",
+                              icon: "a_1f3a2b4c5d6e7f8091a2b3c4d5e6f708",
+                              description: "Watch videos with friends in a voice channel.",
+                              summary: "Watch videos together"),
+        DetectableApplication(id: 0x0C00_0000_0000_0201, name: "Sketch Heads",
+                              icon: "b_2e4f6a8c0d1e3f5a7b9c1d3e5f7a9b0c",
+                              description: "Draw and guess with the channel.",
+                              summary: "Draw and guess"),
+        DetectableApplication(id: 0x0C00_0000_0000_0202, name: "Chess in the Park",
+                              description: "Play chess in the channel.",
+                              summary: ""),
+    ]
+
+    public func detectableApplications() async throws -> [DetectableApplication] {
+        try await delay()
+        guard !failDetectableApplications else { throw DiscordServiceError.sendFailed("activities unavailable") }
+        return Self.mockDetectableApplications
+    }
+
+    public func createActivityInvite(channel: Snowflake, application: Snowflake, maxAge: Int, maxUses: Int) async throws -> ActivityInvite {
+        try await delay()
+        guard channel != 0, application != 0 else { throw DiscordServiceError.unknownChannel }
+        guard Self.mockDetectableApplications.contains(where: { $0.id == application }) else {
+            throw DiscordServiceError.sendFailed("unknown activity")
+        }
+        guard ActivityInviteLimits.rejection(maxAge: maxAge, maxUses: maxUses) == nil else {
+            throw DiscordServiceError.sendFailed("invite limits out of range")
+        }
+        lastActivityInvite = (channel, application, maxAge, maxUses)
+        return ActivityInvite(code: "activity-\(application)", applicationID: application)
     }
 
     static let mockCommands: [ApplicationCommand] = [
