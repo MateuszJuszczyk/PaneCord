@@ -837,6 +837,12 @@
 "members.events.deleteTitleFallback" = "Delete event?";
 "members.events.delete" = "Delete";
 "members.events.cancel" = "Cancel";
+"members.events.imageField" = "Cover";
+"members.events.imagePick" = "Choose…";
+"members.events.imageClear" = "Remove";
+"members.events.imageTooLarge" = "That image is too large for a cover.";
+"members.events.image.bothForms" = "Pick a new cover or remove the old one, not both.";
+"members.events.image.notADataURI" = "A cover must be a base64 image.";
 "members.events.deleteDetail" = "Members lose their interest and the event disappears. This cannot be undone.";
 "members.events.edit" = "Edit…";
 "members.events.actions" = "Event actions";

@@ -55,15 +55,28 @@ public struct ScheduledEvent: Identifiable, Hashable, Sendable {
     public var interestedCount: Int
     /// The start timestamp exactly as the core reported it, shown when `start` is nil.
     public var rawStart: String?
+    /// The cover image's hash, as Discord reports it. Nil when the event has no cover.
+    public var imageHash: String?
+    /// The guild the event belongs to, needed to build the cover URL.
+    public var guildID: Snowflake?
 
     public init(id: Snowflake, name: String, description: String? = nil, start: Date?, end: Date? = nil,
                 status: Status, entityType: EntityType, channelID: Snowflake? = nil, location: String? = nil,
-                interestedCount: Int = 0, rawStart: String? = nil) {
+                interestedCount: Int = 0, rawStart: String? = nil, imageHash: String? = nil,
+                guildID: Snowflake? = nil) {
         self.id = id; self.name = name; self.description = description
         self.start = start; self.end = end
         self.status = status; self.entityType = entityType
         self.channelID = channelID; self.location = location
         self.interestedCount = interestedCount; self.rawStart = rawStart
+        self.imageHash = imageHash; self.guildID = guildID
+    }
+
+    /// The cover image's CDN URL, or nil when the event has none. Discord serves event covers
+    /// from the guild-events path, not the generic attachment one.
+    public var imageURL: URL? {
+        guard let imageHash, !imageHash.isEmpty, let guildID else { return nil }
+        return URL(string: "https://cdn.discordapp.com/guild-events/\(id)/\(imageHash).png?size=1024")
     }
 }
 
@@ -97,19 +110,52 @@ public struct ScheduledEventDraft: Hashable, Sendable {
     public var entityType: ScheduledEvent.EntityType?
     public var channelID: Snowflake?
     public var location: String?
+    /// A new cover image as a `data:image/…;base64,` URI. Nil leaves the cover alone.
+    public var image: String?
+    /// Clears the cover. Discord takes an explicit null, so this is a separate flag rather
+    /// than an empty string.
+    public var clearImage: Bool
 
     public init(name: String? = nil, description: String? = nil, start: Date? = nil, end: Date? = nil,
                 status: ScheduledEvent.Status? = nil, entityType: ScheduledEvent.EntityType? = nil,
-                channelID: Snowflake? = nil, location: String? = nil) {
+                channelID: Snowflake? = nil, location: String? = nil,
+                image: String? = nil, clearImage: Bool = false) {
         self.name = name; self.description = description
         self.start = start; self.end = end
         self.status = status; self.entityType = entityType
         self.channelID = channelID; self.location = location
+        self.image = image; self.clearImage = clearImage
     }
 
     /// True when the draft carries nothing to send.
     public var isEmpty: Bool {
         name == nil && description == nil && start == nil && end == nil
             && status == nil && entityType == nil && channelID == nil && location == nil
+            && image == nil && !clearImage
+    }
+
+    /// The first problem the core would refuse, or nil when the draft is acceptable.
+    public var validationFailure: ValidationFailure? {
+        if image != nil && clearImage { return .bothImageForms }
+        if let image, !ScheduledEventDraft.isImageDataURI(image) { return .imageNotADataURI }
+        return nil
+    }
+
+    public enum ValidationFailure: Equatable, Sendable {
+        case bothImageForms
+        case imageNotADataURI
+
+        public var message: String {
+            switch self {
+            case .bothImageForms: LocalizedString.string("members.events.image.bothForms")
+            case .imageNotADataURI: LocalizedString.string("members.events.image.notADataURI")
+            }
+        }
+    }
+
+    /// Whether a string is a base64 image data URI, which is the only form Discord accepts
+    /// for a cover image.
+    public static func isImageDataURI(_ value: String) -> Bool {
+        value.hasPrefix("data:image/") && value.contains(";base64,")
     }
 }

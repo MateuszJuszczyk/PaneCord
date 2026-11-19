@@ -837,6 +837,12 @@
 "members.events.deleteTitleFallback" = "Event löschen?";
 "members.events.delete" = "Löschen";
 "members.events.cancel" = "Abbrechen";
+"members.events.imageField" = "Titelbild";
+"members.events.imagePick" = "Auswählen…";
+"members.events.imageClear" = "Entfernen";
+"members.events.imageTooLarge" = "Dieses Bild ist zu groß für ein Titelbild.";
+"members.events.image.bothForms" = "Wähle ein neues Titelbild oder entferne das alte, nicht beides.";
+"members.events.image.notADataURI" = "Ein Titelbild muss ein Base64-Bild sein.";
 "members.events.deleteDetail" = "Mitglieder verlieren ihr Interesse und das Event verschwindet. Das lässt sich nicht rückgängig machen.";
 "members.events.edit" = "Bearbeiten…";
 "members.events.actions" = "Event-Aktionen";

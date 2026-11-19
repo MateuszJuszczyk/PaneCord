@@ -1845,6 +1845,12 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     /// observable through `scheduledEvents`.
     private var scheduledEventOverrides: [Snowflake: [ScheduledEvent]] = [:]
     private var nextScheduledEventID: Snowflake = 0x0E7E_0000_0000_0001
+    /// A stand-in for the hash Discord computes from an uploaded cover. The mock keeps the
+    /// data URI's tail so two different covers stay distinguishable.
+    private static func coverHash(_ dataURI: String) -> String {
+        let tail = dataURI.split(separator: ",").last.map(String.init) ?? dataURI
+        return "cover" + String(tail.suffix(8))
+    }
     private func events(guild: Snowflake) -> [ScheduledEvent] {
         if let override = scheduledEventOverrides[guild] { return override }
         let voice = world.channels[guild]?.filter { $0.kind == .voice }
@@ -1868,10 +1874,12 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
               let start = draft.start, let entityType = draft.entityType else {
             throw DiscordServiceError.unknownChannel
         }
+        if let failure = draft.validationFailure { throw DiscordServiceError.sendFailed(failure.message) }
         nextScheduledEventID += 1
         let event = ScheduledEvent(id: nextScheduledEventID, name: name, description: draft.description,
                                    start: start, end: draft.end, status: .scheduled, entityType: entityType,
-                                   channelID: draft.channelID, location: draft.location)
+                                   channelID: draft.channelID, location: draft.location,
+                                   imageHash: draft.image.map(Self.coverHash), guildID: guild)
         var list = events(guild: guild)
         list.append(event)
         scheduledEventOverrides[guild] = list
@@ -1882,6 +1890,7 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         guard guild != 0, event != 0, !draft.isEmpty, world.channels[guild] != nil else {
             throw DiscordServiceError.unknownChannel
         }
+        if let failure = draft.validationFailure { throw DiscordServiceError.sendFailed(failure.message) }
         var list = events(guild: guild)
         guard let index = list.firstIndex(where: { $0.id == event }) else { throw DiscordServiceError.unknownChannel }
         if let name = draft.name { list[index].name = name }
@@ -1892,6 +1901,8 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         if let entityType = draft.entityType { list[index].entityType = entityType }
         if let channel = draft.channelID { list[index].channelID = channel }
         if let location = draft.location { list[index].location = location }
+        if let image = draft.image { list[index].imageHash = Self.coverHash(image) }
+        if draft.clearImage { list[index].imageHash = nil }
         scheduledEventOverrides[guild] = list
         return list[index]
     }

@@ -818,6 +818,12 @@
 "members.events.deleteTitleFallback" = "Usunąć wydarzenie?";
 "members.events.delete" = "Usuń";
 "members.events.cancel" = "Anuluj";
+"members.events.imageField" = "Okładka";
+"members.events.imagePick" = "Wybierz…";
+"members.events.imageClear" = "Usuń";
+"members.events.imageTooLarge" = "Ten obraz jest za duży na okładkę.";
+"members.events.image.bothForms" = "Wybierz nową okładkę albo usuń starą, nie oba naraz.";
+"members.events.image.notADataURI" = "Okładka musi być obrazem w base64.";
 "members.events.deleteDetail" = "Członkowie utracą zainteresowanie, a wydarzenie zniknie. Tej operacji nie można cofnąć.";
 "members.events.edit" = "Edytuj…";
 "members.events.actions" = "Działania wydarzenia";

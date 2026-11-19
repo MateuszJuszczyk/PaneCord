@@ -1,4 +1,6 @@
+import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Guild scheduled events: one row per event with its status, start time, place and how
 /// many members are interested. The inline editor creates and edits, and a delete asks
@@ -13,6 +15,7 @@ struct ScheduledEventsView: View {
     @State private var editor: Editor?
     @State private var saving = false
     @State private var confirming: ScheduledEvent?
+    @State private var coverError: String?
 
     /// The inline editor's fields. A nil `event` means the draft is a new event.
     private struct Editor {
@@ -25,6 +28,12 @@ struct ScheduledEventsView: View {
         var entityType = ScheduledEvent.EntityType.voice
         var channel: Snowflake?
         var location = ""
+        /// A new cover as a data URI, or nil to leave the existing one alone.
+        var image: String?
+        /// Clears the cover on save.
+        var clearImage = false
+        /// The cover the event already has, so the editor can show it before a replacement.
+        var existingImage: URL?
     }
 
     var body: some View {
@@ -187,6 +196,10 @@ struct ScheduledEventsView: View {
                 }
                 .pickerStyle(.menu)
             }
+            coverRow(draft)
+            if let coverError {
+                Text(coverError).font(.caption).foregroundStyle(.red).lineLimit(2)
+            }
             HStack(spacing: 8) {
                 Spacer()
                 Button(saving
@@ -256,7 +269,75 @@ struct ScheduledEventsView: View {
         editor = Editor(event: event.id, name: event.name, description: event.description ?? "",
                         start: event.start ?? Date(), hasEnd: event.end != nil,
                         end: event.end ?? event.start ?? Date(), entityType: event.entityType,
-                        channel: event.channelID, location: event.location ?? "")
+                        channel: event.channelID, location: event.location ?? "",
+                        existingImage: event.imageURL)
+    }
+
+    /// The event's cover image: a thumbnail of what it has or what was picked, a button to
+    /// pick a file, and a button to clear it. Discord takes a base64 data URI, so the file is
+    /// read here rather than uploaded separately.
+    @ViewBuilder private func coverRow(_ draft: Editor) -> some View {
+        HStack(spacing: 8) {
+            Text(LocalizedString.string("members.events.imageField"))
+                .font(.caption).foregroundStyle(.secondary)
+            if let picked = draft.image.flatMap(Self.previewImage) {
+                Image(nsImage: picked).resizable().scaledToFill()
+                    .frame(width: 44, height: 28).clipShape(RoundedRectangle(cornerRadius: 4))
+            } else if let existing = draft.existingImage, !draft.clearImage {
+                AsyncImage(url: existing) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    RoundedRectangle(cornerRadius: 4).fill(.quaternary)
+                }
+                .frame(width: 44, height: 28).clipShape(RoundedRectangle(cornerRadius: 4))
+            } else {
+                RoundedRectangle(cornerRadius: 4).fill(.quaternary)
+                    .frame(width: 44, height: 28)
+                    .overlay {
+                        Image(systemName: "photo").font(.system(size: 11)).foregroundStyle(.secondary)
+                    }
+            }
+            Button(LocalizedString.string("members.events.imagePick")) { pickCover() }
+                .controlSize(.small)
+            if draft.image != nil || (draft.existingImage != nil && !draft.clearImage) {
+                Button(LocalizedString.string("members.events.imageClear")) {
+                    editor?.image = nil
+                    editor?.clearImage = true
+                }
+                .controlSize(.small)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    /// Reads one image file into the data URI Discord expects. A file that is not an image,
+    /// or is too large to send, leaves the editor untouched and reports why.
+    private func pickCover() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.png, .jpeg]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard let data = try? Data(contentsOf: url), data.count <= Self.maxCoverBytes else {
+            coverError = LocalizedString.string("members.events.imageTooLarge")
+            return
+        }
+        let mime = url.pathExtension.lowercased() == "png" ? "png" : "jpeg"
+        coverError = nil
+        editor?.image = "data:image/\(mime);base64,\(data.base64EncodedString())"
+        editor?.clearImage = false
+    }
+
+    /// Discord's ceiling for an event cover, in bytes.
+    private static let maxCoverBytes = 10 * 1024 * 1024
+
+    /// Decodes a data URI back into an image for the thumbnail, so the picker shows what was
+    /// chosen without a round trip.
+    private static func previewImage(_ dataURI: String) -> NSImage? {
+        guard let comma = dataURI.firstIndex(of: ","),
+              let data = Data(base64Encoded: String(dataURI[dataURI.index(after: comma)...]))
+        else { return nil }
+        return NSImage(data: data)
     }
 
     private func save(_ draft: Editor) {
@@ -271,7 +352,8 @@ struct ScheduledEventsView: View {
             end: draft.hasEnd ? draft.end : nil,
             entityType: draft.entityType,
             channelID: external ? nil : draft.channel ?? voiceChannels.first?.id,
-            location: external && !location.isEmpty ? location : nil)
+            location: external && !location.isEmpty ? location : nil,
+            image: draft.image, clearImage: draft.clearImage)
         saving = true
         Task {
             if let event = draft.event {

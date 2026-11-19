@@ -258,6 +258,74 @@ private struct BareService: DiscordClientService {
         #expect(model.scheduledEventError != nil)
     }
 
+    // MARK: - Cover image
+
+    private let cover = "data:image/png;base64,AAAA"
+
+    @Test func aCoverMustBeABase64Image() {
+        #expect(ScheduledEventDraft.isImageDataURI("data:image/png;base64,AAAA"))
+        #expect(ScheduledEventDraft.isImageDataURI("data:image/jpeg;base64,AAAA"))
+        #expect(!ScheduledEventDraft.isImageDataURI("https://example.com/a.png"))
+        #expect(!ScheduledEventDraft.isImageDataURI("data:image/png,AAAA"))
+        #expect(!ScheduledEventDraft.isImageDataURI(""))
+    }
+
+    @Test func aDraftRejectsBothCoverFormsAtOnce() {
+        #expect(ScheduledEventDraft(image: cover, clearImage: true).validationFailure == .bothImageForms)
+        #expect(ScheduledEventDraft(image: "nope").validationFailure == .imageNotADataURI)
+        #expect(ScheduledEventDraft(image: cover).validationFailure == nil)
+        #expect(ScheduledEventDraft(clearImage: true).validationFailure == nil)
+        #expect(ScheduledEventDraft().validationFailure == nil)
+    }
+
+    @Test func aCoverAloneIsNotAnEmptyDraft() {
+        #expect(ScheduledEventDraft().isEmpty)
+        #expect(!ScheduledEventDraft(image: cover).isEmpty)
+        #expect(!ScheduledEventDraft(clearImage: true).isEmpty)
+    }
+
+    @Test func aCoverURLNeedsTheGuildAndTheHash() {
+        let event = ScheduledEvent(id: 7, name: "Launch", start: nil, status: .scheduled,
+                                   entityType: .voice, imageHash: "abc", guildID: 5)
+        #expect(event.imageURL?.absoluteString
+                == "https://cdn.discordapp.com/guild-events/7/abc.png?size=1024")
+        #expect(ScheduledEvent(id: 7, name: "Launch", start: nil, status: .scheduled,
+                               entityType: .voice, imageHash: "abc").imageURL == nil)
+        #expect(ScheduledEvent(id: 7, name: "Launch", start: nil, status: .scheduled,
+                               entityType: .voice, guildID: 5).imageURL == nil)
+        #expect(ScheduledEvent(id: 7, name: "Launch", start: nil, status: .scheduled,
+                               entityType: .voice, imageHash: "", guildID: 5).imageURL == nil)
+    }
+
+    @Test func theMockKeepsACoverAndClearsIt() async throws {
+        let mock = MockDiscordClient()
+        let guild = try #require(try await mock.guilds().flatMap(\.allGuilds).first).id
+        let channel = try #require(try await mock.channels(guild: guild).first { $0.kind == .voice })
+        let created = try await mock.createScheduledEvent(
+            guild: guild,
+            draft: ScheduledEventDraft(name: "Launch", start: Date(), entityType: .voice,
+                                       channelID: channel.id, image: cover))
+        #expect(created.imageHash != nil)
+        #expect(created.imageURL != nil)
+
+        let cleared = try await mock.modifyScheduledEvent(
+            guild: guild, event: created.id, draft: ScheduledEventDraft(clearImage: true))
+        #expect(cleared.imageHash == nil)
+        #expect(cleared.imageURL == nil)
+    }
+
+    @Test func theMockRefusesBothCoverForms() async throws {
+        let mock = MockDiscordClient()
+        let guild = try #require(try await mock.guilds().flatMap(\.allGuilds).first).id
+        let channel = try #require(try await mock.channels(guild: guild).first { $0.kind == .voice })
+        await #expect(throws: DiscordServiceError.self) {
+            _ = try await mock.createScheduledEvent(
+                guild: guild,
+                draft: ScheduledEventDraft(name: "Launch", start: Date(), entityType: .voice,
+                                           channelID: channel.id, image: cover, clearImage: true))
+        }
+    }
+
     @Test func unimplementedServiceThrowsInsteadOfSucceeding() async {
         let service = BareService()
         await #expect(throws: MessageSearchError.notImplemented) {

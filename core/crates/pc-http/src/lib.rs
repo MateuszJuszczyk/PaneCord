@@ -4085,12 +4085,16 @@ impl HttpClient {
         entity_type: u8,
         channel: Option<u64>,
         location: Option<String>,
+        image: Option<String>,
     ) -> Result<pc_model::ScheduledEvent, Error> {
         validate_id(guild)?;
         if let Some(channel) = channel {
             validate_id(channel)?;
         }
         validate_name(&name)?;
+        if let Some(image) = &image {
+            validate_avatar_data(image)?;
+        }
         if let Some(description) = &description {
             validate_event_description(description)?;
         }
@@ -4130,6 +4134,9 @@ impl HttpClient {
                 serde_json::json!({ "location": location }),
             );
         }
+        if let Some(image) = image {
+            body.insert("image".into(), image.into());
+        }
         self.request(
             "POST",
             format!("/guilds/{guild}/scheduled-events"),
@@ -4151,9 +4158,14 @@ impl HttpClient {
         status: Option<u8>,
         channel: Option<u64>,
         location: Option<String>,
+        image: Option<String>,
+        clear_image: bool,
     ) -> Result<pc_model::ScheduledEvent, Error> {
         validate_id(guild)?;
         validate_id(event)?;
+        if image.is_some() && clear_image {
+            return Err(Error::InvalidImage);
+        }
         let mut body = serde_json::Map::new();
         if let Some(name) = name {
             validate_name(&name)?;
@@ -4190,6 +4202,13 @@ impl HttpClient {
                 "entity_metadata".into(),
                 serde_json::json!({ "location": location }),
             );
+        }
+        if let Some(image) = image {
+            validate_avatar_data(&image)?;
+            body.insert("image".into(), image.into());
+        }
+        if clear_image {
+            body.insert("image".into(), serde_json::Value::Null);
         }
         if body.is_empty() {
             return Err(Error::InvalidChannelSettings);
@@ -10958,6 +10977,7 @@ mod protection_tests {
                 2,
                 Some(3),
                 None,
+                None,
             )
             .await
             .unwrap();
@@ -10972,6 +10992,7 @@ mod protection_tests {
                 3,
                 None,
                 Some("The park".into()),
+                None,
             )
             .await
             .unwrap();
@@ -11014,6 +11035,118 @@ mod protection_tests {
     }
 
     #[tokio::test]
+    async fn a_scheduled_event_cover_image_is_sent_and_can_be_cleared() {
+        let (client, fake) = client(vec![
+            response(200, scheduled_event_payload(), &[]),
+            response(200, scheduled_event_payload(), &[]),
+        ]);
+        let cover = "data:image/png;base64,AAAA";
+        client
+            .create_guild_scheduled_event(
+                5,
+                "Launch".into(),
+                None,
+                "2026-05-01T18:00:00Z".into(),
+                None,
+                2,
+                Some(3),
+                None,
+                Some(cover.into()),
+            )
+            .await
+            .unwrap();
+        client
+            .modify_guild_scheduled_event(
+                5, 7, None, None, None, None, None, None, None, None, true,
+            )
+            .await
+            .unwrap();
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].1.body.as_ref().unwrap())
+                .unwrap(),
+            json!({
+                "name":"Launch",
+                "scheduled_start_time":"2026-05-01T18:00:00Z",
+                "privacy_level":2,
+                "entity_type":2,
+                "channel_id":"3",
+                "image":cover
+            })
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[1].1.body.as_ref().unwrap())
+                .unwrap(),
+            json!({ "image": null }),
+            "clearing sends an explicit null, not an absent key"
+        );
+    }
+    #[tokio::test]
+    async fn a_scheduled_event_cover_image_is_validated_before_transport() {
+        let (client, fake) = client(vec![]);
+        let start = "2026-05-01T18:00:00Z";
+        assert!(matches!(
+            client
+                .create_guild_scheduled_event(
+                    5,
+                    "Launch".into(),
+                    None,
+                    start.into(),
+                    None,
+                    2,
+                    Some(3),
+                    None,
+                    Some("not-a-data-uri".into()),
+                )
+                .await,
+            Err(Error::InvalidImage)
+        ));
+        assert!(matches!(
+            client
+                .modify_guild_scheduled_event(
+                    5,
+                    7,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    Some("not-a-data-uri".into()),
+                    false
+                )
+                .await,
+            Err(Error::InvalidImage)
+        ));
+        assert!(
+            matches!(
+                client
+                    .modify_guild_scheduled_event(
+                        5,
+                        7,
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        Some("data:image/png;base64,AAAA".into()),
+                        true
+                    )
+                    .await,
+                Err(Error::InvalidImage)
+            ),
+            "setting and clearing at once is refused"
+        );
+        assert_eq!(
+            fake.requests.lock().unwrap().len(),
+            0,
+            "rejected input never reaches the transport"
+        );
+    }
+    #[tokio::test]
     async fn modify_guild_scheduled_event_builds_the_expected_body() {
         let (client, fake) = client(vec![
             response(200, scheduled_event_payload(), &[]),
@@ -11030,12 +11163,26 @@ mod protection_tests {
                 Some(2),
                 Some(3),
                 Some("The park".into()),
+                None,
+                false,
             )
             .await
             .unwrap();
         assert_eq!(renamed.id.0, 7);
         let cancelled = client
-            .modify_guild_scheduled_event(5, 7, None, None, None, None, Some(4), None, None)
+            .modify_guild_scheduled_event(
+                5,
+                7,
+                None,
+                None,
+                None,
+                None,
+                Some(4),
+                None,
+                None,
+                None,
+                false,
+            )
             .await
             .unwrap();
         assert_eq!(cancelled.id.0, 7);
@@ -11134,6 +11281,7 @@ mod protection_tests {
                         entity_type,
                         channel,
                         location,
+                        None,
                     )
                     .await
             }
@@ -11223,19 +11371,25 @@ mod protection_tests {
         ));
         assert!(matches!(
             client
-                .modify_guild_scheduled_event(0, 7, None, None, None, None, None, None, None)
+                .modify_guild_scheduled_event(
+                    0, 7, None, None, None, None, None, None, None, None, false
+                )
                 .await,
             Err(Error::InvalidId)
         ));
         assert!(matches!(
             client
-                .modify_guild_scheduled_event(5, 0, None, None, None, None, None, None, None)
+                .modify_guild_scheduled_event(
+                    5, 0, None, None, None, None, None, None, None, None, false
+                )
                 .await,
             Err(Error::InvalidId)
         ));
         assert!(matches!(
             client
-                .modify_guild_scheduled_event(5, 7, None, None, None, None, None, None, None)
+                .modify_guild_scheduled_event(
+                    5, 7, None, None, None, None, None, None, None, None, false
+                )
                 .await,
             Err(Error::InvalidChannelSettings)
         ));
@@ -11251,7 +11405,9 @@ mod protection_tests {
                         None,
                         Some(bad),
                         None,
-                        None
+                        None,
+                        None,
+                        false
                     )
                     .await,
                 Err(Error::InvalidChannelSettings)
@@ -11268,14 +11424,28 @@ mod protection_tests {
                     Some("2026-05-01T17:00:00Z".into()),
                     None,
                     None,
-                    None
+                    None,
+                    None,
+                    false
                 )
                 .await,
             Err(Error::InvalidChannelSettings)
         ));
         assert!(matches!(
             client
-                .modify_guild_scheduled_event(5, 7, None, None, None, None, None, Some(0), None)
+                .modify_guild_scheduled_event(
+                    5,
+                    7,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    Some(0),
+                    None,
+                    None,
+                    false
+                )
                 .await,
             Err(Error::InvalidId)
         ));

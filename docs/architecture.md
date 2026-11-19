@@ -435,6 +435,8 @@ The Swift path is `DiscordClientService.voiceParticipants(guild:channel:)` retur
 
 `pc-ffi` exposes all five calls, with the four event calls returning `ScheduledEventView` and the interested-users call returning `AccountUser` records.
 
+Creation and modification also carry an optional base64 cover image, validated with the shared avatar data-URI rule; a modify can clear it with `clear_image`, which writes `"image": null`, and supplying both forms is `Error::InvalidImage`.
+
 `DiscordClientService` gained the five methods with throwing defaults, and `CoreDiscordClient` maps the record into the app's `ScheduledEvent`. `AppModel` caches the events per guild in `scheduledEventsByGuild`, resolves the owning guild from the event id for a mutation, folds each confirmed response back into the cache and surfaces failures through `scheduledEventError`. `ScheduledEventsView` opens from the server menu's **Events…** and lists one row per event with its status, start time, place and interested count; an inline editor creates and edits the name, description, start, optional end, entity type, channel or location, and a delete asks for a confirmation. The sheet has not been checked visually, and nothing here was verified against a live account.
 
 ### Pin cache and pin UI (2026-11-18)

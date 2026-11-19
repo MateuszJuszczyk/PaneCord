@@ -590,6 +590,28 @@ description, start, optional end, entity type, channel or location. A delete ask
 confirmation first. The sheet has not been checked visually, and nothing here was verified
 against a live account.
 
+### Cover image (2026-11-18)
+
+`create_guild_scheduled_event` gained `image: Option<String>` and
+`modify_guild_scheduled_event` gained `image: Option<String>` plus `clear_image: bool`. The
+value is a base64 data URI, checked with the same `validate_avatar_data` rule the avatar
+routes use, so a plain URL is `Error::InvalidImage` before the transport is touched. On a
+modify, `clear_image` writes `"image": null` and asking for both at once is
+`Error::InvalidImage` rather than a silent precedence.
+
+`ScheduledEventView` already carried `image`; the app's `ScheduledEvent` now keeps it as
+`imageHash` and gained `guildID`, because the CDN path is
+`guild-events/{event}/{hash}.png?size=1024` and the event id alone is not enough. `imageURL`
+is nil when either half is missing or the hash is empty. `ScheduledEventDraft` carries
+`image` and `clearImage` with a `validationFailure` that rejects both at once and rejects a
+value that is not a `data:image/...;base64,` URI, and `isEmpty` counts either field so a
+cover-only edit is not dropped as a no-op.
+
+The editor shows a 44×28 thumbnail of the current cover with **Choose…** and **Remove**
+buttons. Choosing opens an `NSOpenPanel` limited to PNG and JPEG with a 10 MB ceiling, reads
+the file and builds the data URI; the failure text appears above the save row. The picker
+and the thumbnail have not been checked visually.
+
 ## Pin and unpin from the UI (2026-11-18)
 
 `AppModel` keeps `pinnedMessageIDs` as a per-channel set and `pinError` as the last

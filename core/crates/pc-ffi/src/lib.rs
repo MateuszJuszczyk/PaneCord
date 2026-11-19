@@ -3011,6 +3011,7 @@ impl PaneClient {
         entity_type: u8,
         channel: Option<u64>,
         location: Option<String>,
+        image: Option<String>,
     ) -> Result<ScheduledEventView, CoreError> {
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
@@ -3024,6 +3025,7 @@ impl PaneClient {
                 entity_type,
                 channel,
                 location,
+                image,
             )
             .await
             .map(project_scheduled_event)
@@ -3045,6 +3047,8 @@ impl PaneClient {
         status: Option<u8>,
         channel: Option<u64>,
         location: Option<String>,
+        image: Option<String>,
+        clear_image: bool,
     ) -> Result<ScheduledEventView, CoreError> {
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
@@ -3059,6 +3063,8 @@ impl PaneClient {
                 status,
                 channel,
                 location,
+                image,
+                clear_image,
             )
             .await
             .map(project_scheduled_event)
@@ -10137,6 +10143,7 @@ mod tests {
                 2,
                 Some(3),
                 None,
+                None,
             )
             .await
             .unwrap();
@@ -10152,6 +10159,7 @@ mod tests {
                     3,
                     Some(3),
                     Some("The park".into()),
+                    None,
                 )
                 .await,
             Err(CoreError::InvalidState { .. })
@@ -10182,6 +10190,41 @@ mod tests {
         );
     }
     #[tokio::test]
+    async fn a_scheduled_event_cover_image_reaches_the_wire() {
+        let (client, http) = scheduled_event_client();
+        client
+            .create_guild_scheduled_event(
+                5,
+                "Launch".into(),
+                None,
+                "2026-05-01T18:00:00Z".into(),
+                None,
+                2,
+                Some(3),
+                None,
+                Some("data:image/png;base64,AAAA".into()),
+            )
+            .await
+            .unwrap();
+        client
+            .modify_guild_scheduled_event(
+                5, 7, None, None, None, None, None, None, None, None, true,
+            )
+            .await
+            .unwrap();
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].body.as_ref().unwrap())
+                .unwrap()["image"],
+            serde_json::json!("data:image/png;base64,AAAA")
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[1].body.as_ref().unwrap())
+                .unwrap(),
+            serde_json::json!({ "image": null })
+        );
+    }
+    #[tokio::test]
     async fn modify_guild_scheduled_event_projects_the_response() {
         let (client, http) = scheduled_event_client();
         let event = client
@@ -10195,13 +10238,17 @@ mod tests {
                 Some(2),
                 None,
                 None,
+                None,
+                false,
             )
             .await
             .unwrap();
         assert_eq!(event, expected_scheduled_event());
         assert!(matches!(
             client
-                .modify_guild_scheduled_event(5, 7, None, None, None, None, None, None, None)
+                .modify_guild_scheduled_event(
+                    5, 7, None, None, None, None, None, None, None, None, false
+                )
                 .await,
             Err(CoreError::InvalidState { .. })
         ));

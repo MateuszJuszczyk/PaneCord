@@ -1125,21 +1125,24 @@ extension CoreDiscordClient {
               let start = draft.start, let entityType = draft.entityType else {
             throw DiscordServiceError.unknownChannel
         }
+        if let failure = draft.validationFailure { throw DiscordServiceError.sendFailed(failure.message) }
         return Self.scheduledEvent(try await client.createGuildScheduledEvent(
             guild: guild, name: name, description: draft.description,
             scheduledStartTime: Self.isoString(start),
             scheduledEndTime: draft.end.map(Self.isoString),
             entityType: entityType.rawValue,
-            channel: draft.channelID, location: draft.location))
+            channel: draft.channelID, location: draft.location, image: draft.image))
     }
     public func modifyScheduledEvent(guild: Snowflake, event: Snowflake, draft: ScheduledEventDraft) async throws -> ScheduledEvent {
         guard guild != 0, event != 0, !draft.isEmpty else { throw DiscordServiceError.unknownChannel }
+        if let failure = draft.validationFailure { throw DiscordServiceError.sendFailed(failure.message) }
         return Self.scheduledEvent(try await client.modifyGuildScheduledEvent(
             guild: guild, event: event, name: draft.name, description: draft.description,
             scheduledStartTime: draft.start.map(Self.isoString),
             scheduledEndTime: draft.end.map(Self.isoString),
             status: draft.status?.rawValue,
-            channel: draft.channelID, location: draft.location))
+            channel: draft.channelID, location: draft.location,
+            image: draft.image, clearImage: draft.clearImage))
     }
     public func deleteScheduledEvent(guild: Snowflake, event: Snowflake) async throws {
         guard guild != 0, event != 0 else { throw DiscordServiceError.unknownChannel }
@@ -1532,7 +1535,9 @@ extension CoreDiscordClient {
             channelID: view.channelId,
             location: view.entityMetadata?.location,
             interestedCount: Int(clamping: view.userCount ?? 0),
-            rawStart: view.scheduledStartTime)
+            rawStart: view.scheduledStartTime,
+            imageHash: view.image,
+            guildID: view.guildId)
     }
     /// The core reports trigger and action kinds as raw numbers, so a kind this build does
     /// not know projects as `unknown` instead of failing the whole list.
