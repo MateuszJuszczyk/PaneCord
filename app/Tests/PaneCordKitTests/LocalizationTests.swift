@@ -226,6 +226,8 @@ private let chatKeys = [
     "chat.embed.gif",
     "chat.forward.label",
     "chat.component.interactionsUnsupported",
+    "chat.components.selectedCount",
+    "chat.components.confirm",
 
     "chat.modal.untitled",
     "chat.modal.cancel",

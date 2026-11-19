@@ -790,6 +790,27 @@ public final class AppModel {
         return rolesByGuild[gid] ?? []
     }
 
+    /// The guild-scoped choices a message's select menus resolve from. Discord sends no
+    /// options for the user, role, mentionable and channel kinds, so the client builds them
+    /// from the guild it already has loaded. A DM has no guild, so every list is empty.
+    public func selectOptions(guild: Snowflake?) -> MessageSelectOptions {
+        guard let guild, guild != 0 else { return .none }
+        let members = (membersByGuild[guild] ?? []).map { member in
+            MessageSelectOption(label: member.user.displayName,
+                                description: member.user.username.isEmpty ? nil : member.user.username,
+                                value: String(member.user.id))
+        }
+        let roles = (rolesByGuild[guild] ?? []).filter { $0.id != guild }.map { role in
+            MessageSelectOption(label: role.name, value: String(role.id))
+        }
+        let channels = (channelsByGuild[guild] ?? [])
+            .filter { $0.kind != .category }
+            .map { channel in
+                MessageSelectOption(label: "#\(channel.name)", value: String(channel.id))
+            }
+        return MessageSelectOptions(members: members, roles: roles, channels: channels)
+    }
+
     /// Loads one guild's role list once. A failure leaves it unloaded so the next
     /// selection retries instead of caching an empty list.
     public func loadRoles(guild: Snowflake) async {

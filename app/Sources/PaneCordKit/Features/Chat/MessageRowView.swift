@@ -159,6 +159,8 @@ struct MessageRowView: View {
     /// The action rows the message carries. `Message` does not carry the raw component
     /// payload yet, so the caller parses it and passes the result in.
     var components: MessageComponents = .none
+    /// The guild-scoped choices a select menu resolves from.
+    var selectOptions: MessageSelectOptions = .none
     @State private var localSpoilers = SpoilerRevealState()
 
     var body: some View {
@@ -169,8 +171,11 @@ struct MessageRowView: View {
                 if let text = message.systemText {
                     SystemMessageRow(message: message, text: text, context: context)
                 } else {
+                    // A caller that parses the payload itself wins; otherwise the rows come
+                    // from the component tree the core already projected.
+                    let rows = components.isEmpty ? MessageComponents.from(message.components) : components
                     MessageRow(message: message, groupStart: groupStart, context: context, actions: actions,
-                               components: components)
+                               components: rows, selectOptions: selectOptions)
                         .id(MessagePresentationIdentity(channelID: message.channelID, messageID: message.id))
                         .environment(\.spoilerContext, SpoilerContext(state: actions?.spoilers ?? localSpoilers,
                             message: .init(channelID: message.channelID, messageID: message.id)))
@@ -209,6 +214,7 @@ private struct MessageRow: View {
     var context: RowContext
     var actions: RowActions?
     var components: MessageComponents
+    var selectOptions: MessageSelectOptions = .none
     @State private var hovering = false
 
     private var metrics: DensityMetrics { DensityMetrics(context.density) }
@@ -226,7 +232,8 @@ private struct MessageRow: View {
                 gutter
                 VStack(alignment: .leading, spacing: 4) {
                     if groupStart { header.accessibilityHidden(true) }
-                    MessageBody(message: message, context: context, actions: actions, components: components)
+                    MessageBody(message: message, context: context, actions: actions, components: components,
+                                selectOptions: selectOptions)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -398,6 +405,7 @@ private struct MessageBody: View {
     var context: RowContext
     var actions: RowActions?
     var components: MessageComponents
+    var selectOptions: MessageSelectOptions = .none
 
     var body: some View {
         let mentions = MessageContentRenderer.mentionTable(message)
@@ -429,7 +437,8 @@ private struct MessageBody: View {
             // A Components v2 message draws its own action rows, so the parsed payload only
             // adds the rows a legacy message carries.
             if !components.isEmpty && !message.usesComponentsV2 {
-                MessageComponentsView(components: components, message: message, send: actions?.componentInteraction)
+                MessageComponentsView(components: components, message: message, options: selectOptions,
+                                      send: actions?.componentInteraction)
             }
             if let poll = message.poll { PollMessageView(poll: poll, message: message, meID: context.meID, actions: actions) }
             if let forward = message.forward { ForwardedView(forward: forward, mentions: mentions, emoji: message.customEmoji, accent: accent) }

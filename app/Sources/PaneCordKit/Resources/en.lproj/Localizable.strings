@@ -255,6 +255,8 @@
 "chat.components.selectPlaceholder" = "Choose an option";
 "chat.components.selectUnavailable" = "This picker is not available yet";
 "chat.components.disabled" = "This control is disabled";
+"chat.components.selectedCount" = "%d of %d selected";
+"chat.components.confirm" = "Confirm";
 
 /* Chat: modal forms opened by an application */
 "chat.modal.untitled" = "Form";

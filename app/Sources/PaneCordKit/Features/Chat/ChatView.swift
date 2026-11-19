@@ -26,6 +26,7 @@ struct ChatView: View {
                                     context: rowContext, topInset: topInset, bottomInset: overlayHeight, actions: actions, focus: timeline.focus,
                                     lastReadID: model.lastReadID(for: channelID),
                                     hasUnread: model.selectedChannel?.hasUnread ?? model.selectedPrivateChannel?.hasUnread ?? false,
+                                    selectOptions: model.selectOptions(guild: model.selectedChannel?.guildID),
                                     onNearTop: { Task { await timeline.loadOlder() } },
                                     onVisibleNewest: { model.updateAutoReadVisibility(channel: channelID, message: $0, window: $1) })
                     .accessibilityElement(children: .contain)

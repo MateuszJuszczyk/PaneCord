@@ -893,11 +893,29 @@ public struct MessageComponent: Hashable, Sendable {
     public var url: URL?
     public var style: Int
     public var attachmentIndex: Int?
+    /// The id a button press or a select pick posts back. Nil for a link button.
+    public var customID: String?
+    /// The text a select shows when nothing is picked.
+    public var placeholder: String?
+    /// How many options a select requires and allows.
+    public var minValues: Int?
+    public var maxValues: Int?
+    /// The choices a string select offers; empty for the guild-resolved kinds.
+    public var options: [MessageSelectOption]
+    /// The emoji a button or a select option shows.
+    public var emoji: ComponentEmoji?
+    /// True for a control the application disabled.
+    public var disabled: Bool
     public init(parent: Int?, kind: Int, isAccessory: Bool = false, content: String? = nil, accentColor: UInt32? = nil, spoiler: Bool = false,
-                media: [ComponentMedia] = [], divider: Bool = true, spacing: Int = 1, label: String? = nil, url: URL? = nil, style: Int = 0, attachmentIndex: Int? = nil) {
+                media: [ComponentMedia] = [], divider: Bool = true, spacing: Int = 1, label: String? = nil, url: URL? = nil, style: Int = 0, attachmentIndex: Int? = nil,
+                customID: String? = nil, placeholder: String? = nil, minValues: Int? = nil, maxValues: Int? = nil,
+                options: [MessageSelectOption] = [], emoji: ComponentEmoji? = nil, disabled: Bool = false) {
         self.parent = parent; self.kind = kind; self.isAccessory = isAccessory; self.content = content; self.accentColor = accentColor
         self.spoiler = spoiler; self.media = media; self.divider = divider; self.spacing = spacing; self.label = label; self.url = url
         self.style = style; self.attachmentIndex = attachmentIndex
+        self.customID = customID; self.placeholder = placeholder
+        self.minValues = minValues; self.maxValues = maxValues; self.options = options; self.emoji = emoji
+        self.disabled = disabled
     }
 }
 

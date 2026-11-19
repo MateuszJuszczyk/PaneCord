@@ -5,11 +5,15 @@ import SwiftUI
 struct MessageComponentsView: View {
     var components: MessageComponents
     var message: Message
+    /// The guild-scoped choices a user, role, mentionable or channel select resolves from.
+    var options: MessageSelectOptions = .none
     /// Posts one interaction. Nil when the row has no way to send, which leaves the controls
     /// visible but inert.
     var send: (@MainActor (ComponentInteraction) async -> Void)?
     /// Custom ids with a request in flight, so a second press cannot post twice.
     @State private var pending: Set<String> = []
+    /// The select whose multi-choice popover is open, by custom id.
+    @State private var picking: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -72,18 +76,21 @@ struct MessageComponentsView: View {
     }
 
     @ViewBuilder private func selectControl(_ select: MessageSelect) -> some View {
-        if select.options.isEmpty {
-            // A user, role, mentionable or channel select resolves its choices from the
-            // guild, which this view has no access to.
+        let choices = select.options.isEmpty ? (options.options(for: select) ?? []) : select.options
+        if choices.isEmpty {
+            // A guild-resolved kind with nothing loaded yet, or a kind this build cannot
+            // offer choices for.
             Button(select.title) {}
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .disabled(true)
                 .help(LocalizedString.string("chat.components.selectUnavailable"))
                 .accessibilityLabel(select.title)
+        } else if select.maxValues > 1 {
+            multiSelect(select, choices: choices)
         } else {
             Menu {
-                ForEach(Array(select.options.enumerated()), id: \.offset) { _, option in
+                ForEach(Array(choices.enumerated()), id: \.offset) { _, option in
                     Button { choose(select, option) } label: { Text(option.label) }
                 }
             } label: {
@@ -100,6 +107,33 @@ struct MessageComponentsView: View {
             .help(select.disabled ? LocalizedString.string("chat.components.disabled")
                   : (send == nil ? LocalizedString.string("chat.common.notAvailableInThisView") : select.title))
             .accessibilityLabel(select.title)
+        }
+    }
+
+    /// A select that accepts more than one value needs a checklist, because a menu closes on
+    /// the first pick.
+    private func multiSelect(_ select: MessageSelect, choices: [MessageSelectOption]) -> some View {
+        Button { picking = select.customID } label: {
+            HStack(spacing: 4) {
+                Text(select.title)
+                Image(systemName: "checklist").font(.system(size: 9, weight: .semibold))
+            }
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .fixedSize()
+        .disabled(select.disabled || send == nil || pending.contains(select.customID))
+        .help(select.disabled ? LocalizedString.string("chat.components.disabled")
+              : (send == nil ? LocalizedString.string("chat.common.notAvailableInThisView") : select.title))
+        .accessibilityLabel(select.title)
+        .popover(isPresented: Binding(get: { picking == select.customID },
+                                      set: { if !$0 { picking = nil } })) {
+            MultiSelectPopover(select: select, choices: choices) { values in
+                picking = nil
+                guard let interaction = MessageControl.select(select).interaction(message: message, values: values)
+                else { return }
+                deliver(interaction)
+            }
         }
     }
 
@@ -121,5 +155,57 @@ struct MessageComponentsView: View {
             await send(interaction)
             pending.remove(interaction.customID)
         }
+    }
+}
+
+/// The checklist a multi-value select opens. The user picks up to `maxValues` choices and
+/// confirms, because a menu would close on the first pick.
+private struct MultiSelectPopover: View {
+    var select: MessageSelect
+    var choices: [MessageSelectOption]
+    var submit: ([String]) -> Void
+    @State private var picked: Set<String> = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(select.title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(choices.enumerated()), id: \.offset) { _, option in
+                        Toggle(isOn: binding(option)) {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(option.label)
+                                if let description = option.description {
+                                    Text(description).font(.caption2).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                        .toggleStyle(.checkbox)
+                        .disabled(!picked.contains(option.value) && picked.count >= select.maxValues)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxHeight: 220)
+            HStack {
+                Text(LocalizedString.string("chat.components.selectedCount", picked.count, select.maxValues))
+                    .font(.caption2).foregroundStyle(.secondary)
+                Spacer()
+                Button(LocalizedString.string("chat.components.confirm")) {
+                    submit(choices.map(\.value).filter(picked.contains))
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(picked.count < select.minValues)
+            }
+        }
+        .padding(12)
+        .frame(width: 260, alignment: .leading)
+    }
+
+    private func binding(_ option: MessageSelectOption) -> Binding<Bool> {
+        Binding(get: { picked.contains(option.value) },
+                set: { on in
+                    if on { picked.insert(option.value) } else { picked.remove(option.value) }
+                })
     }
 }

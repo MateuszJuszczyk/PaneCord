@@ -682,6 +682,35 @@ pub struct Component {
     pub emoji: Option<Emoji>,
     #[serde(default)]
     pub disabled: bool,
+    /// The id a button press or a select pick posts back. Absent for a link button.
+    #[serde(default, deserialize_with = "lenient::opt")]
+    pub custom_id: Option<String>,
+    /// The text a select shows when nothing is picked.
+    #[serde(default, deserialize_with = "lenient::opt")]
+    pub placeholder: Option<String>,
+    /// How many options a select requires and allows.
+    #[serde(default, deserialize_with = "lenient::opt")]
+    pub min_values: Option<u8>,
+    #[serde(default, deserialize_with = "lenient::opt")]
+    pub max_values: Option<u8>,
+    /// The choices a string select offers. The user, role, mentionable and channel kinds
+    /// carry none: Discord resolves those from the guild.
+    #[serde(default, deserialize_with = "lenient::vec")]
+    pub options: Vec<SelectOption>,
+}
+/// One choice of a string select.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SelectOption {
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub value: String,
+    #[serde(default, deserialize_with = "lenient::opt")]
+    pub description: Option<String>,
+    #[serde(default, deserialize_with = "lenient::opt")]
+    pub emoji: Option<Emoji>,
+    #[serde(default)]
+    pub default: bool,
 }
 /// Poll data carried by a message. Missing results are distinct from null and zero.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

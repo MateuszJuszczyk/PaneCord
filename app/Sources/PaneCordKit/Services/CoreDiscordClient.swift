@@ -485,7 +485,20 @@ public actor CoreDiscordClient: DiscordClientService {
                                                     altText: m.description, spoiler: m.spoiler)
                                  },
                                  divider: c.divider, spacing: Int(c.spacing), label: c.label, url: c.url.flatMap(URL.init(string:)), style: Int(c.style),
-                                 attachmentIndex: c.attachmentIndex.map(Int.init))
+                                 attachmentIndex: c.attachmentIndex.map(Int.init),
+                                 customID: c.customId, placeholder: c.placeholder,
+                                 minValues: c.minValues.map(Int.init), maxValues: c.maxValues.map(Int.init),
+                                 options: c.options.map { o in
+                                     MessageSelectOption(label: o.label, description: o.description,
+                                                         emoji: o.emoji.map { e in
+                                                             ComponentEmoji(name: e.name.isEmpty ? nil : e.name, id: e.id, animated: e.animated)
+                                                         },
+                                                         value: o.value)
+                                 },
+                                 emoji: c.emoji.map { e in
+                                     ComponentEmoji(name: e.name.isEmpty ? nil : e.name, id: e.id, animated: e.animated)
+                                 },
+                                 disabled: c.disabled)
             },
             pinned: value.pinned, guildID: value.guildId)
         message.poll = poll(value.pollJson)

@@ -118,9 +118,9 @@ Both return the callback body as compact JSON, the same shape
 - A modal submit is sent with the values the sheet holds. Discord's own client also sends
   the resolved component tree; this build sends the flat action-row form, which is what the
   route documents.
-- A user, role, mentionable or channel select still renders as a disabled button in a
-  message, because the client has no guild-scoped option source for those kinds. The press
-  path supports them; the picker does not offer them.
+- A user, role, mentionable or channel select resolves its choices from the guild the client
+  has loaded, so a guild whose member list has not been fetched yet offers no user choices
+  and the control stays disabled. See [message action rows](message-action-rows.md).
 - A modal opened by a component press is submitted with the application id of the message's
   author, which is the bot. A modal opened by a slash command uses the command's
   application id.

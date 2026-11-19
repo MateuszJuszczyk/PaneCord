@@ -17,6 +17,8 @@ struct MessageListView: NSViewRepresentable {
     /// Last-read message id for this channel; nil when read state is unknown.
     var lastReadID: Snowflake? = nil
     var hasUnread: Bool = false
+    /// The guild-scoped choices a select menu resolves from.
+    var selectOptions: MessageSelectOptions = .none
     var onNearTop: () -> Void
     var onVisibleNewest: (Snowflake?, NSWindow?) -> Void = { _, _ in }
 
@@ -30,6 +32,7 @@ struct MessageListView: NSViewRepresentable {
         controller.onVisibleNewest = onVisibleNewest
         controller.actions = actions
         controller.actions.spoilers.didReveal = { [weak controller] in controller?.spoilerDidReveal() }
+        controller.selectOptions = selectOptions
         controller.update(channelID: channelID, items: items, revision: revision, change: change, rowContext: self.context, topInset: topInset, bottomInset: bottomInset, lastReadID: lastReadID, hasUnread: hasUnread)
         controller.focusMessage(focus)
         controller.queueVisibilityReport()
@@ -113,6 +116,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     let tableView = MessageTable()
     var onNearTop: () -> Void = {}
     var actions = RowActions()
+    var selectOptions: MessageSelectOptions = .none
     var onVisibleNewest: (Snowflake?, NSWindow?) -> Void = { _, _ in }
 
     private(set) var items: [TimelineItem] = []
@@ -372,10 +376,10 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         if row == dividerIndex {
             VStack(spacing: 0) {
                 UnreadDivider(accent: context.accent)
-                MessageRowView(item: items[row], context: context, actions: actions)
+                MessageRowView(item: items[row], context: context, actions: actions, selectOptions: selectOptions)
             }
         } else {
-            MessageRowView(item: items[row], context: context, actions: actions)
+            MessageRowView(item: items[row], context: context, actions: actions, selectOptions: selectOptions)
         }
     }
 

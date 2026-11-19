@@ -196,6 +196,26 @@ pub struct ComponentView {
     pub disabled: bool,
     /// For FILE components: index into the message's `attachments`.
     pub attachment_index: Option<u32>,
+    /// The id a button press or a select pick posts back. Absent for a link button.
+    pub custom_id: Option<String>,
+    /// The text a select shows when nothing is picked.
+    pub placeholder: Option<String>,
+    /// How many options a select requires and allows.
+    pub min_values: Option<u8>,
+    pub max_values: Option<u8>,
+    /// The choices a string select offers; empty for the guild-resolved kinds.
+    pub options: Vec<SelectOptionView>,
+    /// The emoji a button shows.
+    pub emoji: Option<EmojiView>,
+}
+/// One choice of a string select.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct SelectOptionView {
+    pub label: String,
+    pub value: String,
+    pub description: Option<String>,
+    pub emoji: Option<EmojiView>,
+    pub default: bool,
 }
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct MessageView {
@@ -789,6 +809,26 @@ fn component_media(
         spoiler,
     }
 }
+fn emoji_view(emoji: &pc_model::Emoji) -> EmojiView {
+    EmojiView {
+        id: emoji.id.map(|id| id.0),
+        name: emoji.name.clone().unwrap_or_default(),
+        animated: emoji.animated,
+        url: emoji
+            .id
+            .map(|id| emoji_url(id.0, emoji.animated))
+            .filter(|_| emoji.name.is_some()),
+    }
+}
+fn select_option(option: &pc_model::SelectOption) -> SelectOptionView {
+    SelectOptionView {
+        label: option.label.clone(),
+        value: option.value.clone(),
+        description: option.description.clone().filter(|text| !text.is_empty()),
+        emoji: option.emoji.as_ref().map(emoji_view),
+        default: option.default,
+    }
+}
 fn flatten_components(
     components: &[Component],
     parent: Option<u32>,
@@ -834,6 +874,12 @@ fn flatten_components(
             style: c.style.unwrap_or(0),
             disabled: c.disabled,
             attachment_index,
+            custom_id: c.custom_id.clone().filter(|id| !id.is_empty()),
+            placeholder: c.placeholder.clone().filter(|text| !text.is_empty()),
+            min_values: c.min_values,
+            max_values: c.max_values,
+            options: c.options.iter().map(select_option).collect(),
+            emoji: c.emoji.as_ref().map(emoji_view),
         });
         flatten_components(&c.components, Some(index), false, attachments, out);
         if let Some(a) = &c.accessory {
@@ -1098,6 +1144,77 @@ mod tests {
         let gallery = c.components.iter().find(|c| c.kind == 12).unwrap();
         assert_eq!(gallery.media.len(), 2);
         assert!(gallery.media[1].spoiler);
+    }
+    #[test]
+    fn action_rows_keep_their_custom_ids_and_select_options() {
+        let (navigation, account) = projector();
+        let p = Projector {
+            navigation: &navigation,
+            account: &account,
+        };
+        let mut m = fixture(include_str!("../../pc-model/tests/fixtures/sticker.json"));
+        m.components = serde_json::from_value(serde_json::json!([
+            {"type": 1, "components": [
+                {"type": 2, "style": 1, "label": "Yes", "custom_id": "vote:yes"},
+                {"type": 2, "style": 5, "label": "Docs", "url": "https://example.com"},
+                {"type": 2, "style": 2, "label": "Off", "custom_id": "off", "disabled": true}
+            ]},
+            {"type": 1, "components": [
+                {"type": 3, "custom_id": "pick", "placeholder": "Choose",
+                 "min_values": 1, "max_values": 2, "options": [
+                    {"label": "One", "value": "1", "description": "first",
+                     "emoji": {"name": "🎉"}, "default": true},
+                    {"label": "Two", "value": "2"}
+                 ]}
+            ]}
+        ]))
+        .unwrap();
+        let view = p.project(&m);
+        let rows: Vec<_> = view.components.iter().filter(|c| c.kind == 1).collect();
+        assert_eq!(rows.len(), 2);
+        let buttons: Vec<_> = view.components.iter().filter(|c| c.kind == 2).collect();
+        assert_eq!(buttons.len(), 3);
+        assert_eq!(buttons[0].custom_id.as_deref(), Some("vote:yes"));
+        assert!(buttons[1].custom_id.is_none(), "a link button has no id");
+        assert_eq!(buttons[1].url.as_deref(), Some("https://example.com"));
+        assert!(buttons[2].disabled);
+        let select = view.components.iter().find(|c| c.kind == 3).unwrap();
+        assert_eq!(select.custom_id.as_deref(), Some("pick"));
+        assert_eq!(select.placeholder.as_deref(), Some("Choose"));
+        assert_eq!(select.min_values, Some(1));
+        assert_eq!(select.max_values, Some(2));
+        assert_eq!(select.options.len(), 2);
+        assert_eq!(select.options[0].label, "One");
+        assert_eq!(select.options[0].value, "1");
+        assert_eq!(select.options[0].description.as_deref(), Some("first"));
+        assert!(select.options[0].default);
+        assert_eq!(
+            select.options[0].emoji.as_ref().map(|e| e.name.as_str()),
+            Some("🎉")
+        );
+        assert!(!select.options[1].default);
+        assert!(select.options[1].emoji.is_none());
+    }
+    #[test]
+    fn an_empty_custom_id_and_placeholder_are_dropped() {
+        let (navigation, account) = projector();
+        let p = Projector {
+            navigation: &navigation,
+            account: &account,
+        };
+        let mut m = fixture(include_str!("../../pc-model/tests/fixtures/sticker.json"));
+        m.components = serde_json::from_value(serde_json::json!([
+            {"type": 1, "components": [
+                {"type": 3, "custom_id": "", "placeholder": "", "options": []}
+            ]}
+        ]))
+        .unwrap();
+        let view = p.project(&m);
+        let select = view.components.iter().find(|c| c.kind == 3).unwrap();
+        assert!(select.custom_id.is_none());
+        assert!(select.placeholder.is_none());
+        assert!(select.options.is_empty());
+        assert!(select.min_values.is_none());
     }
     #[test]
     fn system_messages() {

@@ -316,3 +316,132 @@ private actor RecordingComponentService: DiscordClientService {
         #expect(recorded == nil)
     }
 }
+
+@Suite struct MessageComponentsFromTreeTests {
+    private func node(_ kind: Int, parent: Int? = nil, style: Int = 0, label: String? = nil,
+                      customID: String? = nil, url: URL? = nil, disabled: Bool = false,
+                      placeholder: String? = nil, minValues: Int? = nil, maxValues: Int? = nil,
+                      options: [MessageSelectOption] = [], emoji: ComponentEmoji? = nil,
+                      accessory: Bool = false) -> MessageComponent {
+        MessageComponent(parent: parent, kind: kind, isAccessory: accessory, label: label, url: url,
+                         style: style, customID: customID, placeholder: placeholder,
+                         minValues: minValues, maxValues: maxValues, options: options,
+                         emoji: emoji, disabled: disabled)
+    }
+
+    @Test func aRowAndItsButtonsBecomeOneActionRow() {
+        let tree = [
+            node(1),
+            node(2, parent: 0, style: 1, label: "Yes", customID: "vote:yes"),
+            node(2, parent: 0, style: 5, label: "Docs", url: URL(string: "https://example.com")),
+            node(2, parent: 0, style: 2, label: "Off", customID: "off", disabled: true),
+        ]
+        let rows = MessageComponents.from(tree).rows
+        #expect(rows.count == 1)
+        #expect(rows[0].buttons.count == 3)
+        #expect(rows[0].buttons[0].customID == "vote:yes")
+        #expect(rows[0].buttons[1].url == URL(string: "https://example.com"))
+        #expect(rows[0].buttons[1].customID == nil)
+        #expect(rows[0].buttons[2].disabled)
+    }
+
+    @Test func aSelectKeepsItsOptionsAndBounds() {
+        let tree = [
+            node(1),
+            node(3, parent: 0, customID: "pick", placeholder: "Choose", minValues: 1, maxValues: 2,
+                 options: [MessageSelectOption(label: "One", description: "first", value: "1"),
+                           MessageSelectOption(label: "Two", value: "2")]),
+        ]
+        let select = MessageComponents.from(tree).rows.first?.select
+        #expect(select?.kind == .string)
+        #expect(select?.customID == "pick")
+        #expect(select?.placeholder == "Choose")
+        #expect(select?.minValues == 1)
+        #expect(select?.maxValues == 2)
+        #expect(select?.options.map(\.value) == ["1", "2"])
+        #expect(select?.options.first?.description == "first")
+    }
+
+    @Test func aNodeOutsideARowIsIgnored() {
+        let tree = [
+            node(2, style: 1, label: "Orphan", customID: "orphan"),
+            node(1),
+            node(2, parent: 1, style: 1, label: "Kept", customID: "kept"),
+        ]
+        let rows = MessageComponents.from(tree).rows
+        #expect(rows.count == 1)
+        #expect(rows[0].buttons.map(\.customID) == ["kept"])
+    }
+
+    @Test func anAccessoryButtonIsNotAnActionRowControl() {
+        let tree = [
+            node(1),
+            node(2, parent: 0, style: 1, label: "Accessory", customID: "a", accessory: true),
+        ]
+        #expect(MessageComponents.from(tree).isEmpty)
+    }
+
+    @Test func aControlWithoutAnIDOrALabelIsDropped() {
+        let tree = [
+            node(1),
+            node(2, parent: 0, style: 1, label: "No id"),
+            node(2, parent: 0, style: 1, customID: "noLabel"),
+            node(3, parent: 0, placeholder: "No id"),
+            node(2, parent: 0, style: 9, label: "Bad style", customID: "bad"),
+        ]
+        #expect(MessageComponents.from(tree).isEmpty)
+    }
+
+    @Test func anEmojiOnlyButtonStillRenders() {
+        let tree = [
+            node(1),
+            node(2, parent: 0, style: 1, customID: "emoji", emoji: ComponentEmoji(name: "🎉")),
+        ]
+        let button = MessageComponents.from(tree).rows.first?.buttons.first
+        #expect(button?.title == "🎉")
+        #expect(button?.customID == "emoji")
+    }
+
+    @Test func anEmptyTreeHasNoRows() {
+        #expect(MessageComponents.from([]).isEmpty)
+    }
+}
+
+@MainActor @Suite struct MessageSelectOptionsTests {
+    private let select = MessageSelect(kind: .user, customID: "pick")
+
+    private func options() -> MessageSelectOptions {
+        MessageSelectOptions(members: [MessageSelectOption(label: "Ada", value: "1")],
+                             roles: [MessageSelectOption(label: "Mod", value: "2")],
+                             channels: [MessageSelectOption(label: "#general", value: "3")])
+    }
+
+    @Test func eachGuildKindResolvesFromItsOwnList() {
+        #expect(options().options(for: MessageSelect(kind: .user, customID: "p"))?.map(\.value) == ["1"])
+        #expect(options().options(for: MessageSelect(kind: .role, customID: "p"))?.map(\.value) == ["2"])
+        #expect(options().options(for: MessageSelect(kind: .channel, customID: "p"))?.map(\.value) == ["3"])
+        #expect(options().options(for: MessageSelect(kind: .mentionable, customID: "p"))?.map(\.value)
+                == ["1", "2"])
+    }
+
+    @Test func aStringSelectKeepsItsOwnOptions() {
+        #expect(options().options(for: select.kind == .string ? select : MessageSelect(kind: .string, customID: "p")) == nil)
+    }
+
+    @Test func anEmptySourceOffersNothing() {
+        #expect(MessageSelectOptions.none.isEmpty)
+        #expect(MessageSelectOptions.none.options(for: select) == nil)
+    }
+
+    @Test func theModelBuildsTheListsFromTheLoadedGuild() async {
+        let model = AppModel(service: MockDiscordClient(), persistsAppearance: false)
+        await model.bootstrap()
+        let guild = model.guildNodes.first?.id
+        let built = model.selectOptions(guild: guild)
+        #expect(!built.members.isEmpty)
+        #expect(!built.channels.isEmpty)
+        #expect(built.channels.allSatisfy { $0.label.hasPrefix("#") })
+        #expect(model.selectOptions(guild: nil).isEmpty, "a DM has no guild-scoped choices")
+        #expect(model.selectOptions(guild: 0).isEmpty)
+    }
+}

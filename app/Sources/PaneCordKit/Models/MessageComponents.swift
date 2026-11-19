@@ -1,7 +1,7 @@
 import Foundation
 
 /// One emoji a component carries: a unicode character, or a custom emoji by id.
-public struct ComponentEmoji: Equatable, Sendable {
+public struct ComponentEmoji: Hashable, Sendable {
     /// The character for a unicode emoji, the name for a custom one.
     public var name: String?
     public var id: Snowflake?
@@ -87,7 +87,7 @@ public struct MessageButton: Equatable, Sendable {
 }
 
 /// One option of a string select.
-public struct MessageSelectOption: Equatable, Sendable {
+public struct MessageSelectOption: Hashable, Sendable {
     public var label: String
     public var description: String?
     public var emoji: ComponentEmoji?
@@ -246,6 +246,83 @@ public struct MessageComponents: Equatable, Sendable {
         guard let object = value as? [String: Any], let type = object["type"] as? Int else { return nil }
         if type == 2 { return MessageButton.parse(object).map(MessageControl.button) }
         return MessageSelect.parse(object).map(MessageControl.select)
+    }
+
+    /// Builds the action rows from the flat component tree the core projects. A top-level
+    /// row is a node with no parent and type 1; its children are the nodes whose `parent`
+    /// is that row's index. A node this build cannot read is dropped on its own.
+    public static func from(_ components: [MessageComponent]) -> MessageComponents {
+        var rows: [MessageActionRow] = []
+        for (index, node) in components.enumerated() where node.parent == nil && node.kind == 1 {
+            let controls = components.compactMap { child -> MessageControl? in
+                guard child.parent == index, !child.isAccessory else { return nil }
+                return control(child)
+            }
+            guard !controls.isEmpty else { continue }
+            rows.append(MessageActionRow(id: rows.count, controls: controls))
+        }
+        return MessageComponents(rows: rows)
+    }
+
+    /// One control from a projected node, or nil for a node that is not a button or a
+    /// select, or one that carries nothing to press.
+    private static func control(_ node: MessageComponent) -> MessageControl? {
+        switch node.kind {
+        case 2:
+            guard let style = MessageButton.Style(rawValue: node.style) else { return nil }
+            let label = node.label ?? ""
+            guard !label.isEmpty || node.emoji != nil else { return nil }
+            if style == .link {
+                guard let url = node.url, url.scheme != nil else { return nil }
+                return .button(MessageButton(style: style, label: label, emoji: node.emoji,
+                                             disabled: node.disabled, url: url))
+            }
+            guard let customID = node.customID else { return nil }
+            return .button(MessageButton(style: style, label: label, emoji: node.emoji,
+                                         disabled: node.disabled, customID: customID))
+        case 3, 5, 6, 7, 8:
+            guard let kind = MessageSelect.Kind(rawValue: node.kind),
+                  let customID = node.customID else { return nil }
+            let maxValues = max(1, node.maxValues ?? 1)
+            let minValues = min(max(0, node.minValues ?? 1), maxValues)
+            return .select(MessageSelect(kind: kind, customID: customID, placeholder: node.placeholder,
+                                         options: node.options, minValues: minValues,
+                                         maxValues: maxValues, disabled: node.disabled))
+        default:
+            return nil
+        }
+    }
+}
+
+/// The guild-scoped choices a select menu resolves from. Discord sends no options for the
+/// user, role, mentionable and channel kinds, so the client builds them from the guild it
+/// already has loaded.
+public struct MessageSelectOptions: Equatable, Sendable {
+    public var members: [MessageSelectOption]
+    public var roles: [MessageSelectOption]
+    public var channels: [MessageSelectOption]
+
+    public init(members: [MessageSelectOption] = [], roles: [MessageSelectOption] = [],
+                channels: [MessageSelectOption] = []) {
+        self.members = members; self.roles = roles; self.channels = channels
+    }
+
+    public static let none = MessageSelectOptions()
+
+    public var isEmpty: Bool { members.isEmpty && roles.isEmpty && channels.isEmpty }
+
+    /// The choices one select offers, or nil when the kind carries its own options or this
+    /// build has nothing to offer for it.
+    public func options(for select: MessageSelect) -> [MessageSelectOption]? {
+        let resolved: [MessageSelectOption]
+        switch select.kind {
+        case .string: return nil
+        case .user: resolved = members
+        case .role: resolved = roles
+        case .mentionable: resolved = members + roles
+        case .channel: resolved = channels
+        }
+        return resolved.isEmpty ? nil : resolved
     }
 }
 

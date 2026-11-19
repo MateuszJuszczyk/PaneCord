@@ -255,6 +255,8 @@
 "chat.components.selectPlaceholder" = "Option wählen";
 "chat.components.selectUnavailable" = "Diese Auswahl ist noch nicht verfügbar";
 "chat.components.disabled" = "Dieses Steuerelement ist deaktiviert";
+"chat.components.selectedCount" = "%d von %d ausgewählt";
+"chat.components.confirm" = "Bestätigen";
 
 /* Chat: modal forms opened by an application */
 "chat.modal.untitled" = "Formular";

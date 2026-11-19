@@ -239,6 +239,8 @@
 "chat.components.selectPlaceholder" = "Wybierz opcję";
 "chat.components.selectUnavailable" = "Ten wybór nie jest jeszcze dostępny";
 "chat.components.disabled" = "Ta kontrolka jest wyłączona";
+"chat.components.selectedCount" = "Wybrano %d z %d";
+"chat.components.confirm" = "Zatwierdź";
 
 /* Chat: modal forms opened by an application */
 "chat.modal.untitled" = "Formularz";
