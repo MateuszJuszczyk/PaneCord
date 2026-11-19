@@ -580,6 +580,19 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         }
     }
 
+    public func guildRoleMemberCounts(guild: Snowflake) async throws -> [Snowflake: Int] {
+        try await delay()
+        guard guild != 0, let list = roles(guild: guild) else { throw DiscordServiceError.unknownChannel }
+        // Count the seeded members that hold each role, so a role nobody holds is absent
+        // rather than a fabricated zero.
+        let members = world.members[guild] ?? []
+        var counts: [Snowflake: Int] = [:]
+        for role in list {
+            let count = members.filter { member in member.roles.contains { $0.id == role.id } }.count
+            if count > 0 { counts[role.id] = count }
+        }
+        return counts
+    }
     public func guildRoles(guild: Snowflake) async throws -> [Role] {
         try await delay()
         return roles(guild: guild) ?? []

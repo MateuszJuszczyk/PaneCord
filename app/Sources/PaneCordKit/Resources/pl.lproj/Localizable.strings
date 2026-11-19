@@ -607,6 +607,7 @@
 "members.roles.nameField" = "Nazwa roli";
 "members.roles.save" = "Zapisz";
 "members.roles.badgeHoisted" = "Wyniesiona";
+"members.roles.memberCount" = "%lld członków";
 "members.roles.badgeMentionable" = "Wzmiankowalna";
 "members.roles.badgeManaged" = "Zarządzana";
 "members.roles.moveUp" = "Przenieś w górę";

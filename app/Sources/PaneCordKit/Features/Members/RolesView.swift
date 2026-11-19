@@ -18,6 +18,9 @@ struct RolesView: View {
     @State private var renaming: Snowflake?
     @State private var renameText = ""
     @State private var confirming: Role?
+    /// How many members hold each role. A role Discord omits has no entry, so the row shows
+    /// nothing rather than a zero it cannot vouch for.
+    @State private var counts: [Snowflake: Int] = [:]
 
     /// A small fixed palette. A nil colour clears the role back to the default.
     private static let palette: [(name: String, color: UInt32?)] = [
@@ -135,6 +138,12 @@ struct RolesView: View {
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(role.color.map { Color(rgb: $0) } ?? .primary)
                     .lineLimit(1)
+                if let count = counts[role.id] {
+                    Text(LocalizedString.string("members.roles.memberCount", count))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
                 if role.isHoisted { badge(LocalizedString.string("members.roles.badgeHoisted")) }
                 if role.isMentionable { badge(LocalizedString.string("members.roles.badgeMentionable")) }
                 if role.isManaged { badge(LocalizedString.string("members.roles.badgeManaged")) }
@@ -219,6 +228,8 @@ struct RolesView: View {
             roles = []
             self.error = ServiceErrorMessage.text(error)
         }
+        // The counts are a separate route, so a failure there leaves the list usable.
+        counts = (try? await model.service.guildRoleMemberCounts(guild: guild)) ?? [:]
         loading = false
     }
 

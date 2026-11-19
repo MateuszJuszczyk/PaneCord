@@ -2885,6 +2885,27 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// How many members each role has, highest role id first.
+    pub async fn guild_role_member_counts(
+        &self,
+        guild: u64,
+    ) -> Result<Vec<RoleMemberCountView>, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.guild_role_member_counts(guild)
+                .await
+                .map(|counts| {
+                    counts
+                        .into_iter()
+                        .map(|(role_id, count)| RoleMemberCountView { role_id, count })
+                        .collect()
+                })
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     /// List one guild's AutoModeration rules.
     pub async fn automod_rules(&self, guild: u64) -> Result<Vec<AutoModRuleView>, CoreError> {
         let rest = self.rest_client()?;
@@ -4855,6 +4876,13 @@ pub struct GuildRoleView {
     pub permissions: String,
     pub mentionable: bool,
     pub managed: bool,
+}
+/// How many members one role has. A role nobody holds is reported as zero; a role Discord
+/// omits from the answer has no entry at all.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct RoleMemberCountView {
+    pub role_id: u64,
+    pub count: u64,
 }
 #[derive(Clone, uniffi::Record)]
 pub struct GuildRolePosition {
@@ -10506,6 +10534,57 @@ mod tests {
             "fixture-token".into(),
         )));
         (client, http)
+    }
+    struct RoleCountHttp {
+        requests: std::sync::Mutex<Vec<HttpRequest>>,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for RoleCountHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            self.requests.lock().unwrap().push(request);
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: br#"{"4":7,"9":2,"nope":3}"#.to_vec(),
+            })
+        }
+    }
+    #[tokio::test]
+    async fn role_member_counts_reach_the_wire_and_project_as_a_list() {
+        let http = Arc::new(RoleCountHttp {
+            requests: std::sync::Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        let counts = client.guild_role_member_counts(5).await.unwrap();
+        assert_eq!(
+            counts,
+            vec![
+                RoleMemberCountView {
+                    role_id: 4,
+                    count: 7
+                },
+                RoleMemberCountView {
+                    role_id: 9,
+                    count: 2
+                },
+            ]
+        );
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/guilds/5/roles/member-counts"
+        );
     }
     #[test]
     fn a_discord_link_projects_every_kind() {

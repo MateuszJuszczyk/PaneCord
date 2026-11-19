@@ -626,6 +626,7 @@
 "members.roles.nameField" = "Role name";
 "members.roles.save" = "Save";
 "members.roles.badgeHoisted" = "Hoisted";
+"members.roles.memberCount" = "%lld members";
 "members.roles.badgeMentionable" = "Mentionable";
 "members.roles.badgeManaged" = "Managed";
 "members.roles.moveUp" = "Move up";

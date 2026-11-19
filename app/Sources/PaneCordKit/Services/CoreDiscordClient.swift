@@ -380,6 +380,12 @@ public actor CoreDiscordClient: DiscordClientService {
     }
     /// The core projects the guild role list from READY, which carries the hoist,
     /// mentionable and managed flags alongside the name, colour and position.
+    public func guildRoleMemberCounts(guild: Snowflake) async throws -> [Snowflake: Int] {
+        guard guild != 0 else { throw DiscordServiceError.unknownChannel }
+        let counts = try await client.guildRoleMemberCounts(guild: guild)
+        return Dictionary(counts.map { ($0.roleId, Int(clamping: $0.count)) },
+                          uniquingKeysWith: { first, _ in first })
+    }
     public func guildRoles(guild: Snowflake) async throws -> [Role] {
         (client.guildMembers(guildId: guild).roles ?? []).compactMap { role in
             guard let name = role.name else { return nil }

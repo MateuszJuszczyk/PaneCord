@@ -3479,6 +3479,22 @@ impl HttpClient {
         .await
     }
 
+    /// How many members each role has. Discord answers with a map of role id to count and
+    /// omits a role nobody holds, so an absent role is unknown rather than zero.
+    pub async fn guild_role_member_counts(
+        &self,
+        guild: u64,
+    ) -> Result<std::collections::BTreeMap<u64, u64>, Error> {
+        validate_id(guild)?;
+        let counts: std::collections::BTreeMap<String, u64> = self
+            .request("GET", format!("/guilds/{guild}/roles/member-counts"), None)
+            .await?;
+        Ok(counts
+            .into_iter()
+            .filter_map(|(role, count)| role.parse::<u64>().ok().map(|role| (role, count)))
+            .collect())
+    }
+
     /// Modify one guild role. At least one field is required. `permissions` is a
     /// raw bitfield string; a supplied `"0"` means "no bits".
     #[allow(clippy::too_many_arguments)]
@@ -9459,6 +9475,31 @@ mod protection_tests {
         ));
         assert!(matches!(
             client.guild_bans(5, 100, Some(0)).await,
+            Err(Error::InvalidId)
+        ));
+    }
+
+    #[tokio::test]
+    async fn role_member_counts_read_the_map_and_skip_a_non_numeric_key() {
+        let (client, fake) = client(vec![response(
+            200,
+            json!({"4": 7, "5": 0, "not-a-role": 3}),
+            &[],
+        )]);
+        let counts = client.guild_role_member_counts(2).await.unwrap();
+        assert_eq!(counts.get(&4), Some(&7));
+        // A role nobody holds is reported as zero, not omitted.
+        assert_eq!(counts.get(&5), Some(&0));
+        assert_eq!(counts.len(), 2);
+        {
+            let requests = fake.requests.lock().unwrap();
+            assert_eq!(
+                requests[0].1.url,
+                "https://discord.com/api/v9/guilds/2/roles/member-counts"
+            );
+        }
+        assert!(matches!(
+            client.guild_role_member_counts(0).await,
             Err(Error::InvalidId)
         ));
     }

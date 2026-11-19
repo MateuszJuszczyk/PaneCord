@@ -626,6 +626,7 @@
 "members.roles.nameField" = "Rollenname";
 "members.roles.save" = "Speichern";
 "members.roles.badgeHoisted" = "Separat angezeigt";
+"members.roles.memberCount" = "%lld Mitglieder";
 "members.roles.badgeMentionable" = "Erwähnbar";
 "members.roles.badgeManaged" = "Verwaltet";
 "members.roles.moveUp" = "Nach oben";
