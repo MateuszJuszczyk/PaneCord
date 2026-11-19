@@ -1047,3 +1047,20 @@
 "activities.inviteHint" = "Udostępnij to zaproszenie, żeby inni członkowie dołączyli do aktywności na tym kanale.";
 "activities.invite.ageOutOfRange" = "Czas życia zaproszenia musi mieścić się między 0 a 604800 sekund.";
 "activities.invite.usesOutOfRange" = "Limit użyć zaproszenia musi mieścić się między 0 a 100.";
+
+/* Group DM recipients */
+"chat.recipients.menuItem" = "Odbiorcy…";
+"chat.recipients.title" = "Odbiorcy grupy";
+"chat.recipients.done" = "Gotowe";
+"chat.recipients.nameSection" = "Nazwa grupy";
+"chat.recipients.nameField" = "Nazwa grupy";
+"chat.recipients.save" = "Zapisz";
+"chat.recipients.saving" = "Zapisywanie…";
+"chat.recipients.membersSection" = "Członkowie (%lld)";
+"chat.recipients.empty" = "Ta grupa nie ma innych członków.";
+"chat.recipients.removeHelp" = "Usuń %@ z grupy";
+"chat.recipients.removeLabel" = "Usuń %@";
+"chat.recipients.addSection" = "Dodaj odbiorcę";
+"chat.recipients.add" = "Dodaj odbiorcę";
+"chat.recipients.full" = "Grupa może liczyć dziesięć osób.";
+"chat.recipients.noCandidates" = "Wszyscy znajomi są już w tej grupie.";

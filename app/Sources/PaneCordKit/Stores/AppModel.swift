@@ -1455,6 +1455,21 @@ public final class AppModel {
         }
     }
 
+    /// Asks an application for autocomplete suggestions for one focused option. A failure
+    /// returns an empty list and leaves `commandError` alone, because a suggestion list that
+    /// cannot load must not block the form the user is filling in.
+    public func autocompleteApplicationCommand(_ command: ApplicationCommand, guild: Snowflake?,
+                                               channel: Snowflake, options: [CommandOptionValue],
+                                               focused: String, value: String) async -> [CommandChoice] {
+        guard channel != 0, !focused.isEmpty else { return [] }
+        do {
+            return try await service.autocompleteApplicationCommand(command, guild: guild, channel: channel,
+                                                                    options: options, focused: focused, value: value)
+        } catch {
+            return []
+        }
+    }
+
     /// Presses a button or picks a select option on a message and folds the answer into the
     /// same notice a slash command produces.
     public func sendComponentInteraction(_ interaction: ComponentInteraction) async {
@@ -2325,7 +2340,8 @@ public final class AppModel {
     @discardableResult
     public func editGroupDM(_ channel: Snowflake, name: String?, clearName: Bool = false) async -> Bool {
         do {
-            _ = try await service.editGroupDM(channel: channel, name: name, clearName: clearName, icon: nil, clearIcon: false)
+            let updated = try await service.editGroupDM(channel: channel, name: name, clearName: clearName, icon: nil, clearIcon: false)
+            foldPrivateChannel(updated)
             await refreshAccount()
             return true
         } catch {
@@ -2338,6 +2354,7 @@ public final class AppModel {
     public func addGroupRecipient(_ channel: Snowflake, user: Snowflake) async -> Bool {
         do {
             try await service.addGroupRecipient(channel: channel, user: user)
+            await reloadPrivateChannels()
             await refreshAccount()
             return true
         } catch {
@@ -2350,12 +2367,51 @@ public final class AppModel {
     public func removeGroupRecipient(_ channel: Snowflake, user: Snowflake) async -> Bool {
         do {
             try await service.removeGroupRecipient(channel: channel, user: user)
+            await reloadPrivateChannels()
             await refreshAccount()
             return true
         } catch {
             loadError = ServiceErrorMessage.text(error)
             return false
         }
+    }
+
+    /// Replaces one cached direct message with the server's copy, so a rename shows up
+    /// without waiting for a full account refresh.
+    private func foldPrivateChannel(_ channel: PrivateChannel) {
+        guard let index = privateChannels.firstIndex(where: { $0.id == channel.id }) else { return }
+        privateChannels[index] = channel
+    }
+
+    /// Re-reads the direct-message list after a mutation that returns no body. A failed read
+    /// leaves the previous list in place rather than emptying it.
+    private func reloadPrivateChannels() async {
+        guard let channels = try? await service.privateChannels() else { return }
+        privateChannels = channels
+    }
+
+    /// The recipients of one group DM, in the order the projection reports them.
+    public func groupDMRecipients(_ channel: Snowflake) -> [User] {
+        privateChannels.first { $0.id == channel }?.recipients ?? []
+    }
+
+    /// The friends who could still be added to a group DM: everyone the account is friends
+    /// with, minus the people already in it and minus the signed-in user.
+    public func addableGroupRecipients(_ channel: Snowflake) -> [User] {
+        let existing = Set(groupDMRecipients(channel).map(\.id))
+        let me = currentUser?.id
+        var seen: Set<Snowflake> = []
+        return friends.compactMap(\.user).filter { user in
+            guard user.id != me, !existing.contains(user.id) else { return false }
+            return seen.insert(user.id).inserted
+        }
+    }
+
+    /// Whether one more recipient can be added. Discord caps a group DM at ten people, and a
+    /// channel this client does not know cannot take one at all.
+    public func canAddGroupRecipient(_ channel: Snowflake) -> Bool {
+        guard privateChannels.contains(where: { $0.id == channel }) else { return false }
+        return groupDMRecipients(channel).count < 10
     }
 
     @discardableResult

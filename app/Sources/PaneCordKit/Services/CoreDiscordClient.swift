@@ -162,7 +162,7 @@ public actor CoreDiscordClient: DiscordClientService {
             case 13: kind = .stage
             default: return nil
             }
-            return Channel(id: c.id, guildID: guild, name: c.name, kind: kind, parentID: c.parentId, position: Int(c.position), topic: c.topic, slowmode: Int(c.slowmode))
+            return Channel(id: c.id, guildID: guild, name: c.name, kind: kind, parentID: c.parentId, position: Int(c.position), topic: c.topic, slowmode: Int(c.slowmode), appliedTags: c.appliedTags)
         }
     }
     public func messagesAround(channel: Snowflake, message: Snowflake, limit: Int) async throws -> [Message] {
@@ -180,7 +180,7 @@ public actor CoreDiscordClient: DiscordClientService {
         }
         return ArchivedThreadPage(threads: page.threads.map { entry in
             let c = entry.channel
-            return ArchivedThreadEntry(channel: Channel(id: c.id, guildID: guild, name: c.name, kind: .text, parentID: c.parentId, position: Int(c.position), topic: c.topic, threadKind: ThreadChannelKind(rawValue: UInt32(c.kind)), threadArchived: c.threadArchived), archiveTimestamp: entry.archiveTimestamp)
+            return ArchivedThreadEntry(channel: Channel(id: c.id, guildID: guild, name: c.name, kind: .text, parentID: c.parentId, position: Int(c.position), topic: c.topic, threadKind: ThreadChannelKind(rawValue: UInt32(c.kind)), threadArchived: c.threadArchived, appliedTags: c.appliedTags), archiveTimestamp: entry.archiveTimestamp)
         }, hasMore: page.hasMore)
     }
     public func createThread(from message: Message, parent: Channel, name: String) async throws -> Channel {
@@ -1261,6 +1261,31 @@ extension CoreDiscordClient {
         return try await client.invokeApplicationCommand(application: application, guild: guild, channel: channel,
                                                          command: command.id, optionsJson: Self.optionsJSON(options))
     }
+    public func autocompleteApplicationCommand(_ command: ApplicationCommand, guild: Snowflake?, channel: Snowflake,
+                                               options: [CommandOptionValue], focused: String,
+                                               value: String) async throws -> [CommandChoice] {
+        guard let application = command.applicationID, application != 0, command.id != 0, channel != 0 else {
+            throw DiscordServiceError.unknownChannel
+        }
+        guard !focused.isEmpty else { throw DiscordServiceError.sendFailed("no focused option") }
+        let kind = Self.optionKind(named: focused, in: command) ?? .string
+        let choices = try await client.autocompleteApplicationCommand(
+            application: application, guild: guild, channel: channel, command: command.id,
+            optionsJson: Self.optionsJSON(options), focused: focused,
+            valueJson: Self.autocompleteValueJSON(value, kind: kind))
+        return choices.map { CommandChoice(name: $0.name, value: $0.value) }
+    }
+    /// The declared kind of one option, searched through the nested option tree.
+    nonisolated static func optionKind(named name: String, in command: ApplicationCommand) -> CommandOption.Kind? {
+        func search(_ options: [CommandOption]) -> CommandOption.Kind? {
+            for option in options {
+                if option.name == name { return option.kind }
+                if let found = search(option.options) { return found }
+            }
+            return nil
+        }
+        return search(command.options)
+    }
     /// The core owns the token and the REST client, and exposes no component interaction
     /// endpoint yet, so this build cannot post one.
     public func sendComponentInteraction(_ interaction: ComponentInteraction) async throws -> String {
@@ -1316,6 +1341,22 @@ extension CoreDiscordClient {
               let json = String(data: data, encoding: .utf8) else { return "[]" }
         return json
     }
+    /// Encodes the focused option's text the way Discord expects: a number option sends a
+    /// JSON number, everything else a JSON string.
+    nonisolated static func autocompleteValueJSON(_ value: String, kind: CommandOption.Kind) -> String {
+        switch kind {
+        case .integer, .number:
+            let trimmed = value.trimmingCharacters(in: .whitespaces)
+            if !trimmed.isEmpty, Double(trimmed) != nil { return trimmed }
+            return "0"
+        default:
+            let encoder = JSONEncoder()
+            guard let data = try? encoder.encode(value), let json = String(data: data, encoding: .utf8) else {
+                return "\"\""
+            }
+            return json
+        }
+    }
     /// A kind this build does not know projects as `unknown` instead of failing the list.
     nonisolated static func applicationCommand(_ view: ApplicationCommandView) -> ApplicationCommand {
         ApplicationCommand(id: view.id, applicationID: view.applicationId, guildID: view.guildId,
@@ -1328,6 +1369,7 @@ extension CoreDiscordClient {
                       kind: CommandOption.Kind(rawValue: view.kind) ?? .unknown,
                       required: view.required,
                       options: view.options.map(Self.commandOption),
-                      choices: view.choices.map { CommandChoice(name: $0.name, value: $0.value) })
+                      choices: view.choices.map { CommandChoice(name: $0.name, value: $0.value) },
+                      isAutocompletable: view.autocomplete)
     }
 }

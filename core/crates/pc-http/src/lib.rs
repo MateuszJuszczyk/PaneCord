@@ -450,6 +450,35 @@ pub struct AuditLogPage {
     pub users: Vec<pc_model::User>,
 }
 
+/// One autocomplete suggestion an application returned for a focused option. `value` keeps
+/// its JSON shape, because a choice may be a string, a number or a boolean.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AutocompleteChoice {
+    pub name: String,
+    pub value: serde_json::Value,
+}
+
+/// Reads the choice list out of an autocomplete interaction response. A response that is
+/// not type 8, or that carries no `data.choices`, yields an empty list rather than an
+/// error: an application is allowed to answer with nothing.
+fn autocomplete_choices(response: &serde_json::Value) -> Vec<AutocompleteChoice> {
+    let Some(choices) = response
+        .get("data")
+        .and_then(|data| data.get("choices"))
+        .and_then(|choices| choices.as_array())
+    else {
+        return Vec::new();
+    };
+    choices
+        .iter()
+        .filter_map(|choice| {
+            let name = choice.get("name")?.as_str()?.to_string();
+            let value = choice.get("value")?.clone();
+            Some(AutocompleteChoice { name, value })
+        })
+        .collect()
+}
+
 /// One channel webhook. `token` is a credential: it is carried so a caller can build a
 /// webhook URL, and must never be logged or shown unmasked.
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -3943,6 +3972,57 @@ impl HttpClient {
             Some(serde_json::Value::Object(body).to_string().into_bytes()),
         )
         .await
+    }
+
+    /// Ask an application for autocomplete suggestions for one focused option. The
+    /// response is the choice list the application returned, which may be empty.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn autocomplete_application_command(
+        &self,
+        application: u64,
+        guild: Option<u64>,
+        channel: u64,
+        command: u64,
+        options: serde_json::Value,
+        focused: &str,
+        value: serde_json::Value,
+    ) -> Result<Vec<AutocompleteChoice>, Error> {
+        validate_id(application)?;
+        if let Some(guild) = guild {
+            validate_id(guild)?;
+        }
+        validate_id(channel)?;
+        validate_id(command)?;
+        if !options.is_array() {
+            return Err(Error::InvalidChannelSettings);
+        }
+        if focused.is_empty() || focused.chars().count() > 100 {
+            return Err(Error::InvalidName);
+        }
+        let mut data = serde_json::Map::new();
+        data.insert("id".into(), command.to_string().into());
+        data.insert("type".into(), 1.into());
+        data.insert("options".into(), options);
+        data.insert(
+            "focused".into(),
+            serde_json::json!({"name": focused, "value": value}),
+        );
+        let mut body = serde_json::Map::new();
+        body.insert("type".into(), 4.into());
+        body.insert("application_id".into(), application.to_string().into());
+        if let Some(guild) = guild {
+            body.insert("guild_id".into(), guild.to_string().into());
+        }
+        body.insert("channel_id".into(), channel.to_string().into());
+        body.insert("data".into(), serde_json::Value::Object(data));
+        let response: serde_json::Value = self
+            .request(
+                "POST",
+                "/interactions".into(),
+                Some(serde_json::Value::Object(body).to_string().into_bytes()),
+            )
+            .await?;
+        Ok(autocomplete_choices(&response))
     }
 
     async fn request<T: DeserializeOwned>(
@@ -10073,6 +10153,136 @@ mod protection_tests {
                 "data":{"id":"7","type":1,"options":[]}
             })
         );
+    }
+
+    #[tokio::test]
+    async fn autocomplete_builds_the_expected_body_and_reads_the_choices() {
+        let (client, fake) = client(vec![response(
+            200,
+            json!({"type":8,"data":{"choices":[
+                {"name":"alpha","value":"a"},
+                {"name":"beta","value":2},
+                {"name":"gamma","value":true}
+            ]}}),
+            &[],
+        )]);
+        let choices = client
+            .autocomplete_application_command(
+                5,
+                Some(3),
+                10,
+                7,
+                json!([{"name": "target", "value": "9"}]),
+                "query",
+                json!("al"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(choices.len(), 3);
+        assert_eq!(choices[0].name, "alpha");
+        assert_eq!(choices[0].value, json!("a"));
+        assert_eq!(choices[1].value, json!(2));
+        assert_eq!(choices[2].value, json!(true));
+
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].1.method, "POST");
+        assert_eq!(requests[0].1.url, "https://discord.com/api/v9/interactions");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].1.body.as_ref().unwrap())
+                .unwrap(),
+            json!({
+                "type":4,
+                "application_id":"5",
+                "guild_id":"3",
+                "channel_id":"10",
+                "data":{
+                    "id":"7",
+                    "type":1,
+                    "options":[{"name":"target","value":"9"}],
+                    "focused":{"name":"query","value":"al"}
+                }
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn autocomplete_omits_the_guild_and_tolerates_an_empty_answer() {
+        let (client, fake) = client(vec![
+            response(200, json!({"type":8,"data":{"choices":[]}}), &[]),
+            response(200, json!({"type":8}), &[]),
+        ]);
+        let empty = client
+            .autocomplete_application_command(5, None, 10, 7, json!([]), "query", json!(""))
+            .await
+            .unwrap();
+        assert!(empty.is_empty());
+
+        let missing = client
+            .autocomplete_application_command(5, None, 10, 7, json!([]), "query", json!(""))
+            .await
+            .unwrap();
+        assert!(
+            missing.is_empty(),
+            "a response without choices is not an error"
+        );
+
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        let body: serde_json::Value =
+            serde_json::from_slice(requests[0].1.body.as_ref().unwrap()).unwrap();
+        assert_eq!(body.get("guild_id"), None, "a DM omits guild_id");
+        assert_eq!(body["type"], 4);
+    }
+
+    #[tokio::test]
+    async fn autocomplete_rejections_never_reach_the_transport() {
+        let (client, fake) = client(vec![]);
+        assert!(matches!(
+            client
+                .autocomplete_application_command(0, None, 10, 7, json!([]), "q", json!(""))
+                .await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client
+                .autocomplete_application_command(5, None, 0, 7, json!([]), "q", json!(""))
+                .await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client
+                .autocomplete_application_command(5, None, 10, 0, json!([]), "q", json!(""))
+                .await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client
+                .autocomplete_application_command(5, None, 10, 7, json!({}), "q", json!(""))
+                .await,
+            Err(Error::InvalidChannelSettings)
+        ));
+        assert!(matches!(
+            client
+                .autocomplete_application_command(5, None, 10, 7, json!([]), "", json!(""))
+                .await,
+            Err(Error::InvalidName)
+        ));
+        assert!(matches!(
+            client
+                .autocomplete_application_command(
+                    5,
+                    None,
+                    10,
+                    7,
+                    json!([]),
+                    &"x".repeat(101),
+                    json!("")
+                )
+                .await,
+            Err(Error::InvalidName)
+        ));
+        assert!(fake.requests.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

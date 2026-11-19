@@ -27,6 +27,9 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     private var friendOverrides: [Snowflake: UInt64] = [:]
     private var removedFriends: Set<Snowflake> = []
     private var groupDMs: [PrivateChannel] = []
+    /// Mutations layered over the seeded direct messages, so a rename or a recipient change
+    /// is visible on the seeded group as well as on a created one.
+    private var dmOverrides: [Snowflake: PrivateChannel] = [:]
     /// Guilds created from a template, appended to the seeded rail so a create is observable.
     private var createdGuilds: [Guild] = []
     private var presenceOverride: PresenceStatus?
@@ -225,14 +228,23 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     }
     private var threadNames: [Snowflake: String] = [:]
     private var threadArchives: [Snowflake: Bool] = [:]
+    /// Forum tags applied to one post, layered over the seeded assignment.
+    private var threadTags: [Snowflake: [Snowflake]] = [:]
     private func mockThreads(guild: Snowflake, parent: Snowflake) -> [Channel] {
         guard (world.channels[guild] ?? []).contains(where: { $0.id == parent && ($0.kind.isMessageable || $0.kind == .forum) }) else { return [] }
         let baseline = [(UInt64(0x8000000000000000), "example-thread", ThreadChannelKind.public, false),
                 (UInt64(0x7000000000000000), "archived-discussion", .public, true),
-                (UInt64(0x6000000000000000), "joined-private-discussion", .private, true)].map { mask, name, kind, archived in
+                (UInt64(0x6000000000000000), "joined-private-discussion", .private, true)].enumerated().map { index, entry in
+            let (mask, name, kind, archived) = entry
             let id = parent ^ mask
+            // A forum post carries the tags the mock's forum declares, so the filter chips
+            // have something to narrow. The third post stays untagged.
+            let tags: [Snowflake] = (world.channels[guild] ?? []).contains { $0.id == parent && $0.kind == .forum }
+                ? (index == 0 ? [1] : index == 1 ? [2] : [])
+                : []
             return Channel(id: id, guildID: guild, name: threadNames[id] ?? name, kind: .text, parentID: parent, position: 0,
-                           threadKind: kind, threadArchived: threadArchives[id] ?? archived)
+                           threadKind: kind, threadArchived: threadArchives[id] ?? archived,
+                           appliedTags: threadTags[id] ?? tags)
         }
         return (baseline + createdThreads.values.filter { $0.guildID == guild && $0.parentID == parent }.sorted { $0.id < $1.id }).map { channel in
             var channel = channel
@@ -334,7 +346,7 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         #if DEBUG
         if MockStress.enabled { return [PrivateChannel(id: MockStress.channelID, recipients: [], name: "Synthetic stress")] }
         #endif
-        return world.dms + groupDMs
+        return (world.dms + groupDMs).map { dmOverrides[$0.id] ?? $0 }
     }
 
     public func members(guild: Snowflake) async throws -> [Member] {
@@ -528,24 +540,31 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         groupDMs.append(channel)
         return channel
     }
+    /// The current state of one direct message, seeded or created, with any mutation applied.
+    private func currentDM(_ channel: Snowflake) -> PrivateChannel? {
+        dmOverrides[channel] ?? (world.dms + groupDMs).first { $0.id == channel }
+    }
     public func editGroupDM(channel: Snowflake, name: String?, clearName: Bool, icon: String?, clearIcon: Bool) async throws -> PrivateChannel {
         try await delay()
-        guard let index = groupDMs.firstIndex(where: { $0.id == channel }) else { throw DiscordServiceError.unknownChannel }
-        if clearName { groupDMs[index].name = nil }
-        if let name { groupDMs[index].name = name }
-        return groupDMs[index]
+        guard var dm = currentDM(channel) else { throw DiscordServiceError.unknownChannel }
+        if clearName { dm.name = nil }
+        if let name { dm.name = name }
+        dmOverrides[channel] = dm
+        return dm
     }
     public func addGroupRecipient(channel: Snowflake, user: Snowflake) async throws {
         try await delay()
-        guard let index = groupDMs.firstIndex(where: { $0.id == channel }),
+        guard var dm = currentDM(channel),
               let known = world.users.first(where: { $0.id == user }),
-              !groupDMs[index].recipients.contains(where: { $0.id == user }) else { throw DiscordServiceError.unknownChannel }
-        groupDMs[index].recipients.append(known)
+              !dm.recipients.contains(where: { $0.id == user }) else { throw DiscordServiceError.unknownChannel }
+        dm.recipients.append(known)
+        dmOverrides[channel] = dm
     }
     public func removeGroupRecipient(channel: Snowflake, user: Snowflake) async throws {
         try await delay()
-        guard let index = groupDMs.firstIndex(where: { $0.id == channel }) else { throw DiscordServiceError.unknownChannel }
-        groupDMs[index].recipients.removeAll { $0.id == user }
+        guard var dm = currentDM(channel) else { throw DiscordServiceError.unknownChannel }
+        dm.recipients.removeAll { $0.id == user }
+        dmOverrides[channel] = dm
     }
     public func leaveChannel(_ channel: Snowflake) async throws {
         try await delay()
@@ -1226,6 +1245,41 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         lastCommandInvocation = CommandInvocation(command: seeded, guild: guild, channel: channel, options: options)
         return "{\"type\":4,\"data\":{\"content\":\"\(seeded.name)\"}}"
     }
+
+    /// The suggestions the mock answers an autocomplete request with, filtered by the
+    /// focused text. A test can read `lastAutocomplete` to see what was asked.
+    static let mockAutocompleteChoices = ["alpha", "beta", "gamma", "delta"]
+
+    public func autocompleteApplicationCommand(_ command: ApplicationCommand, guild: Snowflake?, channel: Snowflake,
+                                               options: [CommandOptionValue], focused: String,
+                                               value: String) async throws -> [CommandChoice] {
+        try await delay()
+        guard channel != 0 else { throw DiscordServiceError.unknownChannel }
+        guard !failCommands else { throw DiscordServiceError.sendFailed("commands unavailable") }
+        guard !focused.isEmpty else { throw DiscordServiceError.sendFailed("no focused option") }
+        guard Self.mockCommands.contains(where: { $0.id == command.id }) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        lastAutocomplete = AutocompleteRequest(command: command.id, guild: guild, channel: channel,
+                                               options: options, focused: focused, value: value)
+        let query = value.lowercased()
+        return Self.mockAutocompleteChoices
+            .filter { query.isEmpty || $0.hasPrefix(query) }
+            .map { CommandChoice(name: $0.capitalized, value: $0) }
+    }
+
+    /// One autocomplete request the mock answered.
+    public struct AutocompleteRequest: Equatable, Sendable {
+        public var command: Snowflake
+        public var guild: Snowflake?
+        public var channel: Snowflake
+        public var options: [CommandOptionValue]
+        public var focused: String
+        public var value: String
+    }
+
+    /// The last autocomplete request the mock answered, so a test can observe it.
+    public private(set) var lastAutocomplete: AutocompleteRequest?
 
     /// The last component interaction the mock accepted, so a test can observe it.
     public private(set) var lastComponentInteraction: ComponentInteraction?

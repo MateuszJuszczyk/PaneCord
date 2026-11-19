@@ -109,9 +109,9 @@ final class SlashCommandModel {
 /// The values a slash-command form collects, one field per required option.
 @MainActor @Observable
 final class SlashCommandForm: Identifiable {
-    /// How one option is collected: a choice list is a picker, a boolean a toggle and
-    /// everything else free text.
-    enum Control: Hashable, Sendable { case text, toggle, picker }
+    /// How one option is collected: a choice list is a picker, a boolean a toggle, an
+    /// autocompleted option a text field with suggestions, and everything else free text.
+    enum Control: Hashable, Sendable { case text, toggle, picker, autocomplete }
 
     struct Field: Identifiable, Hashable, Sendable {
         let option: CommandOption
@@ -123,6 +123,7 @@ final class SlashCommandForm: Identifiable {
 
         var control: Control {
             if !option.choices.isEmpty { return .picker }
+            if option.isAutocompletable { return .autocomplete }
             return option.kind == .boolean ? .toggle : .text
         }
 
@@ -131,7 +132,7 @@ final class SlashCommandForm: Identifiable {
             switch control {
             case .toggle: return flag ? "true" : "false"
             case .picker: return selection.isEmpty ? option.choices.first?.value : selection
-            case .text:
+            case .text, .autocomplete:
                 let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 return trimmed.isEmpty ? nil : trimmed
             }

@@ -12,6 +12,12 @@ import Observation
     private(set) var loading = false
     private(set) var creating = false
     private(set) var created: Channel?
+    private(set) var filter = ForumTagFilter()
+    /// The posts the tag filter lets through. `list.threads` stays the full page.
+    var visibleThreads: [Channel] { filter.apply(list.threads) }
+    var isFiltering: Bool { filter.isActive }
+    func toggleTag(_ tag: Snowflake) { filter.toggle(tag) }
+    func clearTags() { filter.clear() }
     init(parent: Channel, service: any DiscordClientService) {
         self.parent = parent; self.service = service
         list = ThreadListModel(service: service, guild: parent.guildID, parent: parent.id)
@@ -27,6 +33,7 @@ import Observation
             guard ticket == id, loadTicket == loadID else { return }
             guard d.channel == parent.id, d.guild == parent.guildID else { throw DiscordServiceError.unknownChannel }
             details = d
+            filter.prune(available: d.tags)
             await list.reload(kind)
         } catch {
             guard ticket == id, loadTicket == loadID else { return }

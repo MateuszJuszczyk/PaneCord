@@ -124,7 +124,7 @@ private struct BareActivityService: DiscordClientService {
 
     @Test func modelLoadsTheApplicationListOnceAndClearsTheError() async throws {
         let mock = MockDiscordClient()
-        let model = AppModel(service: mock)
+        let model = AppModel(service: mock, persistsAppearance: false)
 
         await model.loadDetectableApplications()
         #expect(model.detectableApplications.count == 3)
@@ -142,7 +142,7 @@ private struct BareActivityService: DiscordClientService {
 
     @Test func modelLaunchReturnsTheInviteAndClearsTheError() async throws {
         let mock = MockDiscordClient()
-        let model = AppModel(service: mock)
+        let model = AppModel(service: mock, persistsAppearance: false)
         let channel = try await firstChannel(mock)
         let application = try #require(try await mock.detectableApplications().first)
 
@@ -154,7 +154,7 @@ private struct BareActivityService: DiscordClientService {
 
     @Test func modelRejectsBadLimitsBeforeCallingTheService() async throws {
         let mock = MockDiscordClient()
-        let model = AppModel(service: mock)
+        let model = AppModel(service: mock, persistsAppearance: false)
         let channel = try await firstChannel(mock)
         let application = try #require(try await mock.detectableApplications().first)
 
@@ -167,7 +167,7 @@ private struct BareActivityService: DiscordClientService {
 
     @Test func modelRejectsAZeroChannel() async throws {
         let mock = MockDiscordClient()
-        let model = AppModel(service: mock)
+        let model = AppModel(service: mock, persistsAppearance: false)
 
         let invite = await model.launchActivity(1, channel: 0)
         #expect(invite == nil)

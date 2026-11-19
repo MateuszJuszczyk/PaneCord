@@ -98,6 +98,9 @@ pub struct Channel {
     pub rate_limit_per_user: u32,
     #[serde(default)]
     pub recipients: Vec<User>,
+    /// The forum tags applied to a post. Empty for every channel that is not a forum post.
+    #[serde(default)]
+    pub applied_tags: Vec<Snowflake>,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ChannelThreadMetadata {
@@ -590,6 +593,9 @@ pub struct CommandOption {
     pub options: Vec<CommandOption>,
     #[serde(default)]
     pub choices: Vec<CommandChoice>,
+    /// Whether the application answers autocomplete requests for this option.
+    #[serde(default)]
+    pub autocomplete: bool,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CommandChoice {
@@ -1738,6 +1744,21 @@ mod tests {
             serde_json::to_string(&minimal).unwrap(),
             r#"{"channel_id":"10","webhook_id":"20"}"#
         );
+    }
+
+    #[test]
+    fn a_forum_post_carries_its_applied_tags() {
+        let post: Channel = serde_json::from_str(
+            r#"{"id":"10","type":11,"name":"A post","guild_id":"5","parent_id":"7","applied_tags":["1","2"]}"#,
+        )
+        .unwrap();
+        assert_eq!(post.applied_tags, vec![Snowflake(1), Snowflake(2)]);
+
+        // A channel without the key, and a plain text channel, both read as untagged.
+        let plain: Channel =
+            serde_json::from_str(r#"{"id":"11","type":0,"name":"general","guild_id":"5"}"#)
+                .unwrap();
+        assert!(plain.applied_tags.is_empty());
     }
 }
 

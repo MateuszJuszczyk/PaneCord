@@ -3339,6 +3339,55 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// Ask an application for autocomplete suggestions for one focused option.
+    /// `options_json` is a JSON array of the options already filled in; `value_json` is the
+    /// focused option's current text. The returned choices keep their JSON value as text.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn autocomplete_application_command(
+        &self,
+        application: u64,
+        guild: Option<u64>,
+        channel: u64,
+        command: u64,
+        options_json: String,
+        focused: String,
+        value_json: String,
+    ) -> Result<Vec<CommandChoiceView>, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        let options: serde_json::Value =
+            serde_json::from_str(&options_json).map_err(|_| CoreError::InvalidState {
+                message: "invalid command options".into(),
+            })?;
+        let value: serde_json::Value =
+            serde_json::from_str(&value_json).map_err(|_| CoreError::InvalidState {
+                message: "invalid autocomplete value".into(),
+            })?;
+        rt().spawn(async move {
+            rest.autocomplete_application_command(
+                application,
+                guild,
+                channel,
+                command,
+                options,
+                &focused,
+                value,
+            )
+            .await
+            .map(|choices| {
+                choices
+                    .into_iter()
+                    .map(|choice| CommandChoiceView {
+                        name: choice.name,
+                        value: command_choice_text(&choice.value),
+                    })
+                    .collect()
+            })
+            .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     /// One page of guild bans, newest first. `before` is the last user ID of the
     /// previous page.
     pub async fn guild_bans(
@@ -5003,6 +5052,8 @@ pub struct CommandOptionView {
     pub required: bool,
     pub options: Vec<CommandOptionView>,
     pub choices: Vec<CommandChoiceView>,
+    /// Whether the application answers autocomplete requests for this option.
+    pub autocomplete: bool,
 }
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct ApplicationCommandView {
@@ -5062,6 +5113,7 @@ fn project_command_option(value: pc_model::CommandOption) -> CommandOptionView {
                 value: command_choice_text(&choice.value),
             })
             .collect(),
+        autocomplete: value.autocomplete,
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
@@ -5573,6 +5625,8 @@ pub struct AccountChannel {
     /// Per-user send cooldown in seconds. Zero means slowmode is off.
     pub slowmode: u32,
     pub recipients: Vec<AccountUser>,
+    /// The forum tags applied to a post. Empty for every channel that is not a forum post.
+    pub applied_tags: Vec<u64>,
 }
 impl From<pc_model::Channel> for AccountChannel {
     fn from(v: pc_model::Channel) -> Self {
@@ -5588,6 +5642,7 @@ impl From<pc_model::Channel> for AccountChannel {
             topic: v.topic,
             slowmode: v.rate_limit_per_user,
             recipients: v.recipients.into_iter().map(Into::into).collect(),
+            applied_tags: v.applied_tags.into_iter().map(|t| t.0).collect(),
         }
     }
 }
@@ -5793,6 +5848,7 @@ fn project_account(snapshot: &pc_account::AccountSnapshot) -> AccountProjection 
                     .iter()
                     .filter_map(|id| snapshot.user(id).and_then(project_user))
                     .collect(),
+                applied_tags: Vec::new(),
             })
         })
         .collect();
@@ -6047,6 +6103,7 @@ mod tests {
             topic: None,
             rate_limit_per_user: 0,
             recipients: vec![user(2, "two")],
+            applied_tags: Vec::new(),
         });
         assert_eq!(payload["id"], 9);
         assert_eq!(payload["type"], 3);
@@ -10127,8 +10184,10 @@ mod tests {
                             value: "3".into(),
                         },
                     ],
+                    autocomplete: false,
                 }],
                 choices: vec![],
+                autocomplete: false,
             }],
             integration_types: vec![0],
             contexts: vec![0, 1],
@@ -10212,6 +10271,127 @@ mod tests {
                 "data":{"id":"7","type":1,"options":[]}
             })
         );
+    }
+    #[tokio::test]
+    async fn autocomplete_returns_the_choices_as_text() {
+        struct AutocompleteHttp {
+            requests: std::sync::Mutex<Vec<HttpRequest>>,
+        }
+        #[async_trait::async_trait]
+        impl HttpTransport for AutocompleteHttp {
+            async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+                self.requests.lock().unwrap().push(request);
+                Ok(HttpResponse {
+                    status: 200,
+                    headers: vec![],
+                    body: r#"{"type":8,"data":{"choices":[
+                        {"name":"alpha","value":"a"},
+                        {"name":"beta","value":2},
+                        {"name":"gamma","value":true}
+                    ]}}"#
+                        .as_bytes()
+                        .to_vec(),
+                })
+            }
+        }
+        let http = Arc::new(AutocompleteHttp {
+            requests: std::sync::Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+
+        let choices = client
+            .autocomplete_application_command(
+                5,
+                Some(3),
+                10,
+                7,
+                r#"[{"name":"target","value":"9"}]"#.into(),
+                "query".into(),
+                r#""al""#.into(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            choices,
+            vec![
+                CommandChoiceView {
+                    name: "alpha".into(),
+                    value: "a".into()
+                },
+                CommandChoiceView {
+                    name: "beta".into(),
+                    value: "2".into()
+                },
+                CommandChoiceView {
+                    name: "gamma".into(),
+                    value: "true".into()
+                },
+            ]
+        );
+
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].url, "https://discord.com/api/v9/interactions");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].body.as_ref().unwrap())
+                .unwrap(),
+            serde_json::json!({
+                "type":4,
+                "application_id":"5",
+                "guild_id":"3",
+                "channel_id":"10",
+                "data":{
+                    "id":"7",
+                    "type":1,
+                    "options":[{"name":"target","value":"9"}],
+                    "focused":{"name":"query","value":"al"}
+                }
+            })
+        );
+    }
+    #[tokio::test]
+    async fn autocomplete_rejects_malformed_json_before_the_transport() {
+        let (client, http) = application_command_client();
+        assert!(matches!(
+            client
+                .autocomplete_application_command(
+                    5,
+                    None,
+                    10,
+                    7,
+                    "not json".into(),
+                    "q".into(),
+                    "1".into()
+                )
+                .await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        assert!(matches!(
+            client
+                .autocomplete_application_command(
+                    5,
+                    None,
+                    10,
+                    7,
+                    "[]".into(),
+                    "q".into(),
+                    "not json".into()
+                )
+                .await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        assert!(http.requests.lock().unwrap().is_empty());
     }
     #[tokio::test]
     async fn application_command_rejections_never_reach_the_transport() {

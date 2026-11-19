@@ -1050,3 +1050,20 @@
 "activities.inviteHint" = "Teile diese Einladung, damit andere Mitglieder der Aktivität in diesem Kanal beitreten können.";
 "activities.invite.ageOutOfRange" = "Die Gültigkeitsdauer der Einladung muss zwischen 0 und 604800 Sekunden liegen.";
 "activities.invite.usesOutOfRange" = "Das Nutzungslimit der Einladung muss zwischen 0 und 100 liegen.";
+
+/* Group DM recipients */
+"chat.recipients.menuItem" = "Empfänger…";
+"chat.recipients.title" = "Gruppenempfänger";
+"chat.recipients.done" = "Fertig";
+"chat.recipients.nameSection" = "Gruppenname";
+"chat.recipients.nameField" = "Gruppenname";
+"chat.recipients.save" = "Speichern";
+"chat.recipients.saving" = "Wird gespeichert…";
+"chat.recipients.membersSection" = "Mitglieder (%lld)";
+"chat.recipients.empty" = "Diese Gruppe hat keine weiteren Mitglieder.";
+"chat.recipients.removeHelp" = "%@ aus der Gruppe entfernen";
+"chat.recipients.removeLabel" = "%@ entfernen";
+"chat.recipients.addSection" = "Empfänger hinzufügen";
+"chat.recipients.add" = "Empfänger hinzufügen";
+"chat.recipients.full" = "Eine Gruppe kann zehn Personen umfassen.";
+"chat.recipients.noCandidates" = "Alle Freunde sind bereits in dieser Gruppe.";

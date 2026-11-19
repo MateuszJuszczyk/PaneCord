@@ -90,15 +90,20 @@ public struct CommandOption: Identifiable, Hashable, Sendable {
     public var required: Bool
     public var options: [CommandOption]
     public var choices: [CommandChoice]
+    /// Whether the application answers autocomplete requests for this option. A fixed
+    /// choice list wins over autocomplete, because the form can render it without a call.
+    public var isAutocompletable: Bool
 
     public init(name: String, description: String, kind: Kind, required: Bool = false,
-                options: [CommandOption] = [], choices: [CommandChoice] = []) {
+                options: [CommandOption] = [], choices: [CommandChoice] = [],
+                isAutocompletable: Bool = false) {
         self.name = name
         self.description = description
         self.kind = kind
         self.required = required
         self.options = options
         self.choices = choices
+        self.isAutocompletable = isAutocompletable
     }
 }
 

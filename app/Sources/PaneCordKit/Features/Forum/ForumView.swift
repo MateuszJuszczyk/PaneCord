@@ -22,10 +22,11 @@ struct ForumView: View {
                 Text("Active").tag(ThreadListKind.active)
                 Text("Archived").tag(ThreadListKind.publicArchive)
             }.pickerStyle(.segmented).disabled(forum.creating)
+            if let details = forum.details, !details.tags.isEmpty { tagFilter(details.tags) }
             if composing { composer }
             if let error = forum.error ?? forum.list.error { Text(error).foregroundStyle(.secondary).textSelection(.enabled) }
             if forum.loading && forum.list.threads.isEmpty { ProgressView("Loading forum…") }
-            List(forum.list.threads) { post in
+            List(forum.visibleThreads) { post in
                 Button {
                     Task { await app.openThread(post, parent: forum.parent.id, guild: forum.parent.guildID) }
                 } label: {
@@ -33,8 +34,12 @@ struct ForumView: View {
                 }.buttonStyle(.plain).accessibilityHint("Open forum discussion")
             }
             .overlay {
-                if !forum.loading && forum.list.threads.isEmpty && forum.error == nil && forum.list.error == nil {
-                    ContentUnavailableView("No posts", systemImage: "text.bubble", description: Text("Start a discussion or check the archive."))
+                if !forum.loading && forum.visibleThreads.isEmpty && forum.error == nil && forum.list.error == nil {
+                    if forum.isFiltering {
+                        ContentUnavailableView("No matching posts", systemImage: "tag.slash", description: Text("No post carries the selected tags."))
+                    } else {
+                        ContentUnavailableView("No posts", systemImage: "text.bubble", description: Text("Start a discussion or check the archive."))
+                    }
                 }
             }
             if forum.list.canLoadMore { Button("Load more") { Task { await forum.list.load() } }.disabled(forum.list.loading) }
@@ -43,6 +48,35 @@ struct ForumView: View {
         .padding(20).surface(.content)
         .task(id: kind) { await forum.load(kind) }
         .onDisappear { forum.cancel() }
+    }
+    @ViewBuilder private func tagFilter(_ tags: [ForumTag]) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(tags) { tag in
+                    let on = forum.filter.selected.contains(tag.id)
+                    Button {
+                        forum.toggleTag(tag.id)
+                    } label: {
+                        Text(tag.name)
+                            .font(.caption)
+                            .padding(.horizontal, 9).padding(.vertical, 4)
+                            .background(on ? Color.accentColor.opacity(0.22) : Color.secondary.opacity(0.12), in: Capsule())
+                            .overlay(Capsule().strokeBorder(on ? Color.accentColor : Color.clear, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(tag.name)
+                    .accessibilityValue(on ? "Selected" : "Not selected")
+                    .accessibilityHint("Filters the post list by this tag")
+                }
+                if forum.isFiltering {
+                    Button("Clear") { forum.clearTags() }
+                        .buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
+                        .accessibilityHint("Shows every post again")
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Filter posts by tag")
     }
     @ViewBuilder private var composer: some View {
         if let post = forum.created {

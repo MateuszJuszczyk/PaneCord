@@ -1050,3 +1050,20 @@
 "activities.inviteHint" = "Share this invite so other members can join the activity in this channel.";
 "activities.invite.ageOutOfRange" = "The invite lifetime must be between 0 and 604800 seconds.";
 "activities.invite.usesOutOfRange" = "The invite use limit must be between 0 and 100.";
+
+/* Group DM recipients */
+"chat.recipients.menuItem" = "Recipients…";
+"chat.recipients.title" = "Group Recipients";
+"chat.recipients.done" = "Done";
+"chat.recipients.nameSection" = "Group name";
+"chat.recipients.nameField" = "Group name";
+"chat.recipients.save" = "Save";
+"chat.recipients.saving" = "Saving…";
+"chat.recipients.membersSection" = "Members (%lld)";
+"chat.recipients.empty" = "This group has no other members.";
+"chat.recipients.removeHelp" = "Remove %@ from the group";
+"chat.recipients.removeLabel" = "Remove %@";
+"chat.recipients.addSection" = "Add a recipient";
+"chat.recipients.add" = "Add Recipient";
+"chat.recipients.full" = "A group can hold ten people.";
+"chat.recipients.noCandidates" = "Every friend is already in this group.";

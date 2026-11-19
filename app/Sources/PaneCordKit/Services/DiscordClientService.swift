@@ -189,6 +189,8 @@ public protocol DiscordClientService: Sendable {
     func applicationCommands(guild: Snowflake?) async throws -> [ApplicationCommand]
     /// Invoke one command in a channel and return the interaction response body.
     func invokeApplicationCommand(_ command: ApplicationCommand, guild: Snowflake?, channel: Snowflake, options: [CommandOptionValue]) async throws -> String
+    /// Ask an application for autocomplete suggestions for one focused option.
+    func autocompleteApplicationCommand(_ command: ApplicationCommand, guild: Snowflake?, channel: Snowflake, options: [CommandOptionValue], focused: String, value: String) async throws -> [CommandChoice]
     /// Press a button or pick a select option on a message and return the interaction
     /// response body.
     func sendComponentInteraction(_ interaction: ComponentInteraction) async throws -> String
@@ -489,6 +491,7 @@ public extension DiscordClientService {
     func sendSoundboardSound(channel: Snowflake, sound: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func applicationCommands(guild: Snowflake?) async throws -> [ApplicationCommand] { throw MessageSearchError.notImplemented }
     func invokeApplicationCommand(_ command: ApplicationCommand, guild: Snowflake?, channel: Snowflake, options: [CommandOptionValue]) async throws -> String { throw MessageSearchError.notImplemented }
+    func autocompleteApplicationCommand(_ command: ApplicationCommand, guild: Snowflake?, channel: Snowflake, options: [CommandOptionValue], focused: String, value: String) async throws -> [CommandChoice] { throw MessageSearchError.notImplemented }
     func activeSessions() async throws -> [ActiveSession] { throw MessageSearchError.notImplemented }
     func revokeSession(_ session: String) async throws { throw MessageSearchError.notImplemented }
     func authorizedApplications() async throws -> [AuthorizedApplication] { throw MessageSearchError.notImplemented }

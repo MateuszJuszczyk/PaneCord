@@ -524,14 +524,18 @@ struct Composer: View {
             }
         }
         .sheet(item: $slashForm) { form in
-            SlashCommandFormView(form: form) { values in
+            SlashCommandFormView(form: form, submit: { values in
                 let body = await model.invokeApplicationCommand(form.command, guild: model.selectedChannel?.guildID,
                                                                 channel: channelID, options: values)
                 guard body != nil else { return model.commandError ?? LocalizedString.string("chat.composer.commandFailed") }
                 input.reset()
                 draft = ""
                 return nil
-            }
+            }, suggest: { focused, value in
+                await model.autocompleteApplicationCommand(form.command, guild: model.selectedChannel?.guildID,
+                                                           channel: channelID, options: form.values(),
+                                                           focused: focused, value: value)
+            })
         }
         .onChange(of: editState.generation) { input.reset(); if editState.message != nil { focused = true } }
         .onChange(of: replyState.generation) { if replyState.reply != nil { focused = true } }
@@ -999,6 +1003,7 @@ struct ChannelHeaderPill: View {
     @State private var confirmingLeave = false
     @State private var following: Channel?
     @State private var showingActivities = false
+    @State private var managingRecipients: GroupDMRecipientsTarget?
 
     var body: some View {
         ZStack(alignment: .leading) {
@@ -1020,6 +1025,9 @@ struct ChannelHeaderPill: View {
                     groupName = dm.name ?? ""
                     renamingGroup = true
                 }
+                Button(LocalizedString.string("chat.recipients.menuItem"), systemImage: "person.2.badge.gearshape") {
+                    managingRecipients = GroupDMRecipientsTarget(id: dm.id)
+                }
                 Button(LocalizedString.string("chat.header.leaveGroup"), systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
                     confirmingLeave = true
                 }
@@ -1035,6 +1043,7 @@ struct ChannelHeaderPill: View {
             }
         }
         .sheet(item: $following) { channel in FollowAnnouncementView(channel: channel) }
+        .sheet(item: $managingRecipients) { target in GroupDMRecipientsView(channel: target.id) }
         .sheet(isPresented: $showingActivities) {
             if let channel = model.selectedChannel { ActivitiesView(channel: channel.id) }
         }

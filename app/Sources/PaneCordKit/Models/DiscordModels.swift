@@ -265,11 +265,13 @@ public struct Channel: Identifiable, Hashable, Sendable {
     /// Per-user send cooldown in seconds. Zero means slowmode is off.
     public var slowmode: Int
     public var latestMessageID: Snowflake? = nil
-    public init(id: Snowflake, guildID: Snowflake, name: String, kind: ChannelKind, parentID: Snowflake? = nil, position: Int, topic: String? = nil, hasUnread: Bool = false, mentionCount: Int = 0, isNSFW: Bool = false, slowmode: Int = 0, threadKind: ThreadChannelKind? = nil, threadArchived: Bool? = nil) {
+    /// The forum tags applied to a post. Empty for every channel that is not a forum post.
+    public var appliedTags: [Snowflake] = []
+    public init(id: Snowflake, guildID: Snowflake, name: String, kind: ChannelKind, parentID: Snowflake? = nil, position: Int, topic: String? = nil, hasUnread: Bool = false, mentionCount: Int = 0, isNSFW: Bool = false, slowmode: Int = 0, threadKind: ThreadChannelKind? = nil, threadArchived: Bool? = nil, appliedTags: [Snowflake] = []) {
         self.threadKind = threadKind; self.threadArchived = threadArchived
         self.id = id; self.guildID = guildID; self.name = name; self.kind = kind; self.parentID = parentID
         self.position = position; self.topic = topic; self.hasUnread = hasUnread; self.mentionCount = mentionCount
-        self.isNSFW = isNSFW; self.slowmode = slowmode
+        self.isNSFW = isNSFW; self.slowmode = slowmode; self.appliedTags = appliedTags
     }
 }
 
