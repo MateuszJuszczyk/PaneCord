@@ -87,13 +87,9 @@
 "settings.voice.reset" = "Przywróć domyślne";
 
 /* Voice call panel */
-<<<<<<< HEAD
-"voice.camera.sent" = "Kamera jest wysyłana. Wideo od innych osób nie jest jeszcze wyświetlane.";
 "voice.screen.sent" = "Ekran jest wysyłany. Udostępnione ekrany innych osób pojawiają się jako kafelki wideo.";
-=======
 "voice.camera.sent" = "Kamera jest wysyłana.";
 "voice.video.decodeFailed" = "Nie udało się zdekodować wideo innej osoby.";
->>>>>>> t3/decode-remote-video
 
 /* Chat: shared controls */
 "chat.common.cancel" = "Anuluj";

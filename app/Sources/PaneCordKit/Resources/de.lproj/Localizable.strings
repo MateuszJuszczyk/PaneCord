@@ -103,7 +103,9 @@
 "settings.voice.reset" = "Auf Standard zurücksetzen";
 
 /* Voice call panel */
-"voice.camera.sent" = "Die Kamera wird gesendet. Videos anderer Teilnehmer werden noch nicht angezeigt.";
+"voice.camera.sent" = "Die Kamera wird gesendet.";
+"voice.screen.sent" = "Der Bildschirm wird gesendet. Freigaben anderer Teilnehmer erscheinen als Videokacheln.";
+"voice.video.decodeFailed" = "Das Video eines anderen Teilnehmers konnte nicht dekodiert werden.";
 
 /* Chat: shared controls */
 "chat.common.cancel" = "Abbrechen";

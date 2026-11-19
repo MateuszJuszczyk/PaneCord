@@ -919,7 +919,8 @@ private let localizedKeys = settingsKeys + chatKeys + sidebarKeys + membersKeys
 struct LocalizationTests {
     /// The catalog has to reach the resource bundle, not just the source tree.
     @Test func catalogIsBundledAndParses() throws {
-        let url = try #require(LocalizedString.bundle.url(forResource: "Localizable", withExtension: "strings"))
+        let root = try #require(LocalizedString.sourceCatalog.resourceURL)
+        let url = root.appendingPathComponent("Localizable.strings")
         let data = try Data(contentsOf: url)
         let parsed = try PropertyListSerialization.propertyList(from: data, options: [], format: nil)
         let entries = try #require(parsed as? [String: String])

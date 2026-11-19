@@ -132,7 +132,7 @@ struct LocalizationCatalog {
     }
 
     static func english() throws -> [String: String] {
-        try parse("Localizable.strings")
+        try parse("en.lproj/Localizable.strings")
     }
 
     func catalog() throws -> [String: String] {
