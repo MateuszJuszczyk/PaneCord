@@ -38,6 +38,30 @@ impl fmt::Debug for TransportKey {
     }
 }
 
+/// The region a voice endpoint names, taken from its first host label with the
+/// trailing digits removed: `croatia1234.discord.gg` is `croatia` and
+/// `us-east1234.discord.gg` is `us-east`. A scheme, a port and a path are
+/// tolerated because the gateway sends a bare host but a handshake may not. An
+/// endpoint with no usable label has no region.
+pub fn voice_region(endpoint: &str) -> Option<String> {
+    let host = endpoint
+        .split_once("://")
+        .map_or(endpoint, |(_, rest)| rest)
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or_default();
+    let host = host.rsplit_once(':').map_or(host, |(head, tail)| {
+        if tail.chars().all(|c| c.is_ascii_digit()) {
+            head
+        } else {
+            host
+        }
+    });
+    let label = host.split('.').next().unwrap_or_default();
+    let region = label.trim_end_matches(|c: char| c.is_ascii_digit());
+    (!region.is_empty()).then(|| region.to_owned())
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Target {
     pub guild: u64,
@@ -741,6 +765,32 @@ impl VoiceMachine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_voice_endpoint_names_its_region() {
+        assert_eq!(
+            voice_region("croatia1234.discord.gg").as_deref(),
+            Some("croatia")
+        );
+        assert_eq!(
+            voice_region("us-east1234.discord.gg").as_deref(),
+            Some("us-east")
+        );
+        assert_eq!(
+            voice_region("sydney9.discord.media").as_deref(),
+            Some("sydney")
+        );
+        // A scheme, a port and a path are tolerated.
+        assert_eq!(
+            voice_region("wss://rotterdam42.discord.gg:443/voice").as_deref(),
+            Some("rotterdam")
+        );
+        // A label that is all digits has no region, and neither has an empty host.
+        assert_eq!(voice_region("1234.discord.gg"), None);
+        assert_eq!(voice_region(""), None);
+        assert_eq!(voice_region("://"), None);
+        // A host with no digits keeps its whole label.
+        assert_eq!(voice_region("example").as_deref(), Some("example"));
+    }
     fn target(stage: bool) -> Target {
         Target {
             guild: 1,

@@ -189,6 +189,9 @@ extension VideoDecoder: VideoFrameDecoding {}
     private(set) var channel: UInt64?
     private(set) var channelName = ""
     private(set) var phase = "idle"
+    /// The region the voice server named for this call, e.g. `croatia`. Nil while the
+    /// handshake is still in flight and for an endpoint with no usable label.
+    private(set) var region: String?
     private(set) var error: String?
     private(set) var muted = false
     private(set) var deafened = false
@@ -314,6 +317,7 @@ extension VideoDecoder: VideoFrameDecoding {}
                     let state = await service.voiceState()
                     guard ticket == id, !Task.isCancelled else { return }
                     phase = state.phase; muted = state.muted; deafened = state.deafened
+                    region = state.region
                     if let message = state.error { fail(message); return }
                     if state.channel == nil { stop(sendLeave: false); return }
                     if state.phase == "connected" || state.phase == "ready" {
@@ -399,7 +403,7 @@ extension VideoDecoder: VideoFrameDecoding {}
         cameraPath.stop(); screenPath.stop()
         stopVideoReception()
         voiceGeneration = nil
-        audio?.stop(); audio = nil; channel = nil; guild = nil; phase = "idle"
+        audio?.stop(); audio = nil; channel = nil; guild = nil; phase = "idle"; region = nil
         refreshParticipants()
         if sendLeave, let service {
             let previous = leaveTask

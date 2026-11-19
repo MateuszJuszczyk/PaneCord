@@ -137,6 +137,8 @@
 "voice.screen.sent" = "Ekran jest wysyłany. Udostępnione ekrany innych osób pojawiają się jako kafelki wideo.";
 "voice.camera.sent" = "Kamera jest wysyłana.";
 "voice.video.decodeFailed" = "Nie udało się zdekodować wideo innej osoby.";
+"voice.region" = "Region serwera: %@";
+"voice.regionUnknown" = "Region serwera nieznany";
 
 /* Chat: shared controls */
 "chat.common.cancel" = "Anuluj";

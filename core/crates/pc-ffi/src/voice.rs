@@ -14,6 +14,9 @@ pub struct VoiceSnapshot {
     pub muted: bool,
     pub deafened: bool,
     pub error: Option<String>,
+    /// The region the voice server named, derived from its endpoint host. Empty
+    /// until the call connects, and empty for an endpoint with no usable label.
+    pub region: Option<String>,
     pub video: VoiceVideoState,
 }
 /// Video signalling for the current call. `ready` means the video SSRC has been
@@ -67,6 +70,9 @@ struct State {
     /// Video receive path for the current call. Nothing attaches one yet: the
     /// live runtime owns no video socket or transport key.
     video_receive: Option<VideoReceiver>,
+    /// The region of the connected voice server, learned from the endpoint the
+    /// gateway handed over. Cleared with the rest of the call.
+    region: Option<String>,
     muted: bool,
     deafened: bool,
     /// Whether the screen is being shared. It rides the same voice state update as
@@ -165,6 +171,7 @@ impl VoiceCoordinator {
         s.video = None;
         s.video_transport = None;
         s.video_receive = None;
+        s.region = None;
         // A new call starts with no screen share, whatever the last one was doing.
         s.streaming = false;
         s.error = None;
@@ -251,6 +258,7 @@ impl VoiceCoordinator {
                         .and_then(|v| v.as_str())
                         .filter(|v| !v.is_empty()),
                 ) {
+                    s.region = pc_voice::voice_region(endpoint);
                     s.server = Some((endpoint.to_owned(), pc_voice::Secret::new(token)));
                 }
             }
@@ -325,6 +333,7 @@ impl VoiceCoordinator {
             .into(),
             muted: s.muted,
             deafened: s.deafened,
+            region: s.region.clone(),
             video: video_state(s.video),
             error: s.error.clone().or_else(|| {
                 s.runtime.as_ref().and_then(|r| {
@@ -813,6 +822,49 @@ mod tests {
             false,
         );
         assert_eq!(c.snapshot().phase, "idle");
+        c.reset();
+    }
+    #[test]
+    fn the_handshake_names_the_region_and_a_new_call_forgets_it() {
+        // The handshake is one-shot per call, so each endpoint needs its own call.
+        let region = |endpoint: &str| {
+            let c = Arc::new(VoiceCoordinator::default());
+            assert_eq!(c.snapshot().region, None);
+            c.join(Some(1), 2, 3);
+            c.dispatch_inner(
+                "VOICE_STATE_UPDATE",
+                &json!({"guild_id":"1","channel_id":"2","user_id":"3","session_id":"session"}),
+                false,
+            );
+            c.dispatch_inner(
+                "VOICE_SERVER_UPDATE",
+                &json!({"guild_id":"1","endpoint":endpoint,"token":"secret"}),
+                false,
+            );
+            let region = c.snapshot().region;
+            c.reset();
+            assert_eq!(c.snapshot().region, None);
+            region
+        };
+        assert_eq!(region("croatia1234.discord.gg").as_deref(), Some("croatia"));
+        assert_eq!(region("us-east1234.discord.gg").as_deref(), Some("us-east"));
+        // An endpoint with no usable label names no region rather than an empty one.
+        assert_eq!(region("1234.discord.gg"), None);
+        // A payload naming another guild never reaches the handshake at all.
+        let c = Arc::new(VoiceCoordinator::default());
+        c.join(Some(1), 2, 3);
+        c.dispatch_inner(
+            "VOICE_STATE_UPDATE",
+            &json!({"guild_id":"1","channel_id":"2","user_id":"3","session_id":"session"}),
+            false,
+        );
+        c.dispatch_inner(
+            "VOICE_SERVER_UPDATE",
+            &json!({"guild_id":"9","endpoint":"sydney9.discord.gg","token":"secret"}),
+            false,
+        );
+        assert_eq!(c.snapshot().region, None);
+        assert!(!c.state.lock().unwrap().connecting);
         c.reset();
     }
     #[test]

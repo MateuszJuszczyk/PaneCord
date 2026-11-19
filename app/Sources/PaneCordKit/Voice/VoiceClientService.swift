@@ -9,6 +9,9 @@ struct VoiceSessionState: Sendable, Equatable {
     var muted: Bool
     var deafened: Bool
     var error: String?
+    /// The region the voice server named, derived from its endpoint host. Nil until the
+    /// handshake arrives, and nil for an endpoint with no usable label.
+    var region: String? = nil
 }
 
 /// One encoded video frame from a remote speaker. The bytes are the H.264 frame the core
@@ -68,7 +71,8 @@ extension CoreDiscordClient: VoiceClientService {
     func voiceState() async -> VoiceSessionState {
         let state = client.voiceSnapshot()
         return VoiceSessionState(generation: state.generation, guild: state.guild, channel: state.channel,
-                                 phase: state.phase, muted: state.muted, deafened: state.deafened, error: state.error)
+                                 phase: state.phase, muted: state.muted, deafened: state.deafened,
+                                 error: state.error, region: state.region)
     }
     func submitVoicePCM(generation: UInt64, samples: [Int16]) async throws {
         try client.submitVoicePcm(generation: generation, samples: samples)

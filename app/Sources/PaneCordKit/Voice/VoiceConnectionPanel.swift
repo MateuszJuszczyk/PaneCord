@@ -31,7 +31,16 @@ struct VoiceConnectionPanel: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(voice.isActive ? voice.channelName : "Voice disconnected")
                             .font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                        Text(status(voice.phase)).font(.system(size: 11)).foregroundStyle(.secondary)
+                        HStack(spacing: 4) {
+                            Text(status(voice.phase)).font(.system(size: 11)).foregroundStyle(.secondary)
+                            if voice.isActive, let region = voice.region {
+                                Text("·").font(.system(size: 11)).foregroundStyle(.secondary)
+                                Text(LocalizedString.string("voice.region", region))
+                                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .help(LocalizedString.string("voice.region", region))
+                            }
+                        }
                     }
                     Spacer(minLength: 0)
                     if voice.isActive {

@@ -519,6 +519,12 @@ The interaction response body is classified by `InteractionResponse.parse` and r
 
 `pc_account::VoiceState` gained `speaking` and `speaking_soundboard`, filled from the gateway's `SPEAKING` event: bit 0 of the bitfield sets the microphone flag, bit 1 the soundboard flag, and a zero payload clears both. The event carries no channel, so it only refreshes an existing record and never creates one. A voice state update that moves a user to another channel clears both flags, because a stale indicator on a user who left is wrong, and leaving voice drops the entry with the flags. `VoiceStateView` carries both fields.
 
+### Voice region (2026-11-18)
+
+`pc_voice::voice_region(endpoint)` turns the endpoint the gateway hands over into the region it names: the first host label with its trailing digits removed, so `croatia1234.discord.gg` is `croatia` and `us-east1234.discord.gg` is `us-east`. A scheme, a port and a path are tolerated, and a label that is all digits or an empty host names no region rather than an empty string.
+
+`VoiceCoordinator` derives it in the `VOICE_SERVER_UPDATE` arm, so it is known as soon as the handshake arrives rather than only once the socket connects, and `clear` drops it with the rest of the call. `VoiceSnapshot` carries it as `region: Option<String>`; `VoiceSessionState` and `VoiceController` mirror it, and `stop()` resets it to nil. `VoiceConnectionPanel` appends it to the status line as `Region: croatia` when the call is active and the region is known. The derivation and the handshake are covered by tests; the panel has not been checked visually, and nothing here was verified against a live account.
+
 The app reads them: `VoiceParticipant` carries `speaking` and `speakingSoundboard`, projected from `VoiceStateView` through a static mapper. `VoiceConnectionPanel` rings a speaking participant's name in the accent colour and marks a soundboard sound with its own accent icon; both indicators are drawn outside the row's bounds, so a row keeps its height as people start and stop talking. `VoiceController` polls the roster once a second while a call is live so the indicator follows the gateway, and cancels that timer in `stop()`. The `pc-account` tests cover the bit mapping, the zero payload, the event for a user without a voice state, the payload without a user id, the channel move and the leave; nothing here was verified against a live account, and the panel has not been checked visually.
 
 ### Announcement channels (2026-11-18)

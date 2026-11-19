@@ -153,6 +153,8 @@
 "voice.camera.sent" = "Die Kamera wird gesendet.";
 "voice.screen.sent" = "Der Bildschirm wird gesendet. Freigaben anderer Teilnehmer erscheinen als Videokacheln.";
 "voice.video.decodeFailed" = "Das Video eines anderen Teilnehmers konnte nicht dekodiert werden.";
+"voice.region" = "Serverregion: %@";
+"voice.regionUnknown" = "Serverregion unbekannt";
 
 /* Chat: shared controls */
 "chat.common.cancel" = "Abbrechen";

@@ -153,6 +153,8 @@
 "voice.screen.sent" = "Screen is sent. Other people's shares appear as video tiles.";
 "voice.camera.sent" = "Camera is sent.";
 "voice.video.decodeFailed" = "Video from another participant could not be decoded.";
+"voice.region" = "Region: %@";
+"voice.regionUnknown" = "Region unknown";
 
 /* Chat: shared controls */
 "chat.common.cancel" = "Cancel";

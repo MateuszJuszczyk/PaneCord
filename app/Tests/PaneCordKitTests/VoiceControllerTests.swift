@@ -7,8 +7,11 @@ private actor FakeVoiceService: VoiceClientService {
     var leaves = 0
     var submitted = 0
     var state = VoiceSessionState(generation: 1, guild: nil, channel: nil, phase: "idle", muted: false, deafened: false)
+    var region: String?
+    func setRegion(_ value: String?) { region = value }
     func joinVoice(guild: UInt64, channel: UInt64) async throws {
         joins += 1; state.guild = guild; state.channel = channel; state.phase = "connected"
+        state.region = region
     }
     func leaveVoice() async { leaves += 1; state.channel = nil; state.phase = "idle" }
     func setVoiceControls(muted: Bool, deafened: Bool) async throws { state.muted = muted; state.deafened = deafened }
@@ -58,6 +61,28 @@ private actor VoicePermissionGate {
         #expect(await service.joins == 0)
         #expect(audio.starts == 0)
         #expect(!controller.isActive)
+    }
+
+    @Test func theCallSurfacesTheRegionAndForgetsItOnDisconnect() async throws {
+        let service = FakeVoiceService(), audio = FakeVoiceAudio()
+        await service.setRegion("croatia")
+        let controller = VoiceController(service: service, permission: { true }, makeAudio: { _ in audio })
+        #expect(controller.region == nil)
+        controller.join(guild: 1, channel: 2, name: "General")
+        for _ in 0..<100 where controller.region == nil { try await Task.sleep(for: .milliseconds(2)) }
+        #expect(controller.region == "croatia")
+        controller.stop()
+        #expect(controller.region == nil)
+    }
+
+    @Test func aCallWithoutARegionReportsNone() async throws {
+        let service = FakeVoiceService(), audio = FakeVoiceAudio()
+        let controller = VoiceController(service: service, permission: { true }, makeAudio: { _ in audio })
+        controller.join(guild: 1, channel: 2, name: "General")
+        for _ in 0..<100 where audio.starts == 0 { try await Task.sleep(for: .milliseconds(2)) }
+        #expect(controller.isActive)
+        #expect(controller.region == nil)
+        controller.stop()
     }
 
     @Test func readyCallStartsAudioAndDisconnectStopsIt() async throws {
