@@ -47,6 +47,20 @@ public enum AccountStatus: String, Sendable, CaseIterable, Identifiable {
     }
 }
 
+/// Who may send the account a direct message. Discord stores this as one object, so
+/// the three toggles travel together.
+public struct FriendSourceFlags: Equatable, Sendable {
+    public var all: Bool
+    public var mutualGuilds: Bool
+    public var mutualFriends: Bool
+
+    public init(all: Bool = false, mutualGuilds: Bool = false, mutualFriends: Bool = false) {
+        self.all = all
+        self.mutualGuilds = mutualGuilds
+        self.mutualFriends = mutualFriends
+    }
+}
+
 /// One account settings update. Only the supplied fields change, which keeps the FFI
 /// patch type out of the protocol.
 public struct AccountSettingsPatch: Equatable, Sendable {
@@ -61,11 +75,37 @@ public struct AccountSettingsPatch: Equatable, Sendable {
     public var renderEmbeds: Bool?
     public var gifAutoPlay: Bool?
     public var animateEmoji: Bool?
+    /// 0 disabled, 1 members without roles, 2 all members.
+    public var explicitContentFilter: UInt8?
+    public var friendSourceFlags: FriendSourceFlags?
+    public var defaultGuildsRestricted: Bool?
+    /// The guilds whose members cannot DM the account.
+    public var restrictedGuilds: [Snowflake]?
+    public var allowAccessibilityDetection: Bool?
+    public var detectPlatformAccounts: Bool?
+    public var passwordless: Bool?
+    public var contactSyncEnabled: Bool?
+    public var activityJoiningRestricted: Bool?
+    public var viewNsfwGuilds: Bool?
+    public var viewNsfwCommands: Bool?
+    public var developerMode: Bool?
+    public var disableGamesTab: Bool?
+    public var enableTtsCommand: Bool?
+    public var streamNotificationsEnabled: Bool?
+    public var showCurrentGame: Bool?
 
     public init(status: AccountStatus? = nil, customStatusText: String? = nil, customStatusEmoji: String? = nil,
                 clearCustomStatus: Bool = false, theme: String? = nil, locale: String? = nil,
                 messageDisplayCompact: Bool? = nil, inlineAttachmentMedia: Bool? = nil,
-                renderEmbeds: Bool? = nil, gifAutoPlay: Bool? = nil, animateEmoji: Bool? = nil) {
+                renderEmbeds: Bool? = nil, gifAutoPlay: Bool? = nil, animateEmoji: Bool? = nil,
+                explicitContentFilter: UInt8? = nil, friendSourceFlags: FriendSourceFlags? = nil,
+                defaultGuildsRestricted: Bool? = nil, restrictedGuilds: [Snowflake]? = nil,
+                allowAccessibilityDetection: Bool? = nil, detectPlatformAccounts: Bool? = nil,
+                passwordless: Bool? = nil, contactSyncEnabled: Bool? = nil,
+                activityJoiningRestricted: Bool? = nil, viewNsfwGuilds: Bool? = nil,
+                viewNsfwCommands: Bool? = nil, developerMode: Bool? = nil,
+                disableGamesTab: Bool? = nil, enableTtsCommand: Bool? = nil,
+                streamNotificationsEnabled: Bool? = nil, showCurrentGame: Bool? = nil) {
         self.status = status
         self.customStatusText = customStatusText
         self.customStatusEmoji = customStatusEmoji
@@ -77,6 +117,22 @@ public struct AccountSettingsPatch: Equatable, Sendable {
         self.renderEmbeds = renderEmbeds
         self.gifAutoPlay = gifAutoPlay
         self.animateEmoji = animateEmoji
+        self.explicitContentFilter = explicitContentFilter
+        self.friendSourceFlags = friendSourceFlags
+        self.defaultGuildsRestricted = defaultGuildsRestricted
+        self.restrictedGuilds = restrictedGuilds
+        self.allowAccessibilityDetection = allowAccessibilityDetection
+        self.detectPlatformAccounts = detectPlatformAccounts
+        self.passwordless = passwordless
+        self.contactSyncEnabled = contactSyncEnabled
+        self.activityJoiningRestricted = activityJoiningRestricted
+        self.viewNsfwGuilds = viewNsfwGuilds
+        self.viewNsfwCommands = viewNsfwCommands
+        self.developerMode = developerMode
+        self.disableGamesTab = disableGamesTab
+        self.enableTtsCommand = enableTtsCommand
+        self.streamNotificationsEnabled = streamNotificationsEnabled
+        self.showCurrentGame = showCurrentGame
     }
 
     /// True when the patch would change nothing, which the core rejects.
@@ -84,6 +140,12 @@ public struct AccountSettingsPatch: Equatable, Sendable {
         status == nil && customStatusText == nil && customStatusEmoji == nil && !clearCustomStatus
             && theme == nil && locale == nil && messageDisplayCompact == nil
             && inlineAttachmentMedia == nil && renderEmbeds == nil && gifAutoPlay == nil && animateEmoji == nil
+            && explicitContentFilter == nil && friendSourceFlags == nil && defaultGuildsRestricted == nil
+            && restrictedGuilds == nil && allowAccessibilityDetection == nil && detectPlatformAccounts == nil
+            && passwordless == nil && contactSyncEnabled == nil && activityJoiningRestricted == nil
+            && viewNsfwGuilds == nil && viewNsfwCommands == nil && developerMode == nil
+            && disableGamesTab == nil && enableTtsCommand == nil && streamNotificationsEnabled == nil
+            && showCurrentGame == nil
     }
 }
 
@@ -97,16 +159,58 @@ public struct UserSettings: Equatable, Sendable {
     public var renderEmbeds: Bool?
     public var gifAutoPlay: Bool?
     public var animateEmoji: Bool?
+    public var explicitContentFilter: UInt8?
+    public var friendSourceFlags: FriendSourceFlags?
+    public var defaultGuildsRestricted: Bool?
+    /// Empty when the core has not reported the list, which reads the same as no
+    /// restricted guilds.
+    public var restrictedGuilds: [Snowflake]
+    public var allowAccessibilityDetection: Bool?
+    public var detectPlatformAccounts: Bool?
+    public var passwordless: Bool?
+    public var contactSyncEnabled: Bool?
+    public var activityJoiningRestricted: Bool?
+    public var viewNsfwGuilds: Bool?
+    public var viewNsfwCommands: Bool?
+    public var developerMode: Bool?
+    public var disableGamesTab: Bool?
+    public var enableTtsCommand: Bool?
+    public var streamNotificationsEnabled: Bool?
+    public var showCurrentGame: Bool?
 
     public init(theme: String? = nil, locale: String? = nil, messageDisplayCompact: Bool? = nil,
                 inlineAttachmentMedia: Bool? = nil, renderEmbeds: Bool? = nil,
-                gifAutoPlay: Bool? = nil, animateEmoji: Bool? = nil) {
+                gifAutoPlay: Bool? = nil, animateEmoji: Bool? = nil,
+                explicitContentFilter: UInt8? = nil, friendSourceFlags: FriendSourceFlags? = nil,
+                defaultGuildsRestricted: Bool? = nil, restrictedGuilds: [Snowflake] = [],
+                allowAccessibilityDetection: Bool? = nil, detectPlatformAccounts: Bool? = nil,
+                passwordless: Bool? = nil, contactSyncEnabled: Bool? = nil,
+                activityJoiningRestricted: Bool? = nil, viewNsfwGuilds: Bool? = nil,
+                viewNsfwCommands: Bool? = nil, developerMode: Bool? = nil,
+                disableGamesTab: Bool? = nil, enableTtsCommand: Bool? = nil,
+                streamNotificationsEnabled: Bool? = nil, showCurrentGame: Bool? = nil) {
         self.theme = theme; self.locale = locale
         self.messageDisplayCompact = messageDisplayCompact
         self.inlineAttachmentMedia = inlineAttachmentMedia
         self.renderEmbeds = renderEmbeds
         self.gifAutoPlay = gifAutoPlay
         self.animateEmoji = animateEmoji
+        self.explicitContentFilter = explicitContentFilter
+        self.friendSourceFlags = friendSourceFlags
+        self.defaultGuildsRestricted = defaultGuildsRestricted
+        self.restrictedGuilds = restrictedGuilds
+        self.allowAccessibilityDetection = allowAccessibilityDetection
+        self.detectPlatformAccounts = detectPlatformAccounts
+        self.passwordless = passwordless
+        self.contactSyncEnabled = contactSyncEnabled
+        self.activityJoiningRestricted = activityJoiningRestricted
+        self.viewNsfwGuilds = viewNsfwGuilds
+        self.viewNsfwCommands = viewNsfwCommands
+        self.developerMode = developerMode
+        self.disableGamesTab = disableGamesTab
+        self.enableTtsCommand = enableTtsCommand
+        self.streamNotificationsEnabled = streamNotificationsEnabled
+        self.showCurrentGame = showCurrentGame
     }
 
     /// These preferences with the supplied patch folded in, so a service without a
@@ -120,6 +224,22 @@ public struct UserSettings: Equatable, Sendable {
         if let value = patch.renderEmbeds { result.renderEmbeds = value }
         if let value = patch.gifAutoPlay { result.gifAutoPlay = value }
         if let value = patch.animateEmoji { result.animateEmoji = value }
+        if let value = patch.explicitContentFilter { result.explicitContentFilter = value }
+        if let value = patch.friendSourceFlags { result.friendSourceFlags = value }
+        if let value = patch.defaultGuildsRestricted { result.defaultGuildsRestricted = value }
+        if let value = patch.restrictedGuilds { result.restrictedGuilds = value }
+        if let value = patch.allowAccessibilityDetection { result.allowAccessibilityDetection = value }
+        if let value = patch.detectPlatformAccounts { result.detectPlatformAccounts = value }
+        if let value = patch.passwordless { result.passwordless = value }
+        if let value = patch.contactSyncEnabled { result.contactSyncEnabled = value }
+        if let value = patch.activityJoiningRestricted { result.activityJoiningRestricted = value }
+        if let value = patch.viewNsfwGuilds { result.viewNsfwGuilds = value }
+        if let value = patch.viewNsfwCommands { result.viewNsfwCommands = value }
+        if let value = patch.developerMode { result.developerMode = value }
+        if let value = patch.disableGamesTab { result.disableGamesTab = value }
+        if let value = patch.enableTtsCommand { result.enableTtsCommand = value }
+        if let value = patch.streamNotificationsEnabled { result.streamNotificationsEnabled = value }
+        if let value = patch.showCurrentGame { result.showCurrentGame = value }
         return result
     }
 }

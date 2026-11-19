@@ -113,7 +113,24 @@ private struct SeededNoteService: DiscordClientService {
                                                                 messageDisplayCompact: nil,
                                                                 inlineAttachmentMedia: nil,
                                                                 renderEmbeds: nil, gifAutoPlay: nil,
-                                                                animateEmoji: nil), notes: [UserNoteView(userId: 7, note: "hello")])
+                                                                animateEmoji: nil,
+                                                                explicitContentFilter: nil,
+                                                                friendSourceFlags: nil,
+                                                                defaultGuildsRestricted: nil,
+                                                                restrictedGuilds: [],
+                                                                allowAccessibilityDetection: nil,
+                                                                detectPlatformAccounts: nil,
+                                                                passwordless: nil,
+                                                                contactSyncEnabled: nil,
+                                                                activityJoiningRestricted: nil,
+                                                                viewNsfwGuilds: nil,
+                                                                viewNsfwCommands: nil,
+                                                                developerMode: nil,
+                                                                disableGamesTab: nil,
+                                                                enableTtsCommand: nil,
+                                                                streamNotificationsEnabled: nil,
+                                                                showCurrentGame: nil),
+                                     notes: [UserNoteView(userId: 7, note: "hello")])
     #expect(snapshot.notes.map(\.userId) == [7])
     #expect(snapshot.notes.map(\.note) == ["hello"])
 }

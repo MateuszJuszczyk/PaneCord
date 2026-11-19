@@ -192,6 +192,51 @@ pub struct UserSettings {
     pub render_embeds: Option<bool>,
     pub gif_auto_play: Option<bool>,
     pub animate_emoji: Option<bool>,
+    /// 0 disabled, 1 members without roles, 2 all members.
+    pub explicit_content_filter: Option<u8>,
+    pub friend_source_flags: Option<FriendSourceFlags>,
+    /// True when DMs from guild members are blocked by default.
+    pub default_guilds_restricted: Option<bool>,
+    /// The guilds whose members cannot DM the account.
+    pub restricted_guilds: Option<Vec<u64>>,
+    pub allow_accessibility_detection: Option<bool>,
+    pub detect_platform_accounts: Option<bool>,
+    pub passwordless: Option<bool>,
+    pub contact_sync_enabled: Option<bool>,
+    pub activity_joining_restricted: Option<bool>,
+    pub view_nsfw_guilds: Option<bool>,
+    pub view_nsfw_commands: Option<bool>,
+    pub developer_mode: Option<bool>,
+    pub disable_games_tab: Option<bool>,
+    pub enable_tts_command: Option<bool>,
+    pub stream_notifications_enabled: Option<bool>,
+    pub show_current_game: Option<bool>,
+}
+/// Who may send the account a direct message. Discord sends this as one object.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FriendSourceFlags {
+    pub all: bool,
+    pub mutual_guilds: bool,
+    pub mutual_friends: bool,
+}
+impl FriendSourceFlags {
+    /// One `friend_source_flags` object. A payload that is not an object carries nothing.
+    fn parse(value: &Value) -> Option<Self> {
+        let object = value.as_object()?;
+        let flag = |key: &str| object.get(key).and_then(Value::as_bool).unwrap_or(false);
+        Some(Self {
+            all: flag("all"),
+            mutual_guilds: flag("mutual_guilds"),
+            mutual_friends: flag("mutual_friends"),
+        })
+    }
+    pub fn body(self) -> Value {
+        serde_json::json!({
+            "all": self.all,
+            "mutual_guilds": self.mutual_guilds,
+            "mutual_friends": self.mutual_friends,
+        })
+    }
 }
 /// An omitted key leaves the stored preference alone and a supplied one overwrites it.
 /// A value of the wrong type is ignored rather than treated as a reset.
@@ -217,6 +262,59 @@ fn user_settings(s: &mut AccountSnapshot, v: &Value) {
     }
     if let Some(b) = v.get("animate_emoji").and_then(Value::as_bool) {
         settings.animate_emoji = Some(b);
+    }
+    if let Some(level) = v.get("explicit_content_filter").and_then(Value::as_u64)
+        && level <= 2
+    {
+        settings.explicit_content_filter = Some(level as u8);
+    }
+    if let Some(flags) = v
+        .get("friend_source_flags")
+        .and_then(FriendSourceFlags::parse)
+    {
+        settings.friend_source_flags = Some(flags);
+    }
+    for (key, slot) in [
+        (
+            "default_guilds_restricted",
+            &mut settings.default_guilds_restricted,
+        ),
+        (
+            "allow_accessibility_detection",
+            &mut settings.allow_accessibility_detection,
+        ),
+        (
+            "detect_platform_accounts",
+            &mut settings.detect_platform_accounts,
+        ),
+        ("passwordless", &mut settings.passwordless),
+        ("contact_sync_enabled", &mut settings.contact_sync_enabled),
+        (
+            "activity_joining_restricted",
+            &mut settings.activity_joining_restricted,
+        ),
+        ("view_nsfw_guilds", &mut settings.view_nsfw_guilds),
+        ("view_nsfw_commands", &mut settings.view_nsfw_commands),
+        ("developer_mode", &mut settings.developer_mode),
+        ("disable_games_tab", &mut settings.disable_games_tab),
+        ("enable_tts_command", &mut settings.enable_tts_command),
+        (
+            "stream_notifications_enabled",
+            &mut settings.stream_notifications_enabled,
+        ),
+        ("show_current_game", &mut settings.show_current_game),
+    ] {
+        if let Some(b) = v.get(key).and_then(Value::as_bool) {
+            *slot = Some(b);
+        }
+    }
+    if let Some(list) = v.get("restricted_guilds").and_then(Value::as_array) {
+        settings.restricted_guilds = Some(
+            list.iter()
+                .filter_map(|id| id.as_str().and_then(|id| id.parse::<u64>().ok()))
+                .filter(|id| *id != 0)
+                .collect(),
+        );
     }
 }
 fn notification_fields(level: &mut Option<NotificationLevel>, muted: &mut Option<bool>, v: &Value) {
@@ -2547,6 +2645,174 @@ mod fidelity_tests {
     fn ready_carries_animate_emoji() {
         let state = ready_with_user_settings(json!({"animate_emoji": true}));
         assert_eq!(state.snapshot().user_settings().animate_emoji, Some(true));
+    }
+
+    #[test]
+    fn ready_carries_the_explicit_content_filter() {
+        for (raw, expected) in [(0, Some(0)), (1, Some(1)), (2, Some(2)), (3, None)] {
+            let state = ready_with_user_settings(json!({ "explicit_content_filter": raw }));
+            assert_eq!(
+                state.snapshot().user_settings().explicit_content_filter,
+                expected,
+                "explicit_content_filter {raw}"
+            );
+        }
+    }
+
+    #[test]
+    fn ready_carries_the_friend_source_flags() {
+        let state = ready_with_user_settings(json!({
+            "friend_source_flags": {"all": true, "mutual_guilds": false, "mutual_friends": true}
+        }));
+        assert_eq!(
+            state.snapshot().user_settings().friend_source_flags,
+            Some(FriendSourceFlags {
+                all: true,
+                mutual_guilds: false,
+                mutual_friends: true,
+            })
+        );
+    }
+
+    #[test]
+    fn a_friend_source_flag_object_without_keys_reads_as_all_false() {
+        let state = ready_with_user_settings(json!({"friend_source_flags": {}}));
+        assert_eq!(
+            state.snapshot().user_settings().friend_source_flags,
+            Some(FriendSourceFlags::default())
+        );
+    }
+
+    #[test]
+    fn ready_carries_every_privacy_boolean() {
+        let keys = [
+            "default_guilds_restricted",
+            "allow_accessibility_detection",
+            "detect_platform_accounts",
+            "passwordless",
+            "contact_sync_enabled",
+            "activity_joining_restricted",
+            "view_nsfw_guilds",
+            "view_nsfw_commands",
+            "developer_mode",
+            "disable_games_tab",
+            "enable_tts_command",
+            "stream_notifications_enabled",
+            "show_current_game",
+        ];
+        for key in keys {
+            let state = ready_with_user_settings(json!({ key: true }));
+            let settings = state.snapshot();
+            let settings = settings.user_settings();
+            let stored = match key {
+                "default_guilds_restricted" => settings.default_guilds_restricted,
+                "allow_accessibility_detection" => settings.allow_accessibility_detection,
+                "detect_platform_accounts" => settings.detect_platform_accounts,
+                "passwordless" => settings.passwordless,
+                "contact_sync_enabled" => settings.contact_sync_enabled,
+                "activity_joining_restricted" => settings.activity_joining_restricted,
+                "view_nsfw_guilds" => settings.view_nsfw_guilds,
+                "view_nsfw_commands" => settings.view_nsfw_commands,
+                "developer_mode" => settings.developer_mode,
+                "disable_games_tab" => settings.disable_games_tab,
+                "enable_tts_command" => settings.enable_tts_command,
+                "stream_notifications_enabled" => settings.stream_notifications_enabled,
+                "show_current_game" => settings.show_current_game,
+                other => panic!("unhandled key {other}"),
+            };
+            assert_eq!(stored, Some(true), "{key}");
+        }
+    }
+
+    #[test]
+    fn ready_carries_the_restricted_guilds() {
+        let state = ready_with_user_settings(json!({
+            "restricted_guilds": ["5", "7", "0", "not-an-id", 9]
+        }));
+        assert_eq!(
+            state.snapshot().user_settings().restricted_guilds,
+            Some(vec![5, 7])
+        );
+    }
+
+    #[test]
+    fn settings_update_overwrites_only_the_supplied_privacy_preferences() {
+        let state = ready_with_user_settings(json!({
+            "explicit_content_filter": 2,
+            "friend_source_flags": {"all": true, "mutual_guilds": true, "mutual_friends": true},
+            "default_guilds_restricted": true,
+            "restricted_guilds": ["5"],
+            "developer_mode": true,
+            "view_nsfw_guilds": true
+        }));
+        state
+            .apply_dispatch(
+                "USER_SETTINGS_UPDATE",
+                json!({
+                    "explicit_content_filter": 0,
+                    "friend_source_flags": {"all": false, "mutual_guilds": true, "mutual_friends": false},
+                    "restricted_guilds": ["7", "8"]
+                }),
+            )
+            .unwrap();
+        let snapshot = state.snapshot();
+        let settings = snapshot.user_settings();
+        assert_eq!(settings.explicit_content_filter, Some(0));
+        assert_eq!(
+            settings.friend_source_flags,
+            Some(FriendSourceFlags {
+                all: false,
+                mutual_guilds: true,
+                mutual_friends: false,
+            })
+        );
+        assert_eq!(settings.restricted_guilds, Some(vec![7, 8]));
+        assert_eq!(settings.default_guilds_restricted, Some(true));
+        assert_eq!(settings.developer_mode, Some(true));
+        assert_eq!(settings.view_nsfw_guilds, Some(true));
+    }
+
+    #[test]
+    fn malformed_privacy_preferences_keep_the_stored_values() {
+        let state = ready_with_user_settings(json!({
+            "explicit_content_filter": 1,
+            "friend_source_flags": {"all": true, "mutual_guilds": false, "mutual_friends": false},
+            "default_guilds_restricted": true,
+            "restricted_guilds": ["5"],
+            "developer_mode": true
+        }));
+        for payload in [
+            json!({
+                "explicit_content_filter": 9,
+                "friend_source_flags": "all",
+                "default_guilds_restricted": "yes",
+                "restricted_guilds": "5",
+                "developer_mode": 1
+            }),
+            json!({
+                "explicit_content_filter": null,
+                "friend_source_flags": null,
+                "restricted_guilds": null
+            }),
+        ] {
+            state
+                .apply_dispatch("USER_SETTINGS_UPDATE", payload)
+                .unwrap();
+        }
+        let snapshot = state.snapshot();
+        let settings = snapshot.user_settings();
+        assert_eq!(settings.explicit_content_filter, Some(1));
+        assert_eq!(
+            settings.friend_source_flags,
+            Some(FriendSourceFlags {
+                all: true,
+                mutual_guilds: false,
+                mutual_friends: false,
+            })
+        );
+        assert_eq!(settings.default_guilds_restricted, Some(true));
+        assert_eq!(settings.restricted_guilds, Some(vec![5]));
+        assert_eq!(settings.developer_mode, Some(true));
     }
 
     #[test]

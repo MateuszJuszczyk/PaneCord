@@ -5,6 +5,7 @@ public struct SettingsView: View {
     public var body: some View {
         TabView {
             Tab(LocalizedString.string("settings.tab.account"), systemImage: "person.crop.circle") { MyAccountPane() }
+            Tab(LocalizedString.string("settings.tab.privacy"), systemImage: "hand.raised") { PrivacyPane() }
             Tab(LocalizedString.string("sessions.tab"), systemImage: "laptopcomputer.and.iphone") { SessionsPane() }
             Tab(LocalizedString.string("settings.tab.appearance"), systemImage: "paintpalette") { AppearancePane() }
             Tab(LocalizedString.string("settings.tab.notifications"), systemImage: "bell") { NotificationsPane() }

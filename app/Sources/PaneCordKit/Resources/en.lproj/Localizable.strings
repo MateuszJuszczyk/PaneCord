@@ -7,6 +7,7 @@
 
 /* Settings window tabs */
 "settings.tab.account" = "My Account";
+"settings.tab.privacy" = "Privacy & Safety";
 "settings.tab.appearance" = "Appearance";
 "settings.tab.notifications" = "Notifications";
 "settings.tab.voiceVideo" = "Voice & Video";
@@ -91,6 +92,37 @@
 "settings.account.autoplayGIFs" = "Autoplay GIFs";
 "settings.account.animateEmoji" = "Animate emoji";
 "settings.account.savePreferences" = "Save Preferences";
+
+/* Privacy & Safety pane */
+"settings.privacy.section" = "Privacy";
+"settings.privacy.explicitFilter" = "Explicit image filter";
+"settings.privacy.explicitFilterDisabled" = "Don't scan";
+"settings.privacy.explicitFilterNoRoles" = "Scan messages from members without roles";
+"settings.privacy.explicitFilterAll" = "Scan all messages";
+"settings.privacy.allowAccessibilityDetection" = "Allow apps to detect whether a screen reader is active";
+"settings.privacy.detectPlatformAccounts" = "Let apps detect which platform you are on";
+"settings.privacy.contactSync" = "Sync contacts from this device";
+"settings.privacy.activityJoining" = "Allow friends to join your activity";
+"settings.privacy.passwordless" = "Sign in without a password";
+"settings.privacy.dmSection" = "Direct messages";
+"settings.privacy.dmAll" = "Everyone";
+"settings.privacy.dmMutualGuilds" = "Members of servers you are in";
+"settings.privacy.dmMutualFriends" = "Friends of friends";
+"settings.privacy.dmNote" = "With all three off, only friends can message you.";
+"settings.privacy.restrictedSection" = "Server direct messages";
+"settings.privacy.defaultGuildsRestricted" = "Block direct messages from members of new servers";
+"settings.privacy.restrictedEmpty" = "Join a server to block its members.";
+"settings.privacy.restrictedCount" = "%1$lld of %2$lld servers blocked";
+"settings.privacy.contentSection" = "Content";
+"settings.privacy.viewNsfwGuilds" = "Show age-restricted servers";
+"settings.privacy.viewNsfwCommands" = "Show age-restricted commands";
+"settings.privacy.advancedSection" = "Advanced";
+"settings.privacy.developerMode" = "Developer mode";
+"settings.privacy.disableGamesTab" = "Hide the games tab";
+"settings.privacy.enableTtsCommand" = "Allow /tts";
+"settings.privacy.streamNotifications" = "Stream notifications";
+"settings.privacy.showCurrentGame" = "Show the game you are playing";
+"settings.privacy.save" = "Save Privacy Settings";
 
 /* Voice & Video pane */
 "settings.voice.devicesSection" = "Devices";

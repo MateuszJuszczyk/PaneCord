@@ -126,6 +126,22 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         if let value = patch.renderEmbeds { accountSettings.renderEmbeds = value }
         if let value = patch.gifAutoPlay { accountSettings.gifAutoPlay = value }
         if let value = patch.animateEmoji { accountSettings.animateEmoji = value }
+        if let value = patch.explicitContentFilter { accountSettings.explicitContentFilter = value }
+        if let value = patch.friendSourceFlags { accountSettings.friendSourceFlags = value }
+        if let value = patch.defaultGuildsRestricted { accountSettings.defaultGuildsRestricted = value }
+        if let value = patch.restrictedGuilds { accountSettings.restrictedGuilds = value }
+        if let value = patch.allowAccessibilityDetection { accountSettings.allowAccessibilityDetection = value }
+        if let value = patch.detectPlatformAccounts { accountSettings.detectPlatformAccounts = value }
+        if let value = patch.passwordless { accountSettings.passwordless = value }
+        if let value = patch.contactSyncEnabled { accountSettings.contactSyncEnabled = value }
+        if let value = patch.activityJoiningRestricted { accountSettings.activityJoiningRestricted = value }
+        if let value = patch.viewNsfwGuilds { accountSettings.viewNsfwGuilds = value }
+        if let value = patch.viewNsfwCommands { accountSettings.viewNsfwCommands = value }
+        if let value = patch.developerMode { accountSettings.developerMode = value }
+        if let value = patch.disableGamesTab { accountSettings.disableGamesTab = value }
+        if let value = patch.enableTtsCommand { accountSettings.enableTtsCommand = value }
+        if let value = patch.streamNotificationsEnabled { accountSettings.streamNotificationsEnabled = value }
+        if let value = patch.showCurrentGame { accountSettings.showCurrentGame = value }
     }
     /// The settings the mock has been told about, so a round-trip is observable.
     public func mockAccountSettings() -> AccountSettingsPatch { accountSettings }
@@ -137,7 +153,23 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
                      inlineAttachmentMedia: accountSettings.inlineAttachmentMedia,
                      renderEmbeds: accountSettings.renderEmbeds,
                      gifAutoPlay: accountSettings.gifAutoPlay,
-                     animateEmoji: accountSettings.animateEmoji)
+                     animateEmoji: accountSettings.animateEmoji,
+                     explicitContentFilter: accountSettings.explicitContentFilter,
+                     friendSourceFlags: accountSettings.friendSourceFlags,
+                     defaultGuildsRestricted: accountSettings.defaultGuildsRestricted,
+                     restrictedGuilds: accountSettings.restrictedGuilds ?? [],
+                     allowAccessibilityDetection: accountSettings.allowAccessibilityDetection,
+                     detectPlatformAccounts: accountSettings.detectPlatformAccounts,
+                     passwordless: accountSettings.passwordless,
+                     contactSyncEnabled: accountSettings.contactSyncEnabled,
+                     activityJoiningRestricted: accountSettings.activityJoiningRestricted,
+                     viewNsfwGuilds: accountSettings.viewNsfwGuilds,
+                     viewNsfwCommands: accountSettings.viewNsfwCommands,
+                     developerMode: accountSettings.developerMode,
+                     disableGamesTab: accountSettings.disableGamesTab,
+                     enableTtsCommand: accountSettings.enableTtsCommand,
+                     streamNotificationsEnabled: accountSettings.streamNotificationsEnabled,
+                     showCurrentGame: accountSettings.showCurrentGame)
     }
     public func guilds() async throws -> [GuildNode] { try await delay(); return world.nodes + createdGuilds.map(GuildNode.guild) }
 

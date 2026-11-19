@@ -6,7 +6,14 @@ import Testing
 /// A projection with no preference reported yet, which is the state before READY.
 private func noSettings() -> UserSettingsView {
     UserSettingsView(theme: nil, locale: nil, messageDisplayCompact: nil, inlineAttachmentMedia: nil,
-                     renderEmbeds: nil, gifAutoPlay: nil, animateEmoji: nil)
+                     renderEmbeds: nil, gifAutoPlay: nil, animateEmoji: nil,
+                     explicitContentFilter: nil, friendSourceFlags: nil,
+                     defaultGuildsRestricted: nil, restrictedGuilds: [],
+                     allowAccessibilityDetection: nil, detectPlatformAccounts: nil,
+                     passwordless: nil, contactSyncEnabled: nil,
+                     activityJoiningRestricted: nil, viewNsfwGuilds: nil, viewNsfwCommands: nil,
+                     developerMode: nil, disableGamesTab: nil, enableTtsCommand: nil,
+                     streamNotificationsEnabled: nil, showCurrentGame: nil)
 }
 
 @Test func folderAndGuildOrderFollowSettingsRatherThanReadyOrder() {

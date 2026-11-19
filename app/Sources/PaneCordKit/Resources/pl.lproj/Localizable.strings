@@ -7,6 +7,7 @@
 
 /* Settings window tabs */
 "settings.tab.account" = "Moje konto";
+"settings.tab.privacy" = "Prywatność i bezpieczeństwo";
 "settings.tab.appearance" = "Wygląd";
 "settings.tab.notifications" = "Powiadomienia";
 "settings.tab.voiceVideo" = "Głos i wideo";
@@ -75,6 +76,37 @@
 "settings.account.autoplayGIFs" = "Autoodtwarzanie GIF-ów";
 "settings.account.animateEmoji" = "Animuj emoji";
 "settings.account.savePreferences" = "Zapisz preferencje";
+
+/* Privacy & Safety pane */
+"settings.privacy.section" = "Prywatność";
+"settings.privacy.explicitFilter" = "Filtr obrazów dla dorosłych";
+"settings.privacy.explicitFilterDisabled" = "Nie skanuj";
+"settings.privacy.explicitFilterNoRoles" = "Skanuj wiadomości od osób bez ról";
+"settings.privacy.explicitFilterAll" = "Skanuj wszystkie wiadomości";
+"settings.privacy.allowAccessibilityDetection" = "Pozwalaj aplikacjom wykryć aktywny czytnik ekranu";
+"settings.privacy.detectPlatformAccounts" = "Pozwalaj aplikacjom wykryć twoją platformę";
+"settings.privacy.contactSync" = "Synchronizuj kontakty z tego urządzenia";
+"settings.privacy.activityJoining" = "Pozwalaj znajomym dołączać do twojej aktywności";
+"settings.privacy.passwordless" = "Loguj się bez hasła";
+"settings.privacy.dmSection" = "Wiadomości prywatne";
+"settings.privacy.dmAll" = "Wszyscy";
+"settings.privacy.dmMutualGuilds" = "Osoby z serwerów, na których jesteś";
+"settings.privacy.dmMutualFriends" = "Znajomi znajomych";
+"settings.privacy.dmNote" = "Przy wszystkich trzech wyłączonych pisać mogą tylko znajomi.";
+"settings.privacy.restrictedSection" = "Wiadomości prywatne z serwerów";
+"settings.privacy.defaultGuildsRestricted" = "Blokuj wiadomości od osób z nowych serwerów";
+"settings.privacy.restrictedEmpty" = "Dołącz do serwera, aby zablokować jego osoby.";
+"settings.privacy.restrictedCount" = "Zablokowane serwery: %1$lld z %2$lld";
+"settings.privacy.contentSection" = "Treści";
+"settings.privacy.viewNsfwGuilds" = "Pokazuj serwery z ograniczeniem wieku";
+"settings.privacy.viewNsfwCommands" = "Pokazuj komendy z ograniczeniem wieku";
+"settings.privacy.advancedSection" = "Zaawansowane";
+"settings.privacy.developerMode" = "Tryb deweloperski";
+"settings.privacy.disableGamesTab" = "Ukryj kartę gier";
+"settings.privacy.enableTtsCommand" = "Zezwalaj na /tts";
+"settings.privacy.streamNotifications" = "Powiadomienia o transmisjach";
+"settings.privacy.showCurrentGame" = "Pokazuj grę, w którą grasz";
+"settings.privacy.save" = "Zapisz ustawienia prywatności";
 
 /* Voice & Video pane */
 "settings.voice.devicesSection" = "Urządzenia";

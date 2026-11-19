@@ -38,7 +38,23 @@ public actor CoreDiscordClient: DiscordClientService {
             customStatusEmoji: patch.customStatusEmoji, clearCustomStatus: patch.clearCustomStatus,
             theme: patch.theme, locale: patch.locale, messageDisplayCompact: patch.messageDisplayCompact,
             inlineAttachmentMedia: patch.inlineAttachmentMedia, renderEmbeds: patch.renderEmbeds,
-            gifAutoPlay: patch.gifAutoPlay, animateEmoji: patch.animateEmoji))
+            gifAutoPlay: patch.gifAutoPlay, animateEmoji: patch.animateEmoji,
+            explicitContentFilter: patch.explicitContentFilter,
+            friendSourceFlags: patch.friendSourceFlags.map {
+                FriendSourceFlagsView(all: $0.all, mutualGuilds: $0.mutualGuilds,
+                                      mutualFriends: $0.mutualFriends)
+            },
+            defaultGuildsRestricted: patch.defaultGuildsRestricted,
+            restrictedGuilds: patch.restrictedGuilds,
+            allowAccessibilityDetection: patch.allowAccessibilityDetection,
+            detectPlatformAccounts: patch.detectPlatformAccounts,
+            passwordless: patch.passwordless, contactSyncEnabled: patch.contactSyncEnabled,
+            activityJoiningRestricted: patch.activityJoiningRestricted,
+            viewNsfwGuilds: patch.viewNsfwGuilds, viewNsfwCommands: patch.viewNsfwCommands,
+            developerMode: patch.developerMode, disableGamesTab: patch.disableGamesTab,
+            enableTtsCommand: patch.enableTtsCommand,
+            streamNotificationsEnabled: patch.streamNotificationsEnabled,
+            showCurrentGame: patch.showCurrentGame))
     }
     public func guilds() async throws -> [GuildNode] { Self.guilds(client.accountProjection()) }
     public func activeSessions() async throws -> [ActiveSession] {
@@ -1483,12 +1499,32 @@ extension CoreDiscordClient {
     /// The account preferences the core projected. A preference the core has not
     /// reported stays nil rather than taking a default here.
     nonisolated static func userSettings(_ snapshot: AccountProjection) -> UserSettings {
-        UserSettings(theme: snapshot.settings.theme, locale: snapshot.settings.locale,
-                     messageDisplayCompact: snapshot.settings.messageDisplayCompact,
-                     inlineAttachmentMedia: snapshot.settings.inlineAttachmentMedia,
-                     renderEmbeds: snapshot.settings.renderEmbeds,
-                     gifAutoPlay: snapshot.settings.gifAutoPlay,
-                     animateEmoji: snapshot.settings.animateEmoji)
+        let settings = snapshot.settings
+        return UserSettings(theme: settings.theme, locale: settings.locale,
+                            messageDisplayCompact: settings.messageDisplayCompact,
+                            inlineAttachmentMedia: settings.inlineAttachmentMedia,
+                            renderEmbeds: settings.renderEmbeds,
+                            gifAutoPlay: settings.gifAutoPlay,
+                            animateEmoji: settings.animateEmoji,
+                            explicitContentFilter: settings.explicitContentFilter,
+                            friendSourceFlags: settings.friendSourceFlags.map {
+                                FriendSourceFlags(all: $0.all, mutualGuilds: $0.mutualGuilds,
+                                                  mutualFriends: $0.mutualFriends)
+                            },
+                            defaultGuildsRestricted: settings.defaultGuildsRestricted,
+                            restrictedGuilds: settings.restrictedGuilds,
+                            allowAccessibilityDetection: settings.allowAccessibilityDetection,
+                            detectPlatformAccounts: settings.detectPlatformAccounts,
+                            passwordless: settings.passwordless,
+                            contactSyncEnabled: settings.contactSyncEnabled,
+                            activityJoiningRestricted: settings.activityJoiningRestricted,
+                            viewNsfwGuilds: settings.viewNsfwGuilds,
+                            viewNsfwCommands: settings.viewNsfwCommands,
+                            developerMode: settings.developerMode,
+                            disableGamesTab: settings.disableGamesTab,
+                            enableTtsCommand: settings.enableTtsCommand,
+                            streamNotificationsEnabled: settings.streamNotificationsEnabled,
+                            showCurrentGame: settings.showCurrentGame)
     }
     /// Guild commands come first, so a guild command wins over a global command with the
     /// same id. The result is sorted by name so the composer shows a stable order.

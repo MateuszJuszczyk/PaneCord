@@ -7,6 +7,7 @@
 
 /* Settings window tabs */
 "settings.tab.account" = "Mein Konto";
+"settings.tab.privacy" = "Privatsphäre & Sicherheit";
 "settings.tab.appearance" = "Darstellung";
 "settings.tab.notifications" = "Benachrichtigungen";
 "settings.tab.voiceVideo" = "Sprache & Video";
@@ -91,6 +92,37 @@
 "settings.account.autoplayGIFs" = "GIFs automatisch abspielen";
 "settings.account.animateEmoji" = "Emoji animieren";
 "settings.account.savePreferences" = "Präferenzen speichern";
+
+/* Privacy & Safety pane */
+"settings.privacy.section" = "Privatsphäre";
+"settings.privacy.explicitFilter" = "Filter für explizite Bilder";
+"settings.privacy.explicitFilterDisabled" = "Nicht scannen";
+"settings.privacy.explicitFilterNoRoles" = "Nachrichten von Mitgliedern ohne Rollen scannen";
+"settings.privacy.explicitFilterAll" = "Alle Nachrichten scannen";
+"settings.privacy.allowAccessibilityDetection" = "Apps erkennen lassen, ob ein Screenreader aktiv ist";
+"settings.privacy.detectPlatformAccounts" = "Apps erkennen lassen, auf welcher Plattform du bist";
+"settings.privacy.contactSync" = "Kontakte von diesem Gerät synchronisieren";
+"settings.privacy.activityJoining" = "Freunden erlauben, deiner Aktivität beizutreten";
+"settings.privacy.passwordless" = "Ohne Passwort anmelden";
+"settings.privacy.dmSection" = "Direktnachrichten";
+"settings.privacy.dmAll" = "Alle";
+"settings.privacy.dmMutualGuilds" = "Mitglieder deiner Server";
+"settings.privacy.dmMutualFriends" = "Freunde von Freunden";
+"settings.privacy.dmNote" = "Sind alle drei aus, können nur Freunde dir schreiben.";
+"settings.privacy.restrictedSection" = "Direktnachrichten von Servern";
+"settings.privacy.defaultGuildsRestricted" = "Direktnachrichten von Mitgliedern neuer Server blockieren";
+"settings.privacy.restrictedEmpty" = "Tritt einem Server bei, um seine Mitglieder zu blockieren.";
+"settings.privacy.restrictedCount" = "%1$lld von %2$lld Servern blockiert";
+"settings.privacy.contentSection" = "Inhalte";
+"settings.privacy.viewNsfwGuilds" = "Altersbeschränkte Server anzeigen";
+"settings.privacy.viewNsfwCommands" = "Altersbeschränkte Befehle anzeigen";
+"settings.privacy.advancedSection" = "Erweitert";
+"settings.privacy.developerMode" = "Entwicklermodus";
+"settings.privacy.disableGamesTab" = "Spiele-Tab ausblenden";
+"settings.privacy.enableTtsCommand" = "Erlaube /tts";
+"settings.privacy.streamNotifications" = "Stream-Benachrichtigungen";
+"settings.privacy.showCurrentGame" = "Zeige das Spiel, das du spielst";
+"settings.privacy.save" = "Datenschutzeinstellungen speichern";
 
 /* Voice & Video pane */
 "settings.voice.devicesSection" = "Geräte";

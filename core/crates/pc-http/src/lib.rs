@@ -1372,7 +1372,46 @@ pub struct UserSettingsPatch {
     pub render_embeds: Option<bool>,
     pub gif_auto_play: Option<bool>,
     pub animate_emoji: Option<bool>,
+    /// 0 disabled, 1 members without roles, 2 all members.
+    pub explicit_content_filter: Option<u8>,
+    pub friend_source_flags: Option<FriendSourceFlags>,
+    pub default_guilds_restricted: Option<bool>,
+    /// The guilds whose members cannot DM the account.
+    pub restricted_guilds: Option<Vec<u64>>,
+    pub allow_accessibility_detection: Option<bool>,
+    pub detect_platform_accounts: Option<bool>,
+    pub passwordless: Option<bool>,
+    pub contact_sync_enabled: Option<bool>,
+    pub activity_joining_restricted: Option<bool>,
+    pub view_nsfw_guilds: Option<bool>,
+    pub view_nsfw_commands: Option<bool>,
+    pub developer_mode: Option<bool>,
+    pub disable_games_tab: Option<bool>,
+    pub enable_tts_command: Option<bool>,
+    pub stream_notifications_enabled: Option<bool>,
+    pub show_current_game: Option<bool>,
 }
+
+/// Who may send the account a direct message. Discord sends this as one object.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FriendSourceFlags {
+    pub all: bool,
+    pub mutual_guilds: bool,
+    pub mutual_friends: bool,
+}
+
+impl FriendSourceFlags {
+    pub fn body(self) -> serde_json::Value {
+        serde_json::json!({
+            "all": self.all,
+            "mutual_guilds": self.mutual_guilds,
+            "mutual_friends": self.mutual_friends,
+        })
+    }
+}
+
+/// Discord's ceiling for the guilds whose members cannot DM the account.
+pub const MAX_RESTRICTED_GUILDS: usize = 200;
 
 impl UserSettingsPatch {
     /// Validate the patch and build the PATCH body. Callers that need the exact
@@ -1434,10 +1473,57 @@ impl UserSettingsPatch {
             ("render_embeds", self.render_embeds),
             ("gif_auto_play", self.gif_auto_play),
             ("animate_emoji", self.animate_emoji),
+            ("default_guilds_restricted", self.default_guilds_restricted),
+            (
+                "allow_accessibility_detection",
+                self.allow_accessibility_detection,
+            ),
+            ("detect_platform_accounts", self.detect_platform_accounts),
+            ("passwordless", self.passwordless),
+            ("contact_sync_enabled", self.contact_sync_enabled),
+            (
+                "activity_joining_restricted",
+                self.activity_joining_restricted,
+            ),
+            ("view_nsfw_guilds", self.view_nsfw_guilds),
+            ("view_nsfw_commands", self.view_nsfw_commands),
+            ("developer_mode", self.developer_mode),
+            ("disable_games_tab", self.disable_games_tab),
+            ("enable_tts_command", self.enable_tts_command),
+            (
+                "stream_notifications_enabled",
+                self.stream_notifications_enabled,
+            ),
+            ("show_current_game", self.show_current_game),
         ] {
             if let Some(value) = value {
                 fields.insert(key.into(), value.into());
             }
+        }
+        if let Some(level) = self.explicit_content_filter {
+            if level > 2 {
+                return Err(Error::InvalidProfile);
+            }
+            fields.insert("explicit_content_filter".into(), level.into());
+        }
+        if let Some(flags) = self.friend_source_flags {
+            fields.insert("friend_source_flags".into(), flags.body());
+        }
+        if let Some(guilds) = &self.restricted_guilds {
+            if guilds.len() > MAX_RESTRICTED_GUILDS
+                || guilds.contains(&0)
+                || guilds
+                    .iter()
+                    .collect::<std::collections::HashSet<_>>()
+                    .len()
+                    != guilds.len()
+            {
+                return Err(Error::InvalidProfile);
+            }
+            fields.insert(
+                "restricted_guilds".into(),
+                serde_json::json!(guilds.iter().map(u64::to_string).collect::<Vec<_>>()),
+            );
         }
         if fields.is_empty() {
             return Err(Error::InvalidProfile);
@@ -5156,6 +5242,105 @@ mod tests {
             serde_json::from_slice::<serde_json::Value>(req.body.as_ref().unwrap()).unwrap(),
             json!({"status":"idle","custom_status":{"text":"brb"},"message_display_compact":true})
         );
+    }
+    #[tokio::test]
+    async fn settings_patch_carries_every_privacy_field() {
+        let (client, fake) = client(vec![response(200, json!({}), &[])]);
+        client
+            .modify_user_settings(UserSettingsPatch {
+                explicit_content_filter: Some(2),
+                friend_source_flags: Some(FriendSourceFlags {
+                    all: true,
+                    mutual_guilds: false,
+                    mutual_friends: true,
+                }),
+                default_guilds_restricted: Some(true),
+                restricted_guilds: Some(vec![5, 7]),
+                allow_accessibility_detection: Some(false),
+                detect_platform_accounts: Some(true),
+                passwordless: Some(false),
+                contact_sync_enabled: Some(true),
+                activity_joining_restricted: Some(false),
+                view_nsfw_guilds: Some(true),
+                view_nsfw_commands: Some(false),
+                developer_mode: Some(true),
+                disable_games_tab: Some(false),
+                enable_tts_command: Some(true),
+                stream_notifications_enabled: Some(false),
+                show_current_game: Some(true),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].1.body.as_ref().unwrap())
+                .unwrap(),
+            json!({
+                "explicit_content_filter": 2,
+                "friend_source_flags": {"all": true, "mutual_guilds": false, "mutual_friends": true},
+                "default_guilds_restricted": true,
+                "restricted_guilds": ["5", "7"],
+                "allow_accessibility_detection": false,
+                "detect_platform_accounts": true,
+                "passwordless": false,
+                "contact_sync_enabled": true,
+                "activity_joining_restricted": false,
+                "view_nsfw_guilds": true,
+                "view_nsfw_commands": false,
+                "developer_mode": true,
+                "disable_games_tab": false,
+                "enable_tts_command": true,
+                "stream_notifications_enabled": false,
+                "show_current_game": true
+            })
+        );
+    }
+    #[tokio::test]
+    async fn settings_accept_an_empty_restricted_guild_list() {
+        let (client, fake) = client(vec![response(200, json!({}), &[])]);
+        client
+            .modify_user_settings(UserSettingsPatch {
+                restricted_guilds: Some(Vec::new()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].1.body.as_ref().unwrap())
+                .unwrap(),
+            json!({"restricted_guilds": []})
+        );
+    }
+    #[tokio::test]
+    async fn settings_reject_invalid_privacy_values() {
+        let (client, fake) = client(vec![]);
+        let rejected = [
+            UserSettingsPatch {
+                explicit_content_filter: Some(3),
+                ..Default::default()
+            },
+            UserSettingsPatch {
+                restricted_guilds: Some(vec![5, 0]),
+                ..Default::default()
+            },
+            UserSettingsPatch {
+                restricted_guilds: Some(vec![5, 5]),
+                ..Default::default()
+            },
+            UserSettingsPatch {
+                restricted_guilds: Some((1..=MAX_RESTRICTED_GUILDS as u64 + 1).collect()),
+                ..Default::default()
+            },
+        ];
+        for patch in rejected {
+            assert!(matches!(
+                client.modify_user_settings(patch).await,
+                Err(Error::InvalidProfile)
+            ));
+        }
+        assert!(fake.requests.lock().unwrap().is_empty());
     }
     #[tokio::test]
     async fn settings_clear_custom_status_sends_null() {

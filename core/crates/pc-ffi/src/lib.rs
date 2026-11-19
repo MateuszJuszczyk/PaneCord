@@ -100,6 +100,14 @@ fn channel_mute_config(config: ChannelMuteConfig) -> pc_http::ChannelMuteConfig 
     }
 }
 
+/// Who may send the account a direct message.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, uniffi::Record)]
+pub struct FriendSourceFlagsView {
+    pub all: bool,
+    pub mutual_guilds: bool,
+    pub mutual_friends: bool,
+}
+
 /// One account settings update. Only the supplied fields change.
 #[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Record)]
 pub struct UserSettingsPatch {
@@ -114,6 +122,24 @@ pub struct UserSettingsPatch {
     pub render_embeds: Option<bool>,
     pub gif_auto_play: Option<bool>,
     pub animate_emoji: Option<bool>,
+    /// 0 disabled, 1 members without roles, 2 all members.
+    pub explicit_content_filter: Option<u8>,
+    pub friend_source_flags: Option<FriendSourceFlagsView>,
+    pub default_guilds_restricted: Option<bool>,
+    /// The guilds whose members cannot DM the account.
+    pub restricted_guilds: Option<Vec<u64>>,
+    pub allow_accessibility_detection: Option<bool>,
+    pub detect_platform_accounts: Option<bool>,
+    pub passwordless: Option<bool>,
+    pub contact_sync_enabled: Option<bool>,
+    pub activity_joining_restricted: Option<bool>,
+    pub view_nsfw_guilds: Option<bool>,
+    pub view_nsfw_commands: Option<bool>,
+    pub developer_mode: Option<bool>,
+    pub disable_games_tab: Option<bool>,
+    pub enable_tts_command: Option<bool>,
+    pub stream_notifications_enabled: Option<bool>,
+    pub show_current_game: Option<bool>,
 }
 
 fn user_settings_patch(patch: UserSettingsPatch) -> pc_http::UserSettingsPatch {
@@ -129,6 +155,28 @@ fn user_settings_patch(patch: UserSettingsPatch) -> pc_http::UserSettingsPatch {
         render_embeds: patch.render_embeds,
         gif_auto_play: patch.gif_auto_play,
         animate_emoji: patch.animate_emoji,
+        explicit_content_filter: patch.explicit_content_filter,
+        friend_source_flags: patch
+            .friend_source_flags
+            .map(|flags| pc_http::FriendSourceFlags {
+                all: flags.all,
+                mutual_guilds: flags.mutual_guilds,
+                mutual_friends: flags.mutual_friends,
+            }),
+        default_guilds_restricted: patch.default_guilds_restricted,
+        restricted_guilds: patch.restricted_guilds,
+        allow_accessibility_detection: patch.allow_accessibility_detection,
+        detect_platform_accounts: patch.detect_platform_accounts,
+        passwordless: patch.passwordless,
+        contact_sync_enabled: patch.contact_sync_enabled,
+        activity_joining_restricted: patch.activity_joining_restricted,
+        view_nsfw_guilds: patch.view_nsfw_guilds,
+        view_nsfw_commands: patch.view_nsfw_commands,
+        developer_mode: patch.developer_mode,
+        disable_games_tab: patch.disable_games_tab,
+        enable_tts_command: patch.enable_tts_command,
+        stream_notifications_enabled: patch.stream_notifications_enabled,
+        show_current_game: patch.show_current_game,
     }
 }
 
@@ -5833,6 +5881,22 @@ pub struct UserSettingsView {
     pub render_embeds: Option<bool>,
     pub gif_auto_play: Option<bool>,
     pub animate_emoji: Option<bool>,
+    pub explicit_content_filter: Option<u8>,
+    pub friend_source_flags: Option<FriendSourceFlagsView>,
+    pub default_guilds_restricted: Option<bool>,
+    pub restricted_guilds: Vec<u64>,
+    pub allow_accessibility_detection: Option<bool>,
+    pub detect_platform_accounts: Option<bool>,
+    pub passwordless: Option<bool>,
+    pub contact_sync_enabled: Option<bool>,
+    pub activity_joining_restricted: Option<bool>,
+    pub view_nsfw_guilds: Option<bool>,
+    pub view_nsfw_commands: Option<bool>,
+    pub developer_mode: Option<bool>,
+    pub disable_games_tab: Option<bool>,
+    pub enable_tts_command: Option<bool>,
+    pub stream_notifications_enabled: Option<bool>,
+    pub show_current_game: Option<bool>,
 }
 fn project_user_settings(settings: &pc_account::UserSettings) -> UserSettingsView {
     UserSettingsView {
@@ -5843,6 +5907,28 @@ fn project_user_settings(settings: &pc_account::UserSettings) -> UserSettingsVie
         render_embeds: settings.render_embeds,
         gif_auto_play: settings.gif_auto_play,
         animate_emoji: settings.animate_emoji,
+        explicit_content_filter: settings.explicit_content_filter,
+        friend_source_flags: settings
+            .friend_source_flags
+            .map(|flags| FriendSourceFlagsView {
+                all: flags.all,
+                mutual_guilds: flags.mutual_guilds,
+                mutual_friends: flags.mutual_friends,
+            }),
+        default_guilds_restricted: settings.default_guilds_restricted,
+        restricted_guilds: settings.restricted_guilds.clone().unwrap_or_default(),
+        allow_accessibility_detection: settings.allow_accessibility_detection,
+        detect_platform_accounts: settings.detect_platform_accounts,
+        passwordless: settings.passwordless,
+        contact_sync_enabled: settings.contact_sync_enabled,
+        activity_joining_restricted: settings.activity_joining_restricted,
+        view_nsfw_guilds: settings.view_nsfw_guilds,
+        view_nsfw_commands: settings.view_nsfw_commands,
+        developer_mode: settings.developer_mode,
+        disable_games_tab: settings.disable_games_tab,
+        enable_tts_command: settings.enable_tts_command,
+        stream_notifications_enabled: settings.stream_notifications_enabled,
+        show_current_game: settings.show_current_game,
     }
 }
 fn project_account(snapshot: &pc_account::AccountSnapshot) -> AccountProjection {
@@ -8472,7 +8558,23 @@ mod tests {
                     "inline_attachment_media": false,
                     "render_embeds": true,
                     "gif_auto_play": false,
-                    "animate_emoji": true
+                    "animate_emoji": true,
+                    "explicit_content_filter": 2,
+                    "friend_source_flags": {"all": true, "mutual_guilds": false, "mutual_friends": true},
+                    "default_guilds_restricted": true,
+                    "restricted_guilds": ["5", "7"],
+                    "allow_accessibility_detection": false,
+                    "detect_platform_accounts": true,
+                    "passwordless": false,
+                    "contact_sync_enabled": true,
+                    "activity_joining_restricted": false,
+                    "view_nsfw_guilds": true,
+                    "view_nsfw_commands": false,
+                    "developer_mode": true,
+                    "disable_games_tab": false,
+                    "enable_tts_command": true,
+                    "stream_notifications_enabled": false,
+                    "show_current_game": true
                 }
             }))
             .unwrap();
@@ -8487,6 +8589,26 @@ mod tests {
                 render_embeds: Some(true),
                 gif_auto_play: Some(false),
                 animate_emoji: Some(true),
+                explicit_content_filter: Some(2),
+                friend_source_flags: Some(FriendSourceFlagsView {
+                    all: true,
+                    mutual_guilds: false,
+                    mutual_friends: true,
+                }),
+                default_guilds_restricted: Some(true),
+                restricted_guilds: vec![5, 7],
+                allow_accessibility_detection: Some(false),
+                detect_platform_accounts: Some(true),
+                passwordless: Some(false),
+                contact_sync_enabled: Some(true),
+                activity_joining_restricted: Some(false),
+                view_nsfw_guilds: Some(true),
+                view_nsfw_commands: Some(false),
+                developer_mode: Some(true),
+                disable_games_tab: Some(false),
+                enable_tts_command: Some(true),
+                stream_notifications_enabled: Some(false),
+                show_current_game: Some(true),
             }
         );
     }
