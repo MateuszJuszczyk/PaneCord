@@ -39,6 +39,12 @@ public struct ArchivedThreadPage: Sendable {
         await load()
     }
     func cancel() { generation = UUID(); loading = false }
+    /// Replaces one loaded thread in place, keeping its position. A thread that is
+    /// not in the page is ignored, so a stale response cannot insert a row.
+    func replace(_ channel: Channel) {
+        guard let index = threads.firstIndex(where: { $0.id == channel.id }) else { return }
+        threads[index] = channel
+    }
     func load() async {
         guard !loading, threads.isEmpty || canLoadMore else { return }
         let ticket = generation, requestedKind = kind, requestedCursor = cursor

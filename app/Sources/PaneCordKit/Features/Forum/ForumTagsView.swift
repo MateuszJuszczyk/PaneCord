@@ -1,0 +1,65 @@
+import SwiftUI
+
+/// Edits the tag set of one existing forum post. Moderator-only tags are shown
+/// but disabled, matching the composer: the core rejects them for a normal member.
+struct ForumTagsSheet: View {
+    let post: Channel
+    let tags: [ForumTag]
+    let onSave: @MainActor (Set<UInt64>) async -> Bool
+    @Environment(\.dismiss) private var dismiss
+    @State private var selected: Set<UInt64>
+    @State private var saving = false
+    @State private var failure: String?
+
+    init(post: Channel, tags: [ForumTag], onSave: @escaping @MainActor (Set<UInt64>) async -> Bool) {
+        self.post = post
+        self.tags = tags
+        self.onSave = onSave
+        _selected = State(initialValue: Set(post.appliedTags))
+    }
+
+    private var changed: Bool { selected.sorted() != post.appliedTags.sorted() }
+    private var canSave: Bool { changed && selected.count <= 5 && !saving }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Tags for \(post.name)").font(.headline).lineLimit(2)
+            Text("Up to 5 tags. A post can be untagged unless the forum requires one.")
+                .font(.caption).foregroundStyle(.secondary)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(tags) { tag in
+                        Toggle(isOn: Binding(get: { selected.contains(tag.id) },
+                                             set: { on in if on { selected.insert(tag.id) } else { selected.remove(tag.id) } })) {
+                            Text(tag.name)
+                        }
+                        .toggleStyle(.checkbox)
+                        .disabled(tag.moderated || (!selected.contains(tag.id) && selected.count >= 5))
+                        .help(tag.moderated ? "Moderator tag; unavailable here" : tag.name)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(height: 180)
+            if let failure { Text(failure).font(.caption).foregroundStyle(.secondary).textSelection(.enabled) }
+            HStack {
+                Text("\(selected.count) of 5").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Save") {
+                    saving = true; failure = nil
+                    Task {
+                        let ok = await onSave(selected)
+                        saving = false
+                        if ok { dismiss() } else { failure = "The tags were not saved. Check the post list before trying again." }
+                    }
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(!canSave)
+            }
+        }
+        .padding(16)
+        .frame(width: 380)
+        .disabled(saving)
+    }
+}

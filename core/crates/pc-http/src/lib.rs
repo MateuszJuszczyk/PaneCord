@@ -1,5 +1,7 @@
 //! Authenticated Discord REST client over an injected transport.
 pub mod poll_actions;
+pub mod prune;
+pub mod screening;
 pub mod thread_actions;
 
 use pc_transport::{Http, HttpHeader, HttpRequest, HttpResponse};

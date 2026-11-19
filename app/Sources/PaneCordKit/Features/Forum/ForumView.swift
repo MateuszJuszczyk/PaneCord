@@ -8,6 +8,7 @@ struct ForumView: View {
     @State private var title = ""
     @State private var content = ""
     @State private var tags: Set<UInt64> = []
+    @State private var retagging: Channel?
     init(parent: Channel, service: any DiscordClientService) { _forum = State(initialValue: ForumModel(parent: parent, service: service)) }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -32,6 +33,10 @@ struct ForumView: View {
                 } label: {
                     Label(post.name, systemImage: "text.bubble").frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
                 }.buttonStyle(.plain).accessibilityHint("Open forum discussion")
+                    .contextMenu {
+                        Button("Tags…") { retagging = post }
+                            .disabled(forum.details == nil || forum.creating)
+                    }
             }
             .overlay {
                 if !forum.loading && forum.visibleThreads.isEmpty && forum.error == nil && forum.list.error == nil {
@@ -48,6 +53,11 @@ struct ForumView: View {
         .padding(20).surface(.content)
         .task(id: kind) { await forum.load(kind) }
         .onDisappear { forum.cancel() }
+        .sheet(item: $retagging) { post in
+            ForumTagsSheet(post: post, tags: forum.details?.tags ?? []) { tags in
+                await forum.setTags(post, tags: tags)
+            }
+        }
     }
     @ViewBuilder private func tagFilter(_ tags: [ForumTag]) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {

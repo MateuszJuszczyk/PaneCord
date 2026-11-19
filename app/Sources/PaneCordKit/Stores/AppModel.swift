@@ -130,6 +130,18 @@ public final class AppModel {
     public private(set) var integrationsError: String?
     /// Whether an integrations read is in flight.
     public private(set) var isLoadingIntegrations = false
+    /// Membership screening forms per guild, as last read or confirmed by a save.
+    public private(set) var screeningByGuild: [Snowflake: MembershipScreening] = [:]
+    /// The last screening failure, cleared by the next success.
+    public private(set) var screeningError: String?
+    /// Whether a screening read or save is in flight.
+    public private(set) var isLoadingScreening = false
+    /// The last prune count per guild, as last computed.
+    public private(set) var pruneCountByGuild: [Snowflake: Int] = [:]
+    /// The last prune failure, cleared by the next success.
+    public private(set) var pruneError: String?
+    /// Whether a prune count or prune is in flight.
+    public private(set) var isLoadingPrune = false
     /// Webhooks per channel, as last read or confirmed by a mutation.
     public private(set) var webhooksByChannel: [Snowflake: [Webhook]] = [:]
     /// The last webhook failure, cleared by the next success.
@@ -1105,6 +1117,88 @@ public final class AppModel {
             integrationsError = nil
         } catch {
             integrationsError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// Reads one guild's membership screening form and caches it. The sheet calls this on
+    /// every open, so a form changed elsewhere shows up instead of a stale copy.
+    public func loadScreening(guild: Snowflake) async {
+        guard guild != 0 else {
+            screeningError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        isLoadingScreening = true
+        defer { isLoadingScreening = false }
+        do {
+            screeningByGuild[guild] = try await service.membershipScreening(guild: guild)
+            screeningError = nil
+        } catch {
+            screeningError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// Replaces one guild's screening form. A form the core would reject is refused here,
+    /// so an invalid update never reaches the network. Returns true on success.
+    @discardableResult
+    public func saveScreening(_ guild: Snowflake, description: String?,
+                              fields: [ScreeningField]) async -> Bool {
+        guard guild != 0 else {
+            screeningError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return false
+        }
+        let draft = MembershipScreening(guildID: guild, description: description, fields: fields)
+        if let failure = draft.validationFailure {
+            screeningError = failure.message
+            return false
+        }
+        isLoadingScreening = true
+        defer { isLoadingScreening = false }
+        do {
+            screeningByGuild[guild] = try await service.modifyMembershipScreening(
+                guild: guild, description: description, fields: fields)
+            screeningError = nil
+            return true
+        } catch {
+            screeningError = ServiceErrorMessage.text(error)
+            return false
+        }
+    }
+
+    /// Counts the members a prune would remove. A count is advisory: a failure leaves the
+    /// previous number in place and reports the error, so the sheet can still prune.
+    public func loadPruneCount(guild: Snowflake, days: Int, roles: [Snowflake]) async {
+        guard guild != 0, (GuildPrune.minimumDays...GuildPrune.maximumDays).contains(days) else {
+            pruneError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        isLoadingPrune = true
+        defer { isLoadingPrune = false }
+        do {
+            pruneCountByGuild[guild] = try await service.pruneCount(guild: guild, days: days, roles: roles)
+            pruneError = nil
+        } catch {
+            pruneError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// Removes the inactive members. Returns the removed count when Discord reported one,
+    /// and nil on failure so the sheet keeps itself open.
+    public func beginPrune(guild: Snowflake, days: Int, roles: [Snowflake]) async -> Int? {
+        guard guild != 0, (GuildPrune.minimumDays...GuildPrune.maximumDays).contains(days) else {
+            pruneError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return nil
+        }
+        isLoadingPrune = true
+        defer { isLoadingPrune = false }
+        do {
+            let removed = try await service.beginPrune(guild: guild, days: days,
+                                                       computeCount: true, roles: roles)
+            pruneCountByGuild[guild] = 0
+            pruneError = nil
+            return removed ?? 0
+        } catch {
+            pruneError = ServiceErrorMessage.text(error)
+            return nil
         }
     }
 

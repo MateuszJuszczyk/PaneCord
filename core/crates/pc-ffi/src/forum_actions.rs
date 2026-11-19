@@ -105,6 +105,60 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// Replaces the tags of an existing forum post. The parent forum is read
+    /// first so a tag the forum does not offer, or a moderator-only tag, is
+    /// rejected before the mutation.
+    pub async fn set_forum_post_tags(
+        &self,
+        guild: u64,
+        channel: u64,
+        tags: Vec<u64>,
+    ) -> Result<AccountChannel, CoreError> {
+        let rest = self.rest_client()?;
+        let hub = self.hub.clone();
+        rt().spawn(async move {
+            let post = rest
+                .thread_context(channel)
+                .await
+                .map_err(|e| action_error(e, &hub))?;
+            if post.guild_id.map(|g| g.0) != Some(guild) || post.kind != 11 {
+                return Err(CoreError::InvalidState {
+                    message: "Only a forum post in this guild can be retagged".into(),
+                });
+            }
+            let parent = post.parent_id.map(|p| p.0).ok_or(CoreError::InvalidState {
+                message: "Forum post has no parent channel".into(),
+            })?;
+            let details = rest
+                .forum_details(parent)
+                .await
+                .map_err(|e| action_error(e, &hub))?;
+            if details.guild_id.0 != guild
+                || tags.iter().any(|id| {
+                    !details
+                        .available_tags
+                        .iter()
+                        .any(|t| t.id.0 == *id && !t.moderated)
+                })
+            {
+                return Err(CoreError::InvalidState {
+                    message: "Forum tags or guild are invalid".into(),
+                });
+            }
+            let updated = rest
+                .set_forum_post_tags(channel, &tags)
+                .await
+                .map_err(|e| action_error(e, &hub))?;
+            if updated.id.0 != channel {
+                return Err(CoreError::InvalidState {
+                    message: "Invalid forum post response; refresh before trying again".into(),
+                });
+            }
+            Ok(updated.into())
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
 }
 
 #[cfg(test)]
@@ -194,5 +248,61 @@ mod tests {
                 .count(),
             1
         );
+    }
+    struct RetagHttp {
+        requests: Mutex<Vec<HttpRequest>>,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for RetagHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            let value = match (request.method.as_str(), request.url.as_str()) {
+                ("GET", url) if url.ends_with("/channels/3") => {
+                    serde_json::json!({"id":"3","guild_id":"2","parent_id":"1","type":11})
+                }
+                ("GET", url) if url.ends_with("/channels/1") => serde_json::json!({
+                    "id":"1","guild_id":"2","type":15,"flags":0,
+                    "available_tags":[{"id":"7","name":"Help","moderated":false},{"id":"8","name":"Staff","moderated":true}]
+                }),
+                ("PATCH", url) if url.ends_with("/channels/3") => {
+                    let body: serde_json::Value =
+                        serde_json::from_slice(request.body.as_ref().unwrap()).unwrap();
+                    serde_json::json!({"id":"3","guild_id":"2","parent_id":"1","type":11,"applied_tags":body["applied_tags"]})
+                }
+                other => panic!("unexpected request {other:?}"),
+            };
+            self.requests.lock().unwrap().push(request);
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: serde_json::to_vec(&value).unwrap(),
+            })
+        }
+    }
+    #[tokio::test]
+    async fn retagging_reads_the_parent_forum_before_one_patch() {
+        let http = Arc::new(RetagHttp {
+            requests: Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        for (guild, tags) in [(9, vec![7]), (2, vec![8]), (2, vec![99]), (2, vec![0])] {
+            assert!(client.set_forum_post_tags(guild, 3, tags).await.is_err());
+        }
+        let updated = client.set_forum_post_tags(2, 3, vec![7]).await.unwrap();
+        assert_eq!(updated.id, 3);
+        assert_eq!(updated.applied_tags, vec![7]);
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(requests.iter().filter(|r| r.method == "PATCH").count(), 1);
+        assert_eq!(requests.iter().filter(|r| r.method == "GET").count(), 9);
     }
 }

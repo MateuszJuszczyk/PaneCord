@@ -36,6 +36,8 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     private var customStatusOverride: String?
     private var profileOverride: ProfileOverride?
     private var accountSettings = AccountSettingsPatch()
+    /// Membership screening forms saved over the seeded one, keyed by guild.
+    private var screeningOverrides: [Snowflake: MembershipScreening] = [:]
 
     /// The account fields a profile edit replaces, so `currentUser()` reflects them.
     private struct ProfileOverride {
@@ -289,6 +291,16 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         createdThreads[id] = post
         messageCache[id] = [Message(id: id, channelID: id, author: world.me, content: content, timestamp: now)]
         return post
+    }
+
+    public func setForumPostTags(_ post: Channel, guild: UInt64, tags: Set<UInt64>) async throws -> Channel {
+        guard let parent = post.parentID, post.threadKind == .public, tags.count <= 5,
+              mockThreads(guild: guild, parent: parent).contains(where: { $0.id == post.id }) else { throw DiscordServiceError.unknownChannel }
+        let details = try await forumDetails(guild: guild, channel: parent)
+        guard tags.allSatisfy({ id in details.tags.contains { $0.id == id && !$0.moderated } }) else { throw DiscordServiceError.unknownChannel }
+        try await delay()
+        threadTags[post.id] = tags.sorted()
+        return mockThreads(guild: guild, parent: parent).first { $0.id == post.id }!
     }
 
     private var threadLocks: [Snowflake: Bool] = [:]
@@ -1759,6 +1771,50 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
             GuildIntegration(id: 0x1A7E_0000_0000_0002, name: "YouTube", kind: "youtube",
                              enabled: false, account: account, syncing: false, roleConnections: true),
         ]
+    }
+
+    /// The first guild has a two-field form; every other guild has an empty one, so the
+    /// sheet's "no form yet" state is reachable.
+    public func membershipScreening(guild: Snowflake) async throws -> MembershipScreening {
+        try await delay()
+        guard guild != 0, world.channels[guild] != nil else { throw DiscordServiceError.unknownChannel }
+        guard guild == world.nodes.flatMap(\.allGuilds).first?.id else {
+            return MembershipScreening(guildID: guild)
+        }
+        return screeningOverrides[guild] ?? MembershipScreening(
+            guildID: guild, version: 1,
+            description: "Read the rules before joining.",
+            fields: [ScreeningField(kind: .terms, label: "I have read the rules", required: true),
+                     ScreeningField(kind: .textInput, label: "How did you find us?", required: false,
+                                    placeholder: "Optional")])
+    }
+
+    public func modifyMembershipScreening(guild: Snowflake, description: String?,
+                                          fields: [ScreeningField]) async throws -> MembershipScreening {
+        let current = try await membershipScreening(guild: guild)
+        let candidate = MembershipScreening(guildID: guild, version: current.version,
+                                            description: description, fields: fields)
+        guard candidate.validationFailure == nil else { throw DiscordServiceError.unknownChannel }
+        screeningOverrides[guild] = MembershipScreening(guildID: guild, version: current.version + 1,
+                                                        description: description, fields: fields)
+        return screeningOverrides[guild]!
+    }
+
+    /// The mock reports a fixed count derived from the day window, so a sheet can show a
+    /// number without a real member list. A prune removes nobody from the seeded world.
+    public func pruneCount(guild: Snowflake, days: Int, roles: [Snowflake]) async throws -> Int {
+        try await delay()
+        guard guild != 0, world.channels[guild] != nil,
+              (GuildPrune.minimumDays...GuildPrune.maximumDays).contains(days) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        return max(0, days - 1) + roles.count
+    }
+
+    public func beginPrune(guild: Snowflake, days: Int, computeCount: Bool,
+                           roles: [Snowflake]) async throws -> Int? {
+        let count = try await pruneCount(guild: guild, days: days, roles: roles)
+        return computeCount ? count : nil
     }
 
     public func sendSticker(channel: Snowflake, sticker: Snowflake, nonce: String) async throws -> Message {

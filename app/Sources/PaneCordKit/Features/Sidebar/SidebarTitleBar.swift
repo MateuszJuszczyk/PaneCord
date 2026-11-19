@@ -78,6 +78,8 @@ private struct SidebarMoreMenu: View {
         case templates(Snowflake)
         case onboarding(Snowflake)
         case integrations(Snowflake)
+        case screening(Snowflake)
+        case prune(Snowflake)
         var id: String {
             switch self {
             case .group: "group"
@@ -95,6 +97,8 @@ private struct SidebarMoreMenu: View {
             case .templates(let id): "templates-\(id)"
             case .onboarding(let id): "onboarding-\(id)"
             case .integrations(let id): "integrations-\(id)"
+            case .screening(let id): "screening-\(id)"
+            case .prune(let id): "prune-\(id)"
             }
         }
     }
@@ -140,6 +144,8 @@ private struct SidebarMoreMenu: View {
                 Button(LocalizedString.string("sidebar.title.templates"), systemImage: "square.grid.2x2") { sheet = .templates(id) }
                 Button(LocalizedString.string("sidebar.title.onboarding"), systemImage: "sparkles") { sheet = .onboarding(id) }
                 Button(LocalizedString.string("sidebar.title.integrations"), systemImage: "puzzlepiece.extension") { sheet = .integrations(id) }
+                Button(LocalizedString.string("sidebar.title.screening"), systemImage: "checkmark.shield") { sheet = .screening(id) }
+                Button(LocalizedString.string("sidebar.title.prune"), systemImage: "person.badge.minus") { sheet = .prune(id) }
                 // TODO(guild actions): invites, notification settings and leaving need core endpoints.
                 Button(LocalizedString.string("sidebar.title.invitePeople"), systemImage: "person.badge.plus") {}
                     .disabled(true).help(LocalizedString.string("sidebar.title.notAvailableYet"))
@@ -218,6 +224,10 @@ private struct SidebarMoreMenu: View {
                 OnboardingView(guild: guild)
             case .integrations(let guild):
                 IntegrationsView(guild: guild)
+            case .screening(let guild):
+                MembershipScreeningSheet(guild: guild)
+            case .prune(let guild):
+                GuildPruneSheet(guild: guild)
             }
         }
     }

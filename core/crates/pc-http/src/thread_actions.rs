@@ -215,6 +215,30 @@ impl HttpClient {
         self.patch_thread(id, serde_json::json!({"locked": locked}))
             .await
     }
+    /// Replaces the tag set of an existing forum post. The caller is responsible
+    /// for checking the tags against the parent forum's available tags; this
+    /// only enforces the shape Discord accepts.
+    pub async fn set_forum_post_tags(
+        &self,
+        id: u64,
+        tags: &[u64],
+    ) -> Result<pc_model::Channel, ThreadActionError> {
+        if id == 0
+            || tags.len() > 5
+            || tags.contains(&0)
+            || tags
+                .iter()
+                .enumerate()
+                .any(|(i, tag)| tags[..i].contains(tag))
+        {
+            return Err(ThreadActionError::InvalidInput);
+        }
+        self.patch_thread(
+            id,
+            serde_json::json!({"applied_tags": tags.iter().map(u64::to_string).collect::<Vec<_>>()}),
+        )
+        .await
+    }
     async fn patch_thread(
         &self,
         id: u64,
@@ -377,6 +401,33 @@ mod tests {
             body,
             json!({"name":"Topic", "message":{"content":"Hello", "allowed_mentions":{"parse":[]}}, "applied_tags":["2", "3"]})
         );
+    }
+    #[tokio::test]
+    async fn forum_post_tags_are_replaced_in_one_patch() {
+        let (c, f) = client(vec![
+            response(
+                200,
+                json!({"id":"22","type":11,"applied_tags":["2","3"]}),
+                &[],
+            ),
+            response(200, json!({"id":"22","type":11,"applied_tags":[]}), &[]),
+        ]);
+        let post = c.set_forum_post_tags(22, &[2, 3]).await.unwrap();
+        assert_eq!(post.applied_tags.len(), 2);
+        c.set_forum_post_tags(22, &[]).await.unwrap();
+        for bad in [vec![0], vec![1, 1], vec![1, 2, 3, 4, 5, 6]] {
+            assert!(c.set_forum_post_tags(22, &bad).await.is_err());
+        }
+        assert!(c.set_forum_post_tags(0, &[1]).await.is_err());
+        let req = f.requests.lock().unwrap();
+        assert_eq!(req.len(), 2);
+        assert_eq!(req[0].1.method, "PATCH");
+        assert_eq!(req[0].1.url, "https://discord.com/api/v9/channels/22");
+        let body = |i: usize| {
+            serde_json::from_slice::<serde_json::Value>(req[i].1.body.as_ref().unwrap()).unwrap()
+        };
+        assert_eq!(body(0), json!({"applied_tags":["2","3"]}));
+        assert_eq!(body(1), json!({"applied_tags":[]}));
     }
     #[tokio::test]
     async fn errors_are_redacted_and_not_retried() {

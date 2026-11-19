@@ -1114,6 +1114,45 @@ extension CoreDiscordClient {
         guard guild != 0 else { throw DiscordServiceError.unknownChannel }
         return try await client.guildIntegrations(guild: guild).map(Self.guildIntegration)
     }
+    public func membershipScreening(guild: Snowflake) async throws -> MembershipScreening {
+        guard guild != 0 else { throw DiscordServiceError.unknownChannel }
+        return Self.membershipScreening(try await client.membershipScreening(guild: guild), guild: guild)
+    }
+    public func modifyMembershipScreening(guild: Snowflake, description: String?,
+                                          fields: [ScreeningField]) async throws -> MembershipScreening {
+        guard guild != 0 else { throw DiscordServiceError.unknownChannel }
+        let views = fields.map { field in
+            ScreeningFieldView(kind: field.kind == .terms ? .terms : .textInput, label: field.label,
+                               required: field.required, placeholder: field.placeholder,
+                               choices: field.choices)
+        }
+        return Self.membershipScreening(
+            try await client.modifyMembershipScreening(guild: guild, description: description, fields: views),
+            guild: guild)
+    }
+    nonisolated static func membershipScreening(_ view: MembershipScreeningView,
+                                                guild: Snowflake) -> MembershipScreening {
+        MembershipScreening(guildID: guild, version: view.version, description: view.description,
+                            fields: view.fields.map { field in
+                                ScreeningField(kind: field.kind == .terms ? .terms : .textInput,
+                                               label: field.label, required: field.required,
+                                               placeholder: field.placeholder, choices: field.choices)
+                            })
+    }
+    public func pruneCount(guild: Snowflake, days: Int, roles: [Snowflake]) async throws -> Int {
+        guard guild != 0, (GuildPrune.minimumDays...GuildPrune.maximumDays).contains(days) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        return Int(try await client.pruneCount(guild: guild, days: UInt16(days), roles: roles))
+    }
+    public func beginPrune(guild: Snowflake, days: Int, computeCount: Bool,
+                           roles: [Snowflake]) async throws -> Int? {
+        guard guild != 0, (GuildPrune.minimumDays...GuildPrune.maximumDays).contains(days) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        return try await client.beginPrune(guild: guild, days: UInt16(days),
+                                           computeCount: computeCount, roles: roles).map(Int.init)
+    }
     public func guildTemplate(code: String) async throws -> GuildTemplate {
         guard !code.isEmpty else { throw DiscordServiceError.unknownChannel }
         return Self.guildTemplate(try await client.guildTemplate(code: code))

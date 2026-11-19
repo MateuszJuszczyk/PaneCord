@@ -60,5 +60,29 @@ import Observation
         if ticket == id { creating = false }
     }
     func newDraft() { guard !creating else { return }; created = nil; error = nil }
+    /// Replaces a post's tags. Returns true when the service confirmed the change,
+    /// so the sheet can close only on success.
+    func setTags(_ post: Channel, tags: Set<UInt64>) async -> Bool {
+        guard !creating, let details, tags.count <= 5,
+              tags.allSatisfy({ id in details.tags.contains { $0.id == id && !$0.moderated } }),
+              let forums = service as? any ForumClientService else { return false }
+        let id = ticket
+        creating = true; error = nil
+        defer { if ticket == id { creating = false } }
+        do {
+            let updated = try await forums.setForumPostTags(post, guild: parent.guildID, tags: tags)
+            try Task.checkCancellation()
+            guard ticket == id else { return false }
+            guard updated.id == post.id, updated.appliedTags.sorted() == tags.sorted() else {
+                throw DiscordServiceError.unknownChannel
+            }
+            list.replace(updated)
+            return true
+        } catch {
+            guard ticket == id else { return false }
+            if !Task.isCancelled { self.error = ServiceErrorMessage.text(error) }
+            return false
+        }
+    }
     func cancel() { ticket = UUID(); loading = false; creating = false; list.cancel() }
 }

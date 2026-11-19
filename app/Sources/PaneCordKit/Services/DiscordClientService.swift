@@ -173,6 +173,17 @@ public protocol DiscordClientService: Sendable {
                                prompts: [OnboardingPrompt], mode: UInt8) async throws -> GuildOnboarding
     /// Every integration the guild has. Discord does not let a client add one.
     func guildIntegrations(guild: Snowflake) async throws -> [GuildIntegration]
+    /// The guild's membership screening form. Discord returns an empty form for a guild
+    /// that has never configured one, so this never returns nil.
+    func membershipScreening(guild: Snowflake) async throws -> MembershipScreening
+    /// Replace the whole screening form; Discord has no partial update for this route.
+    func modifyMembershipScreening(guild: Snowflake, description: String?,
+                                   fields: [ScreeningField]) async throws -> MembershipScreening
+    /// How many members a prune would remove, without removing anyone.
+    func pruneCount(guild: Snowflake, days: Int, roles: [Snowflake]) async throws -> Int
+    /// Removes the inactive members. Returns the removed count when Discord computed it.
+    func beginPrune(guild: Snowflake, days: Int, computeCount: Bool,
+                    roles: [Snowflake]) async throws -> Int?
     /// Discord's default soundboard sounds, available in every guild.
     func defaultSoundboardSounds() async throws -> [SoundboardSound]
     /// Guild soundboard sounds, including unavailable ones.
@@ -483,6 +494,12 @@ public extension DiscordClientService {
     func modifyGuildOnboarding(guild: Snowflake, enabled: Bool, defaultChannelIDs: [Snowflake],
                                prompts: [OnboardingPrompt], mode: UInt8) async throws -> GuildOnboarding { throw MessageSearchError.notImplemented }
     func guildIntegrations(guild: Snowflake) async throws -> [GuildIntegration] { throw MessageSearchError.notImplemented }
+    func membershipScreening(guild: Snowflake) async throws -> MembershipScreening { throw MessageSearchError.notImplemented }
+    func modifyMembershipScreening(guild: Snowflake, description: String?,
+                                   fields: [ScreeningField]) async throws -> MembershipScreening { throw MessageSearchError.notImplemented }
+    func pruneCount(guild: Snowflake, days: Int, roles: [Snowflake]) async throws -> Int { throw MessageSearchError.notImplemented }
+    func beginPrune(guild: Snowflake, days: Int, computeCount: Bool,
+                    roles: [Snowflake]) async throws -> Int? { throw MessageSearchError.notImplemented }
     func defaultSoundboardSounds() async throws -> [SoundboardSound] { throw MessageSearchError.notImplemented }
     func guildSoundboardSounds(guild: Snowflake) async throws -> [SoundboardSound] { throw MessageSearchError.notImplemented }
     func createGuildSoundboardSound(guild: Snowflake, name: String, sound: String, volume: Double?, emojiName: String?) async throws -> SoundboardSound { throw MessageSearchError.notImplemented }
