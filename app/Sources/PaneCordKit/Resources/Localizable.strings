@@ -103,7 +103,8 @@
 "settings.voice.reset" = "Reset to Defaults";
 
 /* Voice call panel */
-"voice.camera.sent" = "Camera is sent. Remote video is not shown yet.";
+"voice.camera.sent" = "Camera is sent.";
+"voice.video.decodeFailed" = "Video from another participant could not be decoded.";
 
 /* Chat: shared controls */
 "chat.common.cancel" = "Cancel";

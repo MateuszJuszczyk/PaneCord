@@ -87,7 +87,8 @@
 "settings.voice.reset" = "Przywróć domyślne";
 
 /* Voice call panel */
-"voice.camera.sent" = "Kamera jest wysyłana. Wideo od innych osób nie jest jeszcze wyświetlane.";
+"voice.camera.sent" = "Kamera jest wysyłana.";
+"voice.video.decodeFailed" = "Nie udało się zdekodować wideo innej osoby.";
 
 /* Chat: shared controls */
 "chat.common.cancel" = "Anuluj";

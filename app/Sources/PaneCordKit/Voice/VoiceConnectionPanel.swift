@@ -41,6 +41,9 @@ struct VoiceConnectionPanel: View {
                     }
                 }
                 if voice.isActive {
+                    if !voice.videoTiles.isEmpty {
+                        VideoTileRow(tiles: voice.videoTiles, name: name)
+                    }
                     if voice.participants.isEmpty {
                         Text("No one else is here").font(.system(size: 11)).foregroundStyle(.secondary)
                     } else {
@@ -91,9 +94,27 @@ struct VoiceConnectionPanel: View {
     }
 }
 
+/// The participants whose video is arriving, above the roster. Nothing is drawn when nobody has
+/// video, so the panel keeps its height.
+private struct VideoTileRow: View {
+    let tiles: [VideoTileFrame]
+    let name: (Snowflake) -> String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(tiles) { tile in
+                VideoTile(name: name(tile.user), buffer: tile.buffer)
+                    .frame(width: 160, height: 108)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+}
+
 /// Camera toggle and local preview. The toggle drives the call's video send path: frames are
-/// encoded and sent while the camera is on, and Discord is told the camera is on. Remote video is
-/// not received yet, so the preview stays local. The section only exists inside a live call.
+/// encoded and sent while the camera is on, and Discord is told the camera is on. The preview
+/// stays local; remote video is drawn above the roster. The section only exists inside a live
+/// call.
 private struct CameraSection: View {
     let camera: CameraCapture
     let voice: VoiceController

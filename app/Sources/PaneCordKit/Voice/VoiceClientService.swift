@@ -11,6 +11,16 @@ struct VoiceSessionState: Sendable, Equatable {
     var error: String?
 }
 
+/// One encoded video frame from a remote speaker. The bytes are the H.264 frame the core
+/// reassembled; nothing here decodes them.
+struct VoiceRemoteVideoFrame: Equatable, Sendable {
+    var generation: UInt64
+    var userId: Snowflake
+    /// The RTP timestamp every packet of the frame carried.
+    var timestamp: UInt32
+    var data: Data
+}
+
 protocol VoiceClientService: Sendable {
     func joinVoice(guild: UInt64, channel: UInt64) async throws
     func leaveVoice() async
@@ -26,6 +36,9 @@ protocol VoiceClientService: Sendable {
     func submitVideoFrame(generation: UInt64, frame: Data) async throws -> UInt32
     /// Tells Discord whether the camera is on, so the roster shows the truth.
     func setSelfVideo(guild: UInt64, selfVideo: Bool) async throws
+    /// Encoded video frames received since the last call, one per remote speaker. Empty when the
+    /// call cannot deliver video.
+    func receiveVideoFrames(generation: UInt64) async -> [VoiceRemoteVideoFrame]
 }
 
 extension VoiceClientService {
@@ -35,6 +48,8 @@ extension VoiceClientService {
     func submitVideoFrame(generation: UInt64, frame: Data) async throws -> UInt32 { 0 }
     /// Services without video signalling report success without telling Discord.
     func setSelfVideo(guild: UInt64, selfVideo: Bool) async throws {}
+    /// Services without a video receiver deliver no frames.
+    func receiveVideoFrames(generation: UInt64) async -> [VoiceRemoteVideoFrame] { [] }
 }
 
 extension CoreDiscordClient: VoiceClientService {
@@ -63,5 +78,11 @@ extension CoreDiscordClient: VoiceClientService {
     }
     func setSelfVideo(guild: UInt64, selfVideo: Bool) async throws {
         try await client.setSelfVideo(guild: guild, selfVideo: selfVideo)
+    }
+    func receiveVideoFrames(generation: UInt64) async -> [VoiceRemoteVideoFrame] {
+        client.receiveVoiceVideoFrames(generation: generation).map {
+            VoiceRemoteVideoFrame(generation: $0.generation, userId: $0.userId,
+                                  timestamp: $0.timestamp, data: $0.data)
+        }
     }
 }
