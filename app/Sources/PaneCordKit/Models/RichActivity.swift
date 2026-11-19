@@ -42,17 +42,18 @@ public struct RichActivity: Hashable, Sendable {
         let text: String?
         if kind == Self.customStatusKind {
             text = state
-        } else if let name {
-            if kind == 2 { text = "Listening to \(name)" }
-            else if kind == 3 { text = "Watching \(name)" }
-            else if kind == 0 { text = "Playing \(name)" }
-            else { text = name }
+        } else if let name, !name.isEmpty {
+            text = type.verb.map { "\($0) \(name)" } ?? name
         } else {
             text = nil
         }
         guard let text, !text.isEmpty else { return nil }
         return text
     }
+
+    /// Discord's activity type, with the verb the summary line uses and the symbol the
+    /// profile card shows beside it. An unknown or absent type keeps the bare name.
+    public var type: RichActivityType { RichActivityType(kind: kind) }
 
     /// Elapsed time for a running activity, time left for one with a future end, and
     /// `Ended` once the end has passed. Nil when the activity carries no start.
@@ -89,4 +90,50 @@ public struct RichActivityButton: Hashable, Sendable, Identifiable {
     public init(label: String, url: URL) {
         self.label = label; self.url = url
     }
+}
+
+/// Discord's activity types. The verb matches the core's `activity_text`, so the plain
+/// summary line and the rich block never disagree.
+public enum RichActivityType: Hashable, Sendable, CaseIterable {
+    case playing, streaming, listening, watching, custom, competing, unknown
+
+    public init(kind: UInt64?) {
+        switch kind {
+        case 0: self = .playing
+        case 1: self = .streaming
+        case 2: self = .listening
+        case 3: self = .watching
+        case 4: self = .custom
+        case 5: self = .competing
+        default: self = .unknown
+        }
+    }
+
+    /// The word the summary line puts before the activity name. Nil keeps the bare name.
+    public var verb: String? {
+        switch self {
+        case .playing: "Playing"
+        case .streaming: "Streaming"
+        case .listening: "Listening to"
+        case .watching: "Watching"
+        case .competing: "Competing in"
+        case .custom, .unknown: nil
+        }
+    }
+
+    /// SF Symbol shown beside the activity. A custom status is a status line, not a
+    /// presence, so it has no icon of its own.
+    public var symbolName: String? {
+        switch self {
+        case .playing: "gamecontroller.fill"
+        case .streaming: "dot.radiowaves.left.and.right"
+        case .listening: "music.note"
+        case .watching: "play.rectangle.fill"
+        case .competing: "trophy.fill"
+        case .custom, .unknown: nil
+        }
+    }
+
+    /// Streaming is the one type Discord tints, so the icon is not a uniform grey.
+    public var isLive: Bool { self == .streaming }
 }

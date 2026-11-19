@@ -6027,12 +6027,17 @@ fn activity_text(a: &pc_account::Activity) -> Option<String> {
     let text = if a.kind == Some(4) {
         a.state.clone()
     } else {
-        a.name.as_ref().map(|name| match a.kind {
-            Some(2) => format!("Listening to {name}"),
-            Some(3) => format!("Watching {name}"),
-            Some(0) => format!("Playing {name}"),
-            _ => name.clone(),
-        })
+        a.name
+            .as_ref()
+            .filter(|name| !name.is_empty())
+            .map(|name| match a.kind {
+                Some(0) => format!("Playing {name}"),
+                Some(1) => format!("Streaming {name}"),
+                Some(2) => format!("Listening to {name}"),
+                Some(3) => format!("Watching {name}"),
+                Some(5) => format!("Competing in {name}"),
+                _ => name.clone(),
+            })
     };
     text.filter(|v| !v.is_empty())
 }
@@ -8856,11 +8861,11 @@ mod tests {
         state.apply_ready(serde_json::json!({"user":{"id":"1","username":"me"},"users":[{"id":"2","username":"friend"}],"private_channels":[{"id":"4","type":1,"recipient_ids":["2"]}],"merged_presences":{"friends":[{"user_id":"2","status":"online","activities":[{"type":1,"name":"Stream","state":"In game","details":"Ranked","url":"https://twitch.tv/example","emoji":{"name":"wave","id":"9","animated":true},"assets":{"large_image":"big","large_text":"Big","small_image":"small","small_text":"Small"},"timestamps":{"start":1700000000000u64,"end":1700000600000u64},"party":{"id":"p1","size":[2,5]},"buttons":[{"label":"Join","url":"https://example.com/join"}]}]}]}})).unwrap();
         let snapshot = project_account(&state.snapshot());
         let user = &snapshot.private_channels[0].recipients[0];
-        assert_eq!(user.activities, vec!["Stream"]);
+        assert_eq!(user.activities, vec!["Streaming Stream"]);
         assert_eq!(
             user.activity_views,
             vec![ActivityView {
-                text: "Stream".into(),
+                text: "Streaming Stream".into(),
                 kind: Some(1),
                 name: Some("Stream".into()),
                 state: Some("In game".into()),
@@ -8892,6 +8897,54 @@ mod tests {
                 }],
             }]
         );
+    }
+    #[test]
+    fn activity_text_names_every_activity_kind() {
+        let activity = |kind: u64, name: &str| pc_account::Activity {
+            kind: Some(kind),
+            name: Some(name.into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            activity_text(&activity(0, "Game")).as_deref(),
+            Some("Playing Game")
+        );
+        assert_eq!(
+            activity_text(&activity(1, "Ranked")).as_deref(),
+            Some("Streaming Ranked")
+        );
+        assert_eq!(
+            activity_text(&activity(2, "Spotify")).as_deref(),
+            Some("Listening to Spotify")
+        );
+        assert_eq!(
+            activity_text(&activity(3, "Video")).as_deref(),
+            Some("Watching Video")
+        );
+        assert_eq!(
+            activity_text(&activity(5, "Cup")).as_deref(),
+            Some("Competing in Cup")
+        );
+        // An unknown kind keeps the bare name rather than inventing a verb.
+        assert_eq!(activity_text(&activity(9, "Odd")).as_deref(), Some("Odd"));
+        // A custom status is its state, not its name.
+        let custom = pc_account::Activity {
+            kind: Some(4),
+            name: Some("Custom Status".into()),
+            state: Some("brb".into()),
+            ..Default::default()
+        };
+        assert_eq!(activity_text(&custom).as_deref(), Some("brb"));
+        // No name and no state leaves nothing to show.
+        assert_eq!(
+            activity_text(&pc_account::Activity {
+                kind: Some(0),
+                ..Default::default()
+            }),
+            None
+        );
+        // An empty name is nothing to show either, rather than a bare verb.
+        assert_eq!(activity_text(&activity(0, "")), None);
     }
     #[test]
     fn activity_projection_keeps_an_activity_without_rich_presence_fields() {

@@ -263,7 +263,15 @@ private struct RichActivityBlock: View {
             ActivityImage(activity: activity, size: 48)
             VStack(alignment: .leading, spacing: 2) {
                 if let name = activity.name, !name.isEmpty {
-                    Text(name).font(.callout.weight(.semibold)).lineLimit(1)
+                    HStack(spacing: 5) {
+                        if let symbol = activity.type.symbolName {
+                            Image(systemName: symbol)
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(activity.type.isLive ? AnyShapeStyle(.purple) : AnyShapeStyle(.secondary))
+                                .accessibilityHidden(true)
+                        }
+                        Text(name).font(.callout.weight(.semibold)).lineLimit(1)
+                    }
                 }
                 if let details = activity.details, !details.isEmpty {
                     Text(details).font(.caption).foregroundStyle(.secondary)
@@ -301,10 +309,13 @@ private struct RichActivityBlock: View {
 }
 
 /// Activity art through the avatar media pipeline, with a placeholder when the core could
-/// not resolve an image URL.
+/// not resolve an image URL. The small image sits on the art's bottom-trailing corner, the
+/// way Discord draws it, so a game's platform badge reads as part of the same tile.
 private struct ActivityImage: View {
     var activity: RichActivity
     var size: CGFloat
+
+    private var smallSize: CGFloat { max(14, (size * 0.42).rounded()) }
 
     var body: some View {
         Group {
@@ -326,6 +337,15 @@ private struct ActivityImage: View {
             }
         }
         .frame(width: size, height: size)
+        .overlay(alignment: .bottomTrailing) {
+            if let url = activity.smallImage {
+                MediaImage(url: url, size: smallSize, initials: "")
+                    .clipShape(Circle())
+                    .overlay(Circle().strokeBorder(.background, lineWidth: 2))
+                    .offset(x: 3, y: 3)
+                    .help(activity.smallText ?? "")
+            }
+        }
         .help(activity.largeText ?? "")
     }
 }

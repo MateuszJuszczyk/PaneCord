@@ -241,7 +241,10 @@ enum MessageContentRenderer {
 
     static func blocks(_ raw: String, mentions: [MentionRef], emoji: [CustomEmoji], accent: AccentChoice) -> [MessageBlock] {
         let key = CacheKey(raw: raw, mentions: mentions, emoji: emoji, accent: accent)
-        if let hit = cache[key] { return hit }
+        // A relative timestamp is worded against the current time, so a cached parse would
+        // keep the first rendering's wording forever. Such a body is re-parsed on each tick.
+        let live = hasRelativeTimestamp(raw)
+        if !live, let hit = cache[key] { return hit }
         if cache.count > 4_000 { cache.removeAll(keepingCapacity: true) }
         let spans = SpoilerParser.spans(raw)
         if spans.contains(where: { $0.concealed && ($0.text.contains("\n") || $0.text.contains("```")) }) {
@@ -249,7 +252,7 @@ enum MessageContentRenderer {
                 let inner = blocks(span.text, mentions: mentions, emoji: emoji, accent: accent)
                 return span.concealed ? [.spoiler(inner)] : inner
             }
-            cache[key] = result
+            if !live { cache[key] = result }
             return result
         }
         var result: [MessageBlock] = []
@@ -269,8 +272,22 @@ enum MessageContentRenderer {
                 result.append(.listItem(rich(text, mentions, emoji, accent), marker: marker, depth: depth))
             }
         }
-        cache[key] = result
+        if !live { cache[key] = result }
         return result
+    }
+
+    /// True when the content carries a `<t:…:R>` token, whose text is worded against the
+    /// current time. The row re-renders such a body on a timer so "in 2 hours" becomes
+    /// "in 1 hour" without a reload.
+    static func hasRelativeTimestamp(_ raw: String) -> Bool {
+        var rest = Substring(raw)
+        while let start = rest.range(of: "<t:") {
+            guard let end = rest[start.upperBound...].firstIndex(of: ">") else { return false }
+            let parts = rest[start.upperBound..<end].split(separator: ":", omittingEmptySubsequences: false)
+            if parts.count >= 2, Int(parts[0]) != nil, parts[1] == "R" { return true }
+            rest = rest[rest.index(after: end)...]
+        }
+        return false
     }
 
     private static let emojiMarker: Character = "\u{FFFC}"

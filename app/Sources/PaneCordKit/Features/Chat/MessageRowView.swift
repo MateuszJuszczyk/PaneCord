@@ -417,11 +417,14 @@ private struct MessageBody: View {
                 if !message.hideContent && !message.content.isEmpty {
                     if let jumbo = MessageContentRenderer.jumbo(message.content, emoji: message.customEmoji) {
                         JumboEmoji(items: jumbo).accessibilityHidden(true)
+                    } else if MessageContentRenderer.hasRelativeTimestamp(message.content) {
+                        // A relative timestamp is worded against the current time, so the body
+                        // is re-rendered once a minute instead of freezing at first paint.
+                        TimelineView(.periodic(from: .now, by: 60)) { _ in
+                            blocksView(mentions: mentions, accent: accent)
+                        }
                     } else {
-                        MarkdownBlocks(blocks: MessageContentRenderer.blocks(message.content, mentions: mentions, emoji: message.customEmoji, accent: accent),
-                                       lineSpacing: DensityMetrics(context.density).lineSpacing, suffix: editedSuffix, dimmed: message.delivery == .sending)
-                            .tint(accent.color)
-                            .accessibilityHidden(true)
+                        blocksView(mentions: mentions, accent: accent)
                     }
                 }
                 if !message.pendingUploadNames.isEmpty {
@@ -459,6 +462,13 @@ private struct MessageBody: View {
 
     private var editedSuffix: Text? {
         message.editedAt == nil ? nil : Text(LocalizedString.string("chat.row.editedSuffix")).font(.system(size: 10.5)).foregroundStyle(.tertiary)
+    }
+
+    private func blocksView(mentions: [MentionRef], accent: AccentChoice) -> some View {
+        MarkdownBlocks(blocks: MessageContentRenderer.blocks(message.content, mentions: mentions, emoji: message.customEmoji, accent: accent),
+                       lineSpacing: DensityMetrics(context.density).lineSpacing, suffix: editedSuffix, dimmed: message.delivery == .sending)
+            .tint(accent.color)
+            .accessibilityHidden(true)
     }
 }
 
