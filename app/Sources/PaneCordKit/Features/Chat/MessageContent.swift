@@ -351,11 +351,13 @@ enum MessageContentRenderer {
         return richPlain(raw, mentions, emojiTable, accent)
     }
 
-    private static func richPlain(_ raw: String, _ mentions: [MentionRef], _ emojiTable: [CustomEmoji], _ accent: AccentChoice) -> RichText {
+    private static func richPlain(_ raw: String, _ mentions: [MentionRef], _ emojiTable: [CustomEmoji], _ accent: AccentChoice, depth: Int = 0) -> RichText {
         var source = ""
         var substitutions: [Substitution] = []
         var emoji: [CustomEmoji] = []
-        var rest = Substring(raw)
+        // Discord does not emphasise inside a word, so those delimiter runs are escaped before
+        // the scan and the escape path below turns them into literals.
+        var rest = Substring(DiscordInlineMarkdown.escapeLiteralDelimiters(raw))
         while !rest.isEmpty {
             // Escapes and code spans never reach the markdown parser, so no emphasis, link,
             // mention or emoji rule can fire inside them.
@@ -379,6 +381,21 @@ enum MessageContentRenderer {
                 substitutions.append(.literal(String(repeating: "`", count: ticks)))
                 rest = rest[after...]
                 continue
+            }
+            // `~~strike~~` and `__underline__` are intercepted before the CommonMark parse,
+            // which has no strikethrough and reads `__` as bold.
+            if let delimiter = rest.first, delimiter == "~" || delimiter == "_" {
+                let run = rest.prefix { $0 == delimiter }.count
+                if DiscordInlineMarkdown.opensDecoration(delimiter, count: run) {
+                    let after = rest.index(rest.startIndex, offsetBy: run)
+                    if let close = DiscordInlineMarkdown.decorationClose(rest[after...], delimiter: delimiter) {
+                        let inner = String(rest[after..<close])
+                        source += sentinel(substitutions.count)
+                        substitutions.append(.attributed(decorated(inner, delimiter: delimiter, mentions, emojiTable, accent, depth: depth)))
+                        rest = rest[close...].dropFirst(run)
+                        continue
+                    }
+                }
             }
             guard rest.first == "<" else { source.append(rest.removeFirst()); continue }
             guard let close = rest.prefix(101).firstIndex(of: ">") else {
@@ -434,6 +451,35 @@ enum MessageContentRenderer {
         parts.append(AttributedString(attributed[cursor...]))
         if parts.count != emoji.count + 1 { return RichText(parts: [attributed], emoji: []) }
         return RichText(parts: parts, emoji: emoji)
+    }
+
+    /// The body of a `~~` or `__` span, parsed as inline markdown and then decorated. The
+    /// inner text is parsed recursively so emphasis, links and code inside the span still
+    /// apply. Inline emoji inside the span are flattened to their `:name:` text, because the
+    /// parts are joined into one run; nesting is capped so a pathological message cannot
+    /// recurse deeply.
+    private static func decorated(_ inner: String, delimiter: Character, _ mentions: [MentionRef], _ emojiTable: [CustomEmoji], _ accent: AccentChoice, depth: Int) -> AttributedString {
+        guard depth < 4 else { return AttributedString(inner) }
+        let parsed = richPlain(inner, mentions, emojiTable, accent, depth: depth + 1)
+        var result = AttributedString()
+        if parsed.parts.count == parsed.emoji.count + 1 {
+            // The parts are split at the emoji markers, so interleaving the names puts each
+            // emoji back where it was instead of dropping it.
+            for (index, part) in parsed.parts.enumerated() {
+                result.append(part)
+                if index < parsed.emoji.count {
+                    result.append(AttributedString(":\(parsed.emoji[index].name):"))
+                }
+            }
+        } else {
+            for part in parsed.parts { result.append(part) }
+        }
+        if delimiter == "~" {
+            result.strikethroughStyle = .single
+        } else {
+            result.underlineStyle = .single
+        }
+        return result
     }
 
     private static func pill(_ token: Token, _ mentions: [MentionRef], _ accent: AccentChoice) -> AttributedString {
