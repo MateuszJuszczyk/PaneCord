@@ -11,15 +11,30 @@ public struct ChannelSelection: Equatable, Sendable {
     public init(guild: Snowflake, channel: Snowflake) { self.guild = guild; self.channel = channel }
 }
 
+/// Which sign-in surface is showing.
+public enum SignInMethod: Equatable, Sendable {
+    /// Scan a code with the official app. Needs no password in this process.
+    case qr
+    /// Email or phone number plus a password, then a second factor.
+    case password
+}
+
 @MainActor @Observable
 public final class AppSession {
     public private(set) var model: AppModel?
     public private(set) var qrCode: NSImage?
-    public private(set) var status = "Łączenie z Discordem…"
+    public private(set) var status = LocalizedString.string("session.status.connecting")
     public private(set) var error: String?
     public private(set) var isBusy = false
     public private(set) var sessionWarning: String?
     public private(set) var connectionStatus: String?
+    /// Which sign-in surface is showing. The QR code is the default because it needs no
+    /// password to cross this process.
+    public private(set) var signInMethod: SignInMethod = .qr
+    /// The second step a password submit asked for, or nil while the form is showing.
+    public private(set) var mfaPrompt: MfaPrompt?
+    /// Whether a text message was already requested for the current prompt.
+    public private(set) var smsRequested = false
     /// The guild channel the last launch ended on, or nil before the first selection.
     public private(set) var lastSelection: ChannelSelection?
     @ObservationIgnored private let credentials: any SessionCredentialStore
@@ -50,12 +65,12 @@ public final class AppSession {
         do {
             if let token = try credentials.load() {
                 let generation = resetAttempt()
-                status = "Przywracanie sesji…"
+                status = LocalizedString.string("session.status.restoring")
                 loginTask = Task { [weak self] in await self?.connect(token: token, generation: generation) }
             } else { signIn() }
         } catch {
             self.error = error.localizedDescription
-            status = "Sesja jest niedostępna"
+            status = LocalizedString.string("session.status.unavailable")
         }
     }
 
@@ -63,29 +78,32 @@ public final class AppSession {
         do {
             if let token = try credentials.load() {
                 let generation = resetAttempt()
-                status = "Ponowne łączenie…"
+                status = LocalizedString.string("session.status.reconnecting")
                 loginTask = Task { [weak self] in await self?.connect(token: token, generation: generation) }
             } else { signIn() }
         } catch { signIn() }
     }
     public func signIn() {
+        signInMethod = .qr
+        mfaPrompt = nil
+        smsRequested = false
         let generation = resetAttempt()
         let core = clientFactory?() ?? Self.makeClient()
         client = core
         let login = core.beginQrLogin()
         qrLogin = login
-        status = "Przygotowywanie kodu QR…"
+        status = LocalizedString.string("session.status.preparingQR")
         loginTask = Task { [weak self] in
             while let event = await login.nextEvent() {
                 guard let self, self.attempt == generation, !Task.isCancelled else { return }
                 switch event {
                 case .qrCode(let url):
                     self.qrCode = Self.qrImage(url)
-                    self.status = "Zeskanuj kod w aplikacji Discord"
-                    if self.qrCode == nil { self.fail("Nie udało się narysować kodu QR.") }
+                    self.status = LocalizedString.string("session.status.scanQR")
+                    if self.qrCode == nil { self.fail(LocalizedString.string("session.status.qrFailed")) }
                 case .pendingApproval(let username):
                     self.qrCode = nil
-                    self.status = "Zatwierdź logowanie jako \(username)"
+                    self.status = LocalizedString.string("session.status.approveAs", username)
                 case .completed(let token):
                     self.qrCode = nil
                     self.qrLogin = nil
@@ -97,6 +115,87 @@ public final class AppSession {
                 }
             }
         }
+    }
+
+    /// Switch to the email-and-password form. The QR session is dropped: two sign-in attempts
+    /// racing for the same keychain entry would leave whichever finished last.
+    public func usePasswordSignIn() {
+        _ = resetAttempt()
+        signInMethod = .password
+        mfaPrompt = nil
+        smsRequested = false
+        isBusy = false
+        status = LocalizedString.string("signIn.status.form")
+    }
+
+    /// One password submit. A correct password either connects or asks for a second factor.
+    public func submitSignIn(_ form: SignInForm) async {
+        guard form.canSubmit, !isBusy else { return }
+        let generation = resetAttempt()
+        signInMethod = .password
+        mfaPrompt = nil
+        smsRequested = false
+        let core = clientFactory?() ?? Self.makeClient()
+        client = core
+        status = LocalizedString.string("signIn.status.signingIn")
+        do {
+            let outcome = try await core.login(login: form.trimmedLogin, password: form.password)
+            guard attempt == generation, !Task.isCancelled else { return }
+            switch outcome {
+            case .token(let token):
+                await connect(token: token, generation: generation)
+            case .mfa(let prompt):
+                mfaPrompt = prompt
+                isBusy = false
+                status = LocalizedString.string("signIn.status.code")
+            }
+        } catch let failure as LoginFailure {
+            guard attempt == generation else { return }
+            fail(SignInFailureMessage.text(failure))
+        } catch {
+            guard attempt == generation else { return }
+            fail(error.localizedDescription)
+        }
+    }
+
+    /// One second-factor code for the prompt the password step returned.
+    public func submitMfaCode(_ form: SignInForm) async {
+        guard let prompt = mfaPrompt, form.canSubmitCode, !isBusy, let core = client else { return }
+        let generation = attempt
+        isBusy = true
+        error = nil
+        status = LocalizedString.string("signIn.status.verifying")
+        do {
+            let token = try await core.submitMfa(prompt: prompt, method: form.method, code: form.code)
+            guard attempt == generation, !Task.isCancelled else { return }
+            mfaPrompt = nil
+            await connect(token: token, generation: generation)
+        } catch let failure as LoginFailure {
+            guard attempt == generation else { return }
+            fail(SignInFailureMessage.text(failure))
+        } catch {
+            guard attempt == generation else { return }
+            fail(error.localizedDescription)
+        }
+    }
+
+    /// Ask Discord to text the account's phone a code for the current prompt.
+    public func requestSmsCode() async {
+        guard let prompt = mfaPrompt, prompt.sms, !isBusy, let core = client else { return }
+        isBusy = true
+        error = nil
+        do {
+            try await core.sendMfaSms(prompt: prompt)
+            smsRequested = true
+            status = LocalizedString.string("signIn.status.smsSent")
+        } catch let failure as LoginFailure {
+            fail(SignInFailureMessage.text(failure))
+            return
+        } catch {
+            fail(error.localizedDescription)
+            return
+        }
+        isBusy = false
     }
 
     public func stop() {
@@ -113,7 +212,7 @@ public final class AppSession {
         do { try credentials.remove() }
         catch { fail(error.localizedDescription); return }
         isBusy = false
-        status = "Zaloguj się ponownie"
+        status = LocalizedString.string("session.status.signInAgain")
     }
 
     @discardableResult private func resetAttempt(logout: Bool = false) -> UUID {
@@ -151,7 +250,7 @@ public final class AppSession {
 
     private func connect(token: String, generation: UUID) async {
         guard attempt == generation, !Task.isCancelled else { return }
-        status = "Wczytywanie konta…"
+        status = LocalizedString.string("session.status.loadingAccount")
         let core = clientFactory?() ?? Self.makeClient()
         client = core
         // Shutdown also wakes a blocked nextChanges call; no detached long-poll is left behind.
@@ -225,8 +324,8 @@ public final class AppSession {
             case .connection(let state):
                 switch state {
                 case .connected: connectionStatus = nil
-                case .connecting, .resuming, .reconnecting: connectionStatus = "Ponowne łączenie z Discordem…"
-                case .disconnected: connectionStatus = "Połączenie z Discordem zostało zamknięte."
+                case .connecting, .resuming, .reconnecting: connectionStatus = LocalizedString.string("session.connection.reconnecting")
+                case .disconnected: connectionStatus = LocalizedString.string("session.connection.closed")
                 }
             case .accountInvalidated, .guildListInvalidated:
                 broad = true
@@ -264,10 +363,10 @@ public final class AppSession {
                 model.clearTyping()
                 self.model = nil
                 try? credentials.remove()
-                fail("Discord cofnął autoryzację sesji. Zaloguj się ponownie.")
+                fail(LocalizedString.string("session.connection.revoked"))
                 return
             case .sessionInvalid:
-                connectionStatus = "Połączenie nie mogło zostać uruchomione. Spróbuj ponownie połączyć konto."
+                connectionStatus = LocalizedString.string("session.connection.startFailed")
             default: break
             }
         }
@@ -285,7 +384,7 @@ public final class AppSession {
         }
     }
 
-    private static let persistenceWarning = "Sesja działa, ale nie udało się potwierdzić bezpiecznego zapisu w pęku kluczy. Po ponownym uruchomieniu może być wymagane logowanie."
+    private static var persistenceWarning: String { LocalizedString.string("session.persistenceWarning") }
 
     private static let selectionKey = "PaneCordLastChannelV1"
 
@@ -314,7 +413,7 @@ public final class AppSession {
         error = message
         isBusy = false
         qrCode = nil
-        status = "Nie udało się zalogować"
+        status = LocalizedString.string("session.status.failed")
     }
     private func startMedia(core: PaneClient) {
         guard !mediaStarted else { return }
@@ -333,7 +432,7 @@ public final class AppSession {
         self.model = model
         isBusy = false
         qrCode = nil
-        connectionStatus = offline ? "Offline — pokazuję zapisane dane" : nil
+        connectionStatus = offline ? LocalizedString.string("session.connection.offline") : nil
         changesTask = Task { [weak self] in
             while let batch = await core.nextChanges() {
                 guard let self, self.attempt == generation, !Task.isCancelled else { return }
@@ -357,10 +456,10 @@ public final class AppSession {
     }
     private static func message(for error: Error) -> String {
         if error is KeychainFailure { return error.localizedDescription }
-        if case CoreError.RateLimited(let milliseconds, _) = error { return "Discord ograniczył żądania. Spróbuj ponownie za \(max(1, milliseconds / 1000)) s." }
-        if case SessionFailure.gateway = error { return "Nie udało się odczytać danych sesji Discorda. Spróbuj ponownie." }
-        if case CoreError.AuthInvalid = error { return "Discord odrzucił zapisaną sesję. Zeskanuj nowy kod QR." }
-        return "Nie udało się wczytać konta. Sprawdź połączenie i spróbuj ponownie."
+        if case CoreError.RateLimited(let milliseconds, _) = error { return LocalizedString.string("session.load.rateLimited", Int64(max(1, milliseconds / 1000))) }
+        if case SessionFailure.gateway = error { return LocalizedString.string("session.load.gateway") }
+        if case CoreError.AuthInvalid = error { return LocalizedString.string("session.load.authInvalid") }
+        return LocalizedString.string("session.load.generic")
     }
 }
 private enum SessionFailure: Error { case unavailable, gateway(String) }

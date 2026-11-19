@@ -1,0 +1,783 @@
+//! Native sign-in: the unauthenticated REST calls Discord's own login page makes.
+//!
+//! This is the alternative to the QR remote-auth session in `lib.rs`. It sends the same form
+//! the web page sends, so the session is issued to the client that then presents it. Every
+//! call is one attempt: nothing is retried, and a challenge is only ever answered by the user.
+//!
+//! Passwords, codes and tickets are never logged and never copied into an error. Failures are
+//! fixed labels, never remote text.
+
+use pc_transport::{Http, HttpHeader, HttpRequest};
+use serde_json::{Value, json};
+use std::sync::Arc;
+
+/// Login answers are small; the cap also bounds a hostile or broken response.
+pub const MAX_LOGIN_BYTES: usize = 64 * 1024;
+/// A ticket longer than this is not one Discord issued.
+const MAX_TICKET: usize = 4096;
+/// The longest login identifier (an email address or a phone number) this client will send.
+const MAX_LOGIN: usize = 256;
+/// The longest password this client will send. Discord's own ceiling is lower.
+const MAX_PASSWORD: usize = 1024;
+const API: &str = "https://discord.com/api/v9";
+const LOGIN_PAGE: &str = "https://discord.com/login";
+const TIMEOUT_MS: u32 = 30_000;
+
+/// The second factor a challenge offers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MfaMethod {
+    Totp,
+    Sms,
+    Backup,
+}
+impl MfaMethod {
+    fn route(self) -> &'static str {
+        match self {
+            Self::Totp => "/auth/mfa/totp",
+            Self::Sms => "/auth/mfa/sms",
+            Self::Backup => "/auth/mfa/backup",
+        }
+    }
+    /// The code as Discord's own form submits it: digits for the app and the phone, lower-case
+    /// alphanumerics for a backup code. `None` when it cannot be a valid one, so a typo never
+    /// leaves the machine.
+    fn normalize(self, code: &str) -> Option<String> {
+        let code: String = match self {
+            Self::Totp | Self::Sms => code.chars().filter(char::is_ascii_digit).collect(),
+            Self::Backup => code
+                .chars()
+                .filter(char::is_ascii_alphanumeric)
+                .map(|c| c.to_ascii_lowercase())
+                .collect(),
+        };
+        let length = if self == Self::Backup { 8 } else { 6 };
+        (code.len() == length).then_some(code)
+    }
+}
+
+/// The second step Discord asked for after a correct password.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MfaChallenge {
+    pub ticket: String,
+    pub instance: Option<String>,
+    pub totp: bool,
+    pub sms: bool,
+    pub backup: bool,
+}
+impl MfaChallenge {
+    pub fn allows(&self, method: MfaMethod) -> bool {
+        match method {
+            MfaMethod::Totp => self.totp,
+            MfaMethod::Sms => self.sms,
+            MfaMethod::Backup => self.backup,
+        }
+    }
+    /// Whether any method this client can answer is offered.
+    pub fn is_answerable(&self) -> bool {
+        self.totp || self.sms || self.backup
+    }
+}
+
+/// What one password submit produced.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoginStep {
+    Token(String),
+    Mfa(MfaChallenge),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum LoginError {
+    #[error("login or password is invalid")]
+    InvalidLogin,
+    /// Discord emailed a link that approves this location; signing in works after it is opened.
+    #[error("new login location")]
+    NewLocation,
+    #[error("password reset required")]
+    PasswordReset,
+    #[error("code not accepted")]
+    InvalidCode,
+    /// The MFA ticket ran out; the password step has to be repeated.
+    #[error("sign-in took too long")]
+    TicketExpired,
+    /// The account only allows a security key or passkey, which this client cannot present.
+    #[error("unsupported second factor")]
+    UnsupportedMfa,
+    /// Discord wants an account step first, such as a new password.
+    #[error("account step required")]
+    RequiredAction,
+    /// Discord asked for a verification this client cannot show.
+    #[error("verification required")]
+    CaptchaRequired,
+    #[error("sign-in restricted")]
+    Restricted,
+    #[error("request blocked")]
+    Blocked,
+    /// Seconds Discord asked to wait.
+    #[error("rate limited for {0} seconds")]
+    RateLimited(u32),
+    #[error("network error")]
+    Network,
+    #[error("discord answered with HTTP {0}")]
+    Rejected(u16),
+    #[error("unexpected sign-in response")]
+    Protocol,
+}
+
+/// One answer from the login routes: the status, the body, and the two things a refusal can
+/// carry outside the body.
+struct Answer {
+    status: u16,
+    bytes: Vec<u8>,
+    retry_after: Option<f64>,
+    /// Cloudflare answers a blocked client with a page, not the API's JSON.
+    page: bool,
+}
+
+/// The unauthenticated sign-in client. It holds no token: every call here is anonymous.
+pub struct LoginClient {
+    http: Arc<dyn Http>,
+}
+impl LoginClient {
+    pub fn new(http: Arc<dyn Http>) -> Self {
+        Self { http }
+    }
+
+    async fn post(&self, path: &str, body: &Value) -> Result<Answer, LoginError> {
+        let request = HttpRequest {
+            method: "POST".into(),
+            url: format!("{API}{path}"),
+            headers: vec![
+                HttpHeader {
+                    name: "Content-Type".into(),
+                    value: "application/json".into(),
+                },
+                HttpHeader {
+                    name: "Referer".into(),
+                    value: LOGIN_PAGE.into(),
+                },
+                HttpHeader {
+                    name: "Origin".into(),
+                    value: "https://discord.com".into(),
+                },
+            ],
+            body: Some(body.to_string().into_bytes()),
+            timeout_ms: Some(TIMEOUT_MS),
+        };
+        let response = self
+            .http
+            .send(request)
+            .await
+            .map_err(|_| LoginError::Network)?;
+        if response.body.len() > MAX_LOGIN_BYTES {
+            return Err(LoginError::Protocol);
+        }
+        let header = |name: &str| {
+            response
+                .headers
+                .iter()
+                .find(|header| header.name.eq_ignore_ascii_case(name))
+                .and_then(|header| header.value.parse::<f64>().ok())
+        };
+        let retry_after = header("retry-after").or_else(|| header("x-ratelimit-reset-after"));
+        let page = response
+            .headers
+            .iter()
+            .find(|header| header.name.eq_ignore_ascii_case("content-type"))
+            .is_some_and(|header| {
+                header.value.starts_with("text/html") || header.value.starts_with("text/plain")
+            });
+        Ok(Answer {
+            status: response.status,
+            bytes: response.body,
+            retry_after,
+            page,
+        })
+    }
+
+    /// Submits the login form once. A correct password either returns the token or names the
+    /// second step Discord wants.
+    pub async fn login(&self, login: &str, password: &str) -> Result<LoginStep, LoginError> {
+        if login.is_empty()
+            || login.len() > MAX_LOGIN
+            || login.chars().any(char::is_control)
+            || password.is_empty()
+            || password.len() > MAX_PASSWORD
+        {
+            return Err(LoginError::InvalidLogin);
+        }
+        let answer = self
+            .post(
+                "/auth/login",
+                &json!({
+                    "login": login,
+                    "password": password,
+                    "undelete": false,
+                    "login_source": Value::Null,
+                    "gift_code_sku_id": Value::Null,
+                }),
+            )
+            .await?;
+        if captcha(&answer) {
+            return Err(LoginError::CaptchaRequired);
+        }
+        granted(&answer)
+    }
+
+    /// Submits one second-factor code for the ticket the password step returned.
+    pub async fn mfa(
+        &self,
+        challenge: &MfaChallenge,
+        method: MfaMethod,
+        code: &str,
+    ) -> Result<String, LoginError> {
+        if !challenge.allows(method) {
+            return Err(LoginError::UnsupportedMfa);
+        }
+        let code = method.normalize(code).ok_or(LoginError::InvalidCode)?;
+        let answer = self
+            .post(
+                method.route(),
+                &json!({
+                    "code": code,
+                    "ticket": challenge.ticket,
+                    "login_instance_id": challenge.instance,
+                    "login_source": Value::Null,
+                    "gift_code_sku_id": Value::Null,
+                }),
+            )
+            .await?;
+        match granted(&answer)? {
+            LoginStep::Token(token) => Ok(token),
+            // A second challenge after a solved one is not answered again.
+            LoginStep::Mfa(_) => Err(LoginError::Protocol),
+        }
+    }
+
+    /// Asks Discord to text the account's phone a code for this ticket.
+    pub async fn send_sms(&self, challenge: &MfaChallenge) -> Result<(), LoginError> {
+        if !challenge.sms {
+            return Err(LoginError::UnsupportedMfa);
+        }
+        let answer = self
+            .post("/auth/mfa/sms/send", &json!({ "ticket": challenge.ticket }))
+            .await?;
+        rejected(&answer)
+    }
+}
+
+/// Whether the answer asks for a verification this client cannot show. A rate limit is never
+/// answered with a challenge.
+fn captcha(answer: &Answer) -> bool {
+    if (200..300).contains(&answer.status) || answer.page || answer.status == 429 {
+        return false;
+    }
+    let Ok(body) = serde_json::from_slice::<Value>(&answer.bytes) else {
+        return false;
+    };
+    body.get("captcha_key").is_some() || body.get("captcha_sitekey").is_some()
+}
+
+/// Maps a refused answer to its fixed label; `Ok` for a 2xx. Only the fields that decide the
+/// label are read, so a refusal's other contents are not copied anywhere.
+fn rejected(answer: &Answer) -> Result<(), LoginError> {
+    if (200..300).contains(&answer.status) {
+        return Ok(());
+    }
+    let body: Value = if answer.page {
+        Value::Null
+    } else {
+        serde_json::from_slice(&answer.bytes).unwrap_or(Value::Null)
+    };
+    // The wait comes first, whatever else the answer carries or however it is formatted.
+    if answer.status == 429 {
+        let seconds = body
+            .get("retry_after")
+            .and_then(Value::as_f64)
+            .into_iter()
+            .chain(answer.retry_after)
+            .filter(|seconds| seconds.is_finite())
+            .fold(1.0_f64, f64::max);
+        return Err(LoginError::RateLimited(
+            seconds.ceil().clamp(1.0, 86_400.0) as u32
+        ));
+    }
+    if answer.page {
+        return Err(LoginError::Blocked);
+    }
+    match body.get("code").and_then(Value::as_u64) {
+        Some(60008) => return Err(LoginError::InvalidCode),
+        // An MFA ticket or session Discord no longer accepts.
+        Some(60006 | 60009) => return Err(LoginError::TicketExpired),
+        _ => {}
+    }
+    if body.get("suspended_user_token").is_some()
+        || body.get("required_actions").is_some()
+        || matches!(
+            body.get("code").and_then(Value::as_u64),
+            Some(20013 | 40002 | 40007)
+        )
+        || matches!(answer.status, 401 | 403)
+    {
+        return Err(LoginError::Restricted);
+    }
+    if answer.status != 400 {
+        return Err(LoginError::Rejected(answer.status));
+    }
+    // The form's field errors carry a code beside the localized text.
+    Err(match field_code(body.get("errors"), 0) {
+        Some("ACCOUNT_LOGIN_VERIFICATION_EMAIL") => LoginError::NewLocation,
+        Some("ACCOUNT_COMPROMISED_RESET_PASSWORD") => LoginError::PasswordReset,
+        Some("INVALID_TOTP_CODE" | "INVALID_CODE") => LoginError::InvalidCode,
+        _ => LoginError::InvalidLogin,
+    })
+}
+
+/// The first `_errors[].code` under a form-error object, at most four fields deep.
+fn field_code(errors: Option<&Value>, depth: u8) -> Option<&str> {
+    let fields = errors?.as_object()?;
+    if let Some(code) = fields
+        .get("_errors")
+        .and_then(Value::as_array)
+        .and_then(|list| list.iter().find_map(|error| error.get("code")?.as_str()))
+    {
+        return Some(code);
+    }
+    if depth == 4 {
+        return None;
+    }
+    fields
+        .values()
+        .take(16)
+        .find_map(|field| field_code(Some(field), depth + 1))
+}
+
+/// Reads a 2xx login or second-factor answer: the token, or the step it asks for.
+fn granted(answer: &Answer) -> Result<LoginStep, LoginError> {
+    rejected(answer)?;
+    let body: Value = serde_json::from_slice(&answer.bytes).map_err(|_| LoginError::Protocol)?;
+    // A step such as `update_password` that only Discord's own page can finish. The session it
+    // came with is not used.
+    if body
+        .get("required_actions")
+        .and_then(Value::as_array)
+        .is_some_and(|actions| !actions.is_empty())
+    {
+        return Err(LoginError::RequiredAction);
+    }
+    if let Some(token) = body.get("token").and_then(Value::as_str) {
+        return valid_secret(token)
+            .map(|token| LoginStep::Token(token.to_owned()))
+            .ok_or(LoginError::Protocol);
+    }
+    let ticket = body
+        .get("ticket")
+        .and_then(Value::as_str)
+        .filter(|ticket| valid_secret(ticket).is_some())
+        .ok_or(LoginError::Protocol)?;
+    let instance = body
+        .get("login_instance_id")
+        .and_then(Value::as_str)
+        .filter(|id| valid_secret(id).is_some())
+        .map(str::to_owned);
+    let flag = |name: &str| body.get(name).and_then(Value::as_bool) == Some(true);
+    if body.get("mfa").and_then(Value::as_bool) != Some(true) {
+        return Err(LoginError::Protocol);
+    }
+    let challenge = MfaChallenge {
+        ticket: ticket.to_owned(),
+        instance,
+        totp: flag("totp"),
+        sms: flag("sms"),
+        backup: flag("backup"),
+    };
+    if !challenge.is_answerable() {
+        return Err(LoginError::UnsupportedMfa);
+    }
+    Ok(LoginStep::Mfa(challenge))
+}
+
+/// A token, ticket or instance id: printable ASCII within the ticket ceiling.
+fn valid_secret(value: &str) -> Option<&str> {
+    ((1..=MAX_TICKET).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_graphic()))
+        .then_some(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pc_transport::{HttpResponse, TransportError};
+    use std::sync::Mutex;
+
+    /// One scripted answer, plus the requests it was asked for.
+    struct Fake {
+        answers: Mutex<Vec<HttpResponse>>,
+        requests: Mutex<Vec<HttpRequest>>,
+    }
+    impl Fake {
+        fn new(answers: Vec<HttpResponse>) -> Arc<Self> {
+            Arc::new(Self {
+                answers: Mutex::new(answers),
+                requests: Mutex::new(vec![]),
+            })
+        }
+        fn request(&self, index: usize) -> HttpRequest {
+            self.requests.lock().unwrap()[index].clone()
+        }
+        fn body(&self, index: usize) -> Value {
+            serde_json::from_slice(self.request(index).body.as_deref().unwrap()).unwrap()
+        }
+    }
+    #[async_trait::async_trait]
+    impl Http for Fake {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            self.requests.lock().unwrap().push(request);
+            let mut answers = self.answers.lock().unwrap();
+            if answers.is_empty() {
+                return Err(TransportError::Cancelled);
+            }
+            Ok(answers.remove(0))
+        }
+    }
+    fn answer(status: u16, body: Value) -> HttpResponse {
+        HttpResponse {
+            status,
+            headers: vec![],
+            body: serde_json::to_vec(&body).unwrap(),
+        }
+    }
+    fn fixture(answers: Vec<HttpResponse>) -> (LoginClient, Arc<Fake>) {
+        let fake = Fake::new(answers);
+        (LoginClient::new(fake.clone()), fake)
+    }
+    fn challenge() -> MfaChallenge {
+        MfaChallenge {
+            ticket: "fixture-ticket".into(),
+            instance: Some("fixture-instance".into()),
+            totp: true,
+            sms: true,
+            backup: true,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_correct_password_returns_the_token() {
+        let (client, fake) = fixture(vec![answer(200, json!({"token": "fixture-token"}))]);
+        assert_eq!(
+            client.login("a@example.com", "hunter2").await.unwrap(),
+            LoginStep::Token("fixture-token".into())
+        );
+        let request = fake.request(0);
+        assert_eq!(request.method, "POST");
+        assert_eq!(request.url, "https://discord.com/api/v9/auth/login");
+        assert_eq!(request.timeout_ms, Some(30_000));
+        // The sign-in routes are anonymous: no token is ever attached.
+        assert!(
+            !request
+                .headers
+                .iter()
+                .any(|header| header.name.eq_ignore_ascii_case("authorization"))
+        );
+        assert!(
+            request
+                .headers
+                .iter()
+                .any(|header| header.name == "Referer" && header.value == LOGIN_PAGE)
+        );
+        assert!(
+            request
+                .headers
+                .iter()
+                .any(|header| header.name == "Origin" && header.value == "https://discord.com")
+        );
+        let body = fake.body(0);
+        assert_eq!(body["login"], json!("a@example.com"));
+        assert_eq!(body["password"], json!("hunter2"));
+        assert_eq!(body["undelete"], json!(false));
+        assert_eq!(body["login_source"], Value::Null);
+        assert_eq!(body["gift_code_sku_id"], Value::Null);
+    }
+
+    #[tokio::test]
+    async fn a_second_factor_answer_names_the_methods_it_offers() {
+        let (client, _) = fixture(vec![answer(
+            200,
+            json!({
+                "mfa": true,
+                "ticket": "fixture-ticket",
+                "login_instance_id": "fixture-instance",
+                "totp": true,
+                "sms": false,
+                "backup": true,
+            }),
+        )]);
+        let step = client.login("a@example.com", "hunter2").await.unwrap();
+        let LoginStep::Mfa(challenge) = step else {
+            panic!("expected a second factor");
+        };
+        assert_eq!(challenge.ticket, "fixture-ticket");
+        assert_eq!(challenge.instance.as_deref(), Some("fixture-instance"));
+        assert!(challenge.allows(MfaMethod::Totp));
+        assert!(!challenge.allows(MfaMethod::Sms));
+        assert!(challenge.allows(MfaMethod::Backup));
+    }
+
+    #[tokio::test]
+    async fn a_challenge_with_no_answerable_method_is_refused() {
+        let (client, _) = fixture(vec![answer(
+            200,
+            json!({"mfa": true, "ticket": "fixture-ticket"}),
+        )]);
+        assert_eq!(
+            client.login("a@example.com", "hunter2").await.unwrap_err(),
+            LoginError::UnsupportedMfa
+        );
+    }
+
+    #[tokio::test]
+    async fn a_verification_demand_is_never_a_token() {
+        let (client, _) = fixture(vec![answer(
+            400,
+            json!({"captcha_key": ["fixture"], "captcha_sitekey": "fixture-sitekey"}),
+        )]);
+        assert_eq!(
+            client.login("a@example.com", "hunter2").await.unwrap_err(),
+            LoginError::CaptchaRequired
+        );
+    }
+
+    #[tokio::test]
+    async fn a_rate_limit_reports_the_wait_it_asked_for() {
+        let (client, _) = fixture(vec![HttpResponse {
+            status: 429,
+            headers: vec![HttpHeader {
+                name: "Retry-After".into(),
+                value: "12.4".into(),
+            }],
+            body: serde_json::to_vec(&json!({"retry_after": 30.2})).unwrap(),
+        }]);
+        assert_eq!(
+            client.login("a@example.com", "hunter2").await.unwrap_err(),
+            LoginError::RateLimited(31)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_field_error_code_decides_the_label() {
+        let cases = [
+            (
+                json!({"errors": {"login": {"_errors": [{"code": "ACCOUNT_LOGIN_VERIFICATION_EMAIL"}]}}}),
+                LoginError::NewLocation,
+            ),
+            (
+                json!({"errors": {"password": {"_errors": [{"code": "ACCOUNT_COMPROMISED_RESET_PASSWORD"}]}}}),
+                LoginError::PasswordReset,
+            ),
+            (
+                json!({"errors": {"code": {"_errors": [{"code": "INVALID_TOTP_CODE"}]}}}),
+                LoginError::InvalidCode,
+            ),
+            (
+                json!({"errors": {"login": {"_errors": [{"code": "INVALID_LOGIN"}]}}}),
+                LoginError::InvalidLogin,
+            ),
+            (json!({}), LoginError::InvalidLogin),
+        ];
+        for (body, expected) in cases {
+            let (client, _) = fixture(vec![answer(400, body)]);
+            assert_eq!(
+                client.login("a@example.com", "hunter2").await.unwrap_err(),
+                expected
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refusal_outside_the_form_is_not_read_as_a_bad_password() {
+        let (client, _) = fixture(vec![answer(403, json!({"code": 40002}))]);
+        assert_eq!(
+            client.login("a@example.com", "hunter2").await.unwrap_err(),
+            LoginError::Restricted
+        );
+        let (client, _) = fixture(vec![answer(500, json!({}))]);
+        assert_eq!(
+            client.login("a@example.com", "hunter2").await.unwrap_err(),
+            LoginError::Rejected(500)
+        );
+        let (client, _) = fixture(vec![HttpResponse {
+            status: 403,
+            headers: vec![HttpHeader {
+                name: "Content-Type".into(),
+                value: "text/html; charset=UTF-8".into(),
+            }],
+            body: b"<html>blocked</html>".to_vec(),
+        }]);
+        assert_eq!(
+            client.login("a@example.com", "hunter2").await.unwrap_err(),
+            LoginError::Blocked
+        );
+    }
+
+    #[tokio::test]
+    async fn an_account_step_is_not_a_session() {
+        let (client, _) = fixture(vec![answer(
+            200,
+            json!({"token": "fixture-token", "required_actions": ["update_password"]}),
+        )]);
+        assert_eq!(
+            client.login("a@example.com", "hunter2").await.unwrap_err(),
+            LoginError::RequiredAction
+        );
+    }
+
+    #[tokio::test]
+    async fn a_second_factor_code_is_normalized_before_it_is_sent() {
+        let (client, fake) = fixture(vec![answer(200, json!({"token": "fixture-token"}))]);
+        assert_eq!(
+            client
+                .mfa(&challenge(), MfaMethod::Totp, "123 456")
+                .await
+                .unwrap(),
+            "fixture-token"
+        );
+        let request = fake.request(0);
+        assert_eq!(request.url, "https://discord.com/api/v9/auth/mfa/totp");
+        let body = fake.body(0);
+        assert_eq!(body["code"], json!("123456"));
+        assert_eq!(body["ticket"], json!("fixture-ticket"));
+        assert_eq!(body["login_instance_id"], json!("fixture-instance"));
+
+        let (client, fake) = fixture(vec![answer(200, json!({"token": "fixture-token"}))]);
+        client
+            .mfa(&challenge(), MfaMethod::Backup, "ABCD-1234")
+            .await
+            .unwrap();
+        assert_eq!(fake.body(0)["code"], json!("abcd1234"));
+    }
+
+    #[tokio::test]
+    async fn a_code_of_the_wrong_shape_never_leaves_the_machine() {
+        let (client, fake) = fixture(vec![]);
+        assert_eq!(
+            client
+                .mfa(&challenge(), MfaMethod::Totp, "12345")
+                .await
+                .unwrap_err(),
+            LoginError::InvalidCode
+        );
+        assert_eq!(
+            client
+                .mfa(&challenge(), MfaMethod::Backup, "abcd123")
+                .await
+                .unwrap_err(),
+            LoginError::InvalidCode
+        );
+        assert!(fake.requests.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_method_the_challenge_does_not_offer_is_refused() {
+        let (client, fake) = fixture(vec![]);
+        let totp_only = MfaChallenge {
+            sms: false,
+            ..challenge()
+        };
+        assert_eq!(
+            client
+                .mfa(&totp_only, MfaMethod::Sms, "123456")
+                .await
+                .unwrap_err(),
+            LoginError::UnsupportedMfa
+        );
+        assert_eq!(
+            client.send_sms(&totp_only).await.unwrap_err(),
+            LoginError::UnsupportedMfa
+        );
+        assert!(fake.requests.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_expired_ticket_is_reported_as_such() {
+        let (client, _) = fixture(vec![answer(400, json!({"code": 60008}))]);
+        assert_eq!(
+            client
+                .mfa(&challenge(), MfaMethod::Totp, "123456")
+                .await
+                .unwrap_err(),
+            LoginError::InvalidCode
+        );
+        let (client, _) = fixture(vec![answer(400, json!({"code": 60009}))]);
+        assert_eq!(
+            client
+                .mfa(&challenge(), MfaMethod::Totp, "123456")
+                .await
+                .unwrap_err(),
+            LoginError::TicketExpired
+        );
+    }
+
+    #[tokio::test]
+    async fn asking_for_a_text_message_posts_the_ticket() {
+        let (client, fake) = fixture(vec![answer(204, json!({}))]);
+        client.send_sms(&challenge()).await.unwrap();
+        assert_eq!(
+            fake.request(0).url,
+            "https://discord.com/api/v9/auth/mfa/sms/send"
+        );
+        assert_eq!(fake.body(0)["ticket"], json!("fixture-ticket"));
+    }
+
+    #[tokio::test]
+    async fn an_impossible_form_is_refused_before_transport() {
+        let (client, fake) = fixture(vec![]);
+        for (login, password) in [
+            ("", "hunter2"),
+            ("a@example.com", ""),
+            ("a\u{0}b", "hunter2"),
+            (&"a".repeat(MAX_LOGIN + 1), "hunter2"),
+            ("a@example.com", &"p".repeat(MAX_PASSWORD + 1)),
+        ] {
+            assert_eq!(
+                client.login(login, password).await.unwrap_err(),
+                LoginError::InvalidLogin
+            );
+        }
+        assert!(fake.requests.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_oversized_or_unreadable_answer_is_a_protocol_error() {
+        let (client, _) = fixture(vec![HttpResponse {
+            status: 200,
+            headers: vec![],
+            body: vec![b' '; MAX_LOGIN_BYTES + 1],
+        }]);
+        assert_eq!(
+            client.login("a@example.com", "hunter2").await.unwrap_err(),
+            LoginError::Protocol
+        );
+        let (client, _) = fixture(vec![HttpResponse {
+            status: 200,
+            headers: vec![],
+            body: b"not json".to_vec(),
+        }]);
+        assert_eq!(
+            client.login("a@example.com", "hunter2").await.unwrap_err(),
+            LoginError::Protocol
+        );
+        // A token that is not printable ASCII is not one Discord issued.
+        let (client, _) = fixture(vec![answer(200, json!({"token": "a\u{0}b"}))]);
+        assert_eq!(
+            client.login("a@example.com", "hunter2").await.unwrap_err(),
+            LoginError::Protocol
+        );
+    }
+
+    #[tokio::test]
+    async fn a_transport_failure_is_a_network_error() {
+        let (client, _) = fixture(vec![]);
+        assert_eq!(
+            client.login("a@example.com", "hunter2").await.unwrap_err(),
+            LoginError::Network
+        );
+    }
+}

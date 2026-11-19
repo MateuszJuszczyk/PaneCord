@@ -4828,10 +4828,42 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
-    pub async fn login(&self, _login: String, _password: String) -> Result<(), CoreError> {
-        rt().spawn(async move { Err(CoreError::NotImplemented) })
+    /// One password submit against Discord's own sign-in route. The answer is either a session
+    /// token or the second step the account requires.
+    pub async fn login(
+        &self,
+        login: String,
+        password: String,
+    ) -> Result<LoginOutcome, LoginFailure> {
+        let client = pc_auth::login::LoginClient::new(self.http.clone());
+        rt().spawn(async move { client.login(&login, &password).await })
             .await
-            .map_err(|_| CoreError::Cancelled)?
+            .map_err(|_| LoginFailure::Cancelled)?
+            .map(LoginOutcome::from)
+            .map_err(LoginFailure::from)
+    }
+    /// One second-factor code for the ticket the password step returned.
+    pub async fn submit_mfa(
+        &self,
+        prompt: MfaPrompt,
+        method: MfaMethod,
+        code: String,
+    ) -> Result<String, LoginFailure> {
+        let client = pc_auth::login::LoginClient::new(self.http.clone());
+        let challenge = prompt.into();
+        rt().spawn(async move { client.mfa(&challenge, method.into(), &code).await })
+            .await
+            .map_err(|_| LoginFailure::Cancelled)?
+            .map_err(LoginFailure::from)
+    }
+    /// Ask Discord to text the account's phone a code for this ticket.
+    pub async fn send_mfa_sms(&self, prompt: MfaPrompt) -> Result<(), LoginFailure> {
+        let client = pc_auth::login::LoginClient::new(self.http.clone());
+        let challenge = prompt.into();
+        rt().spawn(async move { client.send_sms(&challenge).await })
+            .await
+            .map_err(|_| LoginFailure::Cancelled)?
+            .map_err(LoginFailure::from)
     }
     pub async fn connect(&self, token: String) -> Result<(), CoreError> {
         self.start(token)
@@ -4843,6 +4875,125 @@ pub enum QrLoginEvent {
     PendingApproval { username: String },
     Completed { token: String },
     Failed { message: String },
+}
+/// The second factor a sign-in challenge offers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum MfaMethod {
+    Totp,
+    Sms,
+    Backup,
+}
+impl From<MfaMethod> for pc_auth::login::MfaMethod {
+    fn from(method: MfaMethod) -> Self {
+        match method {
+            MfaMethod::Totp => Self::Totp,
+            MfaMethod::Sms => Self::Sms,
+            MfaMethod::Backup => Self::Backup,
+        }
+    }
+}
+/// The second step a password submit asked for, carried back so the code step can answer it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct MfaPrompt {
+    pub ticket: String,
+    pub instance: Option<String>,
+    pub totp: bool,
+    pub sms: bool,
+    pub backup: bool,
+}
+impl From<pc_auth::login::MfaChallenge> for MfaPrompt {
+    fn from(challenge: pc_auth::login::MfaChallenge) -> Self {
+        Self {
+            ticket: challenge.ticket,
+            instance: challenge.instance,
+            totp: challenge.totp,
+            sms: challenge.sms,
+            backup: challenge.backup,
+        }
+    }
+}
+impl From<MfaPrompt> for pc_auth::login::MfaChallenge {
+    fn from(prompt: MfaPrompt) -> Self {
+        Self {
+            ticket: prompt.ticket,
+            instance: prompt.instance,
+            totp: prompt.totp,
+            sms: prompt.sms,
+            backup: prompt.backup,
+        }
+    }
+}
+/// What one password submit produced.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum LoginOutcome {
+    Token { token: String },
+    Mfa { prompt: MfaPrompt },
+}
+impl From<pc_auth::login::LoginStep> for LoginOutcome {
+    fn from(step: pc_auth::login::LoginStep) -> Self {
+        match step {
+            pc_auth::login::LoginStep::Token(token) => Self::Token { token },
+            pc_auth::login::LoginStep::Mfa(challenge) => Self::Mfa {
+                prompt: challenge.into(),
+            },
+        }
+    }
+}
+/// Why a sign-in step did not produce a session. Every variant is a fixed label: no remote
+/// text and no credential ever reaches the UI through this type.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
+pub enum LoginFailure {
+    #[error("login or password is invalid")]
+    InvalidLogin,
+    #[error("new login location")]
+    NewLocation,
+    #[error("password reset required")]
+    PasswordReset,
+    #[error("code not accepted")]
+    InvalidCode,
+    #[error("sign-in took too long")]
+    TicketExpired,
+    #[error("unsupported second factor")]
+    UnsupportedMfa,
+    #[error("account step required")]
+    RequiredAction,
+    #[error("verification required")]
+    CaptchaRequired,
+    #[error("sign-in restricted")]
+    Restricted,
+    #[error("request blocked")]
+    Blocked,
+    #[error("rate limited for {seconds} seconds")]
+    RateLimited { seconds: u32 },
+    #[error("network error")]
+    Network,
+    #[error("discord answered with HTTP {status}")]
+    Rejected { status: u16 },
+    #[error("unexpected sign-in response")]
+    UnexpectedResponse,
+    #[error("cancelled")]
+    Cancelled,
+}
+impl From<pc_auth::login::LoginError> for LoginFailure {
+    fn from(error: pc_auth::login::LoginError) -> Self {
+        use pc_auth::login::LoginError as E;
+        match error {
+            E::InvalidLogin => Self::InvalidLogin,
+            E::NewLocation => Self::NewLocation,
+            E::PasswordReset => Self::PasswordReset,
+            E::InvalidCode => Self::InvalidCode,
+            E::TicketExpired => Self::TicketExpired,
+            E::UnsupportedMfa => Self::UnsupportedMfa,
+            E::RequiredAction => Self::RequiredAction,
+            E::CaptchaRequired => Self::CaptchaRequired,
+            E::Restricted => Self::Restricted,
+            E::Blocked => Self::Blocked,
+            E::RateLimited(seconds) => Self::RateLimited { seconds },
+            E::Network => Self::Network,
+            E::Rejected(status) => Self::Rejected { status },
+            E::Protocol => Self::UnexpectedResponse,
+        }
+    }
 }
 #[derive(uniffi::Object)]
 pub struct QrLogin {
@@ -8202,6 +8353,118 @@ mod tests {
         );
         let requests = http.requests.lock().unwrap();
         assert_eq!(requests[0].url, "https://discord.com/api/v9/sticker-packs");
+    }
+    struct SignInHttp {
+        requests: std::sync::Mutex<Vec<HttpRequest>>,
+        answers: std::sync::Mutex<Vec<(u16, Vec<u8>)>>,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for SignInHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            self.requests.lock().unwrap().push(request);
+            let mut answers = self.answers.lock().unwrap();
+            if answers.is_empty() {
+                return Err(TransportError::Cancelled);
+            }
+            let (status, body) = answers.remove(0);
+            Ok(HttpResponse {
+                status,
+                headers: vec![],
+                body,
+            })
+        }
+    }
+    fn sign_in(answers: Vec<(u16, Vec<u8>)>) -> (Arc<PaneClient>, Arc<SignInHttp>) {
+        let http = Arc::new(SignInHttp {
+            requests: std::sync::Mutex::new(vec![]),
+            answers: std::sync::Mutex::new(answers),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        (client, http)
+    }
+    #[tokio::test]
+    async fn sign_in_returns_the_token_or_the_second_step() {
+        let (client, http) = sign_in(vec![
+            (
+                200,
+                br#"{"mfa":true,"ticket":"fixture-ticket","login_instance_id":"fixture-instance","totp":true,"backup":true}"#
+                    .to_vec(),
+            ),
+            (200, br#"{"token":"fixture-token"}"#.to_vec()),
+        ]);
+        let outcome = client
+            .login("a@example.com".into(), "hunter2".into())
+            .await
+            .unwrap();
+        let LoginOutcome::Mfa { prompt } = outcome else {
+            panic!("expected a second step");
+        };
+        assert_eq!(prompt.ticket, "fixture-ticket");
+        assert_eq!(prompt.instance.as_deref(), Some("fixture-instance"));
+        assert!(prompt.totp && !prompt.sms && prompt.backup);
+        let token = client
+            .submit_mfa(prompt, MfaMethod::Totp, "123 456".into())
+            .await
+            .unwrap();
+        assert_eq!(token, "fixture-token");
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(requests[0].url, "https://discord.com/api/v9/auth/login");
+        assert_eq!(requests[1].url, "https://discord.com/api/v9/auth/mfa/totp");
+        // The sign-in routes are anonymous: no session token is ever attached.
+        assert!(
+            !requests[1]
+                .headers
+                .iter()
+                .any(|header| header.name.eq_ignore_ascii_case("authorization"))
+        );
+        let body: serde_json::Value =
+            serde_json::from_slice(requests[1].body.as_deref().unwrap()).unwrap();
+        assert_eq!(body["code"], serde_json::json!("123456"));
+        assert_eq!(body["ticket"], serde_json::json!("fixture-ticket"));
+        assert_eq!(
+            body["login_instance_id"],
+            serde_json::json!("fixture-instance")
+        );
+    }
+    #[tokio::test]
+    async fn a_refused_sign_in_reports_a_fixed_label() {
+        let (client, _) = sign_in(vec![(
+            400,
+            br#"{"errors":{"login":{"_errors":[{"code":"INVALID_LOGIN"}]}}}"#.to_vec(),
+        )]);
+        assert_eq!(
+            client
+                .login("a@example.com".into(), "hunter2".into())
+                .await
+                .unwrap_err(),
+            LoginFailure::InvalidLogin
+        );
+        let (client, _) = sign_in(vec![(
+            400,
+            br#"{"captcha_key":["fixture"],"captcha_sitekey":"fixture-sitekey"}"#.to_vec(),
+        )]);
+        assert_eq!(
+            client
+                .login("a@example.com".into(), "hunter2".into())
+                .await
+                .unwrap_err(),
+            LoginFailure::CaptchaRequired
+        );
+        let (client, _) = sign_in(vec![]);
+        assert_eq!(
+            client
+                .login("a@example.com".into(), "hunter2".into())
+                .await
+                .unwrap_err(),
+            LoginFailure::Network
+        );
     }
     struct EmojiWriteHttp {
         requests: std::sync::Mutex<Vec<HttpRequest>>,

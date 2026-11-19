@@ -1,0 +1,89 @@
+import Foundation
+import PaneCordCore
+
+/// The email-and-password form and its second-factor step, as pure state: what may be
+/// submitted, and what the code field expects. Nothing here touches the network.
+public struct SignInForm: Equatable, Sendable {
+    /// The longest identifier the core will send. A longer one is refused before transport.
+    public static let maximumLoginLength = 256
+    /// The longest password the core will send.
+    public static let maximumPasswordLength = 1024
+    /// A backup code is eight characters; the authenticator app and the phone send six digits.
+    public static let totpCodeLength = 6
+    public static let backupCodeLength = 8
+
+    public var login = ""
+    public var password = ""
+    public var code = ""
+    public var method: MfaMethod = .totp
+
+    public init() {}
+
+    /// The identifier as it is sent: surrounding whitespace is never part of an address.
+    public var trimmedLogin: String {
+        login.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public var canSubmit: Bool {
+        let identifier = trimmedLogin
+        return !identifier.isEmpty
+            && identifier.count <= Self.maximumLoginLength
+            && !password.isEmpty
+            && password.count <= Self.maximumPasswordLength
+    }
+
+    /// How many characters the code field expects for the chosen method.
+    public var codeLength: Int {
+        method == .backup ? Self.backupCodeLength : Self.totpCodeLength
+    }
+
+    /// The code with everything the method does not accept removed, so a pasted
+    /// `123 456` or `ABCD-1234` is usable as typed.
+    public var normalizedCode: String {
+        switch method {
+        case .backup:
+            return String(code.lowercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) })
+        default:
+            return String(code.filter { $0.isASCII && $0.isNumber })
+        }
+    }
+
+    public var canSubmitCode: Bool {
+        normalizedCode.count == codeLength
+    }
+
+    /// The methods a prompt actually offers, in the order the picker shows them.
+    public static func methods(for prompt: MfaPrompt) -> [MfaMethod] {
+        var methods: [MfaMethod] = []
+        if prompt.totp { methods.append(.totp) }
+        if prompt.sms { methods.append(.sms) }
+        if prompt.backup { methods.append(.backup) }
+        return methods
+    }
+}
+
+/// The label a sign-in failure shows. Every case is a fixed sentence: the core never forwards
+/// remote text, so nothing here can echo a credential or a server message.
+enum SignInFailureMessage {
+    static func text(_ failure: LoginFailure) -> String {
+        switch failure {
+        case .InvalidLogin: return LocalizedString.string("signIn.failure.invalidLogin")
+        case .NewLocation: return LocalizedString.string("signIn.failure.newLocation")
+        case .PasswordReset: return LocalizedString.string("signIn.failure.passwordReset")
+        case .InvalidCode: return LocalizedString.string("signIn.failure.invalidCode")
+        case .TicketExpired: return LocalizedString.string("signIn.failure.ticketExpired")
+        case .UnsupportedMfa: return LocalizedString.string("signIn.failure.unsupportedMfa")
+        case .RequiredAction: return LocalizedString.string("signIn.failure.requiredAction")
+        case .CaptchaRequired: return LocalizedString.string("signIn.failure.captchaRequired")
+        case .Restricted: return LocalizedString.string("signIn.failure.restricted")
+        case .Blocked: return LocalizedString.string("signIn.failure.blocked")
+        case .RateLimited(let seconds):
+            return LocalizedString.string("signIn.failure.rateLimited", Int64(max(1, seconds)))
+        case .Network: return LocalizedString.string("signIn.failure.network")
+        case .Rejected(let status):
+            return LocalizedString.string("signIn.failure.rejected", Int64(status))
+        case .UnexpectedResponse: return LocalizedString.string("signIn.failure.protocol")
+        case .Cancelled: return LocalizedString.string("error.cancelled")
+        }
+    }
+}

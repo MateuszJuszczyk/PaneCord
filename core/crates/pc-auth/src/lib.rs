@@ -12,6 +12,8 @@ use tokio::{
     time::{Instant, sleep_until},
 };
 
+pub mod login;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AuthEvent {
     QrCode { url: String },

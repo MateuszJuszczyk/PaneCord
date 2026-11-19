@@ -33,10 +33,24 @@ struct PaneCordApp: App {
                                     .padding(8).background(.bar)
                             }
                         }
+                } else if session.signInMethod == .password {
+                    PasswordSignInView(
+                        prompt: session.mfaPrompt,
+                        status: session.status,
+                        error: session.error,
+                        isBusy: session.isBusy,
+                        smsRequested: session.smsRequested,
+                        onSubmit: { form in Task { await session.submitSignIn(form) } },
+                        onSubmitCode: { form in Task { await session.submitMfaCode(form) } },
+                        onRequestSms: { Task { await session.requestSmsCode() } },
+                        onUseQr: { session.signIn() }
+                    )
                 } else {
-                    LoginView(qrCode: session.qrCode, status: session.status, error: session.error, isBusy: session.isBusy) {
+                    LoginView(qrCode: session.qrCode, status: session.status, error: session.error, isBusy: session.isBusy, onRetry: {
                         session.retry()
-                    }
+                    }, onUsePassword: {
+                        session.usePasswordSignIn()
+                    })
                 }
             }
             .task { if mockModel == nil { session.restore() } }

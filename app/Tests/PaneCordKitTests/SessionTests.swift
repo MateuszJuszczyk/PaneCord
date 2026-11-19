@@ -217,7 +217,7 @@ private final class AlwaysFailingWs: WsTransport, @unchecked Sendable {
     #expect(session.model != nil)
     #expect(session.error == nil)
     #expect(credentials.requiresLoginAfterRestart)
-    #expect(session.sessionWarning?.contains("może być wymagane logowanie") == true)
+    #expect(session.sessionWarning == LocalizedString.string("session.persistenceWarning"))
     #expect(session.sessionWarning?.contains("synthetic-session") == false)
     session.signOut()
     #expect(try credentials.load() == nil)

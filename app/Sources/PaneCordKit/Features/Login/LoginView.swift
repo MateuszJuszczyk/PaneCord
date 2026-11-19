@@ -8,9 +8,11 @@ public struct LoginView: View {
     let error: String?
     let isBusy: Bool
     let onRetry: () -> Void
+    let onUsePassword: () -> Void
     @State private var hasShownQr = false
-    public init(qrCode: NSImage?, status: String, error: String?, isBusy: Bool, onRetry: @escaping () -> Void) {
-        self.qrCode = qrCode; self.status = status; self.error = error; self.isBusy = isBusy; self.onRetry = onRetry
+    public init(qrCode: NSImage?, status: String, error: String?, isBusy: Bool, onRetry: @escaping () -> Void, onUsePassword: @escaping () -> Void) {
+        self.qrCode = qrCode; self.status = status; self.error = error; self.isBusy = isBusy
+        self.onRetry = onRetry; self.onUsePassword = onUsePassword
     }
     public var body: some View {
         VStack(spacing: 0) {
@@ -51,6 +53,9 @@ public struct LoginView: View {
                 .keyboardShortcut("r", modifiers: [.command])
                 .disabled(isBusy && qrCode == nil && error == nil && !hasShownQr)
                 .padding(.top, 24)
+            Button(LocalizedString.string("signIn.usePassword"), action: onUsePassword)
+                .buttonStyle(.link)
+                .padding(.top, 14)
             Text(LocalizedString.string("login.keychainNote"))
                 .font(.footnote).foregroundStyle(.secondary).padding(.top, 18)
         }
