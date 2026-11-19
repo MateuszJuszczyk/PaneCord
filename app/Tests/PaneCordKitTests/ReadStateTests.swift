@@ -58,7 +58,7 @@ private actor ReadFixture: DiscordClientService {
     #expect(model.privateChannels.first?.hasUnread == true)
     await model.select(scope: .home)
     #expect(model.privateChannels.first?.hasUnread == true)
-    model.markScopeRead()
+    await model.markScopeRead()
     #expect(model.privateChannels.first?.hasUnread == true)
     await service.setMarker(20)
     await model.refreshReadStates(ids: [2])

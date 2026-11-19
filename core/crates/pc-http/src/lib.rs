@@ -105,6 +105,8 @@ pub enum Error {
     InvalidRolePositions,
     #[error("invalid profile")]
     InvalidProfile,
+    #[error("bulk acknowledge needs between 1 and 1024 distinct channel ids")]
+    InvalidBulkAck,
 }
 
 /// Local safety limits; Discord may enforce lower limits for a particular request.
@@ -121,6 +123,11 @@ pub const MAX_INVITE_USES: u32 = 100;
 /// Discord's ceiling for one bulk delete; the floor is two, since a single message has its
 /// own route.
 pub const MAX_BULK_DELETE: usize = 100;
+/// Discord's ceiling for one bulk acknowledge. Requests are chunked well below it, because
+/// the route is undocumented and a smaller body is the safer bet.
+pub const MAX_BULK_ACK: usize = 1024;
+/// How many read states go into one `ack-bulk` request.
+pub const BULK_ACK_CHUNK: usize = 100;
 
 /// An already-loaded file. This client never reads attachment paths.
 #[derive(Debug, Clone)]
@@ -2841,6 +2848,54 @@ impl HttpClient {
             )
             .await?;
         Ok(())
+    }
+    /// Acknowledge several channels in one go, so "mark all as read" reaches Discord instead
+    /// of only clearing the local badge.
+    ///
+    /// `states` pairs each channel with the message to acknowledge. Duplicate channels are
+    /// rejected, because Discord would apply them in an unspecified order. The list is sent
+    /// in chunks of [`BULK_ACK_CHUNK`]; a failure part-way leaves the earlier chunks applied,
+    /// so the caller should refresh read state rather than assume nothing happened.
+    ///
+    /// Returns how many channels were acknowledged.
+    pub async fn acknowledge_bulk(&self, states: &[(u64, u64)]) -> Result<usize, Error> {
+        if states.is_empty() || states.len() > MAX_BULK_ACK {
+            return Err(Error::InvalidBulkAck);
+        }
+        let mut seen = HashSet::new();
+        for (channel, message) in states {
+            validate_id(*channel)?;
+            validate_id(*message)?;
+            if !seen.insert(*channel) {
+                return Err(Error::InvalidBulkAck);
+            }
+        }
+        let mut acknowledged = 0;
+        for chunk in states.chunks(BULK_ACK_CHUNK) {
+            let read_states: Vec<serde_json::Value> = chunk
+                .iter()
+                .map(|(channel, message)| {
+                    serde_json::json!({
+                        "channel_id": channel.to_string(),
+                        "message_id": message.to_string(),
+                        "read_state_type": 0,
+                    })
+                })
+                .collect();
+            let _: serde_json::Value = self
+                .request(
+                    "POST",
+                    "/read-states/ack-bulk".into(),
+                    Some(
+                        serde_json::json!({"read_states": read_states})
+                            .to_string()
+                            .into_bytes(),
+                    ),
+                )
+                .await?;
+            acknowledged += chunk.len();
+        }
+        Ok(acknowledged)
     }
     pub async fn delete_message(&self, channel: u64, message: u64) -> Result<(), Error> {
         self.request(
@@ -6514,6 +6569,93 @@ mod tests {
             json!({"token": null})
         );
     }
+    #[tokio::test]
+    async fn bulk_acknowledge_sends_every_channel_in_one_request() {
+        let (client, fake) = client(vec![response(200, json!({}), &[])]);
+        let acked = client
+            .acknowledge_bulk(&[(10, 100), (11, 101)])
+            .await
+            .unwrap();
+        assert_eq!(acked, 2);
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        let req = &requests[0].1;
+        assert_eq!(req.method, "POST");
+        assert_eq!(req.url, "https://discord.com/api/v9/read-states/ack-bulk");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(req.body.as_ref().unwrap()).unwrap(),
+            json!({"read_states": [
+                {"channel_id": "10", "message_id": "100", "read_state_type": 0},
+                {"channel_id": "11", "message_id": "101", "read_state_type": 0}
+            ]})
+        );
+    }
+
+    #[tokio::test]
+    async fn bulk_acknowledge_chunks_a_long_list() {
+        let states: Vec<(u64, u64)> = (0..150).map(|i| (10 + i, 1_000 + i)).collect();
+        let (client, fake) = client(vec![
+            response(200, json!({}), &[]),
+            response(200, json!({}), &[]),
+        ]);
+        let acked = client.acknowledge_bulk(&states).await.unwrap();
+        assert_eq!(acked, 150);
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2, "150 states split into 100 and 50");
+        let first =
+            serde_json::from_slice::<serde_json::Value>(requests[0].1.body.as_ref().unwrap())
+                .unwrap();
+        let second =
+            serde_json::from_slice::<serde_json::Value>(requests[1].1.body.as_ref().unwrap())
+                .unwrap();
+        assert_eq!(first["read_states"].as_array().unwrap().len(), 100);
+        assert_eq!(second["read_states"].as_array().unwrap().len(), 50);
+    }
+
+    #[tokio::test]
+    async fn bulk_acknowledge_rejects_bad_input_before_transport() {
+        let (client, fake) = client(vec![]);
+        assert_eq!(
+            client.acknowledge_bulk(&[]).await.unwrap_err().to_string(),
+            "bulk acknowledge needs between 1 and 1024 distinct channel ids"
+        );
+        assert_eq!(
+            client
+                .acknowledge_bulk(&[(10, 100), (10, 101)])
+                .await
+                .unwrap_err()
+                .to_string(),
+            "bulk acknowledge needs between 1 and 1024 distinct channel ids",
+            "a repeated channel is refused"
+        );
+        assert_eq!(
+            client
+                .acknowledge_bulk(&[(0, 100)])
+                .await
+                .unwrap_err()
+                .to_string(),
+            "invalid ID"
+        );
+        assert_eq!(
+            client
+                .acknowledge_bulk(&[(10, 0)])
+                .await
+                .unwrap_err()
+                .to_string(),
+            "invalid ID"
+        );
+        let too_many: Vec<(u64, u64)> = (0..1025).map(|i| (10 + i, 1_000 + i)).collect();
+        assert_eq!(
+            client
+                .acknowledge_bulk(&too_many)
+                .await
+                .unwrap_err()
+                .to_string(),
+            "bulk acknowledge needs between 1 and 1024 distinct channel ids"
+        );
+        assert!(fake.requests.lock().unwrap().is_empty());
+    }
+
     #[tokio::test]
     async fn acknowledgement_propagates_errors_without_retrying_transport() {
         let (client, fake) = client(vec![

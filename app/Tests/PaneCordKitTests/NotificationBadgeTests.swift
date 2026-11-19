@@ -55,7 +55,7 @@ import Testing
 
         // Marking the home scope read drops the direct-message pings, and the badge follows.
         await model.select(scope: .home)
-        model.markScopeRead()
+        await model.markScopeRead()
         #expect(model.privateChannels.allSatisfy { !$0.hasUnread && $0.mentionCount == 0 })
         #expect(model.notificationBadge.count
                 == NotificationBadge.count(guilds: model.allGuilds, directMessages: model.privateChannels))

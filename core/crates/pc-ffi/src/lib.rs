@@ -1598,6 +1598,25 @@ impl PaneClient {
             .collect())
     }
     /// Server success does not mutate the projection; gateway updates remain authoritative.
+    /// Acknowledge several channels in one go, so "mark all as read" reaches Discord instead
+    /// of only clearing the local badge. Returns how many channels were acknowledged; a
+    /// failure part-way leaves the earlier chunks applied.
+    pub async fn acknowledge_bulk(&self, states: Vec<ReadStateInput>) -> Result<u32, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        let pairs: Vec<(u64, u64)> = states
+            .into_iter()
+            .map(|state| (state.channel_id, state.message_id))
+            .collect();
+        rt().spawn(async move {
+            rest.acknowledge_bulk(&pairs)
+                .await
+                .map(|count| count as u32)
+                .map_err(|e| rest_error(e, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     pub async fn acknowledge_message(&self, channel: u64, message: u64) -> Result<(), CoreError> {
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
@@ -5647,6 +5666,12 @@ pub(crate) fn project_audit_log_entry(entry: pc_http::AuditLogEntry) -> AuditLog
             .collect(),
         options: entry.options.as_ref().and_then(audit_log_value_text),
     }
+}
+/// One channel to acknowledge in a bulk request: the channel and the message to mark read.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ReadStateInput {
+    pub channel_id: u64,
+    pub message_id: u64,
 }
 /// The audit log's server-side filters. An absent field is left out of the query rather
 /// than sent empty, and `before` with `after` asks for the entries between the two ids.
@@ -10594,6 +10619,65 @@ mod tests {
             "fixture-token".into(),
         )));
         (client, http)
+    }
+    struct BulkAckHttp {
+        requests: std::sync::Mutex<Vec<HttpRequest>>,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for BulkAckHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            self.requests.lock().unwrap().push(request);
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: b"{}".to_vec(),
+            })
+        }
+    }
+    #[tokio::test]
+    async fn bulk_acknowledge_reaches_the_wire_through_the_bridge() {
+        let http = Arc::new(BulkAckHttp {
+            requests: std::sync::Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        let acked = client
+            .acknowledge_bulk(vec![
+                ReadStateInput {
+                    channel_id: 10,
+                    message_id: 100,
+                },
+                ReadStateInput {
+                    channel_id: 11,
+                    message_id: 101,
+                },
+            ])
+            .await
+            .unwrap();
+        assert_eq!(acked, 2);
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/read-states/ack-bulk"
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].body.as_ref().unwrap())
+                .unwrap(),
+            serde_json::json!({"read_states": [
+                {"channel_id": "10", "message_id": "100", "read_state_type": 0},
+                {"channel_id": "11", "message_id": "101", "read_state_type": 0}
+            ]})
+        );
     }
     struct RoleCountHttp {
         requests: std::sync::Mutex<Vec<HttpRequest>>,

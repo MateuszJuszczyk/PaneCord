@@ -13,7 +13,29 @@ public enum SidebarScope: Hashable, Sendable {
 public final class AppModel {
     public let service: any DiscordClientService
     @ObservationIgnored private let readStates = ReadStateStore()
-    public var canMarkScopeRead: Bool { !service.supportsReadStates }
+    /// Channels in the current scope that are unread and have a message to acknowledge.
+    /// A channel with no known latest message cannot be acknowledged, so it is left out.
+    public var scopeReadTargets: [(channel: Snowflake, message: Snowflake)] {
+        switch scope {
+        case .home:
+            return privateChannels.compactMap { channel in
+                guard channel.hasUnread, let latest = channel.latestMessageID else { return nil }
+                return (channel.id, latest)
+            }
+        case .guild(let id):
+            return (channelsByGuild[id] ?? []).compactMap { channel in
+                guard channel.hasUnread, let latest = channel.latestMessageID else { return nil }
+                return (channel.id, latest)
+            }
+        }
+    }
+    /// Without read states the badge is local, so the action is always offered. With them it
+    /// needs something unread to send.
+    public var canMarkScopeRead: Bool {
+        !service.supportsReadStates || !scopeReadTargets.isEmpty
+    }
+    /// Feedback for the scope-wide action, separate from the single-channel one.
+    public private(set) var scopeReadAction: ChannelReadAction = .idle
     public enum ChannelReadAction: Equatable { case idle, pending, accepted, failed }
     public private(set) var channelReadAction: ChannelReadAction = .idle
     public var canMarkSelectedChannelRead: Bool {
@@ -3920,8 +3942,30 @@ public final class AppModel {
 
     /// Clears local unread/mention markers for the current server or all DMs (sidebar menu).
     /// TODO(read states): send acks once the core tracks read states.
-    public func markScopeRead() {
+    /// Marks every unread channel in the current scope read. With read states the request
+    /// goes to Discord, so the badge does not come back on the next refresh; without them it
+    /// only clears the local badge.
+    public func markScopeRead() async {
         guard canMarkScopeRead else { return }
+        let targets = scopeReadTargets
+        guard service.supportsReadStates, !targets.isEmpty else {
+            clearScopeUnread()
+            return
+        }
+        scopeReadAction = .pending
+        do {
+            _ = try await service.acknowledgeBulk(targets)
+        } catch {
+            scopeReadAction = .failed
+            return
+        }
+        scopeReadAction = .accepted
+        // Clear first so the badge drops immediately, then let the refresh confirm it.
+        clearScopeUnread()
+        await refreshReadStates(ids: Set(targets.map(\.channel)))
+    }
+
+    private func clearScopeUnread() {
         switch scope {
         case .home:
             for index in privateChannels.indices { privateChannels[index].hasUnread = false; privateChannels[index].mentionCount = 0 }

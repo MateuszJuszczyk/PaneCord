@@ -119,6 +119,17 @@ private struct SidebarMoreMenu: View {
         }
     }
 
+    /// Feedback for the scope-wide mark-read action, shown inside the menu the way the
+    /// single-channel action reports itself.
+    @ViewBuilder private var scopeReadFeedback: some View {
+        switch model.scopeReadAction {
+        case .pending: Text(LocalizedString.string("sidebar.title.markingRead"))
+        case .accepted: Text(LocalizedString.string("sidebar.title.markScopeReadAccepted"))
+        case .failed: Text(LocalizedString.string("sidebar.title.markScopeReadFailed"))
+        case .idle: EmptyView()
+        }
+    }
+
     var body: some View {
         Menu {
             Button(model.channelReadAction == .failed
@@ -136,16 +147,22 @@ private struct SidebarMoreMenu: View {
             Divider()
             switch model.scope {
             case .home:
-                Button(LocalizedString.string("sidebar.title.markAllRead"), systemImage: "envelope.open") { model.markScopeRead() }
-                    .disabled(!model.canMarkScopeRead || !model.privateChannels.contains { $0.hasUnread })
+                Button(LocalizedString.string("sidebar.title.markAllRead"), systemImage: "envelope.open") {
+                    Task { await model.markScopeRead() }
+                }
+                .disabled(!model.canMarkScopeRead || !model.privateChannels.contains { $0.hasUnread })
+                scopeReadFeedback
                 Divider()
                 Button(LocalizedString.string("sidebar.title.newGroupDM"), systemImage: "person.2.badge.plus") { sheet = .group }
             case .guild(let id):
                 if let online = onlineCount(id) {
                     Text(LocalizedString.string("sidebar.title.onlineCount", online))
                 }
-                Button(LocalizedString.string("sidebar.title.markScopeRead"), systemImage: "envelope.open") { model.markScopeRead() }
-                    .disabled(!model.canMarkScopeRead || !(model.channelsByGuild[id] ?? []).contains { $0.hasUnread })
+                Button(LocalizedString.string("sidebar.title.markScopeRead"), systemImage: "envelope.open") {
+                    Task { await model.markScopeRead() }
+                }
+                .disabled(!model.canMarkScopeRead || !(model.channelsByGuild[id] ?? []).contains { $0.hasUnread })
+                scopeReadFeedback
                 Button(LocalizedString.string("sidebar.title.createChannel"), systemImage: "plus") { sheet = .channel(id) }
                 Button(LocalizedString.string("sidebar.title.bannedMembers"), systemImage: "hand.raised") { sheet = .bans(id) }
                 Button(LocalizedString.string("sidebar.title.auditLog"), systemImage: "list.bullet.rectangle") { sheet = .audit(id) }

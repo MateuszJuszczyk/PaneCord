@@ -374,6 +374,8 @@
 "sidebar.title.markingRead" = "Kanal wird als gelesen markiert…";
 "sidebar.title.markReadAccepted" = "Anfrage gesendet. Der Lesestatus braucht eventuell einen Moment.";
 "sidebar.title.markReadFailed" = "Der Kanal konnte nicht als gelesen markiert werden. Versuche es erneut.";
+"sidebar.title.markScopeReadAccepted" = "Anfrage gesendet. Der Lesestatus braucht eventuell einen Moment.";
+"sidebar.title.markScopeReadFailed" = "Es konnte nicht alles als gelesen markiert werden. Versuche es erneut.";
 "sidebar.title.markAllRead" = "Alle als gelesen markieren";
 "sidebar.title.newGroupDM" = "Neue Gruppen-DM…";
 "sidebar.title.onlineCount" = "%lld online";

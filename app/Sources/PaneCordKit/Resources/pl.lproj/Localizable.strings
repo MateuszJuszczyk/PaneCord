@@ -358,6 +358,8 @@
 "sidebar.title.markingRead" = "Oznaczanie kanału jako przeczytany…";
 "sidebar.title.markReadAccepted" = "Wysłano żądanie. Aktualizacja stanu przeczytania może chwilę potrwać.";
 "sidebar.title.markReadFailed" = "Nie udało się oznaczyć kanału jako przeczytany. Spróbuj ponownie.";
+"sidebar.title.markScopeReadAccepted" = "Wysłano żądanie. Aktualizacja stanu przeczytania może chwilę potrwać.";
+"sidebar.title.markScopeReadFailed" = "Nie udało się oznaczyć wszystkiego jako przeczytane. Spróbuj ponownie.";
 "sidebar.title.markAllRead" = "Oznacz wszystko jako przeczytane";
 "sidebar.title.newGroupDM" = "Nowa rozmowa grupowa…";
 "sidebar.title.onlineCount" = "%lld dostępnych";

@@ -374,6 +374,8 @@
 "sidebar.title.markingRead" = "Marking channel as read…";
 "sidebar.title.markReadAccepted" = "Request sent. Read status may take a moment to update.";
 "sidebar.title.markReadFailed" = "Couldn’t mark channel as read. Try again.";
+"sidebar.title.markScopeReadAccepted" = "Request sent. Read status may take a moment to update.";
+"sidebar.title.markScopeReadFailed" = "Couldn’t mark everything as read. Try again.";
 "sidebar.title.markAllRead" = "Mark All as Read";
 "sidebar.title.newGroupDM" = "New Group DM…";
 "sidebar.title.onlineCount" = "%lld online";

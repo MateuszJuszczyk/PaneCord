@@ -11,6 +11,11 @@ public actor CoreDiscordClient: DiscordClientService {
     public func acknowledge(channel: Snowflake, message: Snowflake) async throws {
         try await client.acknowledgeMessage(channel: channel, message: message)
     }
+    public func acknowledgeBulk(_ states: [(channel: Snowflake, message: Snowflake)]) async throws -> Int {
+        guard !states.isEmpty else { return 0 }
+        let inputs = states.map { ReadStateInput(channelId: $0.channel, messageId: $0.message) }
+        return Int(clamping: try await client.acknowledgeBulk(states: inputs))
+    }
     public nonisolated let client: PaneClient
     private var openChannel: Snowflake?
     public init(client: PaneClient) { self.client = client; client.enableNarrowAccountChanges() }

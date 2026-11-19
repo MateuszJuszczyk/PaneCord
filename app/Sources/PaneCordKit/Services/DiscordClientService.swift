@@ -8,6 +8,9 @@ public protocol DiscordClientService: Sendable {
     var supportsReadStates: Bool { get }
     func readStates(ids: [Snowflake]) async throws -> [ChannelReadState]
     func acknowledge(channel: Snowflake, message: Snowflake) async throws
+    /// Acknowledge several channels in one request, so "mark all as read" reaches Discord
+    /// instead of only clearing the local badge. Returns how many channels were acknowledged.
+    func acknowledgeBulk(_ states: [(channel: Snowflake, message: Snowflake)]) async throws -> Int
     func accountPresentation() async -> AccountPresentation?
     func relationships() async -> [RelationshipEntry]
     func relationshipAction(_ action: FriendAction, user: Snowflake) async throws
@@ -386,6 +389,7 @@ public extension DiscordClientService {
     var supportsReadStates: Bool { false }
     func readStates(ids: [Snowflake]) async throws -> [ChannelReadState] { [] }
     func acknowledge(channel: Snowflake, message: Snowflake) async throws { throw MessageSearchError.notImplemented }
+    func acknowledgeBulk(_ states: [(channel: Snowflake, message: Snowflake)]) async throws -> Int { 0 }
     func activate(channel: Snowflake?) async {}
     func sendComponentInteraction(_ interaction: ComponentInteraction) async throws -> String { throw MessageSearchError.notImplemented }
     func submitModal(_ form: ModalForm, values: [ModalInputValue]) async throws -> String { throw MessageSearchError.notImplemented }
