@@ -1477,3 +1477,6 @@
 "chat.reaction.whoLoading" = "Wird geladen…";
 "chat.reaction.whoFailed" = "Die Liste konnte nicht geladen werden. Versuche es erneut.";
 "chat.reaction.botHelp" = "Dieses Konto gehört zu einem Bot";
+"chat.reaction.loadMore" = "Mehr laden";
+"chat.reaction.loadingMore" = "Wird geladen…";
+"chat.reaction.you" = "du";

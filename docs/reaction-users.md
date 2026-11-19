@@ -70,9 +70,16 @@ pusty, jednowierszowy i stronicowanie.
 ## UI
 
 Pigułka reakcji ma w menu kontekstowym pozycję **Kto zareagował…**, która otwiera popover
-przypięty do pigułki: emoji w nagłówku, lista nazw, znacznik bota jako ikona z podpowiedzią.
-Kliknięcie pigułki nadal przełącza reakcję — lista jest osobną pozycją, bo przełączanie jest
-znacznie częstsze.
+przypięty do pigułki: emoji w nagłówku, lista nazw, znacznik bota jako ikona z podpowiedzią
+i znacznik **Ty** przy własnym wierszu. Kliknięcie pigułki nadal przełącza reakcję — lista
+jest osobną pozycją, bo przełączanie jest znacznie częstsze.
+
+Popover stronicuje. `ReactionUserPage` czyta jedną odpowiedź: pełna strona (100 wpisów)
+znaczy, że może być następna, krótsza jest ostatnia, a kursorem jest **ostatni** wiersz
+strony, nie największy identyfikator. Przycisk **Wczytaj więcej** dociąga kolejną stronę od
+tego kursora i dokleja ją do listy, pomijając użytkownika, którego lista już ma — Discord
+potrafi powtórzyć osobę między stronami, gdy reakcja zmieni się w trakcie czytania, a
+powtórzony identyfikator zepsułby tożsamość wierszy.
 
 ## Czego nie ma
 
@@ -81,9 +88,9 @@ znacznie częstsze.
 - **UI nie jest zweryfikowane wizualnie.** Zrzuty ekranu są w tym środowisku zablokowane,
   więc popover, jego szerokość i zachowanie w wierszu tabeli są niepotwierdzone poza
   kompilacją.
-- **Brak stronicowania w UI.** Popover czyta pierwsze 100 wpisów i nie ma przycisku
-  „więcej”, choć rdzeń i mostek przyjmują kursor `after`.
-- **Brak własnej reakcji na liście.** Discord oznacza na niej siebie; ten odczyt nie
-  przenosi tej informacji, bo `pc_model::User` jej nie niesie.
+- **Znacznik „Ty” pochodzi z lokalnego konta, nie z odpowiedzi.** Discord nie mówi na tej
+  liście, kto jest kim; popover porównuje identyfikatory z zalogowanym członkiem.
+- **Stronicowanie idzie tylko w jedną stronę.** Nie ma powrotu do poprzedniej strony ani
+  skoku na koniec; lista rośnie w dół.
 - **Mock nie modeluje prawdziwego członkostwa.** Lista z mocka to konto plus autor, nie
   zbiór osób, które faktycznie kliknęły.

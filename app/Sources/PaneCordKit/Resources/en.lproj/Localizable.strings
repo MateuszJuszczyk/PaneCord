@@ -1477,3 +1477,6 @@
 "chat.reaction.whoLoading" = "Loading…";
 "chat.reaction.whoFailed" = "Could not load the list. Try again.";
 "chat.reaction.botHelp" = "This account is a bot";
+"chat.reaction.loadMore" = "Load more";
+"chat.reaction.loadingMore" = "Loading…";
+"chat.reaction.you" = "you";

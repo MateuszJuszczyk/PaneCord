@@ -237,10 +237,15 @@ struct ReactionsRow: View {
     var accent: Color
     var onToggle: ((Reaction) -> Void)? = nil
     var isPending: (Reaction) -> Bool = { _ in false }
-    /// The users behind one reaction. Nil hides the "Who reacted" entry.
-    var users: ((Reaction) async -> [User])? = nil
+    /// One page of the users behind a reaction, read from `after`. Nil hides the "Who
+    /// reacted" entry.
+    var users: ((Reaction, Snowflake?) async -> [User])? = nil
+    /// The signed-in member, so the popover can mark their own row.
+    var me: Snowflake? = nil
     @State private var listing: Reaction?
     @State private var listed: [User] = []
+    @State private var hasMore = false
+    @State private var loadingMore = false
     @State private var listingFailed = false
     var body: some View {
         WrapLayout(spacing: 4, lineSpacing: 4) {
@@ -273,7 +278,9 @@ struct ReactionsRow: View {
                 }
                 .popover(isPresented: Binding(get: { listing?.key == reaction.key },
                                               set: { if !$0, listing?.key == reaction.key { listing = nil } })) {
-                    ReactionUsersList(reaction: reaction, users: listed, failed: listingFailed)
+                    ReactionUsersList(reaction: reaction, users: listed, failed: listingFailed,
+                                      hasMore: hasMore, loadingMore: loadingMore, me: me,
+                                      onLoadMore: { loadMore(reaction) })
                 }
             }
         }
@@ -284,12 +291,31 @@ struct ReactionsRow: View {
         guard let users else { return }
         listing = reaction
         listed = []
+        hasMore = false
+        loadingMore = false
         listingFailed = false
         Task {
-            let result = await users(reaction)
+            let result = await users(reaction, nil)
             guard listing?.key == reaction.key else { return }
-            listed = result
+            let page = ReactionUserPage.page(result)
+            listed = page.users
+            hasMore = page.hasMore
             listingFailed = result.isEmpty
+        }
+    }
+
+    /// Reads the next page from the last user already shown, so the popover can walk a
+    /// reaction with more than one page of people.
+    private func loadMore(_ reaction: Reaction) {
+        guard let users, let after = listed.last?.id, !loadingMore else { return }
+        loadingMore = true
+        Task {
+            let result = await users(reaction, after)
+            guard listing?.key == reaction.key else { return }
+            let page = ReactionUserPage.page(result)
+            listed = ReactionUserPage.append(page, to: listed)
+            hasMore = page.hasMore
+            loadingMore = false
         }
     }
 }
@@ -299,6 +325,10 @@ private struct ReactionUsersList: View {
     var reaction: Reaction
     var users: [User]
     var failed: Bool
+    var hasMore: Bool
+    var loadingMore: Bool
+    var me: Snowflake?
+    var onLoadMore: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -318,6 +348,11 @@ private struct ReactionUsersList: View {
                                 Text(user.displayName)
                                     .font(.system(size: 12))
                                     .lineLimit(1)
+                                if user.id == me {
+                                    Text(LocalizedString.string("chat.reaction.you"))
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(.secondary)
+                                }
                                 if user.isBot {
                                     Image(systemName: "gearshape.fill")
                                         .font(.system(size: 9))
@@ -325,6 +360,16 @@ private struct ReactionUsersList: View {
                                         .help(LocalizedString.string("chat.reaction.botHelp"))
                                 }
                             }
+                        }
+                        if hasMore {
+                            Button(loadingMore
+                                   ? LocalizedString.string("chat.reaction.loadingMore")
+                                   : LocalizedString.string("chat.reaction.loadMore")) { onLoadMore() }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                                .disabled(loadingMore)
+                                .padding(.top, 2)
                         }
                     }
                 }

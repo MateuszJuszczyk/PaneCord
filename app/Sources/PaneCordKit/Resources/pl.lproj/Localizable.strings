@@ -1474,3 +1474,6 @@
 "chat.reaction.whoLoading" = "Wczytywanie…";
 "chat.reaction.whoFailed" = "Nie udało się wczytać listy. Spróbuj ponownie.";
 "chat.reaction.botHelp" = "To konto należy do bota";
+"chat.reaction.loadMore" = "Wczytaj więcej";
+"chat.reaction.loadingMore" = "Wczytywanie…";
+"chat.reaction.you" = "Ty";
