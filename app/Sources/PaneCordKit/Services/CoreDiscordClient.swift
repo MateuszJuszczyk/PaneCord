@@ -806,7 +806,8 @@ extension CoreDiscordClient {
             connectedAccounts: value.connectedAccounts.map {
                 ConnectedAccount(kind: $0.kind, id: $0.id, name: $0.name, verified: $0.verified)
             },
-            profileEffectSKU: value.profileEffectSku)
+            profileEffectSKU: value.profileEffectSku,
+            profileFrameSKU: value.profileFrameSku)
     }
     public func profileEffect(sku: Snowflake) async throws -> ProfileEffect? {
         guard sku != 0 else { return nil }
@@ -829,6 +830,38 @@ extension CoreDiscordClient {
         }
         guard !layers.isEmpty else { return nil }
         return ProfileEffect(sku: value.sku, layers: layers)
+    }
+    public func profileFrame(sku: Snowflake) async throws -> ProfileFrame? {
+        guard sku != 0 else { return nil }
+        return Self.profileFrame(try await client.profileFrame(sku: sku))
+    }
+    /// A frame with no usable layer is dropped rather than drawn as an empty decoration.
+    nonisolated static func profileFrame(_ value: ProfileFrameView?) -> ProfileFrame? {
+        guard let value else { return nil }
+        let layers = value.layers.compactMap { layer -> ProfileFrameLayer? in
+            guard layer.id != 0 else { return nil }
+            let kind: FrameLayerKind
+            switch layer.kind {
+            case .staple: kind = .staple
+            case .rail: kind = .rail
+            case .border: kind = .border
+            }
+            let anchor: FrameAnchor
+            switch layer.anchor {
+            case .top: anchor = .top
+            case .bottom: anchor = .bottom
+            case .center: anchor = .center
+            }
+            return ProfileFrameLayer(id: layer.id, kind: kind, isFront: layer.front,
+                                     anchor: anchor, isResponsive: layer.responsive)
+        }
+        guard !layers.isEmpty else { return nil }
+        return ProfileFrame(sku: value.sku, label: value.label,
+                            innerWidth: Int(clamping: value.innerWidth),
+                            overflowTop: Int(clamping: value.overflowTop),
+                            overflowBottom: Int(clamping: value.overflowBottom),
+                            overflowHorizontal: Int(clamping: value.overflowHorizontal),
+                            layers: layers)
     }
     public func createGroupDM(recipients: [Snowflake]) async throws -> PrivateChannel {
         guard let own = client.accountProjection().user?.id else { throw DiscordServiceError.unknownChannel }

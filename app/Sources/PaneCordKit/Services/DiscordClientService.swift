@@ -104,6 +104,8 @@ public protocol DiscordClientService: Sendable {
     func userProfile(user: Snowflake, guild: Snowflake?) async throws -> UserProfile
     /// The catalog artwork for one profile effect, or nil when the catalog has no usable effect.
     func profileEffect(sku: Snowflake) async throws -> ProfileEffect?
+    /// The catalog artwork for one profile frame, or nil when the catalog has no usable frame.
+    func profileFrame(sku: Snowflake) async throws -> ProfileFrame?
     func createGroupDM(recipients: [Snowflake]) async throws -> PrivateChannel
     func editGroupDM(channel: Snowflake, name: String?, clearName: Bool, icon: String?, clearIcon: Bool) async throws -> PrivateChannel
     func addGroupRecipient(channel: Snowflake, user: Snowflake) async throws
@@ -589,6 +591,7 @@ public extension DiscordClientService {
     func followAnnouncementChannel(channel: Snowflake, webhookChannel: Snowflake) async throws -> FollowedChannel { throw MessageSearchError.notImplemented }
     func userProfile(user: Snowflake, guild: Snowflake?) async throws -> UserProfile { throw MessageSearchError.notImplemented }
     func profileEffect(sku: Snowflake) async throws -> ProfileEffect? { nil }
+    func profileFrame(sku: Snowflake) async throws -> ProfileFrame? { nil }
     func createGroupDM(recipients: [Snowflake]) async throws -> PrivateChannel { throw MessageSearchError.notImplemented }
     func editGroupDM(channel: Snowflake, name: String?, clearName: Bool, icon: String?, clearIcon: Bool) async throws -> PrivateChannel { throw MessageSearchError.notImplemented }
     func addGroupRecipient(channel: Snowflake, user: Snowflake) async throws { throw MessageSearchError.notImplemented }

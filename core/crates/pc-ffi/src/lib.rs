@@ -801,9 +801,81 @@ pub struct ProfileEffectView {
     pub sku: u64,
     pub layers: Vec<EffectLayerView>,
 }
+/// What one frame layer draws.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum FrameLayerKindView {
+    /// Pinned to the top or bottom edge, overflowing outward.
+    Staple,
+    /// Spans the card height, aligned by its anchor.
+    Rail,
+    /// Tiled down the full card height.
+    Border,
+}
+/// Where a frame layer sits vertically.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum FrameAnchorView {
+    Top,
+    Bottom,
+    Center,
+}
+/// One decoration piece of a profile frame.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct FrameLayerView {
+    /// The catalog layer id, which also names its artwork.
+    pub id: u64,
+    pub kind: FrameLayerKindView,
+    /// Front layers cover the card; back layers sit behind it.
+    pub front: bool,
+    pub anchor: FrameAnchorView,
+    /// Whether the layer stretches with the card width.
+    pub responsive: bool,
+}
+/// One equipped profile frame: the decoration drawn around a profile card.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ProfileFrameView {
+    pub sku: u64,
+    /// The catalog label, empty when the product omits one.
+    pub label: String,
+    /// The card width the layer geometry is authored for.
+    pub inner_width: u32,
+    /// How far the decoration reaches beyond the card, in authored units.
+    pub overflow_top: u32,
+    pub overflow_bottom: u32,
+    pub overflow_horizontal: u32,
+    pub layers: Vec<FrameLayerView>,
+}
 /// The canvas profile effects are authored on.
 pub const EFFECT_CANVAS_WIDTH: u16 = pc_http::EFFECT_CANVAS[0];
 pub const EFFECT_CANVAS_HEIGHT: u16 = pc_http::EFFECT_CANVAS[1];
+fn project_frame(value: pc_http::ProfileFrame) -> ProfileFrameView {
+    ProfileFrameView {
+        sku: value.sku,
+        label: value.label,
+        inner_width: value.inner_width,
+        overflow_top: value.overflow_top,
+        overflow_bottom: value.overflow_bottom,
+        overflow_horizontal: value.overflow_horizontal,
+        layers: value
+            .layers
+            .into_iter()
+            .map(|layer| FrameLayerView {
+                id: layer.id,
+                kind: match layer.kind {
+                    pc_http::FrameLayerKind::Staple => FrameLayerKindView::Staple,
+                    pc_http::FrameLayerKind::Rail => FrameLayerKindView::Rail,
+                    pc_http::FrameLayerKind::Border => FrameLayerKindView::Border,
+                },
+                front: layer.front,
+                anchor: match layer.anchor {
+                    pc_http::FrameAnchor::Top => FrameAnchorView::Top,
+                    pc_http::FrameAnchor::Bottom => FrameAnchorView::Bottom,
+                    pc_http::FrameAnchor::Center => FrameAnchorView::Center,
+                },
+                responsive: layer.responsive,
+            })
+            .collect(),
+    }
+}
 fn project_effect(value: pc_http::ProfileEffect) -> ProfileEffectView {
     ProfileEffectView {
         sku: value.sku,
@@ -845,6 +917,9 @@ pub struct UserProfileView {
     /// The profile effect SKU this profile has equipped, if any. The artwork is fetched
     /// separately, because the catalog is a second request.
     pub profile_effect_sku: Option<u64>,
+    /// The profile frame SKU this profile has equipped, if any. Its artwork is fetched
+    /// separately, from the same catalog route as the effect.
+    pub profile_frame_sku: Option<u64>,
 }
 fn project_invite(value: pc_http::InviteInfo) -> InvitePreview {
     InvitePreview {
@@ -897,6 +972,7 @@ fn project_fetched_member(guild: u64, value: pc_http::GuildMember) -> Option<Mem
 fn project_profile(value: pc_http::UserProfileResponse) -> UserProfileView {
     let user_id = value.user.id.0;
     let profile_effect_sku = value.profile_effect_sku();
+    let profile_frame_sku = value.profile_frame_sku();
     let details = value.user_profile.unwrap_or_default();
     let guild_member = value.guild_member.unwrap_or_default();
     let guild_id = value.guild.as_ref().map(|g| g.id.0);
@@ -946,6 +1022,7 @@ fn project_profile(value: pc_http::UserProfileResponse) -> UserProfileView {
             .collect(),
         mutual_friends_count: value.mutual_friends_count,
         profile_effect_sku,
+        profile_frame_sku,
         connected_accounts: value
             .connected_accounts
             .unwrap_or_default()
@@ -2517,6 +2594,20 @@ impl PaneClient {
             rest.profile_effect(sku)
                 .await
                 .map(|effect| effect.map(project_effect))
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// The catalog artwork for one profile frame, or `None` when the catalog has no usable frame
+    /// for that SKU. A refused or missing product is not an error.
+    pub async fn profile_frame(&self, sku: u64) -> Result<Option<ProfileFrameView>, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.profile_frame(sku)
+                .await
+                .map(|frame| frame.map(project_frame))
                 .map_err(|error| rest_error(error, &changes))
         })
         .await
@@ -7349,15 +7440,23 @@ mod tests {
                 name: Some("x".into()),
                 verified: true,
             }]),
-            collectibles: Some(vec![pc_http::ProfileCollectible {
-                sku_id: pc_model::Snowflake(20),
-                kind: pc_http::PROFILE_EFFECT_KIND,
-                expires_at: None,
-            }]),
+            collectibles: Some(vec![
+                pc_http::ProfileCollectible {
+                    sku_id: pc_model::Snowflake(20),
+                    kind: pc_http::PROFILE_EFFECT_KIND,
+                    expires_at: None,
+                },
+                pc_http::ProfileCollectible {
+                    sku_id: pc_model::Snowflake(30),
+                    kind: pc_http::PROFILE_FRAME_KIND,
+                    expires_at: None,
+                },
+            ]),
             profile_effect: None,
         });
         assert_eq!(profile.user.id, 2);
         assert_eq!(profile.profile_effect_sku, Some(20));
+        assert_eq!(profile.profile_frame_sku, Some(30));
         assert_eq!(profile.bio.as_deref(), Some("bio"));
         assert_eq!(profile.guild_nick.as_deref(), Some("nick"));
         assert_eq!(profile.guild_role_ids, vec![7]);
@@ -9035,6 +9134,69 @@ mod tests {
     #[test]
     fn the_effect_canvas_is_the_authored_one() {
         assert_eq!((EFFECT_CANVAS_WIDTH, EFFECT_CANVAS_HEIGHT), (450, 880));
+    }
+    struct FrameHttp {
+        requests: std::sync::Mutex<Vec<HttpRequest>>,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for FrameHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            let body: &[u8] = if request.url.contains("/collectibles-products/") {
+                br##"{"sku_id":"30","items":[{"type":3,"sku_id":"30","label":"Gilded","inner_width":1200,"overflow_top":40,"overflow_bottom":24,"overflow_horizontal":12,"layers":[{"id":"1","type":"staple","order":"front","anchor":"top"},{"id":"2","type":"rail","order":"back","anchor":"bottom","responsive":true},{"id":"3","type":"border","order":"front"}]}]}"##
+            } else {
+                b"{}"
+            };
+            self.requests.lock().unwrap().push(request);
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: body.to_vec(),
+            })
+        }
+    }
+    #[tokio::test]
+    async fn a_profile_frame_reaches_the_projection_with_its_geometry() {
+        let http = Arc::new(FrameHttp {
+            requests: std::sync::Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        let frame = client.profile_frame(30).await.unwrap().unwrap();
+        assert_eq!(frame.sku, 30);
+        assert_eq!(frame.label, "Gilded");
+        assert_eq!(frame.inner_width, 1200);
+        assert_eq!(
+            (
+                frame.overflow_top,
+                frame.overflow_bottom,
+                frame.overflow_horizontal
+            ),
+            (40, 24, 12)
+        );
+        assert_eq!(frame.layers.len(), 3);
+        assert_eq!(frame.layers[0].kind, FrameLayerKindView::Staple);
+        assert_eq!(frame.layers[0].anchor, FrameAnchorView::Top);
+        assert!(frame.layers[0].front);
+        assert_eq!(frame.layers[1].kind, FrameLayerKindView::Rail);
+        assert_eq!(frame.layers[1].anchor, FrameAnchorView::Bottom);
+        assert!(!frame.layers[1].front);
+        assert!(frame.layers[1].responsive);
+        assert_eq!(frame.layers[2].kind, FrameLayerKindView::Border);
+        assert_eq!(frame.layers[2].anchor, FrameAnchorView::Center);
+        assert_eq!(
+            http.requests.lock().unwrap()[0].url,
+            "https://discord.com/api/v9/collectibles-products/30"
+        );
     }
     struct EmojiWriteHttp {
         requests: std::sync::Mutex<Vec<HttpRequest>>,

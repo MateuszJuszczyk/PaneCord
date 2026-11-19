@@ -262,6 +262,9 @@ public final class AppModel {
     /// Catalog artwork per profile effect SKU. A SKU that resolved to nothing is cached as nil,
     /// so a profile reopened in the same session does not repeat the read.
     private var profileEffectsBySKU: [Snowflake: ProfileEffect?] = [:]
+    /// The catalog artwork of each profile frame, filled on demand. A nil value is a cached
+    /// "this SKU has no frame", so a user without one costs a single request.
+    private var profileFramesBySKU: [Snowflake: ProfileFrame?] = [:]
     /// The account's own badge display settings, loaded on demand.
     public private(set) var badgeSettings = BadgeSettings()
     /// The last badge-settings failure, cleared by the next success.
@@ -2520,6 +2523,7 @@ public final class AppModel {
         pinError = nil
         followedChannels = [:]
         profileEffectsBySKU = [:]
+        profileFramesBySKU = [:]
         announcementError = nil
         autoModRulesByGuild = [:]
         autoModError = nil
@@ -3718,6 +3722,20 @@ public final class AppModel {
             let effect = try await service.profileEffect(sku: sku)
             profileEffectsBySKU[sku] = effect
             return effect
+        } catch {
+            return nil
+        }
+    }
+
+    /// The catalog artwork for one profile frame. A failure is not cached, so a transient error
+    /// does not pin the card to "no frame" for the session.
+    public func loadProfileFrame(_ sku: Snowflake?) async -> ProfileFrame? {
+        guard let sku, sku != 0 else { return nil }
+        if let cached = profileFramesBySKU[sku] { return cached }
+        do {
+            let frame = try await service.profileFrame(sku: sku)
+            profileFramesBySKU[sku] = frame
+            return frame
         } catch {
             return nil
         }

@@ -23,6 +23,12 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     public var profileEffectFailures: Set<Snowflake> = []
     /// Every SKU whose effect was asked for, in order, including repeats.
     public private(set) var profileEffectRequests: [Snowflake] = []
+    /// Catalog decoration per profile frame SKU. A SKU with no entry has no frame.
+    public var profileFrames: [Snowflake: ProfileFrame] = [:]
+    /// SKUs whose frame lookup throws, so a caller can exercise the failure path.
+    public var profileFrameFailures: Set<Snowflake> = []
+    /// Every SKU whose frame was asked for, in order, including repeats.
+    public private(set) var profileFrameRequests: [Snowflake] = []
 
     /// The account's own badge display settings, written in this session.
     private var badgeSettings = BadgeSettings()
@@ -111,6 +117,16 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     }
     /// Every SKU whose effect was asked for, in order.
     public func requestedProfileEffects() -> [Snowflake] { profileEffectRequests }
+    /// Seeds the catalog decoration for one frame SKU.
+    public func setProfileFrame(_ frame: ProfileFrame?, sku: Snowflake) {
+        profileFrames[sku] = frame
+    }
+    /// Makes the frame lookup for one SKU throw.
+    public func setProfileFrameFailure(_ sku: Snowflake, failing: Bool) {
+        if failing { profileFrameFailures.insert(sku) } else { profileFrameFailures.remove(sku) }
+    }
+    /// Every SKU whose frame was asked for, in order.
+    public func requestedProfileFrames() -> [Snowflake] { profileFrameRequests }
 
     // MARK: DiscordClientService
 
@@ -944,6 +960,13 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         profileEffectRequests.append(sku)
         if profileEffectFailures.contains(sku) { throw DiscordServiceError.unknownChannel }
         return profileEffects[sku]
+    }
+    /// The catalog decoration for one frame SKU, or nil when the account owns no such frame.
+    public func profileFrame(sku: Snowflake) async throws -> ProfileFrame? {
+        try await delay()
+        profileFrameRequests.append(sku)
+        if profileFrameFailures.contains(sku) { throw DiscordServiceError.unknownChannel }
+        return profileFrames[sku]
     }
     /// A deterministic catalog: the signed-in account owns two badges, everyone else owns one,
     /// and an unknown user has none.

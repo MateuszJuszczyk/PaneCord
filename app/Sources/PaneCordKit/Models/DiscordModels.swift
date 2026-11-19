@@ -974,6 +974,75 @@ public struct ProfileEffectLayer: Hashable, Sendable {
     }
 }
 
+/// What one frame layer draws.
+public enum FrameLayerKind: String, Hashable, Sendable {
+    /// Pinned to the top or bottom edge, overflowing outward.
+    case staple
+    /// Spans the card height, aligned by its anchor.
+    case rail
+    /// Tiled down the full card height.
+    case border
+}
+
+/// Where a frame layer sits vertically.
+public enum FrameAnchor: String, Hashable, Sendable {
+    case top
+    case bottom
+    case center
+}
+
+/// One decoration piece of a profile frame.
+public struct ProfileFrameLayer: Hashable, Sendable {
+    /// The catalog layer id, which also names its artwork.
+    public var id: Snowflake
+    public var kind: FrameLayerKind
+    /// Front layers cover the card; back layers sit behind it.
+    public var isFront: Bool
+    public var anchor: FrameAnchor
+    /// Whether the layer stretches with the card width.
+    public var isResponsive: Bool
+
+    public init(id: Snowflake, kind: FrameLayerKind, isFront: Bool,
+                anchor: FrameAnchor = .center, isResponsive: Bool = false) {
+        self.id = id; self.kind = kind; self.isFront = isFront
+        self.anchor = anchor; self.isResponsive = isResponsive
+    }
+}
+
+/// One equipped profile frame: the decoration drawn around a profile card.
+public struct ProfileFrame: Hashable, Sendable {
+    public var sku: Snowflake
+    /// The catalog label, empty when the product omits one.
+    public var label: String
+    /// The card width the layer geometry is authored for.
+    public var innerWidth: Int
+    /// How far the decoration reaches beyond the card, in authored units.
+    public var overflowTop: Int
+    public var overflowBottom: Int
+    public var overflowHorizontal: Int
+    public var layers: [ProfileFrameLayer]
+
+    public init(sku: Snowflake, label: String = "", innerWidth: Int = 1200,
+                overflowTop: Int = 0, overflowBottom: Int = 0, overflowHorizontal: Int = 0,
+                layers: [ProfileFrameLayer] = []) {
+        self.sku = sku; self.label = label; self.innerWidth = innerWidth
+        self.overflowTop = overflowTop; self.overflowBottom = overflowBottom
+        self.overflowHorizontal = overflowHorizontal; self.layers = layers
+    }
+
+    /// The overflow beyond a card `width` points wide: top, bottom and each side.
+    public func overflow(forWidth width: CGFloat) -> (top: CGFloat, bottom: CGFloat, side: CGFloat) {
+        let scale = width / CGFloat(max(1, innerWidth))
+        return (CGFloat(overflowTop) * scale, CGFloat(overflowBottom) * scale,
+                CGFloat(overflowHorizontal) * scale)
+    }
+
+    /// The layers that sit behind the card, in catalog order.
+    public var backLayers: [ProfileFrameLayer] { layers.filter { !$0.isFront } }
+    /// The layers that cover the card, in catalog order.
+    public var frontLayers: [ProfileFrameLayer] { layers.filter(\.isFront) }
+}
+
 /// One equipped profile effect: the layers to paint, ordered back to front.
 public struct ProfileEffect: Hashable, Sendable {
     public var sku: Snowflake
@@ -1005,17 +1074,21 @@ public struct UserProfile: Hashable, Sendable {
     /// The profile effect SKU this profile has equipped, if any. The artwork is fetched
     /// separately, because the catalog is a second request.
     public var profileEffectSKU: Snowflake?
+    /// The profile frame this user has equipped, or nil when they have none.
+    public var profileFrameSKU: Snowflake?
     public init(user: User, bio: String? = nil, pronouns: String? = nil, accentColor: UInt32? = nil,
                 bannerURL: URL? = nil, guildID: Snowflake? = nil, guildName: String? = nil, guildNick: String? = nil,
                 guildAvatarURL: URL? = nil, guildBio: String? = nil, guildRoleIDs: [Snowflake] = [],
                 mutualGuilds: [MutualGuild] = [], mutualFriends: [User] = [], mutualFriendsCount: Int? = nil,
-                connectedAccounts: [ConnectedAccount] = [], profileEffectSKU: Snowflake? = nil) {
+                connectedAccounts: [ConnectedAccount] = [], profileEffectSKU: Snowflake? = nil,
+                profileFrameSKU: Snowflake? = nil) {
         self.user = user; self.bio = bio; self.pronouns = pronouns; self.accentColor = accentColor
         self.bannerURL = bannerURL; self.guildID = guildID; self.guildName = guildName; self.guildNick = guildNick
         self.guildAvatarURL = guildAvatarURL; self.guildBio = guildBio; self.guildRoleIDs = guildRoleIDs
         self.mutualGuilds = mutualGuilds; self.mutualFriends = mutualFriends
         self.mutualFriendsCount = mutualFriendsCount; self.connectedAccounts = connectedAccounts
         self.profileEffectSKU = profileEffectSKU
+        self.profileFrameSKU = profileFrameSKU
     }
 }
 

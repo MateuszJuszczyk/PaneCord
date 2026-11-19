@@ -670,6 +670,63 @@ pub struct ProfileEffect {
     pub sku: u64,
     pub layers: Vec<EffectLayer>,
 }
+/// One equipped profile frame: the decoration drawn around a profile card.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProfileFrame {
+    pub sku: u64,
+    /// The catalog label, empty when the product omits one.
+    pub label: String,
+    /// The card width the layer geometry is authored for.
+    pub inner_width: u32,
+    /// How far the decoration reaches beyond the card, in authored units.
+    pub overflow_top: u32,
+    pub overflow_bottom: u32,
+    pub overflow_horizontal: u32,
+    /// The decoration pieces, in catalog order.
+    pub layers: Vec<FrameLayer>,
+}
+impl ProfileFrame {
+    /// The overflow beyond a card `width` points wide: top, bottom and each side.
+    pub fn overflow(&self, width: f32) -> [f32; 3] {
+        let scale = width / self.inner_width.max(1) as f32;
+        [
+            self.overflow_top as f32 * scale,
+            self.overflow_bottom as f32 * scale,
+            self.overflow_horizontal as f32 * scale,
+        ]
+    }
+}
+/// What one frame layer draws.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FrameLayerKind {
+    /// Pinned to the top or bottom edge, overflowing outward.
+    #[default]
+    Staple,
+    /// Spans the card height, aligned by its anchor.
+    Rail,
+    /// Tiled down the full card height.
+    Border,
+}
+/// Where a frame layer sits vertically.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FrameAnchor {
+    Top,
+    Bottom,
+    #[default]
+    Center,
+}
+/// One decoration piece of a profile frame.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FrameLayer {
+    /// The catalog layer id, which also names its artwork.
+    pub id: u64,
+    pub kind: FrameLayerKind,
+    /// Front layers cover the card; back layers sit behind it.
+    pub front: bool,
+    pub anchor: FrameAnchor,
+    /// Whether the layer stretches with the card width.
+    pub responsive: bool,
+}
 /// One layer of a profile effect, positioned on the [`EFFECT_CANVAS`] canvas.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EffectLayer {
@@ -722,6 +779,35 @@ struct EffectItemDto {
     sku_id: pc_model::Snowflake,
     #[serde(default)]
     effects: Vec<serde_json::Value>,
+}
+#[derive(Debug, Clone, serde::Deserialize)]
+struct FrameItemDto {
+    #[serde(rename = "type")]
+    kind: u8,
+    sku_id: pc_model::Snowflake,
+    #[serde(default)]
+    label: Option<String>,
+    #[serde(default)]
+    layers: Vec<serde_json::Value>,
+    #[serde(default)]
+    inner_width: Option<u32>,
+    #[serde(default)]
+    overflow_top: u32,
+    #[serde(default)]
+    overflow_bottom: u32,
+    #[serde(default)]
+    overflow_horizontal: u32,
+}
+#[derive(Debug, Clone, serde::Deserialize)]
+struct FrameLayerDto {
+    id: pc_model::Snowflake,
+    #[serde(rename = "type")]
+    kind: String,
+    order: String,
+    #[serde(default)]
+    anchor: Option<String>,
+    #[serde(default)]
+    responsive: bool,
 }
 /// A layer source is only usable when it is an absolute https address on Discord's CDN below
 /// `/assets/content/`, so a foreign host or a path that could escape the prefix never loads.
@@ -802,8 +888,87 @@ pub fn decode_effect(product: &CollectibleProduct, sku: u64) -> Option<ProfileEf
     layers.sort_by_key(|layer| layer.z);
     Some(ProfileEffect { sku, layers })
 }
+/// The frame sold as `sku`, or `None` when the product carries no usable frame. A layer with an
+/// unknown kind, order or anchor is dropped rather than guessed at.
+pub fn decode_frame(product: &CollectibleProduct, sku: u64) -> Option<ProfileFrame> {
+    if product.sku_id.0 != sku {
+        return None;
+    }
+    let item = product
+        .items
+        .iter()
+        .take(8)
+        .filter_map(|item| serde_json::from_value::<FrameItemDto>(item.clone()).ok())
+        .find(|item| item.kind == PROFILE_FRAME_KIND && item.sku_id.0 == sku)?;
+    let layers: Vec<FrameLayer> = item
+        .layers
+        .into_iter()
+        .filter_map(|layer| serde_json::from_value::<FrameLayerDto>(layer).ok())
+        .filter_map(|layer| {
+            let kind = match layer.kind.as_str() {
+                "staple" => FrameLayerKind::Staple,
+                "rail" => FrameLayerKind::Rail,
+                "border" => FrameLayerKind::Border,
+                _ => return None,
+            };
+            let front = match layer.order.as_str() {
+                "front" => true,
+                "back" => false,
+                _ => return None,
+            };
+            let anchor = match layer.anchor.as_deref() {
+                Some("top") => FrameAnchor::Top,
+                Some("bottom") => FrameAnchor::Bottom,
+                Some("center") | None => FrameAnchor::Center,
+                Some(_) => return None,
+            };
+            // A staple needs an edge to pin to, so a centred one has nowhere to go.
+            (layer.id.0 != 0 && !(kind == FrameLayerKind::Staple && anchor == FrameAnchor::Center))
+                .then_some(FrameLayer {
+                    id: layer.id.0,
+                    kind,
+                    front,
+                    anchor,
+                    responsive: layer.responsive,
+                })
+        })
+        .take(MAX_FRAME_LAYERS)
+        .collect();
+    if layers.is_empty() {
+        return None;
+    }
+    // The official client falls back to this width when the catalog omits one.
+    let inner_width = item
+        .inner_width
+        .filter(|width| (1..=MAX_FRAME_INNER_WIDTH).contains(width))
+        .unwrap_or(FRAME_DEFAULT_INNER_WIDTH);
+    let label = item
+        .label
+        .filter(|label| label.len() <= MAX_FRAME_LABEL && !label.chars().any(char::is_control))
+        .unwrap_or_default();
+    let overflow = |value: u32| value.min(inner_width);
+    Some(ProfileFrame {
+        sku,
+        label,
+        inner_width,
+        overflow_top: overflow(item.overflow_top),
+        overflow_bottom: overflow(item.overflow_bottom),
+        overflow_horizontal: overflow(item.overflow_horizontal),
+        layers,
+    })
+}
 /// The catalog product type of a profile effect.
 pub const PROFILE_EFFECT_KIND: u8 = 1;
+/// The catalog product type of a profile frame.
+pub const PROFILE_FRAME_KIND: u8 = 3;
+/// Observed frames carry at most a handful of layers; later layers are dropped.
+pub const MAX_FRAME_LAYERS: usize = 8;
+/// The card width a frame is authored against when the catalog omits one.
+pub const FRAME_DEFAULT_INNER_WIDTH: u32 = 1200;
+/// A frame wider than this is not a card decoration, so the default is used instead.
+pub const MAX_FRAME_INNER_WIDTH: u32 = 8192;
+/// A frame label longer than this is dropped rather than shown.
+pub const MAX_FRAME_LABEL: usize = 256;
 /// A catalog response for one SKU, including bundled variants.
 pub const MAX_PRODUCT_WIRE: usize = 256 * 1024;
 /// Observed effects carry at most five layers; later layers are dropped.
@@ -825,6 +990,15 @@ impl UserProfileResponse {
             .as_ref()
             .map(|legacy| legacy.id.0)
             .filter(|sku| *sku != 0)
+    }
+    /// The profile frame SKU equipped on this profile, or `None`. Frames have no legacy field,
+    /// so only the `collectibles` list can name one.
+    pub fn profile_frame_sku(&self) -> Option<u64> {
+        self.collectibles
+            .as_ref()?
+            .iter()
+            .find(|entry| entry.kind == PROFILE_FRAME_KIND && entry.sku_id.0 != 0)
+            .map(|entry| entry.sku_id.0)
     }
 }
 
@@ -4529,6 +4703,24 @@ impl HttpClient {
         Ok(decode_effect(&product, sku))
     }
 
+    /// The catalog product sold as `sku`, or `None` when the catalog has no usable frame for it.
+    /// A refused or oversized product is not an error: the profile simply shows no frame.
+    pub async fn profile_frame(&self, sku: u64) -> Result<Option<ProfileFrame>, Error> {
+        validate_id(sku)?;
+        let product: CollectibleProduct = match self
+            .request("GET", format!("/collectibles-products/{sku}"), None)
+            .await
+        {
+            Ok(product) => product,
+            // A refused or missing product will not change this session, so it is not an error.
+            Err(Error::Http {
+                status: 403 | 404, ..
+            }) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        Ok(decode_frame(&product, sku))
+    }
+
     /// Create a group DM. `own_id` is validated locally but not sent.
     pub async fn create_group_dm(
         &self,
@@ -6379,6 +6571,137 @@ mod tests {
             Error::InvalidId
         ));
         assert!(fake.requests.lock().unwrap().is_empty());
+    }
+    #[tokio::test]
+    async fn a_profile_frame_reads_the_catalog_and_keeps_its_geometry() {
+        let (client, fake) = client(vec![response(
+            200,
+            json!({
+                "sku_id": "30",
+                "items": [
+                    {"type": 1, "sku_id": "30", "effects": []},
+                    {"type": 3, "sku_id": "30", "label": "Gilded",
+                     "inner_width": 1200, "overflow_top": 40, "overflow_bottom": 24,
+                     "overflow_horizontal": 12,
+                     "layers": [
+                        {"id": "1", "type": "staple", "order": "front", "anchor": "top"},
+                        {"id": "2", "type": "rail", "order": "back", "anchor": "bottom",
+                         "responsive": true},
+                        {"id": "3", "type": "border", "order": "front"},
+                        {"id": "4", "type": "sparkle", "order": "front", "anchor": "top"},
+                        {"id": "5", "type": "rail", "order": "sideways", "anchor": "top"},
+                        {"id": "6", "type": "rail", "order": "front", "anchor": "middle"},
+                        {"id": "0", "type": "rail", "order": "front", "anchor": "top"},
+                        {"id": "7", "type": "staple", "order": "front", "anchor": "center"},
+                        {"bad": true}
+                     ]}
+                ]
+            }),
+            &[],
+        )]);
+        let frame = client.profile_frame(30).await.unwrap().unwrap();
+        assert_eq!(frame.sku, 30);
+        assert_eq!(frame.label, "Gilded");
+        assert_eq!(frame.inner_width, 1200);
+        assert_eq!(
+            (
+                frame.overflow_top,
+                frame.overflow_bottom,
+                frame.overflow_horizontal
+            ),
+            (40, 24, 12)
+        );
+        // The unknown kind, unknown order, unknown anchor, zero id and centred staple are all
+        // dropped, leaving the three well-formed layers in catalog order.
+        assert_eq!(frame.layers.len(), 3);
+        assert_eq!(frame.layers[0].id, 1);
+        assert_eq!(frame.layers[0].kind, FrameLayerKind::Staple);
+        assert!(frame.layers[0].front);
+        assert_eq!(frame.layers[0].anchor, FrameAnchor::Top);
+        assert_eq!(frame.layers[1].kind, FrameLayerKind::Rail);
+        assert!(!frame.layers[1].front);
+        assert_eq!(frame.layers[1].anchor, FrameAnchor::Bottom);
+        assert!(frame.layers[1].responsive);
+        assert_eq!(frame.layers[2].kind, FrameLayerKind::Border);
+        // An omitted anchor is centred.
+        assert_eq!(frame.layers[2].anchor, FrameAnchor::Center);
+        // Overflow scales with the card width.
+        assert_eq!(frame.overflow(600.0), [20.0, 12.0, 6.0]);
+        assert_eq!(
+            fake.requests.lock().unwrap()[0].1.url,
+            "https://discord.com/api/v9/collectibles-products/30"
+        );
+    }
+    #[tokio::test]
+    async fn a_frame_falls_back_to_the_authored_width_and_drops_a_bad_label() {
+        let (client, _) = client(vec![response(
+            200,
+            json!({
+                "sku_id": "30",
+                "items": [{"type": 3, "sku_id": "30", "label": "bad\u{7}label",
+                           "inner_width": 0, "overflow_top": 9000,
+                           "layers": [{"id": "1", "type": "rail", "order": "front"}]}]
+            }),
+            &[],
+        )]);
+        let frame = client.profile_frame(30).await.unwrap().unwrap();
+        assert_eq!(frame.inner_width, FRAME_DEFAULT_INNER_WIDTH);
+        assert_eq!(frame.label, "");
+        // Overflow never exceeds the card width it is measured against.
+        assert_eq!(frame.overflow_top, FRAME_DEFAULT_INNER_WIDTH);
+    }
+    #[tokio::test]
+    async fn a_refused_or_missing_frame_is_not_an_error() {
+        for status in [403, 404] {
+            let (http, _) = client(vec![response(status, json!({"message": "no"}), &[])]);
+            assert!(http.profile_frame(30).await.unwrap().is_none(), "{status}");
+        }
+        // A product for another SKU, an effect-only product, and a frame with no usable layer
+        // all yield nothing.
+        for body in [
+            json!({"sku_id": "31", "items": []}),
+            json!({"sku_id": "30", "items": [{"type": 1, "sku_id": "30", "effects": []}]}),
+            json!({"sku_id": "30", "items": [{"type": 3, "sku_id": "30", "layers": []}]}),
+        ] {
+            let (http, _) = client(vec![response(200, body, &[])]);
+            assert!(http.profile_frame(30).await.unwrap().is_none());
+        }
+        // A zero SKU never reaches the transport.
+        let (http, fake) = client(vec![]);
+        assert!(matches!(
+            http.profile_frame(0).await.unwrap_err(),
+            Error::InvalidId
+        ));
+        assert!(fake.requests.lock().unwrap().is_empty());
+    }
+    #[test]
+    fn a_profile_frame_sku_reads_only_the_collectibles_list() {
+        let profile = |value: serde_json::Value| -> UserProfileResponse {
+            serde_json::from_value(value).unwrap()
+        };
+        let listed = profile(json!({
+            "user": {"id": "2"},
+            "collectibles": [
+                {"sku_id": "5", "type": 1},
+                {"sku_id": "30", "type": 3}
+            ]
+        }));
+        assert_eq!(listed.profile_frame_sku(), Some(30));
+        assert_eq!(listed.profile_effect_sku(), Some(5));
+        // Frames have no legacy field, so an effect-only profile has no frame.
+        let effect_only = profile(json!({
+            "user": {"id": "2"},
+            "profile_effect": {"id": "9"}
+        }));
+        assert_eq!(effect_only.profile_frame_sku(), None);
+        // A zero SKU is not a frame.
+        let zero = profile(json!({
+            "user": {"id": "2"},
+            "collectibles": [{"sku_id": "0", "type": 3}]
+        }));
+        assert_eq!(zero.profile_frame_sku(), None);
+        let none = profile(json!({"user": {"id": "2"}}));
+        assert_eq!(none.profile_frame_sku(), None);
     }
     #[test]
     fn an_effect_layer_source_must_be_discord_cdn_artwork() {
