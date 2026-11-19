@@ -1824,6 +1824,37 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// Set or clear the account's private note about one user. An empty note clears it.
+    /// Returns the note the server stored.
+    pub async fn set_user_note(&self, user_id: u64, note: String) -> Result<String, CoreError> {
+        let own_id = self
+            .account
+            .snapshot()
+            .current_user()
+            .and_then(|u| u.id.parse::<u64>().ok())
+            .ok_or_else(|| CoreError::InvalidState {
+                message: "Authenticated user is unavailable".into(),
+            })?;
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        let account = self.account.clone();
+        let stored = rt()
+            .spawn(async move {
+                rest.set_user_note(own_id, user_id, &note)
+                    .await
+                    .map_err(|e| rest_error(e, &changes))
+            })
+            .await
+            .map_err(|_| CoreError::Cancelled)??;
+        // The gateway also sends USER_NOTE_UPDATE, but applying it here keeps the
+        // projection current without waiting for the round trip.
+        let _ = account.apply_dispatch(
+            "USER_NOTE_UPDATE",
+            serde_json::json!({"id": user_id.to_string(), "note": stored}),
+        );
+        self.hub.push(pc_store::Change::AccountInvalidated);
+        Ok(stored)
+    }
     /// Open a single DM without sending a message.
     pub async fn open_dm(&self, user_id: u64) -> Result<AccountChannel, CoreError> {
         let (epoch, own_id) = {
@@ -5760,6 +5791,14 @@ pub struct AccountProjection {
     pub application_ids: Vec<u64>,
     /// Account preferences as last reported by the gateway.
     pub settings: UserSettingsView,
+    /// Private notes the account keeps about other users, sorted by user id.
+    pub notes: Vec<UserNoteView>,
+}
+/// One private note the account keeps about another user.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct UserNoteView {
+    pub user_id: u64,
+    pub note: String,
 }
 /// The account preferences the client can change. A field is `None` until the gateway
 /// reports it.
@@ -5861,6 +5900,16 @@ fn project_account(snapshot: &pc_account::AccountSnapshot) -> AccountProjection 
         private_channels,
         application_ids: snapshot.application_ids(),
         settings: project_user_settings(snapshot.user_settings()),
+        notes: snapshot
+            .notes
+            .iter()
+            .filter_map(|(id, note)| {
+                Some(UserNoteView {
+                    user_id: id.parse().ok()?,
+                    note: note.clone(),
+                })
+            })
+            .collect(),
     }
 }
 
@@ -6429,6 +6478,82 @@ mod tests {
                 .await,
             Err(CoreError::InvalidState { .. })
         ));
+    }
+    struct NoteHttp {
+        requests: Mutex<Vec<HttpRequest>>,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for NoteHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            let note = serde_json::from_slice::<serde_json::Value>(request.body.as_ref().unwrap())
+                .unwrap()
+                .get("note")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_owned();
+            self.requests.lock().unwrap().push(request);
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: serde_json::to_vec(&serde_json::json!({"note": note})).unwrap(),
+            })
+        }
+    }
+    #[tokio::test]
+    async fn a_user_note_is_written_and_applied_to_the_projection() {
+        let http = Arc::new(NoteHttp {
+            requests: Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        client
+            .account
+            .apply_ready(serde_json::json!({"user":{"id":"1","username":"me"}}))
+            .unwrap();
+        assert_eq!(
+            client
+                .set_user_note(2, "owes me a coffee".into())
+                .await
+                .unwrap(),
+            "owes me a coffee"
+        );
+        assert_eq!(
+            client.account.snapshot().note("2"),
+            Some("owes me a coffee")
+        );
+        assert_eq!(
+            project_account(&client.account.snapshot()).notes,
+            vec![UserNoteView {
+                user_id: 2,
+                note: "owes me a coffee".into()
+            }]
+        );
+        assert_eq!(client.set_user_note(2, String::new()).await.unwrap(), "");
+        assert_eq!(client.account.snapshot().note("2"), None);
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0].method, "PUT");
+        assert!(requests[0].url.ends_with("/users/@me/notes/2"));
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].body.as_ref().unwrap())
+                .unwrap(),
+            serde_json::json!({"note": "owes me a coffee"})
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[1].body.as_ref().unwrap())
+                .unwrap(),
+            serde_json::json!({"note": ""})
+        );
     }
     struct ThreadEditHttp {
         requests: Mutex<Vec<HttpRequest>>,

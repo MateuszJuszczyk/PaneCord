@@ -105,6 +105,61 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// Creates a forum post whose first message carries attachments. A post needs text or
+    /// at least one file; the thread and its first message stay one mutation.
+    pub async fn create_forum_post_with_attachments(
+        &self,
+        guild: u64,
+        channel: u64,
+        name: String,
+        content: String,
+        tags: Vec<u64>,
+        files: Vec<UploadFile>,
+    ) -> Result<AccountChannel, CoreError> {
+        let rest = self.rest_client()?;
+        let hub = self.hub.clone();
+        rt().spawn(async move {
+            let d = rest
+                .forum_details(channel)
+                .await
+                .map_err(|e| action_error(e, &hub))?;
+            if d.guild_id.0 != guild
+                || (d.flags & 16 != 0 && tags.is_empty())
+                || tags.iter().any(|id| {
+                    !d.available_tags
+                        .iter()
+                        .any(|t| t.id.0 == *id && !t.moderated)
+                })
+            {
+                return Err(CoreError::InvalidState {
+                    message: "Forum tags or guild are invalid".into(),
+                });
+            }
+            let files = files
+                .into_iter()
+                .map(|file| pc_http::UploadAttachment {
+                    filename: file.filename,
+                    bytes: file.bytes,
+                })
+                .collect();
+            let post = rest
+                .create_forum_post_with_attachments(channel, &name, &content, &tags, files)
+                .await
+                .map_err(|e| action_error(e, &hub))?;
+            if post.id.0 == 0
+                || post.parent_id.map(|p| p.0) != Some(channel)
+                || post.guild_id.is_some_and(|g| g.0 != guild)
+                || u8::from(post.kind) != 11
+            {
+                return Err(CoreError::InvalidState {
+                    message: "Invalid forum post response; refresh before trying again".into(),
+                });
+            }
+            Ok(post.into())
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     /// Replaces the tags of an existing forum post. The parent forum is read
     /// first so a tag the forum does not offer, or a moderator-only tag, is
     /// rejected before the mutation.
@@ -304,5 +359,108 @@ mod tests {
         let requests = http.requests.lock().unwrap();
         assert_eq!(requests.iter().filter(|r| r.method == "PATCH").count(), 1);
         assert_eq!(requests.iter().filter(|r| r.method == "GET").count(), 9);
+    }
+}
+
+#[cfg(test)]
+mod upload_tests {
+    use super::*;
+    struct UploadHttp {
+        requests: Mutex<Vec<HttpRequest>>,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for UploadHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            let value = if request.method == "GET" {
+                serde_json::json!({"id":"1","guild_id":"2","type":15,"flags":0,"available_tags":[{"id":"7","name":"Help","moderated":false}]})
+            } else {
+                let body = String::from_utf8_lossy(request.body.as_ref().unwrap()).to_string();
+                assert!(body.contains("\"name\":\"Topic\""));
+                assert!(body.contains("\"applied_tags\":[\"7\"]"));
+                assert!(body.contains("\"attachments\":[{\"filename\":\"shot.png\",\"id\":0}]"));
+                assert!(body.contains("filename=\"shot.png\""));
+                serde_json::json!({"id":"3","guild_id":"2","parent_id":"1","type":11,"name":"Topic"})
+            };
+            self.requests.lock().unwrap().push(request);
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: serde_json::to_vec(&value).unwrap(),
+            })
+        }
+    }
+    struct Ws;
+    #[async_trait::async_trait]
+    impl WsTransport for Ws {
+        async fn connect(
+            &self,
+            _: String,
+            _: Vec<HttpHeader>,
+            _: u32,
+        ) -> Result<Arc<WsConnectionHandle>, TransportError> {
+            unreachable!("offline upload fixture must not connect")
+        }
+    }
+    #[tokio::test]
+    async fn a_post_with_attachments_goes_through_one_multipart_request() {
+        let http = Arc::new(UploadHttp {
+            requests: Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        let files = vec![UploadFile {
+            filename: "shot.png".into(),
+            bytes: vec![1, 2, 3],
+        }];
+        assert!(
+            client
+                .create_forum_post_with_attachments(
+                    9,
+                    1,
+                    "Topic".into(),
+                    "Look".into(),
+                    vec![7],
+                    files.clone()
+                )
+                .await
+                .is_err()
+        );
+        assert!(
+            client
+                .create_forum_post_with_attachments(
+                    2,
+                    1,
+                    "Topic".into(),
+                    "Look".into(),
+                    vec![99],
+                    files.clone()
+                )
+                .await
+                .is_err()
+        );
+        let post = client
+            .create_forum_post_with_attachments(2, 1, "Topic".into(), "Look".into(), vec![7], files)
+            .await
+            .unwrap();
+        assert_eq!(post.id, 3);
+        assert_eq!(
+            http.requests
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|r| r.method == "POST")
+                .count(),
+            1
+        );
     }
 }

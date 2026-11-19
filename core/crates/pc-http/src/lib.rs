@@ -121,6 +121,20 @@ fn multipart_body(
     reply_to: Option<u64>,
     files: &[UploadAttachment],
 ) -> Result<(String, Vec<u8>), Error> {
+    let mut payload = serde_json::json!({"content":content,"nonce":nonce,"enforce_nonce":true,
+        "attachments":files.iter().enumerate().map(|(id, f)| serde_json::json!({"id":id,"filename":f.filename})).collect::<Vec<_>>()});
+    if let Some(id) = reply_to {
+        payload["message_reference"] = serde_json::json!({"message_id":id.to_string()});
+    }
+    multipart_with_payload(payload, files)
+}
+
+/// Wraps an already-built JSON payload and its files in one multipart body. The payload
+/// must already carry the `attachments` array that names each file by index.
+fn multipart_with_payload(
+    payload: serde_json::Value,
+    files: &[UploadAttachment],
+) -> Result<(String, Vec<u8>), Error> {
     if files.is_empty() || files.len() > MAX_ATTACHMENTS {
         return Err(Error::InvalidAttachmentCount);
     }
@@ -139,24 +153,15 @@ fn multipart_body(
             return Err(Error::AttachmentTooLarge);
         }
     }
+    let payload = payload.to_string();
     if files
         .iter()
         .fold(0usize, |sum, f| sum.saturating_add(f.bytes.len()))
-        .saturating_add(content.len())
-        .saturating_add(nonce.len())
+        .saturating_add(payload.len())
         > MAX_MULTIPART_BYTES
     {
         return Err(Error::MultipartTooLarge);
     }
-    if content.len().saturating_add(nonce.len()) > MAX_MULTIPART_BYTES {
-        return Err(Error::MultipartTooLarge);
-    }
-    let mut payload = serde_json::json!({"content":content,"nonce":nonce,"enforce_nonce":true,
-        "attachments":files.iter().enumerate().map(|(id, f)| serde_json::json!({"id":id,"filename":f.filename})).collect::<Vec<_>>()});
-    if let Some(id) = reply_to {
-        payload["message_reference"] = serde_json::json!({"message_id":id.to_string()});
-    }
-    let payload = payload.to_string();
     // A candidate absent from every part cannot be interpreted as a delimiter.
     let boundary = (0u64..16)
         .map(|n| format!("panecord-boundary-{n}"))
@@ -945,6 +950,8 @@ fn validate_name(name: &str) -> Result<(), Error> {
 const SEARCH_EMBED_TYPES: [&str; 4] = ["image", "video", "sound", "article"];
 /// Longest accepted `link`, `attachment_filename` and `attachment_extension`.
 const MAX_SEARCH_FILTER_CHARS: usize = 256;
+/// Discord's ceiling on a private user note.
+const MAX_NOTE_CHARS: usize = 256;
 
 /// An empty filter string means "no filter", not an empty match.
 fn search_filter(value: &Option<String>) -> Option<&str> {
@@ -1673,6 +1680,30 @@ impl HttpClient {
             Some(body.to_vec()),
         )
         .await
+    }
+    /// Set or clear the account's private note about one user. An empty note clears it.
+    /// Returns the note the server stored.
+    pub async fn set_user_note(
+        &self,
+        own_id: u64,
+        user_id: u64,
+        note: &str,
+    ) -> Result<String, Error> {
+        validate_target(own_id, user_id)?;
+        if note.chars().count() > MAX_NOTE_CHARS || note.chars().any(char::is_control) {
+            return Err(Error::InvalidName);
+        }
+        let body: serde_json::Value = self
+            .request(
+                "PUT",
+                format!("/users/@me/notes/{user_id}"),
+                Some(serde_json::json!({"note": note}).to_string().into_bytes()),
+            )
+            .await?;
+        match body.get("note").and_then(serde_json::Value::as_str) {
+            Some(stored) => Ok(stored.to_owned()),
+            None => Err(Error::InvalidResponse),
+        }
     }
     /// Create or open one DM; no message is sent. Returns the server channel.
     pub async fn open_dm(&self, own_id: u64, user_id: u64) -> Result<pc_model::Channel, Error> {
@@ -4460,6 +4491,76 @@ mod tests {
         });
         (HttpClient::new(fake.clone(), "secret-token".into()), fake)
     }
+    #[tokio::test]
+    async fn a_user_note_uses_the_expected_wire_contract() {
+        let (client, fake) = client(vec![
+            response(200, json!({"note": "owes me a coffee"}), &[]),
+            response(200, json!({"note": ""}), &[]),
+        ]);
+        assert_eq!(
+            client
+                .set_user_note(1, 2, "owes me a coffee")
+                .await
+                .unwrap(),
+            "owes me a coffee"
+        );
+        assert_eq!(client.set_user_note(1, 2, "").await.unwrap(), "");
+        let requests = fake.requests.lock().unwrap();
+        for (i, (method, path, body)) in [
+            (
+                "PUT",
+                "/users/@me/notes/2",
+                Some(json!({"note": "owes me a coffee"})),
+            ),
+            ("PUT", "/users/@me/notes/2", Some(json!({"note": ""}))),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let request = &requests[i].1;
+            assert_eq!(request.method, method);
+            assert_eq!(request.url, format!("https://discord.com/api/v9{path}"));
+            assert_eq!(
+                request
+                    .body
+                    .as_ref()
+                    .map(|b| serde_json::from_slice::<serde_json::Value>(b).unwrap()),
+                body
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_user_note_is_validated_before_transport() {
+        let (client, fake) = client(vec![
+            response(200, json!({"note": "x"}), &[]),
+            response(200, json!({"id": "2"}), &[]),
+        ]);
+        for (own, target) in [(0, 2), (1, 0), (1, 1)] {
+            assert!(matches!(
+                client.set_user_note(own, target, "x").await,
+                Err(Error::InvalidUserId)
+            ));
+        }
+        assert!(matches!(
+            client.set_user_note(1, 2, &"x".repeat(257)).await,
+            Err(Error::InvalidName)
+        ));
+        assert!(matches!(
+            client.set_user_note(1, 2, "two\nlines").await,
+            Err(Error::InvalidName)
+        ));
+        assert_eq!(fake.requests.lock().unwrap().len(), 0);
+        assert_eq!(
+            client.set_user_note(1, 2, &"x".repeat(256)).await.unwrap(),
+            "x"
+        );
+        assert!(matches!(
+            client.set_user_note(1, 2, "x").await,
+            Err(Error::InvalidResponse)
+        ));
+    }
+
     #[tokio::test]
     async fn relationship_actions_and_dm_use_expected_wire_contract() {
         let (client, fake) = client(vec![

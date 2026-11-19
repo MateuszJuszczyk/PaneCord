@@ -568,6 +568,8 @@ pub struct AccountSnapshot {
     pub application_ids: BTreeSet<String>,
     /// Account preferences as last reported by the gateway.
     pub user_settings: UserSettings,
+    /// Private notes the account keeps about other users, keyed by user id.
+    pub notes: BTreeMap<String, String>,
     // Retained verbatim for forward compatibility; no settings write-back is performed.
     pub settings_payloads: Vec<Vec<u8>>,
 }
@@ -601,6 +603,10 @@ impl AccountSnapshot {
 
     pub fn user(&self, id: &str) -> Option<&User> {
         self.users.get(id)
+    }
+    /// The account's private note about one user, if it has one.
+    pub fn note(&self, id: &str) -> Option<&str> {
+        self.notes.get(id).map(String::as_str)
     }
     /// Participants of one voice channel. The map is keyed by user id, so the result
     /// is already ordered by user id.
@@ -1374,6 +1380,15 @@ impl AccountState {
                 user(&mut s, u);
             }
         }
+        // A note is a private string the account keeps about another user. An empty
+        // note is the same as no note, so it is not stored.
+        if let Some(notes) = v.get("notes").and_then(Value::as_object) {
+            for (id, note) in notes {
+                if let Some(note) = note.as_str().filter(|n| !n.is_empty()) {
+                    s.notes.insert(id.clone(), note.to_string());
+                }
+            }
+        }
         if let Some(a) = v.get("guilds").and_then(Value::as_array) {
             for g in a {
                 let p = g.get("properties").unwrap_or(g);
@@ -1606,6 +1621,20 @@ impl AccountState {
                 application_id(&mut s, &v, "application_id")
             }
             "USER_UPDATE" => user(&mut s, &v),
+            // A note update names the user it is about and carries the new text; an
+            // empty note means the note was cleared.
+            "USER_NOTE_UPDATE" => {
+                if let Some(id) = field(&v, "id") {
+                    match field(&v, "note").filter(|n| !n.is_empty()) {
+                        Some(note) => {
+                            s.notes.insert(id, note);
+                        }
+                        None => {
+                            s.notes.remove(&id);
+                        }
+                    }
+                }
+            }
             "USER_SETTINGS_UPDATE" => legacy(&mut s, &v),
             "USER_SETTINGS_PROTO_UPDATE" => {
                 if let Some(x) = v.get("settings")
@@ -2368,6 +2397,43 @@ mod fidelity_tests {
             custom_status_pair(&state),
             Some((Some("shipping".to_owned()), Some("🚀".to_owned())))
         );
+    }
+
+    #[test]
+    fn ready_carries_private_notes_and_skips_empty_ones() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({
+                "user": {"id": "1", "username": "me"},
+                "notes": {"7": "owes me a coffee", "8": "", "9": 42}
+            }))
+            .unwrap();
+        let snapshot = state.snapshot();
+        assert_eq!(snapshot.note("7"), Some("owes me a coffee"));
+        assert_eq!(snapshot.note("8"), None);
+        assert_eq!(snapshot.note("9"), None);
+        assert_eq!(snapshot.note("10"), None);
+        assert_eq!(snapshot.notes.len(), 1);
+    }
+
+    #[test]
+    fn a_note_update_sets_and_clears_one_note() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({"user": {"id": "1", "username": "me"}}))
+            .unwrap();
+        state
+            .apply_dispatch("USER_NOTE_UPDATE", json!({"id": "7", "note": "hi"}))
+            .unwrap();
+        assert_eq!(state.snapshot().note("7"), Some("hi"));
+        state
+            .apply_dispatch("USER_NOTE_UPDATE", json!({"id": "7", "note": ""}))
+            .unwrap();
+        assert_eq!(state.snapshot().note("7"), None);
+        state
+            .apply_dispatch("USER_NOTE_UPDATE", json!({"note": "no id"}))
+            .unwrap();
+        assert!(state.snapshot().notes.is_empty());
     }
 
     fn ready_with_user_settings(settings: Value) -> AccountState {

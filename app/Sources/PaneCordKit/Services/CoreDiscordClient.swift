@@ -231,6 +231,12 @@ public actor CoreDiscordClient: DiscordClientService {
         let channel = try await client.openDm(userId: user)
         return Self.privateChannels([channel])[0]
     }
+    public func setUserNote(_ user: Snowflake, note: String) async throws -> String {
+        try await client.setUserNote(userId: user, note: note)
+    }
+    public func userNotes() async -> [Snowflake: String] {
+        Dictionary(client.accountProjection().notes.map { ($0.userId, $0.note) }, uniquingKeysWith: { _, new in new })
+    }
     public func privateChannels() async throws -> [PrivateChannel] { Self.privateChannels(client.projectedPrivateChannels()) }
     nonisolated static func notificationSettings(_ value: ChannelNotificationSettingsView) -> ChannelNotificationSettings {
         ChannelNotificationSettings(known: value.known, messageNotifications: value.messageNotifications, muted: value.muted,

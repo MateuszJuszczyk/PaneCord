@@ -15,7 +15,7 @@ private func noSettings() -> UserSettingsView {
         AccountGuild(id: 2, name: "Two", iconUrl: nil), AccountGuild(id: 3, name: "Three", iconUrl: nil)
     ], folders: [AccountFolder(id: nil, name: nil, color: nil, guildIds: [2]),
                  AccountFolder(id: 90, name: "Saved folder", color: 0x334455, guildIds: [3, 1])], privateChannels: [],
-       applicationIds: [], settings: noSettings())
+       applicationIds: [], settings: noSettings(), notes: [])
     let nodes = CoreDiscordClient.guilds(snapshot)
     #expect(nodes.map(\.id) == [2, 90])
     guard case .folder(let folder) = nodes[1] else { Issue.record("Missing saved folder"); return }
@@ -33,10 +33,10 @@ private func noSettings() -> UserSettingsView {
 }
 @Test func applicationIDsComeFromTheProjectionAndDropZero() {
     let snapshot = AccountProjection(user: nil, guilds: [], folders: [], privateChannels: [],
-                                     applicationIds: [7, 0, 3], settings: noSettings())
+                                     applicationIds: [7, 0, 3], settings: noSettings(), notes: [])
     #expect(CoreDiscordClient.applicationIDs(snapshot) == [7, 0, 3].filter { $0 != 0 })
     #expect(CoreDiscordClient.applicationIDs(AccountProjection(user: nil, guilds: [], folders: [],
-                                                               privateChannels: [], applicationIds: [], settings: noSettings())).isEmpty)
+                                                               privateChannels: [], applicationIds: [], settings: noSettings(), notes: [])).isEmpty)
 }
 @Test func mediaRejectsUnexpectedHostsAndCredentials() {
     for value in ["http://cdn.discordapp.com/a.png", "https://cdn.discordapp.com.evil.test/a.png", "https://user@cdn.discordapp.com/a.png", "https://cdn.discordapp.com:8443/a.png", "file:///tmp/image.png"] {

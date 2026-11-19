@@ -12,6 +12,11 @@ public protocol DiscordClientService: Sendable {
     func relationships() async -> [RelationshipEntry]
     func relationshipAction(_ action: FriendAction, user: Snowflake) async throws
     func openDM(user: Snowflake) async throws -> PrivateChannel
+    /// Set or clear the account's private note about one user. An empty note clears it.
+    /// Returns the note the server stored.
+    func setUserNote(_ user: Snowflake, note: String) async throws -> String
+    /// Private notes the account keeps about other users, keyed by user id.
+    func userNotes() async -> [Snowflake: String]
     func knownUsers(ids: [Snowflake]) async -> [User]
     func activate(channel: Snowflake?) async
     func currentUser() async throws -> User
@@ -436,6 +441,11 @@ public enum FriendAction: Sendable { case add, accept, remove, block }
 public extension DiscordClientService {
     func relationshipAction(_ action: FriendAction, user: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func openDM(user: Snowflake) async throws -> PrivateChannel { throw MessageSearchError.notImplemented }
+    /// Set or clear the account's private note about one user. An empty note clears it.
+    /// Returns the note the server stored.
+    func setUserNote(_ user: Snowflake, note: String) async throws -> String { throw MessageSearchError.notImplemented }
+    /// Private notes the account keeps about other users, keyed by user id.
+    func userNotes() async -> [Snowflake: String] { [:] }
 }
 
 public extension DiscordClientService {

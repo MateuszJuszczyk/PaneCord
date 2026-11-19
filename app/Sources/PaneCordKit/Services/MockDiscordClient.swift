@@ -25,6 +25,8 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     private var followedChannels: [Snowflake: FollowedChannel] = [:]
     private var sendSequence: UInt64 = 0
     private var friendOverrides: [Snowflake: UInt64] = [:]
+    /// Private notes the account keeps about other users, layered over the seeded set.
+    private var notesByUser: [Snowflake: String] = [:]
     private var removedFriends: Set<Snowflake> = []
     private var groupDMs: [PrivateChannel] = []
     /// Mutations layered over the seeded direct messages, so a rename or a recipient change
@@ -293,6 +295,29 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         return post
     }
 
+    public func createForumPost(parent: Channel, title: String, content: String, tags: Set<UInt64>,
+                                files: [MessageUpload]) async throws -> Channel {
+        let details = try await forumDetails(guild: parent.guildID, channel: parent.id)
+        // A post needs text or a file; Discord rejects an empty first message.
+        guard files.isEmpty
+            ? details.valid(title: title, content: content, selected: tags)
+            : (details.valid(title: title, content: content.isEmpty ? "x" : content, selected: tags) && files.count <= 10)
+        else { throw DiscordServiceError.unknownChannel }
+        sendSequence += 1
+        let id = UInt64(0x9000000000000000) + sendSequence
+        let post = Channel(id: id, guildID: parent.guildID, name: title, kind: .text, parentID: parent.id,
+                           position: 0, threadKind: .public, threadArchived: false,
+                           appliedTags: tags.sorted())
+        createdThreads[id] = post
+        messageCache[id] = [Message(id: id, channelID: id, author: world.me, content: content, timestamp: now,
+                                    attachments: files.enumerated().map { index, file in
+                                        Attachment(id: id &+ UInt64(index), filename: file.filename,
+                                                   width: nil, height: nil, placeholderHue: 0.5,
+                                                   size: file.data.count)
+                                    })]
+        return post
+    }
+
     public func setForumPostTags(_ post: Channel, guild: UInt64, tags: Set<UInt64>) async throws -> Channel {
         guard let parent = post.parentID, post.threadKind == .public, tags.count <= 5,
               mockThreads(guild: guild, parent: parent).contains(where: { $0.id == post.id }) else { throw DiscordServiceError.unknownChannel }
@@ -352,6 +377,14 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         guard let channel = world.dms.first(where: { $0.recipients.count == 1 && $0.recipients[0].id == user }) else { throw DiscordServiceError.unknownChannel }
         return channel
     }
+    public func setUserNote(_ user: Snowflake, note: String) async throws -> String {
+        try await delay()
+        guard user != 0, user != world.me.id else { throw DiscordServiceError.unknownChannel }
+        guard note.count <= 256 else { throw DiscordServiceError.unknownChannel }
+        notesByUser[user] = note.isEmpty ? nil : note
+        return note
+    }
+    public func userNotes() async -> [Snowflake: String] { notesByUser }
 
     public func privateChannels() async throws -> [PrivateChannel] {
         try await delay()

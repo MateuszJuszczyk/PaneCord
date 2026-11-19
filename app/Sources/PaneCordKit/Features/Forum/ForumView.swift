@@ -9,6 +9,8 @@ struct ForumView: View {
     @State private var content = ""
     @State private var tags: Set<UInt64> = []
     @State private var retagging: Channel?
+    @State private var attachments = AttachmentDraftStore()
+    @State private var importing = false
     init(parent: Channel, service: any DiscordClientService) { _forum = State(initialValue: ForumModel(parent: parent, service: service)) }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -57,6 +59,10 @@ struct ForumView: View {
             ForumTagsSheet(post: post, tags: forum.details?.tags ?? []) { tags in
                 await forum.setTags(post, tags: tags)
             }
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            guard case .success(let urls) = result else { return }
+            Task { await attachments.stage(urls) }
         }
     }
     @ViewBuilder private func tagFilter(_ tags: [ForumTag]) -> some View {
@@ -111,16 +117,64 @@ struct ForumView: View {
                         }
                     }
                     HStack {
-                        Button("Cancel") { composing = false }
+                        Button("Attach…") { importing = true }
+                            .controlSize(.small)
+                            .disabled(attachments.isLoading || attachments.attachments.count >= AttachmentDraftStore.maximumFiles)
+                        if attachments.isLoading { ProgressView().controlSize(.small) }
+                        Spacer()
+                    }
+                    if !attachments.attachments.isEmpty {
+                        VStack(alignment: .leading, spacing: 2) {
+                            ForEach(attachments.attachments) { file in
+                                HStack(spacing: 6) {
+                                    Image(systemName: "paperclip").font(.caption)
+                                    Text(file.filename).font(.caption).lineLimit(1)
+                                    Button {
+                                        attachments.remove(id: file.id)
+                                    } label: {
+                                        Image(systemName: "xmark.circle.fill").font(.caption)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("Remove \(file.filename)")
+                                }
+                            }
+                        }
+                    }
+                    if let failure = attachments.failure {
+                        Text(Self.failureText(failure)).font(.caption).foregroundStyle(.secondary)
+                    }
+                    HStack {
+                        Button("Cancel") { composing = false; attachments.clear() }
                         Spacer()
                         if forum.creating { ProgressView("Creating post…").controlSize(.small) }
                         Button("Create post") {
                             guard app.selectedChannelID == forum.parent.id else { return }
-                            Task { await forum.create(title: title, content: content, tags: tags); if forum.created != nil { kind = .active } }
-                        }.disabled(!details.valid(title: title, content: content, selected: tags) || forum.loading)
+                            let files = attachments.attachments.map { MessageUpload(filename: $0.filename, data: $0.data) }
+                            Task {
+                                await forum.create(title: title, content: content, tags: tags, files: files)
+                                if forum.created != nil { kind = .active; attachments.clear() }
+                            }
+                        }.disabled(!canCreate(details) || forum.loading)
                     }
                 }
             }.disabled(forum.creating)
+        }
+    }
+    /// A post needs a title and either text or a file, plus the tag rules the forum sets.
+    private func canCreate(_ details: ForumDetails) -> Bool {
+        if attachments.attachments.isEmpty {
+            return details.valid(title: title, content: content, selected: tags)
+        }
+        return details.valid(title: title, content: content.isEmpty ? "x" : content, selected: tags)
+    }
+    private static func failureText(_ failure: AttachmentDraftStore.Failure) -> String {
+        switch failure {
+        case .tooManyFiles: "At most \(AttachmentDraftStore.maximumFiles) files."
+        case .fileTooLarge: "A file may be at most 8 MB."
+        case .totalTooLarge: "The files together may be at most 9 MB."
+        case .duplicate: "That file is already attached."
+        case .invalidURL: "That file cannot be read."
+        case .unreadable: "That file could not be opened."
         }
     }
 }

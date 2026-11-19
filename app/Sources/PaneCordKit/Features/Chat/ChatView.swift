@@ -181,6 +181,8 @@ struct ChatView: View {
                         Task { await model.crosspostMessage(message) }
                     }
                     actions.loadProfile = { id in await model.loadProfile(user: id) }
+                    actions.note = { [weak model] id in model?.note(for: id) }
+                    actions.saveNote = { [weak model] id, text in await model?.setUserNote(id, note: text) ?? false }
                 }
                 .onChange(of: channelID) {
                     replyState.switchChannel(channelID)
@@ -245,6 +247,8 @@ struct ChatView: View {
                         Task { await model.crosspostMessage(message) }
                     }
                     actions.loadProfile = { id in await model.loadProfile(user: id) }
+                    actions.note = { [weak model] id in model?.note(for: id) }
+                    actions.saveNote = { [weak model] id, text in await model?.setUserNote(id, note: text) ?? false }
                 }
             } else {
                 ContentUnavailableView(LocalizedString.string("chat.timeline.noChannelTitle"), systemImage: "bubble.left.and.bubble.right", description: Text(LocalizedString.string("chat.timeline.noChannelDetail")))

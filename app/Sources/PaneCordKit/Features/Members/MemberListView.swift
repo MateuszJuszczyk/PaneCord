@@ -135,7 +135,9 @@ private struct MemberRow: View {
         HStack(spacing: 8) {
             UserProfileButton(user: member.user, member: member, size: LayoutMetrics.sidebarAvatar,
                               showsStatus: !offline, statusRing: .clear,
-                              loadProfile: { await model.loadProfile(user: member.user.id) })
+                              loadProfile: { await model.loadProfile(user: member.user.id) },
+                              note: model.note(for: member.user.id),
+                              saveNote: { await model.setUserNote(member.user.id, note: $0) })
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
                     Text(member.displayName)

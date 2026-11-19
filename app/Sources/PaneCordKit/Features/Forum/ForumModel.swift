@@ -41,13 +41,17 @@ import Observation
         }
         if ticket == id, loadTicket == loadID { loading = false }
     }
-    func create(title: String, content: String, tags: Set<UInt64>) async {
-        guard !creating, created == nil, let details, details.valid(title: title, content: content, selected: tags),
+    func create(title: String, content: String, tags: Set<UInt64>, files: [MessageUpload] = []) async {
+        guard !creating, created == nil, let details,
+              files.isEmpty
+                ? details.valid(title: title, content: content, selected: tags)
+                : (details.valid(title: title, content: content.isEmpty ? "x" : content, selected: tags) && files.count <= 10),
               let forums = service as? any ForumClientService else { return }
         let id = ticket
         creating = true; error = nil
         do {
-            let post = try await forums.createForumPost(parent: parent, title: title, content: content, tags: tags)
+            let post = try await forums.createForumPost(parent: parent, title: title, content: content,
+                                                        tags: tags, files: files)
             try Task.checkCancellation()
             guard ticket == id else { return }
             guard post.id != 0, post.parentID == parent.id, post.guildID == parent.guildID, post.threadKind == .public else { throw DiscordServiceError.unknownChannel }

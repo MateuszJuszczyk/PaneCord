@@ -941,6 +941,15 @@
 "profile.connectionsSection" = "Connections";
 "profile.copyUserID" = "Copy User ID";
 "profile.unavailable" = "Full profile is unavailable.";
+"profile.noteSection" = "Note";
+"profile.noteAdd" = "Add";
+"profile.noteEdit" = "Edit";
+"profile.noteField" = "Note about this user";
+"profile.noteEmpty" = "No note yet.";
+"profile.notePrivate" = "Only you can see this note.";
+"profile.noteFailed" = "The note could not be saved.";
+"profile.noteCancel" = "Cancel";
+"profile.noteSave" = "Save";
 
 /* Friends list */
 "friends.title" = "Friends";

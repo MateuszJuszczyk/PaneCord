@@ -922,6 +922,15 @@
 "profile.connectionsSection" = "Połączenia";
 "profile.copyUserID" = "Kopiuj ID użytkownika";
 "profile.unavailable" = "Pełny profil jest niedostępny.";
+"profile.noteSection" = "Notatka";
+"profile.noteAdd" = "Dodaj";
+"profile.noteEdit" = "Edytuj";
+"profile.noteField" = "Notatka o tym użytkowniku";
+"profile.noteEmpty" = "Brak notatki.";
+"profile.notePrivate" = "Tylko Ty widzisz tę notatkę.";
+"profile.noteFailed" = "Nie udało się zapisać notatki.";
+"profile.noteCancel" = "Anuluj";
+"profile.noteSave" = "Zapisz";
 
 /* Friends list */
 "friends.title" = "Znajomi";

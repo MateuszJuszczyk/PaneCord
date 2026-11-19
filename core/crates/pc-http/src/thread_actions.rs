@@ -127,6 +127,49 @@ impl HttpClient {
             )
             .await?)
     }
+    /// Creates a forum post whose first message carries attachments. The thread and its
+    /// first message are still one non-retried mutation.
+    pub async fn create_forum_post_with_attachments(
+        &self,
+        parent: u64,
+        name: &str,
+        content: &str,
+        tags: &[u64],
+        files: Vec<crate::UploadAttachment>,
+    ) -> Result<pc_model::Channel, ThreadActionError> {
+        if !valid_options(parent, name, None, None)
+            || content.chars().count() > 2000
+            || tags.len() > 5
+            || tags.contains(&0)
+            || tags
+                .iter()
+                .enumerate()
+                .any(|(i, tag)| tags[..i].contains(tag))
+        {
+            return Err(ThreadActionError::InvalidInput);
+        }
+        // A post needs either text or a file; Discord rejects an empty first message.
+        if content.trim().is_empty() && files.is_empty() {
+            return Err(ThreadActionError::InvalidInput);
+        }
+        let payload = serde_json::json!({
+            "name": name,
+            "message": {"content": content, "allowed_mentions": {"parse": []},
+                "attachments": files.iter().enumerate()
+                    .map(|(id, f)| serde_json::json!({"id": id, "filename": f.filename}))
+                    .collect::<Vec<_>>()},
+            "applied_tags": tags.iter().map(u64::to_string).collect::<Vec<_>>()
+        });
+        let (content_type, body) = crate::multipart_with_payload(payload, &files)?;
+        Ok(self
+            .request_with_content_type(
+                "POST",
+                format!("/channels/{parent}/threads"),
+                Some(body),
+                &content_type,
+            )
+            .await?)
+    }
     pub async fn create_thread_from_message(
         &self,
         parent: u64,
@@ -428,6 +471,67 @@ mod tests {
         };
         assert_eq!(body(0), json!({"applied_tags":["2","3"]}));
         assert_eq!(body(1), json!({"applied_tags":[]}));
+    }
+    #[tokio::test]
+    async fn a_forum_post_can_carry_attachments() {
+        let (c, f) = client(vec![
+            response(200, json!({"id":"22","type":11}), &[]),
+            response(200, json!({"id":"23","type":11}), &[]),
+        ]);
+        let files = vec![crate::UploadAttachment {
+            filename: "shot.png".into(),
+            bytes: vec![1, 2, 3],
+        }];
+        c.create_forum_post_with_attachments(1, "Topic", "Look", &[2], files.clone())
+            .await
+            .unwrap();
+        // A file alone is enough; neither text nor a file is not.
+        c.create_forum_post_with_attachments(1, "Topic", "", &[], files.clone())
+            .await
+            .unwrap();
+        assert!(
+            c.create_forum_post_with_attachments(1, "Topic", " ", &[], vec![])
+                .await
+                .is_err()
+        );
+        assert!(
+            c.create_forum_post_with_attachments(1, "Topic", "Hi", &[2, 2], files.clone())
+                .await
+                .is_err()
+        );
+        assert!(
+            c.create_forum_post_with_attachments(
+                1,
+                "Topic",
+                "Hi",
+                &[],
+                vec![crate::UploadAttachment {
+                    filename: "a/b.png".into(),
+                    bytes: vec![1]
+                }]
+            )
+            .await
+            .is_err()
+        );
+        let req = f.requests.lock().unwrap();
+        assert_eq!(req.len(), 2);
+        assert_eq!(
+            req[0].1.url,
+            "https://discord.com/api/v9/channels/1/threads"
+        );
+        let content_type = req[0]
+            .1
+            .headers
+            .iter()
+            .find(|h| h.name.eq_ignore_ascii_case("content-type"))
+            .map(|h| h.value.clone())
+            .unwrap_or_default();
+        assert!(content_type.starts_with("multipart/form-data; boundary="));
+        let body = String::from_utf8_lossy(req[0].1.body.as_ref().unwrap()).to_string();
+        assert!(body.contains("\"name\":\"Topic\""));
+        assert!(body.contains("\"applied_tags\":[\"2\"]"));
+        assert!(body.contains("\"attachments\":[{\"filename\":\"shot.png\",\"id\":0}]"));
+        assert!(body.contains("filename=\"shot.png\""));
     }
     #[tokio::test]
     async fn errors_are_redacted_and_not_retried() {

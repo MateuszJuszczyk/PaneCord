@@ -941,6 +941,15 @@
 "profile.connectionsSection" = "Verbindungen";
 "profile.copyUserID" = "Benutzer-ID kopieren";
 "profile.unavailable" = "Das vollständige Profil ist nicht verfügbar.";
+"profile.noteSection" = "Notiz";
+"profile.noteAdd" = "Hinzufügen";
+"profile.noteEdit" = "Bearbeiten";
+"profile.noteField" = "Notiz über diesen Benutzer";
+"profile.noteEmpty" = "Noch keine Notiz.";
+"profile.notePrivate" = "Nur du siehst diese Notiz.";
+"profile.noteFailed" = "Die Notiz konnte nicht gespeichert werden.";
+"profile.noteCancel" = "Abbrechen";
+"profile.noteSave" = "Speichern";
 
 /* Friends list */
 "friends.title" = "Freunde";

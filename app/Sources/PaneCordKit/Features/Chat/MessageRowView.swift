@@ -42,6 +42,10 @@ final class RowActions {
     /// Whether the current user may delete another member's message here.
     var canModerate: (Message) -> Bool = { _ in false }
     var loadProfile: ((Snowflake) async -> UserProfile?)?
+    /// The account's private note about one author, or nil when it has none.
+    var note: ((Snowflake) -> String?)?
+    /// Saves one author's note. Nil hides the note editor in the profile card.
+    var saveNote: ((Snowflake, String) async -> Bool)?
     /// Posts one component interaction. Nil leaves the controls visible but inert.
     var componentInteraction: (@MainActor (ComponentInteraction) async -> Void)?
 }
@@ -296,7 +300,9 @@ private struct MessageRow: View {
     @ViewBuilder private var gutter: some View {
         if groupStart {
             UserProfileButton(user: message.author, size: metrics.avatar,
-                              loadProfile: actions?.loadProfile.map { load in { await load(message.author.id) } })
+                              loadProfile: actions?.loadProfile.map { load in { await load(message.author.id) } },
+                              note: actions?.note?(message.author.id),
+                              saveNote: actions?.saveNote.map { save in { await save(message.author.id, $0) } })
         } else {
             Text(message.timestamp.formatted(date: .omitted, time: .shortened))
                 .font(.system(size: 10, weight: .medium))

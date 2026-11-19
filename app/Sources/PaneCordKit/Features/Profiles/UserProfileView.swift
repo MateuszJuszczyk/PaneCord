@@ -9,6 +9,10 @@ struct UserProfileButton: View {
     var showsStatus = false
     var statusRing: Color = .clear
     var loadProfile: (() async -> UserProfile?)? = nil
+    /// The note the account keeps about this user, or nil when it has none.
+    var note: String? = nil
+    /// Saves a note. Nil hides the note editor, which is the case where no model is reachable.
+    var saveNote: ((String) async -> Bool)? = nil
     @State private var isPresented = false
 
     var body: some View {
@@ -23,7 +27,7 @@ struct UserProfileButton: View {
         } ?? LocalizedString.string("profile.showFor", user.displayName))
         .help(LocalizedString.string("profile.showHelp"))
         .popover(isPresented: $isPresented, arrowEdge: .trailing) {
-            UserProfileView(user: user, member: member, loadProfile: loadProfile)
+            UserProfileView(user: user, member: member, loadProfile: loadProfile, note: note, saveNote: saveNote)
         }
         .onChange(of: user.id) { _, _ in isPresented = false }
     }
@@ -33,9 +37,15 @@ struct UserProfileView: View {
     var user: User
     var member: Member? = nil
     var loadProfile: (() async -> UserProfile?)? = nil
+    var note: String? = nil
+    var saveNote: ((String) async -> Bool)? = nil
     @State private var profile: UserProfile?
     @State private var isLoading = false
     @State private var loadError: String?
+    @State private var noteDraft = ""
+    @State private var editingNote = false
+    @State private var savingNote = false
+    @State private var noteFailure: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -140,6 +150,7 @@ struct UserProfileView: View {
             }
 
             Divider()
+            if saveNote != nil { noteSection }
             Button(LocalizedString.string("profile.copyUserID"), systemImage: "doc.on.doc") {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(String(user.id), forType: .string)
@@ -150,6 +161,75 @@ struct UserProfileView: View {
         .frame(width: 280, alignment: .leading)
         .environment(\.openURL, ExternalURLRouter.shared.action())
         .task { await load() }
+    }
+
+    /// The account's private note about this user, editable in place. Only the account
+    /// can read it, so the section says so.
+    @ViewBuilder private var noteSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text(LocalizedString.string("profile.noteSection"))
+                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                if !editingNote {
+                    Button(LocalizedString.string(note == nil ? "profile.noteAdd" : "profile.noteEdit")) {
+                        noteDraft = note ?? ""
+                        noteFailure = nil
+                        editingNote = true
+                    }
+                    .buttonStyle(.plain)
+                    .font(.caption)
+                }
+            }
+            if editingNote {
+                TextEditor(text: $noteDraft)
+                    .font(.callout)
+                    .frame(height: 56)
+                    .scrollContentBackground(.hidden)
+                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(.primary.opacity(0.06)))
+                    .accessibilityLabel(LocalizedString.string("profile.noteField"))
+                HStack(spacing: 8) {
+                    Text("\(noteDraft.count)/256")
+                        .font(.caption2).monospacedDigit()
+                        .foregroundStyle(noteDraft.count > 256 ? .red : .secondary)
+                    Spacer(minLength: 0)
+                    Button(LocalizedString.string("profile.noteCancel")) {
+                        editingNote = false
+                        noteFailure = nil
+                    }
+                    .controlSize(.small)
+                    Button(LocalizedString.string("profile.noteSave")) {
+                        Task { await commitNote() }
+                    }
+                    .controlSize(.small)
+                    .disabled(savingNote || noteDraft.count > 256)
+                }
+            } else if let note, !note.isEmpty {
+                Text(note).font(.callout).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text(LocalizedString.string("profile.noteEmpty"))
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            if let noteFailure {
+                Text(noteFailure).font(.caption).foregroundStyle(.red)
+            }
+            Text(LocalizedString.string("profile.notePrivate"))
+                .font(.caption2).foregroundStyle(.tertiary)
+        }
+    }
+
+    private func commitNote() async {
+        guard let saveNote else { return }
+        savingNote = true
+        let ok = await saveNote(noteDraft)
+        savingNote = false
+        if ok {
+            editingNote = false
+            noteFailure = nil
+        } else {
+            noteFailure = LocalizedString.string("profile.noteFailed")
+        }
     }
 
     /// Activity lines a rich block does not already cover, so a custom status keeps its

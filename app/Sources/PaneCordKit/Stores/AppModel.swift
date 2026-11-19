@@ -278,6 +278,40 @@ public final class AppModel {
     public private(set) var requestPreviews: [Snowflake: String] = [:]
     /// The last message-request failure, cleared by the next success.
     public private(set) var requestError: String?
+    /// Private notes the account keeps about other users, keyed by user id.
+    public private(set) var notesByUser: [Snowflake: String] = [:]
+    /// The last note write failure, cleared by the next success.
+    public private(set) var noteError: String?
+
+    /// The note the account keeps about one user, or nil when it has none.
+    public func note(for user: Snowflake) -> String? { notesByUser[user] }
+
+    /// Sets or clears the account's private note about one user. An empty note clears it.
+    @discardableResult
+    public func setUserNote(_ user: Snowflake, note: String) async -> Bool {
+        let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count <= 256 else {
+            noteError = "A note can be at most 256 characters."
+            return false
+        }
+        do {
+            let stored = try await service.setUserNote(user, note: trimmed)
+            notesByUser[user] = stored.isEmpty ? nil : stored
+            noteError = nil
+            return true
+        } catch {
+            noteError = ServiceErrorMessage.text(error)
+            return false
+        }
+    }
+
+    /// Reads the notes the account keeps, so a profile card can show one.
+    public func refreshUserNotes() async {
+        let generation = resetGeneration
+        let notes = await service.userNotes()
+        guard generation == resetGeneration else { return }
+        notesByUser = notes
+    }
 
     private func clearFriendAction(_ user: Snowflake) {
         friendActions[user] = nil; friendActionTokens[user] = nil; friendActionKinds[user] = nil
@@ -589,6 +623,7 @@ public final class AppModel {
         privateChannels = presentation.privateChannels
         if let settings = await service.userSettings(), accountRefreshGeneration == generation { userSettings = settings }
         await refreshRelationships()
+        await refreshUserNotes()
         await refreshReadStates(ids: Set(privateChannels.map(\.id)))
         let ids = Set(timelines.values.flatMap { $0.messages.map { $0.author.id } })
         let users = await service.knownUsers(ids: Array(ids))
@@ -1652,6 +1687,8 @@ public final class AppModel {
         relationshipsByUser = [:]
         requestPreviews = [:]
         requestError = nil
+        notesByUser = [:]
+        noteError = nil
         membersByGuild = [:]
         memberPresentation = nil
         channelReadGeneration += 1

@@ -120,7 +120,7 @@ private let everyPreferencePatch = AccountSettingsPatch(theme: "light", locale: 
                                                                     inlineAttachmentMedia: false,
                                                                     renderEmbeds: false,
                                                                     gifAutoPlay: false,
-                                                                    animateEmoji: false))
+                                                                    animateEmoji: false), notes: [])
         #expect(CoreDiscordClient.userSettings(snapshot) == everyPreference)
 
         // A preference the core has not reported stays nil rather than taking a default.
@@ -130,7 +130,7 @@ private let everyPreferencePatch = AccountSettingsPatch(theme: "light", locale: 
                                                                       messageDisplayCompact: nil,
                                                                       inlineAttachmentMedia: nil,
                                                                       renderEmbeds: nil, gifAutoPlay: nil,
-                                                                      animateEmoji: nil))
+                                                                      animateEmoji: nil), notes: [])
         #expect(CoreDiscordClient.userSettings(unreported) == UserSettings())
     }
 }
