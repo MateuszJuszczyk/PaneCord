@@ -439,6 +439,8 @@ public final class AppModel {
         case .accept: return kind == 1
         case .remove: return !friends.contains { $0.id == user }
         case .block: return kind == 2
+        case .ignore: return friends.first { $0.id == user }?.ignored == true
+        case .unignore: return friends.first { $0.id == user }?.ignored == false
         }
     }
     public func performFriendAction(_ action: FriendAction, user: Snowflake, expectedKind: UInt64? = nil) async {

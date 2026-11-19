@@ -1266,6 +1266,8 @@
 "friends.reject" = "Reject";
 "friends.cancelRequest" = "Cancel Request";
 "friends.block" = "Block";
+"friends.ignore" = "Ignore";
+"friends.unignore" = "Stop ignoring";
 "friends.copyID" = "Copy ID";
 "friends.confirm" = "Confirm";
 "friends.confirmDetail" = "%1$@ user %2$@?";

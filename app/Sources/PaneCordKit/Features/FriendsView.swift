@@ -102,6 +102,19 @@ struct FriendsView: View {
                                                                 label: LocalizedString.string("friends.block"), kind: entry.kind)
                                 }
                             }
+                            // Ignoring hides a user's messages without blocking them, so it
+                            // is offered for every relationship kind, blocked included.
+                            if entry.ignored {
+                                Button(LocalizedString.string("friends.unignore")) {
+                                    confirmation = Confirmation(id: entry.id, action: .unignore,
+                                                                label: LocalizedString.string("friends.unignore"), kind: entry.kind)
+                                }
+                            } else {
+                                Button(LocalizedString.string("friends.ignore")) {
+                                    confirmation = Confirmation(id: entry.id, action: .ignore,
+                                                                label: LocalizedString.string("friends.ignore"), kind: entry.kind)
+                                }
+                            }
                         }
                         }.disabled(model.friendActions[entry.id] == .pending || model.friendActions[entry.id] == .waiting)
                         Button(LocalizedString.string("friends.copyID")) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(String(entry.id), forType: .string) }

@@ -2338,6 +2338,28 @@ impl HttpClient {
         self.put_relationship(own_id, user_id, br#"{"type":2}"#)
             .await
     }
+    /// Ignore one user: their messages are hidden without blocking them, so they can still
+    /// send friend requests and see the account. The state lives on the relationship, which
+    /// reports it as `user_ignored`.
+    pub async fn ignore_user(&self, own_id: u64, user_id: u64) -> Result<(), Error> {
+        validate_target(own_id, user_id)?;
+        self.request(
+            "PUT",
+            format!("/users/@me/relationships/{user_id}/ignore"),
+            None,
+        )
+        .await
+    }
+    /// Stop ignoring one user.
+    pub async fn unignore_user(&self, own_id: u64, user_id: u64) -> Result<(), Error> {
+        validate_target(own_id, user_id)?;
+        self.request(
+            "DELETE",
+            format!("/users/@me/relationships/{user_id}/ignore"),
+            None,
+        )
+        .await
+    }
     async fn put_relationship(&self, own_id: u64, user_id: u64, body: &[u8]) -> Result<(), Error> {
         validate_target(own_id, user_id)?;
         self.request(
@@ -5819,6 +5841,42 @@ mod tests {
             client.set_user_note(1, 2, "x").await,
             Err(Error::InvalidResponse)
         ));
+    }
+
+    #[tokio::test]
+    async fn ignoring_a_user_uses_the_relationship_ignore_route() {
+        let (client, fake) = client(vec![
+            response(204, json!(null), &[]),
+            response(204, json!(null), &[]),
+        ]);
+        client.ignore_user(1, 2).await.unwrap();
+        client.unignore_user(1, 2).await.unwrap();
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests[0].1.method, "PUT");
+        assert_eq!(
+            requests[0].1.url,
+            "https://discord.com/api/v9/users/@me/relationships/2/ignore"
+        );
+        assert!(requests[0].1.body.is_none(), "the route takes no body");
+        assert_eq!(requests[1].1.method, "DELETE");
+        assert_eq!(
+            requests[1].1.url,
+            "https://discord.com/api/v9/users/@me/relationships/2/ignore"
+        );
+    }
+
+    #[tokio::test]
+    async fn ignoring_rejects_a_self_or_zero_target_before_transport() {
+        let (client, fake) = client(vec![]);
+        assert!(matches!(
+            client.ignore_user(1, 1).await,
+            Err(Error::InvalidUserId)
+        ));
+        assert!(matches!(
+            client.unignore_user(1, 0).await,
+            Err(Error::InvalidUserId)
+        ));
+        assert!(fake.requests.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

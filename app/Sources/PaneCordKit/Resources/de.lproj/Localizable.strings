@@ -1266,6 +1266,8 @@
 "friends.reject" = "Ablehnen";
 "friends.cancelRequest" = "Anfrage zurückziehen";
 "friends.block" = "Blockieren";
+"friends.ignore" = "Ignorieren";
+"friends.unignore" = "Nicht mehr ignorieren";
 "friends.copyID" = "ID kopieren";
 "friends.confirm" = "Bestätigen";
 "friends.confirmDetail" = "%1$@ Benutzer %2$@?";

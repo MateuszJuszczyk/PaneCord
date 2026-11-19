@@ -1247,6 +1247,8 @@
 "friends.reject" = "Odrzuć";
 "friends.cancelRequest" = "Anuluj zaproszenie";
 "friends.block" = "Zablokuj";
+"friends.ignore" = "Ignoruj";
+"friends.unignore" = "Przestań ignorować";
 "friends.copyID" = "Kopiuj ID";
 "friends.confirm" = "Potwierdź";
 "friends.confirmDetail" = "%1$@ użytkownika %2$@?";

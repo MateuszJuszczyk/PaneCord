@@ -236,7 +236,10 @@ public actor CoreDiscordClient: DiscordClientService {
         }
     }
     public func relationships() async -> [RelationshipEntry] {
-        client.projectedRelationships().map { RelationshipEntry(id: $0.userId, kind: $0.kind, nickname: $0.nickname, user: $0.user.map(Self.user)) }
+        client.projectedRelationships().map {
+            RelationshipEntry(id: $0.userId, kind: $0.kind, nickname: $0.nickname,
+                              user: $0.user.map(Self.user), ignored: $0.ignored)
+        }
     }
     public func relationshipAction(_ action: FriendAction, user: Snowflake) async throws {
         let bridgeAction: RelationshipAction
@@ -245,6 +248,8 @@ public actor CoreDiscordClient: DiscordClientService {
         case .accept: bridgeAction = .accept
         case .remove: bridgeAction = .remove
         case .block: bridgeAction = .block
+        case .ignore: bridgeAction = .ignore
+        case .unignore: bridgeAction = .unignore
         }
         try await client.relationshipAction(userId: user, action: bridgeAction)
     }

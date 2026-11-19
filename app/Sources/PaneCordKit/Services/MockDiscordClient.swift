@@ -44,6 +44,8 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     private var invitesByChannel: [Snowflake: [ChannelInvite]] = [:]
     private var inviteSequence: UInt64 = 0
     private var removedFriends: Set<Snowflake> = []
+    /// Users the account hides without blocking.
+    private var ignoredUsers: Set<Snowflake> = []
     private var groupDMs: [PrivateChannel] = []
     /// Mutations layered over the seeded direct messages, so a rename or a recipient change
     /// is visible on the seeded group as well as on a created one.
@@ -433,7 +435,10 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     public func relationships() async -> [RelationshipEntry] {
         let users = Dictionary(world.dms.flatMap(\.recipients).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let ids = Set(users.keys).union(friendOverrides.keys).subtracting(removedFriends)
-        return ids.sorted().map { RelationshipEntry(id: $0, kind: relationshipKind($0), nickname: nil, user: users[$0]) }
+        return ids.sorted().map {
+            RelationshipEntry(id: $0, kind: relationshipKind($0), nickname: nil,
+                              user: users[$0], ignored: ignoredUsers.contains($0))
+        }
     }
 
     /// The relationship kind the mock reports for one user: an override, the seeded
@@ -453,6 +458,8 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
             friendOverrides[user] = 1
         case .remove: friendOverrides[user] = nil; removedFriends.insert(user)
         case .block: friendOverrides[user] = 2; removedFriends.remove(user)
+        case .ignore: ignoredUsers.insert(user)
+        case .unignore: ignoredUsers.remove(user)
         }
     }
     public func openDM(user: Snowflake) async throws -> PrivateChannel {

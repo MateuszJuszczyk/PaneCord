@@ -1903,6 +1903,8 @@ impl PaneClient {
                 RelationshipAction::Accept => rest.accept_friend_request(own_id, user_id).await,
                 RelationshipAction::Remove => rest.remove_relationship(own_id, user_id).await,
                 RelationshipAction::Block => rest.block_user(own_id, user_id).await,
+                RelationshipAction::Ignore => rest.ignore_user(own_id, user_id).await,
+                RelationshipAction::Unignore => rest.unignore_user(own_id, user_id).await,
             };
             result.map_err(|e| rest_error(e, &changes))
         })
@@ -4944,6 +4946,10 @@ pub enum RelationshipAction {
     Accept,
     Remove,
     Block,
+    /// Hide this user's messages without blocking them.
+    Ignore,
+    /// Stop hiding this user's messages.
+    Unignore,
 }
 
 #[derive(Clone, uniffi::Record)]
@@ -4951,6 +4957,8 @@ pub struct AccountRelationship {
     pub user_id: u64,
     pub kind: Option<u64>,
     pub nickname: Option<String>,
+    /// The account hides this user's messages without blocking them.
+    pub ignored: bool,
     pub user: Option<AccountUser>,
 }
 
@@ -4963,6 +4971,7 @@ fn project_relationships(snapshot: &pc_account::AccountSnapshot) -> Vec<AccountR
                 user_id: relationship.user_id.parse().ok()?,
                 kind: relationship.kind.map(|kind| kind.raw()),
                 nickname: relationship.nickname.clone(),
+                ignored: relationship.ignored,
                 user: snapshot
                     .users
                     .get(&relationship.user_id)

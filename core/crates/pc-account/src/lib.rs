@@ -586,6 +586,8 @@ pub struct Relationship {
     /// None means the type has not been supplied.
     pub kind: Option<RelationshipKind>,
     pub nickname: Option<String>,
+    /// `user_ignored`: the account hides this user's messages without blocking them.
+    pub ignored: bool,
 }
 
 fn project_relationship(s: &mut AccountSnapshot, v: &Value) {
@@ -611,6 +613,9 @@ fn project_relationship(s: &mut AccountSnapshot, v: &Value) {
         });
     if let Some(kind) = v.get("type").and_then(Value::as_u64) {
         entry.kind = Some(RelationshipKind::from_raw(kind));
+    }
+    if let Some(ignored) = v.get("user_ignored").and_then(Value::as_bool) {
+        entry.ignored = ignored;
     }
     if let Some(nick) = v.get("nickname") {
         if nick.is_null() {
@@ -2027,6 +2032,30 @@ impl AccountState {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn a_relationship_reports_whether_the_user_is_ignored() {
+        let s = AccountState::default();
+        s.apply_ready(json!({"relationships":[
+            {"id":"1","type":1,"user_ignored":true,"user":{"id":"1","username":"one"}},
+            {"id":"2","type":1,"user":{"id":"2","username":"two"}}
+        ]}))
+        .unwrap();
+        let view = s.relationships_snapshot();
+        assert!(view.relationships["1"].ignored);
+        assert!(!view.relationships["2"].ignored, "absent means not ignored");
+        // A later update that omits the flag keeps the previous value.
+        s.apply_dispatch("RELATIONSHIP_UPDATE", json!({"id":"1","nickname":"pal"}))
+            .unwrap();
+        assert!(s.relationships_snapshot().relationships["1"].ignored);
+        // An explicit false clears it.
+        s.apply_dispatch(
+            "RELATIONSHIP_UPDATE",
+            json!({"id":"1","user_ignored":false}),
+        )
+        .unwrap();
+        assert!(!s.relationships_snapshot().relationships["1"].ignored);
+    }
+
     #[test]
     fn relationships_replace_merge_remove_and_join_users() {
         let s = AccountState::default();

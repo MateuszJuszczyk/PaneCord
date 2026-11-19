@@ -29,6 +29,8 @@ private actor RequestFixture: DiscordClientService {
         case .accept: "accept"
         case .remove: "remove"
         case .block: "block"
+        case .ignore: "ignore"
+        case .unignore: "unignore"
         }
     }
 
@@ -43,6 +45,7 @@ private actor RequestFixture: DiscordClientService {
         case .accept: kinds[user] = 1
         case .remove: kinds[user] = nil
         case .block: kinds[user] = 2
+        case .ignore, .unignore: break
         }
     }
     func currentUser() async throws -> User { me }

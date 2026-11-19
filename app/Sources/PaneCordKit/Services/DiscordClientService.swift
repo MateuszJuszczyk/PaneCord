@@ -532,15 +532,24 @@ public struct RelationshipEntry: Identifiable, Sendable {
     public let kind: UInt64?
     public let nickname: String?
     public let user: User?
-    public init(id: Snowflake, kind: UInt64?, nickname: String?, user: User?) {
+    /// The account hides this user's messages without blocking them.
+    public let ignored: Bool
+    public init(id: Snowflake, kind: UInt64?, nickname: String?, user: User?, ignored: Bool = false) {
         self.id = id; self.kind = kind; self.nickname = nickname; self.user = user
+        self.ignored = ignored
     }
 }
 public extension DiscordClientService {
     func relationships() async -> [RelationshipEntry] { [] }
 }
 
-public enum FriendAction: Sendable { case add, accept, remove, block }
+public enum FriendAction: Sendable {
+    case add, accept, remove, block
+    /// Hide this user's messages without blocking them.
+    case ignore
+    /// Stop hiding this user's messages.
+    case unignore
+}
 public extension DiscordClientService {
     func relationshipAction(_ action: FriendAction, user: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func openDM(user: Snowflake) async throws -> PrivateChannel { throw MessageSearchError.notImplemented }
