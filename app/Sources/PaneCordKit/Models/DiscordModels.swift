@@ -351,6 +351,41 @@ public struct BulkRoleResult: Equatable, Sendable {
     public var attempted: Int { succeeded.count + failed.count }
 }
 
+/// The moderation permissions the signed-in member holds in one guild. Each one gates a
+/// different bulk action, so the member list offers only what the account can actually do.
+public struct ModerationPermissions: Equatable, Sendable {
+    public var canKick: Bool
+    public var canBan: Bool
+    public var canTimeout: Bool
+    public var canRename: Bool
+    public init(canKick: Bool = false, canBan: Bool = false, canTimeout: Bool = false,
+                canRename: Bool = false) {
+        self.canKick = canKick; self.canBan = canBan
+        self.canTimeout = canTimeout; self.canRename = canRename
+    }
+
+    /// Whether any bulk moderation action is available.
+    public var canModerate: Bool { canKick || canBan || canTimeout || canRename }
+}
+
+/// The outcome of one bulk moderation action — a nickname, a timeout, a kick or a ban.
+/// Discord has no bulk route for any of them, so the client issues one call per member and
+/// reports which ones failed rather than stopping at the first error.
+public struct BulkModerationResult: Equatable, Sendable {
+    /// The members the service accepted.
+    public var succeeded: [Snowflake]
+    /// The members the service refused, in the order they were attempted.
+    public var failed: [Snowflake]
+    public init(succeeded: [Snowflake] = [], failed: [Snowflake] = []) {
+        self.succeeded = succeeded; self.failed = failed
+    }
+
+    /// Whether every member was updated.
+    public var isComplete: Bool { failed.isEmpty }
+    /// How many members were attempted.
+    public var attempted: Int { succeeded.count + failed.count }
+}
+
 public struct Guild: Identifiable, Hashable, Sendable {
     public let id: Snowflake
     public var name: String
@@ -1363,11 +1398,16 @@ public struct PermissionFlag: Identifiable, Hashable, Sendable {
     public static let muteMembers = PermissionFlag(bit: 1 << 22, key: "muteMembers")
     public static let deafenMembers = PermissionFlag(bit: 1 << 23, key: "deafenMembers")
     public static let moveMembers = PermissionFlag(bit: 1 << 24, key: "moveMembers")
+    public static let kickMembers = PermissionFlag(bit: 1 << 1, key: "kickMembers")
+    public static let banMembers = PermissionFlag(bit: 1 << 2, key: "banMembers")
+    public static let manageNicknames = PermissionFlag(bit: 1 << 27, key: "manageNicknames")
+    public static let moderateMembers = PermissionFlag(bit: 1 << 40, key: "moderateMembers")
 
     /// Every permission the editor offers, in display order.
     public static let all: [PermissionFlag] = [
         .viewChannel, .sendMessages, .readMessageHistory, .attachFiles, .addReactions, .embedLinks,
         .manageMessages, .manageChannels, .manageRoles, .createInvite,
         .connect, .speak, .muteMembers, .deafenMembers, .moveMembers,
+        .kickMembers, .banMembers, .manageNicknames, .moderateMembers,
     ]
 }

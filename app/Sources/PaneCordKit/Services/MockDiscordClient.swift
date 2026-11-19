@@ -525,7 +525,9 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
 
     public func members(guild: Snowflake) async throws -> [Member] {
         try await delay()
-        return (world.members[guild] ?? []).map { applyingMuteMembers(applyingVoiceState($0), guild: guild) }
+        return (world.members[guild] ?? []).map {
+            applyingModeration(applyingMuteMembers(applyingVoiceState($0), guild: guild), guild: guild)
+        }
     }
 
     public func guildRoles(guild: Snowflake) async throws -> [Role] {
@@ -862,6 +864,24 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     private var muteMemberGuilds: Set<Snowflake> = []
     /// Grants the signed-in account `MUTE_MEMBERS` in one guild.
     func mockGrantMuteMembers(guild: Snowflake) { muteMemberGuilds.insert(guild) }
+    /// Guilds where the signed-in account holds the moderation permissions, so the member
+    /// list's bulk actions are reachable.
+    private var moderationGuilds: Set<Snowflake> = []
+    /// Grants the signed-in account kick, ban, timeout and nickname permissions in one guild.
+    func mockGrantModeration(guild: Snowflake) { moderationGuilds.insert(guild) }
+    /// The world is immutable, so a granted permission is layered on when a member is read.
+    private func applyingModeration(_ member: Member, guild: Snowflake) -> Member {
+        guard moderationGuilds.contains(guild), member.id == world.me.id else { return member }
+        let bits = PermissionFlag.kickMembers.bit | PermissionFlag.banMembers.bit
+            | PermissionFlag.moderateMembers.bit | PermissionFlag.manageNicknames.bit
+        var member = member
+        member.roles = member.roles.map { role in
+            var role = role
+            role.permissions |= bits
+            return role
+        }
+        return member
+    }
     /// The world is immutable, so a granted permission is layered on when a member is read.
     private func applyingMuteMembers(_ member: Member, guild: Snowflake) -> Member {
         guard muteMemberGuilds.contains(guild), member.id == world.me.id else { return member }

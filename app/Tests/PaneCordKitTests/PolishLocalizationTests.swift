@@ -31,6 +31,7 @@ struct LocalizationCatalog {
             "members.welcome.counter",
             "members.soundboard.volumeValue",
             "chat.reaction.label",
+            "members.list.bulkDurationMinutes",
 
             // Discord syntax and feature names.
             "search.suggestion.date",

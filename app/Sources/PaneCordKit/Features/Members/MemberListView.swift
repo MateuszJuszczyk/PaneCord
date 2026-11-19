@@ -1,5 +1,11 @@
 import SwiftUI
 
+/// The bulk moderation action the sheet is asking about.
+private enum BulkAction: String, Identifiable {
+    case nickname, timeout, kick, ban
+    var id: String { rawValue }
+}
+
 struct MemberListView: View {
     @Environment(AppModel.self) private var model
     @State private var query = ""
@@ -10,6 +16,12 @@ struct MemberListView: View {
     @State private var selection: Set<Snowflake> = []
     @State private var bulkResult: BulkRoleResult?
     @State private var applyingRole = false
+    @State private var moderationResult: BulkModerationResult?
+    @State private var bulkAction: BulkAction?
+    @State private var bulkNickname = ""
+    @State private var bulkTimeoutMinutes = 10
+    @State private var bulkTimeoutClears = false
+    @State private var applyingModeration = false
 
     var body: some View {
         let members = results ?? model.currentMembers
@@ -29,7 +41,7 @@ struct MemberListView: View {
                 if canSelect {
                     Button {
                         selecting.toggle()
-                        if !selecting { selection = []; bulkResult = nil }
+                        if !selecting { selection = []; bulkResult = nil; moderationResult = nil }
                     } label: {
                         Image(systemName: selecting ? "checkmark.circle.fill" : "checkmark.circle")
                     }
@@ -90,14 +102,21 @@ struct MemberListView: View {
         .scrollEdgeEffectStyle(.soft, for: .vertical)
         .onChange(of: query) { _, value in scheduleSearch(value) }
         .onDisappear { searchTask?.cancel() }
+        .sheet(item: $bulkAction) { action in bulkSheet(action) }
         // The inspector container (RootView) draws the `.panel` veil once for both this list and
         // the search panel, so crossfading them never doubles or dips the veil.
     }
 
-    /// Selection is only offered where the account can actually change a member's roles.
+    /// Selection is offered where the account can change a member's roles or moderate them.
     private var canSelect: Bool {
         guard case .guild(let guild) = model.scope else { return false }
         return !model.assignableRoles(guild: guild).isEmpty
+            || model.moderationPermissions(guild: guild).canModerate
+    }
+
+    private var permissions: ModerationPermissions {
+        guard case .guild(let guild) = model.scope else { return ModerationPermissions() }
+        return model.moderationPermissions(guild: guild)
     }
 
     private var selectedMembers: [Member] {
@@ -113,17 +132,24 @@ struct MemberListView: View {
                 Text(LocalizedString.string("members.list.selectedCount", selection.count))
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                if applyingRole { ProgressView().controlSize(.mini) }
+                if applyingRole || applyingModeration { ProgressView().controlSize(.mini) }
                 Menu(LocalizedString.string("members.list.bulkAddRole")) {
                     roleButtons(adding: true)
                 }
                 .controlSize(.small)
-                .disabled(selection.isEmpty || applyingRole)
+                .disabled(selection.isEmpty || applyingRole || applyingModeration)
                 Menu(LocalizedString.string("members.list.bulkRemoveRole")) {
                     roleButtons(adding: false)
                 }
                 .controlSize(.small)
-                .disabled(selection.isEmpty || applyingRole)
+                .disabled(selection.isEmpty || applyingRole || applyingModeration)
+                if permissions.canModerate {
+                    Menu(LocalizedString.string("members.list.bulkMore")) {
+                        moderationButtons
+                    }
+                    .controlSize(.small)
+                    .disabled(selection.isEmpty || applyingRole || applyingModeration)
+                }
                 Button(LocalizedString.string("members.list.bulkClear")) { selection = [] }
                     .controlSize(.small)
                     .disabled(selection.isEmpty)
@@ -134,9 +160,31 @@ struct MemberListView: View {
                      : LocalizedString.string("members.list.bulkPartial", bulkResult.succeeded.count, bulkResult.failed.count))
                     .font(.caption).foregroundStyle(.secondary)
             }
+            if let moderationResult {
+                Text(moderationResult.isComplete
+                     ? LocalizedString.string("members.list.bulkAllDone", moderationResult.succeeded.count)
+                     : LocalizedString.string("members.list.bulkPartialDone", moderationResult.succeeded.count, moderationResult.failed.count))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
         .padding(.horizontal, 10)
         .padding(.bottom, 8)
+    }
+
+    @ViewBuilder
+    private var moderationButtons: some View {
+        if permissions.canRename {
+            Button(LocalizedString.string("members.list.bulkNickname")) { open(.nickname) }
+        }
+        if permissions.canTimeout {
+            Button(LocalizedString.string("members.list.bulkTimeout")) { open(.timeout) }
+        }
+        if permissions.canKick {
+            Button(LocalizedString.string("members.list.bulkKick")) { open(.kick) }
+        }
+        if permissions.canBan {
+            Button(LocalizedString.string("members.list.bulkBan")) { open(.ban) }
+        }
     }
 
     @ViewBuilder
@@ -156,6 +204,7 @@ struct MemberListView: View {
     private func toggle(_ member: Member) {
         if selection.contains(member.id) { selection.remove(member.id) } else { selection.insert(member.id) }
         bulkResult = nil
+        moderationResult = nil
     }
 
     private func apply(_ role: Role, adding: Bool) {
@@ -169,6 +218,115 @@ struct MemberListView: View {
             // A member the service refused stays selected so the failure is visible.
             selection = Set(result.failed)
         }
+    }
+
+    private func open(_ action: BulkAction) {
+        bulkNickname = ""
+        bulkTimeoutMinutes = 10
+        bulkTimeoutClears = false
+        bulkAction = action
+    }
+
+    private func perform(_ action: BulkAction) {
+        let members = selectedMembers
+        guard !members.isEmpty else { return }
+        applyingModeration = true
+        Task {
+            let result: BulkModerationResult
+            switch action {
+            case .nickname:
+                result = await model.applyNickname(bulkNickname, to: members)
+            case .timeout:
+                let until = bulkTimeoutClears
+                    ? nil
+                    : Date().addingTimeInterval(TimeInterval(bulkTimeoutMinutes * 60))
+                result = await model.applyTimeout(until, to: members)
+            case .kick:
+                result = await model.kick(members)
+            case .ban:
+                result = await model.ban(members)
+            }
+            applyingModeration = false
+            moderationResult = result
+            bulkAction = nil
+            // A member the service refused stays selected so the failure is visible.
+            selection = Set(result.failed)
+        }
+    }
+
+    /// The bulk moderation sheet. A nickname and a timeout take a value; a kick and a ban
+    /// only ask for confirmation, because neither can be undone from the client.
+    @ViewBuilder
+    private func bulkSheet(_ action: BulkAction) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title(for: action)).font(.headline)
+            switch action {
+            case .nickname:
+                TextField(LocalizedString.string("members.list.bulkNicknameField"), text: $bulkNickname)
+                    .textFieldStyle(.roundedBorder)
+                Text(LocalizedString.string("members.list.bulkNicknameHelp"))
+                    .font(.caption).foregroundStyle(.secondary)
+            case .timeout:
+                Picker(LocalizedString.string("members.list.bulkTimeoutDuration"),
+                       selection: $bulkTimeoutMinutes) {
+                    ForEach(Self.timeoutChoices, id: \.self) { minutes in
+                        Text(Self.durationTitle(minutes)).tag(minutes)
+                    }
+                }
+                .pickerStyle(.menu)
+                .disabled(bulkTimeoutClears)
+                Toggle(LocalizedString.string("members.list.bulkTimeoutClear"), isOn: $bulkTimeoutClears)
+                    .toggleStyle(.checkbox)
+            case .kick, .ban:
+                Text(LocalizedString.string(action == .kick
+                                            ? "members.list.bulkKickMessage"
+                                            : "members.list.bulkBanMessage"))
+                    .font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                Button(LocalizedString.string("members.list.bulkCancel")) { bulkAction = nil }
+                    .keyboardShortcut(.cancelAction)
+                Spacer()
+                if applyingModeration { ProgressView().controlSize(.mini) }
+                Button(role: action == .kick || action == .ban ? .destructive : nil) {
+                    perform(action)
+                } label: {
+                    Text(LocalizedString.string(confirmTitle(for: action)))
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(applyingModeration)
+            }
+        }
+        .padding(16)
+        .frame(width: 340)
+    }
+
+    private func title(for action: BulkAction) -> String {
+        switch action {
+        case .nickname: LocalizedString.string("members.list.bulkNicknameTitle", selection.count)
+        case .timeout: LocalizedString.string("members.list.bulkTimeoutTitle", selection.count)
+        case .kick: LocalizedString.string("members.list.bulkKickTitle", selection.count)
+        case .ban: LocalizedString.string("members.list.bulkBanTitle", selection.count)
+        }
+    }
+
+    private func confirmTitle(for action: BulkAction) -> String {
+        switch action {
+        case .nickname: LocalizedString.string("members.list.bulkConfirmNickname")
+        case .timeout: LocalizedString.string("members.list.bulkConfirmTimeout")
+        case .kick: LocalizedString.string("members.list.bulkConfirmKick")
+        case .ban: LocalizedString.string("members.list.bulkConfirmBan")
+        }
+    }
+
+    /// The timeout lengths the sheet offers, in minutes.
+    static let timeoutChoices = [1, 5, 10, 60, 1_440, 10_080]
+
+    static func durationTitle(_ minutes: Int) -> String {
+        if minutes < 60 { return LocalizedString.string("members.list.bulkDurationMinutes", minutes) }
+        if minutes < 1_440 { return LocalizedString.string("members.list.bulkDurationHours", minutes / 60) }
+        return LocalizedString.string("members.list.bulkDurationDays", minutes / 1_440)
     }
 
     private func scheduleSearch(_ value: String) {

@@ -513,6 +513,31 @@
 "members.list.bulkClear" = "Leeren";
 "members.list.bulkAllApplied" = "Rolle auf %lld Mitglieder angewendet.";
 "members.list.bulkPartial" = "Auf %1$lld Mitglieder angewendet; %2$lld wurden abgelehnt.";
+"members.list.bulkMore" = "Mehr";
+"members.list.bulkNickname" = "Spitzname…";
+"members.list.bulkTimeout" = "Stummschaltung…";
+"members.list.bulkKick" = "Kicken";
+"members.list.bulkBan" = "Bannen";
+"members.list.bulkNicknameTitle" = "Spitzname für %lld Mitglieder";
+"members.list.bulkNicknameField" = "Spitzname";
+"members.list.bulkNicknameHelp" = "Leer lassen, um den Spitznamen zu entfernen.";
+"members.list.bulkTimeoutTitle" = "%lld Mitglieder stummschalten";
+"members.list.bulkTimeoutDuration" = "Dauer";
+"members.list.bulkTimeoutClear" = "Stattdessen die Stummschaltung aufheben";
+"members.list.bulkKickTitle" = "%lld Mitglieder kicken?";
+"members.list.bulkKickMessage" = "Sie können mit einer neuen Einladung wieder beitreten.";
+"members.list.bulkBanTitle" = "%lld Mitglieder bannen?";
+"members.list.bulkBanMessage" = "Sie können nicht wieder beitreten, bis der Bann aufgehoben wird.";
+"members.list.bulkCancel" = "Abbrechen";
+"members.list.bulkConfirmNickname" = "Spitznamen setzen";
+"members.list.bulkConfirmTimeout" = "Stummschalten";
+"members.list.bulkConfirmKick" = "Kicken";
+"members.list.bulkConfirmBan" = "Bannen";
+"members.list.bulkAllDone" = "%lld Mitglieder aktualisiert.";
+"members.list.bulkPartialDone" = "%1$lld Mitglieder aktualisiert; %2$lld wurden abgelehnt.";
+"members.list.bulkDurationMinutes" = "%lld Min.";
+"members.list.bulkDurationHours" = "%lld Std.";
+"members.list.bulkDurationDays" = "%lld Tage";
 "members.list.kick" = "Mitglied kicken";
 "members.list.ban" = "Mitglied bannen";
 "members.list.nicknameTitle" = "Spitznamen ändern";
@@ -1089,6 +1114,14 @@
 "permissions.deafenMembers.explanation" = "Andere im Sprachkanal serverseitig taubschalten.";
 "permissions.moveMembers.name" = "Mitglieder verschieben";
 "permissions.moveMembers.explanation" = "Andere zwischen Sprachkanälen verschieben.";
+"permissions.kickMembers.name" = "Mitglieder kicken";
+"permissions.kickMembers.explanation" = "Mitglieder vom Server entfernen.";
+"permissions.banMembers.name" = "Mitglieder bannen";
+"permissions.banMembers.explanation" = "Mitglieder bannen und am Wiedereintritt hindern.";
+"permissions.manageNicknames.name" = "Spitznamen verwalten";
+"permissions.manageNicknames.explanation" = "Spitznamen anderer Mitglieder ändern.";
+"permissions.moderateMembers.name" = "Mitglieder stummschalten";
+"permissions.moderateMembers.explanation" = "Mitglieder zeitweise stummschalten, sodass sie weder schreiben noch reagieren können.";
 
 /* User profile popover */
 "profile.showFor" = "Profil von %@ anzeigen";

@@ -494,6 +494,31 @@
 "members.list.bulkClear" = "Wyczyść";
 "members.list.bulkAllApplied" = "Rolę dodano lub usunięto u %lld osób.";
 "members.list.bulkPartial" = "Udało się u %1$lld osób; %2$lld odrzucono.";
+"members.list.bulkMore" = "Więcej";
+"members.list.bulkNickname" = "Pseudonim…";
+"members.list.bulkTimeout" = "Wyciszenie…";
+"members.list.bulkKick" = "Wyrzuć";
+"members.list.bulkBan" = "Zbanuj";
+"members.list.bulkNicknameTitle" = "Pseudonim dla %lld osób";
+"members.list.bulkNicknameField" = "Pseudonim";
+"members.list.bulkNicknameHelp" = "Pozostaw puste, aby usunąć pseudonim.";
+"members.list.bulkTimeoutTitle" = "Wycisz %lld osób";
+"members.list.bulkTimeoutDuration" = "Czas trwania";
+"members.list.bulkTimeoutClear" = "Zamiast tego zdejmij wyciszenie";
+"members.list.bulkKickTitle" = "Wyrzucić %lld osób?";
+"members.list.bulkKickMessage" = "Będą mogły wrócić z nowym zaproszeniem.";
+"members.list.bulkBanTitle" = "Zbanować %lld osób?";
+"members.list.bulkBanMessage" = "Nie będą mogły wrócić, dopóki ban nie zostanie zdjęty.";
+"members.list.bulkCancel" = "Anuluj";
+"members.list.bulkConfirmNickname" = "Ustaw pseudonim";
+"members.list.bulkConfirmTimeout" = "Wycisz";
+"members.list.bulkConfirmKick" = "Wyrzuć";
+"members.list.bulkConfirmBan" = "Zbanuj";
+"members.list.bulkAllDone" = "Zaktualizowano %lld osób.";
+"members.list.bulkPartialDone" = "Zaktualizowano %1$lld osób; %2$lld odrzucono.";
+"members.list.bulkDurationMinutes" = "%lld min";
+"members.list.bulkDurationHours" = "%lld godz.";
+"members.list.bulkDurationDays" = "%lld dni";
 "members.list.kick" = "Wyrzuć członka";
 "members.list.ban" = "Zbanuj członka";
 "members.list.nicknameTitle" = "Zmień pseudonim";
@@ -1070,6 +1095,14 @@
 "permissions.deafenMembers.explanation" = "Ogłuszać innych na kanale głosowym.";
 "permissions.moveMembers.name" = "Przenoszenie członków";
 "permissions.moveMembers.explanation" = "Przenosić innych między kanałami głosowymi.";
+"permissions.kickMembers.name" = "Wyrzucanie członków";
+"permissions.kickMembers.explanation" = "Usuwać członków z serwera.";
+"permissions.banMembers.name" = "Banowanie członków";
+"permissions.banMembers.explanation" = "Banować członków i blokować im powrót.";
+"permissions.manageNicknames.name" = "Zarządzanie pseudonimami";
+"permissions.manageNicknames.explanation" = "Zmieniać pseudonimy innych członków.";
+"permissions.moderateMembers.name" = "Wyciszanie czasowe";
+"permissions.moderateMembers.explanation" = "Wyciszać członków czasowo, blokując im pisanie i reakcje.";
 
 /* User profile popover */
 "profile.showFor" = "Pokaż profil %@";

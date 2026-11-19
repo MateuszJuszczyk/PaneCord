@@ -1866,6 +1866,24 @@ public final class AppModel {
         return member.roles.contains { $0.permissions & PermissionFlag.muteMembers.bit != 0 }
     }
 
+    /// The moderation permissions the signed-in member holds in one guild, read from the guild
+    /// role bitfield. Channel overwrites are not consulted, for the same reason
+    /// `canInviteToSpeak` does not: the app caches no overwrites.
+    public func moderationPermissions(guild: Snowflake) -> ModerationPermissions {
+        guard let me = currentUser?.id,
+              let member = membersByGuild[guild]?.first(where: { $0.id == me }) else {
+            return ModerationPermissions()
+        }
+        func holds(_ flag: PermissionFlag) -> Bool {
+            member.roles.contains { $0.permissions & flag.bit != 0 }
+        }
+        return ModerationPermissions(
+            canKick: holds(.kickMembers),
+            canBan: holds(.banMembers),
+            canTimeout: holds(.moderateMembers),
+            canRename: holds(.manageNicknames))
+    }
+
     private func setRequestToSpeak(_ channel: Snowflake, guild: Snowflake, user: Snowflake?,
                                    timestamp: Date?) async {
         guard channel != 0, guild != 0 else {
@@ -2904,6 +2922,123 @@ public final class AppModel {
         }
     }
 
+    /// Replaces one member in both caches with the record a write returned, so a nickname or a
+    /// timeout shows without a second read of the whole directory.
+    private func foldMember(_ member: Member, guild: Snowflake) {
+        if var members = membersByGuild[guild], let index = members.firstIndex(where: { $0.id == member.id }) {
+            members[index] = member
+            membersByGuild[guild] = members
+        }
+        if var presentation = memberPresentation,
+           let index = presentation.members.firstIndex(where: { $0.id == member.id }) {
+            presentation.members[index] = member
+            memberPresentation = presentation
+        }
+    }
+
+    /// Applies one nickname to several members, or clears it with nil. Discord has no bulk
+    /// route, so this issues one call per member and keeps going after a failure. The member
+    /// list is refreshed once at the end rather than after every call.
+    @discardableResult
+    public func applyNickname(_ nickname: String?, to members: [Member]) async -> BulkModerationResult {
+        guard case .guild(let guild) = scope else {
+            return BulkModerationResult(failed: members.map(\.id))
+        }
+        let trimmed = nickname?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let value = (trimmed?.isEmpty ?? true) ? nil : trimmed
+        var result = BulkModerationResult()
+        for member in members {
+            guard member.id != 0, member.id != currentUser?.id else {
+                result.failed.append(member.id)
+                continue
+            }
+            do {
+                let updated = try await service.modifyGuildMember(
+                    guild: guild, user: member.id, nick: value, clearNick: value == nil, roles: nil)
+                foldMember(updated, guild: guild)
+                result.succeeded.append(member.id)
+            } catch {
+                memberLoadError = ServiceErrorMessage.text(error)
+                result.failed.append(member.id)
+            }
+        }
+        return result
+    }
+
+    /// Times several members out until `until`, or clears their timeout with nil.
+    @discardableResult
+    public func applyTimeout(_ until: Date?, to members: [Member]) async -> BulkModerationResult {
+        guard case .guild(let guild) = scope else {
+            return BulkModerationResult(failed: members.map(\.id))
+        }
+        var result = BulkModerationResult()
+        for member in members {
+            guard member.id != 0, member.id != currentUser?.id else {
+                result.failed.append(member.id)
+                continue
+            }
+            do {
+                let updated = try await service.timeoutGuildMember(guild: guild, user: member.id, until: until)
+                foldMember(updated, guild: guild)
+                result.succeeded.append(member.id)
+            } catch {
+                memberLoadError = ServiceErrorMessage.text(error)
+                result.failed.append(member.id)
+            }
+        }
+        return result
+    }
+
+    /// Kicks several members. A member the service refuses stays in the list, so the caller
+    /// can keep them selected and show the failure.
+    @discardableResult
+    public func kick(_ members: [Member]) async -> BulkModerationResult {
+        guard case .guild(let guild) = scope else {
+            return BulkModerationResult(failed: members.map(\.id))
+        }
+        var result = BulkModerationResult()
+        for member in members {
+            guard member.id != 0, member.id != currentUser?.id else {
+                result.failed.append(member.id)
+                continue
+            }
+            do {
+                try await service.kickGuildMember(guild: guild, user: member.id)
+                result.succeeded.append(member.id)
+            } catch {
+                memberLoadError = ServiceErrorMessage.text(error)
+                result.failed.append(member.id)
+            }
+        }
+        if !result.succeeded.isEmpty { await refreshMembers() }
+        return result
+    }
+
+    /// Bans several members without deleting their messages. Discord's ban route takes one
+    /// member at a time, so this is a loop like the others.
+    @discardableResult
+    public func ban(_ members: [Member]) async -> BulkModerationResult {
+        guard case .guild(let guild) = scope else {
+            return BulkModerationResult(failed: members.map(\.id))
+        }
+        var result = BulkModerationResult()
+        for member in members {
+            guard member.id != 0, member.id != currentUser?.id else {
+                result.failed.append(member.id)
+                continue
+            }
+            do {
+                try await service.banGuildMember(guild: guild, user: member.id, deleteMessageSeconds: nil)
+                result.succeeded.append(member.id)
+            } catch {
+                memberLoadError = ServiceErrorMessage.text(error)
+                result.failed.append(member.id)
+            }
+        }
+        if !result.succeeded.isEmpty { await refreshMembers() }
+        return result
+    }
+
     @discardableResult
     public func kickMember(_ member: Member) async -> Bool {
         guard case .guild(let guild) = scope, member.id != 0, member.id != currentUser?.id else { return false }
@@ -2930,7 +3065,8 @@ public final class AppModel {
         }
     }
 
-    /// Time a member out until `until`, or clear the timeout with nil.    @discardableResult
+    /// Time a member out until `until`, or clear the timeout with nil.
+    @discardableResult
     public func timeoutMember(_ member: Member, until: Date?) async -> Bool {
         guard case .guild(let guild) = scope, member.id != 0, member.id != currentUser?.id else { return false }
         do {

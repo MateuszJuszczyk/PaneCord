@@ -513,6 +513,31 @@
 "members.list.bulkClear" = "Clear";
 "members.list.bulkAllApplied" = "Role applied to %lld members.";
 "members.list.bulkPartial" = "Applied to %1$lld members; %2$lld were refused.";
+"members.list.bulkMore" = "More";
+"members.list.bulkNickname" = "Nickname…";
+"members.list.bulkTimeout" = "Timeout…";
+"members.list.bulkKick" = "Kick";
+"members.list.bulkBan" = "Ban";
+"members.list.bulkNicknameTitle" = "Nickname for %lld members";
+"members.list.bulkNicknameField" = "Nickname";
+"members.list.bulkNicknameHelp" = "Leave it empty to clear the nickname.";
+"members.list.bulkTimeoutTitle" = "Time out %lld members";
+"members.list.bulkTimeoutDuration" = "Duration";
+"members.list.bulkTimeoutClear" = "Clear the timeout instead";
+"members.list.bulkKickTitle" = "Kick %lld members?";
+"members.list.bulkKickMessage" = "They can rejoin with a new invite.";
+"members.list.bulkBanTitle" = "Ban %lld members?";
+"members.list.bulkBanMessage" = "They cannot rejoin until the ban is lifted.";
+"members.list.bulkCancel" = "Cancel";
+"members.list.bulkConfirmNickname" = "Set nickname";
+"members.list.bulkConfirmTimeout" = "Time out";
+"members.list.bulkConfirmKick" = "Kick";
+"members.list.bulkConfirmBan" = "Ban";
+"members.list.bulkAllDone" = "%lld members updated.";
+"members.list.bulkPartialDone" = "%1$lld members updated; %2$lld were refused.";
+"members.list.bulkDurationMinutes" = "%lld min";
+"members.list.bulkDurationHours" = "%lld h";
+"members.list.bulkDurationDays" = "%lld d";
 "members.list.kick" = "Kick Member";
 "members.list.ban" = "Ban Member";
 "members.list.nicknameTitle" = "Change Nickname";
@@ -1089,6 +1114,14 @@
 "permissions.deafenMembers.explanation" = "Server-deafen others in the voice channel.";
 "permissions.moveMembers.name" = "Move Members";
 "permissions.moveMembers.explanation" = "Move others between voice channels.";
+"permissions.kickMembers.name" = "Kick Members";
+"permissions.kickMembers.explanation" = "Remove members from the server.";
+"permissions.banMembers.name" = "Ban Members";
+"permissions.banMembers.explanation" = "Ban members and keep them from rejoining.";
+"permissions.manageNicknames.name" = "Manage Nicknames";
+"permissions.manageNicknames.explanation" = "Change other members' nicknames.";
+"permissions.moderateMembers.name" = "Timeout Members";
+"permissions.moderateMembers.explanation" = "Time members out so they cannot talk or react.";
 
 /* User profile popover */
 "profile.showFor" = "Show profile for %@";
