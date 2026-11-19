@@ -303,15 +303,34 @@ public struct Member: Identifiable, Hashable, Sendable {
     /// projection does not carry either, so it reports false.
     public var isServerMuted: Bool
     public var isServerDeafened: Bool
+    /// Discord's member flags. Bit 1 is COMPLETED_ONBOARDING and bit 2 is
+    /// BYPASSES_VERIFICATION; either means the member owes no screening form.
+    public var flags: UInt64
     public init(user: User, nickname: String? = nil, roles: [Role], timeoutUntil: Date? = nil,
-                isServerMuted: Bool = false, isServerDeafened: Bool = false) {
+                isServerMuted: Bool = false, isServerDeafened: Bool = false, flags: UInt64 = 0) {
         self.user = user; self.nickname = nickname; self.roles = roles.sorted { $0.position > $1.position }
         self.timeoutUntil = timeoutUntil
         self.isServerMuted = isServerMuted; self.isServerDeafened = isServerDeafened
+        self.flags = flags
     }
     public var displayName: String { nickname ?? user.displayName }
     public var colorRole: Role? { roles.first { $0.color != nil } }
     public var hoistRole: Role? { roles.first { $0.isHoisted } }
+
+    /// Whether this member still owes the guild's screening form. Discord sets
+    /// COMPLETED_ONBOARDING (bit 1) once the form is accepted and BYPASSES_VERIFICATION
+    /// (bit 2) for a member the guild exempts, so either clears the prompt.
+    public var hasCompletedScreening: Bool {
+        flags & MemberFlags.completedOnboarding != 0 || flags & MemberFlags.bypassesVerification != 0
+    }
+}
+
+/// The member flags this client reads. Discord documents the rest, but nothing here uses them.
+public enum MemberFlags {
+    public static let didRejoin: UInt64 = 1 << 0
+    public static let completedOnboarding: UInt64 = 1 << 1
+    public static let bypassesVerification: UInt64 = 1 << 2
+    public static let startedOnboarding: UInt64 = 1 << 3
 }
 
 /// The outcome of applying one role to several members. Discord has no bulk role route, so

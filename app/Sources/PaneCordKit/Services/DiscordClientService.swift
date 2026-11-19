@@ -225,6 +225,8 @@ public protocol DiscordClientService: Sendable {
     /// Replace the whole screening form; Discord has no partial update for this route.
     func modifyMembershipScreening(guild: Snowflake, description: String?,
                                    fields: [ScreeningField]) async throws -> MembershipScreening
+    /// Submit this member's answers to the guild's screening form.
+    func submitMembershipScreening(guild: Snowflake, submission: ScreeningSubmission) async throws
     /// How many members a prune would remove, without removing anyone.
     func pruneCount(guild: Snowflake, days: Int, roles: [Snowflake]) async throws -> Int
     /// Removes the inactive members. Returns the removed count when Discord computed it.
@@ -571,6 +573,7 @@ public extension DiscordClientService {
     func membershipScreening(guild: Snowflake) async throws -> MembershipScreening { throw MessageSearchError.notImplemented }
     func modifyMembershipScreening(guild: Snowflake, description: String?,
                                    fields: [ScreeningField]) async throws -> MembershipScreening { throw MessageSearchError.notImplemented }
+    func submitMembershipScreening(guild: Snowflake, submission: ScreeningSubmission) async throws { throw MessageSearchError.notImplemented }
     func pruneCount(guild: Snowflake, days: Int, roles: [Snowflake]) async throws -> Int { throw MessageSearchError.notImplemented }
     func beginPrune(guild: Snowflake, days: Int, computeCount: Bool,
                     roles: [Snowflake]) async throws -> Int? { throw MessageSearchError.notImplemented }

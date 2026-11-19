@@ -51,6 +51,8 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     private var vanityOverrides: [Snowflake: GuildVanityURL] = [:]
     /// Membership screening forms saved over the seeded one, keyed by guild.
     private var screeningOverrides: [Snowflake: MembershipScreening] = [:]
+    /// Screening answers the mock accepted, keyed by guild.
+    private var screeningSubmissions: [Snowflake: ScreeningSubmission] = [:]
 
     /// The account fields a profile edit replaces, so `currentUser()` reflects them.
     private struct ProfileOverride {
@@ -2220,6 +2222,24 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         screeningOverrides[guild] = MembershipScreening(guildID: guild, version: current.version + 1,
                                                         description: description, fields: fields)
         return screeningOverrides[guild]!
+    }
+
+    /// The mock accepts any submission the core would accept and records it, so a test can
+    /// assert the prompt cleared without a real account.
+    public func submitMembershipScreening(guild: Snowflake, submission: ScreeningSubmission) async throws {
+        try await delay()
+        guard guild != 0, world.channels[guild] != nil else { throw DiscordServiceError.unknownChannel }
+        if let failure = submission.validationFailure {
+            throw DiscordServiceError.sendFailed(failure.message)
+        }
+        let form = try await membershipScreening(guild: guild)
+        guard submission.version == form.version else {
+            throw DiscordServiceError.sendFailed("stale screening version")
+        }
+        guard submission.missingRequired(in: form).isEmpty else {
+            throw DiscordServiceError.sendFailed("a required field is unanswered")
+        }
+        screeningSubmissions[guild] = submission
     }
 
     /// The mock reports a fixed count derived from the day window, so a sheet can show a

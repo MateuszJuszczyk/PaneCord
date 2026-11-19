@@ -123,3 +123,107 @@ public struct MembershipScreening: Hashable, Sendable {
         value.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) && $0 != "\n" }
     }
 }
+
+/// One member's answers to a guild's screening form. Discord keys the submission by the
+/// field's label, so the label is the identity here too.
+public struct ScreeningSubmission: Equatable, Sendable {
+    public var version: UInt64
+    public var answers: [ScreeningAnswer]
+
+    public init(version: UInt64, answers: [ScreeningAnswer] = []) {
+        self.version = version; self.answers = answers
+    }
+
+    /// The limits the core enforces, so the prompt refuses a submission it would reject.
+    public enum Limits {
+        public static let fieldCount = 5
+        public static let labelLength = 45
+        public static let answerLength = 1000
+    }
+
+    public enum ValidationFailure: Equatable, Sendable {
+        case noVersion
+        case noAnswers
+        case tooManyAnswers
+        case labelRequired
+        case labelTooLong
+        case duplicateLabel(String)
+        case answerTooLong(String)
+        case controlCharacter
+
+        public var message: String {
+            switch self {
+            case .noVersion: LocalizedString.string("members.screening.submit.noVersion")
+            case .noAnswers: LocalizedString.string("members.screening.submit.noAnswers")
+            case .tooManyAnswers: LocalizedString.string("members.screening.submit.tooManyAnswers")
+            case .labelRequired: LocalizedString.string("members.screening.submit.labelRequired")
+            case .labelTooLong: LocalizedString.string("members.screening.submit.labelTooLong")
+            case .duplicateLabel(let label):
+                LocalizedString.string("members.screening.submit.duplicateLabel", label)
+            case .answerTooLong(let label):
+                LocalizedString.string("members.screening.submit.answerTooLong", label)
+            case .controlCharacter: LocalizedString.string("members.screening.submit.controlCharacter")
+            }
+        }
+    }
+
+    /// The first limit this submission breaks, or nil when the core would accept it.
+    public var validationFailure: ValidationFailure? {
+        if version == 0 { return .noVersion }
+        if answers.isEmpty { return .noAnswers }
+        if answers.count > Limits.fieldCount { return .tooManyAnswers }
+        var seen: Set<String> = []
+        for answer in answers {
+            let label = answer.label.trimmingCharacters(in: .whitespacesAndNewlines)
+            if label.isEmpty { return .labelRequired }
+            if answer.label.count > Limits.labelLength { return .labelTooLong }
+            if MembershipScreening.hasControlCharacter(answer.label) { return .controlCharacter }
+            if answer.value.count > Limits.answerLength { return .answerTooLong(label) }
+            if !seen.insert(label).inserted { return .duplicateLabel(label) }
+        }
+        return nil
+    }
+
+    /// Builds a submission from a form and the answers typed into it. A terms row answers
+    /// `"true"` when ticked; an unticked optional row is left out rather than sent empty.
+    public static func build(
+        screening: MembershipScreening,
+        terms: [String: Bool],
+        texts: [String: String]
+    ) -> ScreeningSubmission {
+        var answers: [ScreeningAnswer] = []
+        for field in screening.fields {
+            switch field.kind {
+            case .terms:
+                if terms[field.label] == true {
+                    answers.append(ScreeningAnswer(label: field.label, value: "true"))
+                }
+            case .textInput:
+                let value = (texts[field.label] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if !value.isEmpty {
+                    answers.append(ScreeningAnswer(label: field.label, value: value))
+                }
+            }
+        }
+        return ScreeningSubmission(version: screening.version, answers: answers)
+    }
+
+    /// The labels of the required fields this submission does not answer, so the prompt can
+    /// name what is still missing instead of failing at the service.
+    public func missingRequired(in screening: MembershipScreening) -> [String] {
+        let answered = Set(answers.map { $0.label.trimmingCharacters(in: .whitespacesAndNewlines) })
+        return screening.fields
+            .filter { $0.required }
+            .map(\.label)
+            .filter { !answered.contains($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    }
+}
+
+/// One answer to a screening form.
+public struct ScreeningAnswer: Equatable, Sendable {
+    public var label: String
+    public var value: String
+    public init(label: String, value: String) {
+        self.label = label; self.value = value
+    }
+}

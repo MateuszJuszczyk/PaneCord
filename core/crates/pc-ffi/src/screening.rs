@@ -1,5 +1,7 @@
 use crate::*;
-use pc_http::screening::{MembershipScreening, ScreeningField, ScreeningFieldType};
+use pc_http::screening::{
+    MembershipScreening, ScreeningAnswer, ScreeningField, ScreeningFieldType, ScreeningSubmission,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum ScreeningFieldKind {
@@ -21,6 +23,13 @@ pub struct MembershipScreeningView {
     pub version: u64,
     pub description: Option<String>,
     pub fields: Vec<ScreeningFieldView>,
+}
+
+/// One answer to the screening form. Discord keys the submission by the field's label.
+#[derive(Clone, uniffi::Record)]
+pub struct ScreeningAnswerView {
+    pub label: String,
+    pub value: String,
 }
 
 fn kind(kind: ScreeningFieldKind) -> ScreeningFieldType {
@@ -113,6 +122,35 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+
+    /// Submit this member's answers to the screening form. Discord answers `204`, so the
+    /// caller learns only that the form was accepted.
+    pub async fn submit_membership_screening(
+        &self,
+        guild: u64,
+        version: u64,
+        answers: Vec<ScreeningAnswerView>,
+    ) -> Result<(), CoreError> {
+        let rest = self.rest_client()?;
+        let hub = self.hub.clone();
+        rt().spawn(async move {
+            let submission = ScreeningSubmission {
+                version,
+                answers: answers
+                    .into_iter()
+                    .map(|a| ScreeningAnswer {
+                        label: a.label,
+                        value: a.value,
+                    })
+                    .collect(),
+            };
+            rest.submit_membership_screening(guild, &submission)
+                .await
+                .map_err(|e| screening_error(e, &hub))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
 }
 
 #[cfg(test)]
@@ -126,6 +164,14 @@ mod tests {
         async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
             let value = if request.method == "GET" {
                 serde_json::json!({"version":2,"description":"Read this","form_fields":[{"field_type":"TERMS","label":"I agree","required":true},{"field_type":"TEXT_INPUT","label":"Why?","required":false,"placeholder":"Short","choices":["a"]}]})
+            } else if request.url.ends_with("/requests/@me") {
+                // The submission route answers 204 with no body.
+                self.requests.lock().unwrap().push(request);
+                return Ok(HttpResponse {
+                    status: 204,
+                    headers: vec![],
+                    body: vec![],
+                });
             } else {
                 let body: serde_json::Value =
                     serde_json::from_slice(request.body.as_ref().unwrap()).unwrap();
@@ -197,6 +243,70 @@ mod tests {
         assert_eq!(written.fields.len(), 1);
         assert_eq!(http.requests.lock().unwrap().len(), 2);
     }
+    #[tokio::test]
+    async fn a_submission_reaches_the_requests_route() {
+        let (client, http) = client();
+        client
+            .submit_membership_screening(
+                5,
+                2,
+                vec![ScreeningAnswerView {
+                    label: "I agree".into(),
+                    value: "true".into(),
+                }],
+            )
+            .await
+            .unwrap();
+        {
+            let sent = http.requests.lock().unwrap();
+            assert_eq!(sent.len(), 1);
+            assert_eq!(sent[0].method, "PUT");
+            assert_eq!(
+                sent[0].url,
+                "https://discord.com/api/v9/guilds/5/requests/@me"
+            );
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(sent[0].body.as_ref().unwrap())
+                    .unwrap(),
+                serde_json::json!({"form_fields": {"I agree": "true"}, "version": 2})
+            );
+        }
+        // A zero guild, a zero version and an empty answer list are all refused.
+        assert!(
+            client
+                .submit_membership_screening(
+                    0,
+                    2,
+                    vec![ScreeningAnswerView {
+                        label: "a".into(),
+                        value: "b".into()
+                    }]
+                )
+                .await
+                .is_err()
+        );
+        assert!(
+            client
+                .submit_membership_screening(
+                    5,
+                    0,
+                    vec![ScreeningAnswerView {
+                        label: "a".into(),
+                        value: "b".into()
+                    }]
+                )
+                .await
+                .is_err()
+        );
+        assert!(
+            client
+                .submit_membership_screening(5, 2, vec![])
+                .await
+                .is_err()
+        );
+        assert_eq!(http.requests.lock().unwrap().len(), 1);
+    }
+
     #[tokio::test]
     async fn an_empty_form_is_rejected_before_the_transport() {
         let (client, http) = client();

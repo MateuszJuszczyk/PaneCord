@@ -142,6 +142,13 @@ public final class AppModel {
     public private(set) var screeningError: String?
     /// Whether a screening read or save is in flight.
     public private(set) var isLoadingScreening = false
+    /// The guild whose screening form this member still owes, if any. Set by
+    /// `checkScreeningPrompt`, cleared by a successful submission.
+    public private(set) var screeningPromptGuild: Snowflake?
+    /// The last screening submission failure, cleared by the next success.
+    public private(set) var screeningSubmitError: String?
+    /// Whether a screening submission is in flight.
+    public private(set) var isSubmittingScreening = false
     /// The last prune count per guild, as last computed.
     public private(set) var pruneCountByGuild: [Snowflake: Int] = [:]
     /// The last prune failure, cleared by the next success.
@@ -1588,6 +1595,78 @@ public final class AppModel {
         }
     }
 
+    /// Clears the screening prompt without submitting, which is what dismissing the sheet
+    /// does. The next guild selection asks again.
+    public func dismissScreeningPrompt() {
+        screeningPromptGuild = nil
+        screeningSubmitError = nil
+    }
+
+    /// Decides whether this member still owes the guild's screening form. A guild with no
+    /// form, or a member Discord already marked as screened, clears the prompt.
+    public func checkScreeningPrompt(guild: Snowflake) async {
+        guard guild != 0 else { return }
+        let me = membersByGuild[guild]?.first { $0.id == currentUser?.id }
+        if me?.hasCompletedScreening == true {
+            screeningPromptGuild = nil
+            return
+        }
+        do {
+            let form = try await service.membershipScreening(guild: guild)
+            screeningByGuild[guild] = form
+            screeningPromptGuild = form.fields.isEmpty ? nil : guild
+        } catch {
+            // A guild that never configured screening answers with an error on some
+            // accounts, so a failed read means no prompt rather than a blocking one.
+            screeningPromptGuild = nil
+        }
+    }
+
+    /// Submits this member's answers. On success the prompt clears and the member's local
+    /// flags are marked as screened, so the prompt does not reappear before the next refresh.
+    @discardableResult
+    public func submitScreening(_ submission: ScreeningSubmission, guild: Snowflake) async -> Bool {
+        guard guild != 0 else {
+            screeningSubmitError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return false
+        }
+        if let failure = submission.validationFailure {
+            screeningSubmitError = failure.message
+            return false
+        }
+        isSubmittingScreening = true
+        defer { isSubmittingScreening = false }
+        do {
+            try await service.submitMembershipScreening(guild: guild, submission: submission)
+            screeningSubmitError = nil
+            screeningPromptGuild = nil
+            markScreened(guild: guild)
+            return true
+        } catch {
+            screeningSubmitError = ServiceErrorMessage.text(error)
+            return false
+        }
+    }
+
+    /// The submission route answers with no body, so the local member record is updated here.
+    private func markScreened(guild: Snowflake) {
+        guard let me = currentUser?.id else { return }
+        func updated(_ member: Member) -> Member {
+            var member = member
+            member.flags |= MemberFlags.completedOnboarding
+            return member
+        }
+        if var members = membersByGuild[guild], let index = members.firstIndex(where: { $0.id == me }) {
+            members[index] = updated(members[index])
+            membersByGuild[guild] = members
+        }
+        if var presentation = memberPresentation,
+           let index = presentation.members.firstIndex(where: { $0.id == me }) {
+            presentation.members[index] = updated(presentation.members[index])
+            memberPresentation = presentation
+        }
+    }
+
     /// Counts the members a prune would remove. A count is advisory: a failure leaves the
     /// previous number in place and reports the error, so the sheet can still prune.
     public func loadPruneCount(guild: Snowflake, days: Int, roles: [Snowflake]) async {
@@ -2143,6 +2222,9 @@ public final class AppModel {
         vanityURLByGuild = [:]
         vanityError = nil
         isSavingVanity = false
+        screeningPromptGuild = nil
+        screeningSubmitError = nil
+        isSubmittingScreening = false
         stageInstances = [:]
         stageError = nil
         defaultSoundboardSounds = []
@@ -2319,6 +2401,7 @@ public final class AppModel {
             await service.selectMembers(guild: guild, channel: id)
             await requestMemberSync(guild: guild)
             await loadRoles(guild: guild)
+            await checkScreeningPrompt(guild: guild)
         case .home: await service.selectMembers(guild: nil, channel: nil)
         }
         guard selectionGeneration == generation else { return }

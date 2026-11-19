@@ -1,6 +1,11 @@
 import SwiftUI
 
 public struct RootView: View {
+    /// Wraps the guild id so `.sheet(item:)` can key on it.
+    private struct ScreeningPromptTarget: Identifiable {
+        let id: Snowflake
+    }
+
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isSearchFocused = false
@@ -172,6 +177,12 @@ public struct RootView: View {
         // Behind-window material for the whole window (sidebar shows it through its glass).
         .background { WindowBackground(style: model.appearance.background) }
         .sheet(isPresented: $model.isQuickSwitcherPresented) { QuickSwitcher() }
+        .sheet(item: Binding(
+            get: { model.screeningPromptGuild.map(ScreeningPromptTarget.init) },
+            set: { if $0 == nil { model.dismissScreeningPrompt() } }
+        )) { target in
+            MembershipScreeningPrompt(guild: target.id)
+        }
         .tint(model.appearance.accent.color)
         .task {
             await model.bootstrap()

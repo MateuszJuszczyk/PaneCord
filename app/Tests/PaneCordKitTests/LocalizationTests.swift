@@ -796,6 +796,20 @@ private let membersKeys = [
     "members.notifications.mutedFor",
     "members.notifications.mutedUntil",
     "members.notifications.seconds",
+
+    "members.screening.prompt.title",
+    "members.screening.prompt.loading",
+    "members.screening.prompt.choose",
+    "members.screening.prompt.missing",
+    "members.screening.prompt.submit",
+    "members.screening.submit.noVersion",
+    "members.screening.submit.noAnswers",
+    "members.screening.submit.tooManyAnswers",
+    "members.screening.submit.labelRequired",
+    "members.screening.submit.labelTooLong",
+    "members.screening.submit.duplicateLabel",
+    "members.screening.submit.answerTooLong",
+    "members.screening.submit.controlCharacter",
 ]
 
 /// Every key the model-level strings use: the AutoMod draft and rule projections, the

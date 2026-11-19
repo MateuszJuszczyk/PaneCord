@@ -44,6 +44,50 @@ const MAX_LABEL: usize = 45;
 const MAX_DESCRIPTION: usize = 300;
 const MAX_PLACEHOLDER: usize = 100;
 const MAX_CHOICES: usize = 10;
+/// Discord documents no ceiling for a screening answer, so this is a client-side bound that
+/// keeps a pasted wall of text out of the request body.
+const MAX_ANSWER: usize = 1000;
+
+/// One answer to the screening form. Discord keys the submission by the field's label, so
+/// the label is the identity here too.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ScreeningAnswer {
+    pub label: String,
+    pub value: String,
+}
+
+/// One member's answers to the screening form, plus the form version they answered.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ScreeningSubmission {
+    pub version: u64,
+    pub answers: Vec<ScreeningAnswer>,
+}
+
+/// A submission is accepted when it answers at least one field, names each field once, and
+/// carries the version it was built against — Discord rejects a stale version rather than
+/// silently applying it.
+fn valid_submission(submission: &ScreeningSubmission) -> bool {
+    if submission.version == 0
+        || submission.answers.is_empty()
+        || submission.answers.len() > MAX_FIELDS
+    {
+        return false;
+    }
+    let mut seen: Vec<&str> = Vec::with_capacity(submission.answers.len());
+    submission.answers.iter().all(|answer| {
+        let label = answer.label.trim();
+        if label.is_empty()
+            || answer.label.chars().count() > MAX_LABEL
+            || has_control(&answer.label)
+            || answer.value.chars().count() > MAX_ANSWER
+            || seen.contains(&label)
+        {
+            return false;
+        }
+        seen.push(label);
+        true
+    })
+}
 
 fn has_control(value: &str) -> bool {
     value.chars().any(|c| c.is_control() && c != '\n')
@@ -123,6 +167,36 @@ impl HttpClient {
                 Some(body.to_string().into_bytes()),
             )
             .await?)
+    }
+
+    /// Submit one member's answers to the screening form. Discord answers `204`, so the
+    /// caller learns only that the form was accepted.
+    pub async fn submit_membership_screening(
+        &self,
+        guild: u64,
+        submission: &ScreeningSubmission,
+    ) -> Result<(), ScreeningError> {
+        if guild == 0 || !valid_submission(submission) {
+            return Err(ScreeningError::InvalidInput);
+        }
+        // Discord keys the answers by label, so the list becomes an object.
+        let fields: serde_json::Map<String, serde_json::Value> = submission
+            .answers
+            .iter()
+            .map(|answer| (answer.label.clone(), serde_json::json!(answer.value)))
+            .collect();
+        let body = serde_json::json!({
+            "form_fields": serde_json::Value::Object(fields),
+            "version": submission.version,
+        });
+        let _: serde_json::Value = self
+            .request(
+                "PUT",
+                format!("/guilds/{guild}/requests/@me"),
+                Some(body.to_string().into_bytes()),
+            )
+            .await?;
+        Ok(())
     }
 }
 
@@ -292,5 +366,125 @@ mod tests {
         )
         .await
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_submission_uses_the_expected_wire_contract() {
+        let (c, f) = client(vec![response(204, json!(null), &[])]);
+        c.submit_membership_screening(
+            5,
+            &ScreeningSubmission {
+                version: 3,
+                answers: vec![
+                    ScreeningAnswer {
+                        label: "I agree".into(),
+                        value: "true".into(),
+                    },
+                    ScreeningAnswer {
+                        label: "Why?".into(),
+                        value: "Because".into(),
+                    },
+                ],
+            },
+        )
+        .await
+        .unwrap();
+        let requests = f.requests.lock().unwrap();
+        assert_eq!(requests[0].1.method, "PUT");
+        assert_eq!(
+            requests[0].1.url,
+            "https://discord.com/api/v9/guilds/5/requests/@me"
+        );
+        // Discord keys the answers by label, so the list becomes an object.
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].1.body.as_ref().unwrap())
+                .unwrap(),
+            json!({"form_fields": {"I agree": "true", "Why?": "Because"}, "version": 3})
+        );
+    }
+
+    #[tokio::test]
+    async fn an_invalid_submission_never_reaches_the_transport() {
+        let (c, f) = client(vec![]);
+        let answer = |label: &str, value: &str| ScreeningAnswer {
+            label: label.into(),
+            value: value.into(),
+        };
+        let cases = [
+            // A zero guild.
+            (
+                0,
+                ScreeningSubmission {
+                    version: 1,
+                    answers: vec![answer("a", "b")],
+                },
+            ),
+            // No answers at all.
+            (
+                5,
+                ScreeningSubmission {
+                    version: 1,
+                    answers: vec![],
+                },
+            ),
+            // A zero version, which Discord would reject as stale.
+            (
+                5,
+                ScreeningSubmission {
+                    version: 0,
+                    answers: vec![answer("a", "b")],
+                },
+            ),
+            // An empty label.
+            (
+                5,
+                ScreeningSubmission {
+                    version: 1,
+                    answers: vec![answer("  ", "b")],
+                },
+            ),
+            // A label over the ceiling.
+            (
+                5,
+                ScreeningSubmission {
+                    version: 1,
+                    answers: vec![answer(&"a".repeat(46), "b")],
+                },
+            ),
+            // The same label twice, which would collide in the object.
+            (
+                5,
+                ScreeningSubmission {
+                    version: 1,
+                    answers: vec![answer("a", "b"), answer("a", "c")],
+                },
+            ),
+            // An answer over the ceiling.
+            (
+                5,
+                ScreeningSubmission {
+                    version: 1,
+                    answers: vec![answer("a", &"b".repeat(1001))],
+                },
+            ),
+            // More answers than the form can hold.
+            (
+                5,
+                ScreeningSubmission {
+                    version: 1,
+                    answers: (0..6).map(|i| answer(&format!("f{i}"), "v")).collect(),
+                },
+            ),
+        ];
+        for (guild, submission) in cases {
+            assert!(
+                matches!(
+                    c.submit_membership_screening(guild, &submission).await,
+                    Err(ScreeningError::InvalidInput)
+                ),
+                "{submission:?} should be rejected"
+            );
+        }
+        assert!(f.requests.lock().unwrap().is_empty());
     }
 }

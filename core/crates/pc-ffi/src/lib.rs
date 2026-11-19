@@ -672,6 +672,9 @@ pub struct MemberView {
     /// Server mute and deafen; `None` when the member payload omits them.
     pub mute: Option<bool>,
     pub deaf: Option<bool>,
+    /// Discord's member flags. Bit 1 is COMPLETED_ONBOARDING and bit 2 is
+    /// BYPASSES_VERIFICATION; either means the member owes no screening form.
+    pub flags: Option<u64>,
 }
 #[derive(Clone, uniffi::Record)]
 pub struct VoiceStateView {
@@ -832,6 +835,7 @@ fn project_fetched_member(guild: u64, value: pc_http::GuildMember) -> Option<Mem
         timeout_until: value.communication_disabled_until,
         mute: value.mute,
         deaf: value.deaf,
+        flags: value.flags,
     })
 }
 fn project_profile(value: pc_http::UserProfileResponse) -> UserProfileView {
@@ -971,7 +975,8 @@ fn project_member(s: &pc_account::AccountSnapshot, guild: u64, id: &str) -> Opti
         role_ids: m.map(|m| m.roles.iter().filter_map(|r| r.parse().ok()).collect()).unwrap_or_default(),
         timeout_until: None,
         mute: m.and_then(|m| m.mute),
-        deaf: m.and_then(|m| m.deaf) })
+        deaf: m.and_then(|m| m.deaf),
+        flags: None })
 }
 fn project_voice_state(state: &pc_account::VoiceState) -> Option<VoiceStateView> {
     Some(VoiceStateView {
@@ -6448,6 +6453,7 @@ mod tests {
                 communication_disabled_until: None,
                 mute: Some(true),
                 deaf: None,
+                flags: Some(2),
                 user: Some(user(2, "two")),
             },
         )
@@ -6475,6 +6481,7 @@ mod tests {
                     communication_disabled_until: None,
                     mute: None,
                     deaf: None,
+                    flags: None,
                     user: None,
                 }
             )

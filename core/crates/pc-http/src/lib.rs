@@ -385,6 +385,10 @@ pub struct GuildMember {
     pub mute: Option<bool>,
     #[serde(default)]
     pub deaf: Option<bool>,
+    /// Discord's member flags. Bit 1 is COMPLETED_ONBOARDING and bit 2 is
+    /// BYPASSES_VERIFICATION; either means the member owes no screening form.
+    #[serde(default)]
+    pub flags: Option<u64>,
     #[serde(default)]
     pub user: Option<pc_model::User>,
 }

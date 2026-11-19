@@ -1300,6 +1300,16 @@ extension CoreDiscordClient {
             try await client.modifyMembershipScreening(guild: guild, description: description, fields: views),
             guild: guild)
     }
+    public func submitMembershipScreening(guild: Snowflake, submission: ScreeningSubmission) async throws {
+        guard guild != 0 else { throw DiscordServiceError.unknownChannel }
+        if let failure = submission.validationFailure {
+            throw DiscordServiceError.sendFailed(failure.message)
+        }
+        try await client.submitMembershipScreening(
+            guild: guild,
+            version: submission.version,
+            answers: submission.answers.map { ScreeningAnswerView(label: $0.label, value: $0.value) })
+    }
     nonisolated static func membershipScreening(_ view: MembershipScreeningView,
                                                 guild: Snowflake) -> MembershipScreening {
         MembershipScreening(guildID: guild, version: view.version, description: view.description,
