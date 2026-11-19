@@ -101,6 +101,10 @@ pub const MAX_ATTACHMENTS: usize = 10;
 pub const MAX_ONBOARDING_PROMPTS: usize = 5;
 pub const MAX_ONBOARDING_OPTIONS: usize = 15;
 pub const MAX_ONBOARDING_DEFAULT_CHANNELS: usize = 7;
+/// Discord's ceiling for an invite lifetime; `0` means the invite never expires.
+pub const MAX_INVITE_AGE_SECONDS: u32 = 604_800;
+/// Discord's ceiling for invite uses; `0` means unlimited uses.
+pub const MAX_INVITE_USES: u32 = 100;
 
 /// An already-loaded file. This client never reads attachment paths.
 #[derive(Debug, Clone)]
@@ -785,6 +789,45 @@ pub struct AuthorizedApplication {
     pub bot: Option<serde_json::Value>,
 }
 
+/// One application the client can launch as an embedded activity.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct DetectableApplication {
+    pub id: pc_model::Snowflake,
+    #[serde(default)]
+    pub name: String,
+    /// The icon hash, not a URL.
+    #[serde(default)]
+    pub icon: Option<String>,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub summary: String,
+    /// Whether the application can be added to a guild by anyone.
+    #[serde(default)]
+    pub bot_public: bool,
+}
+
+/// The invite that launches an embedded activity. Discord echoes the application
+/// back as a partial object, so only its id is kept.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct ActivityInvite {
+    pub code: String,
+    #[serde(default)]
+    pub target_application: Option<ActivityInviteApplication>,
+}
+
+impl ActivityInvite {
+    /// The application the invite launches, when Discord echoed it back.
+    pub fn target_application_id(&self) -> Option<u64> {
+        self.target_application.as_ref().map(|app| app.id.0)
+    }
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct ActivityInviteApplication {
+    pub id: pc_model::Snowflake,
+}
+
 fn encode_query(value: &str) -> String {
     value
         .bytes()
@@ -808,6 +851,22 @@ fn validate_target(own_id: u64, user_id: u64) -> Result<(), Error> {
 fn validate_id(id: u64) -> Result<(), Error> {
     if id == 0 {
         return Err(Error::InvalidId);
+    }
+    Ok(())
+}
+
+/// An activity invite names both a channel and an application, and Discord rejects
+/// lifetimes and use counts above its own ceilings.
+fn validate_activity_invite(
+    channel: u64,
+    application: u64,
+    max_age: u32,
+    max_uses: u32,
+) -> Result<(), Error> {
+    validate_id(channel)?;
+    validate_id(application)?;
+    if max_age > MAX_INVITE_AGE_SECONDS || max_uses > MAX_INVITE_USES {
+        return Err(Error::InvalidChannelSettings);
     }
     Ok(())
 }
@@ -1409,6 +1468,34 @@ impl HttpClient {
             .request("DELETE", format!("/oauth2/tokens/{id}"), None)
             .await?;
         Ok(())
+    }
+    /// Every application the client can launch as an embedded activity.
+    pub async fn detectable_applications(&self) -> Result<Vec<DetectableApplication>, Error> {
+        self.request("GET", "/applications/detectable".into(), None)
+            .await
+    }
+    /// Create the invite that launches one embedded activity in a channel.
+    /// `target_type` 2 is `EMBEDDED_APPLICATION`.
+    pub async fn create_activity_invite(
+        &self,
+        channel: u64,
+        application: u64,
+        max_age: u32,
+        max_uses: u32,
+    ) -> Result<ActivityInvite, Error> {
+        validate_activity_invite(channel, application, max_age, max_uses)?;
+        let body = serde_json::json!({
+            "max_age": max_age,
+            "max_uses": max_uses,
+            "target_type": 2,
+            "target_application_id": application.to_string(),
+        });
+        self.request(
+            "POST",
+            format!("/channels/{channel}/invites"),
+            Some(body.to_string().into_bytes()),
+        )
+        .await
     }
     /// Modify the authenticated user's profile. Only the supplied fields change.
     pub async fn modify_current_user(
@@ -6770,6 +6857,135 @@ mod protection_tests {
             Err(Error::CaptchaRequired { sitekey, rqdata, rqtoken })
                 if sitekey == "site" && rqdata.as_deref() == Some("rq") && rqtoken.as_deref() == Some("token")
         ));
+    }
+
+    #[tokio::test]
+    async fn detectable_applications_parse_the_list_response() {
+        let (client, fake) = client(vec![response(
+            200,
+            json!([
+                {
+                    "id":"42",
+                    "name":"Watch Together",
+                    "icon":"hash",
+                    "description":"Watch videos together",
+                    "summary":"",
+                    "bot_public":true
+                },
+                {"id":"43","name":"Sketch Heads"}
+            ]),
+            &[],
+        )]);
+        let apps = client.detectable_applications().await.unwrap();
+        assert_eq!(apps.len(), 2);
+        assert_eq!(apps[0].id.0, 42);
+        assert_eq!(apps[0].name, "Watch Together");
+        assert_eq!(apps[0].icon.as_deref(), Some("hash"));
+        assert_eq!(apps[0].description, "Watch videos together");
+        assert_eq!(apps[0].summary, "");
+        assert!(apps[0].bot_public);
+        assert_eq!(apps[1].id.0, 43);
+        assert_eq!(apps[1].icon, None);
+        assert_eq!(apps[1].summary, "");
+        assert!(!apps[1].bot_public);
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].1.method, "GET");
+        assert_eq!(
+            requests[0].1.url,
+            "https://discord.com/api/v9/applications/detectable"
+        );
+        assert!(requests[0].1.body.is_none());
+    }
+
+    #[tokio::test]
+    async fn activity_invite_uses_the_expected_route_and_body() {
+        let (client, fake) = client(vec![response(
+            200,
+            json!({
+                "code":"activity-code",
+                "type":2,
+                "channel":{"id":"10","type":0},
+                "target_type":2,
+                "target_application":{"id":"42","name":"Watch Together","icon":"hash"}
+            }),
+            &[],
+        )]);
+        let invite = client
+            .create_activity_invite(10, 42, 3600, 5)
+            .await
+            .unwrap();
+        assert_eq!(invite.code, "activity-code");
+        assert_eq!(invite.target_application_id(), Some(42));
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].1.method, "POST");
+        assert_eq!(
+            requests[0].1.url,
+            "https://discord.com/api/v9/channels/10/invites"
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].1.body.as_ref().unwrap())
+                .unwrap(),
+            json!({
+                "max_age":3600,
+                "max_uses":5,
+                "target_type":2,
+                "target_application_id":"42"
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn activity_invite_rejects_zero_ids_before_the_transport() {
+        let (client, fake) = client(vec![]);
+        for (channel, application) in [(0, 42), (10, 0), (0, 0)] {
+            assert!(matches!(
+                client
+                    .create_activity_invite(channel, application, 3600, 5)
+                    .await,
+                Err(Error::InvalidId)
+            ));
+        }
+        assert_eq!(
+            fake.requests.lock().unwrap().len(),
+            0,
+            "rejected calls never reach the transport"
+        );
+    }
+
+    #[tokio::test]
+    async fn activity_invite_rejects_out_of_range_limits_before_the_transport() {
+        let (client, fake) = client(vec![
+            response(200, json!({"code":"at-the-ceiling"}), &[]),
+            response(200, json!({"code":"never-expires"}), &[]),
+        ]);
+        for (max_age, max_uses) in [
+            (MAX_INVITE_AGE_SECONDS + 1, 5),
+            (3600, MAX_INVITE_USES + 1),
+            (u32::MAX, u32::MAX),
+        ] {
+            assert!(matches!(
+                client
+                    .create_activity_invite(10, 42, max_age, max_uses)
+                    .await,
+                Err(Error::InvalidChannelSettings)
+            ));
+        }
+        assert_eq!(
+            fake.requests.lock().unwrap().len(),
+            0,
+            "rejected calls never reach the transport"
+        );
+        let at_ceiling = client
+            .create_activity_invite(10, 42, MAX_INVITE_AGE_SECONDS, MAX_INVITE_USES)
+            .await
+            .unwrap();
+        assert_eq!(at_ceiling.code, "at-the-ceiling");
+        assert_eq!(at_ceiling.target_application_id(), None);
+        let unlimited = client.create_activity_invite(10, 42, 0, 0).await.unwrap();
+        assert_eq!(unlimited.code, "never-expires");
+        assert_eq!(fake.requests.lock().unwrap().len(), 2);
     }
 
     #[tokio::test]
