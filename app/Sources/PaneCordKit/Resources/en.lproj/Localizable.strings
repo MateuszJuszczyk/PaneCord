@@ -16,6 +16,12 @@
 "settings.notifications.section" = "Desktop notifications";
 "settings.notifications.enable" = "Show notifications for mentions and direct messages";
 "settings.notifications.detail" = "Notifications are suppressed for the channel you are currently reading while PaneCord is active. Permission is requested from macOS on first launch.";
+"settings.notifications.gatesSection" = "Notification privacy";
+"settings.notifications.mentions" = "Mentions";
+"settings.notifications.directMessages" = "Direct messages";
+"settings.notifications.guildMessages" = "Other server messages";
+"settings.notifications.whileDoNotDisturb" = "Notify while Do Not Disturb";
+"settings.notifications.sound" = "Play a sound";
 
 /* Appearance pane */
 "settings.appearance.section" = "Appearance";

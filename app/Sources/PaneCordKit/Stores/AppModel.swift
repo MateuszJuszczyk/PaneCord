@@ -2487,11 +2487,17 @@ public final class AppModel {
         }
     }
 
-    /// Called for every core notification candidate. Foreground suppression and
-    /// the local enable switch are applied by `NotificationService`.
+    /// Called for every core notification candidate. The privacy gates decide whether the
+    /// candidate is delivered and whether it plays a sound; foreground suppression and the
+    /// local enable switch are still applied by `NotificationService`.
     public func handleNotification(_ event: IncomingNotification) {
         inbox.record(event)
-        NotificationService.shared.post(event, selectedChannel: selectedChannelID)
+        NotificationDelivery.live.deliver(
+            event,
+            selectedChannel: selectedChannelID,
+            presence: currentUser?.status ?? .offline,
+            preferences: NotificationPreferencesStore().load()
+        )
     }
 
     /// Applies one notification response through the existing selection, send and read

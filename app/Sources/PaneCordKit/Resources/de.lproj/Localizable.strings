@@ -16,6 +16,12 @@
 "settings.notifications.section" = "Desktop-Benachrichtigungen";
 "settings.notifications.enable" = "Benachrichtigungen für Erwähnungen und Direktnachrichten anzeigen";
 "settings.notifications.detail" = "Benachrichtigungen werden für den Kanal, den du gerade liest, unterdrückt, solange PaneCord aktiv ist. macOS fragt beim ersten Start nach der Berechtigung.";
+"settings.notifications.gatesSection" = "Benachrichtigungen filtern";
+"settings.notifications.mentions" = "Erwähnungen";
+"settings.notifications.directMessages" = "Direktnachrichten";
+"settings.notifications.guildMessages" = "Andere Server-Nachrichten";
+"settings.notifications.whileDoNotDisturb" = "Auch bei „Nicht stören“ benachrichtigen";
+"settings.notifications.sound" = "Ton abspielen";
 
 /* Appearance pane */
 "settings.appearance.section" = "Darstellung";
