@@ -1278,6 +1278,47 @@ extension CoreDiscordClient {
         guard !code.isEmpty, !name.isEmpty else { throw DiscordServiceError.unknownChannel }
         return try await client.createGuildFromTemplate(code: code, name: name, icon: icon)
     }
+    public func guildSettings(guild: Snowflake) async -> GuildSettings? {
+        client.guildSettings(guild: guild).map(Self.guildSettings)
+    }
+    public func modifyGuild(guild: Snowflake, patch: GuildSettingsPatch) async throws -> GuildSettings {
+        guard guild != 0 else { throw DiscordServiceError.unknownChannel }
+        guard !patch.isEmpty else { throw DiscordServiceError.sendFailed("empty guild patch") }
+        return Self.guildSettings(try await client.modifyGuild(guild: guild, patch: GuildPatchView(
+            name: patch.name,
+            icon: patch.icon, clearIcon: patch.clearIcon,
+            banner: patch.banner, clearBanner: patch.clearBanner,
+            splash: patch.splash, clearSplash: patch.clearSplash,
+            description: patch.description, clearDescription: patch.clearDescription,
+            verificationLevel: patch.verificationLevel,
+            defaultMessageNotifications: patch.defaultMessageNotifications,
+            explicitContentFilter: patch.explicitContentFilter,
+            afkChannelId: patch.afkChannelID, clearAfkChannel: patch.clearAFKChannel,
+            afkTimeout: patch.afkTimeout,
+            systemChannelId: patch.systemChannelID, clearSystemChannel: patch.clearSystemChannel,
+            systemChannelFlags: patch.systemChannelFlags,
+            mfaLevel: patch.mfaLevel, preferredLocale: patch.preferredLocale)))
+    }
+    nonisolated static func guildSettings(_ view: GuildSettingsView) -> GuildSettings {
+        GuildSettings(
+            id: view.id,
+            name: view.name,
+            ownerID: view.ownerId,
+            iconURL: view.iconUrl.flatMap(URL.init(string:)),
+            bannerURL: view.bannerUrl.flatMap(URL.init(string:)),
+            splashURL: view.splashUrl.flatMap(URL.init(string:)),
+            description: view.description,
+            verificationLevel: view.verificationLevel,
+            defaultMessageNotifications: view.defaultMessageNotifications,
+            explicitContentFilter: view.explicitContentFilter,
+            afkChannelID: view.afkChannelId,
+            afkTimeout: view.afkTimeout,
+            systemChannelID: view.systemChannelId,
+            systemChannelFlags: view.systemChannelFlags,
+            mfaLevel: view.mfaLevel,
+            preferredLocale: view.preferredLocale,
+            features: view.features)
+    }
     /// The role and channel lists travel as the core's JSON, which the app never reads.
     nonisolated static func guildTemplate(_ view: GuildTemplateView) -> GuildTemplate {
         GuildTemplate(

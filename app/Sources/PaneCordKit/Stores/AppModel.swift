@@ -152,6 +152,12 @@ public final class AppModel {
     public private(set) var guildTemplatesByGuild: [Snowflake: [GuildTemplate]] = [:]
     /// The last template failure, cleared by the next success.
     public private(set) var templateError: String?
+    /// Server settings per guild, as last read or written.
+    public private(set) var guildSettingsByGuild: [Snowflake: GuildSettings] = [:]
+    /// The last server-settings failure, cleared by the next success.
+    public private(set) var guildSettingsError: String?
+    /// Whether a server-settings write is in flight.
+    public private(set) var isSavingGuildSettings = false
     /// Widget settings per guild, as last read from the service.
     public private(set) var widgetSettingsByGuild: [Snowflake: GuildWidgetSettings] = [:]
     /// The public widget payload per guild, as last read from the service.
@@ -1109,6 +1115,40 @@ public final class AppModel {
             templateError = nil
         } catch {
             templateError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// The server settings the service already knows, or nil for a guild it has never seen.
+    public func guildSettings(for guild: Snowflake) async -> GuildSettings? {
+        if let cached = guildSettingsByGuild[guild] { return cached }
+        let settings = await service.guildSettings(guild: guild)
+        if let settings { guildSettingsByGuild[guild] = settings }
+        return settings
+    }
+
+    /// Writes only the supplied server settings and folds the answer into the cache.
+    public func updateGuildSettings(_ patch: GuildSettingsPatch, guild: Snowflake) async -> Bool {
+        guard !patch.isEmpty else {
+            guildSettingsError = ServiceErrorMessage.text(DiscordServiceError.sendFailed("empty guild patch"))
+            return false
+        }
+        isSavingGuildSettings = true
+        defer { isSavingGuildSettings = false }
+        do {
+            let updated = try await service.modifyGuild(guild: guild, patch: patch)
+            guildSettingsByGuild[guild] = updated
+            guildSettingsError = nil
+            // The rail shows the name, so a rename has to reach it without a refresh.
+            if let index = guildNodes.firstIndex(where: { $0.id == guild }),
+               case .guild(var node) = guildNodes[index] {
+                node.name = updated.name
+                node.iconURL = updated.iconURL
+                guildNodes[index] = .guild(node)
+            }
+            return true
+        } catch {
+            guildSettingsError = ServiceErrorMessage.text(error)
+            return false
         }
     }
 

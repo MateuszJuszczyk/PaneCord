@@ -920,6 +920,117 @@ public struct GuildTemplate: Hashable, Sendable {
     }
 }
 
+/// One server's settings, as the gateway and the settings route report them. A nil field
+/// means the core has not reported that setting, so its control keeps its default.
+public struct GuildSettings: Equatable, Sendable {
+    public var id: Snowflake
+    public var name: String
+    public var ownerID: Snowflake?
+    public var iconURL: URL?
+    public var bannerURL: URL?
+    public var splashURL: URL?
+    public var description: String?
+    /// 0 none, 1 low, 2 medium, 3 high, 4 highest.
+    public var verificationLevel: UInt8?
+    /// 0 all messages, 1 only mentions.
+    public var defaultMessageNotifications: UInt8?
+    /// 0 disabled, 1 members without roles, 2 all members.
+    public var explicitContentFilter: UInt8?
+    public var afkChannelID: Snowflake?
+    public var afkTimeout: UInt32?
+    public var systemChannelID: Snowflake?
+    /// Bit 0 suppresses join notifications, bit 1 boost notifications.
+    public var systemChannelFlags: UInt8?
+    /// 0 none, 1 elevated.
+    public var mfaLevel: UInt8?
+    public var preferredLocale: String?
+    public var features: [String]
+
+    public init(id: Snowflake, name: String, ownerID: Snowflake? = nil, iconURL: URL? = nil,
+                bannerURL: URL? = nil, splashURL: URL? = nil, description: String? = nil,
+                verificationLevel: UInt8? = nil, defaultMessageNotifications: UInt8? = nil,
+                explicitContentFilter: UInt8? = nil, afkChannelID: Snowflake? = nil,
+                afkTimeout: UInt32? = nil, systemChannelID: Snowflake? = nil,
+                systemChannelFlags: UInt8? = nil, mfaLevel: UInt8? = nil,
+                preferredLocale: String? = nil, features: [String] = []) {
+        self.id = id; self.name = name; self.ownerID = ownerID
+        self.iconURL = iconURL; self.bannerURL = bannerURL; self.splashURL = splashURL
+        self.description = description
+        self.verificationLevel = verificationLevel
+        self.defaultMessageNotifications = defaultMessageNotifications
+        self.explicitContentFilter = explicitContentFilter
+        self.afkChannelID = afkChannelID; self.afkTimeout = afkTimeout
+        self.systemChannelID = systemChannelID; self.systemChannelFlags = systemChannelFlags
+        self.mfaLevel = mfaLevel; self.preferredLocale = preferredLocale
+        self.features = features
+    }
+
+    /// Whether the guild is a community server, which is what makes the welcome screen
+    /// and discovery available.
+    public var isCommunity: Bool { features.contains("COMMUNITY") }
+}
+
+/// One server-settings update. Only the supplied fields change; the `clear` flags exist
+/// because a doubly optional field cannot cross the FFI boundary.
+public struct GuildSettingsPatch: Equatable, Sendable {
+    public var name: String?
+    /// A base64 data URI.
+    public var icon: String?
+    public var clearIcon: Bool
+    public var banner: String?
+    public var clearBanner: Bool
+    public var splash: String?
+    public var clearSplash: Bool
+    public var description: String?
+    public var clearDescription: Bool
+    public var verificationLevel: UInt8?
+    public var defaultMessageNotifications: UInt8?
+    public var explicitContentFilter: UInt8?
+    public var afkChannelID: Snowflake?
+    public var clearAFKChannel: Bool
+    public var afkTimeout: UInt32?
+    public var systemChannelID: Snowflake?
+    public var clearSystemChannel: Bool
+    public var systemChannelFlags: UInt8?
+    public var mfaLevel: UInt8?
+    public var preferredLocale: String?
+
+    public init(name: String? = nil, icon: String? = nil, clearIcon: Bool = false,
+                banner: String? = nil, clearBanner: Bool = false,
+                splash: String? = nil, clearSplash: Bool = false,
+                description: String? = nil, clearDescription: Bool = false,
+                verificationLevel: UInt8? = nil, defaultMessageNotifications: UInt8? = nil,
+                explicitContentFilter: UInt8? = nil, afkChannelID: Snowflake? = nil,
+                clearAFKChannel: Bool = false, afkTimeout: UInt32? = nil,
+                systemChannelID: Snowflake? = nil, clearSystemChannel: Bool = false,
+                systemChannelFlags: UInt8? = nil, mfaLevel: UInt8? = nil,
+                preferredLocale: String? = nil) {
+        self.name = name
+        self.icon = icon; self.clearIcon = clearIcon
+        self.banner = banner; self.clearBanner = clearBanner
+        self.splash = splash; self.clearSplash = clearSplash
+        self.description = description; self.clearDescription = clearDescription
+        self.verificationLevel = verificationLevel
+        self.defaultMessageNotifications = defaultMessageNotifications
+        self.explicitContentFilter = explicitContentFilter
+        self.afkChannelID = afkChannelID; self.clearAFKChannel = clearAFKChannel
+        self.afkTimeout = afkTimeout
+        self.systemChannelID = systemChannelID; self.clearSystemChannel = clearSystemChannel
+        self.systemChannelFlags = systemChannelFlags
+        self.mfaLevel = mfaLevel; self.preferredLocale = preferredLocale
+    }
+
+    /// True when the patch would change nothing, which the core rejects.
+    public var isEmpty: Bool {
+        name == nil && icon == nil && !clearIcon && banner == nil && !clearBanner
+            && splash == nil && !clearSplash && description == nil && !clearDescription
+            && verificationLevel == nil && defaultMessageNotifications == nil
+            && explicitContentFilter == nil && afkChannelID == nil && !clearAFKChannel
+            && afkTimeout == nil && systemChannelID == nil && !clearSystemChannel
+            && systemChannelFlags == nil && mfaLevel == nil && preferredLocale == nil
+    }
+}
+
 public struct ReplyPreview: Hashable, Sendable {
     public enum State: Hashable, Sendable { case present, deleted, unknown }
     public var messageID: Snowflake

@@ -45,6 +45,8 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     private var customStatusOverride: String?
     private var profileOverride: ProfileOverride?
     private var accountSettings = AccountSettingsPatch()
+    /// Server settings written through the mock, keyed by guild.
+    private var guildSettingsOverrides: [Snowflake: GuildSettings] = [:]
     /// Membership screening forms saved over the seeded one, keyed by guild.
     private var screeningOverrides: [Snowflake: MembershipScreening] = [:]
 
@@ -1843,6 +1845,65 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         createdGuilds.append(Guild(id: id, name: name, iconHue: 0,
                                    iconURL: icon.flatMap(URL.init(string:))))
         return id
+    }
+
+    public func guildSettings(guild: Snowflake) async -> GuildSettings? {
+        guard let base = seededGuildSettings(guild) else { return nil }
+        return guildSettingsOverrides[guild] ?? base
+    }
+
+    public func modifyGuild(guild: Snowflake, patch: GuildSettingsPatch) async throws -> GuildSettings {
+        try await delay()
+        guard guild != 0, let base = await guildSettings(guild: guild) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        guard !patch.isEmpty else { throw DiscordServiceError.sendFailed("empty guild patch") }
+        var updated = base
+        if let name = patch.name { updated.name = name }
+        if patch.clearIcon { updated.iconURL = nil }
+        else if let icon = patch.icon { updated.iconURL = URL(string: icon) }
+        if patch.clearBanner { updated.bannerURL = nil }
+        else if let banner = patch.banner { updated.bannerURL = URL(string: banner) }
+        if patch.clearSplash { updated.splashURL = nil }
+        else if let splash = patch.splash { updated.splashURL = URL(string: splash) }
+        if patch.clearDescription { updated.description = nil }
+        else if let description = patch.description { updated.description = description }
+        if let value = patch.verificationLevel { updated.verificationLevel = value }
+        if let value = patch.defaultMessageNotifications { updated.defaultMessageNotifications = value }
+        if let value = patch.explicitContentFilter { updated.explicitContentFilter = value }
+        if patch.clearAFKChannel { updated.afkChannelID = nil }
+        else if let channel = patch.afkChannelID { updated.afkChannelID = channel }
+        if let value = patch.afkTimeout { updated.afkTimeout = value }
+        if patch.clearSystemChannel { updated.systemChannelID = nil }
+        else if let channel = patch.systemChannelID { updated.systemChannelID = channel }
+        if let value = patch.systemChannelFlags { updated.systemChannelFlags = value }
+        if let value = patch.mfaLevel { updated.mfaLevel = value }
+        if let value = patch.preferredLocale { updated.preferredLocale = value }
+        guildSettingsOverrides[guild] = updated
+        return updated
+    }
+
+    /// The settings the mock reports before any write, so the sheet has something to show.
+    /// The first guild in the rail is a community server with every field set; the rest are
+    /// bare, so the empty-ish state is reachable.
+    private func seededGuildSettings(_ guild: Snowflake) -> GuildSettings? {
+        guard guild != 0, let node = world.nodes.flatMap(\.allGuilds).first(where: { $0.id == guild }) else {
+            return nil
+        }
+        guard guild == world.nodes.flatMap(\.allGuilds).first?.id else {
+            return GuildSettings(id: guild, name: node.name, verificationLevel: 0,
+                                 defaultMessageNotifications: 0, explicitContentFilter: 0,
+                                 afkTimeout: 300, systemChannelFlags: 0, mfaLevel: 0,
+                                 preferredLocale: "en-US")
+        }
+        return GuildSettings(
+            id: guild, name: node.name, ownerID: world.me.id,
+            iconURL: URL(string: "https://cdn.discordapp.com/icons/\(guild)/hash.webp"),
+            bannerURL: URL(string: "https://cdn.discordapp.com/banners/\(guild)/hash.webp"),
+            description: "A place to talk about the app.",
+            verificationLevel: 2, defaultMessageNotifications: 1, explicitContentFilter: 2,
+            afkChannelID: 3, afkTimeout: 300, systemChannelID: 2, systemChannelFlags: 1,
+            mfaLevel: 0, preferredLocale: "en-GB", features: ["COMMUNITY", "NEWS"])
     }
 
     public func guildDiscoveryCategories(guild: Snowflake) async throws -> [DiscoveryCategory] {

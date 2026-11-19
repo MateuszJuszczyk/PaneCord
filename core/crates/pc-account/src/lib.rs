@@ -81,6 +81,25 @@ pub struct Guild {
     pub name: Option<String>,
     pub icon: Option<String>,
     pub roles: Option<Vec<Role>>,
+    /// 0 none, 1 low, 2 medium, 3 high, 4 highest.
+    pub verification_level: Option<u64>,
+    /// 0 all messages, 1 only mentions.
+    pub default_message_notifications: Option<u64>,
+    /// 0 disabled, 1 members without roles, 2 all members.
+    pub explicit_content_filter: Option<u64>,
+    pub afk_channel_id: Option<String>,
+    /// Seconds of inactivity before the AFK channel pulls a member.
+    pub afk_timeout: Option<u64>,
+    pub system_channel_id: Option<String>,
+    /// Bit 0 suppresses join notifications, bit 1 boost notifications.
+    pub system_channel_flags: Option<u64>,
+    /// 0 none, 1 elevated.
+    pub mfa_level: Option<u64>,
+    pub preferred_locale: Option<String>,
+    pub banner: Option<String>,
+    pub splash: Option<String>,
+    pub description: Option<String>,
+    pub features: Option<Vec<String>>,
 }
 /// Known gateway channel data, not a permission-filtered or complete guild listing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -819,6 +838,58 @@ fn assign(dst: &mut Option<String>, v: &Value, key: &str) {
         *dst = field(v, key);
     }
 }
+/// The server-settings half of a guild payload. An omitted key leaves the stored value
+/// alone and a value of the wrong type is ignored, so a partial `GUILD_UPDATE` cannot
+/// blank a setting it did not mention.
+fn guild_settings(guild: &mut Guild, v: &Value) {
+    for (key, slot) in [
+        ("verification_level", &mut guild.verification_level),
+        (
+            "default_message_notifications",
+            &mut guild.default_message_notifications,
+        ),
+        (
+            "explicit_content_filter",
+            &mut guild.explicit_content_filter,
+        ),
+        ("afk_timeout", &mut guild.afk_timeout),
+        ("system_channel_flags", &mut guild.system_channel_flags),
+        ("mfa_level", &mut guild.mfa_level),
+    ] {
+        if let Some(value) = v.get(key).and_then(Value::as_u64) {
+            *slot = Some(value);
+        }
+    }
+    for (key, slot) in [
+        ("afk_channel_id", &mut guild.afk_channel_id),
+        ("system_channel_id", &mut guild.system_channel_id),
+        ("preferred_locale", &mut guild.preferred_locale),
+        ("banner", &mut guild.banner),
+        ("splash", &mut guild.splash),
+        ("description", &mut guild.description),
+    ] {
+        match v.get(key) {
+            // An explicit null clears the setting.
+            Some(Value::Null) => *slot = None,
+            // A string or a numeric id sets it.
+            Some(value) => {
+                if let Some(text) = string(value) {
+                    *slot = Some(text);
+                }
+            }
+            // An omitted key leaves it alone.
+            None => {}
+        }
+    }
+    if let Some(features) = v.get("features").and_then(Value::as_array) {
+        guild.features = Some(
+            features
+                .iter()
+                .filter_map(|f| f.as_str().map(str::to_owned))
+                .collect(),
+        );
+    }
+}
 fn roles(v: &Value) -> Option<Vec<Role>> {
     v.get("roles")?.as_array().map(|a| {
         a.iter()
@@ -1507,18 +1578,20 @@ impl AccountState {
             for g in a {
                 let p = g.get("properties").unwrap_or(g);
                 if let Some(id) = field(g, "id").or_else(|| field(p, "id")) {
-                    s.guilds.insert(
-                        id.clone(),
-                        Guild {
-                            id: id.clone(),
-                            name: field(p, "name"),
-                            icon: field(p, "icon"),
-                            roles: roles(g).or_else(|| roles(p)),
-                            owner_id: field(p, "owner_id").or_else(|| field(g, "owner_id")),
-                            unavailable: g.get("unavailable").and_then(Value::as_bool)
-                                == Some(true),
-                        },
-                    );
+                    let mut guild = Guild {
+                        id: id.clone(),
+                        name: field(p, "name"),
+                        icon: field(p, "icon"),
+                        roles: roles(g).or_else(|| roles(p)),
+                        owner_id: field(p, "owner_id").or_else(|| field(g, "owner_id")),
+                        unavailable: g.get("unavailable").and_then(Value::as_bool) == Some(true),
+                        ..Default::default()
+                    };
+                    guild_settings(&mut guild, p);
+                    if p != g {
+                        guild_settings(&mut guild, g);
+                    }
+                    s.guilds.insert(id.clone(), guild);
                     guild_channel_lists(&mut s, &id, g);
                     guild_members(&mut s, &id, g);
                     if let Some(vs) = g.get("voice_states") {
@@ -1695,6 +1768,10 @@ impl AccountState {
                         guild.roles = roles(&v);
                     } else if properties.get("roles").is_some() {
                         guild.roles = roles(properties);
+                    }
+                    guild_settings(guild, properties);
+                    if properties != &v {
+                        guild_settings(guild, &v);
                     }
                     guild_channel_lists(&mut s, &id, &v);
                     guild_members(&mut s, &id, &v);
@@ -2433,6 +2510,142 @@ mod fidelity_tests {
             .apply_ready(json!({"user": {"id": "1", "username": "me"}}))
             .unwrap();
         state
+    }
+
+    /// A guild payload carrying every server-settings field.
+    fn guild_settings_payload() -> Value {
+        json!({
+            "id": "5",
+            "name": "Server",
+            "owner_id": "1",
+            "icon": "abc",
+            "banner": "def",
+            "splash": "ghi",
+            "description": "A place",
+            "verification_level": 2,
+            "default_message_notifications": 1,
+            "explicit_content_filter": 2,
+            "afk_channel_id": "7",
+            "afk_timeout": 300,
+            "system_channel_id": "8",
+            "system_channel_flags": 3,
+            "mfa_level": 1,
+            "preferred_locale": "en-GB",
+            "features": ["COMMUNITY", "NEWS"]
+        })
+    }
+
+    #[test]
+    fn ready_carries_every_guild_setting() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({"user": {"id": "1"}, "guilds": [guild_settings_payload()]}))
+            .unwrap();
+        let snapshot = state.snapshot();
+        let guild = snapshot.guilds.get("5").unwrap();
+        assert_eq!(guild.verification_level, Some(2));
+        assert_eq!(guild.default_message_notifications, Some(1));
+        assert_eq!(guild.explicit_content_filter, Some(2));
+        assert_eq!(guild.afk_channel_id.as_deref(), Some("7"));
+        assert_eq!(guild.afk_timeout, Some(300));
+        assert_eq!(guild.system_channel_id.as_deref(), Some("8"));
+        assert_eq!(guild.system_channel_flags, Some(3));
+        assert_eq!(guild.mfa_level, Some(1));
+        assert_eq!(guild.preferred_locale.as_deref(), Some("en-GB"));
+        assert_eq!(guild.banner.as_deref(), Some("def"));
+        assert_eq!(guild.splash.as_deref(), Some("ghi"));
+        assert_eq!(guild.description.as_deref(), Some("A place"));
+        assert_eq!(
+            guild.features.as_deref(),
+            Some(&["COMMUNITY".to_owned(), "NEWS".to_owned()][..])
+        );
+    }
+
+    #[test]
+    fn guild_update_overwrites_only_the_supplied_settings() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({"user": {"id": "1"}, "guilds": [guild_settings_payload()]}))
+            .unwrap();
+        state
+            .apply_dispatch(
+                "GUILD_UPDATE",
+                json!({"id": "5", "name": "Renamed", "verification_level": 4}),
+            )
+            .unwrap();
+        let snapshot = state.snapshot();
+        let guild = snapshot.guilds.get("5").unwrap();
+        assert_eq!(guild.name.as_deref(), Some("Renamed"));
+        assert_eq!(guild.verification_level, Some(4));
+        // Everything the update did not mention survives.
+        assert_eq!(guild.explicit_content_filter, Some(2));
+        assert_eq!(guild.afk_timeout, Some(300));
+        assert_eq!(guild.preferred_locale.as_deref(), Some("en-GB"));
+        assert_eq!(guild.description.as_deref(), Some("A place"));
+    }
+
+    #[test]
+    fn a_guild_update_can_clear_a_channel_and_an_image() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({"user": {"id": "1"}, "guilds": [guild_settings_payload()]}))
+            .unwrap();
+        state
+            .apply_dispatch(
+                "GUILD_UPDATE",
+                json!({"id": "5", "afk_channel_id": null, "banner": null, "description": null}),
+            )
+            .unwrap();
+        let snapshot = state.snapshot();
+        let guild = snapshot.guilds.get("5").unwrap();
+        assert_eq!(guild.afk_channel_id, None);
+        assert_eq!(guild.banner, None);
+        assert_eq!(guild.description, None);
+        // The system channel was not mentioned, so it stays.
+        assert_eq!(guild.system_channel_id.as_deref(), Some("8"));
+    }
+
+    #[test]
+    fn malformed_guild_settings_keep_the_stored_values() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({"user": {"id": "1"}, "guilds": [guild_settings_payload()]}))
+            .unwrap();
+        state
+            .apply_dispatch(
+                "GUILD_UPDATE",
+                json!({
+                    "id": "5",
+                    "verification_level": "high",
+                    "afk_timeout": -1,
+                    "system_channel_flags": [1],
+                    "mfa_level": {},
+                    "preferred_locale": ["en-GB"],
+                    "features": "COMMUNITY"
+                }),
+            )
+            .unwrap();
+        let snapshot = state.snapshot();
+        let guild = snapshot.guilds.get("5").unwrap();
+        assert_eq!(guild.verification_level, Some(2));
+        assert_eq!(guild.afk_timeout, Some(300));
+        assert_eq!(guild.system_channel_flags, Some(3));
+        assert_eq!(guild.mfa_level, Some(1));
+        assert_eq!(guild.preferred_locale.as_deref(), Some("en-GB"));
+        assert_eq!(guild.features.as_ref().map(Vec::len), Some(2));
+    }
+
+    #[test]
+    fn a_guild_without_settings_reports_none() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({"user": {"id": "1"}, "guilds": [{"id": "5", "name": "Bare"}]}))
+            .unwrap();
+        let snapshot = state.snapshot();
+        let guild = snapshot.guilds.get("5").unwrap();
+        assert_eq!(guild.verification_level, None);
+        assert_eq!(guild.afk_timeout, None);
+        assert_eq!(guild.features, None);
     }
 
     #[test]

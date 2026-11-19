@@ -184,6 +184,10 @@ public protocol DiscordClientService: Sendable {
     func guildTemplates(guild: Snowflake) async throws -> [GuildTemplate]
     /// Create a guild from a template. Returns the new guild's id.
     func createGuildFromTemplate(code: String, name: String, icon: String?) async throws -> Snowflake
+    /// The server settings the account already knows, or nil for a guild it has never seen.
+    func guildSettings(guild: Snowflake) async -> GuildSettings?
+    /// Update only the supplied server settings and return the folded result.
+    func modifyGuild(guild: Snowflake, patch: GuildSettingsPatch) async throws -> GuildSettings
     /// The guild's discovery metadata, or nil when the guild is not discoverable.
     func guildDiscovery(guild: Snowflake) async throws -> GuildDiscovery?
     /// The discovery categories the guild is listed under.
@@ -531,6 +535,8 @@ public extension DiscordClientService {
     func guildTemplate(code: String) async throws -> GuildTemplate { throw MessageSearchError.notImplemented }
     func guildTemplates(guild: Snowflake) async throws -> [GuildTemplate] { throw MessageSearchError.notImplemented }
     func createGuildFromTemplate(code: String, name: String, icon: String?) async throws -> Snowflake { throw MessageSearchError.notImplemented }
+    func guildSettings(guild: Snowflake) async -> GuildSettings? { nil }
+    func modifyGuild(guild: Snowflake, patch: GuildSettingsPatch) async throws -> GuildSettings { throw MessageSearchError.notImplemented }
     func guildDiscoveryCategories(guild: Snowflake) async throws -> [DiscoveryCategory] { throw MessageSearchError.notImplemented }
     func discoveryGuilds(category: Snowflake, offset: Int?, limit: Int?) async throws -> [DiscoveryGuild] { throw MessageSearchError.notImplemented }
     func guildDiscoveryValid(guild: Snowflake) async throws -> Bool { throw MessageSearchError.notImplemented }

@@ -1358,6 +1358,116 @@ pub struct ChannelMuteConfig {
     pub end_time: Option<String>,
 }
 
+/// One server-settings update. Only the supplied fields change, so a `None` field is
+/// absent from the body. The image and channel fields are doubly optional: the outer
+/// `None` leaves the setting alone, `Some(None)` clears it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GuildPatch {
+    pub name: Option<String>,
+    /// A base64 data URI.
+    pub icon: Option<Option<String>>,
+    pub banner: Option<Option<String>>,
+    pub splash: Option<Option<String>>,
+    pub description: Option<Option<String>>,
+    /// 0 none, 1 low, 2 medium, 3 high, 4 highest.
+    pub verification_level: Option<u8>,
+    /// 0 all messages, 1 only mentions.
+    pub default_message_notifications: Option<u8>,
+    /// 0 disabled, 1 members without roles, 2 all members.
+    pub explicit_content_filter: Option<u8>,
+    pub afk_channel_id: Option<Option<u64>>,
+    /// Seconds of inactivity; Discord accepts only its five presets.
+    pub afk_timeout: Option<u32>,
+    pub system_channel_id: Option<Option<u64>>,
+    /// Bit 0 suppresses join notifications, bit 1 boost notifications.
+    pub system_channel_flags: Option<u8>,
+    /// 0 none, 1 elevated.
+    pub mfa_level: Option<u8>,
+    pub preferred_locale: Option<String>,
+}
+
+/// Discord's five AFK timeouts, in seconds.
+pub const AFK_TIMEOUTS: [u32; 5] = [60, 300, 900, 1800, 3600];
+/// Discord's ceiling for a server description.
+pub const MAX_GUILD_DESCRIPTION: usize = 300;
+
+impl GuildPatch {
+    /// Validate the patch and build the PATCH body.
+    pub fn body(&self) -> Result<serde_json::Value, Error> {
+        let mut fields = serde_json::Map::new();
+        if let Some(name) = &self.name {
+            if !(2..=100).contains(&name.chars().count()) || name.chars().any(char::is_control) {
+                return Err(Error::InvalidName);
+            }
+            fields.insert("name".into(), name.clone().into());
+        }
+        for (key, value) in [
+            ("icon", &self.icon),
+            ("banner", &self.banner),
+            ("splash", &self.splash),
+        ] {
+            if let Some(value) = value {
+                if let Some(data) = value {
+                    validate_avatar_data(data)?;
+                }
+                fields.insert(key.into(), value.clone().into());
+            }
+        }
+        if let Some(description) = &self.description {
+            if let Some(text) = description
+                && (text.chars().count() > MAX_GUILD_DESCRIPTION
+                    || text.chars().any(|c| c.is_control() && c != '\n'))
+            {
+                return Err(Error::InvalidGuildSettings);
+            }
+            fields.insert("description".into(), description.clone().into());
+        }
+        for (key, value, ceiling) in [
+            ("verification_level", self.verification_level, 4),
+            (
+                "default_message_notifications",
+                self.default_message_notifications,
+                1,
+            ),
+            ("explicit_content_filter", self.explicit_content_filter, 2),
+            ("system_channel_flags", self.system_channel_flags, 3),
+            ("mfa_level", self.mfa_level, 1),
+        ] {
+            if let Some(value) = value {
+                if value > ceiling {
+                    return Err(Error::InvalidGuildSettings);
+                }
+                fields.insert(key.into(), value.into());
+            }
+        }
+        if let Some(timeout) = self.afk_timeout {
+            if !AFK_TIMEOUTS.contains(&timeout) {
+                return Err(Error::InvalidGuildSettings);
+            }
+            fields.insert("afk_timeout".into(), timeout.into());
+        }
+        for (key, value) in [
+            ("afk_channel_id", &self.afk_channel_id),
+            ("system_channel_id", &self.system_channel_id),
+        ] {
+            if let Some(value) = value {
+                if let Some(id) = value {
+                    validate_id(*id)?;
+                }
+                fields.insert(key.into(), value.map(|id| id.to_string()).into());
+            }
+        }
+        if let Some(locale) = &self.preferred_locale {
+            validate_locale(locale)?;
+            fields.insert("preferred_locale".into(), locale.clone().into());
+        }
+        if fields.is_empty() {
+            return Err(Error::InvalidGuildSettings);
+        }
+        Ok(serde_json::Value::Object(fields))
+    }
+}
+
 /// One account settings update. Only the supplied fields change.
 #[derive(Debug, Clone, Default)]
 pub struct UserSettingsPatch {
@@ -3257,6 +3367,24 @@ impl HttpClient {
             "PATCH",
             format!("/channels/{channel}"),
             Some(serde_json::Value::Object(body).to_string().into_bytes()),
+        )
+        .await
+    }
+
+    /// Update one server's settings. Discord answers with the whole guild, so the raw
+    /// body is returned and folded through `GUILD_UPDATE` rather than through the
+    /// narrow `pc_model::Guild`.
+    pub async fn modify_guild(
+        &self,
+        guild: u64,
+        patch: GuildPatch,
+    ) -> Result<serde_json::Value, Error> {
+        validate_id(guild)?;
+        let body = patch.body()?;
+        self.request(
+            "PATCH",
+            format!("/guilds/{guild}"),
+            Some(body.to_string().into_bytes()),
         )
         .await
     }
@@ -8669,6 +8797,201 @@ mod protection_tests {
         assert_eq!(log.audit_log_entries[1].changes[0].key, "topic");
     }
 
+    #[tokio::test]
+    async fn guild_patch_carries_every_supplied_setting() {
+        let (client, fake) = client(vec![response(200, json!({"id":"5","name":"Renamed"}), &[])]);
+        let value = client
+            .modify_guild(
+                5,
+                GuildPatch {
+                    name: Some("Renamed".into()),
+                    icon: Some(Some("data:image/png;base64,AAA".into())),
+                    banner: Some(None),
+                    splash: Some(None),
+                    description: Some(Some("A place".into())),
+                    verification_level: Some(2),
+                    default_message_notifications: Some(1),
+                    explicit_content_filter: Some(2),
+                    afk_channel_id: Some(Some(7)),
+                    afk_timeout: Some(300),
+                    system_channel_id: Some(None),
+                    system_channel_flags: Some(3),
+                    mfa_level: Some(1),
+                    preferred_locale: Some("en-GB".into()),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(value["name"], json!("Renamed"));
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests[0].1.method, "PATCH");
+        assert_eq!(requests[0].1.url, "https://discord.com/api/v9/guilds/5");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].1.body.as_ref().unwrap())
+                .unwrap(),
+            json!({
+                "name": "Renamed",
+                "icon": "data:image/png;base64,AAA",
+                "banner": null,
+                "splash": null,
+                "description": "A place",
+                "verification_level": 2,
+                "default_message_notifications": 1,
+                "explicit_content_filter": 2,
+                "afk_channel_id": "7",
+                "afk_timeout": 300,
+                "system_channel_id": null,
+                "system_channel_flags": 3,
+                "mfa_level": 1,
+                "preferred_locale": "en-GB"
+            })
+        );
+    }
+    #[tokio::test]
+    async fn guild_patch_omits_every_absent_setting() {
+        let (client, fake) = client(vec![response(200, json!({"id":"5"}), &[])]);
+        client
+            .modify_guild(
+                5,
+                GuildPatch {
+                    name: Some("Only".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].1.body.as_ref().unwrap())
+                .unwrap(),
+            json!({"name": "Only"})
+        );
+    }
+    #[tokio::test]
+    async fn guild_patch_rejections_never_reach_the_transport() {
+        let (client, fake) = client(vec![]);
+        let rejected = [
+            // An empty patch changes nothing.
+            GuildPatch::default(),
+            // A name is 2 to 100 characters.
+            GuildPatch {
+                name: Some("x".into()),
+                ..Default::default()
+            },
+            GuildPatch {
+                name: Some("x".repeat(101)),
+                ..Default::default()
+            },
+            GuildPatch {
+                name: Some("tab\there".into()),
+                ..Default::default()
+            },
+            // An image must be a data URI.
+            GuildPatch {
+                icon: Some(Some("https://example.com/a.png".into())),
+                ..Default::default()
+            },
+            // A description is at most 300 characters.
+            GuildPatch {
+                description: Some(Some("x".repeat(MAX_GUILD_DESCRIPTION + 1))),
+                ..Default::default()
+            },
+            GuildPatch {
+                description: Some(Some("bell\u{7}".into())),
+                ..Default::default()
+            },
+            // Each level has its own ceiling.
+            GuildPatch {
+                verification_level: Some(5),
+                ..Default::default()
+            },
+            GuildPatch {
+                default_message_notifications: Some(2),
+                ..Default::default()
+            },
+            GuildPatch {
+                explicit_content_filter: Some(3),
+                ..Default::default()
+            },
+            GuildPatch {
+                system_channel_flags: Some(4),
+                ..Default::default()
+            },
+            GuildPatch {
+                mfa_level: Some(2),
+                ..Default::default()
+            },
+            // Only Discord's five AFK timeouts are accepted.
+            GuildPatch {
+                afk_timeout: Some(120),
+                ..Default::default()
+            },
+            // A channel id of zero is not a channel.
+            GuildPatch {
+                afk_channel_id: Some(Some(0)),
+                ..Default::default()
+            },
+            GuildPatch {
+                system_channel_id: Some(Some(0)),
+                ..Default::default()
+            },
+            // A locale is a language tag.
+            GuildPatch {
+                preferred_locale: Some(String::new()),
+                ..Default::default()
+            },
+            GuildPatch {
+                preferred_locale: Some("en GB".into()),
+                ..Default::default()
+            },
+        ];
+        for patch in rejected {
+            assert!(matches!(
+                client.modify_guild(5, patch).await,
+                Err(Error::InvalidName)
+                    | Err(Error::InvalidGuildSettings)
+                    | Err(Error::InvalidImage)
+                    | Err(Error::InvalidId)
+                    | Err(Error::InvalidProfile)
+            ));
+        }
+        // A zero guild is rejected before the body is even built.
+        assert!(matches!(
+            client
+                .modify_guild(
+                    0,
+                    GuildPatch {
+                        name: Some("Fine".into()),
+                        ..Default::default()
+                    }
+                )
+                .await,
+            Err(Error::InvalidId)
+        ));
+        assert!(fake.requests.lock().unwrap().is_empty());
+    }
+    #[tokio::test]
+    async fn guild_patch_accepts_every_afk_timeout_preset() {
+        for timeout in AFK_TIMEOUTS {
+            let (client, fake) = client(vec![response(200, json!({"id":"5"}), &[])]);
+            client
+                .modify_guild(
+                    5,
+                    GuildPatch {
+                        afk_timeout: Some(timeout),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+            let requests = fake.requests.lock().unwrap();
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(requests[0].1.body.as_ref().unwrap())
+                    .unwrap(),
+                json!({"afk_timeout": timeout})
+            );
+        }
+    }
     #[tokio::test]
     async fn channel_edit_create_and_delete_validate_and_use_expected_routes() {
         let channel = |name: &str| json!({"id":"10","type":0,"name":name,"guild_id":"5","topic":"topic","position":2});

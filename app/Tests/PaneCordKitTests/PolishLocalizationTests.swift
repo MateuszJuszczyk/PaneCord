@@ -119,6 +119,8 @@ struct LocalizationCatalog {
             "members.list.sectionOnline",
             "members.list.sectionOffline",
             "profile.serverFallback",
+            "members.settings.banner",
+            "members.settings.moderationSection",
         ],
         sampleKey: "settings.common.save",
         sampleValue: "Speichern"
