@@ -1279,6 +1279,7 @@
 "members.requests.loading" = "Wczytywanie próśb o dołączenie…";
 "members.requests.empty" = "Brak próśb w tym stanie.";
 "members.requests.tryAgain" = "Spróbuj ponownie";
+"members.requests.loadMore" = "Wczytaj więcej";
 "members.requests.statusField" = "Stan";
 "members.requests.status.submitted" = "Oczekujące";
 "members.requests.status.approved" = "Zaakceptowane";

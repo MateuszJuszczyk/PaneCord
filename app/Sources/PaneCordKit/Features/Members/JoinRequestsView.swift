@@ -47,6 +47,19 @@ struct JoinRequestsView: View {
                     }
                 }
                 .frame(height: 340)
+                if model.hasMoreJoinRequests(guild: guild, status: status) {
+                    Button {
+                        Task { await model.loadMoreJoinRequests(guild: guild, status: status) }
+                    } label: {
+                        if model.isLoadingMoreJoinRequests {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Text(LocalizedString.string("members.requests.loadMore"))
+                        }
+                    }
+                    .controlSize(.small)
+                    .disabled(model.isLoadingMoreJoinRequests)
+                }
                 if let error = model.joinRequestError {
                     HStack(spacing: 8) {
                         Text(error).font(.caption).foregroundStyle(.secondary)

@@ -1282,6 +1282,7 @@
 "members.requests.loading" = "Beitrittsanfragen werden geladen…";
 "members.requests.empty" = "Keine Anfragen in diesem Zustand.";
 "members.requests.tryAgain" = "Erneut versuchen";
+"members.requests.loadMore" = "Mehr laden";
 "members.requests.statusField" = "Status";
 "members.requests.status.submitted" = "Wartend";
 "members.requests.status.approved" = "Angenommen";

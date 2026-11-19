@@ -1282,6 +1282,7 @@
 "members.requests.loading" = "Loading join requests…";
 "members.requests.empty" = "No requests in this state.";
 "members.requests.tryAgain" = "Try Again";
+"members.requests.loadMore" = "Load More";
 "members.requests.statusField" = "Status";
 "members.requests.status.submitted" = "Waiting";
 "members.requests.status.approved" = "Approved";

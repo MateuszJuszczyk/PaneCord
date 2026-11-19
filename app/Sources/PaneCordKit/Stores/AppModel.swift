@@ -136,6 +136,10 @@ public final class AppModel {
     public private(set) var joinRequestError: String?
     /// Whether a join-request read or decision is in flight.
     public private(set) var isLoadingJoinRequests = false
+    /// Whether a further join-request page is in flight.
+    public private(set) var isLoadingMoreJoinRequests = false
+    /// Statuses whose last page came back short, so there is nothing more to read.
+    public private(set) var exhaustedJoinRequests: [Snowflake: [JoinRequestStatus: Bool]] = [:]
     /// Membership screening forms per guild, as last read or confirmed by a save.
     public private(set) var screeningByGuild: [Snowflake: MembershipScreening] = [:]
     /// The last screening failure, cleared by the next success.
@@ -1484,8 +1488,42 @@ public final class AppModel {
         defer { isLoadingJoinRequests = false }
         do {
             let page = try await service.guildJoinRequests(guild: guild, status: status,
-                                                           limit: nil, after: nil)
+                                                           limit: Self.joinRequestPageSize, after: nil)
             joinRequestsByGuild[guild, default: [:]][status] = page
+            exhaustedJoinRequests[guild, default: [:]][status] = page.count < Int(Self.joinRequestPageSize)
+            joinRequestError = nil
+        } catch {
+            joinRequestError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// The page size the sheet asks for. The core caps a page at 100, so this stays well
+    /// inside it and keeps the first read cheap.
+    static let joinRequestPageSize: UInt32 = 25
+
+    /// Whether a further page exists for this status. A status that was never read reports
+    /// false, so the sheet does not offer Load More before the first read.
+    public func hasMoreJoinRequests(guild: Snowflake, status: JoinRequestStatus) -> Bool {
+        guard joinRequestsByGuild[guild]?[status] != nil else { return false }
+        return exhaustedJoinRequests[guild]?[status] != true
+    }
+
+    /// Reads the next page for one status and appends it, using the last cached request id
+    /// as the cursor. A page that adds nothing marks the status exhausted, so a server that
+    /// ignores the cursor cannot make the button loop forever.
+    public func loadMoreJoinRequests(guild: Snowflake, status: JoinRequestStatus) async {
+        guard guild != 0, !isLoadingMoreJoinRequests,
+              let cached = joinRequestsByGuild[guild]?[status], let last = cached.last else { return }
+        isLoadingMoreJoinRequests = true
+        defer { isLoadingMoreJoinRequests = false }
+        do {
+            let page = try await service.guildJoinRequests(guild: guild, status: status,
+                                                           limit: Self.joinRequestPageSize, after: last.id)
+            let known = Set(cached.map(\.id))
+            let added = page.filter { !known.contains($0.id) }
+            joinRequestsByGuild[guild, default: [:]][status] = cached + added
+            exhaustedJoinRequests[guild, default: [:]][status] =
+                page.count < Int(Self.joinRequestPageSize) || added.isEmpty
             joinRequestError = nil
         } catch {
             joinRequestError = ServiceErrorMessage.text(error)
