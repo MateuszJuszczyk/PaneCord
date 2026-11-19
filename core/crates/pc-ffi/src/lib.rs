@@ -1673,6 +1673,44 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// Every application the client can launch as an embedded activity.
+    pub async fn detectable_applications(
+        &self,
+    ) -> Result<Vec<DetectableApplicationView>, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.detectable_applications()
+                .await
+                .map(|apps| {
+                    apps.into_iter()
+                        .map(project_detectable_application)
+                        .collect()
+                })
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Create the invite that launches one embedded activity in a channel.
+    pub async fn create_activity_invite(
+        &self,
+        channel: u64,
+        application: u64,
+        max_age: u32,
+        max_uses: u32,
+    ) -> Result<ActivityInviteView, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.create_activity_invite(channel, application, max_age, max_uses)
+                .await
+                .map(project_activity_invite)
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     pub async fn read_channel_notifications(
         &self,
         guild: u64,
@@ -4497,6 +4535,46 @@ fn project_authorized_application(
         description: value.description,
         scopes: value.scopes,
         is_bot: value.bot.is_some(),
+    }
+}
+
+/// One application the client can launch as an embedded activity.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct DetectableApplicationView {
+    pub id: u64,
+    pub name: String,
+    /// The icon hash, not a URL.
+    pub icon: Option<String>,
+    pub description: String,
+    pub summary: String,
+    pub bot_public: bool,
+}
+
+/// The invite that launches an embedded activity. Discord echoes the application
+/// back as a partial object, so the id is absent when it omits that echo.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ActivityInviteView {
+    pub code: String,
+    pub application_id: Option<u64>,
+}
+
+fn project_detectable_application(
+    value: pc_http::DetectableApplication,
+) -> DetectableApplicationView {
+    DetectableApplicationView {
+        id: value.id.0,
+        name: value.name,
+        icon: value.icon,
+        description: value.description,
+        summary: value.summary,
+        bot_public: value.bot_public,
+    }
+}
+
+fn project_activity_invite(value: pc_http::ActivityInvite) -> ActivityInviteView {
+    ActivityInviteView {
+        application_id: value.target_application_id(),
+        code: value.code,
     }
 }
 
@@ -9055,6 +9133,108 @@ mod tests {
             "https://discord.com/api/v9/oauth2/tokens/42"
         );
         assert_eq!(requests[0].body, None);
+    }
+
+    const DETECTABLE_APP: &str = r#"{"id":"42","name":"Watch Together","icon":"hash","description":"Watch videos together","summary":"","bot_public":true}"#;
+    const ACTIVITY_INVITE: &str = r#"{"code":"activity-code","type":2,"target_type":2,"target_application":{"id":"42","name":"Watch Together"}}"#;
+    struct ActivityHttp {
+        requests: std::sync::Mutex<Vec<HttpRequest>>,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for ActivityHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            let body = match request.url.as_str() {
+                url if url.ends_with("/applications/detectable") => format!("[{DETECTABLE_APP}]"),
+                url if url.ends_with("/channels/10/invites") => ACTIVITY_INVITE.to_string(),
+                _ => "{}".to_string(),
+            };
+            self.requests.lock().unwrap().push(request);
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: body.into_bytes(),
+            })
+        }
+    }
+    fn activity_client() -> (Arc<PaneClient>, Arc<ActivityHttp>) {
+        let http = Arc::new(ActivityHttp {
+            requests: std::sync::Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        (client, http)
+    }
+    #[tokio::test]
+    async fn activities_project_the_detectable_list_and_the_created_invite() {
+        let (client, http) = activity_client();
+        let apps = client.detectable_applications().await.unwrap();
+        assert_eq!(
+            apps,
+            vec![DetectableApplicationView {
+                id: 42,
+                name: "Watch Together".into(),
+                icon: Some("hash".into()),
+                description: "Watch videos together".into(),
+                summary: "".into(),
+                bot_public: true,
+            }]
+        );
+        let invite = client
+            .create_activity_invite(10, 42, 3600, 5)
+            .await
+            .unwrap();
+        assert_eq!(
+            invite,
+            ActivityInviteView {
+                code: "activity-code".into(),
+                application_id: Some(42),
+            }
+        );
+        assert!(matches!(
+            client.create_activity_invite(0, 42, 3600, 5).await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        assert!(matches!(
+            client.create_activity_invite(10, 42, 604_801, 5).await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(
+            requests.len(),
+            2,
+            "rejected input never reaches the transport"
+        );
+        assert_eq!(requests[0].method, "GET");
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/applications/detectable"
+        );
+        assert_eq!(requests[0].body, None);
+        assert_eq!(requests[1].method, "POST");
+        assert_eq!(
+            requests[1].url,
+            "https://discord.com/api/v9/channels/10/invites"
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[1].body.as_ref().unwrap())
+                .unwrap(),
+            serde_json::json!({
+                "max_age":3600,
+                "max_uses":5,
+                "target_type":2,
+                "target_application_id":"42"
+            })
+        );
     }
 
     const SCHEDULED_EVENT: &str = r#"{"id":"7","guild_id":"5","channel_id":"3","creator_id":"1","name":"Launch","description":"Bring snacks","scheduled_start_time":"2026-05-01T18:00:00Z","scheduled_end_time":"2026-05-01T20:00:00Z","privacy_level":2,"status":1,"entity_type":2,"user_count":4,"image":"abc"}"#;
