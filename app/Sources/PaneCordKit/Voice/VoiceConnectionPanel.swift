@@ -53,7 +53,7 @@ struct VoiceConnectionPanel: View {
                     }
                     VStack(alignment: .leading, spacing: 6) {
                         CameraSection(camera: camera, voice: voice)
-                        ScreenSection(screen: screen)
+                        ScreenSection(screen: screen, voice: voice)
                     }
                 }
                 if let error = voice.error {
@@ -69,12 +69,12 @@ struct VoiceConnectionPanel: View {
             .onChange(of: voice.isActive) { _, active in
                 if !active {
                     Task { await voice.setCameraEnabled(false) }
-                    screen.stop()
+                    Task { await voice.setScreenEnabled(false) }
                 }
             }
             .onDisappear {
                 Task { await voice.setCameraEnabled(false) }
-                screen.stop()
+                Task { await voice.setScreenEnabled(false) }
             }
         }
     }
@@ -162,10 +162,12 @@ private struct CameraSection: View {
 }
 
 /// Screen-share toggle and local preview, shaped like the camera row above it so the two read as
-/// one group. The preview is local only: no frame is encoded or sent, because the core has no
-/// video transport yet. The section only exists inside a live call, so "no call" is structural.
+/// one group. The toggle drives the call's screen send path: frames are encoded and sent while the
+/// screen is shared, and Discord is told the screen is on. Other people's shares are shown as
+/// video tiles. The section only exists inside a live call, so "no call" is structural.
 private struct ScreenSection: View {
     let screen: ScreenCapture
+    let voice: VoiceController
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -198,7 +200,7 @@ private struct ScreenSection: View {
         case .requestingPermission: "Waiting for screen recording permission"
         case .denied: "Screen recording is not allowed. Allow PaneCord in System Settings, then relaunch."
         case .noSource: "No screen or window to share."
-        case .running: "Screen is not sent yet"
+        case .running: LocalizedString.string("voice.screen.sent")
         case .failed(let message): message
         }
     }
@@ -221,7 +223,11 @@ private struct ScreenSection: View {
     }
 
     private func toggle() {
-        if screen.isRunning { screen.stop() } else { Task { await screen.start() } }
+        if screen.isRunning {
+            Task { await voice.setScreenEnabled(false) }
+        } else {
+            Task { await voice.setScreenEnabled(true, screen: screen) }
+        }
     }
 }
 

@@ -69,6 +69,9 @@ struct State {
     video_receive: Option<VideoReceiver>,
     muted: bool,
     deafened: bool,
+    /// Whether the screen is being shared. It rides the same voice state update as
+    /// the mute flags, so a mute change has to carry the current value forward.
+    streaming: bool,
     error: Option<String>,
     task: Option<tokio::task::JoinHandle<()>>,
 }
@@ -162,6 +165,8 @@ impl VoiceCoordinator {
         s.video = None;
         s.video_transport = None;
         s.video_receive = None;
+        // A new call starts with no screen share, whatever the last one was doing.
+        s.streaming = false;
         s.error = None;
     }
     pub(crate) fn reset(&self) {
@@ -346,12 +351,14 @@ fn command(
     channel: Option<u64>,
     muted: bool,
     deafened: bool,
+    self_stream: bool,
 ) -> pc_gateway::VoiceCommand {
     pc_gateway::VoiceCommand {
         guild_id: guild.and_then(NonZeroU64::new),
         channel_id: channel.and_then(NonZeroU64::new),
         self_mute: muted,
         self_deaf: deafened,
+        self_stream,
     }
 }
 /// Resolve the call a channel id names: the guild it belongs to, or `None` for a
@@ -406,9 +413,16 @@ impl PaneClient {
         // A call is active when it names a channel; a direct-message call has no guild.
         let previous = state.channel.map(|active| (state.guild, active));
         if let Some((old_guild, _)) = previous.filter(|(old_guild, _)| *old_guild != guild) {
-            batch.push(command(old_guild, None, state.muted, state.deafened));
+            batch.push(command(old_guild, None, state.muted, state.deafened, false));
         }
-        batch.push(command(guild, Some(channel), state.muted, state.deafened));
+        // A call starts with no screen share, whatever the previous one was doing.
+        batch.push(command(
+            guild,
+            Some(channel),
+            state.muted,
+            state.deafened,
+            false,
+        ));
         let permit = session
             .voice_commands
             .try_reserve()
@@ -447,6 +461,7 @@ impl PaneClient {
                 None,
                 snapshot.muted,
                 snapshot.deafened,
+                false,
             )]);
         }
         self.voice.reset_if_generation(generation);
@@ -462,7 +477,13 @@ impl PaneClient {
         if let Some((guild, channel, _)) = s.target {
             session
                 .voice_commands
-                .try_send(vec![command(guild, Some(channel), muted, deafened)])
+                .try_send(vec![command(
+                    guild,
+                    Some(channel),
+                    muted,
+                    deafened,
+                    s.streaming,
+                )])
                 .map_err(|_| invalid("Voice command queue unavailable"))?;
         }
         if s.deafened
@@ -476,6 +497,31 @@ impl PaneClient {
         if let Some(runtime) = &mut s.runtime {
             runtime.mute(muted || deafened);
         }
+        Ok(())
+    }
+    /// Tell Discord whether the screen is being shared. The flag rides the same
+    /// voice state update as the mute flags, so it is sent only while a call is
+    /// active and is carried forward by every later mute change.
+    pub fn set_self_stream(&self, self_stream: bool) -> Result<(), CoreError> {
+        let lifecycle = self.lifecycle.lock().unwrap();
+        let session = lifecycle
+            .session
+            .as_ref()
+            .ok_or_else(|| invalid("Gateway is not running"))?;
+        let mut s = self.voice.state.lock().unwrap();
+        if let Some((guild, channel, _)) = s.target {
+            session
+                .voice_commands
+                .try_send(vec![command(
+                    guild,
+                    Some(channel),
+                    s.muted,
+                    s.deafened,
+                    self_stream,
+                )])
+                .map_err(|_| invalid("Voice command queue unavailable"))?;
+        }
+        s.streaming = self_stream;
         Ok(())
     }
     pub fn voice_snapshot(&self) -> VoiceSnapshot {
@@ -713,6 +759,28 @@ mod tests {
             assert_eq!(batch[0].guild_id, None);
             assert_eq!(batch[0].channel_id, None);
             assert_eq!(client.voice_snapshot().phase, "idle");
+            client.voice.reset();
+        });
+    }
+    #[test]
+    fn the_stream_flag_rides_the_voice_state_update_and_survives_a_mute_change() {
+        rt().block_on(async {
+            let (client, mut commands) = client_with_session();
+            client.join_voice(1, 2).unwrap();
+            commands.try_recv().unwrap();
+            client.set_self_stream(true).unwrap();
+            let batch = commands.try_recv().unwrap();
+            assert_eq!(batch.len(), 1);
+            assert!(batch[0].self_stream);
+            assert!(!batch[0].self_mute);
+            // A mute change carries the screen flag forward instead of clearing it.
+            client.set_voice_controls(true, false).unwrap();
+            let batch = commands.try_recv().unwrap();
+            assert!(batch[0].self_mute);
+            assert!(batch[0].self_stream);
+            client.set_self_stream(false).unwrap();
+            let batch = commands.try_recv().unwrap();
+            assert!(!batch[0].self_stream);
             client.voice.reset();
         });
     }

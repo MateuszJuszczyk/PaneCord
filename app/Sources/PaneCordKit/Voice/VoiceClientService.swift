@@ -26,6 +26,9 @@ protocol VoiceClientService: Sendable {
     func submitVideoFrame(generation: UInt64, frame: Data) async throws -> UInt32
     /// Tells Discord whether the camera is on, so the roster shows the truth.
     func setSelfVideo(guild: UInt64, selfVideo: Bool) async throws
+    /// Tells Discord whether the screen is being shared. The flag rides the same voice state
+    /// update as the mute flags, so it names no guild.
+    func setSelfStream(selfStream: Bool) async throws
 }
 
 extension VoiceClientService {
@@ -35,6 +38,8 @@ extension VoiceClientService {
     func submitVideoFrame(generation: UInt64, frame: Data) async throws -> UInt32 { 0 }
     /// Services without video signalling report success without telling Discord.
     func setSelfVideo(guild: UInt64, selfVideo: Bool) async throws {}
+    /// Services without screen signalling report success without telling Discord.
+    func setSelfStream(selfStream: Bool) async throws {}
 }
 
 extension CoreDiscordClient: VoiceClientService {
@@ -63,5 +68,8 @@ extension CoreDiscordClient: VoiceClientService {
     }
     func setSelfVideo(guild: UInt64, selfVideo: Bool) async throws {
         try await client.setSelfVideo(guild: guild, selfVideo: selfVideo)
+    }
+    func setSelfStream(selfStream: Bool) async throws {
+        try client.setSelfStream(selfStream: selfStream)
     }
 }

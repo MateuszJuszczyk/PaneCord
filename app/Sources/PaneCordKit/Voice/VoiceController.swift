@@ -18,17 +18,29 @@ import Observation
 }
 extension VoiceAudioEngine: VoiceAudioDevice {}
 
-/// The camera the video send path drives. `CameraCapture` is the real one.
-@MainActor protocol VideoFrameSource: AnyObject {
+/// What a video send path needs from a capture source: whether it is running, the frame callback
+/// and the start/stop pair. The camera and the screen both provide it.
+@MainActor protocol VideoSendSource: AnyObject {
     var isRunning: Bool { get }
-    /// The capture size the source delivers. The video path sets it to the encoder's size.
-    var preset: AVCaptureSession.Preset { get set }
     /// Receives every captured frame with its presentation timestamp, on the capture queue.
     var onFrame: (@Sendable (CVPixelBuffer, CMTime) -> Void)? { get set }
     func start() async
     func stop()
 }
+
+/// The camera the video send path drives. `CameraCapture` is the real one.
+@MainActor protocol VideoFrameSource: VideoSendSource {
+    /// The capture size the source delivers. The video path sets it to the encoder's size.
+    var preset: AVCaptureSession.Preset { get set }
+}
 extension CameraCapture: VideoFrameSource {}
+
+/// The screen the screen send path drives. `ScreenCapture` is the real one.
+@MainActor protocol ScreenFrameSource: VideoSendSource {
+    /// The size the stream delivers. The screen path sets it to the encoder's size.
+    var captureSize: (width: Int, height: Int)? { get set }
+}
+extension ScreenCapture: ScreenFrameSource {}
 
 /// The encoder the video send path drives. `VideoEncoder` is the real one.
 protocol VideoFrameEncoding: AnyObject, Sendable {
@@ -38,6 +50,131 @@ protocol VideoFrameEncoding: AnyObject, Sendable {
     func encode(_ buffer: CVPixelBuffer, at timestamp: CMTime)
 }
 extension VideoEncoder: VideoFrameEncoding {}
+
+/// One video send path: the capture source, the encoder, the send loop and the flag Discord shows.
+/// The camera and the screen each own one, so a failure in one cannot stop the other. The pacing,
+/// the encoder and the send loop are shared; only the profile differs.
+@MainActor
+final class VideoSendPath {
+    /// What the path sends and what it says when a step fails.
+    struct Profile {
+        let configuration: VideoEncoderConfiguration
+        let encoderFailure: String
+        let captureFailure: String
+        let flagFailure: String
+        let sendFailure: String
+    }
+
+    /// Called when the path stops itself because a step failed. Set by the owner after init.
+    var onFailure: (@MainActor (String) -> Void)?
+
+    private let profile: Profile
+    private let makeEncoder: @Sendable (@escaping @Sendable (VideoEncodedFrame) -> Void) -> any VideoFrameEncoding
+    private var source: (any VideoSendSource)?
+    private var encoder: (any VideoFrameEncoding)?
+    private var continuation: AsyncStream<VideoEncodedFrame>.Continuation?
+    private var task: Task<Void, Never>?
+    private var ticket: UUID?
+    private var generation: UInt64?
+    private var flag: (@Sendable (Bool) async throws -> Void)?
+    /// Whether the flag was set for this run, so a stop never clears a flag it did not set.
+    private var flagSet = false
+
+    init(profile: Profile,
+         makeEncoder: @escaping @Sendable (@escaping @Sendable (VideoEncodedFrame) -> Void) -> any VideoFrameEncoding) {
+        self.profile = profile
+        self.makeEncoder = makeEncoder
+    }
+
+    /// Whether a path is running for a call.
+    var isRunning: Bool { generation != nil }
+
+    /// Starts the path for a live call: the encoder, the source, the flag and the send loop. A
+    /// step that fails stops the path and reports the reason once.
+    func start(source: any VideoSendSource,
+               generation: UInt64,
+               ticket: UUID,
+               send: @escaping @Sendable (UInt64, Data) async throws -> UInt32,
+               flag: @escaping @Sendable (Bool) async throws -> Void) async {
+        let configuration = profile.configuration
+        let gate = VideoFrameGate(frameRate: configuration.frameRate)
+        let (frames, continuation) = AsyncStream<VideoEncodedFrame>.makeStream(bufferingPolicy: .bufferingNewest(4))
+        let encoder = makeEncoder { continuation.yield($0) }
+        self.source = source
+        self.encoder = encoder
+        self.continuation = continuation
+        self.ticket = ticket
+        self.generation = generation
+        self.flag = flag
+        guard encoder.start(configuration) == nil, encoder.isRunning else {
+            stop(clearFlag: false)
+            onFailure?(profile.encoderFailure)
+            return
+        }
+        // Runs on the capture queue: pacing and the encode hop must not block it.
+        source.onFrame = { buffer, timestamp in
+            guard gate.admits(timestamp) else { return }
+            encoder.encode(buffer, at: timestamp)
+        }
+        await source.start()
+        guard source.isRunning, self.ticket == ticket else {
+            stop(clearFlag: false)
+            onFailure?(profile.captureFailure)
+            return
+        }
+        do {
+            try await flag(true)
+        } catch {
+            guard self.ticket == ticket else { return }
+            stop(clearFlag: false)
+            onFailure?(profile.flagFailure)
+            return
+        }
+        guard self.ticket == ticket else { stop(); return }
+        flagSet = true
+        task = Task { [weak self] in
+            for await frame in frames {
+                guard !Task.isCancelled else { return }
+                await self?.send(frame, generation: generation, ticket: ticket, send: send)
+            }
+        }
+    }
+
+    /// Stops the path: the send loop, capture, the encoder and the flag Discord shows. Safe to
+    /// call when nothing is running. `clearFlag` is false when the flag was never set.
+    func stop(clearFlag: Bool = true) {
+        task?.cancel(); task = nil
+        continuation?.finish(); continuation = nil
+        source?.onFrame = nil
+        source?.stop()
+        source = nil
+        encoder?.stop(); encoder = nil
+        ticket = nil
+        generation = nil
+        let flag = self.flag
+        let clear = clearFlag && flagSet
+        self.flag = nil
+        flagSet = false
+        guard clear, let flag else { return }
+        Task { try? await flag(false) }
+    }
+
+    /// Hands one encoded frame to the core. A failure stops the path and is reported once, so a
+    /// broken transport cannot flood the panel.
+    private func send(_ frame: VideoEncodedFrame,
+                      generation: UInt64,
+                      ticket id: UUID,
+                      send: @Sendable (UInt64, Data) async throws -> UInt32) async {
+        guard self.ticket == id, self.generation == generation else { return }
+        do {
+            _ = try await send(generation, frame.data)
+        } catch {
+            guard self.ticket == id else { return }
+            stop()
+            onFailure?(profile.sendFailure)
+        }
+    }
+}
 
 /// Account-scoped call owner. Capture, playback and delayed results die with the call ticket.
 @MainActor @Observable final class VoiceController {
@@ -63,12 +200,8 @@ extension VideoEncoder: VideoFrameEncoding {}
     @ObservationIgnored private let mixer = VoiceMixer()
     @ObservationIgnored private var userAudio = VoiceUserAudioSettings()
     @ObservationIgnored private var audio: (any VoiceAudioDevice)?
-    @ObservationIgnored private var videoCamera: (any VideoFrameSource)?
-    @ObservationIgnored private var videoEncoder: (any VideoFrameEncoding)?
-    @ObservationIgnored private var videoContinuation: AsyncStream<VideoEncodedFrame>.Continuation?
-    @ObservationIgnored private var videoTask: Task<Void, Never>?
-    @ObservationIgnored private var videoTicket: UUID?
-    @ObservationIgnored private var videoGeneration: UInt64?
+    @ObservationIgnored private let cameraPath: VideoSendPath
+    @ObservationIgnored private let screenPath: VideoSendPath
     /// The generation of the live voice leg, so the video path can address it.
     @ObservationIgnored private var voiceGeneration: UInt64?
     @ObservationIgnored private var deviceHotPlug: (any VoiceDeviceObserving)?
@@ -104,7 +237,12 @@ extension VideoEncoder: VideoFrameEncoding {}
         self.service = service; self.permission = permission; self.makeAudio = makeAudio
         self.makeEncoder = makeEncoder
         self.makeDeviceObserver = makeDeviceObserver; self.defaults = defaults
+        cameraPath = VideoSendPath(profile: Self.cameraProfile, makeEncoder: makeEncoder)
+        screenPath = VideoSendPath(profile: Self.screenProfile, makeEncoder: makeEncoder)
         userAudio = VoiceUserAudioSettings.load(from: defaults)
+        // A failed video step is reported once, whichever path it came from.
+        cameraPath.onFailure = { [weak self] in self?.reportVideoFailure($0) }
+        screenPath.onFailure = { [weak self] in self?.reportVideoFailure($0) }
         // A saved selection re-applies to the running engine; a disconnected call picks it up on start.
         deviceObserver = NotificationCenter.default.addObserver(forName: .voiceDeviceSettingsChanged,
                                                                 object: nil,
@@ -161,7 +299,7 @@ extension VideoEncoder: VideoFrameEncoding {}
                     if state.phase == "connected" || state.phase == "ready" {
                         if audioGeneration != state.generation {
                             // A new voice leg cannot carry the old leg's video.
-                            stopVideo()
+                            cameraPath.stop(); screenPath.stop()
                             audio?.stop(); playbackTask?.cancel()
                             captureContinuation?.finish(); captureTask?.cancel()
                             let generation = state.generation
@@ -196,7 +334,7 @@ extension VideoEncoder: VideoFrameEncoding {}
                         }
                     } else {
                         stopInputMonitoring()
-                        stopVideo()
+                        cameraPath.stop(); screenPath.stop()
                         voiceGeneration = nil
                         audio?.stop(); audio = nil; audioGeneration = nil
                         captureContinuation?.finish(); captureContinuation = nil
@@ -235,7 +373,7 @@ extension VideoEncoder: VideoFrameEncoding {}
         captureContinuation?.finish(); captureContinuation = nil
         captureTask?.cancel(); captureTask = nil
         stopInputMonitoring()
-        stopVideo()
+        cameraPath.stop(); screenPath.stop()
         voiceGeneration = nil
         audio?.stop(); audio = nil; channel = nil; guild = nil; phase = "idle"
         refreshParticipants()
@@ -323,80 +461,39 @@ extension VideoEncoder: VideoFrameEncoding {}
     /// frames and tells Discord the camera is on; turning it off reverses all three. A call that
     /// is not live, or a ticket that changed, refuses to start.
     func setCameraEnabled(_ enabled: Bool, camera: (any VideoFrameSource)? = nil) async {
-        guard enabled else { stopVideo(); return }
+        guard enabled else { cameraPath.stop(); return }
         guard let service, let guild, isActive, let generation = voiceGeneration,
-              videoTicket == nil, let camera else { return }
+              !cameraPath.isRunning, let camera else { return }
         let id = ticket
-        let configuration = Self.videoConfiguration
-        let gate = VideoFrameGate(frameRate: configuration.frameRate)
-        let (frames, continuation) = AsyncStream<VideoEncodedFrame>.makeStream(bufferingPolicy: .bufferingNewest(4))
-        let encoder = makeEncoder { continuation.yield($0) }
-        videoCamera = camera
-        videoEncoder = encoder
-        videoContinuation = continuation
-        videoTicket = id
-        videoGeneration = generation
-        guard encoder.start(configuration) == nil, encoder.isRunning else {
-            stopVideo(clearFlag: false)
-            reportVideoFailure("The camera could not start: the encoder did not open.")
-            return
-        }
         camera.preset = Self.videoPreset
-        // Runs on the capture queue: pacing and the encode hop must not block it.
-        camera.onFrame = { buffer, timestamp in
-            guard gate.admits(timestamp) else { return }
-            encoder.encode(buffer, at: timestamp)
-        }
-        await camera.start()
-        guard camera.isRunning, ticket == id else {
-            stopVideo(clearFlag: false)
-            reportVideoFailure("The camera could not start, so nothing is being sent.")
-            return
-        }
-        do {
-            try await service.setSelfVideo(guild: guild, selfVideo: true)
-        } catch {
-            guard ticket == id else { return }
-            stopVideo(clearFlag: false)
-            reportVideoFailure("The camera could not be turned on for the call.")
-            return
-        }
-        guard ticket == id else { stopVideo(); return }
-        videoTask = Task { [weak self] in
-            for await frame in frames {
-                guard !Task.isCancelled else { return }
-                await self?.sendVideoFrame(frame, generation: generation, ticket: id)
-            }
-        }
+        await cameraPath.start(source: camera, generation: generation, ticket: id,
+                               send: { generation, data in
+                                   try await service.submitVideoFrame(generation: generation, frame: data)
+                               },
+                               flag: { on in
+                                   try await service.setSelfVideo(guild: guild, selfVideo: on)
+                               })
+        guard ticket == id else { cameraPath.stop(); return }
     }
 
-    /// Hands one encoded frame to the core. A failure stops the path and is reported once, so a
-    /// broken transport cannot flood the panel.
-    private func sendVideoFrame(_ frame: VideoEncodedFrame, generation: UInt64, ticket id: UUID) async {
-        guard let service, ticket == id, videoTicket == id, videoGeneration == generation else { return }
-        do {
-            _ = try await service.submitVideoFrame(generation: generation, frame: frame.data)
-        } catch {
-            guard ticket == id, videoTicket == id else { return }
-            stopVideo()
-            reportVideoFailure("The camera stopped: the video frame could not be sent.")
-        }
-    }
-
-    /// Stops the video path: the send loop, capture, the encoder and the flag Discord shows.
-    /// Safe to call when nothing is running. `clearFlag` is false when the flag was never set.
-    private func stopVideo(clearFlag: Bool = true) {
-        let started = videoGeneration != nil
-        videoTask?.cancel(); videoTask = nil
-        videoContinuation?.finish(); videoContinuation = nil
-        videoCamera?.onFrame = nil
-        videoCamera?.stop()
-        videoCamera = nil
-        videoEncoder?.stop(); videoEncoder = nil
-        videoTicket = nil
-        videoGeneration = nil
-        guard clearFlag, started, let service, let guild else { return }
-        Task { try? await service.setSelfVideo(guild: guild, selfVideo: false) }
+    /// Turns the screen share on or off for the live call. Turning it on starts capture, encodes
+    /// the frames and tells Discord the screen is being shared; turning it off reverses all three.
+    /// A call that is not live, or a ticket that changed, refuses to start.
+    func setScreenEnabled(_ enabled: Bool, screen: (any ScreenFrameSource)? = nil) async {
+        guard enabled else { screenPath.stop(); return }
+        guard let service, isActive, let generation = voiceGeneration,
+              !screenPath.isRunning, let screen else { return }
+        let id = ticket
+        let configuration = Self.screenConfiguration
+        screen.captureSize = (width: configuration.width, height: configuration.height)
+        await screenPath.start(source: screen, generation: generation, ticket: id,
+                               send: { generation, data in
+                                   try await service.submitVideoFrame(generation: generation, frame: data)
+                               },
+                               flag: { on in
+                                   try await service.setSelfStream(selfStream: on)
+                               })
+        guard ticket == id else { screenPath.stop(); return }
     }
 
     /// Reports a video failure once. The path is already stopped, so a later failure cannot
@@ -410,12 +507,34 @@ extension VideoEncoder: VideoFrameEncoding {}
         stop(); error = message
     }
 
-    /// The size and rate the video path encodes at. The camera preset matches it, so a captured
+    /// The size and rate the camera path encodes at. The camera preset matches it, so a captured
     /// frame is never scaled before it is encoded.
-    private static let videoConfiguration = VideoEncoderConfiguration(width: 1280,
-                                                                     height: 720,
-                                                                     frameRate: 30,
-                                                                     bitrate: 2_500_000,
-                                                                     keyframeInterval: 60)
+    static let videoConfiguration = VideoEncoderConfiguration(width: 1280,
+                                                              height: 720,
+                                                              frameRate: 30,
+                                                              bitrate: 2_500_000,
+                                                              keyframeInterval: 60)
     private static let videoPreset = AVCaptureSession.Preset.hd1280x720
+
+    /// The size and rate the screen path encodes at. A screen is larger and changes less often
+    /// than a camera, so it is encoded bigger, slower and at a higher bitrate.
+    static let screenConfiguration = VideoEncoderConfiguration(width: 1920,
+                                                               height: 1080,
+                                                               frameRate: 15,
+                                                               bitrate: 4_000_000,
+                                                               keyframeInterval: 30)
+
+    private static let cameraProfile = VideoSendPath.Profile(
+        configuration: videoConfiguration,
+        encoderFailure: "The camera could not start: the encoder did not open.",
+        captureFailure: "The camera could not start, so nothing is being sent.",
+        flagFailure: "The camera could not be turned on for the call.",
+        sendFailure: "The camera stopped: the video frame could not be sent.")
+
+    private static let screenProfile = VideoSendPath.Profile(
+        configuration: screenConfiguration,
+        encoderFailure: "The screen could not start: the encoder did not open.",
+        captureFailure: "The screen could not start, so nothing is being sent.",
+        flagFailure: "The screen could not be shared with the call.",
+        sendFailure: "The screen stopped: the video frame could not be sent.")
 }
