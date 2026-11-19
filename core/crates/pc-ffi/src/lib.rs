@@ -720,6 +720,8 @@ pub struct WebhookView {
     pub name: String,
     /// The channel the webhook posts into.
     pub channel_id: u64,
+    /// Set on the guild-wide list, where a webhook may belong to any channel.
+    pub guild_id: Option<u64>,
     pub token: Option<String>,
     /// None when the webhook has no avatar.
     pub avatar_url: Option<String>,
@@ -733,6 +735,7 @@ pub(crate) fn project_webhook(value: &pc_http::Webhook) -> WebhookView {
         id: value.id.0,
         name: value.name.clone().unwrap_or_default(),
         channel_id: value.channel_id.map(|id| id.0).unwrap_or_default(),
+        guild_id: value.guild_id.map(|id| id.0),
         token: value.token.clone(),
         avatar_url: value
             .avatar
@@ -3863,6 +3866,40 @@ impl PaneClient {
         rt().spawn(async move {
             rest.delete_webhook(webhook)
                 .await
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Every webhook in a guild, across all its channels. The token is a credential and is
+    /// never logged.
+    pub async fn guild_webhooks(&self, guild: u64) -> Result<Vec<WebhookView>, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.guild_webhooks(guild)
+                .await
+                .map(|webhooks| webhooks.iter().map(project_webhook).collect())
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Rename a webhook, move it to another channel, or replace its avatar. Every field is
+    /// optional and an absent one is left alone.
+    pub async fn modify_webhook(
+        &self,
+        webhook: u64,
+        name: Option<String>,
+        channel: Option<u64>,
+        avatar: Option<String>,
+    ) -> Result<WebhookView, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.modify_webhook(webhook, name, channel, avatar)
+                .await
+                .map(|webhook| project_webhook(&webhook))
                 .map_err(|error| rest_error(error, &changes))
         })
         .await
@@ -7925,6 +7962,88 @@ mod tests {
         );
         assert_eq!(requests[2].method, "DELETE");
         assert_eq!(requests[2].url, "https://discord.com/api/v9/webhooks/77");
+    }
+    struct GuildWebhookHttp {
+        requests: std::sync::Mutex<Vec<HttpRequest>>,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for GuildWebhookHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            let body = if request.method == "GET" {
+                r#"[{"id":"77","name":"Build bot","channel_id":"10","guild_id":"5","token":"abc123"},{"id":"78","name":"Deploy bot","channel_id":"11","guild_id":"5"}]"#
+                    .to_string()
+            } else {
+                r#"{"id":"77","name":"Build bot 2","channel_id":"11","guild_id":"5","token":"abc123"}"#
+                    .to_string()
+            };
+            self.requests.lock().unwrap().push(request);
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: body.into_bytes(),
+            })
+        }
+    }
+    #[tokio::test]
+    async fn guild_webhooks_list_across_channels_and_modify_projects_the_result() {
+        let http = Arc::new(GuildWebhookHttp {
+            requests: std::sync::Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        let listed = client.guild_webhooks(5).await.unwrap();
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0].id, 77);
+        assert_eq!(listed[0].channel_id, 10);
+        assert_eq!(listed[0].guild_id, Some(5));
+        assert_eq!(listed[0].token.as_deref(), Some("abc123"));
+        assert_eq!(listed[1].id, 78);
+        assert_eq!(listed[1].channel_id, 11);
+        assert_eq!(listed[1].token, None);
+        let modified = client
+            .modify_webhook(77, Some("Build bot 2".into()), Some(11), None)
+            .await
+            .unwrap();
+        assert_eq!(modified.id, 77);
+        assert_eq!(modified.name, "Build bot 2");
+        assert_eq!(modified.channel_id, 11);
+        assert_eq!(modified.guild_id, Some(5));
+        assert!(matches!(
+            client.guild_webhooks(0).await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        assert!(matches!(
+            client.modify_webhook(77, None, None, None).await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(
+            requests.len(),
+            2,
+            "rejected input never reaches the transport"
+        );
+        assert_eq!(requests[0].method, "GET");
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/guilds/5/webhooks"
+        );
+        assert_eq!(requests[1].method, "PATCH");
+        assert_eq!(requests[1].url, "https://discord.com/api/v9/webhooks/77");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[1].body.as_ref().unwrap())
+                .unwrap(),
+            serde_json::json!({"name":"Build bot 2","channel_id":"11"})
+        );
     }
     struct RoleWriteHttp {
         requests: std::sync::Mutex<Vec<HttpRequest>>,

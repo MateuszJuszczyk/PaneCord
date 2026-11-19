@@ -513,6 +513,9 @@ pub struct Webhook {
     pub name: Option<String>,
     #[serde(default)]
     pub channel_id: Option<pc_model::Snowflake>,
+    /// Set on the guild-wide list, where a webhook may belong to any channel.
+    #[serde(default)]
+    pub guild_id: Option<pc_model::Snowflake>,
     #[serde(default)]
     pub token: Option<String>,
     #[serde(default)]
@@ -3713,6 +3716,50 @@ impl HttpClient {
             .request("DELETE", format!("/webhooks/{webhook}"), None)
             .await?;
         Ok(())
+    }
+
+    /// Every webhook in a guild, across all its channels. The token is a credential and is
+    /// never logged.
+    pub async fn guild_webhooks(&self, guild: u64) -> Result<Vec<Webhook>, Error> {
+        validate_id(guild)?;
+        self.request("GET", format!("/guilds/{guild}/webhooks"), None)
+            .await
+    }
+
+    /// Rename a webhook, move it to another channel, or replace its avatar. Every field is
+    /// optional and an absent one is left alone; `avatar` is a base64 data URI.
+    pub async fn modify_webhook(
+        &self,
+        webhook: u64,
+        name: Option<String>,
+        channel: Option<u64>,
+        avatar: Option<String>,
+    ) -> Result<Webhook, Error> {
+        validate_id(webhook)?;
+        let mut body = serde_json::Map::new();
+        if let Some(name) = name {
+            validate_name(&name)?;
+            body.insert("name".into(), name.into());
+        }
+        if let Some(channel) = channel {
+            validate_id(channel)?;
+            body.insert("channel_id".into(), channel.to_string().into());
+        }
+        if let Some(avatar) = avatar {
+            if avatar.is_empty() {
+                return Err(Error::InvalidImage);
+            }
+            body.insert("avatar".into(), avatar.into());
+        }
+        if body.is_empty() {
+            return Err(Error::InvalidName);
+        }
+        self.request(
+            "PATCH",
+            format!("/webhooks/{webhook}"),
+            Some(serde_json::Value::Object(body).to_string().into_bytes()),
+        )
+        .await
     }
 
     /// List one guild's AutoModeration rules.
@@ -9008,6 +9055,93 @@ mod protection_tests {
         assert!(matches!(
             client.delete_webhook(0).await,
             Err(Error::InvalidId)
+        ));
+        assert!(fake.requests.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn guild_webhooks_list_across_channels_and_modify_sends_only_the_changed_fields() {
+        let webhook = json!({
+            "id":"77",
+            "name":"Build bot",
+            "channel_id":"10",
+            "guild_id":"5",
+            "token":"abc123"
+        });
+        let (client, fake) = client(vec![
+            response(200, json!([webhook.clone()]), &[]),
+            response(200, webhook.clone(), &[]),
+            response(200, webhook.clone(), &[]),
+        ]);
+        let listed = client.guild_webhooks(5).await.unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id.0, 77);
+        assert_eq!(listed[0].channel_id.map(|id| id.0), Some(10));
+        // The guild-wide list is the only place a webhook reports its guild.
+        assert_eq!(listed[0].guild_id.map(|id| id.0), Some(5));
+        client
+            .modify_webhook(77, Some("Renamed".into()), None, None)
+            .await
+            .unwrap();
+        client
+            .modify_webhook(77, None, Some(11), None)
+            .await
+            .unwrap();
+        {
+            let requests = fake.requests.lock().unwrap();
+            for (index, (method, path, body)) in [
+                ("GET", "/guilds/5/webhooks", None),
+                ("PATCH", "/webhooks/77", Some(json!({"name":"Renamed"}))),
+                ("PATCH", "/webhooks/77", Some(json!({"channel_id":"11"}))),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let request = &requests[index].1;
+                assert_eq!(request.method, method);
+                assert_eq!(request.url, format!("https://discord.com/api/v9{path}"));
+                assert_eq!(
+                    request
+                        .body
+                        .as_ref()
+                        .map(|b| serde_json::from_slice::<serde_json::Value>(b).unwrap()),
+                    body
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn guild_webhook_validation_rejects_bad_input() {
+        let (client, fake) = client(vec![]);
+        assert!(matches!(
+            client.guild_webhooks(0).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client.modify_webhook(0, Some("x".into()), None, None).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client
+                .modify_webhook(77, Some(String::new()), None, None)
+                .await,
+            Err(Error::InvalidName)
+        ));
+        assert!(matches!(
+            client.modify_webhook(77, None, Some(0), None).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client
+                .modify_webhook(77, None, None, Some(String::new()))
+                .await,
+            Err(Error::InvalidImage)
+        ));
+        // A call that changes nothing is refused rather than sending an empty body.
+        assert!(matches!(
+            client.modify_webhook(77, None, None, None).await,
+            Err(Error::InvalidName)
         ));
         assert!(fake.requests.lock().unwrap().is_empty());
     }

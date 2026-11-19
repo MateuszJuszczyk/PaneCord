@@ -1033,8 +1033,22 @@ extension CoreDiscordClient {
         guard webhook != 0 else { throw DiscordServiceError.unknownChannel }
         try await client.deleteWebhook(webhook: webhook)
     }
+    public func guildWebhooks(guild: Snowflake) async throws -> [Webhook] {
+        guard guild != 0 else { throw DiscordServiceError.unknownChannel }
+        return try await client.guildWebhooks(guild: guild).map(Self.webhook)
+    }
+    public func modifyWebhook(_ webhook: Snowflake, name: String?, channel: Snowflake?,
+                              avatar: String?) async throws -> Webhook {
+        guard webhook != 0 else { throw DiscordServiceError.unknownChannel }
+        if let channel, channel == 0 { throw DiscordServiceError.unknownChannel }
+        if let name, name.isEmpty { throw DiscordServiceError.unknownChannel }
+        if let avatar, avatar.isEmpty { throw DiscordServiceError.unknownChannel }
+        return Self.webhook(try await client.modifyWebhook(webhook: webhook, name: name,
+                                                           channel: channel, avatar: avatar))
+    }
     nonisolated static func webhook(_ value: WebhookView) -> Webhook {
-        Webhook(id: value.id, name: value.name, channelID: value.channelId, token: value.token,
+        Webhook(id: value.id, name: value.name, channelID: value.channelId,
+                guildID: value.guildId, token: value.token,
                 avatarURL: value.avatarUrl.flatMap(URL.init(string:)),
                 owner: value.user.map(Self.user), applicationID: value.applicationId)
     }

@@ -76,6 +76,7 @@ private struct SidebarMoreMenu: View {
         case soundboard(Snowflake)
         case discovery(Snowflake)
         case templates(Snowflake)
+        case webhooks(Snowflake)
         case onboarding(Snowflake)
         case integrations(Snowflake)
         case screening(Snowflake)
@@ -101,6 +102,7 @@ private struct SidebarMoreMenu: View {
             case .soundboard(let id): "soundboard-\(id)"
             case .discovery(let id): "discovery-\(id)"
             case .templates(let id): "templates-\(id)"
+            case .webhooks(let id): "webhooks-\(id)"
             case .onboarding(let id): "onboarding-\(id)"
             case .integrations(let id): "integrations-\(id)"
             case .screening(let id): "screening-\(id)"
@@ -154,6 +156,7 @@ private struct SidebarMoreMenu: View {
                 Button(LocalizedString.string("sidebar.title.soundboard"), systemImage: "speaker.wave.2") { sheet = .soundboard(id) }
                 Button(LocalizedString.string("sidebar.title.discovery"), systemImage: "safari") { sheet = .discovery(id) }
                 Button(LocalizedString.string("sidebar.title.templates"), systemImage: "square.grid.2x2") { sheet = .templates(id) }
+                Button(LocalizedString.string("sidebar.title.webhooks"), systemImage: "link.badge.plus") { sheet = .webhooks(id) }
                 Button(LocalizedString.string("sidebar.title.onboarding"), systemImage: "sparkles") { sheet = .onboarding(id) }
                 Button(LocalizedString.string("sidebar.title.integrations"), systemImage: "puzzlepiece.extension") { sheet = .integrations(id) }
                 Button(LocalizedString.string("sidebar.title.screening"), systemImage: "checkmark.shield") { sheet = .screening(id) }
@@ -233,6 +236,8 @@ private struct SidebarMoreMenu: View {
                 DiscoveryBrowserView(guild: guild)
             case .templates(let guild):
                 GuildTemplatesView(guild: guild)
+            case .webhooks(let guild):
+                GuildWebhooksView(guild: guild)
             case .onboarding(let guild):
                 OnboardingView(guild: guild)
             case .integrations(let guild):

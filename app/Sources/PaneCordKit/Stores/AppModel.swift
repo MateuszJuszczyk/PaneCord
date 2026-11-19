@@ -178,6 +178,10 @@ public final class AppModel {
     public private(set) var webhookError: String?
     /// Whether a webhook read or mutation is in flight.
     public private(set) var isLoadingWebhooks = false
+    /// Every webhook in a guild, across all its channels, as last read or confirmed by a
+    /// mutation. Kept apart from `webhooksByChannel` because the guild-wide list is the
+    /// only one that can move a webhook between channels.
+    public private(set) var guildWebhooksByGuild: [Snowflake: [Webhook]] = [:]
     /// Guild templates per guild, as last read from the service.
     public private(set) var guildTemplatesByGuild: [Snowflake: [GuildTemplate]] = [:]
     /// The last template failure, cleared by the next success.
@@ -928,6 +932,49 @@ public final class AppModel {
             try await service.deleteWebhook(webhook)
             webhookError = nil
             webhooksByChannel[channel]?.removeAll { $0.id == webhook }
+        } catch {
+            webhookError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// Reads one guild's webhooks across all its channels and caches them. The sheet calls
+    /// this on every open, so a webhook created elsewhere shows up instead of a stale list.
+    public func loadGuildWebhooks(guild: Snowflake) async {
+        guard guild != 0 else {
+            webhookError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        isLoadingWebhooks = true
+        defer { isLoadingWebhooks = false }
+        do {
+            guildWebhooksByGuild[guild] = try await service.guildWebhooks(guild: guild)
+            webhookError = nil
+        } catch {
+            webhookError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// Renames a webhook, moves it to another channel, or replaces its avatar. The guild
+    /// list is refolded from the response, and the per-channel caches are dropped because
+    /// a move invalidates both the old and the new channel's list.
+    public func modifyWebhook(_ webhook: Snowflake, guild: Snowflake, name: String?,
+                              channel: Snowflake?, avatar: String?) async {
+        guard webhook != 0, guild != 0 else {
+            webhookError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        isLoadingWebhooks = true
+        defer { isLoadingWebhooks = false }
+        do {
+            let updated = try await service.modifyWebhook(webhook, name: name, channel: channel,
+                                                          avatar: avatar)
+            webhookError = nil
+            if var list = guildWebhooksByGuild[guild],
+               let index = list.firstIndex(where: { $0.id == webhook }) {
+                list[index] = updated
+                guildWebhooksByGuild[guild] = list
+            }
+            webhooksByChannel.removeAll()
         } catch {
             webhookError = ServiceErrorMessage.text(error)
         }

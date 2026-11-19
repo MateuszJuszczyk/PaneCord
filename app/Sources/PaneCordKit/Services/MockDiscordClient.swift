@@ -1336,6 +1336,40 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         guard webhook != 0, let channel = webhookOwner(webhook) else { throw DiscordServiceError.unknownChannel }
         webhookOverrides[channel] = webhooks(channel: channel).filter { $0.id != webhook }
     }
+    /// Every webhook the guild's channels hold, with `guildID` filled in the way the
+    /// guild-wide route reports it.
+    public func guildWebhooks(guild: Snowflake) async throws -> [Webhook] {
+        try await delay()
+        guard guild != 0, let channels = world.channels[guild] else { throw DiscordServiceError.unknownChannel }
+        return channels.flatMap { channel in
+            webhooks(channel: channel.id).map { webhook in
+                var copy = webhook
+                copy.guildID = guild
+                return copy
+            }
+        }
+    }
+    public func modifyWebhook(_ webhook: Snowflake, name: String?, channel: Snowflake?,
+                              avatar: String?) async throws -> Webhook {
+        try await delay()
+        guard webhook != 0, let owner = webhookOwner(webhook),
+              let existing = webhooks(channel: owner).first(where: { $0.id == webhook }) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        let target = channel ?? owner
+        guard knownChannel(target) else { throw DiscordServiceError.unknownChannel }
+        if let name, name.isEmpty { throw DiscordServiceError.unknownChannel }
+        var updated = existing
+        if let name { updated.name = name }
+        updated.channelID = target
+        if avatar != nil {
+            updated.avatarURL = MockMedia.url("emoji", String(updated.name.prefix(1)),
+                                              ["hue": "0.5", "animated": "0"])
+        }
+        webhookOverrides[owner] = webhooks(channel: owner).filter { $0.id != webhook }
+        webhookOverrides[target] = webhooks(channel: target) + [updated]
+        return updated
+    }
 
     /// Deterministic per-guild emoji. The third one is unavailable so the picker's
     /// disabled state is exercised without a live account.

@@ -166,6 +166,11 @@ public protocol DiscordClientService: Sendable {
     /// Create one channel webhook. `avatar` is a base64 data URI.
     func createChannelWebhook(channel: Snowflake, name: String, avatar: String?) async throws -> Webhook
     func deleteWebhook(_ webhook: Snowflake) async throws
+    /// Every webhook in a guild, across all its channels.
+    func guildWebhooks(guild: Snowflake) async throws -> [Webhook]
+    /// Rename a webhook, move it to another channel, or replace its avatar. An absent
+    /// field is left alone.
+    func modifyWebhook(_ webhook: Snowflake, name: String?, channel: Snowflake?, avatar: String?) async throws -> Webhook
     func setPresence(status: PresenceStatus, customStatus: String?) async throws
     func requestMembers(guild: Snowflake) async throws
     /// Guild custom emoji for the picker, including unavailable ones.
@@ -357,6 +362,8 @@ public extension DiscordClientService {
     func channelWebhooks(channel: Snowflake) async throws -> [Webhook] { throw MessageSearchError.notImplemented }
     func createChannelWebhook(channel: Snowflake, name: String, avatar: String?) async throws -> Webhook { throw MessageSearchError.notImplemented }
     func deleteWebhook(_ webhook: Snowflake) async throws { throw MessageSearchError.notImplemented }
+    func guildWebhooks(guild: Snowflake) async throws -> [Webhook] { throw MessageSearchError.notImplemented }
+    func modifyWebhook(_ webhook: Snowflake, name: String?, channel: Snowflake?, avatar: String?) async throws -> Webhook { throw MessageSearchError.notImplemented }
     func accountPresentation() async -> AccountPresentation? { nil }
     func userSettings() async -> UserSettings? { nil }
     func knownUsers(ids: [Snowflake]) async -> [User] { [] }
@@ -610,23 +617,28 @@ public extension DiscordClientService {
     func revokeAuthorizedApplication(_ application: Snowflake) async throws { throw MessageSearchError.notImplemented }
 }
 
-/// One channel webhook. `token` is a credential: it is carried so the UI can build a
-/// webhook URL, and must never be logged or shown unmasked.
+/// One webhook, either as a channel owns it or as the guild-wide list reports it. `token`
+/// is a credential: it is carried so the UI can build a webhook URL, and must never be
+/// logged or shown unmasked.
 public struct Webhook: Identifiable, Hashable, Sendable {
     public var id: Snowflake
     /// Empty when Discord reports no name.
     public var name: String
     /// The channel the webhook posts into.
     public var channelID: Snowflake
+    /// Set on the guild-wide list, where a webhook may belong to any channel.
+    public var guildID: Snowflake?
     public var token: String?
     public var avatarURL: URL?
     /// The user that created the webhook, when Discord reports one.
     public var owner: User?
     /// Set when an application owns the webhook instead of a user.
     public var applicationID: Snowflake?
-    public init(id: Snowflake, name: String, channelID: Snowflake, token: String? = nil,
-                avatarURL: URL? = nil, owner: User? = nil, applicationID: Snowflake? = nil) {
-        self.id = id; self.name = name; self.channelID = channelID; self.token = token
+    public init(id: Snowflake, name: String, channelID: Snowflake, guildID: Snowflake? = nil,
+                token: String? = nil, avatarURL: URL? = nil, owner: User? = nil,
+                applicationID: Snowflake? = nil) {
+        self.id = id; self.name = name; self.channelID = channelID; self.guildID = guildID
+        self.token = token
         self.avatarURL = avatarURL; self.owner = owner; self.applicationID = applicationID
     }
 
