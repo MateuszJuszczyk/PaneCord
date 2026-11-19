@@ -899,6 +899,14 @@
 "members.discovery.noServers" = "Ta kategoria nie zawiera żadnych serwerów.";
 "members.discovery.loadingMore" = "Wczytywanie…";
 "members.discovery.loadMore" = "Wczytaj więcej";
+"members.discovery.previewHint" = "Otwiera podgląd serwera";
+"members.preview.title" = "Podgląd serwera";
+"members.preview.done" = "Gotowe";
+"members.preview.loading" = "Wczytywanie podglądu…";
+"members.preview.unavailable" = "Ten serwer nie ma publicznego podglądu.";
+"members.preview.tryAgain" = "Spróbuj ponownie";
+"members.preview.emojis" = "Emotikony";
+"members.preview.stickers" = "Naklejki";
 "members.discovery.badgeVerified" = "Zweryfikowany";
 "members.discovery.badgePartnered" = "Partnerski";
 

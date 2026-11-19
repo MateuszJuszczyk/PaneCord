@@ -1852,6 +1852,32 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         return guild == world.nodes.flatMap(\.allGuilds).first?.id
     }
 
+    /// Only the first guild has a preview, so the not-previewable state is reachable. The
+    /// counts and the emoji list are fixed so a test can assert on them.
+    public func guildPreview(guild: Snowflake) async throws -> GuildPreview? {
+        try await delay()
+        guard guild != 0, world.channels[guild] != nil else { throw DiscordServiceError.unknownChannel }
+        guard guild == world.nodes.flatMap(\.allGuilds).first?.id else { return nil }
+        let name = world.nodes.flatMap(\.allGuilds).first?.name ?? "Guild"
+        return GuildPreview(
+            id: guild,
+            name: name,
+            iconHash: "mock-icon",
+            discoverySplashHash: "mock-splash",
+            description: "A mock guild used by the offline test suite.",
+            features: ["COMMUNITY", "DISCOVERABLE", "NEWS", "SOME_INTERNAL_FLAG"],
+            emojis: [
+                GuildPreviewEmoji(id: 1, name: "wave", isAnimated: true, isAvailable: true),
+                GuildPreviewEmoji(name: "smile", isAvailable: true),
+            ],
+            stickers: [
+                GuildPreviewSticker(id: 2, name: "hello", description: "A wave",
+                                    tags: "wave", formatType: 1, isAvailable: true),
+            ],
+            memberCount: 1_284,
+            presenceCount: 96)
+    }
+
     /// Deterministic per-guild templates. Only the first guild has any, so the sheet's empty
     /// state is reachable.
     private static let mockTemplateSpecs: [(code: String, name: String, description: String, uses: UInt64)] = [

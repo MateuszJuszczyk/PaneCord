@@ -918,6 +918,14 @@
 "members.discovery.noServers" = "Diese Kategorie enthält keine Server.";
 "members.discovery.loadingMore" = "Wird geladen…";
 "members.discovery.loadMore" = "Mehr laden";
+"members.discovery.previewHint" = "Öffnet die Servervorschau";
+"members.preview.title" = "Servervorschau";
+"members.preview.done" = "Fertig";
+"members.preview.loading" = "Vorschau wird geladen…";
+"members.preview.unavailable" = "Dieser Server hat keine öffentliche Vorschau.";
+"members.preview.tryAgain" = "Erneut versuchen";
+"members.preview.emojis" = "Emojis";
+"members.preview.stickers" = "Sticker";
 "members.discovery.badgeVerified" = "Verifiziert";
 "members.discovery.badgePartnered" = "Partner";
 

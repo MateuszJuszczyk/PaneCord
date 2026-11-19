@@ -208,6 +208,8 @@ public protocol DiscordClientService: Sendable {
     func discoveryGuilds(category: Snowflake, offset: Int?, limit: Int?) async throws -> [DiscoveryGuild]
     /// Whether the guild satisfies the requirements to be listed.
     func guildDiscoveryValid(guild: Snowflake) async throws -> Bool
+    /// The guild's public preview, or nil when the guild is not previewable.
+    func guildPreview(guild: Snowflake) async throws -> GuildPreview?
     /// The guild's onboarding configuration, or nil when the guild has none.
     func guildOnboarding(guild: Snowflake) async throws -> GuildOnboarding?
     /// Replace the guild's onboarding configuration. `mode` is 0 default or 1 advanced.
@@ -568,6 +570,7 @@ public extension DiscordClientService {
     func guildDiscoveryCategories(guild: Snowflake) async throws -> [DiscoveryCategory] { throw MessageSearchError.notImplemented }
     func discoveryGuilds(category: Snowflake, offset: Int?, limit: Int?) async throws -> [DiscoveryGuild] { throw MessageSearchError.notImplemented }
     func guildDiscoveryValid(guild: Snowflake) async throws -> Bool { throw MessageSearchError.notImplemented }
+    func guildPreview(guild: Snowflake) async throws -> GuildPreview? { throw MessageSearchError.notImplemented }
     func guildOnboarding(guild: Snowflake) async throws -> GuildOnboarding? { throw MessageSearchError.notImplemented }
     func modifyGuildOnboarding(guild: Snowflake, enabled: Bool, defaultChannelIDs: [Snowflake],
                                prompts: [OnboardingPrompt], mode: UInt8) async throws -> GuildOnboarding { throw MessageSearchError.notImplemented }

@@ -1,5 +1,10 @@
 import SwiftUI
 
+/// Wraps a guild id so it can drive a `sheet(item:)`.
+struct GuildPreviewTarget: Identifiable, Hashable {
+    let id: Snowflake
+}
+
 /// Guild discovery: the categories the guild is listed under on the left, the guilds of the
 /// selected category on the right. A page that comes back full offers Load More, and the
 /// guild's own listing state sits above both columns.
@@ -12,6 +17,7 @@ struct DiscoveryBrowserView: View {
     @State private var selected: Snowflake?
     @State private var loadingGuilds = false
     @State private var loadingMore = false
+    @State private var previewing: GuildPreviewTarget?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -51,6 +57,10 @@ struct DiscoveryBrowserView: View {
         .padding(16)
         .frame(width: 640)
         .task(id: retry) { await load() }
+        .sheet(item: $previewing) { target in
+            GuildPreviewSheet(guild: target.id)
+                .environment(model)
+        }
     }
 
     /// The guild's own listing state, read on every open. A guild the core reports no
@@ -153,33 +163,38 @@ struct DiscoveryBrowserView: View {
     }
 
     private func row(_ guild: DiscoveryGuild) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Text(guild.initials)
-                .font(.system(size: 10, weight: .bold))
-                .foregroundStyle(.secondary)
-                .frame(width: 28, height: 28)
-                .background(RoundedRectangle(cornerRadius: 8).fill(.quaternary))
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 6) {
-                    Text(guild.name)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .lineLimit(1)
-                    if guild.isVerified { badge(LocalizedString.string("members.discovery.badgeVerified")) }
-                    if guild.isPartnered { badge(LocalizedString.string("members.discovery.badgePartnered")) }
+        Button { previewing = GuildPreviewTarget(id: guild.id) } label: {
+            HStack(alignment: .top, spacing: 8) {
+                Text(guild.initials)
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 28, height: 28)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(.quaternary))
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 6) {
+                        Text(guild.name)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .lineLimit(1)
+                        if guild.isVerified { badge(LocalizedString.string("members.discovery.badgeVerified")) }
+                        if guild.isPartnered { badge(LocalizedString.string("members.discovery.badgePartnered")) }
+                    }
+                    if !guild.counts.isEmpty {
+                        Text(guild.counts).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    if let description = guild.description, !description.isEmpty {
+                        Text(description).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    }
                 }
-                if !guild.counts.isEmpty {
-                    Text(guild.counts).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
-                if let description = guild.description, !description.isEmpty {
-                    Text(description).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                }
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
+        .accessibilityHint(LocalizedString.string("members.discovery.previewHint"))
     }
 
     private func badge(_ text: String) -> some View {

@@ -112,6 +112,13 @@ public final class AppModel {
     public private(set) var guildDiscoveryByGuild: [Snowflake: GuildDiscovery] = [:]
     /// Whether each guild satisfies the listing requirements, as last read.
     public private(set) var guildDiscoveryEligibility: [Snowflake: Bool] = [:]
+    /// Public previews per guild, as last read. A guild that is not previewable is absent.
+    public private(set) var guildPreviews: [Snowflake: GuildPreview] = [:]
+    /// Guilds whose preview was read and came back nil, so the sheet can say so instead of
+    /// showing a spinner forever.
+    public private(set) var guildPreviewUnavailable: Set<Snowflake> = []
+    /// The guild whose preview is being read, so the sheet can show a spinner.
+    public private(set) var guildPreviewLoading: Snowflake?
     /// The offset the next page of a category starts at.
     private var discoveryOffsets: [Snowflake: Int] = [:]
     /// Categories whose last page came back short, so no further page exists.
@@ -1126,6 +1133,30 @@ public final class AppModel {
         }
         do {
             guildDiscoveryEligibility[guild] = try await service.guildDiscoveryValid(guild: guild)
+            discoveryError = nil
+        } catch {
+            discoveryError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// Reads a guild's public preview and caches it. A guild that is not previewable is
+    /// recorded as unavailable rather than left absent, so the sheet can say so.
+    public func guildPreview(for guild: Snowflake) async {
+        guard guild != 0 else {
+            discoveryError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        guildPreviewLoading = guild
+        defer { if guildPreviewLoading == guild { guildPreviewLoading = nil } }
+        do {
+            let preview = try await service.guildPreview(guild: guild)
+            if let preview {
+                guildPreviews[guild] = preview
+                guildPreviewUnavailable.remove(guild)
+            } else {
+                guildPreviews[guild] = nil
+                guildPreviewUnavailable.insert(guild)
+            }
             discoveryError = nil
         } catch {
             discoveryError = ServiceErrorMessage.text(error)

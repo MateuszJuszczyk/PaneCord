@@ -1177,6 +1177,38 @@ extension CoreDiscordClient {
         guard guild != 0 else { throw DiscordServiceError.unknownChannel }
         return try await client.guildDiscoveryValid(guild: guild)
     }
+    /// A unicode emoji carries no id, so both fields stay optional rather than the row
+    /// being dropped.
+    nonisolated static func guildPreviewEmoji(_ view: PreviewEmojiView) -> GuildPreviewEmoji {
+        GuildPreviewEmoji(id: view.id, name: view.name, isAnimated: view.animated,
+                          isAvailable: view.available)
+    }
+    nonisolated static func guildPreviewSticker(_ view: PreviewStickerView) -> GuildPreviewSticker {
+        GuildPreviewSticker(id: view.id, name: view.name, description: view.description,
+                            tags: view.tags,
+                            formatType: view.formatType.map { Int(clamping: $0) },
+                            isAvailable: view.available)
+    }
+    /// A count the core did not report stays nil, so the sheet omits it instead of showing
+    /// zero.
+    nonisolated static func guildPreview(_ view: GuildPreviewView) -> GuildPreview {
+        GuildPreview(
+            id: view.id,
+            name: view.name,
+            iconHash: view.icon,
+            splashHash: view.splash,
+            discoverySplashHash: view.discoverySplash,
+            description: view.description,
+            features: view.features,
+            emojis: view.emojis.map(Self.guildPreviewEmoji),
+            stickers: view.stickers.map(Self.guildPreviewSticker),
+            memberCount: view.approximateMemberCount.map { Int(clamping: $0) },
+            presenceCount: view.approximatePresenceCount.map { Int(clamping: $0) })
+    }
+    public func guildPreview(guild: Snowflake) async throws -> GuildPreview? {
+        guard guild != 0 else { throw DiscordServiceError.unknownChannel }
+        return try await client.guildPreview(guild: guild).map(Self.guildPreview)
+    }
     /// A guild without onboarding reads as nil rather than an empty configuration.
     nonisolated static func guildOnboarding(_ view: GuildOnboardingView) -> GuildOnboarding {
         GuildOnboarding(
