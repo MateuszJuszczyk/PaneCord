@@ -16,6 +16,12 @@
 "settings.notifications.section" = "Powiadomienia na pulpicie";
 "settings.notifications.enable" = "Pokazuj powiadomienia o wzmiankach i wiadomościach prywatnych";
 "settings.notifications.detail" = "Powiadomienia są wstrzymane dla kanału, który aktualnie czytasz, gdy PaneCord jest aktywny. macOS poprosi o zgodę przy pierwszym uruchomieniu.";
+"settings.notifications.gatesSection" = "Prywatność powiadomień";
+"settings.notifications.mentions" = "Wzmianki";
+"settings.notifications.directMessages" = "Wiadomości prywatne";
+"settings.notifications.guildMessages" = "Pozostałe wiadomości na serwerach";
+"settings.notifications.whileDoNotDisturb" = "Powiadamiaj w trybie Nie przeszkadzać";
+"settings.notifications.sound" = "Odtwarzaj dźwięk";
 
 /* Appearance pane */
 "settings.appearance.section" = "Wygląd";

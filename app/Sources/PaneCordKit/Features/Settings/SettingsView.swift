@@ -16,7 +16,12 @@ public struct SettingsView: View {
 }
 
 private struct NotificationsPane: View {
-    @AppStorage("PaneCordDesktopNotifications") private var enabled = true
+    @AppStorage(NotificationPreferencesStore.desktopNotificationsKey) private var enabled = true
+    @AppStorage(NotificationPreferencesStore.mentionKey) private var notifyOnMention = true
+    @AppStorage(NotificationPreferencesStore.directMessageKey) private var notifyOnDirectMessage = true
+    @AppStorage(NotificationPreferencesStore.guildMessageKey) private var notifyOnGuildMessage = false
+    @AppStorage(NotificationPreferencesStore.whileDoNotDisturbKey) private var notifyWhileDoNotDisturb = false
+    @AppStorage(NotificationPreferencesStore.soundKey) private var playSound = true
 
     var body: some View {
         Form {
@@ -25,9 +30,16 @@ private struct NotificationsPane: View {
                 Text(LocalizedString.string("settings.notifications.detail"))
                     .font(.caption).foregroundStyle(.secondary)
             }
+            Section(LocalizedString.string("settings.notifications.gatesSection")) {
+                Toggle(LocalizedString.string("settings.notifications.mentions"), isOn: $notifyOnMention)
+                Toggle(LocalizedString.string("settings.notifications.directMessages"), isOn: $notifyOnDirectMessage)
+                Toggle(LocalizedString.string("settings.notifications.guildMessages"), isOn: $notifyOnGuildMessage)
+                Toggle(LocalizedString.string("settings.notifications.whileDoNotDisturb"), isOn: $notifyWhileDoNotDisturb)
+                Toggle(LocalizedString.string("settings.notifications.sound"), isOn: $playSound)
+            }
         }
         .formStyle(.grouped)
-        .frame(height: 220)
+        .frame(height: 420)
     }
 }
 
