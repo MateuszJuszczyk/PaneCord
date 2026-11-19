@@ -2559,6 +2559,42 @@ impl HttpClient {
         Ok(user_badges(&body))
     }
 
+    /// Ring the other side of a direct-message call. `recipient` names one member of a group
+    /// conversation; `None` rings everyone in it. The route is unofficial, so a failure is
+    /// reported rather than retried — a repeated ring would ring twice.
+    pub async fn ring_call(&self, channel: u64, recipient: Option<u64>) -> Result<(), Error> {
+        validate_id(channel)?;
+        if let Some(recipient) = recipient {
+            validate_id(recipient)?;
+        }
+        let body = match recipient {
+            Some(recipient) => serde_json::json!({ "recipients": [recipient] }),
+            None => serde_json::json!({ "recipients": null }),
+        };
+        let _: serde_json::Value = self
+            .request(
+                "POST",
+                format!("/channels/{channel}/call/ring"),
+                Some(body.to_string().into_bytes()),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Stop ringing a direct-message call. The body is empty: Discord stops every ring the
+    /// account started in that channel.
+    pub async fn stop_ringing(&self, channel: u64) -> Result<(), Error> {
+        validate_id(channel)?;
+        let _: serde_json::Value = self
+            .request(
+                "POST",
+                format!("/channels/{channel}/call/stop-ringing"),
+                Some(b"{}".to_vec()),
+            )
+            .await?;
+        Ok(())
+    }
+
     /// Write the account's own badge display settings. The route answers with the stored
     /// settings, but the client already knows them, so the validated input is returned.
     pub async fn save_badge_settings(
@@ -6158,6 +6194,68 @@ mod tests {
             fake.requests.lock().unwrap()[0].1.url,
             "https://discord.com/api/v9/users/@me/badges"
         );
+    }
+
+    #[tokio::test]
+    async fn ringing_a_direct_message_call_names_the_recipient() {
+        let (client, fake) = client(vec![
+            response(200, json!({}), &[]),
+            response(200, json!({}), &[]),
+        ]);
+        client.ring_call(5, Some(9)).await.unwrap();
+        client.ring_call(5, None).await.unwrap();
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests[0].1.method, "POST");
+        assert_eq!(
+            requests[0].1.url,
+            "https://discord.com/api/v9/channels/5/call/ring"
+        );
+        let body: serde_json::Value =
+            serde_json::from_slice(requests[0].1.body.as_deref().unwrap()).unwrap();
+        assert_eq!(body, json!({"recipients": [9]}));
+        assert_eq!(
+            requests[1].1.url,
+            "https://discord.com/api/v9/channels/5/call/ring"
+        );
+        let body: serde_json::Value =
+            serde_json::from_slice(requests[1].1.body.as_deref().unwrap()).unwrap();
+        assert_eq!(
+            body,
+            json!({"recipients": null}),
+            "a group conversation rings everyone"
+        );
+    }
+
+    #[tokio::test]
+    async fn stopping_a_ring_sends_an_empty_body() {
+        let (client, fake) = client(vec![response(200, json!({}), &[])]);
+        client.stop_ringing(5).await.unwrap();
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(
+            requests[0].1.url,
+            "https://discord.com/api/v9/channels/5/call/stop-ringing"
+        );
+        let body: serde_json::Value =
+            serde_json::from_slice(requests[0].1.body.as_deref().unwrap()).unwrap();
+        assert_eq!(body, json!({}));
+    }
+
+    #[tokio::test]
+    async fn ringing_rejects_a_zero_id_before_transport() {
+        let (client, fake) = client(vec![]);
+        assert!(matches!(
+            client.ring_call(0, Some(9)).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client.ring_call(5, Some(0)).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client.stop_ringing(0).await,
+            Err(Error::InvalidId)
+        ));
+        assert_eq!(fake.requests.lock().unwrap().len(), 0);
     }
 
     #[tokio::test]

@@ -20,6 +20,8 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
 
     /// The account's own badge display settings, written in this session.
     private var badgeSettings = BadgeSettings()
+    /// Every ring this session started, as `(channel, recipient)`. Nil recipient rings all.
+    public private(set) var rings: [(channel: Snowflake, recipient: Snowflake?)] = []
     private var notificationSettings: [Snowflake: [Snowflake: ChannelNotificationSettings]] = [:]
     /// Guild-wide settings written in this session; a guild with no entry reads its default.
     private var guildNotificationSettings: [Snowflake: GuildNotificationSettings] = [:]
@@ -947,6 +949,19 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
             UserBadge(badgeID: 3, name: LocalizedString.string("mock.badges.early"),
                       owned: true, rarity: .common),
         ]
+    }
+
+    /// Ringing is recorded so a test can assert what was asked for; nothing is delivered.
+    public func ringCall(channel: Snowflake, recipient: Snowflake?) async throws {
+        try await delay()
+        guard channel != 0, recipient != 0 else { throw DiscordServiceError.unknownChannel }
+        rings.append((channel: channel, recipient: recipient))
+    }
+    /// Stopping a ring forgets every ring this session started in that channel.
+    public func stopRinging(channel: Snowflake) async throws {
+        try await delay()
+        guard channel != 0 else { throw DiscordServiceError.unknownChannel }
+        rings.removeAll { $0.channel == channel }
     }
 
     /// Badge settings are session state: a write replaces them and the next read returns it.

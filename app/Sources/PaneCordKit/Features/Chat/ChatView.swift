@@ -1046,6 +1046,22 @@ struct ChannelHeaderPill: View {
         .contentShape(Rectangle())
         .onTapGesture { if topic != nil { showsTopic = true } }
         .contextMenu {
+            if let dm = model.selectedPrivateChannel {
+                if model.isRinging(dm.id) {
+                    Button(LocalizedString.string("chat.header.stopRinging"), systemImage: "phone.down") {
+                        Task { await model.stopRinging(dm.id) }
+                    }
+                } else {
+                    Button(LocalizedString.string("chat.header.startCall"), systemImage: "phone") {
+                        // A direct-message call has no guild, which the core reads as a DM leg.
+                        model.voice.join(guild: 0, channel: dm.id, name: dm.displayName)
+                        Task {
+                            await model.ringCall(dm.id,
+                                                  recipient: dm.isGroup ? nil : dm.recipients.first?.id)
+                        }
+                    }
+                }
+            }
             if let dm = model.selectedPrivateChannel, dm.isGroup {
                 Button(LocalizedString.string("chat.header.renameGroup"), systemImage: "pencil") {
                     groupName = dm.name ?? ""

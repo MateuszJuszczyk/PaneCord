@@ -806,6 +806,14 @@ extension CoreDiscordClient {
             settings: BadgeSettingsView(order: settings.order, hidden: settings.hidden))
         return BadgeSettings(order: saved.order, hidden: saved.hidden)
     }
+    public func ringCall(channel: Snowflake, recipient: Snowflake?) async throws {
+        guard channel != 0, recipient != 0 else { throw DiscordServiceError.unknownChannel }
+        try await client.ringCall(channel: channel, recipient: recipient)
+    }
+    public func stopRinging(channel: Snowflake) async throws {
+        guard channel != 0 else { throw DiscordServiceError.unknownChannel }
+        try await client.stopRinging(channel: channel)
+    }
     public func guildProfile(guild: Snowflake) async throws -> GuildProfile {
         guard guild != 0 else { throw DiscordServiceError.unknownChannel }
         let view = try await client.guildProfile(guild: guild)

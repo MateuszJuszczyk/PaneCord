@@ -239,6 +239,8 @@
 "chat.header.renameGroupTitle" = "Gruppe umbenennen";
 "chat.header.groupNameField" = "Gruppenname";
 "chat.header.leaveGroup" = "Gruppe verlassen";
+"chat.header.startCall" = "Anruf starten";
+"chat.header.stopRinging" = "Klingeln beenden";
 "chat.header.follow" = "Folgen…";
 "chat.header.leaveGroupTitle" = "Diese Gruppe verlassen?";
 "chat.header.leaveGroupDetail" = "Du erhältst keine Nachrichten mehr aus dieser Gruppe.";

@@ -265,6 +265,10 @@ public final class AppModel {
     public private(set) var badgeSettingsError: String?
     /// True while a badge-settings write is in flight, so the sheet cannot post twice.
     public private(set) var isSavingBadgeSettings = false
+    /// The direct-message channels this account is currently ringing.
+    public private(set) var ringingChannels: Set<Snowflake> = []
+    /// The last ring failure, cleared by the next success.
+    public private(set) var ringError: String?
     /// The public card of each guild, filled on demand.
     public private(set) var guildProfiles: [Snowflake: GuildProfile] = [:]
     public private(set) var guildProfileError: String?
@@ -3700,6 +3704,35 @@ public final class AppModel {
             return []
         }
     }
+
+    /// Ring the other side of a direct-message call. `recipient` names one member of a group
+    /// conversation; nil rings everyone in it.
+    public func ringCall(_ channel: Snowflake, recipient: Snowflake? = nil) async {
+        guard channel != 0 else { return }
+        do {
+            try await service.ringCall(channel: channel, recipient: recipient)
+            ringingChannels.insert(channel)
+            ringError = nil
+        } catch {
+            ringError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// Stop ringing a direct-message call. The channel leaves the ringing set even when the
+    /// request fails, because the local ring is over either way.
+    public func stopRinging(_ channel: Snowflake) async {
+        guard channel != 0 else { return }
+        ringingChannels.remove(channel)
+        do {
+            try await service.stopRinging(channel: channel)
+            ringError = nil
+        } catch {
+            ringError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// Whether this account is ringing one direct-message channel.
+    public func isRinging(_ channel: Snowflake) -> Bool { ringingChannels.contains(channel) }
 
     /// The account's own badge display settings. A failure leaves the previous settings in
     /// place, so a reopened sheet still shows what it had.

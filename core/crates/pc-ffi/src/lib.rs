@@ -3686,6 +3686,31 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// Ring the other side of a direct-message call. `recipient` names one member of a group
+    /// conversation; `None` rings everyone in it.
+    pub async fn ring_call(&self, channel: u64, recipient: Option<u64>) -> Result<(), CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.ring_call(channel, recipient)
+                .await
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Stop ringing a direct-message call.
+    pub async fn stop_ringing(&self, channel: u64) -> Result<(), CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.stop_ringing(channel)
+                .await
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     /// Write the account's own badge display settings.
     pub async fn save_badge_settings(
         &self,
@@ -11671,6 +11696,49 @@ mod tests {
         assert_eq!(
             http.requests.lock().unwrap()[1].url,
             "https://discord.com/api/v9/users/7/badges"
+        );
+    }
+    struct RingHttp {
+        requests: std::sync::Mutex<Vec<HttpRequest>>,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for RingHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            self.requests.lock().unwrap().push(request);
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: br#"{}"#.to_vec(),
+            })
+        }
+    }
+    #[tokio::test]
+    async fn ringing_a_direct_message_call_reaches_the_route() {
+        let http = Arc::new(RingHttp {
+            requests: std::sync::Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        client.ring_call(5, Some(9)).await.unwrap();
+        client.stop_ringing(5).await.unwrap();
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/channels/5/call/ring"
+        );
+        assert_eq!(
+            requests[1].url,
+            "https://discord.com/api/v9/channels/5/call/stop-ringing"
         );
     }
     struct BadgeSettingsHttp {

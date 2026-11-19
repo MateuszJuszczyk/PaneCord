@@ -223,6 +223,8 @@
 "chat.header.renameGroupTitle" = "Zmień nazwę grupy";
 "chat.header.groupNameField" = "Nazwa grupy";
 "chat.header.leaveGroup" = "Opuść grupę";
+"chat.header.startCall" = "Rozpocznij rozmowę";
+"chat.header.stopRinging" = "Przestań dzwonić";
 "chat.header.follow" = "Obserwuj…";
 "chat.header.leaveGroupTitle" = "Opuścić tę grupę?";
 "chat.header.leaveGroupDetail" = "Przestaniesz otrzymywać wiadomości z tej grupy.";
