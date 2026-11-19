@@ -107,6 +107,8 @@ pub enum Error {
     InvalidProfile,
     #[error("bulk acknowledge needs between 1 and 1024 distinct channel ids")]
     InvalidBulkAck,
+    #[error("invalid badge display settings")]
+    InvalidBadgeSettings,
 }
 
 /// Local safety limits; Discord may enforce lower limits for a particular request.
@@ -1931,6 +1933,56 @@ fn user_badges(body: &serde_json::Value) -> Vec<UserBadge> {
         .collect()
 }
 
+/// The most badges one settings write may carry. Discord's own catalog is far shorter.
+pub const MAX_BADGE_SETTINGS: usize = 40;
+/// Staff is pinned first: it can be neither reordered nor hidden.
+pub const PINNED_BADGE: u32 = 22;
+/// Nitro tenure can be reordered but not hidden.
+pub const UNHIDEABLE_BADGE: u32 = 1;
+
+/// Whether the account may hide one badge. Staff and Nitro tenure are fixed.
+pub fn hideable_badge(number: u32) -> bool {
+    !matches!(number, PINNED_BADGE | UNHIDEABLE_BADGE)
+}
+
+/// The account's own badge display settings: the visible order and the hidden set. Both
+/// lists carry catalog numbers, and a badge appears in at most one of them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct BadgeSettings {
+    #[serde(default)]
+    pub order: Vec<u32>,
+    #[serde(default)]
+    pub hidden: Vec<u32>,
+}
+
+/// Reject a settings write the client would not be able to read back: a zero or repeated
+/// badge, a pinned badge in the order, or a badge that cannot be hidden in the hidden set.
+fn validate_badge_settings(settings: &BadgeSettings) -> Result<(), Error> {
+    let all: Vec<u32> = settings
+        .order
+        .iter()
+        .chain(&settings.hidden)
+        .copied()
+        .collect();
+    if all.len() > MAX_BADGE_SETTINGS || all.contains(&0) {
+        return Err(Error::InvalidBadgeSettings);
+    }
+    if settings.order.contains(&PINNED_BADGE) {
+        return Err(Error::InvalidBadgeSettings);
+    }
+    if settings.hidden.iter().any(|id| !hideable_badge(*id)) {
+        return Err(Error::InvalidBadgeSettings);
+    }
+    if all
+        .iter()
+        .enumerate()
+        .any(|(index, id)| all[..index].contains(id))
+    {
+        return Err(Error::InvalidBadgeSettings);
+    }
+    Ok(())
+}
+
 /// Discord's ceiling for the traits a guild profile may carry.
 pub const MAX_GUILD_PROFILE_TRAITS: usize = 5;
 
@@ -2505,6 +2557,27 @@ impl HttpClient {
         };
         let body: serde_json::Value = self.request("GET", path, None).await?;
         Ok(user_badges(&body))
+    }
+
+    /// Write the account's own badge display settings. The route answers with the stored
+    /// settings, but the client already knows them, so the validated input is returned.
+    pub async fn save_badge_settings(
+        &self,
+        settings: BadgeSettings,
+    ) -> Result<BadgeSettings, Error> {
+        validate_badge_settings(&settings)?;
+        let body = serde_json::json!({
+            "display_order": settings.order,
+            "hidden_badges": settings.hidden,
+        });
+        let _: serde_json::Value = self
+            .request(
+                "PATCH",
+                "/users/@me/badges/settings".to_owned(),
+                Some(body.to_string().into_bytes()),
+            )
+            .await?;
+        Ok(settings)
     }
 
     /// The public profile of one guild: its description, brand colour, badges and counts.
@@ -6085,6 +6158,111 @@ mod tests {
             fake.requests.lock().unwrap()[0].1.url,
             "https://discord.com/api/v9/users/@me/badges"
         );
+    }
+
+    #[tokio::test]
+    async fn badge_settings_patch_the_display_order_and_hidden_set() {
+        let (client, fake) = client(vec![response(200, json!({}), &[])]);
+        let settings = BadgeSettings {
+            order: vec![18, 12, 8],
+            hidden: vec![19, 20],
+        };
+        let saved = client.save_badge_settings(settings.clone()).await.unwrap();
+        assert_eq!(
+            saved, settings,
+            "the validated input is what the client keeps"
+        );
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests[0].1.method, "PATCH");
+        assert_eq!(
+            requests[0].1.url,
+            "https://discord.com/api/v9/users/@me/badges/settings"
+        );
+        let body: serde_json::Value =
+            serde_json::from_slice(requests[0].1.body.as_deref().unwrap()).unwrap();
+        assert_eq!(body["display_order"], json!([18, 12, 8]));
+        assert_eq!(body["hidden_badges"], json!([19, 20]));
+    }
+
+    #[tokio::test]
+    async fn badge_settings_reject_what_the_client_could_not_read_back() {
+        let (client, fake) = client(vec![]);
+        let cases = [
+            BadgeSettings {
+                order: vec![0],
+                hidden: vec![],
+            },
+            BadgeSettings {
+                order: vec![18, 18],
+                hidden: vec![],
+            },
+            BadgeSettings {
+                order: vec![18],
+                hidden: vec![18],
+            },
+            BadgeSettings {
+                order: vec![PINNED_BADGE],
+                hidden: vec![],
+            },
+            BadgeSettings {
+                order: vec![],
+                hidden: vec![PINNED_BADGE],
+            },
+            BadgeSettings {
+                order: vec![],
+                hidden: vec![UNHIDEABLE_BADGE],
+            },
+            BadgeSettings {
+                order: (1..=MAX_BADGE_SETTINGS as u32 + 1).collect(),
+                hidden: vec![],
+            },
+        ];
+        for settings in cases {
+            assert!(
+                matches!(
+                    client.save_badge_settings(settings.clone()).await,
+                    Err(Error::InvalidBadgeSettings)
+                ),
+                "{settings:?} should be rejected"
+            );
+        }
+        assert_eq!(fake.requests.lock().unwrap().len(), 0);
+    }
+
+    #[tokio::test]
+    async fn badge_settings_accept_an_empty_write_and_the_ceiling() {
+        let (client, fake) = client(vec![
+            response(200, json!({}), &[]),
+            response(200, json!({}), &[]),
+        ]);
+        assert_eq!(
+            client
+                .save_badge_settings(BadgeSettings::default())
+                .await
+                .unwrap(),
+            BadgeSettings::default()
+        );
+        // The ceiling is reachable, but staff is pinned and may not appear in the order.
+        let full = BadgeSettings {
+            order: (1..=MAX_BADGE_SETTINGS as u32 + 1)
+                .filter(|id| *id != PINNED_BADGE)
+                .collect(),
+            hidden: vec![],
+        };
+        assert_eq!(full.order.len(), MAX_BADGE_SETTINGS);
+        assert_eq!(
+            client.save_badge_settings(full.clone()).await.unwrap(),
+            full
+        );
+        assert_eq!(fake.requests.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn only_staff_and_nitro_tenure_are_fixed() {
+        assert!(!hideable_badge(PINNED_BADGE));
+        assert!(!hideable_badge(UNHIDEABLE_BADGE));
+        assert!(hideable_badge(18));
+        assert!(hideable_badge(12));
     }
 
     #[tokio::test]

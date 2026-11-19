@@ -571,6 +571,49 @@ public struct UserBadge: Identifiable, Hashable, Sendable {
     }
 }
 
+/// The account's own badge display settings: the visible order and the hidden set. Both
+/// lists carry catalog numbers, and a badge appears in at most one of them.
+public struct BadgeSettings: Hashable, Sendable {
+    public var order: [UInt32]
+    public var hidden: [UInt32]
+    public init(order: [UInt32] = [], hidden: [UInt32] = []) {
+        self.order = order; self.hidden = hidden
+    }
+
+    /// Staff is pinned first and Nitro tenure cannot be hidden, so neither is editable.
+    public static func isFixed(_ badge: UInt32) -> Bool { badge == 22 || badge == 1 }
+
+    public func isHidden(_ badge: UInt32) -> Bool { hidden.contains(badge) }
+
+    /// Hides or shows one badge. A fixed badge is left alone, and hiding removes it from the
+    /// visible order so the two lists never overlap.
+    public mutating func setHidden(_ badge: UInt32, _ value: Bool) {
+        guard !Self.isFixed(badge) else { return }
+        if value {
+            order.removeAll { $0 == badge }
+            if !hidden.contains(badge) { hidden.append(badge) }
+        } else {
+            hidden.removeAll { $0 == badge }
+        }
+    }
+
+    /// Moves one badge within the visible order. A badge that is not in the order is left
+    /// alone, and the target index is clamped.
+    public mutating func move(_ badge: UInt32, to index: Int) {
+        guard let from = order.firstIndex(of: badge) else { return }
+        let moved = order.remove(at: from)
+        order.insert(moved, at: min(max(index, 0), order.count))
+    }
+
+    /// The order a badge row should render: the stored order first, then any owned badge the
+    /// settings do not mention yet, so a newly earned badge still shows up.
+    public func displayOrder(owned: [UInt32]) -> [UInt32] {
+        let known = order.filter { owned.contains($0) && !hidden.contains($0) }
+        let rest = owned.filter { !known.contains($0) && !hidden.contains($0) }
+        return known + rest
+    }
+}
+
 /// One badge on a guild profile, e.g. "Community" or "Verified".
 public struct GuildProfileTrait: Identifiable, Hashable, Sendable {
     public var id: Int { Int(position) }

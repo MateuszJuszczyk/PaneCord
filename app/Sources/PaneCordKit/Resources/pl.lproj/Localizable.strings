@@ -69,6 +69,12 @@
 "settings.account.preferencesSection" = "Preferencje";
 "settings.account.connectionsSection" = "Połączone konta";
 "settings.account.connectionsEmpty" = "Brak połączonych kont.";
+"settings.account.badgesSection" = "Odznaki";
+"settings.account.badgesEmpty" = "Nie ma jeszcze odznak do pokazania.";
+"settings.account.badgesFixed" = "Odznaki zespołu i stażu Nitro są zawsze pokazywane jako pierwsze.";
+"settings.account.badgeMoveUp" = "Przenieś %@ w górę";
+"settings.account.badgeMoveDown" = "Przenieś %@ w dół";
+"settings.account.badgeShow" = "Pokaż %@";
 "settings.account.connectionsRefresh" = "Odśwież";
 "settings.account.connectionRemove" = "Usuń";
 "settings.account.connectionVerified" = "Zweryfikowane";

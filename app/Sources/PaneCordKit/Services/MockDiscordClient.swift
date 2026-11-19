@@ -15,7 +15,11 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     public var failComponentInteractions = false
     /// When true, `detectableApplications` throws.
     public var failDetectableApplications = false
+    /// When true, `saveBadgeSettings` throws.
+    public var failBadgeSettings = false
 
+    /// The account's own badge display settings, written in this session.
+    private var badgeSettings = BadgeSettings()
     private var notificationSettings: [Snowflake: [Snowflake: ChannelNotificationSettings]] = [:]
     /// Guild-wide settings written in this session; a guild with no entry reads its default.
     private var guildNotificationSettings: [Snowflake: GuildNotificationSettings] = [:]
@@ -85,6 +89,7 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     public func setFailCommands(_ value: Bool) { failCommands = value }
     public func setFailComponentInteractions(_ value: Bool) { failComponentInteractions = value }
     public func setFailDetectableApplications(_ value: Bool) { failDetectableApplications = value }
+    public func setFailBadgeSettings(_ value: Bool) { failBadgeSettings = value }
     public func setLatency(_ value: Duration) { latency = value }
 
     // MARK: DiscordClientService
@@ -918,13 +923,22 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         try await delay()
         let target = user ?? world.me.id
         if target == world.me.id {
-            return [
+            let owned = [
                 UserBadge(badgeID: 1, name: LocalizedString.string("mock.badges.staff"),
                           description: LocalizedString.string("mock.badges.staffDetail"),
                           owned: true, iconURL: nil, rarity: .legendary),
                 UserBadge(badgeID: 2, name: LocalizedString.string("mock.badges.beta"),
                           owned: true, isEarnable: true, currentTier: "gold", nextTier: "diamond"),
             ]
+            // The catalog reflects the settings written in this session, in their order.
+            let order = badgeSettings.displayOrder(owned: owned.map(\.badgeID))
+            return order.compactMap { id in
+                owned.first { $0.badgeID == id }.map { badge in
+                    var badge = badge
+                    badge.hidden = badgeSettings.isHidden(id)
+                    return badge
+                }
+            }
         }
         let known = world.dms.flatMap(\.recipients).contains { $0.id == target }
             || (world.members.values.flatMap { $0 }).contains { $0.id == target }
@@ -933,6 +947,14 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
             UserBadge(badgeID: 3, name: LocalizedString.string("mock.badges.early"),
                       owned: true, rarity: .common),
         ]
+    }
+
+    /// Badge settings are session state: a write replaces them and the next read returns it.
+    public func saveBadgeSettings(_ settings: BadgeSettings) async throws -> BadgeSettings {
+        try await delay()
+        if failBadgeSettings { throw DiscordServiceError.unknownChannel }
+        badgeSettings = settings
+        return settings
     }
 
     /// A deterministic card per guild: the first guild carries a description, a brand colour

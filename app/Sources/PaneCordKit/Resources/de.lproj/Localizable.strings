@@ -85,6 +85,12 @@
 "settings.account.preferencesSection" = "Präferenzen";
 "settings.account.connectionsSection" = "Verbindungen";
 "settings.account.connectionsEmpty" = "Keine verbundenen Konten.";
+"settings.account.badgesSection" = "Abzeichen";
+"settings.account.badgesEmpty" = "Noch keine Abzeichen vorhanden.";
+"settings.account.badgesFixed" = "Team- und Nitro-Laufzeit-Abzeichen stehen immer zuerst.";
+"settings.account.badgeMoveUp" = "„%@“ nach oben";
+"settings.account.badgeMoveDown" = "„%@“ nach unten";
+"settings.account.badgeShow" = "„%@“ anzeigen";
 "settings.account.connectionsRefresh" = "Aktualisieren";
 "settings.account.connectionRemove" = "Entfernen";
 "settings.account.connectionVerified" = "Verifiziert";

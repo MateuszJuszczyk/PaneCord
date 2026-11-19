@@ -85,6 +85,12 @@
 "settings.account.preferencesSection" = "Preferences";
 "settings.account.connectionsSection" = "Connections";
 "settings.account.connectionsEmpty" = "No connected accounts.";
+"settings.account.badgesSection" = "Badges";
+"settings.account.badgesEmpty" = "No badges to show yet.";
+"settings.account.badgesFixed" = "Staff and Nitro tenure badges are always shown first.";
+"settings.account.badgeMoveUp" = "Move %@ up";
+"settings.account.badgeMoveDown" = "Move %@ down";
+"settings.account.badgeShow" = "Show %@";
 "settings.account.connectionsRefresh" = "Refresh";
 "settings.account.connectionRemove" = "Remove";
 "settings.account.connectionVerified" = "Verified";

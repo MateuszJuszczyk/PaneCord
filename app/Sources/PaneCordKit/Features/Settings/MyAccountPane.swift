@@ -75,6 +75,7 @@ struct MyAccountPane: View {
     @State private var animateEmoji = true
     @State private var savingPreferences = false
     @State private var preferencesLoaded = false
+    @State private var badges: [UserBadge] = []
 
     var body: some View {
         Form {
@@ -154,6 +155,21 @@ struct MyAccountPane: View {
                 }
                 .disabled(model.isLoadingConnections)
             }
+            Section(LocalizedString.string("settings.account.badgesSection")) {
+                if badges.isEmpty {
+                    Text(LocalizedString.string("settings.account.badgesEmpty"))
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    ForEach(badges) { badge in
+                        badgeRow(badge)
+                    }
+                }
+                Text(LocalizedString.string("settings.account.badgesFixed"))
+                    .font(.caption).foregroundStyle(.secondary)
+                if let error = model.badgeSettingsError {
+                    Text(error).font(.caption).foregroundStyle(.secondary)
+                }
+            }
             if let error = model.accountSettingsError {
                 Section {
                     Text(error).font(.caption).foregroundStyle(.secondary)
@@ -179,6 +195,54 @@ struct MyAccountPane: View {
         .task(id: model.currentUser?.id) { load() }
         .task(id: model.userSettings) { loadPreferences() }
         .task { await model.loadConnections() }
+        .task(id: model.currentUser?.id) { await loadBadges() }
+    }
+
+    /// One badge in the display settings: its name and rarity, a hide toggle, and the two
+    /// reorder buttons. Staff and Nitro tenure are fixed, so their controls are disabled.
+    private func badgeRow(_ badge: UserBadge) -> some View {
+        let fixed = BadgeSettings.isFixed(badge.badgeID)
+        let hidden = model.badgeSettings.isHidden(badge.badgeID)
+        let position = model.badgeSettings.order.firstIndex(of: badge.badgeID)
+        return HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(badge.title).font(.callout.weight(.medium))
+                if let rarity = badge.rarity {
+                    Text(rarity.title).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 0)
+            Button {
+                Task { await model.moveBadge(badge.badgeID, to: (position ?? 0) - 1) }
+            } label: {
+                Image(systemName: "chevron.up")
+            }
+            .buttonStyle(.borderless)
+            .disabled(fixed || hidden || (position ?? 0) == 0)
+            .accessibilityLabel(LocalizedString.string("settings.account.badgeMoveUp", badge.title))
+            Button {
+                Task { await model.moveBadge(badge.badgeID, to: (position ?? 0) + 1) }
+            } label: {
+                Image(systemName: "chevron.down")
+            }
+            .buttonStyle(.borderless)
+            .disabled(fixed || hidden || position == nil
+                      || position == model.badgeSettings.order.count - 1)
+            .accessibilityLabel(LocalizedString.string("settings.account.badgeMoveDown", badge.title))
+            Toggle(LocalizedString.string("settings.account.badgeShow", badge.title), isOn: Binding(
+                get: { !hidden },
+                set: { value in Task { await model.setBadgeHidden(badge.badgeID, !value) } }))
+                .labelsHidden()
+                .disabled(fixed || model.isSavingBadgeSettings)
+        }
+    }
+
+    /// The account's own catalog and its display settings, loaded together so the rows can
+    /// show the stored order on first render.
+    private func loadBadges() async {
+        async let catalog = model.loadUserBadges(nil)
+        await model.loadBadgeSettings()
+        badges = await catalog
     }
 
     /// One connected account: the service's symbol and name, the account name, the flags

@@ -259,6 +259,12 @@ public final class AppModel {
     private var applicationCommandsByGuild: [Snowflake: [ApplicationCommand]] = [:]
     /// Badge catalogs, keyed by user id with 0 for the signed-in account.
     private var badgesByUser: [Snowflake: [UserBadge]] = [:]
+    /// The account's own badge display settings, loaded on demand.
+    public private(set) var badgeSettings = BadgeSettings()
+    /// The last badge-settings failure, cleared by the next success.
+    public private(set) var badgeSettingsError: String?
+    /// True while a badge-settings write is in flight, so the sheet cannot post twice.
+    public private(set) var isSavingBadgeSettings = false
     /// The public card of each guild, filled on demand.
     public private(set) var guildProfiles: [Snowflake: GuildProfile] = [:]
     public private(set) var guildProfileError: String?
@@ -3693,6 +3699,57 @@ public final class AppModel {
         } catch {
             return []
         }
+    }
+
+    /// The account's own badge display settings. A failure leaves the previous settings in
+    /// place, so a reopened sheet still shows what it had.
+    public func loadBadgeSettings() async {
+        do {
+            badgeSettings = try await service.saveBadgeSettings(badgeSettings)
+            badgeSettingsError = nil
+        } catch {
+            badgeSettingsError = ServiceErrorMessage.text(error)
+        }
+        // An account that never reordered has no stored order, so seed it from the catalog.
+        // Without this the reorder buttons would have nothing to move.
+        if badgeSettings.order.isEmpty {
+            let owned = await loadUserBadges(nil).filter(\.owned).map(\.badgeID)
+            badgeSettings.order = badgeSettings.displayOrder(owned: owned)
+        }
+    }
+
+    /// Write the account's own badge display settings. The local copy is only replaced once
+    /// the write succeeds, so a rejected edit does not leave the sheet out of sync.
+    @discardableResult
+    public func saveBadgeSettings(_ settings: BadgeSettings) async -> Bool {
+        guard !isSavingBadgeSettings else { return false }
+        isSavingBadgeSettings = true
+        defer { isSavingBadgeSettings = false }
+        do {
+            badgeSettings = try await service.saveBadgeSettings(settings)
+            badgeSettingsError = nil
+            badgesByUser[0] = nil
+            return true
+        } catch {
+            badgeSettingsError = ServiceErrorMessage.text(error)
+            return false
+        }
+    }
+
+    /// Hide or show one badge and write the result.
+    @discardableResult
+    public func setBadgeHidden(_ badge: UInt32, _ hidden: Bool) async -> Bool {
+        var settings = badgeSettings
+        settings.setHidden(badge, hidden)
+        return await saveBadgeSettings(settings)
+    }
+
+    /// Move one badge within the visible order and write the result.
+    @discardableResult
+    public func moveBadge(_ badge: UInt32, to index: Int) async -> Bool {
+        var settings = badgeSettings
+        settings.move(badge, to: index)
+        return await saveBadgeSettings(settings)
     }
 
     /// The public card of one guild, cached per guild. A failure leaves the previous card in

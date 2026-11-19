@@ -3686,6 +3686,22 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// Write the account's own badge display settings.
+    pub async fn save_badge_settings(
+        &self,
+        settings: BadgeSettingsView,
+    ) -> Result<BadgeSettingsView, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.save_badge_settings(badge_settings(settings))
+                .await
+                .map(project_badge_settings)
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     /// The public profile of one guild: its description, brand colour, badges and counts.
     pub async fn guild_profile(&self, guild: u64) -> Result<GuildProfileView, CoreError> {
         let rest = self.rest_client()?;
@@ -5008,6 +5024,27 @@ pub(crate) fn project_user_badge(value: pc_http::UserBadge) -> UserBadgeView {
         current_tier: value.current_tier,
         next_tier: value.next_tier,
         info_label: value.info_label,
+    }
+}
+
+/// The account's own badge display settings: the visible order and the hidden set.
+#[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Record)]
+pub struct BadgeSettingsView {
+    pub order: Vec<u32>,
+    pub hidden: Vec<u32>,
+}
+
+pub(crate) fn project_badge_settings(value: pc_http::BadgeSettings) -> BadgeSettingsView {
+    BadgeSettingsView {
+        order: value.order,
+        hidden: value.hidden,
+    }
+}
+
+fn badge_settings(value: BadgeSettingsView) -> pc_http::BadgeSettings {
+    pc_http::BadgeSettings {
+        order: value.order,
+        hidden: value.hidden,
     }
 }
 
@@ -11635,6 +11672,65 @@ mod tests {
             http.requests.lock().unwrap()[1].url,
             "https://discord.com/api/v9/users/7/badges"
         );
+    }
+    struct BadgeSettingsHttp {
+        requests: std::sync::Mutex<Vec<HttpRequest>>,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for BadgeSettingsHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            self.requests.lock().unwrap().push(request);
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: br#"{}"#.to_vec(),
+            })
+        }
+    }
+    #[tokio::test]
+    async fn badge_settings_round_trip_through_the_projection() {
+        let http = Arc::new(BadgeSettingsHttp {
+            requests: std::sync::Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        let settings = BadgeSettingsView {
+            order: vec![18, 12],
+            hidden: vec![19],
+        };
+        let saved = client.save_badge_settings(settings.clone()).await.unwrap();
+        assert_eq!(saved, settings);
+        {
+            let requests = http.requests.lock().unwrap();
+            assert_eq!(requests[0].method, "PATCH");
+            assert_eq!(
+                requests[0].url,
+                "https://discord.com/api/v9/users/@me/badges/settings"
+            );
+            let body: serde_json::Value =
+                serde_json::from_slice(requests[0].body.as_deref().unwrap()).unwrap();
+            assert_eq!(body["display_order"], serde_json::json!([18, 12]));
+            assert_eq!(body["hidden_badges"], serde_json::json!([19]));
+        }
+        // A pinned badge never reaches the transport.
+        let rejected = client
+            .save_badge_settings(BadgeSettingsView {
+                order: vec![pc_http::PINNED_BADGE],
+                hidden: vec![],
+            })
+            .await;
+        assert!(rejected.is_err());
+        assert_eq!(http.requests.lock().unwrap().len(), 1);
     }
     struct GuildProfileHttp {
         requests: std::sync::Mutex<Vec<HttpRequest>>,

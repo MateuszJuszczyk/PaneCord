@@ -118,6 +118,8 @@ public protocol DiscordClientService: Sendable {
     func guildProfile(guild: Snowflake) async throws -> GuildProfile
     /// The badge catalog of one user, or of the signed-in account when `user` is nil.
     func userBadges(user: Snowflake?) async throws -> [UserBadge]
+    /// Write the account's own badge display settings.
+    func saveBadgeSettings(_ settings: BadgeSettings) async throws -> BadgeSettings
     func searchGuildMembers(guild: Snowflake, query: String, limit: Int) async throws -> [Member]
     /// Search the guild directory with role, join-date and sort filters. Unlike
     /// `searchGuildMembers` this reports the total match count and a cursor, so a caller can
@@ -592,6 +594,7 @@ public extension DiscordClientService {
     func guildMember(guild: Snowflake, user: Snowflake) async throws -> Member? { throw MessageSearchError.notImplemented }
     func guildProfile(guild: Snowflake) async throws -> GuildProfile { throw MessageSearchError.notImplemented }
     func userBadges(user: Snowflake?) async throws -> [UserBadge] { throw MessageSearchError.notImplemented }
+    func saveBadgeSettings(_ settings: BadgeSettings) async throws -> BadgeSettings { throw MessageSearchError.notImplemented }
     func searchGuildMembers(guild: Snowflake, query: String, limit: Int) async throws -> [Member] { throw MessageSearchError.notImplemented }
     func searchMembers(guild: Snowflake, filter: MemberSearchFilter) async throws -> MemberSearchPage { throw MessageSearchError.notImplemented }
     func modifyGuildMember(guild: Snowflake, user: Snowflake, nick: String?, clearNick: Bool, roles: [Snowflake]?) async throws -> Member { throw MessageSearchError.notImplemented }
