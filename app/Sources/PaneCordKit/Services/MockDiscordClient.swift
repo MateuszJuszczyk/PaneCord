@@ -694,10 +694,13 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     /// camera or a transport.
     private var sentVideoFrames: [Data] = []
     private var selfVideo = false
+    private var selfStream = false
     func mockSubmitVideoFrame(_ frame: Data) { sentVideoFrames.append(frame) }
     var mockSentVideoFrames: [Data] { sentVideoFrames }
     func mockSetSelfVideo(_ on: Bool) { selfVideo = on }
     var mockSelfVideo: Bool { selfVideo }
+    func mockSetSelfStream(_ on: Bool) { selfStream = on }
+    var mockSelfStream: Bool { selfStream }
     public func requestToSpeak(guild: Snowflake, channel: Snowflake, user: Snowflake?,
                                timestamp: Date?) async throws {
         try await delay()

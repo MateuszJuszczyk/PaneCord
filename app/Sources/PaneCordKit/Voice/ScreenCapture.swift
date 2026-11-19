@@ -92,14 +92,29 @@ enum ScreenCaptureError: Error {
     case sourceUnavailable
 }
 
+/// The frame consumer, replaced on the main actor and read on the stream's queue.
+private final class ScreenFrameConsumer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var handler: (@Sendable (CVPixelBuffer, CMTime) -> Void)?
+
+    var onFrame: (@Sendable (CVPixelBuffer, CMTime) -> Void)? {
+        get { lock.lock(); defer { lock.unlock() }; return handler }
+        set { lock.lock(); handler = newValue; lock.unlock() }
+    }
+}
+
 /// Receives the stream's frames and stop notifications on the stream's own queues, so
 /// `ScreenCapture` itself stays main-actor bound.
 final class ScreenStreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     private let frames: ScreenFrameSink
+    private let consumer: ScreenFrameConsumer
     private let stopped: @MainActor @Sendable () async -> Void
 
-    init(frames: ScreenFrameSink, stopped: @escaping @MainActor @Sendable () async -> Void) {
+    fileprivate init(frames: ScreenFrameSink,
+                     consumer: ScreenFrameConsumer,
+                     stopped: @escaping @MainActor @Sendable () async -> Void) {
         self.frames = frames
+        self.consumer = consumer
         self.stopped = stopped
     }
 
@@ -112,6 +127,7 @@ final class ScreenStreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, @unc
               status == SCFrameStatus.complete.rawValue else { return }
         guard let buffer = sampleBuffer.imageBuffer else { return }
         frames.deliver(buffer)
+        consumer.onFrame?(buffer, CMSampleBufferGetPresentationTimeStamp(sampleBuffer))
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
@@ -119,8 +135,8 @@ final class ScreenStreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, @unc
     }
 }
 
-/// Local screen capture. The stream feeds `ScreenPreview` and nothing else: no frame is encoded,
-/// sent or recorded, because the core has no video transport yet.
+/// Local screen capture. The stream feeds `ScreenPreview` and, when a consumer is attached,
+/// `onFrame`.
 @MainActor @Observable
 final class ScreenCapture {
     private(set) var state: ScreenCaptureState = .idle
@@ -130,6 +146,17 @@ final class ScreenCapture {
     private(set) var selectedID: String?
     /// The frames the preview renders. It carries the newest frame only.
     let frames = ScreenFrameSink()
+    /// The size the next stream delivers. The screen send path sets it to the size the encoder was
+    /// configured for, so a captured frame never has to be scaled before it is encoded. Nil caps
+    /// the stream at the preview size.
+    var captureSize: (width: Int, height: Int)?
+    /// Receives every captured frame with its presentation timestamp. Called on the stream's
+    /// queue, so the consumer must return without waiting; the buffer is not copied and is only
+    /// valid for the duration of the call.
+    var onFrame: (@Sendable (CVPixelBuffer, CMTime) -> Void)? {
+        get { frameConsumer.onFrame }
+        set { frameConsumer.onFrame = newValue }
+    }
 
     var isRunning: Bool { state == .running }
 
@@ -139,6 +166,7 @@ final class ScreenCapture {
     var canStart: Bool { state != .noSource && state != .requestingPermission }
 
     @ObservationIgnored private let queue = DispatchQueue(label: "PaneCord.screen.frames")
+    @ObservationIgnored private let frameConsumer = ScreenFrameConsumer()
     @ObservationIgnored private let preflight: @Sendable () -> Bool
     @ObservationIgnored private let requestAccess: @Sendable () -> Bool
     @ObservationIgnored private var permission = ScreenPermissionMachine()
@@ -304,14 +332,19 @@ final class ScreenCapture {
             filter = SCContentFilter(desktopIndependentWindow: window)
         }
         let configuration = SCStreamConfiguration()
-        let size = Self.size(for: filter)
+        let size = captureSize ?? Self.size(for: filter)
         configuration.width = size.width
         configuration.height = size.height
+        // A share keeps the whole picture: content is letterboxed into the encoder's size rather
+        // than cropped to it. The preview cap needs no such care, so it fills instead.
+        configuration.scalesToFit = captureSize != nil
         configuration.minimumFrameInterval = CMTime(value: 1, timescale: 30)
         configuration.showsCursor = true
         configuration.pixelFormat = kCVPixelFormatType_32BGRA
         configuration.queueDepth = 3
-        let output = ScreenStreamOutput(frames: frames) { [weak self] in await self?.streamStopped() }
+        let output = ScreenStreamOutput(frames: frames, consumer: frameConsumer) { [weak self] in
+            await self?.streamStopped()
+        }
         let stream = SCStream(filter: filter, configuration: configuration, delegate: output)
         try stream.addStreamOutput(output, type: .screen, sampleHandlerQueue: queue)
         try await stream.startCapture()

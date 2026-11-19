@@ -104,6 +104,7 @@
 
 /* Voice call panel */
 "voice.camera.sent" = "Camera is sent. Remote video is not shown yet.";
+"voice.screen.sent" = "Screen is sent. Other people's shares appear as video tiles.";
 
 /* Chat: shared controls */
 "chat.common.cancel" = "Cancel";

@@ -58,12 +58,15 @@ struct Resume {
 
 /// An explicit voice-state update. A guild call names its guild; a direct-message
 /// call leaves `guild_id` empty and names only the channel. IDs cannot be zero.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// `self_stream` rides the same payload as the mute flags and defaults to false,
+/// so a caller that only changes mute or deafen leaves the screen flag alone.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct VoiceCommand {
     pub guild_id: Option<NonZeroU64>,
     pub channel_id: Option<NonZeroU64>,
     pub self_mute: bool,
     pub self_deaf: bool,
+    pub self_stream: bool,
 }
 
 /// Creates a one-slot, latest-command-wins input. No command is sent on creation.
@@ -83,7 +86,8 @@ async fn send_voice_command(sender: &GatewaySender, command: VoiceCommand) -> Re
                 "guild_id":command.guild_id.map(|id| id.to_string()),
                 "channel_id":command.channel_id.map(|id| id.to_string()),
                 "self_mute":command.self_mute,
-                "self_deaf":command.self_deaf
+                "self_deaf":command.self_deaf,
+                "self_stream":command.self_stream
             }}),
         ),
     )
@@ -887,6 +891,7 @@ mod tests {
             channel_id: channel.map(|id| NonZeroU64::new(id).unwrap()),
             self_mute: mute,
             self_deaf: deaf,
+            ..Default::default()
         }
     }
     fn direct(channel: u64, mute: bool, deaf: bool) -> VoiceCommand {
@@ -895,6 +900,7 @@ mod tests {
             channel_id: NonZeroU64::new(channel),
             self_mute: mute,
             self_deaf: deaf,
+            ..Default::default()
         }
     }
 
@@ -907,14 +913,39 @@ mod tests {
             .unwrap();
         assert_eq!(
             sent.recv().await.unwrap(),
-            json!({"op":4,"d":{"guild_id":"1","channel_id":"2","self_mute":false,"self_deaf":false}})
+            json!({"op":4,"d":{"guild_id":"1","channel_id":"2","self_mute":false,"self_deaf":false,"self_stream":false}})
         );
         send_voice_command(&socket.sender(), direct(2, true, false))
             .await
             .unwrap();
         assert_eq!(
             sent.recv().await.unwrap(),
-            json!({"op":4,"d":{"guild_id":null,"channel_id":"2","self_mute":true,"self_deaf":false}})
+            json!({"op":4,"d":{"guild_id":null,"channel_id":"2","self_mute":true,"self_deaf":false,"self_stream":false}})
+        );
+        drop(socket);
+    }
+
+    #[tokio::test]
+    async fn voice_command_carries_the_stream_flag_and_defaults_to_false() {
+        let (conn, _input, mut sent) = fake();
+        let socket = GatewaySocket::spawn(conn.clone(), &tokio::runtime::Handle::current());
+        let sharing = VoiceCommand {
+            self_stream: true,
+            ..voice(1, Some(2), false, false)
+        };
+        send_voice_command(&socket.sender(), sharing).await.unwrap();
+        assert_eq!(
+            sent.recv().await.unwrap(),
+            json!({"op":4,"d":{"guild_id":"1","channel_id":"2","self_mute":false,"self_deaf":false,"self_stream":true}})
+        );
+        // A command that never mentions the screen carries the flag as false.
+        assert!(!VoiceCommand::default().self_stream);
+        send_voice_command(&socket.sender(), voice(1, Some(2), false, false))
+            .await
+            .unwrap();
+        assert_eq!(
+            sent.recv().await.unwrap(),
+            json!({"op":4,"d":{"guild_id":"1","channel_id":"2","self_mute":false,"self_deaf":false,"self_stream":false}})
         );
         drop(socket);
     }
@@ -1185,24 +1216,24 @@ mod tests {
         ack.send(()).unwrap();
         assert_eq!(
             sent.recv().await.unwrap(),
-            json!({"op":4,"d":{"guild_id":"1","channel_id":"1000","self_mute":false,"self_deaf":false}})
+            json!({"op":4,"d":{"guild_id":"1","channel_id":"1000","self_mute":false,"self_deaf":false,"self_stream":false}})
         );
         for (command, expected) in [
             (
                 voice(1, Some(2), false, false),
-                json!({"op":4,"d":{"guild_id":"1","channel_id":"2","self_mute":false,"self_deaf":false}}),
+                json!({"op":4,"d":{"guild_id":"1","channel_id":"2","self_mute":false,"self_deaf":false,"self_stream":false}}),
             ),
             (
                 voice(1, Some(2), true, false),
-                json!({"op":4,"d":{"guild_id":"1","channel_id":"2","self_mute":true,"self_deaf":false}}),
+                json!({"op":4,"d":{"guild_id":"1","channel_id":"2","self_mute":true,"self_deaf":false,"self_stream":false}}),
             ),
             (
                 voice(1, Some(2), true, true),
-                json!({"op":4,"d":{"guild_id":"1","channel_id":"2","self_mute":true,"self_deaf":true}}),
+                json!({"op":4,"d":{"guild_id":"1","channel_id":"2","self_mute":true,"self_deaf":true,"self_stream":false}}),
             ),
             (
                 voice(1, None, true, true),
-                json!({"op":4,"d":{"guild_id":"1","channel_id":null,"self_mute":true,"self_deaf":true}}),
+                json!({"op":4,"d":{"guild_id":"1","channel_id":null,"self_mute":true,"self_deaf":true,"self_stream":false}}),
             ),
         ] {
             commands.send_replace(Some(command));
