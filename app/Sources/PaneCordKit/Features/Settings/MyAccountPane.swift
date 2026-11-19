@@ -137,6 +137,23 @@ struct MyAccountPane: View {
                 Button(savingPreferences ? LocalizedString.string("settings.common.saving") : LocalizedString.string("settings.account.savePreferences")) { Task { await savePreferences() } }
                     .disabled(savingPreferences)
             }
+            Section(LocalizedString.string("settings.account.connectionsSection")) {
+                if model.connections.isEmpty {
+                    Text(model.connectionError ?? LocalizedString.string("settings.account.connectionsEmpty"))
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    ForEach(model.connections) { connection in
+                        connectionRow(connection)
+                    }
+                }
+                if model.connectionError != nil && !model.connections.isEmpty {
+                    Text(model.connectionError ?? "").font(.caption).foregroundStyle(.secondary)
+                }
+                Button(LocalizedString.string("settings.account.connectionsRefresh")) {
+                    Task { await model.loadConnections() }
+                }
+                .disabled(model.isLoadingConnections)
+            }
             if let error = model.accountSettingsError {
                 Section {
                     Text(error).font(.caption).foregroundStyle(.secondary)
@@ -161,6 +178,51 @@ struct MyAccountPane: View {
         }
         .task(id: model.currentUser?.id) { load() }
         .task(id: model.userSettings) { loadPreferences() }
+        .task { await model.loadConnections() }
+    }
+
+    /// One connected account: the service's symbol and name, the account name, the flags
+    /// Discord reports, and a remove button.
+    private func connectionRow(_ connection: AccountConnection) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: connection.symbolName)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 22, height: 22)
+                .background(RoundedRectangle(cornerRadius: 6).fill(.quaternary))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(connection.serviceName).font(.callout.weight(.medium))
+                Text(connection.name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                HStack(spacing: 6) {
+                    if connection.isRevoked {
+                        connectionBadge(LocalizedString.string("settings.account.connectionRevoked"))
+                    } else if connection.verified == true {
+                        connectionBadge(LocalizedString.string("settings.account.connectionVerified"))
+                    }
+                    if connection.isHidden {
+                        connectionBadge(LocalizedString.string("settings.account.connectionHidden"))
+                    }
+                    if connection.showActivity == true {
+                        connectionBadge(LocalizedString.string("settings.account.connectionActivity"))
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+            Button(LocalizedString.string("settings.account.connectionRemove")) {
+                Task { await model.removeConnection(connection) }
+            }
+            .controlSize(.small)
+            .disabled(model.isLoadingConnections)
+        }
+    }
+
+    private func connectionBadge(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 9.5, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1)
+            .background(Capsule().fill(.quaternary))
     }
 
     /// The avatar preview follows the typed names until they are saved.

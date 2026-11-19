@@ -13,6 +13,7 @@ fn rt() -> &'static tokio::runtime::Runtime {
 
 uniffi::setup_scaffolding!();
 
+mod connections;
 mod messages;
 mod voice;
 pub use voice::{VoicePcmFrame, VoiceSnapshot, VoiceVideoState};

@@ -17,6 +17,10 @@ public protocol DiscordClientService: Sendable {
     func setUserNote(_ user: Snowflake, note: String) async throws -> String
     /// Private notes the account keeps about other users, keyed by user id.
     func userNotes() async -> [Snowflake: String]
+    /// The account's connected accounts.
+    func userConnections() async throws -> [AccountConnection]
+    /// Removes one connected account.
+    func deleteUserConnection(kind: String, id: String) async throws
     /// The guild's widget settings. Requires `MANAGE_GUILD`.
     func guildWidgetSettings(guild: Snowflake) async throws -> GuildWidgetSettings
     /// Enables or disables the widget and picks its invite channel.
@@ -495,6 +499,8 @@ public extension DiscordClientService {
     func setUserNote(_ user: Snowflake, note: String) async throws -> String { throw MessageSearchError.notImplemented }
     /// Private notes the account keeps about other users, keyed by user id.
     func userNotes() async -> [Snowflake: String] { [:] }
+    func userConnections() async throws -> [AccountConnection] { throw MessageSearchError.notImplemented }
+    func deleteUserConnection(kind: String, id: String) async throws { throw MessageSearchError.notImplemented }
     func guildWidgetSettings(guild: Snowflake) async throws -> GuildWidgetSettings { throw MessageSearchError.notImplemented }
     func modifyGuildWidget(guild: Snowflake, enabled: Bool, channel: Snowflake?) async throws -> GuildWidgetSettings { throw MessageSearchError.notImplemented }
     func guildWidget(guild: Snowflake) async throws -> GuildWidget { throw MessageSearchError.notImplemented }

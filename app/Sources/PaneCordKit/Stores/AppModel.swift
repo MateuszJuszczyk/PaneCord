@@ -187,6 +187,12 @@ public final class AppModel {
     public private(set) var widgetByGuild: [Snowflake: GuildWidget] = [:]
     /// The last widget failure, cleared by the next success.
     public private(set) var widgetError: String?
+    /// The account's connected accounts, as last read from the service.
+    public private(set) var connections: [AccountConnection] = []
+    /// The last connection failure, cleared by the next success.
+    public private(set) var connectionError: String?
+    /// Whether a connection read or removal is in flight.
+    public private(set) var isLoadingConnections = false
     /// Invites per channel, as last read from the service.
     public private(set) var invitesByChannel: [Snowflake: [ChannelInvite]] = [:]
     /// Invites per guild, as last read from the service.
@@ -1364,6 +1370,33 @@ public final class AppModel {
     /// mute window is cleared rather than left behind.
     func unmuteGuild(_ guild: Snowflake) async {
         await saveGuildNotifications(guild: guild, muted: false, clearMuteWindow: true)
+    }
+
+    /// Reads the account's connected accounts. The settings pane calls this on every open,
+    /// so a connection added elsewhere shows up.
+    public func loadConnections() async {
+        isLoadingConnections = true
+        defer { isLoadingConnections = false }
+        do {
+            connections = try await service.userConnections()
+            connectionError = nil
+        } catch {
+            connectionError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// Removes one connected account and drops it from the cache. A failure keeps the row,
+    /// so the user can retry rather than wonder where it went.
+    public func removeConnection(_ connection: AccountConnection) async {
+        isLoadingConnections = true
+        defer { isLoadingConnections = false }
+        do {
+            try await service.deleteUserConnection(kind: connection.kind, id: connection.id)
+            connections.removeAll { $0.kind == connection.kind && $0.id == connection.id }
+            connectionError = nil
+        } catch {
+            connectionError = ServiceErrorMessage.text(error)
+        }
     }
 
     /// Reads one guild's widget settings and its public payload, and caches both. The

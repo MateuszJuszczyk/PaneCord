@@ -83,6 +83,14 @@
 
 /* My Account pane: preferences */
 "settings.account.preferencesSection" = "Preferences";
+"settings.account.connectionsSection" = "Connections";
+"settings.account.connectionsEmpty" = "No connected accounts.";
+"settings.account.connectionsRefresh" = "Refresh";
+"settings.account.connectionRemove" = "Remove";
+"settings.account.connectionVerified" = "Verified";
+"settings.account.connectionRevoked" = "Revoked";
+"settings.account.connectionHidden" = "Hidden";
+"settings.account.connectionActivity" = "Shows as activity";
 "settings.account.themeField" = "Theme";
 "settings.account.themeDark" = "Dark";
 "settings.account.themeLight" = "Light";

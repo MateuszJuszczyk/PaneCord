@@ -31,6 +31,15 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     private var notesByUser: [Snowflake: String] = [:]
     /// Widget settings per guild, layered over the disabled default.
     private var widgetSettings: [Snowflake: GuildWidgetSettings] = [:]
+    /// The account's connected accounts, seeded so the settings pane has rows to show.
+    private var connections: [AccountConnection] = [
+        AccountConnection(id: "octocat", name: "octocat", kind: "github",
+                          revoked: false, verified: true, friendSync: false,
+                          showActivity: true, twoWayLink: false, visibility: 0),
+        AccountConnection(id: "76561198000000000", name: "player", kind: "steam",
+                          revoked: false, verified: true, friendSync: true,
+                          showActivity: true, twoWayLink: true, visibility: 1),
+    ]
     /// Invites created in this session, keyed by channel.
     private var invitesByChannel: [Snowflake: [ChannelInvite]] = [:]
     private var inviteSequence: UInt64 = 0
@@ -430,6 +439,18 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         return note
     }
     public func userNotes() async -> [Snowflake: String] { notesByUser }
+    public func userConnections() async throws -> [AccountConnection] {
+        try await delay()
+        return connections
+    }
+    public func deleteUserConnection(kind: String, id: String) async throws {
+        try await delay()
+        guard !kind.isEmpty, !id.isEmpty else { throw DiscordServiceError.unknownChannel }
+        guard connections.contains(where: { $0.kind == kind && $0.id == id }) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        connections.removeAll { $0.kind == kind && $0.id == id }
+    }
     public func guildWidgetSettings(guild: Snowflake) async throws -> GuildWidgetSettings {
         try await delay()
         guard guild != 0 else { throw DiscordServiceError.unknownChannel }

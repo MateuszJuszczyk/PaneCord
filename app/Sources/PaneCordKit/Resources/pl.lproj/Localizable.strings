@@ -67,6 +67,14 @@
 
 /* My Account pane: preferences */
 "settings.account.preferencesSection" = "Preferencje";
+"settings.account.connectionsSection" = "Połączone konta";
+"settings.account.connectionsEmpty" = "Brak połączonych kont.";
+"settings.account.connectionsRefresh" = "Odśwież";
+"settings.account.connectionRemove" = "Usuń";
+"settings.account.connectionVerified" = "Zweryfikowane";
+"settings.account.connectionRevoked" = "Odwołane";
+"settings.account.connectionHidden" = "Ukryte";
+"settings.account.connectionActivity" = "Pokazywane jako aktywność";
 "settings.account.themeField" = "Motyw";
 "settings.account.themeDark" = "Ciemny";
 "settings.account.themeLight" = "Jasny";

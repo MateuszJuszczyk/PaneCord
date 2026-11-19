@@ -253,6 +253,18 @@ public actor CoreDiscordClient: DiscordClientService {
     public func userNotes() async -> [Snowflake: String] {
         Dictionary(client.accountProjection().notes.map { ($0.userId, $0.note) }, uniquingKeysWith: { _, new in new })
     }
+    public func userConnections() async throws -> [AccountConnection] {
+        try await client.userConnections().map(Self.connection)
+    }
+    public func deleteUserConnection(kind: String, id: String) async throws {
+        try await client.deleteUserConnection(kind: kind, id: id)
+    }
+    nonisolated static func connection(_ value: ConnectionView) -> AccountConnection {
+        AccountConnection(id: value.id, name: value.name, kind: value.kind,
+                          revoked: value.revoked, verified: value.verified,
+                          friendSync: value.friendSync, showActivity: value.showActivity,
+                          twoWayLink: value.twoWayLink, visibility: value.visibility)
+    }
     public func guildWidgetSettings(guild: Snowflake) async throws -> GuildWidgetSettings {
         Self.widgetSettings(try await client.guildWidgetSettings(guild: guild))
     }
