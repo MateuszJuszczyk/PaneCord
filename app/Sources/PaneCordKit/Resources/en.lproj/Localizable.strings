@@ -256,6 +256,15 @@
 "chat.components.selectUnavailable" = "This picker is not available yet";
 "chat.components.disabled" = "This control is disabled";
 
+/* Chat: modal forms opened by an application */
+"chat.modal.untitled" = "Form";
+"chat.modal.cancel" = "Cancel";
+"chat.modal.submit" = "Submit";
+"chat.modal.requiredMark" = "required";
+"chat.modal.required" = "%@ is required.";
+"chat.modal.tooLong" = "%@ may be at most %d characters.";
+"chat.modal.tooShort" = "%@ needs at least %d characters.";
+
 /* Chat: polls */
 "chat.poll.multipleAnswers" = "Multiple answers";
 "chat.poll.singleAnswer" = "Single answer";

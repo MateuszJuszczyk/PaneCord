@@ -227,6 +227,14 @@ private let chatKeys = [
     "chat.forward.label",
     "chat.component.interactionsUnsupported",
 
+    "chat.modal.untitled",
+    "chat.modal.cancel",
+    "chat.modal.submit",
+    "chat.modal.requiredMark",
+    "chat.modal.required",
+    "chat.modal.tooLong",
+    "chat.modal.tooShort",
+
     "chat.poll.multipleAnswers",
     "chat.poll.singleAnswer",
     "chat.poll.layout",
@@ -1007,6 +1015,18 @@ struct LocalizationTests {
 
         let deleteTitle = LocalizedString.string("sidebar.channel.deleteTitle", "general")
         #expect(deleteTitle.contains("general"))
+    }
+
+    /// The modal formats place their label and their bound rather than concatenating fragments.
+    @Test func modalFormatsKeepTheirArguments() {
+        let required = LocalizedString.string("chat.modal.required", "Reason")
+        #expect(required.contains("Reason"))
+
+        let tooLong = LocalizedString.string("chat.modal.tooLong", "Reason", 500)
+        #expect(tooLong.contains("Reason") && tooLong.contains("500"))
+
+        let tooShort = LocalizedString.string("chat.modal.tooShort", "Reason", 3)
+        #expect(tooShort.contains("Reason") && tooShort.contains("3"))
     }
 
     /// The member-management formats place their arguments rather than concatenating fragments.

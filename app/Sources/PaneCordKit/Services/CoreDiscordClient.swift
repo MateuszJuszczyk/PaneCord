@@ -1409,10 +1409,43 @@ extension CoreDiscordClient {
         }
         return search(command.options)
     }
-    /// The core owns the token and the REST client, and exposes no component interaction
-    /// endpoint yet, so this build cannot post one.
+    /// Presses a button or picks a select option. The core posts the type 3 callback and
+    /// returns its body, which the caller classifies.
     public func sendComponentInteraction(_ interaction: ComponentInteraction) async throws -> String {
-        throw DiscordServiceError.sendFailed("component interactions need a core endpoint")
+        guard interaction.applicationID != 0, interaction.channel != 0, interaction.message != 0,
+              !interaction.customID.isEmpty else { throw DiscordServiceError.unknownChannel }
+        guard let kind = Self.componentKind(interaction.componentType) else {
+            throw DiscordServiceError.sendFailed("unsupported component type")
+        }
+        return try await client.messageComponentInteraction(
+            application: interaction.applicationID, guild: interaction.guild,
+            channel: interaction.channel, message: interaction.message,
+            customId: interaction.customID, kind: kind, values: interaction.values)
+    }
+    /// Submits one filled-in modal form. The core posts the type 5 callback and returns its
+    /// body, which the caller classifies.
+    public func submitModal(_ form: ModalForm, values: [ModalInputValue]) async throws -> String {
+        guard form.applicationID != 0, form.channel != 0, !form.customID.isEmpty else {
+            throw DiscordServiceError.unknownChannel
+        }
+        guard !values.isEmpty else { throw DiscordServiceError.sendFailed("empty modal submit") }
+        return try await client.submitModal(
+            application: form.applicationID, guild: form.guild, channel: form.channel,
+            customId: form.customID,
+            inputs: values.map { ModalInputView(customId: $0.customID, value: $0.value) })
+    }
+    /// The core's component kind for one Discord component type, or nil for a type this
+    /// build cannot press.
+    nonisolated static func componentKind(_ componentType: Int) -> PaneCordCore.ComponentKind? {
+        switch componentType {
+        case 2: .button
+        case 3: .stringSelect
+        case 5: .userSelect
+        case 6: .roleSelect
+        case 7: .mentionableSelect
+        case 8: .channelSelect
+        default: nil
+        }
     }
     /// Every application the gateway has named a command for, ascending. A zero id is
     /// dropped so a malformed payload cannot produce a request for application 0.

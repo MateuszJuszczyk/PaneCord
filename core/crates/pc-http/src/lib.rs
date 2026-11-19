@@ -1,5 +1,6 @@
 //! Authenticated Discord REST client over an injected transport.
 pub mod guild_notifications;
+pub mod interactions;
 pub mod invites;
 pub mod poll_actions;
 pub mod prune;

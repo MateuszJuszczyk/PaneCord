@@ -1454,6 +1454,8 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
 
     /// The last component interaction the mock accepted, so a test can observe it.
     public private(set) var lastComponentInteraction: ComponentInteraction?
+    /// The last modal submit the mock accepted, so a test can observe it.
+    public private(set) var lastModalSubmit: (form: ModalForm, values: [ModalInputValue])?
     /// The last activity invite the mock was asked to create.
     public private(set) var lastActivityInvite: (channel: Snowflake, application: Snowflake, maxAge: Int, maxUses: Int)?
 
@@ -1464,6 +1466,18 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         guard !failComponentInteractions else { throw DiscordServiceError.sendFailed("interactions unavailable") }
         lastComponentInteraction = interaction
         return "{\"type\":4,\"data\":{\"content\":\"ok\",\"flags\":64}}"
+    }
+
+    /// Answers a modal submit with an ephemeral message, the way a bot that only
+    /// acknowledges does.
+    public func submitModal(_ form: ModalForm, values: [ModalInputValue]) async throws -> String {
+        try await delay()
+        guard form.channel != 0, !form.customID.isEmpty, !values.isEmpty else {
+            throw DiscordServiceError.unknownChannel
+        }
+        guard !failComponentInteractions else { throw DiscordServiceError.sendFailed("interactions unavailable") }
+        lastModalSubmit = (form, values)
+        return "{\"type\":4,\"data\":{\"content\":\"submitted\",\"flags\":64}}"
     }
 
     /// The applications the mock offers as activities. Two have icons and one does not,

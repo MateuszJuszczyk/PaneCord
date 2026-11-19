@@ -7,8 +7,8 @@ public enum InteractionResponse: Equatable, Sendable {
     case message(content: String, embeds: Int, ephemeral: Bool)
     /// The command acknowledged and answers later through the gateway.
     case deferred
-    /// The command opened a modal form.
-    case modal(title: String)
+    /// The command opened a modal form, which the client renders and submits itself.
+    case modal(ModalForm)
     /// The command answered an autocomplete query.
     case autocomplete
     /// A response this build does not classify, including a body that is not JSON.
@@ -29,7 +29,10 @@ public enum InteractionResponse: Equatable, Sendable {
 
     /// Classifies one callback body. An empty body has nothing to classify and returns nil;
     /// every other body classifies, with `.unknown` for anything this build does not know.
-    public static func parse(_ body: String) -> InteractionResponse? {
+    /// The interaction context supplies the ids a modal submit needs, because the callback
+    /// body does not repeat them.
+    public static func parse(_ body: String, application: Snowflake = 0, channel: Snowflake = 0,
+                             guild: Snowflake? = nil) -> InteractionResponse? {
         guard !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         guard let data = body.data(using: .utf8),
               let object = try? JSONSerialization.jsonObject(with: data),
@@ -48,7 +51,9 @@ public enum InteractionResponse: Equatable, Sendable {
         case .deferredChannelMessage, .deferredUpdateMessage:
             return .deferred
         case .modal:
-            return .modal(title: payload?["title"] as? String ?? "")
+            guard let form = ModalForm.parse(payload, application: application, channel: channel,
+                                             guild: guild) else { return .unknown }
+            return .modal(form)
         case .autocompleteResult:
             return .autocomplete
         }

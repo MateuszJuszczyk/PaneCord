@@ -125,6 +125,11 @@ struct ChatView: View {
                     creatingThread = nil
                     let creation = $creatingThread
                     actions.canCreateThread = { [weak model] message in model?.canCreateThread(from: message) == true }
+                    actions.componentInteraction = { [weak model, channel = channelID] interaction in
+                        guard let model, model.selectedChannelID == channel,
+                              interaction.channel == channel else { return }
+                        await model.sendComponentInteraction(interaction)
+                    }
                     actions.createThread = { [weak model] message in
                         guard model?.canCreateThread(from: message) == true else { return }
                         creation.wrappedValue = message
@@ -191,6 +196,11 @@ struct ChatView: View {
                     creatingThread = nil
                     let creation = $creatingThread
                     actions.canCreateThread = { [weak model] message in model?.canCreateThread(from: message) == true }
+                    actions.componentInteraction = { [weak model, channel = channelID] interaction in
+                        guard let model, model.selectedChannelID == channel,
+                              interaction.channel == channel else { return }
+                        await model.sendComponentInteraction(interaction)
+                    }
                     actions.createThread = { [weak model] message in
                         guard model?.canCreateThread(from: message) == true else { return }
                         creation.wrappedValue = message
@@ -540,6 +550,9 @@ struct Composer: View {
                                                            channel: channelID, options: form.values(),
                                                            focused: focused, value: value)
             })
+        }
+        .sheet(item: Binding(get: { model.modalForm }, set: { if $0 == nil { model.dismissModal() } })) { form in
+            ModalFormView(form: form)
         }
         .onChange(of: editState.generation) { input.reset(); if editState.message != nil { focused = true } }
         .onChange(of: replyState.generation) { if replyState.reply != nil { focused = true } }

@@ -18,6 +18,7 @@ mod voice;
 pub use voice::{VoicePcmFrame, VoiceSnapshot, VoiceVideoState};
 mod forum_actions;
 mod guild_notifications;
+mod interactions;
 mod invites;
 mod poll_actions;
 mod poll_refresh;

@@ -178,10 +178,11 @@ public enum MessageControl: Equatable, Sendable {
         guard !isDisabled, let customID else { return nil }
         switch self {
         case .button:
-            return ComponentInteraction(message: message, customID: customID)
+            return ComponentInteraction(message: message, customID: customID, componentType: 2)
         case .select(let select):
             guard values.count >= select.minValues, values.count <= select.maxValues else { return nil }
-            return ComponentInteraction(message: message, customID: customID, values: values)
+            return ComponentInteraction(message: message, customID: customID, values: values,
+                                        componentType: select.kind.rawValue)
         }
     }
 }
@@ -257,17 +258,22 @@ public struct ComponentInteraction: Equatable, Sendable {
     public var message: Snowflake
     public var customID: String
     public var values: [String]
+    /// Discord's component type the press came from: 2 for a button, 3/5/6/7/8 for a
+    /// select. The submit route needs it, and the control knows it.
+    public var componentType: Int
 
     public init(applicationID: Snowflake, channel: Snowflake, guild: Snowflake? = nil,
-                message: Snowflake, customID: String, values: [String] = []) {
+                message: Snowflake, customID: String, values: [String] = [],
+                componentType: Int = 2) {
         self.applicationID = applicationID; self.channel = channel; self.guild = guild
         self.message = message; self.customID = customID; self.values = values
+        self.componentType = componentType
     }
 
     /// The interaction a press on `message` posts, or nil when the message cannot carry one.
-    public init?(message: Message, customID: String, values: [String] = []) {
+    public init?(message: Message, customID: String, values: [String] = [], componentType: Int = 2) {
         guard message.author.id != 0, message.channelID != 0, message.id != 0, !customID.isEmpty else { return nil }
         self.init(applicationID: message.author.id, channel: message.channelID, guild: message.guildID,
-                  message: message.id, customID: customID, values: values)
+                  message: message.id, customID: customID, values: values, componentType: componentType)
     }
 }

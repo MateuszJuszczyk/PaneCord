@@ -159,6 +159,17 @@ private func components(_ raw: String) -> MessageComponents {
         #expect(interaction?.customID == "pick")
     }
 
+    @Test func aPressCarriesTheComponentTypeTheSubmitRouteNeeds() {
+        let button = MessageButton(style: .primary, label: "Go", customID: "go")
+        #expect(MessageControl.button(button).interaction(message: botMessage)?.componentType == 2)
+        for kind in MessageSelect.Kind.allCases {
+            let select = MessageSelect(kind: kind, customID: "pick",
+                                       options: [MessageSelectOption(label: "One", value: "1")])
+            #expect(MessageControl.select(select).interaction(message: botMessage, values: ["1"])?.componentType
+                    == kind.rawValue)
+        }
+    }
+
     @Test func aSelectOutsideItsBoundsSendsNothing() {
         let select = MessageSelect(kind: .string, customID: "pick",
                                    options: [MessageSelectOption(label: "One", value: "1")],

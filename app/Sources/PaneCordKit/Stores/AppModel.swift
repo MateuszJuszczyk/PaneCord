@@ -179,6 +179,10 @@ public final class AppModel {
     public private(set) var commandError: String?
     /// The last command answer the client has to render itself, or nil when there is none.
     public private(set) var interactionNotice: InteractionNotice?
+    /// The modal form an application opened, or nil when no form is showing.
+    public private(set) var modalForm: ModalForm?
+    /// True while a modal submit is in flight, so the sheet cannot post twice.
+    public private(set) var isSubmittingModal = false
     /// The applications the client can launch as an embedded activity, loaded once.
     public private(set) var detectableApplications: [DetectableApplication] = []
     /// The last activity failure, cleared by the next success.
@@ -1776,7 +1780,8 @@ public final class AppModel {
             let body = try await service.invokeApplicationCommand(command, guild: guild, channel: channel,
                                                                   options: options)
             commandError = nil
-            applyInteractionResponse(body, channel: channel)
+            applyInteractionResponse(body, application: command.applicationID ?? 0, channel: channel,
+                                     guild: guild)
             return body
         } catch {
             commandError = ServiceErrorMessage.text(error)
@@ -1809,27 +1814,52 @@ public final class AppModel {
         do {
             let body = try await service.sendComponentInteraction(interaction)
             commandError = nil
-            applyInteractionResponse(body, channel: interaction.channel)
+            applyInteractionResponse(body, application: interaction.applicationID,
+                                     channel: interaction.channel, guild: interaction.guild)
         } catch {
             commandError = ServiceErrorMessage.text(error)
         }
     }
 
+    /// Submits the open modal form with the text the user typed. A form that fails its own
+    /// validation is not sent, and the failure lands on `commandError`.
+    public func submitModal(_ values: [String: String]) async {
+        guard let form = modalForm, !isSubmittingModal else { return }
+        if let failure = form.validationFailure(values) {
+            commandError = failure.message
+            return
+        }
+        isSubmittingModal = true
+        defer { isSubmittingModal = false }
+        do {
+            let body = try await service.submitModal(form, values: form.submission(values))
+            commandError = nil
+            modalForm = nil
+            applyInteractionResponse(body, application: form.applicationID, channel: form.channel,
+                                     guild: form.guild)
+        } catch {
+            commandError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// Closes the open modal form without submitting it.
+    public func dismissModal() { modalForm = nil }
+
     /// Dismisses the notice the user closed.
     public func dismissInteractionNotice() { interactionNotice = nil }
 
     /// Renders the part of a callback response the gateway will not deliver. A non-ephemeral
-    /// message arrives through the gateway, so only an ephemeral one becomes a notice.
-    private func applyInteractionResponse(_ body: String, channel: Snowflake) {
-        switch InteractionResponse.parse(body) {
+    /// message arrives through the gateway, so only an ephemeral one becomes a notice. A
+    /// modal becomes the form sheet, which the client submits itself.
+    private func applyInteractionResponse(_ body: String, application: Snowflake, channel: Snowflake,
+                                          guild: Snowflake?) {
+        switch InteractionResponse.parse(body, application: application, channel: channel, guild: guild) {
         case .message(let content, let embeds, true):
             let text = content.isEmpty ? (embeds > 0 ? "This command returned an embed." : "") : content
             interactionNotice = text.isEmpty ? nil : InteractionNotice(channel: channel, text: text, ephemeral: true)
-        case .modal:
-            interactionNotice = InteractionNotice(
-                channel: channel,
-                text: "This command opened a form that this client cannot display yet.",
-                ephemeral: false)
+        case .modal(let form):
+            interactionNotice = nil
+            modalForm = form
         case .message, .deferred, .autocomplete, .unknown, nil:
             interactionNotice = nil
         }
@@ -1928,6 +1958,7 @@ public final class AppModel {
         soundboardSoundsByGuild = [:]
         soundboardError = nil
         interactionNotice = nil
+        modalForm = nil
         threads = [:]
         let resetScope = scope
         Task { await self.refreshChannelsAfterReset(scope: resetScope) }
@@ -2073,7 +2104,7 @@ public final class AppModel {
     private func selectChannel(_ id: Snowflake, loadHistory: Bool = true) async {
         showingFriends = false
         deepLinkError = nil
-        if selectedChannelID != id { interactionNotice = nil }
+        if selectedChannelID != id { interactionNotice = nil; modalForm = nil }
         if case .guild(let guild) = scope, visibilityByGuild[guild]?[id] == .denied { return }
         selectionGeneration += 1
         let generation = selectionGeneration

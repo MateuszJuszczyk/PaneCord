@@ -52,10 +52,26 @@ private struct FixedCommandService: DiscordClientService {
         #expect(InteractionResponse.parse(#"{"type":6}"#) == .deferred)
     }
 
-    @Test func aModalCallbackCarriesItsTitle() {
-        #expect(InteractionResponse.parse(#"{"type":9,"data":{"custom_id":"x","title":"Modal","components":[]}}"#)
-                == .modal(title: "Modal"))
-        #expect(InteractionResponse.parse(#"{"type":9}"#) == .modal(title: ""))
+    @Test func aModalCallbackCarriesItsForm() {
+        let body = #"{"type":9,"data":{"custom_id":"report","title":"Report","components":[{"type":1,"components":[{"type":4,"custom_id":"reason","label":"Reason","style":2,"required":true,"max_length":500}]}]}}"#
+        guard case .modal(let form)? = InteractionResponse.parse(body, application: 100, channel: 10, guild: 9)
+        else { Issue.record("expected a modal"); return }
+        #expect(form.title == "Report")
+        #expect(form.customID == "report")
+        #expect(form.applicationID == 100)
+        #expect(form.channel == 10)
+        #expect(form.guild == 9)
+        #expect(form.inputs.map(\.customID) == ["reason"])
+        #expect(form.inputs.first?.style == .paragraph)
+        #expect(form.inputs.first?.maxLength == 500)
+    }
+
+    @Test func aModalCallbackWithoutAFormIsUnknown() {
+        #expect(InteractionResponse.parse(#"{"type":9}"#) == .unknown)
+        #expect(InteractionResponse.parse(#"{"type":9,"data":{"title":"Modal","components":[]}}"#) == .unknown,
+                "no custom id")
+        #expect(InteractionResponse.parse(#"{"type":9,"data":{"custom_id":"x","components":[]}}"#) == .unknown,
+                "no text input")
     }
 
     @Test func anAutocompleteCallbackIsAutocomplete() {
@@ -113,11 +129,32 @@ private struct FixedCommandService: DiscordClientService {
         #expect(model.interactionNotice == nil)
     }
 
-    @Test func aModalAnswerSaysTheFormCannotBeShown() async {
-        let model = model(#"{"type":9,"data":{"custom_id":"x","title":"Modal","components":[]}}"#)
+    @Test func aModalAnswerOpensTheForm() async {
+        let body = #"{"type":9,"data":{"custom_id":"report","title":"Report","components":[{"type":1,"components":[{"type":4,"custom_id":"reason","label":"Reason"}]}]}}"#
+        let model = model(body)
         _ = await model.invokeApplicationCommand(plainCommand, guild: nil, channel: 10, options: [])
-        #expect(model.interactionNotice == InteractionNotice(
-            channel: 10, text: "This command opened a form that this client cannot display yet.", ephemeral: false))
+        #expect(model.interactionNotice == nil, "a form is not a notice")
+        #expect(model.modalForm?.customID == "report")
+        #expect(model.modalForm?.applicationID == 100)
+        #expect(model.modalForm?.channel == 10)
+    }
+
+    @Test func dismissingClearsTheForm() async {
+        let body = #"{"type":9,"data":{"custom_id":"report","components":[{"type":1,"components":[{"type":4,"custom_id":"reason","label":"Reason"}]}]}}"#
+        let model = model(body)
+        _ = await model.invokeApplicationCommand(plainCommand, guild: nil, channel: 10, options: [])
+        #expect(model.modalForm != nil)
+        model.dismissModal()
+        #expect(model.modalForm == nil)
+    }
+
+    @Test func changingChannelClearsTheForm() async {
+        let body = #"{"type":9,"data":{"custom_id":"report","components":[{"type":1,"components":[{"type":4,"custom_id":"reason","label":"Reason"}]}]}}"#
+        let model = model(body)
+        _ = await model.invokeApplicationCommand(plainCommand, guild: nil, channel: 10, options: [])
+        #expect(model.modalForm != nil)
+        await model.select(channel: 11)
+        #expect(model.modalForm == nil)
     }
 
     @Test func dismissingClearsTheNotice() async {

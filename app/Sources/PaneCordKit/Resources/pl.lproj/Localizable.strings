@@ -240,6 +240,15 @@
 "chat.components.selectUnavailable" = "Ten wybór nie jest jeszcze dostępny";
 "chat.components.disabled" = "Ta kontrolka jest wyłączona";
 
+/* Chat: modal forms opened by an application */
+"chat.modal.untitled" = "Formularz";
+"chat.modal.cancel" = "Anuluj";
+"chat.modal.submit" = "Wyślij";
+"chat.modal.requiredMark" = "wymagane";
+"chat.modal.required" = "Pole %@ jest wymagane.";
+"chat.modal.tooLong" = "Pole %@ może mieć najwyżej %d znaków.";
+"chat.modal.tooShort" = "Pole %@ musi mieć co najmniej %d znaków.";
+
 /* Chat: polls */
 "chat.poll.multipleAnswers" = "Wiele odpowiedzi";
 "chat.poll.singleAnswer" = "Jedna odpowiedź";

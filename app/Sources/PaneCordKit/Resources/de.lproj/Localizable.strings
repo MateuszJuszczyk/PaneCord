@@ -256,6 +256,15 @@
 "chat.components.selectUnavailable" = "Diese Auswahl ist noch nicht verfügbar";
 "chat.components.disabled" = "Dieses Steuerelement ist deaktiviert";
 
+/* Chat: modal forms opened by an application */
+"chat.modal.untitled" = "Formular";
+"chat.modal.cancel" = "Abbrechen";
+"chat.modal.submit" = "Senden";
+"chat.modal.requiredMark" = "erforderlich";
+"chat.modal.required" = "%@ ist erforderlich.";
+"chat.modal.tooLong" = "%@ darf höchstens %d Zeichen lang sein.";
+"chat.modal.tooShort" = "%@ muss mindestens %d Zeichen lang sein.";
+
 /* Chat: polls */
 "chat.poll.multipleAnswers" = "Mehrere Antworten";
 "chat.poll.singleAnswer" = "Eine Antwort";
