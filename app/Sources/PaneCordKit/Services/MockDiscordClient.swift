@@ -336,7 +336,34 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     public func forumDetails(guild: UInt64, channel: UInt64) async throws -> ForumDetails {
         try await delay()
         guard world.channels[guild]?.contains(where: { $0.id == channel && $0.kind == .forum }) == true else { throw DiscordServiceError.unknownChannel }
-        return ForumDetails(channel: channel, guild: guild, requireTag: true, tags: [ForumTag(id: 1, name: "Discussion", moderated: false), ForumTag(id: 2, name: "Announcement", moderated: true)])
+        return ForumDetails(channel: channel, guild: guild, requireTag: true, tags: forumTags(channel: channel))
+    }
+    /// The seeded tag pair, replaced by whatever `setForumTags` last wrote.
+    private var forumTagOverrides: [Snowflake: [ForumTag]] = [:]
+    private var nextForumTagID: Snowflake = 0x0E00_0000_0000_0101
+    private func forumTags(channel: Snowflake) -> [ForumTag] {
+        forumTagOverrides[channel] ?? [ForumTag(id: 1, name: "Discussion", moderated: false),
+                                       ForumTag(id: 2, name: "Announcement", moderated: true)]
+    }
+    public func setForumTags(guild: UInt64, channel: UInt64, tags: [ForumTagDraft]) async throws -> [ForumTag] {
+        try await delay()
+        guard world.channels[guild]?.contains(where: { $0.id == channel && $0.kind == .forum }) == true else {
+            throw DiscordServiceError.unknownChannel
+        }
+        let drafts = try ForumTagRules.validate(tags)
+        let known = Set(forumTags(channel: channel).map(\.id))
+        var written: [ForumTag] = []
+        for draft in drafts {
+            if let id = draft.id {
+                guard known.contains(id) else { throw DiscordServiceError.unknownChannel }
+                written.append(ForumTag(id: id, name: draft.name, moderated: draft.moderated))
+            } else {
+                nextForumTagID += 1
+                written.append(ForumTag(id: nextForumTagID, name: draft.name, moderated: draft.moderated))
+            }
+        }
+        forumTagOverrides[channel] = written
+        return written
     }
     public func createForumPost(parent: Channel, title: String, content: String, tags: Set<UInt64>) async throws -> Channel {
         let details = try await forumDetails(guild: parent.guildID, channel: parent.id)

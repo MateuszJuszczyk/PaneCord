@@ -89,4 +89,27 @@ import Observation
         }
     }
     func cancel() { ticket = UUID(); loading = false; creating = false; list.cancel() }
+    /// Replaces the channel's whole tag set. Discord has no per-tag route, so a rename, a
+    /// reorder, an addition and a deletion are all one call. Returns true when the service
+    /// confirmed the change, so the sheet can close only on success.
+    func replaceTags(_ drafts: [ForumTagDraft]) async -> Bool {
+        guard !creating, let details, let forums = service as? any ForumClientService else { return false }
+        let id = ticket
+        creating = true; error = nil
+        defer { if ticket == id { creating = false } }
+        do {
+            let written = try await forums.setForumTags(guild: parent.guildID, channel: parent.id,
+                                                        tags: drafts)
+            try Task.checkCancellation()
+            guard ticket == id else { return false }
+            self.details = ForumDetails(channel: details.channel, guild: details.guild,
+                                        requireTag: details.requireTag, tags: written)
+            filter.prune(available: written)
+            return true
+        } catch {
+            guard ticket == id else { return false }
+            if !Task.isCancelled { self.error = ServiceErrorMessage.text(error) }
+            return false
+        }
+    }
 }

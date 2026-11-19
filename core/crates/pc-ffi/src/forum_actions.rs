@@ -5,6 +5,14 @@ pub struct ForumTagView {
     pub name: String,
     pub moderated: bool,
 }
+/// One tag as the client sends it. `id` is absent for a tag Discord has not created yet,
+/// which is how a new tag joins the set.
+#[derive(Clone, uniffi::Record)]
+pub struct ForumTagInput {
+    pub id: Option<u64>,
+    pub name: String,
+    pub moderated: bool,
+}
 #[derive(Clone, uniffi::Record)]
 pub struct ForumDetailsView {
     pub channel: u64,
@@ -210,6 +218,51 @@ impl PaneClient {
                 });
             }
             Ok(updated.into())
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Replace a forum channel's whole tag set. Discord has no per-tag route, so a rename,
+    /// a reorder, an addition and a deletion are all one `PATCH` of `available_tags`. A tag
+    /// with no id is new and gets one back.
+    pub async fn set_forum_tags(
+        &self,
+        guild: u64,
+        channel: u64,
+        tags: Vec<ForumTagInput>,
+    ) -> Result<Vec<ForumTagView>, CoreError> {
+        let rest = self.rest_client()?;
+        let hub = self.hub.clone();
+        rt().spawn(async move {
+            let details = rest
+                .forum_details(channel)
+                .await
+                .map_err(|e| action_error(e, &hub))?;
+            if details.guild_id.0 != guild {
+                return Err(CoreError::InvalidState {
+                    message: "Forum guild mismatch".into(),
+                });
+            }
+            let inputs: Vec<_> = tags
+                .into_iter()
+                .map(|tag| pc_http::thread_actions::ForumTagInput {
+                    id: tag.id,
+                    name: tag.name,
+                    moderated: tag.moderated,
+                })
+                .collect();
+            let updated = rest
+                .set_forum_tags(channel, &inputs)
+                .await
+                .map_err(|e| action_error(e, &hub))?;
+            Ok(updated
+                .into_iter()
+                .map(|t| ForumTagView {
+                    id: t.id.0,
+                    name: t.name,
+                    moderated: t.moderated,
+                })
+                .collect())
         })
         .await
         .map_err(|_| CoreError::Cancelled)?
@@ -461,6 +514,116 @@ mod upload_tests {
                 .filter(|r| r.method == "POST")
                 .count(),
             1
+        );
+    }
+}
+
+#[cfg(test)]
+mod tag_tests {
+    use super::*;
+    struct TagHttp {
+        requests: Mutex<Vec<HttpRequest>>,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for TagHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            let value = if request.method == "GET" {
+                serde_json::json!({"id":"1","guild_id":"2","type":15,"flags":0,"available_tags":[{"id":"7","name":"Help","moderated":false}]})
+            } else {
+                serde_json::json!({"id":"1","guild_id":"2","type":15,"flags":0,"available_tags":[{"id":"7","name":"Help","moderated":false},{"id":"9","name":"Staff","moderated":true}]})
+            };
+            self.requests.lock().unwrap().push(request);
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: serde_json::to_vec(&value).unwrap(),
+            })
+        }
+    }
+    struct Ws;
+    #[async_trait::async_trait]
+    impl WsTransport for Ws {
+        async fn connect(
+            &self,
+            _: String,
+            _: Vec<HttpHeader>,
+            _: u32,
+        ) -> Result<Arc<WsConnectionHandle>, TransportError> {
+            unreachable!("offline tag fixture must not connect")
+        }
+    }
+    #[tokio::test]
+    async fn replacing_the_tag_set_reads_the_guild_then_patches_once() {
+        let http = Arc::new(TagHttp {
+            requests: Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        let tags = client
+            .set_forum_tags(
+                2,
+                1,
+                vec![
+                    ForumTagInput {
+                        id: Some(7),
+                        name: "Help".into(),
+                        moderated: false,
+                    },
+                    ForumTagInput {
+                        id: None,
+                        name: "Staff".into(),
+                        moderated: true,
+                    },
+                ],
+            )
+            .await
+            .unwrap();
+        assert_eq!(tags.len(), 2);
+        assert_eq!(tags[1].id, 9);
+        assert!(tags[1].moderated);
+        assert!(
+            client
+                .set_forum_tags(
+                    9,
+                    1,
+                    vec![ForumTagInput {
+                        id: None,
+                        name: "Help".into(),
+                        moderated: false,
+                    }]
+                )
+                .await
+                .is_err(),
+            "a guild mismatch is rejected before the patch"
+        );
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(
+            requests.len(),
+            3,
+            "the mismatch reads the guild and never reaches the patch"
+        );
+        assert_eq!(requests[0].method, "GET");
+        assert_eq!(requests[1].method, "PATCH");
+        assert_eq!(requests[2].method, "GET");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[1].body.as_ref().unwrap())
+                .unwrap(),
+            serde_json::json!({
+                "available_tags":[
+                    {"id":"7","name":"Help","moderated":false},
+                    {"name":"Staff","moderated":true}
+                ]
+            })
         );
     }
 }

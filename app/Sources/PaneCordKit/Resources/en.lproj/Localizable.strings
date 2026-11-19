@@ -1427,3 +1427,24 @@
 "chat.bulkDelete.confirmTitle" = "Delete %d messages?";
 "chat.bulkDelete.confirmDetail" = "This cannot be undone.";
 "chat.bulkDelete.tooMany" = "At most %d messages can be deleted at once.";
+
+/* Forum tag management */
+"forum.tags.manage" = "Tags…";
+"forum.tags.manageHelp" = "Rename, reorder, add or remove this forum's tags";
+"forum.tags.title" = "Forum tags";
+"forum.tags.done" = "Done";
+"forum.tags.empty" = "This forum has no tags yet.";
+"forum.tags.add" = "Add tag";
+"forum.tags.count" = "%d of %d tags";
+"forum.tags.nameField" = "Tag name";
+"forum.tags.moderated" = "Staff only";
+"forum.tags.moderatedHelp" = "Only moderators can apply this tag to a post";
+"forum.tags.remove" = "Remove tag";
+"forum.tags.save" = "Save";
+"forum.tags.saving" = "Saving…";
+"forum.tags.cancel" = "Cancel";
+"forum.tags.tooMany" = "A forum can have at most %d tags.";
+"forum.tags.nameEmpty" = "A tag needs a name.";
+"forum.tags.nameTooLong" = "A tag name can be at most %d characters.";
+"forum.tags.duplicateName" = "Two tags cannot both be called %@.";
+"forum.tags.duplicateID" = "The same tag appears twice.";

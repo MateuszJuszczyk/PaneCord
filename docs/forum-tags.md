@@ -1,0 +1,118 @@
+# Tagi forum
+
+Forum miało tagi tylko do odczytu: `forum_details` zwracało `available_tags`, a post dało
+się otagować i przetagować. Nie było sposobu, żeby tag utworzyć, zmienić mu nazwę, zmienić
+kolejność, usunąć go ani oznaczyć jako tylko dla moderacji.
+
+Ta partia dodaje zapis całego zestawu tagów.
+
+## Rdzeń (`pc-http`)
+
+```rust
+pub struct ForumTag {
+    pub id: pc_model::Snowflake,
+    pub name: String,
+    pub moderated: bool,
+}
+
+/// One tag as the client sends it. `id` is absent for a tag Discord has not created yet.
+pub struct ForumTagInput {
+    pub id: Option<u64>,
+    pub name: String,
+    pub moderated: bool,
+}
+
+pub const MAX_FORUM_TAGS: usize = 20;
+pub const MAX_FORUM_TAG_NAME: usize = 20;
+
+pub async fn set_forum_tags(
+    &self,
+    channel: u64,
+    tags: &[ForumTagInput],
+) -> Result<Vec<ForumTag>, ThreadActionError>
+```
+
+Discord nie ma trasy na pojedynczy tag, więc zmiana nazwy, kolejności, dodanie i usunięcie
+to jedno `PATCH /channels/{channel}` z całym `available_tags`. Tag bez `id` jest nowy i
+dostaje identyfikator w odpowiedzi; tag pominięty w żądaniu znika.
+
+Walidacja przed transportem:
+
+| Wejście | Wynik |
+|---|---|
+| `channel == 0` | `InvalidInput` |
+| więcej niż 20 tagów | `InvalidInput` |
+| nazwa pusta po przycięciu | `InvalidInput` |
+| nazwa dłuższa niż 20 znaków | `InvalidInput` |
+| `id == Some(0)` | `InvalidInput` |
+| dwie nazwy identyczne po przycięciu | `InvalidInput` |
+| dwa razy to samo `id` | `InvalidInput` |
+
+Nazwy są przycinane przed porównaniem i przed wysłaniem, więc `" Help "` i `"Help"` to
+kolizja, a do Discorda jedzie `"Help"`.
+
+## Mostek (`pc-ffi`)
+
+```rust
+pub struct ForumTagView { pub id: u64, pub name: String, pub moderated: bool }
+pub struct ForumTagInput { pub id: Option<u64>, pub name: String, pub moderated: bool }
+
+pub async fn set_forum_tags(
+    &self,
+    guild: u64,
+    channel: u64,
+    tags: Vec<ForumTagInput>,
+) -> Result<Vec<ForumTagView>, CoreError>
+```
+
+Mostek czyta najpierw `forum_details`, żeby odrzucić kanał z innej gildii, zanim poleci
+`PATCH`. Odpowiedź jest mapowana na `ForumTagView` bez dodatkowej walidacji, bo Discorda
+jest jedynym autorem identyfikatorów.
+
+## Aplikacja
+
+```swift
+// ForumClientService
+func setForumTags(guild: UInt64, channel: UInt64, tags: [ForumTagDraft]) async throws -> [ForumTag]
+
+// ForumModel
+func replaceTags(_ drafts: [ForumTagDraft]) async -> Bool
+```
+
+`ForumTagDraft` niesie `id: UInt64?`, `name` i `moderated`. `ForumTagRules.validate`
+przycina nazwy i odrzuca zbiór, który Discord by odrzucił, zwracając przycięte drafty —
+dzięki temu wysyłane jest dokładnie to, co przeszło walidację. `CoreDiscordClient` woła
+walidację jeszcze raz przed mostkiem, więc oba wejścia są pokryte.
+
+`ForumModel.replaceTags` podmienia `details` na odpowiedź i przycina filtr tagów
+(`ForumTagFilter.prune`), bo filtr mógł wskazywać tag, który właśnie zniknął.
+
+`MockDiscordClient` trzyma nadpisania per kanał, nadaje nowym tagom identyfikatory i
+odrzuca `id`, którego kanał nie zna.
+
+## UI
+
+`ForumTagManagementSheet` otwiera się przyciskiem **Tagi…** w nagłówku forum, widocznym
+tylko przy `MANAGE_CHANNELS` w gildii. Lista wierszy ma pole nazwy, checkbox **Tylko
+moderacja** i kosz; **Dodaj tag** dokłada wiersz, a licznik pokazuje `n z 20`. Zapis jest
+jeden — cały zbiór jedzie w jednym żądaniu — i arkusz zamyka się tylko po potwierdzeniu
+przez usługę.
+
+Uprawnienie jest czytane z bitfieldy ról gildii, nie z nadpisań kanału, z tego samego
+powodu co `moderationPermissions`: aplikacja nie cache'uje nadpisań.
+
+## Czego nie ma
+
+- **Nic nie sprawdzono na żywym koncie.** Trasa, projekcja i mapowanie błędów są
+  przećwiczone wyłącznie na atrapie transportu i na mocku.
+- **UI nie jest zweryfikowane wizualnie.** Zrzuty ekranu są w tym środowisku zablokowane,
+  więc układ arkusza, szerokości pól i checkbox są niepotwierdzone poza kompilacją.
+- **Brak emoji na tagu.** Discord pozwala tagowi nieść emoji; to pole nie jest ani
+  odczytywane, ani wysyłane.
+- **Brak zmiany kolejności przeciąganiem.** Kolejność to kolejność wierszy na liście, więc
+  przeniesienie tagu wymaga usunięcia go i dodania na końcu — co zmienia jego
+  identyfikator i zrywa przypisania w istniejących postach.
+- **Brak uprawnienia na poziomie kanału.** Członek, który dostał `MANAGE_CHANNELS` tylko
+  nadpisaniem kanału, nie zobaczy przycisku.
+- **Zapis nadpisuje cały zbiór.** Dwie osoby edytujące tagi równocześnie nadpiszą się
+  nawzajem; ostatni zapis wygrywa, bo Discord nie ma wersjonowania tego zasobu.

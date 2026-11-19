@@ -9,6 +9,7 @@ struct ForumView: View {
     @State private var content = ""
     @State private var tags: Set<UInt64> = []
     @State private var retagging: Channel?
+    @State private var managingTags = false
     @State private var attachments = AttachmentDraftStore()
     @State private var importing = false
     init(parent: Channel, service: any DiscordClientService) { _forum = State(initialValue: ForumModel(parent: parent, service: service)) }
@@ -18,6 +19,9 @@ struct ForumView: View {
                 Text(forum.parent.name).font(.title2).textSelection(.enabled)
                 Spacer()
                 Button("Refresh") { Task { await forum.load(kind) } }.disabled(forum.loading || forum.creating)
+                Button(LocalizedString.string("forum.tags.manage")) { managingTags = true }
+                    .disabled(forum.details == nil || forum.creating || !app.canManageForumTags(guild: forum.parent.guildID))
+                    .help(LocalizedString.string("forum.tags.manageHelp"))
                 Button("New post") { forum.newDraft(); composing = true }.disabled(forum.details == nil || forum.creating)
             }
             if let topic = forum.parent.topic { Text(topic).foregroundStyle(.secondary).textSelection(.enabled) }
@@ -58,6 +62,11 @@ struct ForumView: View {
         .sheet(item: $retagging) { post in
             ForumTagsSheet(post: post, tags: forum.details?.tags ?? []) { tags in
                 await forum.setTags(post, tags: tags)
+            }
+        }
+        .sheet(isPresented: $managingTags) {
+            ForumTagManagementSheet(tags: forum.details?.tags ?? []) { drafts in
+                await forum.replaceTags(drafts)
             }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in

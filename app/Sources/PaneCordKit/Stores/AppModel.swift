@@ -2040,6 +2040,15 @@ public final class AppModel {
             canRename: holds(.manageNicknames))
     }
 
+    /// Whether the signed-in member may replace a forum channel's tag set. Discord gates it
+    /// on MANAGE_CHANNELS, read from the guild role bitfield for the same reason
+    /// `moderationPermissions` does: the app caches no channel overwrites.
+    public func canManageForumTags(guild: Snowflake) -> Bool {
+        guard let me = currentUser?.id,
+              let member = membersByGuild[guild]?.first(where: { $0.id == me }) else { return false }
+        return member.roles.contains { $0.permissions & PermissionFlag.manageChannels.bit != 0 }
+    }
+
     private func setRequestToSpeak(_ channel: Snowflake, guild: Snowflake, user: Snowflake?,
                                    timestamp: Date?) async {
         guard channel != 0, guild != 0 else {

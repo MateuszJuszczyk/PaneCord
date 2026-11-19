@@ -46,6 +46,17 @@ pub struct ForumTag {
     #[serde(default)]
     pub moderated: bool,
 }
+/// One tag as the client sends it. `id` is absent for a tag Discord has not created yet,
+/// which is how a new tag joins the set.
+#[derive(Debug, Clone)]
+pub struct ForumTagInput {
+    pub id: Option<u64>,
+    pub name: String,
+    pub moderated: bool,
+}
+/// Discord's bounds for one forum channel's tag set.
+pub const MAX_FORUM_TAGS: usize = 20;
+pub const MAX_FORUM_TAG_NAME: usize = 20;
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct ForumDetails {
     pub id: pc_model::Snowflake,
@@ -281,6 +292,52 @@ impl HttpClient {
             serde_json::json!({"applied_tags": tags.iter().map(u64::to_string).collect::<Vec<_>>()}),
         )
         .await
+    }
+    /// Replace a forum channel's whole tag set. Discord has no per-tag route, so a rename,
+    /// a reorder, an addition and a deletion are all one `PATCH` of `available_tags`.
+    pub async fn set_forum_tags(
+        &self,
+        channel: u64,
+        tags: &[ForumTagInput],
+    ) -> Result<Vec<ForumTag>, ThreadActionError> {
+        if channel == 0 || tags.len() > MAX_FORUM_TAGS {
+            return Err(ThreadActionError::InvalidInput);
+        }
+        for (index, tag) in tags.iter().enumerate() {
+            let name = tag.name.trim();
+            if name.is_empty() || name.chars().count() > MAX_FORUM_TAG_NAME || tag.id == Some(0) {
+                return Err(ThreadActionError::InvalidInput);
+            }
+            if tags[..index]
+                .iter()
+                .any(|other| other.name.trim() == name || (tag.id.is_some() && other.id == tag.id))
+            {
+                return Err(ThreadActionError::InvalidInput);
+            }
+        }
+        let body = serde_json::json!({
+            "available_tags": tags
+                .iter()
+                .map(|tag| {
+                    let mut value = serde_json::json!({
+                        "name": tag.name.trim(),
+                        "moderated": tag.moderated,
+                    });
+                    if let Some(id) = tag.id {
+                        value["id"] = serde_json::json!(id.to_string());
+                    }
+                    value
+                })
+                .collect::<Vec<_>>(),
+        });
+        let updated: ForumDetails = self
+            .request_once(
+                "PATCH",
+                format!("/channels/{channel}"),
+                Some(body.to_string().into_bytes()),
+            )
+            .await?;
+        Ok(updated.available_tags)
     }
     async fn patch_thread(
         &self,
@@ -532,6 +589,88 @@ mod tests {
         assert!(body.contains("\"applied_tags\":[\"2\"]"));
         assert!(body.contains("\"attachments\":[{\"filename\":\"shot.png\",\"id\":0}]"));
         assert!(body.contains("filename=\"shot.png\""));
+    }
+    #[tokio::test]
+    async fn forum_tags_are_replaced_in_one_patch_and_validated_first() {
+        let updated = json!({
+            "id":"1","guild_id":"2","type":15,
+            "available_tags":[
+                {"id":"7","name":"Help","moderated":false},
+                {"id":"8","name":"Staff only","moderated":true}
+            ]
+        });
+        let (c, f) = client(vec![response(200, updated, &[])]);
+        let tags = c
+            .set_forum_tags(
+                1,
+                &[
+                    ForumTagInput {
+                        id: Some(7),
+                        name: "Help".into(),
+                        moderated: false,
+                    },
+                    ForumTagInput {
+                        id: None,
+                        name: "  Staff only  ".into(),
+                        moderated: true,
+                    },
+                ],
+            )
+            .await
+            .unwrap();
+        assert_eq!(tags.len(), 2);
+        assert_eq!(tags[1].name, "Staff only");
+        assert!(tags[1].moderated);
+        let requests = f.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].1.method, "PATCH");
+        assert_eq!(requests[0].1.url, "https://discord.com/api/v9/channels/1");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].1.body.as_ref().unwrap())
+                .unwrap(),
+            json!({
+                "available_tags":[
+                    {"id":"7","name":"Help","moderated":false},
+                    {"name":"Staff only","moderated":true}
+                ]
+            })
+        );
+    }
+    #[tokio::test]
+    async fn forum_tag_validation_rejects_bad_sets_before_transport() {
+        let (c, f) = client(vec![]);
+        let tag = |id: Option<u64>, name: &str| ForumTagInput {
+            id,
+            name: name.into(),
+            moderated: false,
+        };
+        assert!(c.set_forum_tags(0, &[]).await.is_err());
+        assert!(c.set_forum_tags(1, &[tag(None, "   ")]).await.is_err());
+        assert!(
+            c.set_forum_tags(1, &[tag(None, &"n".repeat(MAX_FORUM_TAG_NAME + 1))])
+                .await
+                .is_err()
+        );
+        assert!(c.set_forum_tags(1, &[tag(Some(0), "Help")]).await.is_err());
+        assert!(
+            c.set_forum_tags(1, &[tag(None, "Help"), tag(None, " Help ")])
+                .await
+                .is_err()
+        );
+        assert!(
+            c.set_forum_tags(1, &[tag(Some(7), "A"), tag(Some(7), "B")])
+                .await
+                .is_err()
+        );
+        let too_many: Vec<_> = (0..=MAX_FORUM_TAGS)
+            .map(|i| tag(None, &format!("t{i}")))
+            .collect();
+        assert!(c.set_forum_tags(1, &too_many).await.is_err());
+        assert_eq!(
+            f.requests.lock().unwrap().len(),
+            0,
+            "rejected input never reaches the transport"
+        );
     }
     #[tokio::test]
     async fn errors_are_redacted_and_not_retried() {
