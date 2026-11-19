@@ -1466,6 +1466,11 @@
 "forum.tags.nameTooLong" = "Ein Tag-Name darf höchstens %d Zeichen lang sein.";
 "forum.tags.duplicateName" = "Zwei Tags können nicht beide %@ heißen.";
 "forum.tags.duplicateID" = "Derselbe Tag kommt zweimal vor.";
+"forum.tags.emojiField" = "Emoji-Symbol";
+"forum.tags.emojiHelp" = "Ein Unicode-Emoji oder die ID eines eigenen Emojis.";
+"forum.tags.bothEmojiForms" = "\"%@\" hat sowohl ein eigenes als auch ein Unicode-Emoji; behalte eines.";
+"forum.tags.emojiNameTooLong" = "Ein Emoji ist auf %lld Zeichen begrenzt.";
+"forum.tags.emojiIDZero" = "Die ID eines eigenen Emojis darf nicht null sein.";
 
 /* Reaction user list */
 "chat.reaction.whoReacted" = "Wer hat reagiert…";

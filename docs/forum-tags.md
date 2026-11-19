@@ -13,6 +13,8 @@ pub struct ForumTag {
     pub id: pc_model::Snowflake,
     pub name: String,
     pub moderated: bool,
+    pub emoji_id: Option<pc_model::Snowflake>,
+    pub emoji_name: Option<String>,
 }
 
 /// One tag as the client sends it. `id` is absent for a tag Discord has not created yet.
@@ -20,10 +22,13 @@ pub struct ForumTagInput {
     pub id: Option<u64>,
     pub name: String,
     pub moderated: bool,
+    pub emoji_id: Option<u64>,
+    pub emoji_name: Option<String>,
 }
 
 pub const MAX_FORUM_TAGS: usize = 20;
 pub const MAX_FORUM_TAG_NAME: usize = 20;
+pub const MAX_FORUM_TAG_EMOJI_NAME: usize = 32;
 
 pub async fn set_forum_tags(
     &self,
@@ -47,6 +52,10 @@ Walidacja przed transportem:
 | `id == Some(0)` | `InvalidInput` |
 | dwie nazwy identyczne po przycięciu | `InvalidInput` |
 | dwa razy to samo `id` | `InvalidInput` |
+| `emoji_id` i `emoji_name` naraz | `InvalidInput` |
+| `emoji_id == Some(0)` | `InvalidInput` |
+| `emoji_name` pusta po przycięciu | `InvalidInput` |
+| `emoji_name` dłuższa niż 32 znaki | `InvalidInput` |
 
 Nazwy są przycinane przed porównaniem i przed wysłaniem, więc `" Help "` i `"Help"` to
 kolizja, a do Discorda jedzie `"Help"`.
@@ -54,8 +63,14 @@ kolizja, a do Discorda jedzie `"Help"`.
 ## Mostek (`pc-ffi`)
 
 ```rust
-pub struct ForumTagView { pub id: u64, pub name: String, pub moderated: bool }
-pub struct ForumTagInput { pub id: Option<u64>, pub name: String, pub moderated: bool }
+pub struct ForumTagView {
+    pub id: u64, pub name: String, pub moderated: bool,
+    pub emoji_id: Option<u64>, pub emoji_name: Option<String>,
+}
+pub struct ForumTagInput {
+    pub id: Option<u64>, pub name: String, pub moderated: bool,
+    pub emoji_id: Option<u64>, pub emoji_name: Option<String>,
+}
 
 pub async fn set_forum_tags(
     &self,
@@ -79,10 +94,17 @@ func setForumTags(guild: UInt64, channel: UInt64, tags: [ForumTagDraft]) async t
 func replaceTags(_ drafts: [ForumTagDraft]) async -> Bool
 ```
 
-`ForumTagDraft` niesie `id: UInt64?`, `name` i `moderated`. `ForumTagRules.validate`
-przycina nazwy i odrzuca zbiór, który Discord by odrzucił, zwracając przycięte drafty —
-dzięki temu wysyłane jest dokładnie to, co przeszło walidację. `CoreDiscordClient` woła
-walidację jeszcze raz przed mostkiem, więc oba wejścia są pokryte.
+`ForumTagDraft` niesie `id: UInt64?`, `name`, `moderated`, `emojiID: UInt64?` i
+`emojiName: String?`. `ForumTagRules.validate` przycina nazwy i emoji, i odrzuca zbiór,
+który Discord by odrzucił, zwracając przycięte drafty — dzięki temu wysyłane jest
+dokładnie to, co przeszło walidację. `CoreDiscordClient` woła walidację jeszcze raz przed
+mostkiem, więc oba wejścia są pokryte.
+
+`ForumTagRules.parseEmoji(_:)` czyta pole emoji wiersza: puste to brak emoji, same cyfry to
+`ForumTagEmoji.custom(id)`, cokolwiek innego to `ForumTagEmoji.unicode(name)`. Zero jako
+identyfikator i nazwa dłuższa niż 32 znaki są odrzucane. `ForumTag.emoji` oddaje to samo w
+postaci nadającej się do rysowania: `imageURL` dla własnego emoji (CDN, `size=32`) i nil dla
+unicode, który rysuje się jako tekst.
 
 `ForumModel.replaceTags` podmienia `details` na odpowiedź i przycina filtr tagów
 (`ForumTagFilter.prune`), bo filtr mógł wskazywać tag, który właśnie zniknął.
@@ -93,10 +115,15 @@ odrzuca `id`, którego kanał nie zna.
 ## UI
 
 `ForumTagManagementSheet` otwiera się przyciskiem **Tagi…** w nagłówku forum, widocznym
-tylko przy `MANAGE_CHANNELS` w gildii. Lista wierszy ma pole nazwy, checkbox **Tylko
-moderacja** i kosz; **Dodaj tag** dokłada wiersz, a licznik pokazuje `n z 20`. Zapis jest
-jeden — cały zbiór jedzie w jednym żądaniu — i arkusz zamyka się tylko po potwierdzeniu
-przez usługę.
+tylko przy `MANAGE_CHANNELS` w gildii. Lista wierszy ma pole **Emotikona** (56 punktów),
+pole nazwy, checkbox **Tylko moderacja** i kosz; **Dodaj tag** dokłada wiersz, a licznik
+pokazuje `n z 20`. Zapis jest jeden — cały zbiór jedzie w jednym żądaniu — i arkusz zamyka
+się tylko po potwierdzeniu przez usługę.
+
+`ForumTagChip` rysuje emoji i nazwę razem i jest używany w trzech miejscach: w filtrze nad
+listą postów, w wyborze tagów przy tworzeniu posta i w arkuszu przetagowania. Emoji jest
+dekoracyjne — etykieta dostępności to sama nazwa tagu — a własne emoji, które jeszcze się
+nie wczytało, zostawia puste miejsce zamiast ramki, żeby chip nie skakał.
 
 Uprawnienie jest czytane z bitfieldy ról gildii, nie z nadpisań kanału, z tego samego
 powodu co `moderationPermissions`: aplikacja nie cache'uje nadpisań.
@@ -107,8 +134,9 @@ powodu co `moderationPermissions`: aplikacja nie cache'uje nadpisań.
   przećwiczone wyłącznie na atrapie transportu i na mocku.
 - **UI nie jest zweryfikowane wizualnie.** Zrzuty ekranu są w tym środowisku zablokowane,
   więc układ arkusza, szerokości pól i checkbox są niepotwierdzone poza kompilacją.
-- **Brak emoji na tagu.** Discord pozwala tagowi nieść emoji; to pole nie jest ani
-  odczytywane, ani wysyłane.
+- **Emoji wpisuje się tekstem.** Wiersz ma pole **Emotikona**: same cyfry to
+  identyfikator własnego emoji, cokolwiek innego to emoji unicode. Nie ma wyboru z listy
+  emoji serwera ani z palety systemowej, więc własne emoji trzeba wkleić jako identyfikator.
 - **Brak zmiany kolejności przeciąganiem.** Kolejność to kolejność wierszy na liście, więc
   przeniesienie tagu wymaga usunięcia go i dodania na końcu — co zmienia jego
   identyfikator i zrywa przypisania w istniejących postach.

@@ -7,15 +7,69 @@ struct ForumTagRow: Identifiable, Equatable {
     var tagID: UInt64?
     var name: String
     var moderated: Bool
+    /// The raw emoji field: empty for no emoji, all digits for a custom emoji id, anything
+    /// else for a unicode emoji. `ForumTagRules.parseEmoji` reads it.
+    var emoji: String
 
-    init(tagID: UInt64?, name: String, moderated: Bool) {
+    init(tagID: UInt64?, name: String, moderated: Bool, emoji: String = "") {
         self.id = UUID()
         self.tagID = tagID
         self.name = name
         self.moderated = moderated
+        self.emoji = emoji
     }
 
-    var draft: ForumTagDraft { ForumTagDraft(id: tagID, name: name, moderated: moderated) }
+    /// The draft this row would send. A malformed emoji field is dropped here and reported by
+    /// `ForumTagRules.validate`, so the row stays editable while the member fixes it.
+    var draft: ForumTagDraft {
+        let parsed = try? ForumTagRules.parseEmoji(emoji)
+        switch parsed {
+        case .custom(let id):
+            return ForumTagDraft(id: tagID, name: name, moderated: moderated, emojiID: id)
+        case .unicode(let name):
+            return ForumTagDraft(id: tagID, name: name, moderated: moderated, emojiName: name)
+        case nil:
+            return ForumTagDraft(id: tagID, name: name, moderated: moderated)
+        }
+    }
+}
+
+/// A tag's emoji, as the chip and the pickers show it: the unicode glyph, or the custom
+/// emoji's image. A custom emoji that has not loaded yet leaves the space blank rather than
+/// showing a placeholder box, so the chip does not jump.
+struct ForumTagEmojiView: View {
+    let emoji: ForumTagEmoji
+    var size: CGFloat = 12
+
+    var body: some View {
+        switch emoji {
+        case .unicode(let name):
+            Text(name).font(.system(size: size))
+        case .custom:
+            AsyncImage(url: emoji.imageURL) { image in
+                image.resizable().scaledToFit()
+            } placeholder: {
+                Color.clear
+            }
+            .frame(width: size, height: size)
+        }
+    }
+}
+
+/// A tag's emoji and name, side by side. The emoji is decorative — the name carries the
+/// meaning — so it is hidden from the accessibility tree.
+struct ForumTagChip: View {
+    let tag: ForumTag
+
+    var body: some View {
+        HStack(spacing: 3) {
+            if let emoji = tag.emoji {
+                ForumTagEmojiView(emoji: emoji)
+                    .accessibilityHidden(true)
+            }
+            Text(tag.name)
+        }
+    }
 }
 
 /// Replaces a forum channel's whole tag set: rename, reorder, add, delete and mark a tag
@@ -32,7 +86,8 @@ struct ForumTagManagementSheet: View {
         self.tags = tags
         self.onSave = onSave
         _rows = State(initialValue: tags.map {
-            ForumTagRow(tagID: $0.id, name: $0.name, moderated: $0.moderated)
+            ForumTagRow(tagID: $0.id, name: $0.name, moderated: $0.moderated,
+                        emoji: $0.emoji?.fieldText ?? "")
         })
     }
 
@@ -91,6 +146,11 @@ struct ForumTagManagementSheet: View {
 
     private func row(_ row: Binding<ForumTagRow>) -> some View {
         HStack(spacing: 8) {
+            TextField(LocalizedString.string("forum.tags.emojiField"), text: row.emoji)
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 56)
+                .help(LocalizedString.string("forum.tags.emojiHelp"))
+                .accessibilityLabel(LocalizedString.string("forum.tags.emojiField"))
             TextField(LocalizedString.string("forum.tags.nameField"), text: row.name)
                 .textFieldStyle(.roundedBorder)
             Toggle(LocalizedString.string("forum.tags.moderated"), isOn: row.moderated)

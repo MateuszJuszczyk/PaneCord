@@ -356,10 +356,12 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         for draft in drafts {
             if let id = draft.id {
                 guard known.contains(id) else { throw DiscordServiceError.unknownChannel }
-                written.append(ForumTag(id: id, name: draft.name, moderated: draft.moderated))
+                written.append(ForumTag(id: id, name: draft.name, moderated: draft.moderated,
+                                        emojiID: draft.emojiID, emojiName: draft.emojiName))
             } else {
                 nextForumTagID += 1
-                written.append(ForumTag(id: nextForumTagID, name: draft.name, moderated: draft.moderated))
+                written.append(ForumTag(id: nextForumTagID, name: draft.name, moderated: draft.moderated,
+                                        emojiID: draft.emojiID, emojiName: draft.emojiName))
             }
         }
         forumTagOverrides[channel] = written

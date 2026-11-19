@@ -82,7 +82,7 @@ struct ForumView: View {
                     Button {
                         forum.toggleTag(tag.id)
                     } label: {
-                        Text(tag.name)
+                        ForumTagChip(tag: tag)
                             .font(.caption)
                             .padding(.horizontal, 9).padding(.vertical, 4)
                             .background(on ? Color.accentColor.opacity(0.22) : Color.secondary.opacity(0.12), in: Capsule())
@@ -119,7 +119,9 @@ struct ForumView: View {
                     ScrollView(.horizontal) {
                         HStack {
                             ForEach(details.tags) { tag in
-                                Toggle(tag.name, isOn: Binding(get: { tags.contains(tag.id) }, set: { if $0 { tags.insert(tag.id) } else { tags.remove(tag.id) } }))
+                                Toggle(isOn: Binding(get: { tags.contains(tag.id) }, set: { if $0 { tags.insert(tag.id) } else { tags.remove(tag.id) } })) {
+                                    ForumTagChip(tag: tag)
+                                }
                                     .toggleStyle(.button).disabled(tag.moderated || (!tags.contains(tag.id) && tags.count >= 5))
                                     .help(tag.moderated ? "Moderator tag; unavailable in this composer" : tag.name)
                             }

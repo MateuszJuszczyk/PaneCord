@@ -45,6 +45,12 @@ pub struct ForumTag {
     pub name: String,
     #[serde(default)]
     pub moderated: bool,
+    /// A custom emoji, when the tag carries one. Discord allows an emoji id or a unicode emoji
+    /// name, never both.
+    #[serde(default)]
+    pub emoji_id: Option<pc_model::Snowflake>,
+    #[serde(default)]
+    pub emoji_name: Option<String>,
 }
 /// One tag as the client sends it. `id` is absent for a tag Discord has not created yet,
 /// which is how a new tag joins the set.
@@ -53,10 +59,13 @@ pub struct ForumTagInput {
     pub id: Option<u64>,
     pub name: String,
     pub moderated: bool,
+    pub emoji_id: Option<u64>,
+    pub emoji_name: Option<String>,
 }
 /// Discord's bounds for one forum channel's tag set.
 pub const MAX_FORUM_TAGS: usize = 20;
 pub const MAX_FORUM_TAG_NAME: usize = 20;
+pub const MAX_FORUM_TAG_EMOJI_NAME: usize = 32;
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct ForumDetails {
     pub id: pc_model::Snowflake,
@@ -75,6 +84,23 @@ pub struct ThreadContext {
     pub parent_id: Option<pc_model::Snowflake>,
     #[serde(rename = "type")]
     pub kind: u8,
+}
+/// Whether a tag's emoji is one Discord accepts: at most one of a custom emoji id and a unicode
+/// emoji name, a non-zero id, and a name that is neither blank nor over the length limit.
+fn valid_tag_emoji(tag: &ForumTagInput) -> bool {
+    if tag.emoji_id.is_some() && tag.emoji_name.is_some() {
+        return false;
+    }
+    if tag.emoji_id == Some(0) {
+        return false;
+    }
+    match tag.emoji_name.as_deref() {
+        None => true,
+        Some(name) => {
+            let name = name.trim();
+            !name.is_empty() && name.chars().count() <= MAX_FORUM_TAG_EMOJI_NAME
+        }
+    }
 }
 impl HttpClient {
     /// Fetch current channel identity before an administrative mutation.
@@ -308,6 +334,9 @@ impl HttpClient {
             if name.is_empty() || name.chars().count() > MAX_FORUM_TAG_NAME || tag.id == Some(0) {
                 return Err(ThreadActionError::InvalidInput);
             }
+            if !valid_tag_emoji(tag) {
+                return Err(ThreadActionError::InvalidInput);
+            }
             if tags[..index]
                 .iter()
                 .any(|other| other.name.trim() == name || (tag.id.is_some() && other.id == tag.id))
@@ -325,6 +354,12 @@ impl HttpClient {
                     });
                     if let Some(id) = tag.id {
                         value["id"] = serde_json::json!(id.to_string());
+                    }
+                    if let Some(id) = tag.emoji_id {
+                        value["emoji_id"] = serde_json::json!(id.to_string());
+                    }
+                    if let Some(name) = tag.emoji_name.as_deref().map(str::trim) {
+                        value["emoji_name"] = serde_json::json!(name);
                     }
                     value
                 })
@@ -608,11 +643,15 @@ mod tests {
                         id: Some(7),
                         name: "Help".into(),
                         moderated: false,
+                        emoji_id: None,
+                        emoji_name: None,
                     },
                     ForumTagInput {
                         id: None,
                         name: "  Staff only  ".into(),
                         moderated: true,
+                        emoji_id: None,
+                        emoji_name: None,
                     },
                 ],
             )
@@ -643,6 +682,8 @@ mod tests {
             id,
             name: name.into(),
             moderated: false,
+            emoji_id: None,
+            emoji_name: None,
         };
         assert!(c.set_forum_tags(0, &[]).await.is_err());
         assert!(c.set_forum_tags(1, &[tag(None, "   ")]).await.is_err());
@@ -666,6 +707,90 @@ mod tests {
             .map(|i| tag(None, &format!("t{i}")))
             .collect();
         assert!(c.set_forum_tags(1, &too_many).await.is_err());
+        assert_eq!(
+            f.requests.lock().unwrap().len(),
+            0,
+            "rejected input never reaches the transport"
+        );
+    }
+    #[tokio::test]
+    async fn forum_tag_emoji_is_sent_and_read_back() {
+        let updated = json!({
+            "id":"1","guild_id":"2","type":15,
+            "available_tags":[
+                {"id":"7","name":"Help","moderated":false,"emoji_id":"99","emoji_name":null},
+                {"id":"8","name":"Fun","moderated":false,"emoji_id":null,"emoji_name":"🎉"}
+            ]
+        });
+        let (c, f) = client(vec![response(200, updated, &[])]);
+        let tags = c
+            .set_forum_tags(
+                1,
+                &[
+                    ForumTagInput {
+                        id: Some(7),
+                        name: "Help".into(),
+                        moderated: false,
+                        emoji_id: Some(99),
+                        emoji_name: None,
+                    },
+                    ForumTagInput {
+                        id: Some(8),
+                        name: "Fun".into(),
+                        moderated: false,
+                        emoji_id: None,
+                        emoji_name: Some("  🎉  ".into()),
+                    },
+                ],
+            )
+            .await
+            .unwrap();
+        assert_eq!(tags[0].emoji_id.map(|id| id.0), Some(99));
+        assert_eq!(tags[0].emoji_name, None);
+        assert_eq!(tags[1].emoji_id, None);
+        assert_eq!(tags[1].emoji_name.as_deref(), Some("🎉"));
+        let requests = f.requests.lock().unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].1.body.as_ref().unwrap())
+                .unwrap(),
+            json!({
+                "available_tags":[
+                    {"id":"7","name":"Help","moderated":false,"emoji_id":"99"},
+                    {"id":"8","name":"Fun","moderated":false,"emoji_name":"🎉"}
+                ]
+            })
+        );
+    }
+    #[tokio::test]
+    async fn forum_tag_emoji_validation_rejects_bad_emoji_before_transport() {
+        let (c, f) = client(vec![]);
+        let tag = |emoji_id: Option<u64>, emoji_name: Option<&str>| ForumTagInput {
+            id: None,
+            name: "Help".into(),
+            moderated: false,
+            emoji_id,
+            emoji_name: emoji_name.map(str::to_string),
+        };
+        // Both forms at once is not a tag Discord accepts.
+        assert!(
+            c.set_forum_tags(1, &[tag(Some(99), Some("🎉"))])
+                .await
+                .is_err()
+        );
+        assert!(c.set_forum_tags(1, &[tag(Some(0), None)]).await.is_err());
+        assert!(
+            c.set_forum_tags(1, &[tag(None, Some("   "))])
+                .await
+                .is_err()
+        );
+        assert!(
+            c.set_forum_tags(
+                1,
+                &[tag(None, Some(&"e".repeat(MAX_FORUM_TAG_EMOJI_NAME + 1)))]
+            )
+            .await
+            .is_err()
+        );
         assert_eq!(
             f.requests.lock().unwrap().len(),
             0,

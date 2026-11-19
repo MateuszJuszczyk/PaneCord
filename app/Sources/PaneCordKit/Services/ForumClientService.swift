@@ -5,8 +5,40 @@ public struct ForumTag: Identifiable, Sendable, Equatable {
     public var id: UInt64
     public var name: String
     public var moderated: Bool
-    public init(id: UInt64, name: String, moderated: Bool = false) {
+    /// A custom emoji, when the tag carries one. Discord allows an emoji id or a unicode emoji
+    /// name, never both.
+    public var emojiID: UInt64?
+    public var emojiName: String?
+    public init(id: UInt64, name: String, moderated: Bool = false,
+                emojiID: UInt64? = nil, emojiName: String? = nil) {
         self.id = id; self.name = name; self.moderated = moderated
+        self.emojiID = emojiID; self.emojiName = emojiName
+    }
+
+    /// The emoji as the tag chip shows it: the unicode glyph, or the custom emoji's CDN URL.
+    public var emoji: ForumTagEmoji? {
+        if let emojiID { return .custom(emojiID) }
+        if let emojiName, !emojiName.isEmpty { return .unicode(emojiName) }
+        return nil
+    }
+}
+/// The emoji a forum tag carries. Discord allows one form or the other, never both.
+public enum ForumTagEmoji: Equatable, Sendable {
+    case custom(UInt64)
+    case unicode(String)
+
+    /// The custom emoji's image URL, or nil for a unicode emoji, which needs no image.
+    public var imageURL: URL? {
+        guard case .custom(let id) = self else { return nil }
+        return URL(string: "https://cdn.discordapp.com/emojis/\(id).png?size=32")
+    }
+
+    /// The text a tag row shows in its emoji field, so reopening the manager round-trips.
+    public var fieldText: String {
+        switch self {
+        case .custom(let id): String(id)
+        case .unicode(let name): name
+        }
     }
 }
 /// One tag as the client sends it. `id` is nil for a tag Discord has not created yet,
@@ -15,14 +47,25 @@ public struct ForumTagDraft: Sendable, Equatable {
     public var id: UInt64?
     public var name: String
     public var moderated: Bool
-    public init(id: UInt64? = nil, name: String, moderated: Bool = false) {
+    public var emojiID: UInt64?
+    public var emojiName: String?
+    public init(id: UInt64? = nil, name: String, moderated: Bool = false,
+                emojiID: UInt64? = nil, emojiName: String? = nil) {
         self.id = id; self.name = name; self.moderated = moderated
+        self.emojiID = emojiID; self.emojiName = emojiName
+    }
+
+    public var emoji: ForumTagEmoji? {
+        if let emojiID { return .custom(emojiID) }
+        if let emojiName, !emojiName.isEmpty { return .unicode(emojiName) }
+        return nil
     }
 }
 /// The field rules Discord enforces on a forum tag set, checked before any call.
 public enum ForumTagRules {
     public static let maxTags = 20
     public static let maxNameLength = 20
+    public static let maxEmojiNameLength = 32
 
     public enum Failure: Error, Equatable {
         case tooMany
@@ -30,6 +73,9 @@ public enum ForumTagRules {
         case nameTooLong
         case duplicateName(String)
         case duplicateID
+        case bothEmojiForms(String)
+        case emojiNameTooLong
+        case emojiIDZero
 
         public var message: String {
             switch self {
@@ -38,8 +84,24 @@ public enum ForumTagRules {
             case .nameTooLong: LocalizedString.string("forum.tags.nameTooLong", ForumTagRules.maxNameLength)
             case .duplicateName(let name): LocalizedString.string("forum.tags.duplicateName", name)
             case .duplicateID: LocalizedString.string("forum.tags.duplicateID")
+            case .bothEmojiForms(let name): LocalizedString.string("forum.tags.bothEmojiForms", name)
+            case .emojiNameTooLong: LocalizedString.string("forum.tags.emojiNameTooLong", ForumTagRules.maxEmojiNameLength)
+            case .emojiIDZero: LocalizedString.string("forum.tags.emojiIDZero")
             }
         }
+    }
+
+    /// Reads a tag row's emoji field. Empty is no emoji; all digits is a custom emoji id;
+    /// anything else is a unicode emoji. A zero id is refused rather than sent.
+    public static func parseEmoji(_ text: String) throws -> ForumTagEmoji? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if trimmed.allSatisfy(\.isASCII) && trimmed.allSatisfy(\.isNumber) {
+            guard let id = UInt64(trimmed), id != 0 else { throw Failure.emojiIDZero }
+            return .custom(id)
+        }
+        guard trimmed.count <= maxEmojiNameLength else { throw Failure.emojiNameTooLong }
+        return .unicode(trimmed)
     }
 
     /// Trims every name and rejects a set Discord would refuse. The returned drafts carry
@@ -57,7 +119,19 @@ public enum ForumTagRules {
             if let id = draft.id {
                 guard ids.insert(id).inserted else { throw Failure.duplicateID }
             }
-            trimmed.append(ForumTagDraft(id: draft.id, name: name, moderated: draft.moderated))
+            if draft.emojiID != nil && draft.emojiName != nil {
+                throw Failure.bothEmojiForms(name)
+            }
+            if draft.emojiID == 0 { throw Failure.emojiIDZero }
+            var emojiName: String?
+            if let raw = draft.emojiName {
+                let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !value.isEmpty else { throw Failure.emojiNameTooLong }
+                guard value.count <= maxEmojiNameLength else { throw Failure.emojiNameTooLong }
+                emojiName = value
+            }
+            trimmed.append(ForumTagDraft(id: draft.id, name: name, moderated: draft.moderated,
+                                         emojiID: draft.emojiID, emojiName: emojiName))
         }
         return trimmed
     }
@@ -101,7 +175,8 @@ extension CoreDiscordClient: ForumClientService {
     public func forumDetails(guild: UInt64, channel: UInt64) async throws -> ForumDetails {
         let d = try await client.forumDetails(guild: guild, channel: channel)
         return ForumDetails(channel: d.channel, guild: d.guild, requireTag: d.requireTag,
-                            tags: d.tags.map { ForumTag(id: $0.id, name: $0.name, moderated: $0.moderated) })
+                            tags: d.tags.map { ForumTag(id: $0.id, name: $0.name, moderated: $0.moderated,
+                                             emojiID: $0.emojiId, emojiName: $0.emojiName) })
     }
     public func createForumPost(parent: Channel, title: String, content: String, tags: Set<UInt64>) async throws -> Channel {
         guard parent.kind == .forum, parent.threadKind == nil else { throw DiscordServiceError.unknownChannel }
@@ -134,7 +209,9 @@ extension CoreDiscordClient: ForumClientService {
         let drafts = try ForumTagRules.validate(tags)
         let views = try await client.setForumTags(
             guild: guild, channel: channel,
-            tags: drafts.map { ForumTagInput(id: $0.id, name: $0.name, moderated: $0.moderated) })
-        return views.map { ForumTag(id: $0.id, name: $0.name, moderated: $0.moderated) }
+            tags: drafts.map { ForumTagInput(id: $0.id, name: $0.name, moderated: $0.moderated,
+                                                emojiId: $0.emojiID, emojiName: $0.emojiName) })
+        return views.map { ForumTag(id: $0.id, name: $0.name, moderated: $0.moderated,
+                                  emojiID: $0.emojiId, emojiName: $0.emojiName) }
     }
 }

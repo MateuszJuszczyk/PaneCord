@@ -4,6 +4,10 @@ pub struct ForumTagView {
     pub id: u64,
     pub name: String,
     pub moderated: bool,
+    /// A custom emoji, when the tag carries one. Discord allows an emoji id or a unicode emoji
+    /// name, never both.
+    pub emoji_id: Option<u64>,
+    pub emoji_name: Option<String>,
 }
 /// One tag as the client sends it. `id` is absent for a tag Discord has not created yet,
 /// which is how a new tag joins the set.
@@ -12,6 +16,8 @@ pub struct ForumTagInput {
     pub id: Option<u64>,
     pub name: String,
     pub moderated: bool,
+    pub emoji_id: Option<u64>,
+    pub emoji_name: Option<String>,
 }
 #[derive(Clone, uniffi::Record)]
 pub struct ForumDetailsView {
@@ -61,6 +67,8 @@ impl PaneClient {
                         id: t.id.0,
                         name: t.name,
                         moderated: t.moderated,
+                        emoji_id: t.emoji_id.map(|id| id.0),
+                        emoji_name: t.emoji_name,
                     })
                     .collect(),
             })
@@ -249,6 +257,8 @@ impl PaneClient {
                     id: tag.id,
                     name: tag.name,
                     moderated: tag.moderated,
+                    emoji_id: tag.emoji_id,
+                    emoji_name: tag.emoji_name,
                 })
                 .collect();
             let updated = rest
@@ -261,6 +271,8 @@ impl PaneClient {
                     id: t.id.0,
                     name: t.name,
                     moderated: t.moderated,
+                    emoji_id: t.emoji_id.map(|id| id.0),
+                    emoji_name: t.emoji_name,
                 })
                 .collect())
         })
@@ -530,7 +542,7 @@ mod tag_tests {
             let value = if request.method == "GET" {
                 serde_json::json!({"id":"1","guild_id":"2","type":15,"flags":0,"available_tags":[{"id":"7","name":"Help","moderated":false}]})
             } else {
-                serde_json::json!({"id":"1","guild_id":"2","type":15,"flags":0,"available_tags":[{"id":"7","name":"Help","moderated":false},{"id":"9","name":"Staff","moderated":true}]})
+                serde_json::json!({"id":"1","guild_id":"2","type":15,"flags":0,"available_tags":[{"id":"7","name":"Help","moderated":false},{"id":"9","name":"Staff","moderated":true,"emoji_id":"99"}]})
             };
             self.requests.lock().unwrap().push(request);
             Ok(HttpResponse {
@@ -578,11 +590,15 @@ mod tag_tests {
                         id: Some(7),
                         name: "Help".into(),
                         moderated: false,
+                        emoji_id: None,
+                        emoji_name: None,
                     },
                     ForumTagInput {
                         id: None,
                         name: "Staff".into(),
                         moderated: true,
+                        emoji_id: None,
+                        emoji_name: None,
                     },
                 ],
             )
@@ -600,6 +616,8 @@ mod tag_tests {
                         id: None,
                         name: "Help".into(),
                         moderated: false,
+                        emoji_id: None,
+                        emoji_name: None,
                     }]
                 )
                 .await
@@ -623,6 +641,49 @@ mod tag_tests {
                     {"id":"7","name":"Help","moderated":false},
                     {"name":"Staff","moderated":true}
                 ]
+            })
+        );
+    }
+    #[tokio::test]
+    async fn a_tag_emoji_survives_the_round_trip() {
+        let http = Arc::new(TagHttp {
+            requests: Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        let tags = client
+            .set_forum_tags(
+                2,
+                1,
+                vec![ForumTagInput {
+                    id: Some(7),
+                    name: "Help".into(),
+                    moderated: false,
+                    emoji_id: Some(99),
+                    emoji_name: None,
+                }],
+            )
+            .await
+            .unwrap();
+        assert_eq!(tags[0].emoji_id, None);
+        assert_eq!(tags[1].emoji_id, Some(99));
+        assert_eq!(tags[1].emoji_name, None);
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[1].body.as_ref().unwrap())
+                .unwrap(),
+            serde_json::json!({
+                "available_tags":[{"id":"7","name":"Help","moderated":false,"emoji_id":"99"}]
             })
         );
     }

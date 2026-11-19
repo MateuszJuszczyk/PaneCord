@@ -31,7 +31,7 @@ struct ForumTagsSheet: View {
                     ForEach(tags) { tag in
                         Toggle(isOn: Binding(get: { selected.contains(tag.id) },
                                              set: { on in if on { selected.insert(tag.id) } else { selected.remove(tag.id) } })) {
-                            Text(tag.name)
+                            ForumTagChip(tag: tag)
                         }
                         .toggleStyle(.checkbox)
                         .disabled(tag.moderated || (!selected.contains(tag.id) && selected.count >= 5))

@@ -180,4 +180,92 @@ private struct BareForumTagService: DiscordClientService, ForumClientService {
                                       ForumTagDraft(id: nil, name: "Staff", moderated: true)])
         #expect(rows[0].id != rows[1].id, "each row has its own identity for the list")
     }
+
+    // MARK: - Tag emoji
+
+    @Test func anEmojiFieldReadsAsUnicodeOrAsACustomID() throws {
+        #expect(try ForumTagRules.parseEmoji("") == nil)
+        #expect(try ForumTagRules.parseEmoji("   ") == nil)
+        #expect(try ForumTagRules.parseEmoji("🎉") == .unicode("🎉"))
+        #expect(try ForumTagRules.parseEmoji("  🎉  ") == .unicode("🎉"))
+        #expect(try ForumTagRules.parseEmoji("99") == .custom(99))
+        #expect(try ForumTagRules.parseEmoji(" 99 ") == .custom(99))
+        // A mixed string is a unicode emoji, not a malformed id.
+        #expect(try ForumTagRules.parseEmoji("99a") == .unicode("99a"))
+    }
+
+    @Test func anEmojiFieldRejectsAZeroIDAndAnOverlongName() throws {
+        #expect(throws: ForumTagRules.Failure.emojiIDZero) {
+            try ForumTagRules.parseEmoji("0")
+        }
+        #expect(throws: ForumTagRules.Failure.emojiNameTooLong) {
+            try ForumTagRules.parseEmoji(String(repeating: "e", count: ForumTagRules.maxEmojiNameLength + 1))
+        }
+        let longest = String(repeating: "e", count: ForumTagRules.maxEmojiNameLength)
+        #expect(try ForumTagRules.parseEmoji(longest) == .unicode(longest))
+    }
+
+    @Test func validationRejectsBothEmojiFormsAtOnce() {
+        #expect(throws: ForumTagRules.Failure.bothEmojiForms("Help")) {
+            try ForumTagRules.validate([ForumTagDraft(name: "Help", emojiID: 99, emojiName: "🎉")])
+        }
+        #expect(throws: ForumTagRules.Failure.emojiIDZero) {
+            try ForumTagRules.validate([ForumTagDraft(name: "Help", emojiID: 0)])
+        }
+        #expect(throws: ForumTagRules.Failure.emojiNameTooLong) {
+            try ForumTagRules.validate([ForumTagDraft(name: "Help", emojiName: "   ")])
+        }
+    }
+
+    @Test func validationTrimsTheEmojiName() throws {
+        let trimmed = try ForumTagRules.validate([ForumTagDraft(name: "Help", emojiName: "  🎉  ")])
+        #expect(trimmed[0].emojiName == "🎉")
+        #expect(trimmed[0].emojiID == nil)
+    }
+
+    @Test func aRowCarriesItsEmojiIntoTheDraft() {
+        let unicode = ForumTagRow(tagID: 7, name: "Help", moderated: false, emoji: "🎉")
+        #expect(unicode.draft.emojiName == "🎉")
+        #expect(unicode.draft.emojiID == nil)
+        let custom = ForumTagRow(tagID: 7, name: "Help", moderated: false, emoji: "99")
+        #expect(custom.draft.emojiID == 99)
+        #expect(custom.draft.emojiName == nil)
+        let none = ForumTagRow(tagID: 7, name: "Help", moderated: false)
+        #expect(none.draft.emojiID == nil)
+        #expect(none.draft.emojiName == nil)
+        // A malformed field is dropped from the draft rather than crashing the row.
+        let broken = ForumTagRow(tagID: 7, name: "Help", moderated: false, emoji: "0")
+        #expect(broken.draft.emojiID == nil)
+        #expect(broken.draft.emojiName == nil)
+    }
+
+    @Test func aTagExposesItsEmojiForDisplay() {
+        #expect(ForumTag(id: 1, name: "A").emoji == nil)
+        #expect(ForumTag(id: 1, name: "A", emojiName: "🎉").emoji == .unicode("🎉"))
+        #expect(ForumTag(id: 1, name: "A", emojiID: 99).emoji == .custom(99))
+        // A custom emoji wins over a stray name, which Discord never sends but a fixture might.
+        #expect(ForumTag(id: 1, name: "A", emojiID: 99, emojiName: "🎉").emoji == .custom(99))
+        #expect(ForumTag(id: 1, name: "A", emojiName: "").emoji == nil)
+    }
+
+    @Test func anEmojiRoundTripsThroughItsFieldText() {
+        #expect(ForumTagEmoji.unicode("🎉").fieldText == "🎉")
+        #expect(ForumTagEmoji.custom(99).fieldText == "99")
+        #expect(ForumTagEmoji.unicode("🎉").imageURL == nil)
+        #expect(ForumTagEmoji.custom(99).imageURL?.absoluteString
+                == "https://cdn.discordapp.com/emojis/99.png?size=32")
+    }
+
+    @Test func theMockKeepsATagEmoji() async throws {
+        let mock = MockDiscordClient()
+        let forum = try await firstForum(mock)
+        let written = try await mock.setForumTags(
+            guild: forum.guildID, channel: forum.id,
+            tags: [ForumTagDraft(name: "Help", emojiName: "🎉"),
+                   ForumTagDraft(name: "Staff", moderated: true, emojiID: 99)])
+        #expect(written[0].emoji == .unicode("🎉"))
+        #expect(written[1].emoji == .custom(99))
+        let reread = try await mock.forumDetails(guild: forum.guildID, channel: forum.id)
+        #expect(reread.tags.map(\.emoji) == [.unicode("🎉"), .custom(99)])
+    }
 }
