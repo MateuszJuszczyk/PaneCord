@@ -142,4 +142,55 @@ import PaneCordCore
         // A channel built without one reads as automatic.
         #expect(Channel(id: 5, guildID: 1, name: "Voice", kind: .voice, position: 0).rtcRegion == nil)
     }
+
+    // MARK: - Creating a channel with a region
+
+    @Test func creatingAVoiceChannelCarriesTheRegion() async {
+        let model = await model()
+        guard let guild = firstGuild(model) else {
+            Issue.record("the mock seeds no guild")
+            return
+        }
+        let created = await model.createChannel(guild: guild, name: "Studio", kind: .voice,
+                                                parent: nil, topic: nil, region: "eu-central")
+        #expect(created?.rtcRegion == "eu-central")
+        #expect(created?.kind == .voice)
+    }
+
+    @Test func creatingAStageChannelIsAllowedAndCarriesTheRegion() async {
+        let model = await model()
+        guard let guild = firstGuild(model) else {
+            Issue.record("the mock seeds no guild")
+            return
+        }
+        let created = await model.createChannel(guild: guild, name: "Town hall", kind: .stage,
+                                                parent: nil, topic: nil, region: "us-east")
+        #expect(created?.kind == .stage)
+        #expect(created?.rtcRegion == "us-east")
+    }
+
+    @Test func creatingATextChannelDropsTheRegion() async {
+        let model = await model()
+        guard let guild = firstGuild(model) else {
+            Issue.record("the mock seeds no guild")
+            return
+        }
+        // The core refuses a region on a text channel, so the mock drops it rather than
+        // storing one the real route would reject.
+        let created = await model.createChannel(guild: guild, name: "Notes", kind: .text,
+                                                parent: nil, topic: "hello", region: "eu-central")
+        #expect(created?.rtcRegion == nil)
+        #expect(created?.topic == "hello")
+    }
+
+    @Test func creatingAChannelWithoutARegionLeavesItAutomatic() async {
+        let model = await model()
+        guard let guild = firstGuild(model) else {
+            Issue.record("the mock seeds no guild")
+            return
+        }
+        let created = await model.createChannel(guild: guild, name: "Lounge", kind: .voice,
+                                                parent: nil, topic: nil)
+        #expect(created?.rtcRegion == nil)
+    }
 }

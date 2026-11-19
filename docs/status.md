@@ -129,7 +129,7 @@ Aktualizacja: **2026-11-18**. Dokument obejmuje bieżącą partię integracji po
 
 
 
-Zestaw testów: 684 testy Rust i 1351 testów aplikacji Swift w 162 zestawach. Ścisły Clippy wszystkich targetów/funkcji, `cargo fmt --check` i `git diff --check` przechodzą. Testy są offline; nie uruchamiano aplikacji na koncie, urządzeń audio ani nie dotykano Pęku kluczy. Nie zweryfikowano wizualnie nowych paneli, arkuszy ani powiadomienia nad kompozytorem, a zrzuty ekranu są w tym środowisku zablokowane.
+Zestaw testów: 685 testów Rust i 1355 testów aplikacji Swift w 162 zestawach. Ścisły Clippy wszystkich targetów/funkcji, `cargo fmt --check` i `git diff --check` przechodzą. Testy są offline; nie uruchamiano aplikacji na koncie, urządzeń audio ani nie dotykano Pęku kluczy. Nie zweryfikowano wizualnie nowych paneli, arkuszy ani powiadomienia nad kompozytorem, a zrzuty ekranu są w tym środowisku zablokowane.
 
 Dokument opisuje stan kodu. Plan długoterminowy jest w [`plan.md`](plan.md), a opis faktycznej architektury w [`architecture.md`](architecture.md) (EN).
 

@@ -3408,11 +3408,13 @@ public final class AppModel {
 
     @discardableResult
     public func createChannel(guild: Snowflake, name: String, kind: ChannelKind,
-                              parent: Snowflake?, topic: String?) async -> Channel? {
+                              parent: Snowflake?, topic: String?,
+                              region: String? = nil) async -> Channel? {
         guard guild != 0 else { return nil }
         do {
             let channel = try await service.createGuildChannel(guild: guild, name: name, kind: kind,
-                                                               parent: parent, topic: topic)
+                                                               parent: parent, topic: topic,
+                                                               region: region)
             await refreshProjectedChannels(guild: guild)
             return channel
         } catch {

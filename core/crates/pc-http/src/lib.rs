@@ -3714,10 +3714,11 @@ impl HttpClient {
         kind: u8,
         parent: Option<u64>,
         topic: Option<String>,
+        region: Option<String>,
     ) -> Result<pc_model::Channel, Error> {
         validate_id(guild)?;
         validate_name(&name)?;
-        if !matches!(kind, 0 | 2 | 4 | 5 | 15) {
+        if !matches!(kind, 0 | 2 | 4 | 5 | 13 | 15) {
             return Err(Error::InvalidChannelSettings);
         }
         let mut body = serde_json::json!({"name": name, "type": kind});
@@ -3730,6 +3731,14 @@ impl HttpClient {
                 return Err(Error::InvalidName);
             }
             body["topic"] = serde_json::json!(topic);
+        }
+        // Only a voice or stage channel carries an RTP region; Discord ignores it elsewhere.
+        if let Some(region) = region {
+            if !matches!(kind, 2 | 13) {
+                return Err(Error::InvalidChannelSettings);
+            }
+            crate::voice_regions::validate_region(&region)?;
+            body["rtc_region"] = serde_json::json!(region);
         }
         self.request(
             "POST",
@@ -9717,7 +9726,7 @@ mod protection_tests {
             .unwrap();
         assert_eq!(edited.name.as_deref(), Some("renamed"));
         let created = client
-            .create_guild_channel(5, "new".into(), 0, Some(4), Some("topic".into()))
+            .create_guild_channel(5, "new".into(), 0, Some(4), Some("topic".into()), None)
             .await
             .unwrap();
         assert_eq!(created.id.0, 10);
@@ -9754,16 +9763,69 @@ mod protection_tests {
         ));
         assert!(matches!(
             client
-                .create_guild_channel(5, "".into(), 0, None, None)
+                .create_guild_channel(5, "".into(), 0, None, None, None)
                 .await,
             Err(Error::InvalidName)
         ));
         assert!(matches!(
             client
-                .create_guild_channel(5, "x".into(), 1, None, None)
+                .create_guild_channel(5, "x".into(), 1, None, None, None)
                 .await,
             Err(Error::InvalidChannelSettings)
         ));
+    }
+    #[tokio::test]
+    async fn create_guild_channel_carries_a_region_only_for_a_voice_or_stage_channel() {
+        let (client, fake) = client(vec![
+            response(
+                200,
+                json!({"id":"10","type":2,"name":"Voice","guild_id":"5","rtc_region":"us-east"}),
+                &[],
+            ),
+            response(
+                200,
+                json!({"id":"11","type":13,"name":"Stage","guild_id":"5"}),
+                &[],
+            ),
+        ]);
+        let voice = client
+            .create_guild_channel(5, "Voice".into(), 2, None, None, Some("us-east".into()))
+            .await
+            .unwrap();
+        assert_eq!(voice.rtc_region.as_deref(), Some("us-east"));
+        // A stage channel is creatable and takes a region too.
+        client
+            .create_guild_channel(5, "Stage".into(), 13, None, None, Some("eu-central".into()))
+            .await
+            .unwrap();
+        {
+            let requests = fake.requests.lock().unwrap();
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(requests[0].1.body.as_ref().unwrap())
+                    .unwrap(),
+                json!({"name":"Voice","type":2,"rtc_region":"us-east"})
+            );
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(requests[1].1.body.as_ref().unwrap())
+                    .unwrap(),
+                json!({"name":"Stage","type":13,"rtc_region":"eu-central"})
+            );
+        }
+        // A region on a text channel is refused before the transport.
+        assert!(matches!(
+            client
+                .create_guild_channel(5, "Text".into(), 0, None, None, Some("us-east".into()))
+                .await,
+            Err(Error::InvalidChannelSettings)
+        ));
+        // A malformed region id is refused too.
+        assert!(matches!(
+            client
+                .create_guild_channel(5, "Voice".into(), 2, None, None, Some("US East".into()))
+                .await,
+            Err(Error::InvalidName)
+        ));
+        assert_eq!(fake.requests.lock().unwrap().len(), 2);
     }
     #[tokio::test]
     async fn channel_responses_project_slowmode_and_default_it_to_zero() {

@@ -973,7 +973,7 @@ extension CoreDiscordClient {
                        threadKind: channel.threadKind, threadArchived: channel.threadArchived,
                        rtcRegion: value.rtcRegion)
     }
-    public func createGuildChannel(guild: Snowflake, name: String, kind: ChannelKind, parent: Snowflake?, topic: String?) async throws -> Channel {
+    public func createGuildChannel(guild: Snowflake, name: String, kind: ChannelKind, parent: Snowflake?, topic: String?, region: String?) async throws -> Channel {
         guard guild != 0, !name.isEmpty else { throw DiscordServiceError.unknownChannel }
         let wireKind: UInt32 = switch kind {
         case .text: 0
@@ -983,7 +983,7 @@ extension CoreDiscordClient {
         case .stage: 13
         case .forum: 15
         }
-        let value = try await client.createGuildChannel(guild: guild, name: name, kind: wireKind, parent: parent, topic: topic)
+        let value = try await client.createGuildChannel(guild: guild, name: name, kind: wireKind, parent: parent, topic: topic, region: region)
         guard let resultKind = Self.channelKind(value.kind) else { throw DiscordServiceError.unknownChannel }
         return Channel(id: value.id, guildID: guild, name: value.name, kind: resultKind,
                        parentID: value.parentId, position: Int(value.position), topic: value.topic,

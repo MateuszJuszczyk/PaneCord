@@ -51,8 +51,11 @@ value back and the projection can show it.
   `setChannelRegion(_:region:)`. The last one folds the PATCH response into the cached channel
   through the same `applyChannelEdit` the name and topic edits use.
 - `ChannelEditView` shows a **Region** picker for a voice or stage channel, with an
-  **Automatic** entry that clears the pin. The region is written only when it changed, and only
-  after the name and topic edit succeeded, because it is a separate route.
+  **Automatic** entry that clears the pin. On an existing channel the region is written only
+  when it changed, and only after the name and topic edit succeeded, because it is a separate
+  route. On a new channel it goes into the create body instead, so a voice or stage channel is
+  pinned from the first call rather than created and then edited. The create form also offers
+  **Stage**, which the core now accepts as a creatable kind.
 
 ## Not covered
 
@@ -60,8 +63,9 @@ value back and the projection can show it.
   mapping are exercised only against fake transports and the mock client.
 - **The picker was never seen on screen.** Screen capture is unavailable in this environment,
   so the layout and the picker's behaviour are unconfirmed by eye.
-- **A region cannot be set at creation.** `POST /guilds/{guild}/channels` accepts `rtc_region`,
-  but the create form does not offer it; the channel has to be created and then edited.
+- **A region on a non-voice channel is refused.** `create_guild_channel` rejects `rtc_region`
+  for anything but a voice or stage channel rather than sending a field Discord ignores, and a
+  malformed region id is refused before the transport.
 - **The voice connection panel does not show the region a live call is using.** That value
   comes from the voice websocket handshake, not from the channel, and is not projected.
 - **A deprecated region is still offered.** A channel may already be pinned to one, so the

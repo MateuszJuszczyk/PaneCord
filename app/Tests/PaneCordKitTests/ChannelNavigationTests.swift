@@ -51,9 +51,9 @@ private actor ChannelNavigationService: DiscordClientService {
         if let topic { value.topic = topic }
         return value
     }
-    func createGuildChannel(guild: Snowflake, name: String, kind: ChannelKind, parent: Snowflake?, topic: String?) async throws -> Channel {
+    func createGuildChannel(guild: Snowflake, name: String, kind: ChannelKind, parent: Snowflake?, topic: String?, region: String?) async throws -> Channel {
         channelCreates += 1
-        return Channel(id: 999, guildID: guild, name: name, kind: kind, parentID: parent, position: 0, topic: topic)
+        return Channel(id: 999, guildID: guild, name: name, kind: kind, parentID: parent, position: 0, topic: topic, rtcRegion: region)
     }
     func deleteChannel(_ channel: Snowflake) async throws { channelDeletes += 1 }
     func messages(channel: Snowflake, before: Snowflake?, limit: Int) async throws -> [Message] { [] }

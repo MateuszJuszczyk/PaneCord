@@ -1234,11 +1234,13 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         if let slowmode { value.slowmode = slowmode }
         return value
     }
-    public func createGuildChannel(guild: Snowflake, name: String, kind: ChannelKind, parent: Snowflake?, topic: String?) async throws -> Channel {
+    public func createGuildChannel(guild: Snowflake, name: String, kind: ChannelKind, parent: Snowflake?, topic: String?, region: String?) async throws -> Channel {
         try await delay()
         sendSequence += 1
+        // Only a voice or stage channel carries a region, matching the core's check.
+        let applied = (kind == .voice || kind == .stage) ? region : nil
         return Channel(id: SnowflakeCodec.make(date: now, sequence: sendSequence), guildID: guild, name: name,
-                       kind: kind, parentID: parent, position: 0, topic: topic)
+                       kind: kind, parentID: parent, position: 0, topic: topic, rtcRegion: applied)
     }
     public func deleteChannel(_ channel: Snowflake) async throws { try await delay() }
 

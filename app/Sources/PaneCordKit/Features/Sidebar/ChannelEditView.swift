@@ -93,7 +93,7 @@ struct ChannelEditView: View {
                         }
                     }
                 }
-                if isVoiceLike, case .edit(let channel) = mode {
+                if isVoiceLike {
                     Picker(LocalizedString.string("sidebar.region.label"), selection: $region) {
                         Text(LocalizedString.string("sidebar.region.automatic"))
                             .tag(Optional<String>.none)
@@ -106,7 +106,7 @@ struct ChannelEditView: View {
                     if let voiceRegionError = model.voiceRegionError {
                         Text(voiceRegionError).font(.caption).foregroundStyle(.red)
                     }
-                    if region != channel.rtcRegion {
+                    if case .edit(let channel) = mode, region != channel.rtcRegion {
                         Text(LocalizedString.string("sidebar.region.pending"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -118,6 +118,7 @@ struct ChannelEditView: View {
                         Text("Announcement").tag(ChannelKind.announcement)
                         Text("Forum").tag(ChannelKind.forum)
                         Text("Voice").tag(ChannelKind.voice)
+                        Text("Stage").tag(ChannelKind.stage)
                         Text("Category").tag(ChannelKind.category)
                     }
                     if kind != .category {
@@ -131,7 +132,7 @@ struct ChannelEditView: View {
                 }
             }
             .formStyle(.grouped)
-            .frame(height: isTextLike ? 230 : 160)
+            .frame(height: isTextLike ? 230 : (isVoiceLike ? 200 : 160))
             if let error {
                 Text(error).font(.caption).foregroundStyle(.red)
             }
@@ -156,7 +157,7 @@ struct ChannelEditView: View {
         .frame(width: 400)
         .task {
             // The picker needs the region list, which is read once per open.
-            guard isVoiceLike, case .edit = mode else { return }
+            guard isVoiceLike else { return }
             await model.loadVoiceRegions()
             if let guildID { await model.loadGuildVoiceRegions(for: guildID) }
         }
@@ -215,7 +216,8 @@ struct ChannelEditView: View {
                     name: trimmed,
                     kind: kind,
                     parent: kind == .category ? nil : parent,
-                    topic: isTextLike && !topic.isEmpty ? topic : nil)
+                    topic: isTextLike && !topic.isEmpty ? topic : nil,
+                    region: isVoiceLike ? region : nil)
                 success = created != nil
             }
             saving = false

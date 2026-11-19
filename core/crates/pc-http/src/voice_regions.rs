@@ -15,7 +15,7 @@ pub struct VoiceRegion {
 
 /// A region id is a lowercase token that goes into a JSON body, so anything outside the set
 /// Discord uses is refused rather than escaped.
-fn validate_region(region: &str) -> Result<(), Error> {
+pub(crate) fn validate_region(region: &str) -> Result<(), Error> {
     if region.is_empty()
         || region.len() > 64
         || !region

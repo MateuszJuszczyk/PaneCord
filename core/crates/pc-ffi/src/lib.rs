@@ -3756,6 +3756,7 @@ impl PaneClient {
         kind: u32,
         parent: Option<u64>,
         topic: Option<String>,
+        region: Option<String>,
     ) -> Result<AccountChannel, CoreError> {
         let kind = u8::try_from(kind).map_err(|_| CoreError::InvalidState {
             message: "Invalid channel kind".into(),
@@ -3765,7 +3766,7 @@ impl PaneClient {
         let changes = self.hub.clone();
         let channel = rt()
             .spawn(async move {
-                rest.create_guild_channel(guild, name, kind, parent, topic)
+                rest.create_guild_channel(guild, name, kind, parent, topic, region)
                     .await
                     .map_err(|error| rest_error(error, &changes))
             })
