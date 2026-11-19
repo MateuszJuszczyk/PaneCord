@@ -1114,6 +1114,11 @@
 "members.onboarding.submit.tooManyOptions" = "\"%@\" przyjmuje tylko jedną odpowiedź.";
 "members.onboarding.submit.unknownPrompt" = "To pytanie nie jest już częścią wprowadzenia.";
 "members.onboarding.submit.unknownOption" = "Ta odpowiedź nie jest już oferowana przez \"%@\".";
+"members.onboarding.browse.uncategorised" = "Kanały";
+"members.onboarding.browse.title" = "Kanały, które otrzymasz";
+"members.onboarding.browse.count" = "Kanały: %lld";
+"members.onboarding.browse.empty" = "Wybierz opcję, aby zobaczyć kanały, które odblokowuje.";
+"members.onboarding.browse.locked" = "Zablokowany";
 "members.soundboard.validation.nameTooShort" = "Minimalna długość nazwy dźwięku: %lld znaków.";
 "members.soundboard.validation.nameTooLong" = "Maksymalna długość nazwy dźwięku: %lld znaków.";
 "members.soundboard.validation.controlCharacter" = "Usuń znaki sterujące.";

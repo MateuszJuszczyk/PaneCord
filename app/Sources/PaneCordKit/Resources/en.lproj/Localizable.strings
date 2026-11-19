@@ -1133,6 +1133,11 @@
 "members.onboarding.submit.tooManyOptions" = "\"%@\" takes only one answer.";
 "members.onboarding.submit.unknownPrompt" = "That question is no longer part of onboarding.";
 "members.onboarding.submit.unknownOption" = "That answer is no longer offered by \"%@\".";
+"members.onboarding.browse.uncategorised" = "Channels";
+"members.onboarding.browse.title" = "Channels you'll get";
+"members.onboarding.browse.count" = "%lld channels";
+"members.onboarding.browse.empty" = "Pick an option to see the channels it opens.";
+"members.onboarding.browse.locked" = "Locked";
 "members.soundboard.validation.nameTooShort" = "A sound name needs at least %lld characters.";
 "members.soundboard.validation.nameTooLong" = "A sound name can be at most %lld characters.";
 "members.soundboard.validation.controlCharacter" = "Remove the control characters.";

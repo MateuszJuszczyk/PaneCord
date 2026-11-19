@@ -1133,6 +1133,11 @@
 "members.onboarding.submit.tooManyOptions" = "\"%@\" nimmt nur eine Antwort an.";
 "members.onboarding.submit.unknownPrompt" = "Diese Frage gehört nicht mehr zum Willkommensablauf.";
 "members.onboarding.submit.unknownOption" = "Diese Antwort wird von \"%@\" nicht mehr angeboten.";
+"members.onboarding.browse.uncategorised" = "Kanäle";
+"members.onboarding.browse.title" = "Kanäle, die du erhältst";
+"members.onboarding.browse.count" = "%lld Kanäle";
+"members.onboarding.browse.empty" = "Wähle eine Option, um die Kanäle zu sehen, die sie freischaltet.";
+"members.onboarding.browse.locked" = "Gesperrt";
 "members.soundboard.validation.nameTooShort" = "Ein Sound-Name braucht mindestens %lld Zeichen.";
 "members.soundboard.validation.nameTooLong" = "Ein Sound-Name darf höchstens %lld Zeichen lang sein.";
 "members.soundboard.validation.controlCharacter" = "Entferne die Steuerzeichen.";

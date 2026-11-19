@@ -35,6 +35,8 @@ struct MemberOnboardingSheet: View {
                 }
                 .frame(height: 320)
                 Divider()
+                channelBrowser(form)
+                Divider()
                 footer(form)
             } else {
                 Text(LocalizedString.string("members.onboarding.member.empty"))
@@ -95,6 +97,55 @@ struct MemberOnboardingSheet: View {
             return picked ? "largecircle.fill.circle" : "circle"
         }
         return picked ? "checkmark.square.fill" : "square"
+    }
+
+    /// The channels the current picks unlock, grouped the way the sidebar groups them. It reads
+    /// the form live, so ticking an option adds its channels before the member submits.
+    private func channelBrowser(_ form: GuildOnboarding) -> some View {
+        let browser = OnboardingChannelBrowser.build(form: form,
+                                                     selections: selections,
+                                                     channels: model.channelsByGuild[guild] ?? [])
+        return DisclosureGroup {
+            if browser.isEmpty {
+                Text(LocalizedString.string("members.onboarding.browse.empty"))
+                    .font(.caption).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 4)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(browser.sections) { section in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(section.title.uppercased())
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                ForEach(section.channels) { channel in
+                                    HStack(spacing: 6) {
+                                        Image(systemName: channel.kind == .voice || channel.kind == .stage
+                                              ? "speaker.wave.2" : "number")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                        Text(channel.name).font(.callout)
+                                        Spacer(minLength: 0)
+                                    }
+                                    .accessibilityElement(children: .combine)
+                                }
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(height: 120)
+                .padding(.top, 4)
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Text(LocalizedString.string("members.onboarding.browse.title"))
+                    .font(.subheadline.weight(.semibold))
+                Text(LocalizedString.string("members.onboarding.browse.count", browser.channelCount))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
     }
 
     private func footer(_ form: GuildOnboarding) -> some View {
