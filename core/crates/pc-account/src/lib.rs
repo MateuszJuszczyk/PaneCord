@@ -64,6 +64,9 @@ pub struct User {
     /// The avatar decoration this user has equipped, if any. Unofficial: the field is read from
     /// `avatar_decoration_data` on user objects, as the official client does.
     pub avatar_decoration: Option<AvatarDecoration>,
+    /// The nameplate this user has equipped, if any. Unofficial: read from
+    /// `collectibles.nameplate` on user and member objects, as the official client does.
+    pub nameplate: Option<Nameplate>,
 }
 /// One equipped avatar decoration. The asset is a preset hash, not a URL.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -90,6 +93,132 @@ impl AvatarDecoration {
     /// Whether the decoration is still equipped at `now` (seconds since the Unix epoch).
     pub fn active(&self, now: u64) -> bool {
         self.expires_at.is_none_or(|expires| expires > now)
+    }
+}
+/// Longest accepted nameplate asset path, such as `nameplates/nameplates_v3/bonsai/`.
+pub const MAX_NAMEPLATE_ASSET: usize = 128;
+/// Longest accepted nameplate label, in characters.
+pub const MAX_NAMEPLATE_LABEL: usize = 256;
+/// One equipped nameplate. The asset is a folder path below `/assets/collectibles/`, not a URL.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Nameplate {
+    pub asset: String,
+    pub sku: String,
+    /// Accessibility description; may be a localization key rather than prose.
+    pub label: String,
+    pub palette: NameplatePalette,
+    /// Seconds since the Unix epoch, or absent for a permanent nameplate.
+    pub expires_at: Option<u64>,
+}
+impl Nameplate {
+    /// The asset must be a folder path below `nameplates/`, end in `/`, and contain no segment
+    /// that could escape the prefix or change the request. Anything else is dropped rather than
+    /// turned into a URL.
+    pub fn valid(&self) -> bool {
+        !self.sku.is_empty()
+            && self.sku.bytes().all(|b| b.is_ascii_digit())
+            && valid_nameplate_asset(&self.asset)
+            && self.label.chars().count() <= MAX_NAMEPLATE_LABEL
+            && !self.label.chars().any(char::is_control)
+    }
+    /// Whether the nameplate is still equipped at `now` (seconds since the Unix epoch).
+    pub fn active(&self, now: u64) -> bool {
+        self.expires_at.is_none_or(|expires| expires > now)
+    }
+}
+/// Whether `asset` is a usable nameplate folder path.
+pub fn valid_nameplate_asset(asset: &str) -> bool {
+    if asset.len() > MAX_NAMEPLATE_ASSET
+        || !asset.starts_with("nameplates/")
+        || !asset.ends_with('/')
+    {
+        return false;
+    }
+    let segments: Vec<&str> = asset[..asset.len() - 1].split('/').collect();
+    // The prefix alone names no artwork, so at least one folder must follow it.
+    segments.len() >= 2
+        && segments.iter().all(|segment| {
+            !segment.is_empty()
+                && *segment != "."
+                && *segment != ".."
+                && segment
+                    .chars()
+                    .all(|c| !c.is_control() && !matches!(c, '?' | '#' | '%' | '\\' | '/'))
+        })
+}
+/// Named nameplate background tints. An unknown name keeps the artwork and drops the tint.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NameplatePalette {
+    /// No tinted background.
+    #[default]
+    None,
+    Crimson,
+    Berry,
+    Sky,
+    Teal,
+    Forest,
+    BubbleGum,
+    Violet,
+    Cobalt,
+    Clover,
+    Lemon,
+    White,
+    Black,
+}
+impl NameplatePalette {
+    pub fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "none" => Self::None,
+            "crimson" => Self::Crimson,
+            "berry" => Self::Berry,
+            "sky" => Self::Sky,
+            "teal" => Self::Teal,
+            "forest" => Self::Forest,
+            "bubble_gum" => Self::BubbleGum,
+            "violet" => Self::Violet,
+            "cobalt" => Self::Cobalt,
+            "clover" => Self::Clover,
+            "lemon" => Self::Lemon,
+            "white" => Self::White,
+            "black" => Self::Black,
+            _ => return None,
+        })
+    }
+    /// The wire name, so a projection can round-trip the palette it read.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Crimson => "crimson",
+            Self::Berry => "berry",
+            Self::Sky => "sky",
+            Self::Teal => "teal",
+            Self::Forest => "forest",
+            Self::BubbleGum => "bubble_gum",
+            Self::Violet => "violet",
+            Self::Cobalt => "cobalt",
+            Self::Clover => "clover",
+            Self::Lemon => "lemon",
+            Self::White => "white",
+            Self::Black => "black",
+        }
+    }
+    /// The dark and light 0xRRGGBB tints, or `None` when the palette draws no gradient.
+    pub fn colors(self) -> Option<[u32; 2]> {
+        Some(match self {
+            Self::None => return None,
+            Self::Crimson => [0x900007, 0xE7040F],
+            Self::Berry => [0x893A99, 0xB11FCF],
+            Self::Sky => [0x0080B7, 0x56CCFF],
+            Self::Teal => [0x086460, 0x7DEED7],
+            Self::Forest => [0x2D5401, 0x6AA624],
+            Self::BubbleGum => [0xDC3E97, 0xF957B3],
+            Self::Violet => [0x730BC8, 0x972FED],
+            Self::Cobalt => [0x0131C2, 0x4278FF],
+            Self::Clover => [0x047B20, 0x63CD5A],
+            Self::Lemon => [0xF6CD12, 0xFED400],
+            Self::White => [0xFFFFFF, 0xFFFFFF],
+            Self::Black => [0x000000, 0x000000],
+        })
     }
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -959,6 +1088,28 @@ fn user(s: &mut AccountSnapshot, v: &Value) {
     if let Some(decoration) = v.get("avatar_decoration_data").and_then(avatar_decoration) {
         u.avatar_decoration = Some(decoration);
     }
+    // The same for a nameplate: unusable artwork is dropped rather than kept as a broken value.
+    if let Some(nameplate) = v.get("collectibles").and_then(nameplate) {
+        u.nameplate = Some(nameplate);
+    }
+}
+/// Reads one `collectibles.nameplate` object. A missing or unusable asset yields `None`, so a
+/// partial payload never clears a nameplate that is already known.
+fn nameplate(v: &Value) -> Option<Nameplate> {
+    let v = v.get("nameplate")?;
+    let nameplate = Nameplate {
+        asset: field(v, "asset")?,
+        sku: field(v, "sku_id").unwrap_or_default(),
+        label: field(v, "label").unwrap_or_default(),
+        // An unknown palette still shows the artwork, without a tinted background.
+        palette: v
+            .get("palette")
+            .and_then(Value::as_str)
+            .and_then(NameplatePalette::parse)
+            .unwrap_or_default(),
+        expires_at: v.get("expires_at").and_then(Value::as_u64),
+    };
+    nameplate.valid().then_some(nameplate)
 }
 /// Reads one `avatar_decoration_data` object. A missing or unusable asset yields `None`, so a
 /// partial payload never clears a decoration that is already known.
@@ -2581,6 +2732,108 @@ mod fidelity_tests {
             user.avatar_decoration.as_ref().map(|d| d.asset.as_str()),
             Some("0123456789abcdef")
         );
+    }
+    #[test]
+    fn an_equipped_nameplate_is_read_and_a_broken_one_is_dropped() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({"user":{"id":"1"},"users":[
+                {"id":"2","username":"plated","collectibles":{"nameplate":{"asset":"nameplates/nameplates_v3/bonsai/","sku_id":"12","label":"Bonsai","palette":"bubble_gum","expires_at":null}}},
+                {"id":"3","username":"expiring","collectibles":{"nameplate":{"asset":"nameplates/v1/rose/","sku_id":"13","label":"Rose","palette":"crimson","expires_at":4102444800u64}}},
+                {"id":"4","username":"unknown-palette","collectibles":{"nameplate":{"asset":"nameplates/v1/plain/","sku_id":"14","label":"Plain","palette":"chartreuse"}}},
+                {"id":"5","username":"escaping","collectibles":{"nameplate":{"asset":"nameplates/../../etc/","sku_id":"15","label":"Evil"}}},
+                {"id":"6","username":"absolute","collectibles":{"nameplate":{"asset":"/etc/passwd/","sku_id":"16","label":"Evil"}}},
+                {"id":"7","username":"no-sku","collectibles":{"nameplate":{"asset":"nameplates/v1/x/","label":"No sku"}}},
+                {"id":"8","username":"plain"}
+            ]}))
+            .unwrap();
+        let plated = state.user("2").unwrap().nameplate.clone().unwrap();
+        assert_eq!(plated.asset, "nameplates/nameplates_v3/bonsai/");
+        assert_eq!(plated.sku, "12");
+        assert_eq!(plated.label, "Bonsai");
+        assert_eq!(plated.palette, NameplatePalette::BubbleGum);
+        assert!(plated.active(0));
+        let expiring = state.user("3").unwrap().nameplate.clone().unwrap();
+        assert!(expiring.active(1_000_000_000));
+        assert!(!expiring.active(4_102_444_800));
+        // An unknown palette keeps the artwork and drops only the tint.
+        let unknown = state.user("4").unwrap().nameplate.clone().unwrap();
+        assert_eq!(unknown.palette, NameplatePalette::None);
+        // A path that could escape the prefix, or an absolute one, never becomes a URL.
+        assert!(state.user("5").unwrap().nameplate.is_none());
+        assert!(state.user("6").unwrap().nameplate.is_none());
+        // The SKU is the animated artwork's key, so a nameplate without one is unusable.
+        assert!(state.user("7").unwrap().nameplate.is_none());
+        assert!(state.user("8").unwrap().nameplate.is_none());
+    }
+    #[test]
+    fn a_partial_nameplate_payload_keeps_the_known_one() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({"user":{"id":"1"},"users":[
+                {"id":"2","username":"plated","collectibles":{"nameplate":{"asset":"nameplates/v1/bonsai/","sku_id":"12","label":"Bonsai","palette":"sky"}}}
+            ]}))
+            .unwrap();
+        state
+            .apply_dispatch(
+                "PRESENCE_UPDATE",
+                json!({"user":{"id":"2","collectibles":{"nameplate":{"sku_id":"12"}}},"status":"online"}),
+            )
+            .unwrap();
+        let user = state.user("2").unwrap();
+        assert_eq!(user.status.as_deref(), Some("online"));
+        let nameplate = user.nameplate.as_ref().unwrap();
+        assert_eq!(nameplate.asset, "nameplates/v1/bonsai/");
+        assert_eq!(nameplate.palette, NameplatePalette::Sky);
+    }
+    #[test]
+    fn a_nameplate_asset_must_be_a_bounded_folder_path() {
+        assert!(valid_nameplate_asset("nameplates/v1/bonsai/"));
+        assert!(valid_nameplate_asset("nameplates/nameplates_v3/bonsai/"));
+        for bad in [
+            "",
+            "nameplates/",
+            "nameplates",
+            "nameplates/v1/bonsai",
+            "/nameplates/v1/bonsai/",
+            "nameplates/../bonsai/",
+            "nameplates/./bonsai/",
+            "nameplates//bonsai/",
+            "nameplates/v1/bonsai/?x=1/",
+            "nameplates/v1/bonsai/#frag/",
+            "nameplates/v1/bonsai/%2e%2e/",
+            "nameplates/v1/bo\\nsai/",
+            "collectibles/v1/bonsai/",
+        ] {
+            assert!(!valid_nameplate_asset(bad), "{bad:?}");
+        }
+        let long = format!("nameplates/{}/", "a".repeat(MAX_NAMEPLATE_ASSET));
+        assert!(!valid_nameplate_asset(&long));
+    }
+    #[test]
+    fn every_known_palette_round_trips_and_only_none_has_no_tint() {
+        for name in [
+            "none",
+            "crimson",
+            "berry",
+            "sky",
+            "teal",
+            "forest",
+            "bubble_gum",
+            "violet",
+            "cobalt",
+            "clover",
+            "lemon",
+            "white",
+            "black",
+        ] {
+            let palette = NameplatePalette::parse(name).unwrap();
+            assert_eq!(palette.name(), name);
+            assert_eq!(palette.colors().is_some(), name != "none", "{name}");
+        }
+        assert!(NameplatePalette::parse("chartreuse").is_none());
+        assert!(NameplatePalette::parse("").is_none());
+        assert!(NameplatePalette::parse("Bubble_Gum").is_none());
     }
     #[test]
     fn new_dm_message_changes_order_without_erasing_identity() {

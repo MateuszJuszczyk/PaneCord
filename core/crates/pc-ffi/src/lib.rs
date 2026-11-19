@@ -6271,6 +6271,83 @@ fn project_decoration(value: &pc_account::AvatarDecoration) -> Option<AvatarDeco
         expires_at: value.expires_at,
     })
 }
+/// The named background tint of a nameplate. `None` draws no gradient.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum NameplatePaletteView {
+    None,
+    Crimson,
+    Berry,
+    Sky,
+    Teal,
+    Forest,
+    BubbleGum,
+    Violet,
+    Cobalt,
+    Clover,
+    Lemon,
+    White,
+    Black,
+}
+impl From<pc_account::NameplatePalette> for NameplatePaletteView {
+    fn from(value: pc_account::NameplatePalette) -> Self {
+        match value {
+            pc_account::NameplatePalette::None => Self::None,
+            pc_account::NameplatePalette::Crimson => Self::Crimson,
+            pc_account::NameplatePalette::Berry => Self::Berry,
+            pc_account::NameplatePalette::Sky => Self::Sky,
+            pc_account::NameplatePalette::Teal => Self::Teal,
+            pc_account::NameplatePalette::Forest => Self::Forest,
+            pc_account::NameplatePalette::BubbleGum => Self::BubbleGum,
+            pc_account::NameplatePalette::Violet => Self::Violet,
+            pc_account::NameplatePalette::Cobalt => Self::Cobalt,
+            pc_account::NameplatePalette::Clover => Self::Clover,
+            pc_account::NameplatePalette::Lemon => Self::Lemon,
+            pc_account::NameplatePalette::White => Self::White,
+            pc_account::NameplatePalette::Black => Self::Black,
+        }
+    }
+}
+/// One equipped nameplate, already resolved to CDN addresses.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct NameplateView {
+    /// The asset folder path, which is also the cache key.
+    pub asset: String,
+    /// The shop SKU, or 0 when the payload carried none.
+    pub sku: u64,
+    /// The accessibility description, or an empty string when the payload carried none.
+    pub label: String,
+    pub palette: NameplatePaletteView,
+    /// The still artwork.
+    pub url: String,
+    /// The animated artwork, or absent when the SKU is unknown.
+    pub animated_url: Option<String>,
+    /// Seconds since the Unix epoch, or absent for a permanent nameplate.
+    pub expires_at: Option<u64>,
+}
+/// The still nameplate artwork. The asset is a folder path, so it is appended segment by segment.
+pub(crate) fn nameplate_url(asset: &str) -> String {
+    format!(
+        "https://cdn.discordapp.com/assets/collectibles/{}/static.png",
+        asset.trim_end_matches('/')
+    )
+}
+/// The animated nameplate artwork, which the shop serves per SKU.
+pub(crate) fn nameplate_animated_url(sku: u64) -> Option<String> {
+    (sku != 0)
+        .then(|| format!("https://cdn.discordapp.com/media/v1/collectibles-shop/{sku}/animated"))
+}
+fn project_nameplate(value: &pc_account::Nameplate) -> Option<NameplateView> {
+    let sku = value.sku.parse().unwrap_or(0);
+    value.valid().then(|| NameplateView {
+        asset: value.asset.clone(),
+        sku,
+        label: value.label.clone(),
+        palette: value.palette.into(),
+        url: nameplate_url(&value.asset),
+        animated_url: nameplate_animated_url(sku),
+        expires_at: value.expires_at,
+    })
+}
 #[derive(Clone, uniffi::Record)]
 pub struct AccountUser {
     pub id: u64,
@@ -6284,6 +6361,8 @@ pub struct AccountUser {
     pub activity_views: Vec<ActivityView>,
     /// The avatar decoration this user has equipped, if any.
     pub avatar_decoration: Option<AvatarDecorationView>,
+    /// The nameplate this user has equipped, if any.
+    pub nameplate: Option<NameplateView>,
 }
 impl From<pc_model::User> for AccountUser {
     fn from(v: pc_model::User) -> Self {
@@ -6297,6 +6376,7 @@ impl From<pc_model::User> for AccountUser {
             activities: vec![],
             activity_views: vec![],
             avatar_decoration: None,
+            nameplate: None,
         }
     }
 }
@@ -6745,6 +6825,7 @@ fn project_user(user: &pc_account::User) -> Option<AccountUser> {
             .filter_map(project_activity)
             .collect(),
         avatar_decoration: user.avatar_decoration.as_ref().and_then(project_decoration),
+        nameplate: user.nameplate.as_ref().and_then(project_nameplate),
     })
 }
 fn activity_text(a: &pc_account::Activity) -> Option<String> {
@@ -7089,6 +7170,7 @@ mod tests {
             bot: false,
             member: None,
             avatar_decoration_data: None,
+            collectibles: None,
         };
         let invite = project_invite(pc_http::InviteInfo {
             code: "abc".into(),
@@ -8562,6 +8644,137 @@ mod tests {
         assert_eq!(view.sku, 0);
         assert!(!view.animated);
         assert_eq!(view.expires_at, Some(4_102_444_800));
+    }
+    struct NameplateHttp;
+    #[async_trait::async_trait]
+    impl HttpTransport for NameplateHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            let body: &[u8] = if request.url.ends_with("/users/@me") {
+                br#"{"id":"1","username":"fixture","global_name":"Fixture User","avatar":"a1b2c3","collectibles":{"nameplate":{"asset":"nameplates/nameplates_v3/bonsai/","sku_id":"12","label":"Bonsai","palette":"bubble_gum","expires_at":null}}}"#
+            } else {
+                b"[]"
+            };
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: body.to_vec(),
+            })
+        }
+    }
+    #[tokio::test]
+    async fn an_equipped_nameplate_reaches_the_projected_user_as_urls() {
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            Arc::new(NameplateHttp),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        let user = client.account_user().await.unwrap();
+        let nameplate = user.nameplate.unwrap();
+        assert_eq!(nameplate.asset, "nameplates/nameplates_v3/bonsai/");
+        assert_eq!(nameplate.sku, 12);
+        assert_eq!(nameplate.label, "Bonsai");
+        assert_eq!(nameplate.palette, NameplatePaletteView::BubbleGum);
+        assert_eq!(nameplate.expires_at, None);
+        assert_eq!(
+            nameplate.url,
+            "https://cdn.discordapp.com/assets/collectibles/nameplates/nameplates_v3/bonsai/static.png"
+        );
+        assert_eq!(
+            nameplate.animated_url.as_deref(),
+            Some("https://cdn.discordapp.com/media/v1/collectibles-shop/12/animated")
+        );
+        // The avatar itself is unchanged by the nameplate.
+        assert_eq!(
+            user.avatar_url.as_deref(),
+            Some("https://cdn.discordapp.com/avatars/1/a1b2c3.webp?size=128")
+        );
+    }
+    #[test]
+    fn a_nameplate_asset_that_is_not_a_folder_path_never_becomes_a_url() {
+        for asset in [
+            "",
+            "nameplates/",
+            "nameplates",
+            "nameplates/v1/bonsai",
+            "/nameplates/v1/bonsai/",
+            "nameplates/../bonsai/",
+            "nameplates/v1/bonsai/?x=1/",
+            "collectibles/v1/bonsai/",
+        ] {
+            let value = pc_account::Nameplate {
+                asset: asset.into(),
+                sku: "12".into(),
+                label: "Bonsai".into(),
+                palette: pc_account::NameplatePalette::Sky,
+                expires_at: None,
+            };
+            assert!(project_nameplate(&value).is_none(), "{asset:?}");
+        }
+        // A SKU that is not a number is not a usable nameplate: the animated artwork is keyed
+        // by it, so the whole cosmetic is dropped rather than half-projected.
+        let unnumbered = pc_account::Nameplate {
+            asset: "nameplates/v1/bonsai/".into(),
+            sku: "not-a-number".into(),
+            label: "Bonsai".into(),
+            palette: pc_account::NameplatePalette::Sky,
+            expires_at: None,
+        };
+        assert!(project_nameplate(&unnumbered).is_none());
+        let valid = pc_account::Nameplate {
+            asset: "nameplates/v1/bonsai/".into(),
+            sku: "0".into(),
+            label: String::new(),
+            palette: pc_account::NameplatePalette::None,
+            expires_at: Some(4_102_444_800),
+        };
+        let view = project_nameplate(&valid).unwrap();
+        assert_eq!(view.sku, 0);
+        assert_eq!(view.palette, NameplatePaletteView::None);
+        assert_eq!(view.expires_at, Some(4_102_444_800));
+        // An unknown SKU has no animated artwork, so the still image is the only address.
+        assert_eq!(view.animated_url, None);
+        assert_eq!(
+            view.url,
+            "https://cdn.discordapp.com/assets/collectibles/nameplates/v1/bonsai/static.png"
+        );
+    }
+    #[test]
+    fn every_nameplate_palette_reaches_the_projection() {
+        for (name, expected) in [
+            ("none", NameplatePaletteView::None),
+            ("crimson", NameplatePaletteView::Crimson),
+            ("berry", NameplatePaletteView::Berry),
+            ("sky", NameplatePaletteView::Sky),
+            ("teal", NameplatePaletteView::Teal),
+            ("forest", NameplatePaletteView::Forest),
+            ("bubble_gum", NameplatePaletteView::BubbleGum),
+            ("violet", NameplatePaletteView::Violet),
+            ("cobalt", NameplatePaletteView::Cobalt),
+            ("clover", NameplatePaletteView::Clover),
+            ("lemon", NameplatePaletteView::Lemon),
+            ("white", NameplatePaletteView::White),
+            ("black", NameplatePaletteView::Black),
+        ] {
+            let value = pc_account::Nameplate {
+                asset: "nameplates/v1/bonsai/".into(),
+                sku: "12".into(),
+                label: "Bonsai".into(),
+                palette: pc_account::NameplatePalette::parse(name).unwrap(),
+                expires_at: None,
+            };
+            assert_eq!(
+                project_nameplate(&value).unwrap().palette,
+                expected,
+                "{name}"
+            );
+        }
     }
     struct EmojiWriteHttp {
         requests: std::sync::Mutex<Vec<HttpRequest>>,

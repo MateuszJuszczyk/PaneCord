@@ -268,6 +268,60 @@ public struct AvatarDecoration: Hashable, Sendable {
     }
 }
 
+/// The named background tint of a nameplate. `none` draws no gradient.
+public enum NameplatePalette: String, CaseIterable, Hashable, Sendable {
+    case none, crimson, berry, sky, teal, forest, bubbleGum = "bubble_gum"
+    case violet, cobalt, clover, lemon, white, black
+
+    /// The dark and light 0xRRGGBB tints, or nil when the palette draws no gradient.
+    public var colors: (dark: UInt32, light: UInt32)? {
+        switch self {
+        case .none: return nil
+        case .crimson: return (0x900007, 0xE7040F)
+        case .berry: return (0x893A99, 0xB11FCF)
+        case .sky: return (0x0080B7, 0x56CCFF)
+        case .teal: return (0x086460, 0x7DEED7)
+        case .forest: return (0x2D5401, 0x6AA624)
+        case .bubbleGum: return (0xDC3E97, 0xF957B3)
+        case .violet: return (0x730BC8, 0x972FED)
+        case .cobalt: return (0x0131C2, 0x4278FF)
+        case .clover: return (0x047B20, 0x63CD5A)
+        case .lemon: return (0xF6CD12, 0xFED400)
+        case .white: return (0xFFFFFF, 0xFFFFFF)
+        case .black: return (0x000000, 0x000000)
+        }
+    }
+}
+
+/// One equipped nameplate: artwork behind a display name, plus an optional tint.
+public struct Nameplate: Hashable, Sendable {
+    /// The asset folder path, which is also the cache key.
+    public var asset: String
+    /// The shop SKU, or 0 when the payload carried none.
+    public var sku: UInt64
+    /// The accessibility description, or an empty string when the payload carried none.
+    public var label: String
+    public var palette: NameplatePalette
+    /// The still artwork.
+    public var url: URL
+    /// The animated artwork, or nil when the SKU is unknown.
+    public var animatedURL: URL?
+    /// Set while the nameplate is rented; nil for a permanent one.
+    public var expiresAt: Date?
+
+    public init(asset: String, sku: UInt64, label: String, palette: NameplatePalette,
+                url: URL, animatedURL: URL? = nil, expiresAt: Date? = nil) {
+        self.asset = asset; self.sku = sku; self.label = label; self.palette = palette
+        self.url = url; self.animatedURL = animatedURL; self.expiresAt = expiresAt
+    }
+
+    /// Whether the nameplate is still equipped at `now`. A rented nameplate that ran out is not
+    /// drawn, so a stale projection cannot show artwork the account no longer owns.
+    public func isActive(at now: Date = Date()) -> Bool {
+        expiresAt.map { $0 > now } ?? true
+    }
+}
+
 public struct User: Identifiable, Hashable, Sendable {
     public let id: Snowflake
     public var username: String
@@ -283,11 +337,14 @@ public struct User: Identifiable, Hashable, Sendable {
     public var richActivities: [RichActivity]
     /// The avatar decoration this user has equipped, if any.
     public var avatarDecoration: AvatarDecoration?
+    /// The nameplate this user has equipped, if any.
+    public var nameplate: Nameplate?
 
-    public init(id: Snowflake, username: String, displayName: String, avatarHue: Double, status: PresenceStatus = .online, isBot: Bool = false, avatarURL: URL? = nil, activities: [String] = [], richActivities: [RichActivity] = [], avatarDecoration: AvatarDecoration? = nil) {
+    public init(id: Snowflake, username: String, displayName: String, avatarHue: Double, status: PresenceStatus = .online, isBot: Bool = false, avatarURL: URL? = nil, activities: [String] = [], richActivities: [RichActivity] = [], avatarDecoration: AvatarDecoration? = nil, nameplate: Nameplate? = nil) {
         self.id = id; self.username = username; self.displayName = displayName
         self.avatarHue = avatarHue; self.status = status; self.isBot = isBot; self.avatarURL = avatarURL; self.activities = activities
         self.richActivities = richActivities; self.avatarDecoration = avatarDecoration
+        self.nameplate = nameplate
     }
 
     public var initials: String {

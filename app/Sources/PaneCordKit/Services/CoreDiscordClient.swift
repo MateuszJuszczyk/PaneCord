@@ -486,7 +486,8 @@ public actor CoreDiscordClient: DiscordClientService {
              status: value.status.flatMap(PresenceStatus.init(rawValue:)) ?? (value.status == "invisible" ? .offline : .unknown),
              isBot: value.bot, avatarURL: value.avatarUrl.flatMap(URL.init(string:)), activities: value.activities,
              richActivities: richActivities(value.activityViews),
-             avatarDecoration: decoration(value.avatarDecoration))
+             avatarDecoration: decoration(value.avatarDecoration),
+             nameplate: nameplate(value.nameplate))
     }
     /// A decoration whose preset address the core could not build is dropped rather than drawn
     /// as a broken image.
@@ -496,6 +497,42 @@ public actor CoreDiscordClient: DiscordClientService {
         return AvatarDecoration(
             asset: value.asset, sku: value.sku, url: url, isAnimated: value.animated,
             expiresAt: value.expiresAt.map { Date(timeIntervalSince1970: TimeInterval($0)) })
+    }
+    /// A nameplate whose artwork address the core could not build is dropped rather than drawn
+    /// as a broken image. The animated address is optional, so a bad one only loses the hover
+    /// animation.
+    nonisolated static func nameplate(_ value: NameplateView?) -> Nameplate? {
+        guard let value, let url = URL(string: value.url), url.scheme?.lowercased() == "https",
+              url.host != nil else { return nil }
+        return Nameplate(
+            asset: value.asset, sku: value.sku, label: value.label,
+            palette: palette(value.palette), url: url,
+            animatedURL: value.animatedUrl.flatMap(httpsURL),
+            expiresAt: value.expiresAt.map { Date(timeIntervalSince1970: TimeInterval($0)) })
+    }
+    /// A decoration address is only usable when it is an absolute https URL with a host, so a
+    /// relative or non-https value never reaches the media pipeline.
+    nonisolated static func httpsURL(_ value: String) -> URL? {
+        guard let url = URL(string: value), url.scheme?.lowercased() == "https",
+              url.host != nil else { return nil }
+        return url
+    }
+    nonisolated static func palette(_ value: NameplatePaletteView) -> NameplatePalette {
+        switch value {
+        case .none: .none
+        case .crimson: .crimson
+        case .berry: .berry
+        case .sky: .sky
+        case .teal: .teal
+        case .forest: .forest
+        case .bubbleGum: .bubbleGum
+        case .violet: .violet
+        case .cobalt: .cobalt
+        case .clover: .clover
+        case .lemon: .lemon
+        case .white: .white
+        case .black: .black
+        }
     }
     /// An activity asset is a CDN URL when the core could resolve one and a bare hash
     /// otherwise; a hash has no host, so it falls back to the placeholder.

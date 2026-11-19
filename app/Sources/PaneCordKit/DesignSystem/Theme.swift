@@ -196,6 +196,50 @@ struct AvatarView: View {
     }
 }
 
+/// A nameplate drawn behind a display name: an optional palette tint across the whole width and
+/// the artwork right-aligned at row height. Both are decoration, so neither takes a hit test or
+/// reaches VoiceOver.
+struct NameplateBackdrop: View {
+    var nameplate: Nameplate
+    var cornerRadius: CGFloat = 6
+    @Environment(\.colorScheme) private var scheme
+
+    /// Discord paints the artwork right-aligned at row height with this width-to-height ratio.
+    static let aspect: CGFloat = 16.0 / 3.0
+
+    /// The palette tint for the current appearance, or nil when the palette draws none.
+    private var tint: Color? {
+        guard let colors = nameplate.palette.colors else { return nil }
+        return Color(rgb: scheme == .dark ? colors.dark : colors.light)
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let height = proxy.size.height
+            HStack(spacing: 0) {
+                Spacer(minLength: 0)
+                RemoteImage(
+                    request: MediaRequest(
+                        url: nameplate.url,
+                        maxPixel: min(1024, max(64, Int(height * Self.aspect * mediaScale))),
+                        animated: false),
+                    fill: true, placeholder: .clear)
+                    .frame(width: height * Self.aspect, height: height)
+            }
+            .background {
+                if let tint {
+                    LinearGradient(
+                        colors: [tint.opacity(0), tint.opacity(0.3)],
+                        startPoint: .leading, endPoint: .trailing)
+                }
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
 /// Presence dot. Idle / DND / offline glyphs are true cut-outs, so they read correctly on
 /// glass and translucent surfaces in both light and dark appearance.
 struct StatusDot: View {

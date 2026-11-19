@@ -62,6 +62,13 @@ struct UserProfileView: View {
                         .font(.headline)
                         .foregroundStyle(member?.colorRole?.color.map { Color(rgb: $0) } ?? .primary)
                         .textSelection(.enabled)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2)
+                        .background {
+                            if let nameplate = activeNameplate {
+                                NameplateBackdrop(nameplate: nameplate)
+                            }
+                        }
                     if member?.nickname != nil && member?.displayName != user.displayName {
                         Text(user.displayName).font(.subheadline).foregroundStyle(.secondary)
                     }
@@ -254,6 +261,12 @@ struct UserProfileView: View {
     private var plainActivities: [String] {
         let covered = Set(user.richActivities.compactMap(\.summary))
         return user.activities.filter { !covered.contains($0) }
+    }
+
+    /// The nameplate to draw, or nil when the user has none or the rental ran out.
+    private var activeNameplate: Nameplate? {
+        guard let nameplate = user.nameplate, nameplate.isActive() else { return nil }
+        return nameplate
     }
 
     private var displayName: String {

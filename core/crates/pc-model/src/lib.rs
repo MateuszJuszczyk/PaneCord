@@ -79,6 +79,15 @@ pub struct User {
         skip_serializing_if = "Option::is_none"
     )]
     pub avatar_decoration_data: Option<AvatarDecoration>,
+    /// Equipped collectibles. Unofficial: read from `collectibles`, which the official client
+    /// reads from user and member objects. A malformed object is dropped rather than failing the
+    /// whole user.
+    #[serde(
+        default,
+        deserialize_with = "lenient::opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub collectibles: Option<Collectibles>,
 }
 /// One equipped avatar decoration as it arrives on the wire. `asset` is a preset hash, not a URL.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -88,6 +97,35 @@ pub struct AvatarDecoration {
     #[serde(default)]
     pub sku_id: Option<Snowflake>,
     /// Seconds since the Unix epoch, or absent for a permanent decoration.
+    #[serde(default)]
+    pub expires_at: Option<u64>,
+}
+/// Equipped collectibles other than the avatar decoration. Every field is optional, so a payload
+/// carrying only one cosmetic keeps the others absent.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Collectibles {
+    #[serde(
+        default,
+        deserialize_with = "lenient::opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub nameplate: Option<Nameplate>,
+}
+/// One equipped nameplate as it arrives on the wire. `asset` is a folder path below
+/// `/assets/collectibles/`, not a URL.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Nameplate {
+    #[serde(default)]
+    pub asset: String,
+    #[serde(default)]
+    pub sku_id: Option<Snowflake>,
+    /// Accessibility description; may be a localization key rather than prose.
+    #[serde(default)]
+    pub label: Option<String>,
+    /// A named palette, or absent for artwork with no tinted background.
+    #[serde(default)]
+    pub palette: Option<String>,
+    /// Seconds since the Unix epoch, or absent for a permanent nameplate.
     #[serde(default)]
     pub expires_at: Option<u64>,
 }
