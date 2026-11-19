@@ -4320,6 +4320,27 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// The users who reacted with one emoji, newest first. `after` pages past the last id
+    /// of the previous page.
+    pub async fn reaction_users(
+        &self,
+        channel: u64,
+        message: u64,
+        emoji: String,
+        after: Option<u64>,
+        limit: u32,
+    ) -> Result<Vec<AccountUser>, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.reaction_users(channel, message, emoji, after, limit)
+                .await
+                .map(|users| users.into_iter().map(AccountUser::from).collect())
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     /// Re-signs expired Discord attachment URLs (`POST /attachments/refresh-urls`, batches of
     /// 50). Only `https://cdn.discordapp.com/attachments/…` and `ephemeral-attachments` URLs
     /// are sent; anything else is ignored.
@@ -12469,5 +12490,89 @@ mod bulk_delete_bridge_tests {
             Err(CoreError::InvalidState { .. })
         ));
         assert!(http.requests.lock().unwrap().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod reaction_user_tests {
+    use super::*;
+    struct ReactionHttp {
+        requests: std::sync::Mutex<Vec<HttpRequest>>,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for ReactionHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            self.requests.lock().unwrap().push(request);
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: r#"[{"id":"2","username":"two","global_name":"Two","avatar":"a1b2c3"},{"id":"3","username":"three","bot":true}]"#
+                    .as_bytes()
+                    .to_vec(),
+            })
+        }
+    }
+    struct Ws;
+    #[async_trait::async_trait]
+    impl WsTransport for Ws {
+        async fn connect(
+            &self,
+            _: String,
+            _: Vec<HttpHeader>,
+            _: u32,
+        ) -> Result<Arc<WsConnectionHandle>, TransportError> {
+            unreachable!("offline reaction fixture must not connect")
+        }
+    }
+    #[tokio::test]
+    async fn reaction_users_project_and_page() {
+        let http = Arc::new(ReactionHttp {
+            requests: std::sync::Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        let users = client
+            .reaction_users(10, 12, "👍".into(), None, 25)
+            .await
+            .unwrap();
+        assert_eq!(users.len(), 2);
+        assert_eq!(users[0].id, 2);
+        assert_eq!(users[0].display_name, "Two");
+        assert_eq!(
+            users[0].avatar_url.as_deref(),
+            Some("https://cdn.discordapp.com/avatars/2/a1b2c3.webp?size=128")
+        );
+        assert_eq!(users[1].id, 3);
+        assert_eq!(
+            users[1].display_name, "three",
+            "a missing global name falls back"
+        );
+        assert!(users[1].bot);
+        assert!(matches!(
+            client.reaction_users(0, 12, "👍".into(), None, 25).await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(
+            requests.len(),
+            1,
+            "rejected input never reaches the transport"
+        );
+        assert_eq!(requests[0].method, "GET");
+        assert!(
+            requests[0]
+                .url
+                .ends_with("/channels/10/messages/12/reactions/%F0%9F%91%8D?limit=25")
+        );
     }
 }

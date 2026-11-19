@@ -726,6 +726,27 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         }
         all[index].reactions = reactions; messageCache[channel] = all
     }
+    /// The mock has no per-reaction membership, so it answers with the account itself when
+    /// the reaction is the user's own and with the message author otherwise. That is enough
+    /// to exercise the sheet's empty, one-row and paging states.
+    public func reactionUsers(channel: Snowflake, message: Snowflake, reaction: Reaction,
+                              after: Snowflake?, limit: Int) async throws -> [User] {
+        try await delay()
+        guard channel != 0, message != 0, (1...100).contains(limit) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        if let after, after == 0 { throw DiscordServiceError.unknownChannel }
+        let all = try history(channel)
+        guard let row = all.first(where: { $0.id == message }),
+              let match = row.reactions.first(where: { $0.key == reaction.key }) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        var users: [User] = []
+        if match.me { users.append(world.me) }
+        if row.author.id != world.me.id { users.append(row.author) }
+        guard let after else { return Array(users.prefix(limit)) }
+        return Array(users.filter { $0.id > after }.prefix(limit))
+    }
 
     // MARK: Basic Discord actions
 

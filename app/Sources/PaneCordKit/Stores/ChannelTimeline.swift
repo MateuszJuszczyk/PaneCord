@@ -470,11 +470,31 @@ public final class ChannelTimeline {
         }
     }
 
+    /// The users behind one reaction, newest first. A failure surfaces through `lastError`
+    /// and returns an empty list, so the sheet can show the message instead of a spinner.
+    public func reactionUsers(message id: Snowflake, reaction: Reaction,
+                              after: Snowflake? = nil, limit: Int = 100) async -> [User] {
+        guard !isRetired, id != 0 else { return [] }
+        let ticket = generation
+        lastError = nil
+        do {
+            let users = try await service.reactionUsers(channel: channelID, message: id,
+                                                        reaction: reaction, after: after,
+                                                        limit: limit)
+            guard generation == ticket, !Task.isCancelled, !isRetired else { return [] }
+            return users
+        } catch {
+            if generation == ticket && !isRetired && !Task.isCancelled {
+                lastError = ServiceErrorMessage.text(error)
+            }
+            return []
+        }
+    }
+
     public enum Mutation {
         case upsert(Message)
         case remove(Snowflake)
     }
-
     /// Applies ordered gateway operations, publishing only the final sorted/grouped state.
     /// Indices are batch-local: removals leave holes so later operations need no reindexing.
     public func apply(_ operations: [Mutation]) {

@@ -446,6 +446,19 @@ public actor CoreDiscordClient: DiscordClientService {
         let emoji = reaction.custom.map { "\($0.name):\($0.id)" } ?? reaction.emoji
         try await client.setReaction(channel: channel, message: message, emoji: emoji, add: add)
     }
+    public func reactionUsers(channel: Snowflake, message: Snowflake, reaction: Reaction,
+                              after: Snowflake?, limit: Int) async throws -> [User] {
+        guard channel != 0, message != 0, (1...100).contains(limit) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        if let after, after == 0 { throw DiscordServiceError.unknownChannel }
+        let emoji = reaction.custom.map { "\($0.name):\($0.id)" } ?? reaction.emoji
+        guard !emoji.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw DiscordServiceError.unknownChannel
+        }
+        return try await client.reactionUsers(channel: channel, message: message, emoji: emoji,
+                                              after: after, limit: UInt32(limit)).map(Self.user)
+    }
     nonisolated public static func user(_ value: AccountUser) -> User {
         User(id: value.id, username: value.username, displayName: value.displayName, avatarHue: 0,
              status: value.status.flatMap(PresenceStatus.init(rawValue:)) ?? (value.status == "invisible" ? .offline : .unknown),

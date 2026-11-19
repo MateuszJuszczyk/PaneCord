@@ -237,6 +237,11 @@ struct ReactionsRow: View {
     var accent: Color
     var onToggle: ((Reaction) -> Void)? = nil
     var isPending: (Reaction) -> Bool = { _ in false }
+    /// The users behind one reaction. Nil hides the "Who reacted" entry.
+    var users: ((Reaction) async -> [User])? = nil
+    @State private var listing: Reaction?
+    @State private var listed: [User] = []
+    @State private var listingFailed = false
     var body: some View {
         WrapLayout(spacing: 4, lineSpacing: 4) {
             ForEach(reactions, id: \.key) { reaction in
@@ -261,9 +266,73 @@ struct ReactionsRow: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(onToggle == nil || isPending(reaction))
+                .contextMenu {
+                    if users != nil {
+                        Button(LocalizedString.string("chat.reaction.whoReacted")) { load(reaction) }
+                    }
+                }
+                .popover(isPresented: Binding(get: { listing?.key == reaction.key },
+                                              set: { if !$0, listing?.key == reaction.key { listing = nil } })) {
+                    ReactionUsersList(reaction: reaction, users: listed, failed: listingFailed)
+                }
             }
         }
         .padding(.top, 2)
+    }
+
+    private func load(_ reaction: Reaction) {
+        guard let users else { return }
+        listing = reaction
+        listed = []
+        listingFailed = false
+        Task {
+            let result = await users(reaction)
+            guard listing?.key == reaction.key else { return }
+            listed = result
+            listingFailed = result.isEmpty
+        }
+    }
+}
+
+/// The people behind one reaction, as a popover anchored to its pill.
+private struct ReactionUsersList: View {
+    var reaction: Reaction
+    var users: [User]
+    var failed: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(reaction.custom.map { ":\($0.name):" } ?? reaction.emoji)
+                .font(.system(size: 13, weight: .semibold))
+            Divider()
+            if users.isEmpty {
+                Text(LocalizedString.string(failed ? "chat.reaction.whoFailed" : "chat.reaction.whoLoading"))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 3) {
+                        ForEach(users) { user in
+                            HStack(spacing: 6) {
+                                Text(user.displayName)
+                                    .font(.system(size: 12))
+                                    .lineLimit(1)
+                                if user.isBot {
+                                    Image(systemName: "gearshape.fill")
+                                        .font(.system(size: 9))
+                                        .foregroundStyle(.secondary)
+                                        .help(LocalizedString.string("chat.reaction.botHelp"))
+                                }
+                            }
+                        }
+                    }
+                }
+                .frame(maxHeight: 220)
+            }
+        }
+        .padding(12)
+        .frame(width: 220)
     }
 }
 

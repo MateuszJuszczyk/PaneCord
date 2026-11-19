@@ -23,6 +23,8 @@ final class RowActions {
     let spoilers = SpoilerRevealState()
     var react: ((Message, Reaction) -> Void)?
     var reactionPending: (Message, Reaction) -> Bool = { _, _ in false }
+    /// The users behind one reaction. Nil hides the "Who reacted" entry on the pill.
+    var reactionUsers: (@MainActor (Message, Reaction) async -> [User])?
     var retry: (String) -> Void = { _ in }
     var reply: (Message) -> Void = { _ in }
     var edit: (Message) -> Void = { _ in }
@@ -445,7 +447,7 @@ private struct MessageBody: View {
             }
             if let poll = message.poll { PollMessageView(poll: poll, message: message, meID: context.meID, actions: actions) }
             if let forward = message.forward { ForwardedView(forward: forward, mentions: mentions, emoji: message.customEmoji, accent: accent) }
-            if !message.reactions.isEmpty { ReactionsRow(reactions: message.reactions, accent: accent.color, onToggle: actions?.react == nil ? nil : { actions?.react?(message, $0) }, isPending: { actions?.reactionPending(message, $0) == true }) }
+            if !message.reactions.isEmpty { ReactionsRow(reactions: message.reactions, accent: accent.color, onToggle: actions?.react == nil ? nil : { actions?.react?(message, $0) }, isPending: { actions?.reactionPending(message, $0) == true }, users: actions?.reactionUsers == nil ? nil : { reaction in await actions?.reactionUsers?(message, reaction) ?? [] }) }
             if message.delivery == .failed, let nonce = message.nonce {
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.circle.fill")

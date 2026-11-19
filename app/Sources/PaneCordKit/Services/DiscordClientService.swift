@@ -82,6 +82,10 @@ public protocol DiscordClientService: Sendable {
     /// Delete several messages in one request. Discord accepts 2 to 100 distinct ids.
     func bulkDeleteMessages(channel: Snowflake, ids: [Snowflake]) async throws -> Int
     func setReaction(channel: Snowflake, message: Snowflake, reaction: Reaction, add: Bool) async throws
+    /// The users behind one reaction, newest first. `after` pages past the last id of the
+    /// previous page.
+    func reactionUsers(channel: Snowflake, message: Snowflake, reaction: Reaction,
+                       after: Snowflake?, limit: Int) async throws -> [User]
     /// Discord message search (`GET /guilds/{id}/messages/search` or `/channels/{id}/messages/search`), newest first.
     func searchMessages(_ query: SearchQuery, scope: SearchScope) async throws -> SearchResultsPage
     func sendTyping(channel: Snowflake) async throws
@@ -330,6 +334,8 @@ public struct AccountPresentation: Sendable {
 }
 public extension DiscordClientService {
     func setReaction(channel: Snowflake, message: Snowflake, reaction: Reaction, add: Bool) async throws { throw MessageSearchError.notImplemented }
+    func reactionUsers(channel: Snowflake, message: Snowflake, reaction: Reaction,
+                       after: Snowflake?, limit: Int) async throws -> [User] { throw MessageSearchError.notImplemented }
     func editMessage(channel: Snowflake, message: Snowflake, content: String) async throws -> Message { throw MessageSearchError.notImplemented }
     func deleteMessage(channel: Snowflake, message: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func bulkDeleteMessages(channel: Snowflake, ids: [Snowflake]) async throws -> Int { throw MessageSearchError.notImplemented }

@@ -1445,3 +1445,9 @@
 "forum.tags.nameTooLong" = "Nazwa tagu może mieć najwyżej %d znaków.";
 "forum.tags.duplicateName" = "Dwa tagi nie mogą nazywać się %@.";
 "forum.tags.duplicateID" = "Ten sam tag występuje dwa razy.";
+
+/* Reaction user list */
+"chat.reaction.whoReacted" = "Kto zareagował…";
+"chat.reaction.whoLoading" = "Wczytywanie…";
+"chat.reaction.whoFailed" = "Nie udało się wczytać listy. Spróbuj ponownie.";
+"chat.reaction.botHelp" = "To konto należy do bota";

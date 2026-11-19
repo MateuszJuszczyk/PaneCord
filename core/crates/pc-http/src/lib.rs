@@ -1098,6 +1098,21 @@ fn validate_name(name: &str) -> Result<(), Error> {
     Ok(())
 }
 
+/// Percent-encode one emoji for a reaction route. Raw Unicode and `name:id` both go through
+/// the same rule, which is what Discord expects on both the write and the read.
+fn encode_emoji(emoji: &str) -> String {
+    emoji
+        .bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
+}
+
 /// Discord's documented `embed_type` values.
 const SEARCH_EMBED_TYPES: [&str; 4] = ["image", "video", "sound", "article"];
 /// Longest accepted `link`, `attachment_filename` and `attachment_extension`.
@@ -2728,22 +2743,39 @@ impl HttpClient {
         emoji: String,
         add: bool,
     ) -> Result<(), Error> {
-        let encoded: String = emoji
-            .bytes()
-            .map(|b| {
-                if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
-                    (b as char).to_string()
-                } else {
-                    format!("%{b:02X}")
-                }
-            })
-            .collect();
+        let encoded = encode_emoji(&emoji);
         self.request(
             if add { "PUT" } else { "DELETE" },
             format!("/channels/{channel}/messages/{message}/reactions/{encoded}/@me"),
             None,
         )
         .await
+    }
+    /// The users who reacted with one emoji, newest first. `after` pages past the last id
+    /// of the previous page, which is how a long reaction list is walked.
+    pub async fn reaction_users(
+        &self,
+        channel: u64,
+        message: u64,
+        emoji: String,
+        after: Option<u64>,
+        limit: u32,
+    ) -> Result<Vec<pc_model::User>, Error> {
+        validate_id(channel)?;
+        validate_id(message)?;
+        if emoji.trim().is_empty() || !(1..=100).contains(&limit) {
+            return Err(Error::InvalidId);
+        }
+        if let Some(after) = after {
+            validate_id(after)?;
+        }
+        let encoded = encode_emoji(&emoji);
+        let mut path =
+            format!("/channels/{channel}/messages/{message}/reactions/{encoded}?limit={limit}");
+        if let Some(after) = after {
+            path.push_str(&format!("&after={after}"));
+        }
+        self.request("GET", path, None).await
     }
     /// `POST /attachments/refresh-urls`: re-signs expired attachment URLs, at most 50 per
     /// request. Returns `(original, refreshed)` pairs in server order.
@@ -6136,6 +6168,63 @@ mod tests {
                     .any(|h| h.name == "Authorization" && h.value == "secret-token")
             );
         }
+    }
+    #[tokio::test]
+    async fn reaction_users_page_by_after_and_validate_first() {
+        let users = json!([
+            {"id":"2","username":"two","global_name":"Two"},
+            {"id":"3","username":"three"}
+        ]);
+        let (client, fake) = client(vec![
+            response(200, users.clone(), &[]),
+            response(200, users, &[]),
+        ]);
+        let first = client
+            .reaction_users(10, 12, "👍".into(), None, 25)
+            .await
+            .unwrap();
+        assert_eq!(first.len(), 2);
+        assert_eq!(first[0].id.0, 2);
+        assert_eq!(first[1].id.0, 3);
+        client
+            .reaction_users(10, 12, "blob:123".into(), Some(3), 100)
+            .await
+            .unwrap();
+        for (channel, message, emoji, after, limit) in [
+            (0, 12, "👍", None, 25),
+            (10, 0, "👍", None, 25),
+            (10, 12, "   ", None, 25),
+            (10, 12, "👍", None, 0),
+            (10, 12, "👍", None, 101),
+            (10, 12, "👍", Some(0), 25),
+        ] {
+            assert!(
+                client
+                    .reaction_users(channel, message, emoji.into(), after, limit)
+                    .await
+                    .is_err(),
+                "{channel} {message} {emoji:?} {after:?} {limit} must be rejected"
+            );
+        }
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(
+            requests.len(),
+            2,
+            "rejected input never reaches the transport"
+        );
+        assert_eq!(requests[0].1.method, "GET");
+        assert!(
+            requests[0]
+                .1
+                .url
+                .ends_with("/channels/10/messages/12/reactions/%F0%9F%91%8D?limit=25")
+        );
+        assert!(
+            requests[1]
+                .1
+                .url
+                .ends_with("/channels/10/messages/12/reactions/blob%3A123?limit=100&after=3")
+        );
     }
     #[tokio::test]
     async fn edit_and_delete_use_authenticated_message_routes() {

@@ -1448,3 +1448,9 @@
 "forum.tags.nameTooLong" = "A tag name can be at most %d characters.";
 "forum.tags.duplicateName" = "Two tags cannot both be called %@.";
 "forum.tags.duplicateID" = "The same tag appears twice.";
+
+/* Reaction user list */
+"chat.reaction.whoReacted" = "Who reacted…";
+"chat.reaction.whoLoading" = "Loading…";
+"chat.reaction.whoFailed" = "Could not load the list. Try again.";
+"chat.reaction.botHelp" = "This account is a bot";

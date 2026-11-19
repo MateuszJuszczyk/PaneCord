@@ -156,6 +156,9 @@ struct ChatView: View {
                         Task { await timeline.toggleReaction(message: message.id, reaction: reaction) }
                     }
                     actions.reactionPending = { [weak timeline] message, reaction in timeline?.isReactionPending(message: message.id, reaction: reaction) == true }
+                    actions.reactionUsers = { [weak timeline] message, reaction in
+                        await timeline?.reactionUsers(message: message.id, reaction: reaction) ?? []
+                    }
                     actions.retry = { nonce in Task { await timeline.retry(nonce: nonce) } }
                     actions.reply = { message in replyState.select(message, channelID: channelID) }
                     actions.edit = { message in
@@ -227,6 +230,9 @@ struct ChatView: View {
                         Task { await timeline.toggleReaction(message: message.id, reaction: reaction) }
                     }
                     actions.reactionPending = { [weak timeline] message, reaction in timeline?.isReactionPending(message: message.id, reaction: reaction) == true }
+                    actions.reactionUsers = { [weak timeline] message, reaction in
+                        await timeline?.reactionUsers(message: message.id, reaction: reaction) ?? []
+                    }
                     actions.retry = { nonce in Task { await timeline.retry(nonce: nonce) } }
                     actions.reply = { message in replyState.select(message, channelID: channelID) }
                     actions.edit = { message in
