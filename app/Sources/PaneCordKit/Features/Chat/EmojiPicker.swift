@@ -14,6 +14,21 @@ enum EmojiPickerFilter {
         guard !value.isEmpty else { return stickers }
         return stickers.filter { $0.name.localizedCaseInsensitiveContains(value) }
     }
+
+    /// A pack survives a search when its own name matches or any sticker inside it does, so
+    /// typing a sticker name still finds the pack that holds it.
+    static func packs(_ packs: [StickerPack], query: String) -> [StickerPack] {
+        let value = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { return packs }
+        return packs.compactMap { pack in
+            if pack.name.localizedCaseInsensitiveContains(value) { return pack }
+            let matches = stickers(pack.stickers, query: value)
+            guard !matches.isEmpty else { return nil }
+            var pack = pack
+            pack.stickers = matches
+            return pack
+        }
+    }
 }
 
 /// One guild's picker contents.
@@ -107,7 +122,41 @@ final class EmojiPickerModel {
     }
 }
 
-/// Emoji and sticker picker for the composer. Emoji insert their `<:name:id>` token at the
+/// Loads the global sticker packs once. They are not tied to a guild, so a direct message
+/// gets the same list a server does. A failed load leaves the list empty, so the next open
+/// retries instead of treating the packs as already loaded.
+@MainActor @Observable
+final class StickerPackModel {
+    private(set) var packs: [StickerPack] = []
+    private(set) var isLoading = false
+    private(set) var error: String?
+    @ObservationIgnored private var task: Task<Void, Never>?
+
+    func load(service: any DiscordClientService) {
+        if isLoading || !packs.isEmpty { return }
+        isLoading = true
+        error = nil
+        task = Task { [weak self] in
+            do {
+                let loaded = try await service.stickerPacks()
+                guard let self, !Task.isCancelled else { return }
+                self.packs = loaded
+                self.isLoading = false
+            } catch {
+                guard let self, !Task.isCancelled else { return }
+                self.isLoading = false
+                self.error = "Couldn't load sticker packs."
+            }
+        }
+    }
+
+    func cancel() {
+        task?.cancel()
+        task = nil
+    }
+}
+
+/// Emoji and sticker picker for the composer. Emoji insert their `<:name>:` token at the
 /// caret; stickers send immediately, matching Discord.
 struct EmojiPickerView: View {
     @Environment(AppModel.self) private var model
@@ -121,6 +170,7 @@ struct EmojiPickerView: View {
     var onConvertLinks: (() -> Void)? = nil
     var canConvertLinks = true
     @State private var picker = EmojiPickerModel()
+    @State private var packModel = StickerPackModel()
     @State private var query = ""
     @State private var tab = Tab.emoji
     @State private var scope = Scope.server
@@ -176,7 +226,11 @@ struct EmojiPickerView: View {
         .padding(12)
         .frame(width: 320, height: 360)
         .task(id: guild) { picker.load(guild: guild, service: model.service) }
-        .onDisappear { picker.cancel() }
+        .task { packModel.load(service: model.service) }
+        .onDisappear {
+            picker.cancel()
+            packModel.cancel()
+        }
     }
 
     @ViewBuilder private var content: some View {
@@ -263,25 +317,51 @@ struct EmojiPickerView: View {
         }
     }
 
+    private var packs: [StickerPack] { EmojiPickerFilter.packs(packModel.packs, query: query) }
+    /// Guild stickers first, then the global packs, which are the only ones a direct message
+    /// can send.
+    private var hasStickers: Bool { !stickers.isEmpty || !packs.isEmpty }
+
     @ViewBuilder private var stickerContent: some View {
-        if guild == nil {
-            placeholder("No custom emoji here", "Server emoji and stickers are available in servers.")
-        } else if picker.isLoading {
+        if picker.isLoading || packModel.isLoading {
             loading
-        } else if stickers.isEmpty {
-            placeholder(query.isEmpty ? "No stickers" : "No matches", query.isEmpty ? "This server has no stickers." : "Try another name.")
+        } else if !hasStickers {
+            if isSearching {
+                placeholder("No matches", "Try another name.")
+            } else if guild == nil {
+                placeholder("No stickers", "This account has no sticker packs.")
+            } else {
+                placeholder("No stickers", "This server has no stickers.")
+            }
         } else {
             ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), spacing: 8)], spacing: 8) {
-                    ForEach(stickers) { sticker in
-                        Button { send(sticker) } label: { StickerCell(sticker: sticker, sending: sending == sticker.id) }
-                            .buttonStyle(.plain)
-                            .disabled(sending != nil)
-                            .help(sticker.name)
-                            .accessibilityLabel("Sticker \(sticker.name)")
+                VStack(alignment: .leading, spacing: 10) {
+                    if !stickers.isEmpty {
+                        stickerGrid(stickers)
+                    }
+                    ForEach(packs) { pack in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(pack.name)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .help(pack.description.isEmpty ? pack.name : pack.description)
+                            stickerGrid(pack.stickers)
+                        }
                     }
                 }
                 .padding(.vertical, 2)
+            }
+        }
+    }
+
+    private func stickerGrid(_ list: [Sticker]) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), spacing: 8)], spacing: 8) {
+            ForEach(list) { sticker in
+                Button { send(sticker) } label: { StickerCell(sticker: sticker, sending: sending == sticker.id) }
+                    .buttonStyle(.plain)
+                    .disabled(sending != nil)
+                    .help(sticker.name)
+                    .accessibilityLabel("Sticker \(sticker.name)")
             }
         }
     }

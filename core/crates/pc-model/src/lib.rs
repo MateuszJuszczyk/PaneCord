@@ -415,6 +415,21 @@ pub struct Sticker {
     pub available: bool,
     #[serde(default)]
     pub guild_id: Option<Snowflake>,
+    /// Set for a sticker that belongs to a global pack rather than a guild.
+    #[serde(default)]
+    pub pack_id: Option<Snowflake>,
+}
+/// One global sticker pack from `GET /sticker-packs`. Packs are not tied to a guild, so
+/// they are the only stickers available in a direct message.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StickerPack {
+    pub id: Snowflake,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub stickers: Vec<Sticker>,
 }
 /// One soundboard sound from `GET /guilds/{id}/soundboard-sounds` or
 /// `GET /soundboard-default-sounds`.

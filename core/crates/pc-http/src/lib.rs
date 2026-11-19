@@ -2289,6 +2289,32 @@ impl HttpClient {
             .filter(|sticker| sticker.available)
             .collect())
     }
+    /// Global sticker packs. Packs are not tied to a guild, so they are the only stickers a
+    /// direct message can send. A pack without an id or name is dropped, and so is a sticker
+    /// without one, because neither can be rendered or sent.
+    pub async fn sticker_packs(&self) -> Result<Vec<pc_model::StickerPack>, Error> {
+        #[derive(serde::Deserialize)]
+        struct Packs {
+            #[serde(default)]
+            sticker_packs: Vec<pc_model::StickerPack>,
+        }
+        let packs: Packs = self.request("GET", "/sticker-packs".into(), None).await?;
+        Ok(packs
+            .sticker_packs
+            .into_iter()
+            .filter(|pack| pack.id.0 != 0 && !pack.name.is_empty())
+            .map(|mut pack| {
+                // Discord omits `pack_id` on the stickers inside a pack, so it is filled in
+                // here rather than left for every caller to remember.
+                for sticker in &mut pack.stickers {
+                    sticker.pack_id = Some(pack.id);
+                }
+                pack.stickers
+                    .retain(|sticker| sticker.id.0 != 0 && !sticker.name.is_empty());
+                pack
+            })
+            .collect())
+    }
     /// Create one guild sticker. `image` is a base64 data URI.
     pub async fn create_guild_sticker(
         &self,
@@ -10087,6 +10113,54 @@ mod protection_tests {
                 .unwrap(),
             json!({"sticker_ids":["77"],"nonce":"n1","enforce_nonce":true})
         );
+    }
+
+    #[tokio::test]
+    async fn sticker_packs_fill_in_the_pack_id_and_drop_unusable_rows() {
+        let (client, fake) = client(vec![response(
+            200,
+            json!({
+                "sticker_packs": [
+                    {
+                        "id": "5",
+                        "name": "Friends",
+                        "description": "Wave at people",
+                        "stickers": [
+                            {"id": "4", "name": "Wave", "format_type": 1, "tags": "hi"},
+                            {"id": "0", "name": "Broken", "format_type": 1},
+                            {"id": "6", "name": "", "format_type": 1}
+                        ]
+                    },
+                    {"id": "0", "name": "No id", "stickers": []},
+                    {"id": "7", "name": "", "stickers": []}
+                ]
+            }),
+            &[],
+        )]);
+        let packs = client.sticker_packs().await.unwrap();
+        assert_eq!(packs.len(), 1, "a pack without an id or name is dropped");
+        let pack = &packs[0];
+        assert_eq!(pack.id.0, 5);
+        assert_eq!(pack.name, "Friends");
+        assert_eq!(pack.description.as_deref(), Some("Wave at people"));
+        assert_eq!(
+            pack.stickers.len(),
+            1,
+            "a sticker without an id or name is dropped"
+        );
+        assert_eq!(pack.stickers[0].id.0, 4);
+        assert_eq!(
+            pack.stickers[0].pack_id,
+            Some(pack.id),
+            "the pack id is filled in"
+        );
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests[0].1.method, "GET");
+        assert_eq!(
+            requests[0].1.url,
+            "https://discord.com/api/v9/sticker-packs"
+        );
+        assert_eq!(requests[0].1.body, None);
     }
 
     fn automod_rule_payload() -> serde_json::Value {

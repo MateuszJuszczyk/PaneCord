@@ -184,6 +184,9 @@ public protocol DiscordClientService: Sendable {
     func guildEmojis(guild: Snowflake) async throws -> [CustomEmoji]
     /// Guild stickers that can be sent.
     func guildStickers(guild: Snowflake) async throws -> [Sticker]
+    /// Global sticker packs. Not tied to a guild, so they are the only stickers a direct
+    /// message can send.
+    func stickerPacks() async throws -> [StickerPack]
     /// Every AutoModeration rule the guild has, in the order the core reports them.
     func automodRules(guild: Snowflake) async throws -> [AutoModRule]
     /// Create one rule. `draft.validationFailure` must be nil.
@@ -577,6 +580,7 @@ public extension DiscordClientService {
     func requestMembers(guild: Snowflake) async throws { }
     func guildEmojis(guild: Snowflake) async throws -> [CustomEmoji] { [] }
     func guildStickers(guild: Snowflake) async throws -> [Sticker] { [] }
+    func stickerPacks() async throws -> [StickerPack] { [] }
     func sendSticker(channel: Snowflake, sticker: Snowflake, nonce: String) async throws -> Message { throw MessageSearchError.notImplemented }
     func automodRules(guild: Snowflake) async throws -> [AutoModRule] { throw MessageSearchError.notImplemented }
     func createAutoModRule(_ draft: AutoModRuleDraft, guild: Snowflake) async throws -> AutoModRule { throw MessageSearchError.notImplemented }

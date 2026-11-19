@@ -575,6 +575,10 @@ public actor CoreDiscordClient: DiscordClientService {
         Sticker(id: s.id, name: s.name, format: Sticker.Format(rawValue: Int(s.format)) ?? .unknown,
                 url: s.url.flatMap(URL.init(string:)), description: s.description ?? "", tags: s.tags)
     }
+    nonisolated static func stickerPack(_ p: StickerPackView) -> StickerPack {
+        StickerPack(id: p.id, name: p.name, description: p.description ?? "",
+                    stickers: p.stickers.map(Self.sticker))
+    }
     nonisolated static func emoji(_ value: GuildEmojiView) -> CustomEmoji {
         CustomEmoji(id: value.id, name: value.name, animated: value.animated,
                     url: value.url.flatMap(URL.init(string:)), available: value.available)
@@ -1096,6 +1100,9 @@ extension CoreDiscordClient {
     public func guildStickers(guild: Snowflake) async throws -> [Sticker] {
         guard guild != 0 else { throw DiscordServiceError.unknownChannel }
         return try await client.guildStickers(guild: guild).map(Self.sticker)
+    }
+    public func stickerPacks() async throws -> [StickerPack] {
+        try await client.stickerPacks().map(Self.stickerPack)
     }
     public func sendSticker(channel: Snowflake, sticker: Snowflake, nonce: String) async throws -> Message {
         Self.message(try await client.sendSticker(channel: channel, sticker: sticker, nonce: nonce))

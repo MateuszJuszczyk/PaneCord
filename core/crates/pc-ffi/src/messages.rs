@@ -110,6 +110,16 @@ pub struct StickerView {
     /// None for Lottie and unknown formats.
     pub url: Option<String>,
 }
+/// One global sticker pack. Packs are not tied to a guild, so they are the only stickers a
+/// direct message can send.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct StickerPackView {
+    pub id: u64,
+    pub name: String,
+    /// None when the pack has no description.
+    pub description: Option<String>,
+    pub stickers: Vec<StickerView>,
+}
 /// One guild custom emoji for the picker.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct GuildEmojiView {
@@ -716,6 +726,14 @@ pub(crate) fn guild_sticker(s: &pc_model::Sticker) -> StickerView {
         tags: s.tags.clone(),
         format: s.format_type.into(),
         url: sticker_url(s.id.0, s.format_type),
+    }
+}
+pub(crate) fn sticker_pack(p: &pc_model::StickerPack) -> StickerPackView {
+    StickerPackView {
+        id: p.id.0,
+        name: p.name.clone(),
+        description: p.description.clone().filter(|d| !d.is_empty()),
+        stickers: p.stickers.iter().map(guild_sticker).collect(),
     }
 }
 fn media(m: &EmbedMedia) -> Option<EmbedMediaView> {

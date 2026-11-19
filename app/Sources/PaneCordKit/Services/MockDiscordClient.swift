@@ -1511,6 +1511,13 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         return stickers(guild: guild)
     }
 
+    /// Two global packs, so the picker has something to show in a direct message, where no
+    /// guild sticker exists.
+    public func stickerPacks() async throws -> [StickerPack] {
+        try await delay()
+        return Self.mockStickerPacks
+    }
+
     /// Sticker mutations layered over the seeded world, so an upload, rename or delete
     /// stays observable through `guildStickers`.
     private var stickerOverrides: [Snowflake: [Sticker]] = [:]
@@ -2541,6 +2548,20 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     }
 
     private static let mockEmojiNames = ["blob", "wave", "party", "rust", "sparkle", "cat"]
+    private static let mockStickerPacks: [StickerPack] = [
+        StickerPack(id: 0x0E00_0000_0000_0201, name: "Friends", description: "Say hello",
+                    stickers: ["Wave", "Hug", "Thumbs Up"].enumerated().map { index, name in
+                        Sticker(id: 0x0E00_0000_0000_0301 &+ UInt64(index), name: name, format: .png,
+                                url: MockMedia.url("sticker", name, ["hue": "0.42", "animated": "0"]),
+                                description: "\(name) sticker", tags: name.lowercased())
+                    }),
+        StickerPack(id: 0x0E00_0000_0000_0202, name: "Animals", description: "Pets and wildlife",
+                    stickers: ["Cat", "Dog"].enumerated().map { index, name in
+                        Sticker(id: 0x0E00_0000_0000_0401 &+ UInt64(index), name: name, format: .gif,
+                                url: MockMedia.url("sticker", name, ["hue": "0.18", "animated": "1"]),
+                                description: "\(name) sticker", tags: name.lowercased())
+                    }),
+    ]
     private static let mockStickerNames = ["Wave", "Rustacean", "Ship It"]
     private static let mockWebhookNames = ["Build bot", "Release notes"]
     private static let mockDefaultSounds: [(name: String, emoji: String)] = [

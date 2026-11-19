@@ -795,6 +795,19 @@ public struct Sticker: Hashable, Sendable, Identifiable {
     }
 }
 
+/// One global sticker pack. Packs are not tied to a guild, so they are the only stickers a
+/// direct message can send.
+public struct StickerPack: Hashable, Sendable, Identifiable {
+    public var id: Snowflake
+    public var name: String
+    /// Empty when the pack has no description.
+    public var description: String
+    public var stickers: [Sticker]
+    public init(id: Snowflake, name: String, description: String = "", stickers: [Sticker] = []) {
+        self.id = id; self.name = name; self.description = description; self.stickers = stickers
+    }
+}
+
 /// One guild AutoModeration rule, projected for the rules sheet. The core's FFI record
 /// stays behind the service boundary.
 public struct AutoModRule: Identifiable, Hashable, Sendable {

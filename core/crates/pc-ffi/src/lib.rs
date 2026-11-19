@@ -2095,6 +2095,20 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// Global sticker packs. Packs are not tied to a guild, so they are the only stickers a
+    /// direct message can send.
+    pub async fn sticker_packs(&self) -> Result<Vec<messages::StickerPackView>, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.sticker_packs()
+                .await
+                .map(|packs| packs.iter().map(messages::sticker_pack).collect())
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     /// Create one guild sticker. `image` is a base64 data URI.
     pub async fn create_guild_sticker(
         &self,
@@ -7766,6 +7780,52 @@ mod tests {
                 .unwrap(),
             serde_json::json!({"sticker_ids":["77"],"nonce":"n1","enforce_nonce":true})
         );
+    }
+    struct StickerPackHttp {
+        requests: std::sync::Mutex<Vec<HttpRequest>>,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for StickerPackHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            self.requests.lock().unwrap().push(request);
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: br#"{"sticker_packs":[{"id":"5","name":"Friends","description":"Wave","stickers":[{"id":"4","name":"Wave","format_type":1}]}]}"#
+                    .to_vec(),
+            })
+        }
+    }
+    #[tokio::test]
+    async fn sticker_packs_reach_the_wire_and_project_their_stickers() {
+        let http = Arc::new(StickerPackHttp {
+            requests: std::sync::Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        let packs = client.sticker_packs().await.unwrap();
+        assert_eq!(packs.len(), 1);
+        assert_eq!(packs[0].id, 5);
+        assert_eq!(packs[0].name, "Friends");
+        assert_eq!(packs[0].description.as_deref(), Some("Wave"));
+        assert_eq!(packs[0].stickers.len(), 1);
+        assert_eq!(packs[0].stickers[0].id, 4);
+        assert_eq!(
+            packs[0].stickers[0].url.as_deref(),
+            Some("https://cdn.discordapp.com/stickers/4.png?size=320")
+        );
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(requests[0].url, "https://discord.com/api/v9/sticker-packs");
     }
     struct EmojiWriteHttp {
         requests: std::sync::Mutex<Vec<HttpRequest>>,
