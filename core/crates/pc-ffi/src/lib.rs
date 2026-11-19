@@ -3275,6 +3275,30 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// Answer the guild's onboarding prompts as the current member. The core reads the form
+    /// first, so an unknown prompt or option is refused before anything is sent.
+    pub async fn submit_guild_onboarding(
+        &self,
+        guild: u64,
+        answers: Vec<OnboardingAnswerView>,
+    ) -> Result<(), CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            let answers = answers
+                .into_iter()
+                .map(|answer| pc_http::OnboardingAnswer {
+                    prompt_id: answer.prompt_id,
+                    option_ids: answer.option_ids,
+                })
+                .collect();
+            rest.submit_guild_onboarding(guild, answers)
+                .await
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     /// Every integration the guild has. Discord does not let a client add one.
     pub async fn guild_integrations(
         &self,
@@ -5230,6 +5254,8 @@ pub struct GuildOnboardingView {
     pub enabled: bool,
     pub default_channel_ids: Vec<u64>,
     pub prompts: Vec<OnboardingPromptView>,
+    /// The option ids this member already picked, so a reopened form can show them.
+    pub responses: Vec<u64>,
     /// 0 default, 1 advanced.
     pub mode: u8,
 }
@@ -5247,8 +5273,16 @@ pub(crate) fn project_guild_onboarding(value: pc_http::GuildOnboarding) -> Guild
             .into_iter()
             .map(project_onboarding_prompt)
             .collect(),
+        responses: value.responses.into_iter().map(|id| id.0).collect(),
         mode: value.mode,
     }
+}
+/// One onboarding prompt the member answered, with the options they picked. A prompt left
+/// unanswered is absent, and an answer carrying no options is ignored.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct OnboardingAnswerView {
+    pub prompt_id: u64,
+    pub option_ids: Vec<u64>,
 }
 /// The account an integration belongs to.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
@@ -11329,7 +11363,7 @@ mod tests {
         assert_eq!(requests[0].body, None);
     }
 
-    const GUILD_ONBOARDING: &str = r#"{"guild_id":"5","enabled":true,"default_channel_ids":["3","4"],"mode":1,"prompts":[{"id":"9","title":"What brings you here?","single_select":true,"required":true,"in_onboarding":true,"options":[{"id":"10","title":"Gaming","description":"Find a squad","channel_ids":["3"],"role_ids":["7"],"emoji_id":"8","emoji_name":"game"}]}]}"#;
+    const GUILD_ONBOARDING: &str = r#"{"guild_id":"5","enabled":true,"default_channel_ids":["3","4"],"mode":1,"responses":["10"],"prompts":[{"id":"9","title":"What brings you here?","single_select":true,"required":true,"in_onboarding":true,"options":[{"id":"10","title":"Gaming","description":"Find a squad","channel_ids":["3"],"role_ids":["7"],"emoji_id":"8","emoji_name":"game"}]}]}"#;
     const GUILD_INTEGRATIONS: &str = r#"[{"id":"7","name":"Twitch","type":"twitch","enabled":true,"account":{"id":"8","name":"streamer"},"syncing":true,"role_connections":false},{"id":"9","name":"YouTube","type":"youtube"}]"#;
     struct OnboardingHttp {
         requests: std::sync::Mutex<Vec<HttpRequest>>,
@@ -11395,6 +11429,7 @@ mod tests {
                     emoji_name: Some("game".into()),
                 }],
             }],
+            responses: vec![10],
             mode: 1,
         }
     }
@@ -11491,6 +11526,46 @@ mod tests {
             body["prompts"][0]["options"][0]["emoji_name"],
             serde_json::json!("game")
         );
+    }
+    #[tokio::test]
+    async fn submit_guild_onboarding_posts_the_answers_and_refuses_an_unknown_option() {
+        let (client, http) = onboarding_client();
+        client
+            .submit_guild_onboarding(
+                5,
+                vec![OnboardingAnswerView {
+                    prompt_id: 9,
+                    option_ids: vec![10],
+                }],
+            )
+            .await
+            .unwrap();
+        // An option the form does not carry is refused before the POST.
+        assert!(matches!(
+            client
+                .submit_guild_onboarding(
+                    5,
+                    vec![OnboardingAnswerView {
+                        prompt_id: 9,
+                        option_ids: vec![99],
+                    }],
+                )
+                .await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        let requests = http.requests.lock().unwrap();
+        // Two form reads and one POST; the refused answer never posted.
+        assert_eq!(requests.len(), 3);
+        assert_eq!(requests[0].method, "GET");
+        assert_eq!(requests[1].method, "POST");
+        assert_eq!(
+            requests[1].url,
+            "https://discord.com/api/v9/guilds/5/onboarding-responses"
+        );
+        let body: serde_json::Value =
+            serde_json::from_slice(requests[1].body.as_ref().unwrap()).unwrap();
+        assert_eq!(body["onboarding_responses"], serde_json::json!(["10"]));
+        assert_eq!(requests[2].method, "GET");
     }
     #[tokio::test]
     async fn guild_integrations_projects_the_response() {

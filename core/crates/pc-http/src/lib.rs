@@ -707,9 +707,21 @@ pub struct GuildOnboarding {
     pub default_channel_ids: Vec<pc_model::Snowflake>,
     #[serde(default)]
     pub prompts: Vec<OnboardingPrompt>,
+    /// The option ids this member already picked, so a reopened form can show them.
+    #[serde(default)]
+    pub responses: Vec<pc_model::Snowflake>,
     /// 0 default, 1 advanced.
     #[serde(default)]
     pub mode: u8,
+}
+
+/// One onboarding prompt the member answered, with the options they picked. A prompt left
+/// unanswered is simply absent, and an answer carrying no options is ignored, so a skipped
+/// optional prompt needs no special case.
+#[derive(Debug, Clone)]
+pub struct OnboardingAnswer {
+    pub prompt_id: u64,
+    pub option_ids: Vec<u64>,
 }
 
 /// The account an integration belongs to.
@@ -1248,6 +1260,90 @@ fn validate_onboarding_mode(mode: u8) -> Result<(), Error> {
         return Err(Error::InvalidChannelSettings);
     }
     Ok(())
+}
+
+/// Milliseconds since the Unix epoch, or 0 when the clock reads before it.
+fn now_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis() as u64)
+}
+
+/// The `POST /guilds/{guild}/onboarding-responses` body. Discord wants the chosen option ids
+/// flat, plus every prompt and option the member was shown stamped as seen, so the form does
+/// not reappear. An unknown prompt or option, a repeated prompt, a repeated option, more than
+/// one option on a single-select prompt and a missing required prompt are rejected here rather
+/// than sent.
+fn onboarding_response_body(
+    form: &GuildOnboarding,
+    answers: &[OnboardingAnswer],
+    now_ms: u64,
+) -> Result<Vec<u8>, Error> {
+    let mut chosen: Vec<u64> = Vec::new();
+    let mut answered: Vec<u64> = Vec::new();
+    for answer in answers {
+        validate_id(answer.prompt_id)?;
+        if answer.option_ids.is_empty() {
+            continue;
+        }
+        if answered.contains(&answer.prompt_id) {
+            return Err(Error::InvalidChannelSettings);
+        }
+        let Some(prompt) = form
+            .prompts
+            .iter()
+            .find(|prompt| prompt.id.is_some_and(|id| id.0 == answer.prompt_id))
+        else {
+            return Err(Error::InvalidId);
+        };
+        if !prompt.in_onboarding {
+            return Err(Error::InvalidId);
+        }
+        if prompt.single_select && answer.option_ids.len() > 1 {
+            return Err(Error::InvalidChannelSettings);
+        }
+        for option in &answer.option_ids {
+            validate_id(*option)?;
+            if !prompt
+                .options
+                .iter()
+                .any(|candidate| candidate.id.is_some_and(|id| id.0 == *option))
+            {
+                return Err(Error::InvalidId);
+            }
+            if chosen.contains(option) {
+                return Err(Error::InvalidChannelSettings);
+            }
+            chosen.push(*option);
+        }
+        answered.push(answer.prompt_id);
+    }
+    for prompt in &form.prompts {
+        if prompt.required && prompt.in_onboarding {
+            let id = prompt.id.map(|id| id.0).unwrap_or_default();
+            if !answered.contains(&id) {
+                return Err(Error::InvalidChannelSettings);
+            }
+        }
+    }
+    let mut prompts_seen = serde_json::Map::new();
+    let mut options_seen = serde_json::Map::new();
+    for prompt in &form.prompts {
+        if let Some(id) = prompt.id {
+            prompts_seen.insert(id.0.to_string(), now_ms.into());
+        }
+        for option in &prompt.options {
+            if let Some(id) = option.id {
+                options_seen.insert(id.0.to_string(), now_ms.into());
+            }
+        }
+    }
+    let body = serde_json::json!({
+        "onboarding_responses": chosen.iter().map(u64::to_string).collect::<Vec<_>>(),
+        "onboarding_prompts_seen": prompts_seen,
+        "onboarding_responses_seen": options_seen,
+    });
+    Ok(body.to_string().into_bytes())
 }
 
 /// A stage topic is single-line and short.
@@ -4360,6 +4456,33 @@ impl HttpClient {
             Some(serde_json::Value::Object(body).to_string().into_bytes()),
         )
         .await
+    }
+
+    /// Answer the guild's onboarding prompts as the current member. The form is read first, so
+    /// an unknown prompt or option is rejected before transport and every prompt and option the
+    /// member was shown is stamped as seen. A guild with no onboarding, or with it switched off,
+    /// has nothing to answer and is refused here.
+    pub async fn submit_guild_onboarding(
+        &self,
+        guild: u64,
+        answers: Vec<OnboardingAnswer>,
+    ) -> Result<(), Error> {
+        validate_id(guild)?;
+        let Some(form) = self.guild_onboarding(guild).await? else {
+            return Err(Error::InvalidChannelSettings);
+        };
+        if !form.enabled || form.prompts.is_empty() {
+            return Err(Error::InvalidChannelSettings);
+        }
+        let body = onboarding_response_body(&form, &answers, now_millis())?;
+        let _: serde_json::Value = self
+            .request(
+                "POST",
+                format!("/guilds/{guild}/onboarding-responses"),
+                Some(body),
+            )
+            .await?;
+        Ok(())
     }
 
     /// Every integration the guild has. Discord does not let a client add one.
@@ -11849,6 +11972,7 @@ mod protection_tests {
             "enabled":true,
             "default_channel_ids":["3","4"],
             "mode":1,
+            "responses":["10"],
             "prompts":[{
                 "id":"9",
                 "title":"What brings you here?",
@@ -11931,6 +12055,8 @@ mod protection_tests {
         assert_eq!(prompt.options[0].emoji_name.as_deref(), Some("game"));
         assert_eq!(prompt.options[1].channel_ids, vec![]);
         assert_eq!(prompt.options[1].emoji_id, None);
+        // The member's earlier picks come back with the form, so a reopened sheet can show them.
+        assert_eq!(onboarding.responses, vec![pc_model::Snowflake(10)]);
         // A guild without onboarding is the normal case, not a failure.
         assert!(client.guild_onboarding(5).await.unwrap().is_none());
         let requests = fake.requests.lock().unwrap();
@@ -12007,6 +12133,169 @@ mod protection_tests {
                 }]
             })
         );
+    }
+
+    #[tokio::test]
+    async fn submit_guild_onboarding_reads_the_form_then_posts_the_answers() {
+        let (client, fake) = client(vec![
+            response(200, onboarding_payload(), &[]),
+            response(204, json!(null), &[]),
+        ]);
+        client
+            .submit_guild_onboarding(
+                5,
+                vec![OnboardingAnswer {
+                    prompt_id: 9,
+                    option_ids: vec![10],
+                }],
+            )
+            .await
+            .unwrap();
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0].1.method, "GET");
+        assert_eq!(
+            requests[0].1.url,
+            "https://discord.com/api/v9/guilds/5/onboarding"
+        );
+        assert_eq!(requests[1].1.method, "POST");
+        assert_eq!(
+            requests[1].1.url,
+            "https://discord.com/api/v9/guilds/5/onboarding-responses"
+        );
+        let body: serde_json::Value =
+            serde_json::from_slice(requests[1].1.body.as_ref().unwrap()).unwrap();
+        assert_eq!(body["onboarding_responses"], json!(["10"]));
+        // Every prompt and option the member was shown is stamped, not only the chosen one.
+        let prompts_seen = body["onboarding_prompts_seen"].as_object().unwrap();
+        assert_eq!(prompts_seen.len(), 1);
+        let stamp = prompts_seen["9"].as_u64().unwrap();
+        assert!(stamp > 0);
+        let options_seen = body["onboarding_responses_seen"].as_object().unwrap();
+        assert_eq!(options_seen.len(), 2);
+        assert_eq!(options_seen["10"].as_u64(), Some(stamp));
+        assert_eq!(options_seen["11"].as_u64(), Some(stamp));
+    }
+
+    #[tokio::test]
+    async fn submit_guild_onboarding_ignores_an_answer_with_no_options() {
+        let (client, fake) = client(vec![
+            response(200, onboarding_payload(), &[]),
+            response(204, json!(null), &[]),
+        ]);
+        client
+            .submit_guild_onboarding(
+                5,
+                vec![
+                    OnboardingAnswer {
+                        prompt_id: 9,
+                        option_ids: vec![11],
+                    },
+                    // A skipped optional prompt arrives as an empty answer and is dropped.
+                    OnboardingAnswer {
+                        prompt_id: 9,
+                        option_ids: vec![],
+                    },
+                ],
+            )
+            .await
+            .unwrap();
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        let body: serde_json::Value =
+            serde_json::from_slice(requests[1].1.body.as_ref().unwrap()).unwrap();
+        assert_eq!(body["onboarding_responses"], json!(["11"]));
+    }
+
+    #[tokio::test]
+    async fn submit_guild_onboarding_rejects_answers_the_form_does_not_offer() {
+        let cases: Vec<(Vec<OnboardingAnswer>, Error)> = vec![
+            (
+                vec![OnboardingAnswer {
+                    prompt_id: 99,
+                    option_ids: vec![10],
+                }],
+                Error::InvalidId,
+            ),
+            (
+                vec![OnboardingAnswer {
+                    prompt_id: 9,
+                    option_ids: vec![99],
+                }],
+                Error::InvalidId,
+            ),
+            (
+                vec![OnboardingAnswer {
+                    prompt_id: 9,
+                    option_ids: vec![10, 11],
+                }],
+                Error::InvalidChannelSettings,
+            ),
+            (vec![], Error::InvalidChannelSettings),
+            (
+                vec![
+                    OnboardingAnswer {
+                        prompt_id: 9,
+                        option_ids: vec![10],
+                    },
+                    OnboardingAnswer {
+                        prompt_id: 9,
+                        option_ids: vec![11],
+                    },
+                ],
+                Error::InvalidChannelSettings,
+            ),
+            (
+                vec![OnboardingAnswer {
+                    prompt_id: 0,
+                    option_ids: vec![10],
+                }],
+                Error::InvalidId,
+            ),
+        ];
+        for (answers, expected) in cases {
+            let (client, fake) = client(vec![response(200, onboarding_payload(), &[])]);
+            let error = client
+                .submit_guild_onboarding(5, answers)
+                .await
+                .unwrap_err();
+            assert_eq!(error.to_string(), expected.to_string());
+            // Only the form read reached the transport; nothing was posted.
+            assert_eq!(fake.requests.lock().unwrap().len(), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn submit_guild_onboarding_refuses_a_guild_with_nothing_to_answer() {
+        {
+            let (client, fake) = client(vec![response(
+                404,
+                json!({"code":10004,"message":"Unknown Guild"}),
+                &[],
+            )]);
+            assert_eq!(
+                client
+                    .submit_guild_onboarding(5, vec![])
+                    .await
+                    .unwrap_err()
+                    .to_string(),
+                Error::InvalidChannelSettings.to_string()
+            );
+            assert_eq!(fake.requests.lock().unwrap().len(), 1);
+        }
+
+        let mut disabled = onboarding_payload();
+        disabled["enabled"] = json!(false);
+        let (client, fake) = client(vec![response(200, disabled, &[])]);
+        assert_eq!(
+            client
+                .submit_guild_onboarding(5, vec![])
+                .await
+                .unwrap_err()
+                .to_string(),
+            Error::InvalidChannelSettings.to_string()
+        );
+        assert_eq!(fake.requests.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]

@@ -2213,7 +2213,11 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     /// through `guildOnboarding`.
     private var onboardingOverrides: [Snowflake: GuildOnboarding] = [:]
     private func onboardingValue(guild: Snowflake) -> GuildOnboarding? {
-        if let override = onboardingOverrides[guild] { return override }
+        let picked = onboardingSubmissions[guild]?.answers.flatMap(\.optionIDs) ?? []
+        if var override = onboardingOverrides[guild] {
+            override.responses = picked
+            return override
+        }
         guard guild == world.nodes.flatMap(\.allGuilds).first?.id else { return nil }
         let text = (world.channels[guild] ?? []).filter(\.kind.isMessageable).sorted { $0.position < $1.position }
         let first = text.first?.id
@@ -2250,6 +2254,7 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
                                                description: "I found the server while browsing"),
                     ]),
             ],
+            responses: picked,
             mode: 0)
     }
 
@@ -2265,6 +2270,23 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         guard configuration.validationFailure == nil else { throw DiscordServiceError.unknownChannel }
         onboardingOverrides[guild] = configuration
         return configuration
+    }
+
+    /// The answers the member last submitted, so a test can observe what reached the service.
+    private(set) var onboardingSubmissions: [Snowflake: OnboardingAnswers] = [:]
+
+    /// The core reads the form again and refuses an answer it does not offer, so the mock
+    /// refuses the same ones rather than accepting anything.
+    public func submitGuildOnboarding(guild: Snowflake, answers: OnboardingAnswers) async throws {
+        try await delay()
+        guard guild != 0, world.channels[guild] != nil else { throw DiscordServiceError.unknownChannel }
+        guard let form = onboardingValue(guild: guild), form.enabled, !form.prompts.isEmpty else {
+            throw DiscordServiceError.unknownChannel
+        }
+        guard answers.validationFailure(for: form) == nil else {
+            throw DiscordServiceError.unknownChannel
+        }
+        onboardingSubmissions[guild] = answers
     }
 
     /// The first guild has two integrations; every other guild has none, so the sheet's

@@ -1266,6 +1266,7 @@ extension CoreDiscordClient {
             enabled: view.enabled,
             defaultChannelIDs: view.defaultChannelIds,
             prompts: view.prompts.map(onboardingPrompt),
+            responses: view.responses,
             mode: view.mode)
     }
     nonisolated static func onboardingPrompt(_ view: OnboardingPromptView) -> OnboardingPrompt {
@@ -1315,6 +1316,14 @@ extension CoreDiscordClient {
         return Self.guildOnboarding(try await client.modifyGuildOnboarding(
             guild: guild, enabled: enabled, defaultChannelIds: defaultChannelIDs,
             prompts: prompts.map(Self.onboardingPromptView), mode: mode))
+    }
+    public func submitGuildOnboarding(guild: Snowflake, answers: OnboardingAnswers) async throws {
+        guard guild != 0 else { throw DiscordServiceError.unknownChannel }
+        try await client.submitGuildOnboarding(
+            guild: guild,
+            answers: answers.answers.map {
+                OnboardingAnswerView(promptId: $0.promptID, optionIds: $0.optionIDs)
+            })
     }
     /// An integration Discord reports without an account keeps nil, so the row omits it.
     nonisolated static func guildIntegration(_ view: GuildIntegrationView) -> GuildIntegration {

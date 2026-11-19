@@ -389,6 +389,7 @@
 "sidebar.title.discovery" = "Discovery…";
 "sidebar.title.templates" = "Templates…";
 "sidebar.title.onboarding" = "Onboarding…";
+"sidebar.title.memberOnboarding" = "Answer Onboarding…";
 "sidebar.title.integrations" = "Integrations…";
 
 /* Channel webhooks sheet */
@@ -1120,6 +1121,18 @@
 "members.onboarding.validation.optionDescriptionTooLong" = "An option description is limited to %lld characters.";
 "members.onboarding.validation.tooManyDefaultChannels" = "Onboarding lists at most %lld default channels.";
 "members.onboarding.validation.controlCharacter" = "Remove the control characters.";
+"members.onboarding.member.title" = "Welcome";
+"members.onboarding.member.cancel" = "Not now";
+"members.onboarding.member.empty" = "This server has no onboarding questions right now.";
+"members.onboarding.member.required" = "Required";
+"members.onboarding.member.pickOne" = "Pick one";
+"members.onboarding.member.missing" = "Still needed: %@";
+"members.onboarding.member.submit" = "Continue";
+"members.onboarding.submit.noPrompts" = "This server has no onboarding questions to answer.";
+"members.onboarding.submit.requiredPromptUnanswered" = "Answer \"%@\" before continuing.";
+"members.onboarding.submit.tooManyOptions" = "\"%@\" takes only one answer.";
+"members.onboarding.submit.unknownPrompt" = "That question is no longer part of onboarding.";
+"members.onboarding.submit.unknownOption" = "That answer is no longer offered by \"%@\".";
 "members.soundboard.validation.nameTooShort" = "A sound name needs at least %lld characters.";
 "members.soundboard.validation.nameTooLong" = "A sound name can be at most %lld characters.";
 "members.soundboard.validation.controlCharacter" = "Remove the control characters.";

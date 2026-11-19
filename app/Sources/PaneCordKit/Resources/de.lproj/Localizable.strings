@@ -389,6 +389,7 @@
 "sidebar.title.discovery" = "Entdecken…";
 "sidebar.title.templates" = "Vorlagen…";
 "sidebar.title.onboarding" = "Onboarding…";
+"sidebar.title.memberOnboarding" = "Willkommensfragen…";
 "sidebar.title.integrations" = "Integrationen…";
 
 /* Channel webhooks sheet */
@@ -1120,6 +1121,18 @@
 "members.onboarding.validation.optionDescriptionTooLong" = "Eine Optionsbeschreibung ist auf %lld Zeichen begrenzt.";
 "members.onboarding.validation.tooManyDefaultChannels" = "Onboarding listet höchstens %lld Standardkanäle.";
 "members.onboarding.validation.controlCharacter" = "Entferne die Steuerzeichen.";
+"members.onboarding.member.title" = "Willkommen";
+"members.onboarding.member.cancel" = "Nicht jetzt";
+"members.onboarding.member.empty" = "Dieser Server hat derzeit keine Willkommensfragen.";
+"members.onboarding.member.required" = "Erforderlich";
+"members.onboarding.member.pickOne" = "Eine auswählen";
+"members.onboarding.member.missing" = "Fehlt noch: %@";
+"members.onboarding.member.submit" = "Weiter";
+"members.onboarding.submit.noPrompts" = "Dieser Server hat keine Willkommensfragen zum Beantworten.";
+"members.onboarding.submit.requiredPromptUnanswered" = "Beantworte \"%@\", um fortzufahren.";
+"members.onboarding.submit.tooManyOptions" = "\"%@\" nimmt nur eine Antwort an.";
+"members.onboarding.submit.unknownPrompt" = "Diese Frage gehört nicht mehr zum Willkommensablauf.";
+"members.onboarding.submit.unknownOption" = "Diese Antwort wird von \"%@\" nicht mehr angeboten.";
 "members.soundboard.validation.nameTooShort" = "Ein Sound-Name braucht mindestens %lld Zeichen.";
 "members.soundboard.validation.nameTooLong" = "Ein Sound-Name darf höchstens %lld Zeichen lang sein.";
 "members.soundboard.validation.controlCharacter" = "Entferne die Steuerzeichen.";

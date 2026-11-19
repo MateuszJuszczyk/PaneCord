@@ -137,6 +137,10 @@ public final class AppModel {
     public private(set) var onboardingError: String?
     /// Whether an onboarding read or save is in flight.
     public private(set) var isLoadingOnboarding = false
+    /// The last member-side onboarding submission failure, cleared by the next success.
+    public private(set) var onboardingSubmitError: String?
+    /// Whether a member-side onboarding submission is in flight.
+    public private(set) var isSubmittingOnboarding = false
     /// Integrations per guild, as last read from the service.
     public private(set) var integrationsByGuild: [Snowflake: [GuildIntegration]] = [:]
     /// The last integrations failure, cleared by the next success.
@@ -1578,6 +1582,50 @@ public final class AppModel {
         }
     }
 
+    /// Submits this member's onboarding answers. On success the member's local flags are marked
+    /// as onboarded, so the prompt does not reappear before the next account refresh.
+    @discardableResult
+    public func submitOnboarding(_ answers: OnboardingAnswers, guild: Snowflake) async -> Bool {
+        guard guild != 0 else {
+            onboardingSubmitError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return false
+        }
+        if let form = onboardingByGuild[guild], let failure = answers.validationFailure(for: form) {
+            onboardingSubmitError = failure.message
+            return false
+        }
+        isSubmittingOnboarding = true
+        defer { isSubmittingOnboarding = false }
+        do {
+            try await service.submitGuildOnboarding(guild: guild, answers: answers)
+            onboardingSubmitError = nil
+            markOnboarded(guild: guild)
+            return true
+        } catch {
+            onboardingSubmitError = ServiceErrorMessage.text(error)
+            return false
+        }
+    }
+
+    /// The submission route answers with no body, so the local member record is updated here.
+    private func markOnboarded(guild: Snowflake) {
+        guard let me = currentUser?.id else { return }
+        func updated(_ member: Member) -> Member {
+            var member = member
+            member.flags |= MemberFlags.startedOnboarding | MemberFlags.completedOnboarding
+            return member
+        }
+        if var members = membersByGuild[guild], let index = members.firstIndex(where: { $0.id == me }) {
+            members[index] = updated(members[index])
+            membersByGuild[guild] = members
+        }
+        if var presentation = memberPresentation,
+           let index = presentation.members.firstIndex(where: { $0.id == me }) {
+            presentation.members[index] = updated(presentation.members[index])
+            memberPresentation = presentation
+        }
+    }
+
     /// Reads one guild's integrations and caches them. The sheet calls this on every open.
     public func loadIntegrations(guild: Snowflake) async {
         guard guild != 0 else {
@@ -2396,6 +2444,8 @@ public final class AppModel {
         onboardingByGuild = [:]
         onboardingError = nil
         isLoadingOnboarding = false
+        onboardingSubmitError = nil
+        isSubmittingOnboarding = false
         integrationsByGuild = [:]
         integrationsError = nil
         isLoadingIntegrations = false

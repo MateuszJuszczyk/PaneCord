@@ -373,6 +373,7 @@
 "sidebar.title.discovery" = "Odkrywanie…";
 "sidebar.title.templates" = "Szablony…";
 "sidebar.title.onboarding" = "Wprowadzanie…";
+"sidebar.title.memberOnboarding" = "Wypełnij wprowadzanie…";
 "sidebar.title.integrations" = "Integracje…";
 
 /* Channel webhooks sheet */
@@ -1101,6 +1102,18 @@
 "members.onboarding.validation.optionDescriptionTooLong" = "Maksymalna długość opisu opcji: %lld znaków.";
 "members.onboarding.validation.tooManyDefaultChannels" = "Maksymalna liczba kanałów domyślnych: %lld.";
 "members.onboarding.validation.controlCharacter" = "Usuń znaki sterujące.";
+"members.onboarding.member.title" = "Witamy";
+"members.onboarding.member.cancel" = "Nie teraz";
+"members.onboarding.member.empty" = "Ten serwer nie ma teraz pytań wstępnych.";
+"members.onboarding.member.required" = "Wymagane";
+"members.onboarding.member.pickOne" = "Wybierz jedną";
+"members.onboarding.member.missing" = "Brakuje jeszcze: %@";
+"members.onboarding.member.submit" = "Kontynuuj";
+"members.onboarding.submit.noPrompts" = "Ten serwer nie ma pytań wstępnych do wypełnienia.";
+"members.onboarding.submit.requiredPromptUnanswered" = "Odpowiedz na \"%@\", aby kontynuować.";
+"members.onboarding.submit.tooManyOptions" = "\"%@\" przyjmuje tylko jedną odpowiedź.";
+"members.onboarding.submit.unknownPrompt" = "To pytanie nie jest już częścią wprowadzenia.";
+"members.onboarding.submit.unknownOption" = "Ta odpowiedź nie jest już oferowana przez \"%@\".";
 "members.soundboard.validation.nameTooShort" = "Minimalna długość nazwy dźwięku: %lld znaków.";
 "members.soundboard.validation.nameTooLong" = "Maksymalna długość nazwy dźwięku: %lld znaków.";
 "members.soundboard.validation.controlCharacter" = "Usuń znaki sterujące.";

@@ -78,6 +78,7 @@ private struct SidebarMoreMenu: View {
         case templates(Snowflake)
         case webhooks(Snowflake)
         case onboarding(Snowflake)
+        case memberOnboarding(Snowflake)
         case integrations(Snowflake)
         case screening(Snowflake)
         case prune(Snowflake)
@@ -104,6 +105,7 @@ private struct SidebarMoreMenu: View {
             case .templates(let id): "templates-\(id)"
             case .webhooks(let id): "webhooks-\(id)"
             case .onboarding(let id): "onboarding-\(id)"
+            case .memberOnboarding(let id): "member-onboarding-\(id)"
             case .integrations(let id): "integrations-\(id)"
             case .screening(let id): "screening-\(id)"
             case .prune(let id): "prune-\(id)"
@@ -158,6 +160,7 @@ private struct SidebarMoreMenu: View {
                 Button(LocalizedString.string("sidebar.title.templates"), systemImage: "square.grid.2x2") { sheet = .templates(id) }
                 Button(LocalizedString.string("sidebar.title.webhooks"), systemImage: "link.badge.plus") { sheet = .webhooks(id) }
                 Button(LocalizedString.string("sidebar.title.onboarding"), systemImage: "sparkles") { sheet = .onboarding(id) }
+                Button(LocalizedString.string("sidebar.title.memberOnboarding"), systemImage: "hand.raised") { sheet = .memberOnboarding(id) }
                 Button(LocalizedString.string("sidebar.title.integrations"), systemImage: "puzzlepiece.extension") { sheet = .integrations(id) }
                 Button(LocalizedString.string("sidebar.title.screening"), systemImage: "checkmark.shield") { sheet = .screening(id) }
                 Button(LocalizedString.string("sidebar.title.joinRequests"), systemImage: "person.crop.circle.badge.questionmark") { sheet = .joinRequests(id) }
@@ -240,6 +243,8 @@ private struct SidebarMoreMenu: View {
                 GuildWebhooksView(guild: guild)
             case .onboarding(let guild):
                 OnboardingView(guild: guild)
+            case .memberOnboarding(let guild):
+                MemberOnboardingSheet(guild: guild)
             case .integrations(let guild):
                 IntegrationsView(guild: guild)
             case .screening(let guild):

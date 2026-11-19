@@ -230,6 +230,9 @@ public protocol DiscordClientService: Sendable {
     /// Replace the guild's onboarding configuration. `mode` is 0 default or 1 advanced.
     func modifyGuildOnboarding(guild: Snowflake, enabled: Bool, defaultChannelIDs: [Snowflake],
                                prompts: [OnboardingPrompt], mode: UInt8) async throws -> GuildOnboarding
+    /// Answer the guild's onboarding prompts as the current member. The core reads the form
+    /// again first, so an unknown prompt or option is refused before anything is sent.
+    func submitGuildOnboarding(guild: Snowflake, answers: OnboardingAnswers) async throws
     /// Every integration the guild has. Discord does not let a client add one.
     func guildIntegrations(guild: Snowflake) async throws -> [GuildIntegration]
     /// One page of join requests in the given status. `after` pages forward by request id.
@@ -596,6 +599,7 @@ public extension DiscordClientService {
     func guildOnboarding(guild: Snowflake) async throws -> GuildOnboarding? { throw MessageSearchError.notImplemented }
     func modifyGuildOnboarding(guild: Snowflake, enabled: Bool, defaultChannelIDs: [Snowflake],
                                prompts: [OnboardingPrompt], mode: UInt8) async throws -> GuildOnboarding { throw MessageSearchError.notImplemented }
+    func submitGuildOnboarding(guild: Snowflake, answers: OnboardingAnswers) async throws { throw MessageSearchError.notImplemented }
     func guildIntegrations(guild: Snowflake) async throws -> [GuildIntegration] { throw MessageSearchError.notImplemented }
     func guildJoinRequests(guild: Snowflake, status: JoinRequestStatus, limit: UInt32?, after: String?) async throws -> [GuildJoinRequest] { throw MessageSearchError.notImplemented }
     func guildJoinRequest(guild: Snowflake, request: String) async throws -> GuildJoinRequest { throw MessageSearchError.notImplemented }
@@ -749,12 +753,16 @@ public struct GuildOnboarding: Hashable, Sendable {
     public var enabled: Bool
     public var defaultChannelIDs: [Snowflake]
     public var prompts: [OnboardingPrompt]
+    /// The option ids this member already picked, so a reopened form can show them.
+    public var responses: [Snowflake]
     /// 0 default, 1 advanced.
     public var mode: UInt8
     public init(guildID: Snowflake, enabled: Bool = false, defaultChannelIDs: [Snowflake] = [],
-                prompts: [OnboardingPrompt] = [], mode: UInt8 = 0) {
+                prompts: [OnboardingPrompt] = [], responses: [Snowflake] = [],
+                mode: UInt8 = 0) {
         self.guildID = guildID; self.enabled = enabled
-        self.defaultChannelIDs = defaultChannelIDs; self.prompts = prompts; self.mode = mode
+        self.defaultChannelIDs = defaultChannelIDs; self.prompts = prompts
+        self.responses = responses; self.mode = mode
     }
 
     /// The limits the core enforces, so the sheet refuses an update it would reject.
