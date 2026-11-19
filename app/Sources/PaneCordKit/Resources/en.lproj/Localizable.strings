@@ -23,6 +23,7 @@
 "settings.notifications.guildMessages" = "Other server messages";
 "settings.notifications.whileDoNotDisturb" = "Notify while Do Not Disturb";
 "settings.notifications.sound" = "Play a sound";
+"settings.notifications.badge" = "Show unread badge on the app icon";
 
 /* Appearance pane */
 "settings.appearance.section" = "Appearance";

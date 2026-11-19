@@ -23,6 +23,7 @@
 "settings.notifications.guildMessages" = "Andere Server-Nachrichten";
 "settings.notifications.whileDoNotDisturb" = "Auch bei „Nicht stören“ benachrichtigen";
 "settings.notifications.sound" = "Ton abspielen";
+"settings.notifications.badge" = "Ungelesen-Abzeichen auf dem App-Symbol anzeigen";
 
 /* Appearance pane */
 "settings.appearance.section" = "Darstellung";

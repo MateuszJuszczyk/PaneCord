@@ -3569,6 +3569,18 @@ public final class AppModel {
             case .folder(var folder): folder.guilds = folder.guilds.map(project); return .folder(folder)
             }
         }
+        refreshDockBadge()
+    }
+
+    /// The unread pings the sidebar is showing, as the dock badge counts them.
+    public var notificationBadge: NotificationBadge {
+        NotificationBadge(count: NotificationBadge.count(guilds: allGuilds, directMessages: privateChannels))
+    }
+
+    /// Redraws the dock badge from the current unread state. A user who turned the badge
+    /// off gets no label rather than a stale one.
+    public func refreshDockBadge() {
+        DockBadge.update(count: notificationBadge.count)
     }
 
     // MARK: Quick switcher
@@ -3628,6 +3640,7 @@ public final class AppModel {
                 channelsByGuild[id]?[index].mentionCount = 0
             }
         }
+        refreshDockBadge()
     }
 
     // MARK: Message search

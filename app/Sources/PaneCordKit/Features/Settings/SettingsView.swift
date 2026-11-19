@@ -23,6 +23,7 @@ private struct NotificationsPane: View {
     @AppStorage(NotificationPreferencesStore.guildMessageKey) private var notifyOnGuildMessage = false
     @AppStorage(NotificationPreferencesStore.whileDoNotDisturbKey) private var notifyWhileDoNotDisturb = false
     @AppStorage(NotificationPreferencesStore.soundKey) private var playSound = true
+    @AppStorage(NotificationPreferencesStore.badgeKey) private var showBadge = true
 
     var body: some View {
         Form {
@@ -37,10 +38,14 @@ private struct NotificationsPane: View {
                 Toggle(LocalizedString.string("settings.notifications.guildMessages"), isOn: $notifyOnGuildMessage)
                 Toggle(LocalizedString.string("settings.notifications.whileDoNotDisturb"), isOn: $notifyWhileDoNotDisturb)
                 Toggle(LocalizedString.string("settings.notifications.sound"), isOn: $playSound)
+                Toggle(LocalizedString.string("settings.notifications.badge"), isOn: $showBadge)
             }
         }
         .formStyle(.grouped)
         .frame(height: 420)
+        // The badge is drawn by the dock, not by this pane, so the toggle redraws it here
+        // rather than waiting for the next unread change.
+        .onChange(of: showBadge) { _, _ in DockBadge.refreshPreference() }
     }
 }
 

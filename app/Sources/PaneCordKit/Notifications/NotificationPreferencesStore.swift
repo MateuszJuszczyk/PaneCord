@@ -12,6 +12,9 @@ public struct NotificationPreferencesStore {
     public static let guildMessageKey = "PaneCordNotifyOnGuildMessage"
     public static let whileDoNotDisturbKey = "PaneCordNotifyWhileDoNotDisturb"
     public static let soundKey = "PaneCordNotificationSound"
+    /// The dock badge is not one of the five gates: it decides whether the unread ping
+    /// count is drawn on the app icon at all.
+    public static let badgeKey = "PaneCordNotificationBadge"
 
     private let defaults: UserDefaults
 
@@ -40,5 +43,10 @@ public struct NotificationPreferencesStore {
 
     private func bool(_ key: String, _ fallback: Bool) -> Bool {
         defaults.object(forKey: key) as? Bool ?? fallback
+    }
+
+    /// Whether the dock badge is drawn. On by default, like the sound.
+    public func badgeEnabled() -> Bool {
+        bool(Self.badgeKey, true)
     }
 }

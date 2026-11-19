@@ -23,6 +23,7 @@
 "settings.notifications.guildMessages" = "Pozostałe wiadomości na serwerach";
 "settings.notifications.whileDoNotDisturb" = "Powiadamiaj w trybie Nie przeszkadzać";
 "settings.notifications.sound" = "Odtwarzaj dźwięk";
+"settings.notifications.badge" = "Pokazuj odznakę nieprzeczytanych na ikonie aplikacji";
 
 /* Appearance pane */
 "settings.appearance.section" = "Wygląd";
