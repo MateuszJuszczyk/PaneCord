@@ -6245,6 +6245,32 @@ pub struct ActivityView {
     pub party: Option<ActivityPartyView>,
     pub buttons: Vec<ActivityButtonView>,
 }
+/// One equipped avatar decoration, already resolved to a CDN address.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct AvatarDecorationView {
+    /// The preset hash, which is also the cache key.
+    pub asset: String,
+    /// The shop SKU, or 0 when the payload carried none.
+    pub sku: u64,
+    /// The preset image. `a_` presets are animated.
+    pub url: String,
+    pub animated: bool,
+    /// Seconds since the Unix epoch, or absent for a permanent decoration.
+    pub expires_at: Option<u64>,
+}
+/// The decoration preset image. Discord paints it 1.2x the avatar it surrounds.
+pub(crate) fn decoration_url(asset: &str) -> String {
+    format!("https://cdn.discordapp.com/avatar-decoration-presets/{asset}.png")
+}
+fn project_decoration(value: &pc_account::AvatarDecoration) -> Option<AvatarDecorationView> {
+    value.valid().then(|| AvatarDecorationView {
+        asset: value.asset.clone(),
+        sku: value.sku.parse().unwrap_or(0),
+        url: decoration_url(&value.asset),
+        animated: value.animated(),
+        expires_at: value.expires_at,
+    })
+}
 #[derive(Clone, uniffi::Record)]
 pub struct AccountUser {
     pub id: u64,
@@ -6256,6 +6282,8 @@ pub struct AccountUser {
     pub activities: Vec<String>,
     /// The same activities as `activities`, with images, timers, party and buttons.
     pub activity_views: Vec<ActivityView>,
+    /// The avatar decoration this user has equipped, if any.
+    pub avatar_decoration: Option<AvatarDecorationView>,
 }
 impl From<pc_model::User> for AccountUser {
     fn from(v: pc_model::User) -> Self {
@@ -6268,6 +6296,7 @@ impl From<pc_model::User> for AccountUser {
             status: None,
             activities: vec![],
             activity_views: vec![],
+            avatar_decoration: None,
         }
     }
 }
@@ -6715,6 +6744,7 @@ fn project_user(user: &pc_account::User) -> Option<AccountUser> {
             .iter()
             .filter_map(project_activity)
             .collect(),
+        avatar_decoration: user.avatar_decoration.as_ref().and_then(project_decoration),
     })
 }
 fn activity_text(a: &pc_account::Activity) -> Option<String> {
@@ -7058,6 +7088,7 @@ mod tests {
             avatar: None,
             bot: false,
             member: None,
+            avatar_decoration_data: None,
         };
         let invite = project_invite(pc_http::InviteInfo {
             code: "abc".into(),
@@ -8465,6 +8496,72 @@ mod tests {
                 .unwrap_err(),
             LoginFailure::Network
         );
+    }
+    struct DecorationHttp;
+    #[async_trait::async_trait]
+    impl HttpTransport for DecorationHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            let body: &[u8] = if request.url.ends_with("/users/@me") {
+                br#"{"id":"1","username":"fixture","global_name":"Fixture User","avatar":"a1b2c3","avatar_decoration_data":{"asset":"a_0123456789abcdef","sku_id":"7","expires_at":null}}"#
+            } else {
+                b"[]"
+            };
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: body.to_vec(),
+            })
+        }
+    }
+    #[tokio::test]
+    async fn an_equipped_decoration_reaches_the_projected_user_as_a_url() {
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            Arc::new(DecorationHttp),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        let user = client.account_user().await.unwrap();
+        let decoration = user.avatar_decoration.unwrap();
+        assert_eq!(decoration.asset, "a_0123456789abcdef");
+        assert_eq!(decoration.sku, 7);
+        assert!(decoration.animated);
+        assert_eq!(decoration.expires_at, None);
+        assert_eq!(
+            decoration.url,
+            "https://cdn.discordapp.com/avatar-decoration-presets/a_0123456789abcdef.png"
+        );
+        // The avatar itself is unchanged by the decoration.
+        assert_eq!(
+            user.avatar_url.as_deref(),
+            Some("https://cdn.discordapp.com/avatars/1/a1b2c3.webp?size=128")
+        );
+    }
+    #[test]
+    fn a_decoration_asset_that_is_not_a_preset_hash_never_becomes_a_url() {
+        for asset in ["", "../evil", "a/b", "a b", &"a".repeat(129)] {
+            let value = pc_account::AvatarDecoration {
+                asset: asset.into(),
+                sku: "7".into(),
+                expires_at: None,
+            };
+            assert!(project_decoration(&value).is_none(), "{asset:?}");
+        }
+        let valid = pc_account::AvatarDecoration {
+            asset: "0123456789abcdef".into(),
+            sku: "not-a-number".into(),
+            expires_at: Some(4_102_444_800),
+        };
+        let view = project_decoration(&valid).unwrap();
+        assert_eq!(view.sku, 0);
+        assert!(!view.animated);
+        assert_eq!(view.expires_at, Some(4_102_444_800));
     }
     struct EmojiWriteHttp {
         requests: std::sync::Mutex<Vec<HttpRequest>>,

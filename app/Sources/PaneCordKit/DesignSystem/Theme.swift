@@ -147,7 +147,30 @@ struct AvatarView: View {
     private var dotSize: CGFloat { max(9, size * 0.3) }
     private var dotOffset: CGFloat { size * 0.04 }
 
+    /// Discord paints a decoration this much larger than the avatar it surrounds.
+    static let decorationScale: CGFloat = 1.2
+
+    /// The decoration to draw, or nil when the user has none or the rental ran out.
+    private var decoration: AvatarDecoration? {
+        guard let decoration = user.avatarDecoration, decoration.isActive() else { return nil }
+        return decoration
+    }
+
     var body: some View {
+        avatar
+            .overlay {
+                if let decoration {
+                    // The preset is a transparent PNG sized to the ring, so it needs no mask.
+                    MediaImage(url: decoration.url, size: size * Self.decorationScale, initials: "")
+                        .frame(width: size * Self.decorationScale, height: size * Self.decorationScale)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .frame(width: size, height: size)
+    }
+
+    private var avatar: some View {
         MediaImage(url: user.avatarURL, size: size, initials: user.initials)
             .clipShape(Circle())
             .frame(width: size, height: size)

@@ -61,6 +61,36 @@ pub struct User {
     pub bot: Option<bool>,
     pub status: Option<String>,
     pub activities: Vec<Activity>,
+    /// The avatar decoration this user has equipped, if any. Unofficial: the field is read from
+    /// `avatar_decoration_data` on user objects, as the official client does.
+    pub avatar_decoration: Option<AvatarDecoration>,
+}
+/// One equipped avatar decoration. The asset is a preset hash, not a URL.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AvatarDecoration {
+    pub asset: String,
+    pub sku: String,
+    /// Seconds since the Unix epoch, or absent for a permanent decoration.
+    pub expires_at: Option<u64>,
+}
+impl AvatarDecoration {
+    /// A preset hash is 1..=128 characters of ASCII alphanumerics and underscores. `a_` marks an
+    /// animated preset. Anything else is dropped rather than turned into a URL.
+    pub fn valid(&self) -> bool {
+        !self.asset.is_empty()
+            && self.asset.len() <= 128
+            && self
+                .asset
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    }
+    pub fn animated(&self) -> bool {
+        self.asset.starts_with("a_")
+    }
+    /// Whether the decoration is still equipped at `now` (seconds since the Unix epoch).
+    pub fn active(&self, now: u64) -> bool {
+        self.expires_at.is_none_or(|expires| expires > now)
+    }
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Role {
@@ -925,6 +955,20 @@ fn user(s: &mut AccountSnapshot, v: &Value) {
     if let Some(x) = v.get("bot") {
         u.bot = x.as_bool();
     }
+    // A decoration that cannot be turned into a URL is dropped, not kept as a broken value.
+    if let Some(decoration) = v.get("avatar_decoration_data").and_then(avatar_decoration) {
+        u.avatar_decoration = Some(decoration);
+    }
+}
+/// Reads one `avatar_decoration_data` object. A missing or unusable asset yields `None`, so a
+/// partial payload never clears a decoration that is already known.
+fn avatar_decoration(v: &Value) -> Option<AvatarDecoration> {
+    let decoration = AvatarDecoration {
+        asset: field(v, "asset")?,
+        sku: field(v, "sku_id").unwrap_or_default(),
+        expires_at: v.get("expires_at").and_then(Value::as_u64),
+    };
+    decoration.valid().then_some(decoration)
 }
 fn presence(s: &mut AccountSnapshot, v: &Value) {
     if let Some(u) = v.get("user") {
@@ -2492,6 +2536,51 @@ mod fidelity_tests {
         assert_eq!(user.status.as_deref(), Some("online"));
         assert_eq!(user.activities[0].name.as_deref(), Some("Game"));
         assert_eq!(user.avatar.as_deref(), Some("avatar"));
+    }
+    #[test]
+    fn an_equipped_avatar_decoration_is_read_and_a_broken_one_is_dropped() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({"user":{"id":"1"},"users":[
+                {"id":"2","username":"decorated","avatar_decoration_data":{"asset":"a_0123456789abcdef","sku_id":"7","expires_at":null}},
+                {"id":"3","username":"expiring","avatar_decoration_data":{"asset":"0123456789abcdef","sku_id":"8","expires_at":4102444800u64}},
+                {"id":"4","username":"broken","avatar_decoration_data":{"asset":"../evil","sku_id":"9"}},
+                {"id":"5","username":"plain"}
+            ]}))
+            .unwrap();
+        let decorated = state.user("2").unwrap().avatar_decoration.clone().unwrap();
+        assert_eq!(decorated.asset, "a_0123456789abcdef");
+        assert_eq!(decorated.sku, "7");
+        assert!(decorated.animated());
+        assert!(decorated.active(0));
+        let expiring = state.user("3").unwrap().avatar_decoration.clone().unwrap();
+        assert!(!expiring.animated());
+        assert!(expiring.active(1_000_000_000));
+        assert!(!expiring.active(4_102_444_800));
+        // A path-like asset is not a preset hash, so it never becomes a URL.
+        assert!(state.user("4").unwrap().avatar_decoration.is_none());
+        assert!(state.user("5").unwrap().avatar_decoration.is_none());
+    }
+    #[test]
+    fn a_partial_decoration_payload_keeps_the_known_one() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({"user":{"id":"1"},"users":[
+                {"id":"2","username":"decorated","avatar_decoration_data":{"asset":"0123456789abcdef","sku_id":"7"}}
+            ]}))
+            .unwrap();
+        state
+            .apply_dispatch(
+                "PRESENCE_UPDATE",
+                json!({"user":{"id":"2","avatar_decoration_data":{"sku_id":"7"}},"status":"online"}),
+            )
+            .unwrap();
+        let user = state.user("2").unwrap();
+        assert_eq!(user.status.as_deref(), Some("online"));
+        assert_eq!(
+            user.avatar_decoration.as_ref().map(|d| d.asset.as_str()),
+            Some("0123456789abcdef")
+        );
     }
     #[test]
     fn new_dm_message_changes_order_without_erasing_identity() {

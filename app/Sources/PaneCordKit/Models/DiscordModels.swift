@@ -244,6 +244,30 @@ public struct UserSettings: Equatable, Sendable {
     }
 }
 
+/// One equipped avatar decoration. The artwork is a preset image Discord paints 1.2x the
+/// avatar it surrounds; `asset` is the preset hash and doubles as the cache key.
+public struct AvatarDecoration: Hashable, Sendable {
+    public var asset: String
+    /// The shop SKU, or 0 when the payload carried none.
+    public var sku: UInt64
+    public var url: URL
+    /// `a_` presets are animated.
+    public var isAnimated: Bool
+    /// Set while the decoration is rented; nil for a permanent one.
+    public var expiresAt: Date?
+
+    public init(asset: String, sku: UInt64, url: URL, isAnimated: Bool, expiresAt: Date? = nil) {
+        self.asset = asset; self.sku = sku; self.url = url
+        self.isAnimated = isAnimated; self.expiresAt = expiresAt
+    }
+
+    /// Whether the decoration is still equipped at `now`. A rented decoration that ran out is
+    /// not drawn, so a stale projection cannot show artwork the account no longer owns.
+    public func isActive(at now: Date = Date()) -> Bool {
+        expiresAt.map { $0 > now } ?? true
+    }
+}
+
 public struct User: Identifiable, Hashable, Sendable {
     public let id: Snowflake
     public var username: String
@@ -257,11 +281,13 @@ public struct User: Identifiable, Hashable, Sendable {
     /// The same activities as `activities`, with images, timers, party and buttons.
     /// Custom statuses are excluded: they stay in `activities`.
     public var richActivities: [RichActivity]
+    /// The avatar decoration this user has equipped, if any.
+    public var avatarDecoration: AvatarDecoration?
 
-    public init(id: Snowflake, username: String, displayName: String, avatarHue: Double, status: PresenceStatus = .online, isBot: Bool = false, avatarURL: URL? = nil, activities: [String] = [], richActivities: [RichActivity] = []) {
+    public init(id: Snowflake, username: String, displayName: String, avatarHue: Double, status: PresenceStatus = .online, isBot: Bool = false, avatarURL: URL? = nil, activities: [String] = [], richActivities: [RichActivity] = [], avatarDecoration: AvatarDecoration? = nil) {
         self.id = id; self.username = username; self.displayName = displayName
         self.avatarHue = avatarHue; self.status = status; self.isBot = isBot; self.avatarURL = avatarURL; self.activities = activities
-        self.richActivities = richActivities
+        self.richActivities = richActivities; self.avatarDecoration = avatarDecoration
     }
 
     public var initials: String {

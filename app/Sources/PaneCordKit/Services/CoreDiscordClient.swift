@@ -485,7 +485,17 @@ public actor CoreDiscordClient: DiscordClientService {
         User(id: value.id, username: value.username, displayName: value.displayName, avatarHue: 0,
              status: value.status.flatMap(PresenceStatus.init(rawValue:)) ?? (value.status == "invisible" ? .offline : .unknown),
              isBot: value.bot, avatarURL: value.avatarUrl.flatMap(URL.init(string:)), activities: value.activities,
-             richActivities: richActivities(value.activityViews))
+             richActivities: richActivities(value.activityViews),
+             avatarDecoration: decoration(value.avatarDecoration))
+    }
+    /// A decoration whose preset address the core could not build is dropped rather than drawn
+    /// as a broken image.
+    nonisolated static func decoration(_ value: AvatarDecorationView?) -> AvatarDecoration? {
+        guard let value, let url = URL(string: value.url), url.scheme?.lowercased() == "https",
+              url.host != nil else { return nil }
+        return AvatarDecoration(
+            asset: value.asset, sku: value.sku, url: url, isAnimated: value.animated,
+            expiresAt: value.expiresAt.map { Date(timeIntervalSince1970: TimeInterval($0)) })
     }
     /// An activity asset is a CDN URL when the core could resolve one and a bare hash
     /// otherwise; a hash has no host, so it falls back to the placeholder.

@@ -70,6 +70,26 @@ pub struct User {
         skip_serializing_if = "Option::is_none"
     )]
     pub member: Option<PartialMember>,
+    /// The equipped avatar decoration. Unofficial: read from `avatar_decoration_data`, which the
+    /// official client reads from user and member objects. A malformed object is dropped rather
+    /// than failing the whole user.
+    #[serde(
+        default,
+        deserialize_with = "lenient::opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub avatar_decoration_data: Option<AvatarDecoration>,
+}
+/// One equipped avatar decoration as it arrives on the wire. `asset` is a preset hash, not a URL.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AvatarDecoration {
+    #[serde(default)]
+    pub asset: String,
+    #[serde(default)]
+    pub sku_id: Option<Snowflake>,
+    /// Seconds since the Unix epoch, or absent for a permanent decoration.
+    #[serde(default)]
+    pub expires_at: Option<u64>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Guild {
