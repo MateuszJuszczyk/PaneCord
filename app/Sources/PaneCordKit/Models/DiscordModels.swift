@@ -523,6 +523,54 @@ public struct GuildBan: Identifiable, Hashable, Sendable {
     }
 }
 
+/// How rare a badge is. Discord sends a number, so the cases carry the wire value.
+public enum BadgeRarity: UInt8, CaseIterable, Hashable, Sendable {
+    case common = 1, uncommon = 2, rare = 3, legendary = 4
+
+    public var title: String {
+        switch self {
+        case .common: LocalizedString.string("badges.rarity.common")
+        case .uncommon: LocalizedString.string("badges.rarity.uncommon")
+        case .rare: LocalizedString.string("badges.rarity.rare")
+        case .legendary: LocalizedString.string("badges.rarity.legendary")
+        }
+    }
+}
+
+/// One badge from a user's badge catalog. The catalog is unofficial, so every field except
+/// the id is optional.
+public struct UserBadge: Identifiable, Hashable, Sendable {
+    public var id: UInt32 { badgeID }
+    public var badgeID: UInt32
+    public var name: String?
+    public var description: String?
+    /// Whether the account has earned it. A catalog also lists badges it does not own.
+    public var owned: Bool
+    public var hidden: Bool
+    public var isEarnable: Bool
+    public var iconURL: URL?
+    public var rarity: BadgeRarity?
+    public var currentTier: String?
+    public var nextTier: String?
+    public var infoLabel: String?
+    public init(badgeID: UInt32, name: String? = nil, description: String? = nil,
+                owned: Bool = false, hidden: Bool = false, isEarnable: Bool = false,
+                iconURL: URL? = nil, rarity: BadgeRarity? = nil, currentTier: String? = nil,
+                nextTier: String? = nil, infoLabel: String? = nil) {
+        self.badgeID = badgeID; self.name = name; self.description = description
+        self.owned = owned; self.hidden = hidden; self.isEarnable = isEarnable
+        self.iconURL = iconURL; self.rarity = rarity; self.currentTier = currentTier
+        self.nextTier = nextTier; self.infoLabel = infoLabel
+    }
+
+    /// What a badge row reads: its name, then its tier, then its id as a last resort.
+    public var title: String {
+        if let name, !name.isEmpty { return name }
+        if let currentTier, !currentTier.isEmpty { return currentTier }
+        return String(badgeID)
+    }
+}
+
 /// One badge on a guild profile, e.g. "Community" or "Verified".
 public struct GuildProfileTrait: Identifiable, Hashable, Sendable {
     public var id: Int { Int(position) }

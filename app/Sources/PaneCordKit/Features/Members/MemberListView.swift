@@ -403,7 +403,8 @@ private struct MemberRow: View {
                               showsStatus: !offline, statusRing: .clear,
                               loadProfile: { await model.loadProfile(user: member.user.id) },
                               note: model.note(for: member.user.id),
-                              saveNote: { await model.setUserNote(member.user.id, note: $0) })
+                              saveNote: { await model.setUserNote(member.user.id, note: $0) },
+                              loadBadges: { await model.loadUserBadges(member.user.id) })
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
                     Text(member.displayName)

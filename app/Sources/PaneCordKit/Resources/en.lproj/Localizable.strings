@@ -1238,6 +1238,15 @@
 "profile.showHelp" = "Show profile";
 "profile.botBadge" = "APP";
 "profile.loading" = "Loading profile…";
+"profile.badgesLabel" = "Badges: %@";
+"badges.rarity.common" = "Common";
+"badges.rarity.uncommon" = "Uncommon";
+"badges.rarity.rare" = "Rare";
+"badges.rarity.legendary" = "Legendary";
+"mock.badges.staff" = "Discord Staff";
+"mock.badges.staffDetail" = "Works at Discord";
+"mock.badges.beta" = "Early Supporter";
+"mock.badges.early" = "Bug Hunter";
 "profile.rolesSection" = "Roles";
 "profile.mutualsSection" = "Mutuals";
 "profile.mutualFriends.one" = "1 mutual friend";

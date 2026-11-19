@@ -190,6 +190,7 @@ struct ChatView: View {
                         Task { await model.crosspostMessage(message) }
                     }
                     actions.loadProfile = { id in await model.loadProfile(user: id) }
+                    actions.loadBadges = { id in await model.loadUserBadges(id) }
                     actions.note = { [weak model] id in model?.note(for: id) }
                     actions.saveNote = { [weak model] id, text in await model?.setUserNote(id, note: text) ?? false }
                 }
@@ -264,6 +265,7 @@ struct ChatView: View {
                         Task { await model.crosspostMessage(message) }
                     }
                     actions.loadProfile = { id in await model.loadProfile(user: id) }
+                    actions.loadBadges = { id in await model.loadUserBadges(id) }
                     actions.note = { [weak model] id in model?.note(for: id) }
                     actions.saveNote = { [weak model] id, text in await model?.setUserNote(id, note: text) ?? false }
                 }

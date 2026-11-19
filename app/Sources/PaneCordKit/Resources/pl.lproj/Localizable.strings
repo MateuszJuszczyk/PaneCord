@@ -1219,6 +1219,15 @@
 "profile.showHelp" = "Pokaż profil";
 "profile.botBadge" = "APP";
 "profile.loading" = "Wczytywanie profilu…";
+"profile.badgesLabel" = "Odznaki: %@";
+"badges.rarity.common" = "Zwykła";
+"badges.rarity.uncommon" = "Niepospolita";
+"badges.rarity.rare" = "Rzadka";
+"badges.rarity.legendary" = "Legendarna";
+"mock.badges.staff" = "Zespół Discorda";
+"mock.badges.staffDetail" = "Pracuje w Discordzie";
+"mock.badges.beta" = "Wczesne wsparcie";
+"mock.badges.early" = "Łowca błędów";
 "profile.rolesSection" = "Role";
 "profile.mutualsSection" = "Wspólni znajomi";
 "profile.mutualFriends.one" = "1 wspólny znajomy";

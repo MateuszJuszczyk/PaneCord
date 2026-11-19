@@ -912,6 +912,29 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         try await delay()
         return world.members[guild]?.first { $0.id == user }
     }
+    /// A deterministic catalog: the signed-in account owns two badges, everyone else owns one,
+    /// and an unknown user has none.
+    public func userBadges(user: Snowflake?) async throws -> [UserBadge] {
+        try await delay()
+        let target = user ?? world.me.id
+        if target == world.me.id {
+            return [
+                UserBadge(badgeID: 1, name: LocalizedString.string("mock.badges.staff"),
+                          description: LocalizedString.string("mock.badges.staffDetail"),
+                          owned: true, iconURL: nil, rarity: .legendary),
+                UserBadge(badgeID: 2, name: LocalizedString.string("mock.badges.beta"),
+                          owned: true, isEarnable: true, currentTier: "gold", nextTier: "diamond"),
+            ]
+        }
+        let known = world.dms.flatMap(\.recipients).contains { $0.id == target }
+            || (world.members.values.flatMap { $0 }).contains { $0.id == target }
+        guard known else { return [] }
+        return [
+            UserBadge(badgeID: 3, name: LocalizedString.string("mock.badges.early"),
+                      owned: true, rarity: .common),
+        ]
+    }
+
     /// A deterministic card per guild: the first guild carries a description, a brand colour
     /// and two badges so the sheet has something to render; every other guild is bare.
     public func guildProfile(guild: Snowflake) async throws -> GuildProfile {

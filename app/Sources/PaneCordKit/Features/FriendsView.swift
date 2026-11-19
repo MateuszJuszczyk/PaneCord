@@ -70,7 +70,8 @@ struct FriendsView: View {
                             UserProfileButton(user: user, size: 36, showsStatus: user.status != .unknown,
                                               loadProfile: { await model.loadProfile(user: user.id) },
                                               note: model.note(for: user.id),
-                                              saveNote: { await model.setUserNote(user.id, note: $0) })
+                                              saveNote: { await model.setUserNote(user.id, note: $0) },
+                                              loadBadges: { await model.loadUserBadges(user.id) })
                             VStack(alignment: .leading) {
                                 Text(entry.nickname ?? user.displayName).fontWeight(.medium)
                                 if user.status != .unknown { Text(user.status.label).font(.caption).foregroundStyle(.secondary) }

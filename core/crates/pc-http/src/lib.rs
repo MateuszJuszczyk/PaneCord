@@ -1844,6 +1844,93 @@ pub const AFK_TIMEOUTS: [u32; 5] = [60, 300, 900, 1800, 3600];
 /// Discord's ceiling for a server description.
 pub const MAX_GUILD_DESCRIPTION: usize = 300;
 
+/// The most badges one catalog may carry. Discord's own list is far shorter, so a larger
+/// answer is a malformed one.
+pub const MAX_USER_BADGES: usize = 100;
+
+/// One badge from `GET /users/{user}/badges`. The catalog is unofficial, so every field
+/// except the id is optional and a badge that cannot be read is dropped rather than
+/// rejecting the whole list.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct UserBadge {
+    pub badge_id: u32,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    /// Whether the account has earned it. A catalog also lists badges it does not own.
+    #[serde(default)]
+    pub owned: bool,
+    #[serde(default)]
+    pub hidden: bool,
+    #[serde(default)]
+    pub is_earnable: bool,
+    /// The first usable artwork URL, in the order Discord prefers them.
+    #[serde(default)]
+    pub icon_url: Option<String>,
+    /// 1 common through 4 legendary. Absent on a badge that declares no rarity.
+    #[serde(default)]
+    pub rarity: Option<u8>,
+    #[serde(default)]
+    pub current_tier: Option<String>,
+    #[serde(default)]
+    pub next_tier: Option<String>,
+    #[serde(default)]
+    pub info_label: Option<String>,
+}
+
+/// Read one badge entry. Returns `None` for anything the UI could not render, which is how
+/// a single unknown badge is skipped instead of emptying the catalog.
+fn user_badge(value: &serde_json::Value) -> Option<UserBadge> {
+    let badge_id = value.get("badge_id")?.as_u64()?;
+    let badge_id = u32::try_from(badge_id).ok()?;
+    let text = |key: &str| {
+        value
+            .get(key)
+            .and_then(|v| v.as_str())
+            .filter(|text| !text.is_empty() && text.chars().count() <= 200)
+            .map(str::to_owned)
+    };
+    let flag = |key: &str| value.get(key).and_then(|v| v.as_bool()).unwrap_or(false);
+    // Discord sends the artwork under three names; take the first that is a usable URL.
+    let icon_url = [
+        "simple_icon_url",
+        "simple_icon_raster_url",
+        "complex_icon_static_url",
+    ]
+    .iter()
+    .find_map(|key| text(key).filter(|url| url.starts_with("https://")));
+    Some(UserBadge {
+        badge_id,
+        name: text("name"),
+        description: text("description"),
+        owned: flag("owned"),
+        hidden: flag("hidden"),
+        is_earnable: flag("is_earnable"),
+        icon_url,
+        rarity: value
+            .get("rarity")
+            .and_then(|v| v.as_u64())
+            .and_then(|v| u8::try_from(v).ok())
+            .filter(|v| (1..=4).contains(v)),
+        current_tier: text("current_tier"),
+        next_tier: text("next_tier"),
+        info_label: text("info_label"),
+    })
+}
+
+/// Unpack a badge catalog. A missing `badges` array is an empty catalog, not an error.
+fn user_badges(body: &serde_json::Value) -> Vec<UserBadge> {
+    let Some(entries) = body.get("badges").and_then(|v| v.as_array()) else {
+        return Vec::new();
+    };
+    entries
+        .iter()
+        .take(MAX_USER_BADGES)
+        .filter_map(user_badge)
+        .collect()
+}
+
 /// Discord's ceiling for the traits a guild profile may carry.
 pub const MAX_GUILD_PROFILE_TRAITS: usize = 5;
 
@@ -2406,6 +2493,20 @@ impl HttpClient {
         self.put_relationship(own_id, user_id, br#"{"type":2}"#)
             .await
     }
+    /// The badge catalog of one user, or of the authenticated account when `user` is `None`.
+    /// A badge that cannot be read is dropped, so one unknown entry does not empty the list.
+    pub async fn user_badges(&self, user: Option<u64>) -> Result<Vec<UserBadge>, Error> {
+        let path = match user {
+            Some(user) => {
+                validate_id(user)?;
+                format!("/users/{user}/badges")
+            }
+            None => "/users/@me/badges".to_owned(),
+        };
+        let body: serde_json::Value = self.request("GET", path, None).await?;
+        Ok(user_badges(&body))
+    }
+
     /// The public profile of one guild: its description, brand colour, badges and counts.
     /// This is a different resource from the guild settings object, so it is a separate
     /// request rather than a field on `Guild`.
@@ -5945,6 +6046,94 @@ mod tests {
             client.set_user_note(1, 2, "x").await,
             Err(Error::InvalidResponse)
         ));
+    }
+
+    #[tokio::test]
+    async fn user_badges_read_the_catalog_and_pick_the_first_artwork() {
+        let (client, fake) = client(vec![response(
+            200,
+            json!({"badges": [
+                {"badge_id": 1, "name": "Staff", "description": "Works here", "owned": true,
+                 "simple_icon_url": "https://cdn.example/staff.svg",
+                 "complex_icon_static_url": "https://cdn.example/staff.png", "rarity": 4},
+                {"badge_id": 2, "name": "Beta", "is_earnable": true,
+                 "simple_icon_url": "", "simple_icon_raster_url": "https://cdn.example/beta.png",
+                 "current_tier": "gold", "next_tier": "diamond", "info_label": "Beta tester"},
+                {"badge_id": 3, "name": "Hidden", "hidden": true}
+            ]}),
+            &[],
+        )]);
+        let badges = client.user_badges(None).await.unwrap();
+        assert_eq!(badges.len(), 3);
+        assert_eq!(badges[0].badge_id, 1);
+        assert!(badges[0].owned);
+        assert_eq!(badges[0].rarity, Some(4));
+        assert_eq!(
+            badges[0].icon_url.as_deref(),
+            Some("https://cdn.example/staff.svg"),
+            "the first usable artwork wins"
+        );
+        assert_eq!(
+            badges[1].icon_url.as_deref(),
+            Some("https://cdn.example/beta.png"),
+            "an empty first URL falls through to the next"
+        );
+        assert_eq!(badges[1].current_tier.as_deref(), Some("gold"));
+        assert_eq!(badges[1].info_label.as_deref(), Some("Beta tester"));
+        assert!(badges[2].hidden);
+        assert_eq!(
+            fake.requests.lock().unwrap()[0].1.url,
+            "https://discord.com/api/v9/users/@me/badges"
+        );
+    }
+
+    #[tokio::test]
+    async fn user_badges_read_another_user_by_id() {
+        let (client, fake) = client(vec![response(200, json!({"badges": []}), &[])]);
+        assert!(client.user_badges(Some(7)).await.unwrap().is_empty());
+        assert_eq!(
+            fake.requests.lock().unwrap()[0].1.url,
+            "https://discord.com/api/v9/users/7/badges"
+        );
+    }
+
+    #[tokio::test]
+    async fn user_badges_drop_a_malformed_entry_without_emptying_the_catalog() {
+        let (client, _fake) = client(vec![response(
+            200,
+            json!({"badges": [
+                {"name": "no id"},
+                {"badge_id": "not a number"},
+                {"badge_id": 5, "name": "Fine", "rarity": 9},
+                {"badge_id": 6, "name": "x".repeat(201)}
+            ]}),
+            &[],
+        )]);
+        let badges = client.user_badges(None).await.unwrap();
+        // The two entries without a usable id are dropped; the other two survive, with the
+        // out-of-range rarity and the over-long name cleared rather than the badge lost.
+        assert_eq!(badges.len(), 2);
+        assert_eq!(badges[0].badge_id, 5);
+        assert_eq!(badges[0].rarity, None, "an out-of-range rarity is dropped");
+        assert_eq!(badges[0].name.as_deref(), Some("Fine"));
+        assert_eq!(badges[1].badge_id, 6);
+        assert_eq!(badges[1].name, None, "an over-long name is dropped");
+    }
+
+    #[tokio::test]
+    async fn user_badges_treat_a_missing_array_as_empty() {
+        let (client, _fake) = client(vec![response(200, json!({}), &[])]);
+        assert!(client.user_badges(None).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn user_badges_reject_a_zero_id_before_transport() {
+        let (client, fake) = client(vec![]);
+        assert!(matches!(
+            client.user_badges(Some(0)).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(fake.requests.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

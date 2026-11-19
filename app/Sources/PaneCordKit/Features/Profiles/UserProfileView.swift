@@ -13,6 +13,8 @@ struct UserProfileButton: View {
     var note: String? = nil
     /// Saves a note. Nil hides the note editor, which is the case where no model is reachable.
     var saveNote: ((String) async -> Bool)? = nil
+    /// The user's badge catalog. Nil hides the badge row.
+    var loadBadges: (() async -> [UserBadge])? = nil
     @State private var isPresented = false
 
     var body: some View {
@@ -27,7 +29,8 @@ struct UserProfileButton: View {
         } ?? LocalizedString.string("profile.showFor", user.displayName))
         .help(LocalizedString.string("profile.showHelp"))
         .popover(isPresented: $isPresented, arrowEdge: .trailing) {
-            UserProfileView(user: user, member: member, loadProfile: loadProfile, note: note, saveNote: saveNote)
+            UserProfileView(user: user, member: member, loadProfile: loadProfile, note: note,
+                            saveNote: saveNote, loadBadges: loadBadges)
         }
         .onChange(of: user.id) { _, _ in isPresented = false }
     }
@@ -39,6 +42,9 @@ struct UserProfileView: View {
     var loadProfile: (() async -> UserProfile?)? = nil
     var note: String? = nil
     var saveNote: ((String) async -> Bool)? = nil
+    /// The user's badge catalog. Nil hides the badge row.
+    var loadBadges: (() async -> [UserBadge])? = nil
+    @State private var badges: [UserBadge] = []
     @State private var profile: UserProfile?
     @State private var isLoading = false
     @State private var loadError: String?
@@ -67,6 +73,17 @@ struct UserProfileView: View {
                     }
                 }
                 Spacer(minLength: 0)
+            }
+
+            if !badges.isEmpty {
+                HStack(spacing: 5) {
+                    ForEach(badges) { badge in
+                        BadgeChip(badge: badge)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(LocalizedString.string(
+                    "profile.badgesLabel", badges.map(\.title).joined(separator: ", ")))
             }
 
             if let profile, let pronouns = profile.pronouns, !pronouns.isEmpty {
@@ -244,6 +261,10 @@ struct UserProfileView: View {
     }
 
     private func load() async {
+        if let loadBadges, badges.isEmpty {
+            let loaded = await loadBadges()
+            if !Task.isCancelled { badges = loaded }
+        }
         guard let loadProfile, profile == nil, !isLoading else { return }
         isLoading = true
         loadError = nil
@@ -251,6 +272,38 @@ struct UserProfileView: View {
         isLoading = false
         if let value { profile = value }
         else { loadError = LocalizedString.string("profile.unavailable") }
+    }
+}
+
+/// One badge in the profile header: its artwork when Discord sent a usable URL, otherwise
+/// its initial, tinted by rarity.
+private struct BadgeChip: View {
+    var badge: UserBadge
+
+    private var tint: Color {
+        switch badge.rarity {
+        case .legendary: .orange
+        case .rare: .purple
+        case .uncommon: .blue
+        case .common, nil: .secondary
+        }
+    }
+
+    var body: some View {
+        Group {
+            if let url = badge.iconURL {
+                MediaImage(url: url, size: 18, initials: String(badge.title.prefix(1)))
+            } else {
+                Text(String(badge.title.prefix(1)).uppercased())
+                    .font(.system(size: 9, weight: .bold))
+                    .frame(width: 18, height: 18)
+                    .background(Circle().fill(tint.opacity(0.25)))
+            }
+        }
+        .frame(width: 18, height: 18)
+        .clipShape(Circle())
+        .help(badge.description ?? badge.title)
+        .accessibilityLabel(badge.title)
     }
 }
 

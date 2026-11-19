@@ -49,6 +49,8 @@ final class RowActions {
     var note: ((Snowflake) -> String?)?
     /// Saves one author's note. Nil hides the note editor in the profile card.
     var saveNote: ((Snowflake, String) async -> Bool)?
+    /// One author's badge catalog. Nil hides the badge row in the profile card.
+    var loadBadges: ((Snowflake) async -> [UserBadge])?
     /// Posts one component interaction. Nil leaves the controls visible but inert.
     var componentInteraction: (@MainActor (ComponentInteraction) async -> Void)?
 }
@@ -312,7 +314,8 @@ private struct MessageRow: View {
             UserProfileButton(user: message.author, size: metrics.avatar,
                               loadProfile: actions?.loadProfile.map { load in { await load(message.author.id) } },
                               note: actions?.note?(message.author.id),
-                              saveNote: actions?.saveNote.map { save in { await save(message.author.id, $0) } })
+                              saveNote: actions?.saveNote.map { save in { await save(message.author.id, $0) } },
+                              loadBadges: actions?.loadBadges.map { load in { await load(message.author.id) } })
         } else {
             Text(message.timestamp.formatted(date: .omitted, time: .shortened))
                 .font(.system(size: 10, weight: .medium))

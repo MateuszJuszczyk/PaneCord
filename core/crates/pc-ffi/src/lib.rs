@@ -3673,6 +3673,19 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// The badge catalog of one user, or of the authenticated account when `user` is `None`.
+    pub async fn user_badges(&self, user: Option<u64>) -> Result<Vec<UserBadgeView>, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.user_badges(user)
+                .await
+                .map(|badges| badges.into_iter().map(project_user_badge).collect())
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     /// The public profile of one guild: its description, brand colour, badges and counts.
     pub async fn guild_profile(&self, guild: u64) -> Result<GuildProfileView, CoreError> {
         let rest = self.rest_client()?;
@@ -4963,6 +4976,39 @@ pub enum RelationshipAction {
     Ignore,
     /// Stop hiding this user's messages.
     Unignore,
+}
+
+/// One badge from a user's badge catalog.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct UserBadgeView {
+    pub badge_id: u32,
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub owned: bool,
+    pub hidden: bool,
+    pub is_earnable: bool,
+    pub icon_url: Option<String>,
+    /// 1 common through 4 legendary.
+    pub rarity: Option<u8>,
+    pub current_tier: Option<String>,
+    pub next_tier: Option<String>,
+    pub info_label: Option<String>,
+}
+
+pub(crate) fn project_user_badge(value: pc_http::UserBadge) -> UserBadgeView {
+    UserBadgeView {
+        badge_id: value.badge_id,
+        name: value.name,
+        description: value.description,
+        owned: value.owned,
+        hidden: value.hidden,
+        is_earnable: value.is_earnable,
+        icon_url: value.icon_url,
+        rarity: value.rarity,
+        current_tier: value.current_tier,
+        next_tier: value.next_tier,
+        info_label: value.info_label,
+    }
 }
 
 /// One badge on a guild profile.
@@ -11534,6 +11580,62 @@ mod tests {
         );
     }
     const APPLICATION_COMMAND: &str = r#"{"id":"7","application_id":"5","guild_id":"3","name":"moderate","description":"Moderate a member","type":2,"options":[{"name":"target","description":"Who to moderate","type":6,"required":true,"options":[{"name":"reason","description":"Why","type":3,"choices":[{"name":"Spam","value":"spam"},{"name":"Count","value":3}]}]}],"integration_types":[0],"contexts":[0,1]}"#;
+    struct UserBadgesHttp {
+        requests: std::sync::Mutex<Vec<HttpRequest>>,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for UserBadgesHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            self.requests.lock().unwrap().push(request);
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: br#"{"badges":[{"badge_id":1,"name":"Staff","owned":true,"simple_icon_url":"https://cdn.example/staff.svg","rarity":4},{"badge_id":2,"name":"Beta","is_earnable":true,"current_tier":"gold"}]}"#
+                    .to_vec(),
+            })
+        }
+    }
+    #[tokio::test]
+    async fn user_badges_project_the_catalog() {
+        let http = Arc::new(UserBadgesHttp {
+            requests: std::sync::Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        let badges = client.user_badges(None).await.unwrap();
+        assert_eq!(badges.len(), 2);
+        assert_eq!(badges[0].badge_id, 1);
+        assert_eq!(badges[0].name.as_deref(), Some("Staff"));
+        assert!(badges[0].owned);
+        assert_eq!(badges[0].rarity, Some(4));
+        assert_eq!(
+            badges[0].icon_url.as_deref(),
+            Some("https://cdn.example/staff.svg")
+        );
+        assert!(badges[1].is_earnable);
+        assert_eq!(badges[1].current_tier.as_deref(), Some("gold"));
+        assert_eq!(
+            http.requests.lock().unwrap()[0].url,
+            "https://discord.com/api/v9/users/@me/badges"
+        );
+        // Another user resolves by id.
+        let other = client.user_badges(Some(7)).await.unwrap();
+        assert_eq!(other.len(), 2);
+        assert_eq!(
+            http.requests.lock().unwrap()[1].url,
+            "https://discord.com/api/v9/users/7/badges"
+        );
+    }
     struct GuildProfileHttp {
         requests: std::sync::Mutex<Vec<HttpRequest>>,
     }

@@ -257,6 +257,8 @@ public final class AppModel {
     /// Application commands per guild, as last read from the service. A nil guild caches
     /// under zero, which is the key the composer uses outside a guild.
     private var applicationCommandsByGuild: [Snowflake: [ApplicationCommand]] = [:]
+    /// Badge catalogs, keyed by user id with 0 for the signed-in account.
+    private var badgesByUser: [Snowflake: [UserBadge]] = [:]
     /// The public card of each guild, filled on demand.
     public private(set) var guildProfiles: [Snowflake: GuildProfile] = [:]
     public private(set) var guildProfileError: String?
@@ -3675,6 +3677,20 @@ public final class AppModel {
             guard generation == memberSearchGeneration,
                   case .guild(let current) = scope, current == guild else { return [] }
             memberLoadError = ServiceErrorMessage.text(error)
+            return []
+        }
+    }
+
+    /// The badge catalog of one user, or of the signed-in account when `user` is nil. Cached
+    /// per user so reopening a profile does not refetch.
+    public func loadUserBadges(_ user: Snowflake?) async -> [UserBadge] {
+        let key = user ?? 0
+        if let cached = badgesByUser[key] { return cached }
+        do {
+            let badges = try await service.userBadges(user: user)
+            badgesByUser[key] = badges
+            return badges
+        } catch {
             return []
         }
     }

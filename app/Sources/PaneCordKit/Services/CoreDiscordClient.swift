@@ -790,6 +790,17 @@ extension CoreDiscordClient {
         let roles = client.guildMembers(guildId: guild).roles ?? []
         return try await client.guildMember(guild: guild, user: user).flatMap { Self.member($0, roles: roles) }
     }
+    public func userBadges(user: Snowflake?) async throws -> [UserBadge] {
+        if let user, user == 0 { throw DiscordServiceError.unknownChannel }
+        return try await client.userBadges(user: user).map {
+            UserBadge(badgeID: $0.badgeId, name: $0.name, description: $0.description,
+                      owned: $0.owned, hidden: $0.hidden, isEarnable: $0.isEarnable,
+                      iconURL: $0.iconUrl.flatMap(URL.init(string:)),
+                      rarity: $0.rarity.flatMap(BadgeRarity.init(rawValue:)),
+                      currentTier: $0.currentTier, nextTier: $0.nextTier,
+                      infoLabel: $0.infoLabel)
+        }
+    }
     public func guildProfile(guild: Snowflake) async throws -> GuildProfile {
         guard guild != 0 else { throw DiscordServiceError.unknownChannel }
         let view = try await client.guildProfile(guild: guild)
