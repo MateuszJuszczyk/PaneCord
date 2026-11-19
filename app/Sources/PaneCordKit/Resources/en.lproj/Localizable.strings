@@ -776,6 +776,21 @@
 /* Guild templates sheet */
 "members.templates.title" = "Templates";
 "members.templates.done" = "Done";
+"members.widget.title" = "Server Widget";
+"members.widget.done" = "Done";
+"members.widget.loading" = "Loading widget…";
+"members.widget.enable" = "Enable server widget";
+"members.widget.channel" = "Invite channel";
+"members.widget.noChannel" = "None";
+"members.widget.unknownChannel" = "Unknown channel";
+"members.widget.channelHint" = "The widget's invite points at this channel. A disabled widget cannot name one.";
+"members.widget.preview" = "Preview";
+"members.widget.previewDisabled" = "Enable the widget to see the card a website would show.";
+"members.widget.previewUnavailable" = "The public widget payload is unavailable.";
+"members.widget.tryAgain" = "Try Again";
+"members.widget.save" = "Save Widget";
+"members.widget.presence.one" = "1 member online";
+"members.widget.presence.other" = "%lld members online";
 "members.templates.loading" = "Loading templates…";
 "members.templates.empty" = "This server has no templates yet.";
 "members.templates.tryAgain" = "Try Again";
@@ -1105,6 +1120,7 @@
 "members.screening.validation.termsWithPlaceholder" = "A terms field cannot have a placeholder.";
 "members.screening.validation.termsWithChoices" = "A terms field cannot have choices.";
 "sidebar.title.prune" = "Prune Members…";
+"sidebar.title.widget" = "Server Widget…";
 "members.prune.title" = "Prune Members";
 "members.prune.done" = "Done";
 "members.prune.explainer" = "Removes members who have not been seen for the chosen number of days. Members holding a kept role are never removed.";

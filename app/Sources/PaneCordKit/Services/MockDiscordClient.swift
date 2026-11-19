@@ -27,6 +27,8 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     private var friendOverrides: [Snowflake: UInt64] = [:]
     /// Private notes the account keeps about other users, layered over the seeded set.
     private var notesByUser: [Snowflake: String] = [:]
+    /// Widget settings per guild, layered over the disabled default.
+    private var widgetSettings: [Snowflake: GuildWidgetSettings] = [:]
     private var removedFriends: Set<Snowflake> = []
     private var groupDMs: [PrivateChannel] = []
     /// Mutations layered over the seeded direct messages, so a rename or a recipient change
@@ -385,6 +387,41 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         return note
     }
     public func userNotes() async -> [Snowflake: String] { notesByUser }
+    public func guildWidgetSettings(guild: Snowflake) async throws -> GuildWidgetSettings {
+        try await delay()
+        guard guild != 0 else { throw DiscordServiceError.unknownChannel }
+        return widgetSettings[guild] ?? GuildWidgetSettings()
+    }
+    public func modifyGuildWidget(guild: Snowflake, enabled: Bool, channel: Snowflake?) async throws -> GuildWidgetSettings {
+        try await delay()
+        guard guild != 0, channel != 0 else { throw DiscordServiceError.unknownChannel }
+        // A disabled widget cannot name a channel, so the channel is dropped.
+        let stored = GuildWidgetSettings(enabled: enabled, channelID: enabled ? channel : nil)
+        widgetSettings[guild] = stored
+        return stored
+    }
+    public func guildWidget(guild: Snowflake) async throws -> GuildWidget {
+        try await delay()
+        guard guild != 0 else { throw DiscordServiceError.unknownChannel }
+        let settings = widgetSettings[guild] ?? GuildWidgetSettings()
+        guard settings.enabled else { throw DiscordServiceError.unknownChannel }
+        let channels = (world.channels[guild] ?? [])
+            .filter { $0.kind == .text }
+            .prefix(5)
+            .map { WidgetChannel(id: $0.id, name: $0.name, position: $0.position) }
+        let members = (world.members[guild] ?? [])
+            .filter { $0.user.status != .offline }
+            .prefix(8)
+            .map { WidgetMember(username: $0.displayName, status: $0.user.status) }
+        return GuildWidget(name: world.nodes.compactMap { node -> Guild? in
+            if case .guild(let value) = node, value.id == guild { return value }
+            return nil
+        }.first?.name ?? "Server",
+                           instantInvite: URL(string: "https://discord.gg/panecord"),
+                           presenceCount: members.count,
+                           channels: Array(channels),
+                           members: Array(members))
+    }
 
     public func privateChannels() async throws -> [PrivateChannel] {
         try await delay()

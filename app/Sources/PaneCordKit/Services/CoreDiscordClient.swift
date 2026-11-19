@@ -237,6 +237,31 @@ public actor CoreDiscordClient: DiscordClientService {
     public func userNotes() async -> [Snowflake: String] {
         Dictionary(client.accountProjection().notes.map { ($0.userId, $0.note) }, uniquingKeysWith: { _, new in new })
     }
+    public func guildWidgetSettings(guild: Snowflake) async throws -> GuildWidgetSettings {
+        Self.widgetSettings(try await client.guildWidgetSettings(guild: guild))
+    }
+    public func modifyGuildWidget(guild: Snowflake, enabled: Bool, channel: Snowflake?) async throws -> GuildWidgetSettings {
+        Self.widgetSettings(try await client.modifyGuildWidget(guild: guild, enabled: enabled, channel: channel))
+    }
+    public func guildWidget(guild: Snowflake) async throws -> GuildWidget {
+        Self.widget(try await client.guildWidget(guild: guild))
+    }
+    nonisolated static func widgetSettings(_ value: GuildWidgetSettingsView) -> GuildWidgetSettings {
+        GuildWidgetSettings(enabled: value.enabled, channelID: value.channelId)
+    }
+    nonisolated static func widget(_ value: GuildWidgetView) -> GuildWidget {
+        GuildWidget(name: value.name,
+                    instantInvite: value.instantInvite.flatMap(URL.init(string:)),
+                    presenceCount: Int(clamping: value.presenceCount),
+                    channels: value.channels.map {
+                        WidgetChannel(id: $0.id, name: $0.name, position: Int(clamping: $0.position))
+                    },
+                    members: value.members.map {
+                        WidgetMember(username: $0.username,
+                                     status: $0.status.flatMap(PresenceStatus.init(rawValue:)) ?? .unknown,
+                                     avatarURL: $0.avatarUrl.flatMap(URL.init(string:)))
+                    })
+    }
     public func privateChannels() async throws -> [PrivateChannel] { Self.privateChannels(client.projectedPrivateChannels()) }
     nonisolated static func notificationSettings(_ value: ChannelNotificationSettingsView) -> ChannelNotificationSettings {
         ChannelNotificationSettings(known: value.known, messageNotifications: value.messageNotifications, muted: value.muted,

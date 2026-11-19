@@ -152,6 +152,12 @@ public final class AppModel {
     public private(set) var guildTemplatesByGuild: [Snowflake: [GuildTemplate]] = [:]
     /// The last template failure, cleared by the next success.
     public private(set) var templateError: String?
+    /// Widget settings per guild, as last read from the service.
+    public private(set) var widgetSettingsByGuild: [Snowflake: GuildWidgetSettings] = [:]
+    /// The public widget payload per guild, as last read from the service.
+    public private(set) var widgetByGuild: [Snowflake: GuildWidget] = [:]
+    /// The last widget failure, cleared by the next success.
+    public private(set) var widgetError: String?
     /// Application commands per guild, as last read from the service. A nil guild caches
     /// under zero, which is the key the composer uses outside a guild.
     private var applicationCommandsByGuild: [Snowflake: [ApplicationCommand]] = [:]
@@ -1091,6 +1097,53 @@ public final class AppModel {
         }
     }
 
+    /// Reads one guild's widget settings and its public payload, and caches both. The
+    /// sheet calls this on every open, so a change made elsewhere shows up.
+    public func loadWidget(guild: Snowflake) async {
+        guard guild != 0 else {
+            widgetError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        do {
+            widgetSettingsByGuild[guild] = try await service.guildWidgetSettings(guild: guild)
+            widgetError = nil
+        } catch {
+            widgetError = ServiceErrorMessage.text(error)
+            return
+        }
+        // A disabled widget has no public payload, so the preview is cleared rather than
+        // reported as a failure.
+        guard widgetSettingsByGuild[guild]?.enabled == true else {
+            widgetByGuild[guild] = nil
+            return
+        }
+        do {
+            widgetByGuild[guild] = try await service.guildWidget(guild: guild)
+        } catch {
+            widgetByGuild[guild] = nil
+            widgetError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// Enables or disables the widget and picks its invite channel, then re-reads both the
+    /// settings and the preview.
+    @discardableResult
+    public func saveWidget(guild: Snowflake, enabled: Bool, channel: Snowflake?) async -> Bool {
+        guard guild != 0 else {
+            widgetError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return false
+        }
+        do {
+            widgetSettingsByGuild[guild] = try await service.modifyGuildWidget(guild: guild, enabled: enabled, channel: channel)
+            widgetError = nil
+        } catch {
+            widgetError = ServiceErrorMessage.text(error)
+            return false
+        }
+        await loadWidget(guild: guild)
+        return true
+    }
+
     /// Reads one guild's onboarding configuration and caches it. The sheet calls this on
     /// every open, so a configuration changed elsewhere shows up instead of a stale copy.
     public func loadOnboarding(guild: Snowflake) async {
@@ -1689,6 +1742,9 @@ public final class AppModel {
         requestError = nil
         notesByUser = [:]
         noteError = nil
+        widgetSettingsByGuild = [:]
+        widgetByGuild = [:]
+        widgetError = nil
         membersByGuild = [:]
         memberPresentation = nil
         channelReadGeneration += 1

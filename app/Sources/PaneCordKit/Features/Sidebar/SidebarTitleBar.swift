@@ -80,6 +80,7 @@ private struct SidebarMoreMenu: View {
         case integrations(Snowflake)
         case screening(Snowflake)
         case prune(Snowflake)
+        case widget(Snowflake)
         var id: String {
             switch self {
             case .group: "group"
@@ -99,6 +100,7 @@ private struct SidebarMoreMenu: View {
             case .integrations(let id): "integrations-\(id)"
             case .screening(let id): "screening-\(id)"
             case .prune(let id): "prune-\(id)"
+            case .widget(let id): "widget-\(id)"
             }
         }
     }
@@ -146,6 +148,7 @@ private struct SidebarMoreMenu: View {
                 Button(LocalizedString.string("sidebar.title.integrations"), systemImage: "puzzlepiece.extension") { sheet = .integrations(id) }
                 Button(LocalizedString.string("sidebar.title.screening"), systemImage: "checkmark.shield") { sheet = .screening(id) }
                 Button(LocalizedString.string("sidebar.title.prune"), systemImage: "person.badge.minus") { sheet = .prune(id) }
+                Button(LocalizedString.string("sidebar.title.widget"), systemImage: "square.on.square") { sheet = .widget(id) }
                 // TODO(guild actions): invites, notification settings and leaving need core endpoints.
                 Button(LocalizedString.string("sidebar.title.invitePeople"), systemImage: "person.badge.plus") {}
                     .disabled(true).help(LocalizedString.string("sidebar.title.notAvailableYet"))
@@ -228,6 +231,8 @@ private struct SidebarMoreMenu: View {
                 MembershipScreeningSheet(guild: guild)
             case .prune(let guild):
                 GuildPruneSheet(guild: guild)
+            case .widget(let guild):
+                GuildWidgetSheet(guild: guild)
             }
         }
     }

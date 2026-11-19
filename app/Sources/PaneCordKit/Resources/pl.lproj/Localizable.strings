@@ -757,6 +757,21 @@
 /* Guild templates sheet */
 "members.templates.title" = "Szablony";
 "members.templates.done" = "Gotowe";
+"members.widget.title" = "Widget serwera";
+"members.widget.done" = "Gotowe";
+"members.widget.loading" = "Wczytywanie widgetu…";
+"members.widget.enable" = "Włącz widget serwera";
+"members.widget.channel" = "Kanał zaproszenia";
+"members.widget.noChannel" = "Brak";
+"members.widget.unknownChannel" = "Nieznany kanał";
+"members.widget.channelHint" = "Zaproszenie widgetu wskazuje ten kanał. Wyłączony widget nie może go wskazać.";
+"members.widget.preview" = "Podgląd";
+"members.widget.previewDisabled" = "Włącz widget, aby zobaczyć kartę, którą pokaże strona.";
+"members.widget.previewUnavailable" = "Publiczny payload widgetu jest niedostępny.";
+"members.widget.tryAgain" = "Spróbuj ponownie";
+"members.widget.save" = "Zapisz widget";
+"members.widget.presence.one" = "1 osoba online";
+"members.widget.presence.other" = "%lld osób online";
 "members.templates.loading" = "Wczytywanie szablonów…";
 "members.templates.empty" = "Ten serwer nie ma jeszcze szablonów.";
 "members.templates.tryAgain" = "Spróbuj ponownie";
@@ -1102,6 +1117,7 @@
 "members.screening.validation.termsWithPlaceholder" = "Pole regulaminu nie może mieć podpowiedzi.";
 "members.screening.validation.termsWithChoices" = "Pole regulaminu nie może mieć opcji.";
 "sidebar.title.prune" = "Usuń nieaktywnych…";
+"sidebar.title.widget" = "Widget serwera…";
 "members.prune.title" = "Usuwanie nieaktywnych";
 "members.prune.done" = "Gotowe";
 "members.prune.explainer" = "Usuwa członków niewidzianych przez wybraną liczbę dni. Członkowie z zachowaną rolą nigdy nie są usuwani.";

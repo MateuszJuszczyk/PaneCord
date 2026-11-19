@@ -22,6 +22,7 @@ mod poll_refresh;
 mod prune;
 mod screening;
 mod thread_admin;
+mod widget;
 pub use messages::*;
 use messages::{Projector, asset_hash, avatar_url};
 

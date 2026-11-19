@@ -776,6 +776,21 @@
 /* Guild templates sheet */
 "members.templates.title" = "Vorlagen";
 "members.templates.done" = "Fertig";
+"members.widget.title" = "Server-Widget";
+"members.widget.done" = "Fertig";
+"members.widget.loading" = "Widget wird geladen…";
+"members.widget.enable" = "Server-Widget aktivieren";
+"members.widget.channel" = "Einladungskanal";
+"members.widget.noChannel" = "Keiner";
+"members.widget.unknownChannel" = "Unbekannter Kanal";
+"members.widget.channelHint" = "Die Einladung des Widgets zeigt auf diesen Kanal. Ein deaktiviertes Widget kann keinen nennen.";
+"members.widget.preview" = "Vorschau";
+"members.widget.previewDisabled" = "Aktiviere das Widget, um die Karte zu sehen, die eine Website zeigt.";
+"members.widget.previewUnavailable" = "Die öffentliche Widget-Nutzlast ist nicht verfügbar.";
+"members.widget.tryAgain" = "Erneut versuchen";
+"members.widget.save" = "Widget speichern";
+"members.widget.presence.one" = "1 Mitglied online";
+"members.widget.presence.other" = "%lld Mitglieder online";
 "members.templates.loading" = "Vorlagen werden geladen…";
 "members.templates.empty" = "Dieser Server hat noch keine Vorlagen.";
 "members.templates.tryAgain" = "Erneut versuchen";
@@ -1105,6 +1120,7 @@
 "members.screening.validation.termsWithPlaceholder" = "Ein Bedingungenfeld darf keinen Platzhalter haben.";
 "members.screening.validation.termsWithChoices" = "Ein Bedingungenfeld darf keine Auswahl haben.";
 "sidebar.title.prune" = "Inaktive entfernen…";
+"sidebar.title.widget" = "Server-Widget…";
 "members.prune.title" = "Inaktive entfernen";
 "members.prune.done" = "Fertig";
 "members.prune.explainer" = "Entfernt Mitglieder, die seit der gewählten Anzahl von Tagen nicht gesehen wurden. Mitglieder mit einer behaltenen Rolle werden nie entfernt.";
