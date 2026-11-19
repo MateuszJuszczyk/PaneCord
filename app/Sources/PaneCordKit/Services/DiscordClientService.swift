@@ -107,6 +107,9 @@ public protocol DiscordClientService: Sendable {
     func addGroupRecipient(channel: Snowflake, user: Snowflake) async throws
     func removeGroupRecipient(channel: Snowflake, user: Snowflake) async throws
     func leaveChannel(_ channel: Snowflake) async throws
+    /// Leave a group direct message without deleting it for the other recipients. The
+    /// channel-delete route above removes it for everyone and only the owner may call it.
+    func leaveGroupDM(_ channel: Snowflake) async throws
     func invitePreview(code: String) async throws -> InvitePreview
     func joinInvite(code: String) async throws -> JoinedGuild
     func leaveGuild(_ guild: Snowflake) async throws
@@ -561,6 +564,7 @@ public extension DiscordClientService {
     func addGroupRecipient(channel: Snowflake, user: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func removeGroupRecipient(channel: Snowflake, user: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func leaveChannel(_ channel: Snowflake) async throws { throw MessageSearchError.notImplemented }
+    func leaveGroupDM(_ channel: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func invitePreview(code: String) async throws -> InvitePreview { throw MessageSearchError.notImplemented }
     func joinInvite(code: String) async throws -> JoinedGuild { throw MessageSearchError.notImplemented }
     func leaveGuild(_ guild: Snowflake) async throws { throw MessageSearchError.notImplemented }

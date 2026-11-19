@@ -570,7 +570,9 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         #if DEBUG
         if MockStress.enabled { return [PrivateChannel(id: MockStress.channelID, recipients: [], name: "Synthetic stress")] }
         #endif
-        return (world.dms + groupDMs).map { dmOverrides[$0.id] ?? $0 }
+        return (world.dms + groupDMs)
+            .filter { !leftDMs.contains($0.id) }
+            .map { dmOverrides[$0.id] ?? $0 }
     }
 
     public func members(guild: Snowflake) async throws -> [Member] {
@@ -863,6 +865,22 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     }
     public func leaveChannel(_ channel: Snowflake) async throws {
         try await delay()
+        groupDMs.removeAll { $0.id == channel }
+    }
+    /// Conversations this account has left. The seeded ones live in the immutable world, so
+    /// leaving is recorded here rather than by removing the row.
+    private var leftDMs: Set<Snowflake> = []
+
+    /// Leaving drops the conversation from this account's list without touching the other
+    /// recipients, which is what the recipients route does.
+    public func leaveGroupDM(_ channel: Snowflake) async throws {
+        try await delay()
+        guard channel != 0,
+              (world.dms + groupDMs).contains(where: { $0.id == channel }),
+              !leftDMs.contains(channel) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        leftDMs.insert(channel)
         groupDMs.removeAll { $0.id == channel }
     }
     public func invitePreview(code: String) async throws -> InvitePreview {

@@ -3773,10 +3773,27 @@ impl HttpClient {
     }
 
     /// Leave a group DM or close a one-to-one DM.
+    /// Delete a channel outright. For a group direct message this removes it for everyone
+    /// and only the owner may call it; use [`Self::leave_group_dm`] to leave instead.
     pub async fn leave_channel(&self, channel: u64) -> Result<(), Error> {
         validate_id(channel)?;
         let _: serde_json::Value = self
             .request("DELETE", format!("/channels/{channel}"), None)
+            .await?;
+        Ok(())
+    }
+
+    /// Leave a group direct message without deleting it for the other recipients. This is
+    /// the route Discord's own client uses; the channel-delete route above would remove the
+    /// conversation for everyone and is refused to a non-owner.
+    pub async fn leave_group_dm(&self, channel: u64) -> Result<(), Error> {
+        validate_id(channel)?;
+        let _: serde_json::Value = self
+            .request(
+                "DELETE",
+                format!("/channels/{channel}/recipients/@me"),
+                None,
+            )
             .await?;
         Ok(())
     }
@@ -8423,6 +8440,7 @@ mod protection_tests {
             response(204, json!(null), &[]),
             response(204, json!(null), &[]),
             response(204, json!(null), &[]),
+            response(204, json!(null), &[]),
         ]);
         let created = client.create_group_dm(1, &[2, 3]).await.unwrap();
         assert_eq!(created.kind, pc_model::ChannelType::GroupDm);
@@ -8434,6 +8452,7 @@ mod protection_tests {
         client.add_group_recipient(9, 4).await.unwrap();
         client.remove_group_recipient(9, 4).await.unwrap();
         client.leave_channel(9).await.unwrap();
+        client.leave_group_dm(9).await.unwrap();
         {
             let requests = fake.requests.lock().unwrap();
             assert_eq!(
@@ -8455,7 +8474,18 @@ mod protection_tests {
             assert_eq!(requests[3].1.method, "DELETE");
             assert_eq!(requests[4].1.method, "DELETE");
             assert_eq!(requests[4].1.url, "https://discord.com/api/v9/channels/9");
+            // Leaving is a different route from deleting: it removes only this recipient.
+            assert_eq!(requests[5].1.method, "DELETE");
+            assert_eq!(
+                requests[5].1.url,
+                "https://discord.com/api/v9/channels/9/recipients/@me"
+            );
+            assert_eq!(requests[5].1.body, None);
         }
+        assert!(matches!(
+            client.leave_group_dm(0).await,
+            Err(Error::InvalidId)
+        ));
         for (own, recipients) in [
             (1, vec![]),
             (1, vec![2]),

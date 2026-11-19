@@ -99,3 +99,42 @@ import PaneCordCore
         #expect(model.loadError != nil)
     }
 }
+
+/// Leaving a group DM must not go through the channel-delete route: that removes the
+/// conversation for every recipient and only the owner may call it.
+@MainActor @Suite struct GroupDMLeaveTests {
+    private func loadedModel() async throws -> AppModel {
+        let model = AppModel(service: MockDiscordClient(), persistsAppearance: false)
+        await model.bootstrap()
+        return model
+    }
+
+    @Test func leavingDropsTheConversationFromThisAccount() async throws {
+        let model = try await loadedModel()
+        let group = try #require(model.privateChannels.first { $0.isGroup })
+        let before = model.privateChannels.count
+
+        let left = await model.leaveConversation(group.id)
+        #expect(left)
+        #expect(model.privateChannels.count == before - 1)
+        #expect(model.privateChannels.contains { $0.id == group.id } == false)
+        #expect(model.loadError == nil)
+    }
+
+    @Test func leavingAnUnknownChannelFails() async throws {
+        let model = try await loadedModel()
+        let left = await model.leaveConversation(999)
+        #expect(!left)
+        #expect(model.loadError != nil)
+    }
+
+    @Test func theMockRefusesToLeaveAChannelItDoesNotHave() async throws {
+        let mock = MockDiscordClient()
+        await #expect(throws: DiscordServiceError.unknownChannel) {
+            try await mock.leaveGroupDM(0)
+        }
+        await #expect(throws: DiscordServiceError.unknownChannel) {
+            try await mock.leaveGroupDM(999)
+        }
+    }
+}

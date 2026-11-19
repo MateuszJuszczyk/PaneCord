@@ -2579,6 +2579,18 @@ impl PaneClient {
         Ok(())
     }
     /// Leave a group conversation or close a one-to-one DM.
+    /// Leave a group direct message without deleting it for the other recipients.
+    pub async fn leave_group_dm(&self, channel: u64) -> Result<(), CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.leave_group_dm(channel)
+                .await
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     pub async fn leave_channel(&self, channel: u64) -> Result<(), CoreError> {
         let epoch = self.navigation.snapshot().epoch;
         let rest = self.rest_client()?;

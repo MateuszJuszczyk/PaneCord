@@ -3597,8 +3597,11 @@ public final class AppModel {
     @discardableResult
     public func leaveConversation(_ channel: Snowflake) async -> Bool {
         do {
-            try await service.leaveChannel(channel)
+            try await service.leaveGroupDM(channel)
             if selectedChannelID == channel { selectedChannelID = nil }
+            // Drop the row locally first: the account projection may not have caught up, and
+            // a conversation this account has left must not stay in the list.
+            privateChannels.removeAll { $0.id == channel }
             await refreshAccount()
             return true
         } catch {

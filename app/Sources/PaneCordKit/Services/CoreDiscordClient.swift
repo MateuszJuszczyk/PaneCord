@@ -757,6 +757,10 @@ extension CoreDiscordClient {
         guard channel != 0 else { throw DiscordServiceError.unknownChannel }
         try await client.leaveChannel(channel: channel)
     }
+    public func leaveGroupDM(_ channel: Snowflake) async throws {
+        guard channel != 0 else { throw DiscordServiceError.unknownChannel }
+        try await client.leaveGroupDm(channel: channel)
+    }
     public func invitePreview(code: String) async throws -> InvitePreview {
         let value = try await client.invitePreview(code: code)
         return InvitePreview(
