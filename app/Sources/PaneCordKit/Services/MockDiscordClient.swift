@@ -29,6 +29,9 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     private var notesByUser: [Snowflake: String] = [:]
     /// Widget settings per guild, layered over the disabled default.
     private var widgetSettings: [Snowflake: GuildWidgetSettings] = [:]
+    /// Invites created in this session, keyed by channel.
+    private var invitesByChannel: [Snowflake: [ChannelInvite]] = [:]
+    private var inviteSequence: UInt64 = 0
     private var removedFriends: Set<Snowflake> = []
     private var groupDMs: [PrivateChannel] = []
     /// Mutations layered over the seeded direct messages, so a rename or a recipient change
@@ -421,6 +424,55 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
                            presenceCount: members.count,
                            channels: Array(channels),
                            members: Array(members))
+    }
+
+    public func createChannelInvite(channel: Snowflake, maxAge: Int, maxUses: Int, temporary: Bool, unique: Bool) async throws -> ChannelInvite {
+        try await delay()
+        guard channel != 0, maxAge >= 0, maxAge <= 604_800, maxUses >= 0, maxUses <= 100 else {
+            throw DiscordServiceError.unknownChannel
+        }
+        // `unique` asks for a fresh code even when an equivalent invite exists, which is
+        // what the mock always does because it never reuses a code.
+        inviteSequence += 1
+        let invite = ChannelInvite(code: "panecord\(inviteSequence)",
+                                   guildID: guildID(ofChannel: channel),
+                                   channelID: channel,
+                                   inviter: world.me,
+                                   uses: 0,
+                                   maxUses: maxUses,
+                                   maxAge: maxAge,
+                                   temporary: temporary,
+                                   createdAt: Date(),
+                                   expiresAt: maxAge > 0 ? Date().addingTimeInterval(TimeInterval(maxAge)) : nil)
+        invitesByChannel[channel, default: []].append(invite)
+        return invite
+    }
+    public func channelInvites(channel: Snowflake) async throws -> [ChannelInvite] {
+        try await delay()
+        guard channel != 0 else { throw DiscordServiceError.unknownChannel }
+        return invitesByChannel[channel] ?? []
+    }
+    public func guildInvites(guild: Snowflake) async throws -> [ChannelInvite] {
+        try await delay()
+        guard guild != 0 else { throw DiscordServiceError.unknownChannel }
+        return invitesByChannel
+            .filter { guildID(ofChannel: $0.key) == guild }
+            .values
+            .flatMap { $0 }
+            .sorted { $0.code < $1.code }
+    }
+    public func deleteInvite(code: String) async throws {
+        try await delay()
+        guard let channel = invitesByChannel.first(where: { $0.value.contains { $0.code == code } })?.key else {
+            throw DiscordServiceError.unknownChannel
+        }
+        invitesByChannel[channel]?.removeAll { $0.code == code }
+        if invitesByChannel[channel]?.isEmpty == true { invitesByChannel[channel] = nil }
+    }
+
+    /// The guild a channel belongs to, or nil for a private channel.
+    private func guildID(ofChannel channel: Snowflake) -> Snowflake? {
+        world.channels.first { $0.value.contains { $0.id == channel } }?.key
     }
 
     public func privateChannels() async throws -> [PrivateChannel] {

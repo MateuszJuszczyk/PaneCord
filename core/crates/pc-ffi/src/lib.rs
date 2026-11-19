@@ -17,6 +17,7 @@ mod messages;
 mod voice;
 pub use voice::{VoicePcmFrame, VoiceSnapshot, VoiceVideoState};
 mod forum_actions;
+mod invites;
 mod poll_actions;
 mod poll_refresh;
 mod prune;

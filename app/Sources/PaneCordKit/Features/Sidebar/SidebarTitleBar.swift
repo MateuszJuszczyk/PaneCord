@@ -81,6 +81,8 @@ private struct SidebarMoreMenu: View {
         case screening(Snowflake)
         case prune(Snowflake)
         case widget(Snowflake)
+        case invites(Snowflake)
+        case guildInvites(Snowflake)
         var id: String {
             switch self {
             case .group: "group"
@@ -101,6 +103,8 @@ private struct SidebarMoreMenu: View {
             case .screening(let id): "screening-\(id)"
             case .prune(let id): "prune-\(id)"
             case .widget(let id): "widget-\(id)"
+            case .invites(let id): "invites-\(id)"
+            case .guildInvites(let id): "guild-invites-\(id)"
             }
         }
     }
@@ -149,9 +153,9 @@ private struct SidebarMoreMenu: View {
                 Button(LocalizedString.string("sidebar.title.screening"), systemImage: "checkmark.shield") { sheet = .screening(id) }
                 Button(LocalizedString.string("sidebar.title.prune"), systemImage: "person.badge.minus") { sheet = .prune(id) }
                 Button(LocalizedString.string("sidebar.title.widget"), systemImage: "square.on.square") { sheet = .widget(id) }
-                // TODO(guild actions): invites, notification settings and leaving need core endpoints.
-                Button(LocalizedString.string("sidebar.title.invitePeople"), systemImage: "person.badge.plus") {}
-                    .disabled(true).help(LocalizedString.string("sidebar.title.notAvailableYet"))
+                // TODO(guild actions): notification settings still need a core endpoint.
+                Button(LocalizedString.string("sidebar.title.invitePeople"), systemImage: "person.badge.plus") { sheet = .invites(id) }
+                Button(LocalizedString.string("sidebar.title.invites"), systemImage: "link") { sheet = .guildInvites(id) }
                 Button(LocalizedString.string("sidebar.title.notificationSettings"), systemImage: "bell") {}
                     .disabled(true).help(LocalizedString.string("sidebar.title.notAvailableYet"))
                 Divider()
@@ -233,6 +237,10 @@ private struct SidebarMoreMenu: View {
                 GuildPruneSheet(guild: guild)
             case .widget(let guild):
                 GuildWidgetSheet(guild: guild)
+            case .invites(let guild):
+                InvitesView(channel: model.selectedChannelID, guild: guild)
+            case .guildInvites(let guild):
+                InvitesView(channel: nil, guild: guild)
             }
         }
     }

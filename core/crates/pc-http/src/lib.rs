@@ -1,4 +1,5 @@
 //! Authenticated Discord REST client over an injected transport.
+pub mod invites;
 pub mod poll_actions;
 pub mod prune;
 pub mod screening;

@@ -262,6 +262,39 @@ public actor CoreDiscordClient: DiscordClientService {
                                      avatarURL: $0.avatarUrl.flatMap(URL.init(string:)))
                     })
     }
+    public func createChannelInvite(channel: Snowflake, maxAge: Int, maxUses: Int, temporary: Bool, unique: Bool) async throws -> ChannelInvite {
+        guard channel != 0 else { throw DiscordServiceError.unknownChannel }
+        return Self.invite(try await client.createChannelInvite(
+            channel: channel,
+            maxAge: UInt32(clamping: maxAge),
+            maxUses: UInt32(clamping: maxUses),
+            temporary: temporary,
+            unique: unique))
+    }
+    public func channelInvites(channel: Snowflake) async throws -> [ChannelInvite] {
+        guard channel != 0 else { throw DiscordServiceError.unknownChannel }
+        return try await client.channelInvites(channel: channel).map(Self.invite)
+    }
+    public func guildInvites(guild: Snowflake) async throws -> [ChannelInvite] {
+        guard guild != 0 else { throw DiscordServiceError.unknownChannel }
+        return try await client.guildInvites(guild: guild).map(Self.invite)
+    }
+    public func deleteInvite(code: String) async throws {
+        guard !code.isEmpty else { throw DiscordServiceError.unknownChannel }
+        try await client.deleteInvite(code: code)
+    }
+    nonisolated static func invite(_ value: ChannelInviteView) -> ChannelInvite {
+        ChannelInvite(code: value.code,
+                      guildID: value.guildId,
+                      channelID: value.channelId,
+                      inviter: value.inviter.map(Self.user),
+                      uses: Int(clamping: value.uses),
+                      maxUses: Int(clamping: value.maxUses),
+                      maxAge: Int(clamping: value.maxAge),
+                      temporary: value.temporary,
+                      createdAt: value.createdAt.flatMap(Self.isoDate),
+                      expiresAt: value.expiresAt.flatMap(Self.isoDate))
+    }
     public func privateChannels() async throws -> [PrivateChannel] { Self.privateChannels(client.projectedPrivateChannels()) }
     nonisolated static func notificationSettings(_ value: ChannelNotificationSettingsView) -> ChannelNotificationSettings {
         ChannelNotificationSettings(known: value.known, messageNotifications: value.messageNotifications, muted: value.muted,

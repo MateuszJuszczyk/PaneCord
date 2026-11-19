@@ -158,6 +158,14 @@ public final class AppModel {
     public private(set) var widgetByGuild: [Snowflake: GuildWidget] = [:]
     /// The last widget failure, cleared by the next success.
     public private(set) var widgetError: String?
+    /// Invites per channel, as last read from the service.
+    public private(set) var invitesByChannel: [Snowflake: [ChannelInvite]] = [:]
+    /// Invites per guild, as last read from the service.
+    public private(set) var guildInvitesByGuild: [Snowflake: [ChannelInvite]] = [:]
+    /// The last invite failure, cleared by the next success.
+    public private(set) var inviteError: String?
+    /// Whether an invite read or mutation is in flight.
+    public private(set) var isLoadingInvites = false
     /// Application commands per guild, as last read from the service. A nil guild caches
     /// under zero, which is the key the composer uses outside a guild.
     private var applicationCommandsByGuild: [Snowflake: [ApplicationCommand]] = [:]
@@ -1097,6 +1105,82 @@ public final class AppModel {
         }
     }
 
+    /// Reads every invite that points at one channel and caches them. The sheet calls this
+    /// on every open, so an invite revoked elsewhere disappears.
+    public func loadChannelInvites(channel: Snowflake) async {
+        guard channel != 0 else {
+            inviteError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        isLoadingInvites = true
+        defer { isLoadingInvites = false }
+        do {
+            invitesByChannel[channel] = try await service.channelInvites(channel: channel)
+            inviteError = nil
+        } catch {
+            inviteError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// Reads every invite in one guild and caches them.
+    public func loadGuildInvites(guild: Snowflake) async {
+        guard guild != 0 else {
+            inviteError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        isLoadingInvites = true
+        defer { isLoadingInvites = false }
+        do {
+            guildInvitesByGuild[guild] = try await service.guildInvites(guild: guild)
+            inviteError = nil
+        } catch {
+            inviteError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// Creates one invite and folds it into the channel's cached list.
+    @discardableResult
+    public func createInvite(channel: Snowflake, maxAge: Int, maxUses: Int, temporary: Bool = false) async -> ChannelInvite? {
+        guard channel != 0 else {
+            inviteError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return nil
+        }
+        do {
+            let invite = try await service.createChannelInvite(channel: channel, maxAge: maxAge,
+                                                               maxUses: maxUses, temporary: temporary,
+                                                               unique: true)
+            invitesByChannel[channel, default: []].append(invite)
+            inviteError = nil
+            return invite
+        } catch {
+            inviteError = ServiceErrorMessage.text(error)
+            return nil
+        }
+    }
+
+    /// Revokes one invite and drops it from both caches.
+    @discardableResult
+    public func revokeInvite(_ code: String) async -> Bool {
+        guard !code.isEmpty else {
+            inviteError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return false
+        }
+        do {
+            try await service.deleteInvite(code: code)
+            for (channel, list) in invitesByChannel {
+                invitesByChannel[channel] = list.filter { $0.code != code }
+            }
+            for (guild, list) in guildInvitesByGuild {
+                guildInvitesByGuild[guild] = list.filter { $0.code != code }
+            }
+            inviteError = nil
+            return true
+        } catch {
+            inviteError = ServiceErrorMessage.text(error)
+            return false
+        }
+    }
+
     /// Reads one guild's widget settings and its public payload, and caches both. The
     /// sheet calls this on every open, so a change made elsewhere shows up.
     public func loadWidget(guild: Snowflake) async {
@@ -1745,6 +1829,9 @@ public final class AppModel {
         widgetSettingsByGuild = [:]
         widgetByGuild = [:]
         widgetError = nil
+        invitesByChannel = [:]
+        guildInvitesByGuild = [:]
+        inviteError = nil
         membersByGuild = [:]
         memberPresentation = nil
         channelReadGeneration += 1

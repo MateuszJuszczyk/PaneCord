@@ -23,6 +23,15 @@ public protocol DiscordClientService: Sendable {
     func modifyGuildWidget(guild: Snowflake, enabled: Bool, channel: Snowflake?) async throws -> GuildWidgetSettings
     /// The anonymous widget payload, which is what an embedded widget shows.
     func guildWidget(guild: Snowflake) async throws -> GuildWidget
+    /// Create one invite for a channel. `maxAge` is in seconds and `maxUses` is a count;
+    /// zero means never expires and unlimited respectively.
+    func createChannelInvite(channel: Snowflake, maxAge: Int, maxUses: Int, temporary: Bool, unique: Bool) async throws -> ChannelInvite
+    /// Every invite that points at one channel.
+    func channelInvites(channel: Snowflake) async throws -> [ChannelInvite]
+    /// Every invite in one guild.
+    func guildInvites(guild: Snowflake) async throws -> [ChannelInvite]
+    /// Revoke one invite by its code.
+    func deleteInvite(code: String) async throws
     func knownUsers(ids: [Snowflake]) async -> [User]
     func activate(channel: Snowflake?) async
     func currentUser() async throws -> User
@@ -455,6 +464,10 @@ public extension DiscordClientService {
     func guildWidgetSettings(guild: Snowflake) async throws -> GuildWidgetSettings { throw MessageSearchError.notImplemented }
     func modifyGuildWidget(guild: Snowflake, enabled: Bool, channel: Snowflake?) async throws -> GuildWidgetSettings { throw MessageSearchError.notImplemented }
     func guildWidget(guild: Snowflake) async throws -> GuildWidget { throw MessageSearchError.notImplemented }
+    func createChannelInvite(channel: Snowflake, maxAge: Int, maxUses: Int, temporary: Bool, unique: Bool) async throws -> ChannelInvite { throw MessageSearchError.notImplemented }
+    func channelInvites(channel: Snowflake) async throws -> [ChannelInvite] { throw MessageSearchError.notImplemented }
+    func guildInvites(guild: Snowflake) async throws -> [ChannelInvite] { throw MessageSearchError.notImplemented }
+    func deleteInvite(code: String) async throws { throw MessageSearchError.notImplemented }
 }
 
 public extension DiscordClientService {
