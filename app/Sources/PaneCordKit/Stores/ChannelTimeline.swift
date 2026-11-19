@@ -296,8 +296,10 @@ public final class ChannelTimeline {
         guard !isRetired, contextTarget == nil, !content.isEmpty || !files.isEmpty else { return false }
         var lease: UploadByteLease?
         if !files.isEmpty {
-            guard files.count <= 10, files.allSatisfy({ $0.data.count <= 8 * 1024 * 1024 }),
-                  files.reduce(0, { $0 + $1.data.count }) <= 9 * 1024 * 1024 else {
+            // A file over the one-shot multipart ceiling still goes through the staged upload,
+            // so the only local ceiling here is what the shared budget could ever hold.
+            guard files.count <= 10,
+                  files.allSatisfy({ $0.data.count <= MessageDraft.stagedFileLimit }) else {
                 lastError = "Attachments exceed the local upload limit."; return false
             }
             lease = uploadBudget.reserve(files.reduce(0) { $0 + $1.data.count })

@@ -447,7 +447,13 @@ public actor CoreDiscordClient: DiscordClientService {
         if draft.files.isEmpty {
             return Self.message(try await client.sendChatMessage(channel: channel, content: draft.content, nonce: draft.nonce, replyTo: draft.replyTo))
         }
-        return Self.message(try await client.sendChatMessageWithAttachments(channel: channel, content: draft.content, nonce: draft.nonce, replyTo: draft.replyTo, files: draft.files.map { UploadFile(filename: $0.filename, bytes: $0.data) }))
+        let files = draft.files.map { UploadFile(filename: $0.filename, bytes: $0.data) }
+        switch draft.uploadPath {
+        case .multipart:
+            return Self.message(try await client.sendChatMessageWithAttachments(channel: channel, content: draft.content, nonce: draft.nonce, replyTo: draft.replyTo, files: files))
+        case .staged:
+            return Self.message(try await client.sendChatMessageWithLargeAttachments(channel: channel, content: draft.content, nonce: draft.nonce, replyTo: draft.replyTo, files: files))
+        }
     }
     public func editMessage(channel: Snowflake, message: Snowflake, content: String) async throws -> Message {
         Self.message(try await client.editChatMessage(channel: channel, message: message, content: content))

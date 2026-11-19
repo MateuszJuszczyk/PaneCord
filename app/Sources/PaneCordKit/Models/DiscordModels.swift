@@ -1567,12 +1567,38 @@ public struct MessageUpload: Hashable, Sendable {
     public init(filename: String, data: Data) { self.filename = filename; self.data = data }
 }
 
+/// Which upload path a draft needs. The one-shot multipart request caps one file at 8 MB and
+/// the whole body at 10 MB; anything larger goes through the staged upload, where Discord hands
+/// out a storage address that accepts a bigger body.
+public enum MessageUploadPath: Equatable, Sendable {
+    case multipart
+    case staged
+}
+
 public struct MessageDraft: Hashable, Sendable {
+    /// The one-shot multipart ceiling for a single file.
+    public static let multipartFileLimit = 8 * 1024 * 1024
+    /// The one-shot multipart ceiling for the whole request body.
+    public static let multipartTotalLimit = 10 * 1024 * 1024
+    /// The largest single file the staged path accepts. The shared upload budget is the real
+    /// memory guard; this only rejects a file no budget could ever hold.
+    public static let stagedFileLimit = 32 * 1024 * 1024
+
     public var content: String
     public var nonce: String
     public var replyTo: Snowflake?
     public var files: [MessageUpload]
     public init(content: String, nonce: String, replyTo: Snowflake? = nil, files: [MessageUpload] = []) { self.content = content; self.nonce = nonce; self.replyTo = replyTo; self.files = files }
+
+    /// The path this draft has to take. A draft with no files needs neither.
+    public var uploadPath: MessageUploadPath {
+        let total = files.reduce(0) { $0 + $1.data.count }
+        if files.contains(where: { $0.data.count > Self.multipartFileLimit })
+            || total > Self.multipartTotalLimit {
+            return .staged
+        }
+        return .multipart
+    }
 }
 
 /// One channel permission overwrite: a role or a member, with the bits it grants and denies.

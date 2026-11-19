@@ -8,6 +8,7 @@ pub mod poll_actions;
 pub mod prune;
 pub mod screening;
 pub mod thread_actions;
+pub mod upload;
 pub mod voice_regions;
 pub mod widget;
 
@@ -109,6 +110,10 @@ pub enum Error {
     InvalidBulkAck,
     #[error("invalid badge display settings")]
     InvalidBadgeSettings,
+    #[error("invalid upload storage address")]
+    InvalidUploadUrl,
+    #[error("the upload storage host rejected the file")]
+    UploadRejected,
 }
 
 /// Local safety limits; Discord may enforce lower limits for a particular request.

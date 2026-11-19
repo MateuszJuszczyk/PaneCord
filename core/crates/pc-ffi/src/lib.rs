@@ -4484,6 +4484,59 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// Send attachments through the staged upload: ask Discord where to put each file, PUT
+    /// the bytes to that address, then send the message that names the stored files. This is
+    /// the path for files larger than the one-shot multipart ceiling.
+    pub async fn send_chat_message_with_large_attachments(
+        &self,
+        channel: u64,
+        content: String,
+        nonce: String,
+        reply_to: Option<u64>,
+        files: Vec<UploadFile>,
+    ) -> Result<MessageView, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        let navigation = self.navigation.clone();
+        let account = self.account.clone();
+        rt().spawn(async move {
+            let files: Vec<pc_http::UploadAttachment> = files
+                .into_iter()
+                .map(|file| pc_http::UploadAttachment {
+                    filename: file.filename,
+                    bytes: file.bytes,
+                })
+                .collect();
+            let staged = rest
+                .stage_attachments(channel, &files)
+                .await
+                .map_err(|error| rest_error(error, &changes))?;
+            let mut uploaded = Vec::with_capacity(staged.len());
+            for (staged, file) in staged.iter().zip(files.iter()) {
+                rest.upload_staged(staged, &file.bytes)
+                    .await
+                    .map_err(|error| rest_error(error, &changes))?;
+                uploaded.push(pc_http::upload::UploadedAttachment {
+                    id: staged.id,
+                    filename: file.filename.clone(),
+                    uploaded_filename: staged.upload_filename.clone(),
+                });
+            }
+            let message = rest
+                .send_message_with_uploaded_attachments(
+                    channel, content, nonce, reply_to, &uploaded,
+                )
+                .await
+                .map_err(|error| rest_error(error, &changes))?;
+            Ok(Projector {
+                navigation: &navigation,
+                account: &account,
+            }
+            .project(&message))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     pub async fn edit_chat_message(
         &self,
         channel: u64,
@@ -11697,6 +11750,79 @@ mod tests {
             http.requests.lock().unwrap()[1].url,
             "https://discord.com/api/v9/users/7/badges"
         );
+    }
+    /// Answers the three staged-upload requests in order: staging, the storage PUT, the send.
+    struct StagedUploadHttp {
+        requests: std::sync::Mutex<Vec<HttpRequest>>,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for StagedUploadHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            let staged = request.url.ends_with("/channels/5/attachments");
+            let storage = request
+                .url
+                .starts_with("https://discord-attachments-uploads-prd");
+            self.requests.lock().unwrap().push(request);
+            let body = if staged {
+                br#"{"attachments":[{"id":"0","upload_url":"https://discord-attachments-uploads-prd.storage.googleapis.com/a","upload_filename":"0/a.txt"}]}"#.to_vec()
+            } else if storage {
+                br#"{}"#.to_vec()
+            } else {
+                br#"{"id":"9","channel_id":"5","author":{"id":"1"},"timestamp":"2026-01-01T00:00:00Z"}"#.to_vec()
+            };
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body,
+            })
+        }
+    }
+    #[tokio::test]
+    async fn a_large_attachment_is_staged_uploaded_and_named() {
+        let http = Arc::new(StagedUploadHttp {
+            requests: std::sync::Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        let message = client
+            .send_chat_message_with_large_attachments(
+                5,
+                "hi".into(),
+                "n".into(),
+                None,
+                vec![UploadFile {
+                    filename: "a.txt".into(),
+                    bytes: b"bytes".to_vec(),
+                }],
+            )
+            .await
+            .unwrap();
+        assert_eq!(message.id, 9);
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(requests.len(), 3, "stage, upload, send");
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/channels/5/attachments"
+        );
+        assert_eq!(requests[1].method, "PUT");
+        assert_eq!(requests[1].body.as_deref(), Some(&b"bytes"[..]));
+        assert_eq!(
+            requests[2].url,
+            "https://discord.com/api/v9/channels/5/messages"
+        );
+        let body: serde_json::Value =
+            serde_json::from_slice(requests[2].body.as_deref().unwrap()).unwrap();
+        assert_eq!(body["attachments"][0]["uploaded_filename"], "0/a.txt");
     }
     struct RingHttp {
         requests: std::sync::Mutex<Vec<HttpRequest>>,
