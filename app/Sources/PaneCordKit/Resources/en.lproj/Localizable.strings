@@ -503,6 +503,16 @@
 "members.list.removeServerDeafen" = "Remove Server Deafen";
 "members.list.rolesMenu" = "Roles";
 "members.list.noAssignableRoles" = "No assignable roles";
+"members.list.startSelection" = "Select members";
+"members.list.endSelection" = "Finish selecting";
+"members.list.select" = "Select";
+"members.list.deselect" = "Deselect";
+"members.list.selectedCount" = "%lld selected";
+"members.list.bulkAddRole" = "Add role";
+"members.list.bulkRemoveRole" = "Remove role";
+"members.list.bulkClear" = "Clear";
+"members.list.bulkAllApplied" = "Role applied to %lld members.";
+"members.list.bulkPartial" = "Applied to %1$lld members; %2$lld were refused.";
 "members.list.kick" = "Kick Member";
 "members.list.ban" = "Ban Member";
 "members.list.nicknameTitle" = "Change Nickname";

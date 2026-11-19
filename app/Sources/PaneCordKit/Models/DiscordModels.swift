@@ -314,6 +314,24 @@ public struct Member: Identifiable, Hashable, Sendable {
     public var hoistRole: Role? { roles.first { $0.isHoisted } }
 }
 
+/// The outcome of applying one role to several members. Discord has no bulk role route, so
+/// the client issues one call per member and reports which ones failed rather than stopping
+/// at the first error.
+public struct BulkRoleResult: Equatable, Sendable {
+    /// The members the role was applied to.
+    public var succeeded: [Snowflake]
+    /// The members the service refused, in the order they were attempted.
+    public var failed: [Snowflake]
+    public init(succeeded: [Snowflake] = [], failed: [Snowflake] = []) {
+        self.succeeded = succeeded; self.failed = failed
+    }
+
+    /// Whether every member was updated.
+    public var isComplete: Bool { failed.isEmpty }
+    /// How many members were attempted.
+    public var attempted: Int { succeeded.count + failed.count }
+}
+
 public struct Guild: Identifiable, Hashable, Sendable {
     public let id: Snowflake
     public var name: String

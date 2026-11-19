@@ -814,6 +814,23 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         if let roles { member.roles = (self.roles(guild: guild) ?? []).filter { roles.contains($0.id) } }
         return member
     }
+    public func addGuildMemberRole(guild: Snowflake, user: Snowflake, role: Snowflake) async throws {
+        try await delay()
+        guard var member = world.members[guild]?.first(where: { $0.id == user }) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        guard let value = (roles(guild: guild) ?? []).first(where: { $0.id == role }) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        if !member.roles.contains(where: { $0.id == role }) { member.roles.append(value) }
+    }
+    public func removeGuildMemberRole(guild: Snowflake, user: Snowflake, role: Snowflake) async throws {
+        try await delay()
+        guard var member = world.members[guild]?.first(where: { $0.id == user }) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        member.roles.removeAll { $0.id == role }
+    }
     public func kickGuildMember(guild: Snowflake, user: Snowflake) async throws { try await delay() }
     public func timeoutGuildMember(guild: Snowflake, user: Snowflake, until: Date?) async throws -> Member {
         try await delay()

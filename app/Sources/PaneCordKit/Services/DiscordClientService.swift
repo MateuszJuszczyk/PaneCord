@@ -99,6 +99,10 @@ public protocol DiscordClientService: Sendable {
     func guildMember(guild: Snowflake, user: Snowflake) async throws -> Member?
     func searchGuildMembers(guild: Snowflake, query: String, limit: Int) async throws -> [Member]
     func modifyGuildMember(guild: Snowflake, user: Snowflake, nick: String?, clearNick: Bool, roles: [Snowflake]?) async throws -> Member
+    /// Add one role to one member without replacing their other roles.
+    func addGuildMemberRole(guild: Snowflake, user: Snowflake, role: Snowflake) async throws
+    /// Remove one role from one member, leaving their other roles alone.
+    func removeGuildMemberRole(guild: Snowflake, user: Snowflake, role: Snowflake) async throws
     func kickGuildMember(guild: Snowflake, user: Snowflake) async throws
     /// Time a member out until `until`, or clear the timeout with nil.
     func timeoutGuildMember(guild: Snowflake, user: Snowflake, until: Date?) async throws -> Member
@@ -516,6 +520,8 @@ public extension DiscordClientService {
     func guildMember(guild: Snowflake, user: Snowflake) async throws -> Member? { throw MessageSearchError.notImplemented }
     func searchGuildMembers(guild: Snowflake, query: String, limit: Int) async throws -> [Member] { throw MessageSearchError.notImplemented }
     func modifyGuildMember(guild: Snowflake, user: Snowflake, nick: String?, clearNick: Bool, roles: [Snowflake]?) async throws -> Member { throw MessageSearchError.notImplemented }
+    func addGuildMemberRole(guild: Snowflake, user: Snowflake, role: Snowflake) async throws { throw MessageSearchError.notImplemented }
+    func removeGuildMemberRole(guild: Snowflake, user: Snowflake, role: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func kickGuildMember(guild: Snowflake, user: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func timeoutGuildMember(guild: Snowflake, user: Snowflake, until: Date?) async throws -> Member { throw MessageSearchError.notImplemented }
     func banGuildMember(guild: Snowflake, user: Snowflake, deleteMessageSeconds: Int?) async throws { throw MessageSearchError.notImplemented }

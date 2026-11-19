@@ -3061,6 +3061,47 @@ impl HttpClient {
         .await
     }
 
+    /// Add one role to one member without replacing the rest of their roles. Discord's
+    /// dedicated route, so a concurrent edit elsewhere cannot be clobbered by a full list.
+    pub async fn add_guild_member_role(
+        &self,
+        guild: u64,
+        user: u64,
+        role: u64,
+    ) -> Result<(), Error> {
+        validate_id(guild)?;
+        validate_id(user)?;
+        validate_id(role)?;
+        let _: serde_json::Value = self
+            .request(
+                "PUT",
+                format!("/guilds/{guild}/members/{user}/roles/{role}"),
+                None,
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Remove one role from one member, leaving their other roles alone.
+    pub async fn remove_guild_member_role(
+        &self,
+        guild: u64,
+        user: u64,
+        role: u64,
+    ) -> Result<(), Error> {
+        validate_id(guild)?;
+        validate_id(user)?;
+        validate_id(role)?;
+        let _: serde_json::Value = self
+            .request(
+                "DELETE",
+                format!("/guilds/{guild}/members/{user}/roles/{role}"),
+                None,
+            )
+            .await?;
+        Ok(())
+    }
+
     /// Remove one member from a guild (kick).
     pub async fn kick_guild_member(&self, guild: u64, user: u64) -> Result<(), Error> {
         validate_id(guild)?;
@@ -7973,6 +8014,48 @@ mod protection_tests {
             client.ban_guild_member(5, 2, Some(604_801)).await,
             Err(Error::InvalidBanTimeout)
         ));
+    }
+
+    #[tokio::test]
+    async fn single_member_role_routes_use_the_expected_wire_contract() {
+        let (client, fake) = client(vec![
+            response(204, json!(null), &[]),
+            response(204, json!(null), &[]),
+        ]);
+        client.add_guild_member_role(5, 2, 7).await.unwrap();
+        client.remove_guild_member_role(5, 2, 7).await.unwrap();
+        {
+            let requests = fake.requests.lock().unwrap();
+            assert_eq!(requests[0].1.method, "PUT");
+            assert_eq!(
+                requests[0].1.url,
+                "https://discord.com/api/v9/guilds/5/members/2/roles/7"
+            );
+            assert!(
+                requests[0].1.body.is_none(),
+                "the dedicated route carries no body"
+            );
+            assert_eq!(requests[1].1.method, "DELETE");
+            assert_eq!(
+                requests[1].1.url,
+                "https://discord.com/api/v9/guilds/5/members/2/roles/7"
+            );
+        }
+        // Every id is validated before the path is built.
+        for (guild, user, role) in [(0, 2, 7), (5, 0, 7), (5, 2, 0)] {
+            assert!(matches!(
+                client.add_guild_member_role(guild, user, role).await,
+                Err(Error::InvalidId)
+            ));
+            assert!(matches!(
+                client.remove_guild_member_role(guild, user, role).await,
+                Err(Error::InvalidId)
+            ));
+        }
+        assert!(
+            fake.requests.lock().unwrap().len() == 2,
+            "rejected input never reaches the transport"
+        );
     }
 
     #[tokio::test]

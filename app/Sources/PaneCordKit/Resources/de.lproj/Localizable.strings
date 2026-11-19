@@ -503,6 +503,16 @@
 "members.list.removeServerDeafen" = "Serverseitige Taubschaltung aufheben";
 "members.list.rolesMenu" = "Rollen";
 "members.list.noAssignableRoles" = "Keine zuweisbaren Rollen";
+"members.list.startSelection" = "Mitglieder auswählen";
+"members.list.endSelection" = "Auswahl beenden";
+"members.list.select" = "Auswählen";
+"members.list.deselect" = "Abwählen";
+"members.list.selectedCount" = "%lld ausgewählt";
+"members.list.bulkAddRole" = "Rolle hinzufügen";
+"members.list.bulkRemoveRole" = "Rolle entfernen";
+"members.list.bulkClear" = "Leeren";
+"members.list.bulkAllApplied" = "Rolle auf %lld Mitglieder angewendet.";
+"members.list.bulkPartial" = "Auf %1$lld Mitglieder angewendet; %2$lld wurden abgelehnt.";
 "members.list.kick" = "Mitglied kicken";
 "members.list.ban" = "Mitglied bannen";
 "members.list.nicknameTitle" = "Spitznamen ändern";

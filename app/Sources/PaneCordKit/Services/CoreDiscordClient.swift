@@ -753,6 +753,14 @@ extension CoreDiscordClient {
         }
         return member
     }
+    public func addGuildMemberRole(guild: Snowflake, user: Snowflake, role: Snowflake) async throws {
+        guard guild != 0, user != 0, role != 0 else { throw DiscordServiceError.unknownChannel }
+        try await client.addGuildMemberRole(guild: guild, user: user, role: role)
+    }
+    public func removeGuildMemberRole(guild: Snowflake, user: Snowflake, role: Snowflake) async throws {
+        guard guild != 0, user != 0, role != 0 else { throw DiscordServiceError.unknownChannel }
+        try await client.removeGuildMemberRole(guild: guild, user: user, role: role)
+    }
     public func kickGuildMember(guild: Snowflake, user: Snowflake) async throws {
         guard guild != 0, user != 0 else { throw DiscordServiceError.unknownChannel }
         try await client.kickGuildMember(guild: guild, user: user)

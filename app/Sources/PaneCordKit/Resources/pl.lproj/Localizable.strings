@@ -484,6 +484,16 @@
 "members.list.removeServerDeafen" = "Usuń ogłuszenie na serwerze";
 "members.list.rolesMenu" = "Role";
 "members.list.noAssignableRoles" = "Brak ról do przypisania";
+"members.list.startSelection" = "Wybierz osoby";
+"members.list.endSelection" = "Zakończ wybieranie";
+"members.list.select" = "Wybierz";
+"members.list.deselect" = "Odznacz";
+"members.list.selectedCount" = "Wybrano: %lld";
+"members.list.bulkAddRole" = "Dodaj rolę";
+"members.list.bulkRemoveRole" = "Usuń rolę";
+"members.list.bulkClear" = "Wyczyść";
+"members.list.bulkAllApplied" = "Rolę dodano lub usunięto u %lld osób.";
+"members.list.bulkPartial" = "Udało się u %1$lld osób; %2$lld odrzucono.";
 "members.list.kick" = "Wyrzuć członka";
 "members.list.ban" = "Zbanuj członka";
 "members.list.nicknameTitle" = "Zmień pseudonim";

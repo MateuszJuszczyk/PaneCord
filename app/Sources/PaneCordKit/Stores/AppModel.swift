@@ -2753,6 +2753,74 @@ public final class AppModel {
         }
     }
 
+    /// Adds one role to one member through the dedicated route, so the member's other roles
+    /// are untouched and a concurrent edit elsewhere cannot be clobbered.
+    @discardableResult
+    public func addRole(_ role: Role, to member: Member) async -> Bool {
+        await applyRoleChange(role, to: member, adding: true)
+    }
+
+    /// Removes one role from one member, leaving their other roles alone.
+    @discardableResult
+    public func removeRole(_ role: Role, from member: Member) async -> Bool {
+        await applyRoleChange(role, to: member, adding: false)
+    }
+
+    /// Applies one role to several members. Discord has no bulk route, so this issues one
+    /// call per member and keeps going after a failure, reporting which members were refused.
+    @discardableResult
+    public func applyRole(_ role: Role, to members: [Member], adding: Bool) async -> BulkRoleResult {
+        var result = BulkRoleResult()
+        for member in members {
+            if await applyRoleChange(role, to: member, adding: adding) {
+                result.succeeded.append(member.id)
+            } else {
+                result.failed.append(member.id)
+            }
+        }
+        return result
+    }
+
+    private func applyRoleChange(_ role: Role, to member: Member, adding: Bool) async -> Bool {
+        guard case .guild(let guild) = scope, member.id != 0, role.id != 0 else { return false }
+        do {
+            if adding {
+                try await service.addGuildMemberRole(guild: guild, user: member.id, role: role.id)
+            } else {
+                try await service.removeGuildMemberRole(guild: guild, user: member.id, role: role.id)
+            }
+            foldRole(role, into: member.id, guild: guild, adding: adding)
+            return true
+        } catch {
+            memberLoadError = ServiceErrorMessage.text(error)
+            return false
+        }
+    }
+
+    /// The role routes answer with no body, so the local member cache is updated here rather
+    /// than from a response.
+    private func foldRole(_ role: Role, into user: Snowflake, guild: Snowflake, adding: Bool) {
+        func updated(_ member: Member) -> Member {
+            var member = member
+            if adding {
+                if !member.roles.contains(where: { $0.id == role.id }) { member.roles.append(role) }
+            } else {
+                member.roles.removeAll { $0.id == role.id }
+            }
+            member.roles.sort { $0.position > $1.position }
+            return member
+        }
+        if var members = membersByGuild[guild], let index = members.firstIndex(where: { $0.id == user }) {
+            members[index] = updated(members[index])
+            membersByGuild[guild] = members
+        }
+        if var presentation = memberPresentation,
+           let index = presentation.members.firstIndex(where: { $0.id == user }) {
+            presentation.members[index] = updated(presentation.members[index])
+            memberPresentation = presentation
+        }
+    }
+
     @discardableResult
     public func kickMember(_ member: Member) async -> Bool {
         guard case .guild(let guild) = scope, member.id != 0, member.id != currentUser?.id else { return false }

@@ -2732,6 +2732,40 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// Add one role to one member, leaving their other roles alone.
+    pub async fn add_guild_member_role(
+        &self,
+        guild: u64,
+        user: u64,
+        role: u64,
+    ) -> Result<(), CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.add_guild_member_role(guild, user, role)
+                .await
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Remove one role from one member, leaving their other roles alone.
+    pub async fn remove_guild_member_role(
+        &self,
+        guild: u64,
+        user: u64,
+        role: u64,
+    ) -> Result<(), CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.remove_guild_member_role(guild, user, role)
+                .await
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     /// Ban one user from a guild.
     pub async fn ban_guild_member(
         &self,
@@ -11565,6 +11599,72 @@ mod tests {
             );
         }
         assert!(http.requests.lock().unwrap().is_empty());
+    }
+
+    struct MemberRoleHttp {
+        requests: std::sync::Mutex<Vec<HttpRequest>>,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for MemberRoleHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            self.requests.lock().unwrap().push(request);
+            Ok(HttpResponse {
+                status: 204,
+                headers: vec![],
+                body: vec![],
+            })
+        }
+    }
+    fn member_role_client() -> (Arc<PaneClient>, Arc<MemberRoleHttp>) {
+        let http = Arc::new(MemberRoleHttp {
+            requests: std::sync::Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        (client, http)
+    }
+
+    #[tokio::test]
+    async fn single_member_role_routes_reach_the_dedicated_paths() {
+        let (client, http) = member_role_client();
+        client.add_guild_member_role(5, 2, 7).await.unwrap();
+        client.remove_guild_member_role(5, 2, 7).await.unwrap();
+        {
+            let sent = http.requests.lock().unwrap();
+            assert_eq!(sent.len(), 2);
+            assert_eq!(sent[0].method, "PUT");
+            assert_eq!(
+                sent[0].url,
+                "https://discord.com/api/v9/guilds/5/members/2/roles/7"
+            );
+            assert_eq!(sent[1].method, "DELETE");
+            assert_eq!(
+                sent[1].url,
+                "https://discord.com/api/v9/guilds/5/members/2/roles/7"
+            );
+        }
+        // A zero id is rejected before the transport, on both directions.
+        for (guild, user, role) in [(0, 2, 7), (5, 0, 7), (5, 2, 0)] {
+            assert!(matches!(
+                client.add_guild_member_role(guild, user, role).await,
+                Err(CoreError::InvalidState { .. })
+            ));
+            assert!(matches!(
+                client.remove_guild_member_role(guild, user, role).await,
+                Err(CoreError::InvalidState { .. })
+            ));
+        }
+        assert_eq!(http.requests.lock().unwrap().len(), 2);
     }
 
     const GUILD_TEMPLATE: &str = r#"{"code":"hgM48av5Q69A","name":"Friends & Family","description":"A cozy server","usage_count":49605,"creator_id":"132837293881950208","created_at":"2020-04-02T21:10:38+00:00","source_guild_id":"197038834917228544","is_dirty":false,"serialized_source_guild":{"name":"Friends & Family","roles":[{"id":"1","name":"@everyone"}],"channels":[{"id":"2","name":"general","type":0}]}}"#;

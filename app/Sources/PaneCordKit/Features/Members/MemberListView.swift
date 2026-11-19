@@ -6,6 +6,10 @@ struct MemberListView: View {
     @State private var results: [Member]?
     @State private var searching = false
     @State private var searchTask: Task<Void, Never>?
+    @State private var selecting = false
+    @State private var selection: Set<Snowflake> = []
+    @State private var bulkResult: BulkRoleResult?
+    @State private var applyingRole = false
 
     var body: some View {
         let members = results ?? model.currentMembers
@@ -22,12 +26,25 @@ struct MemberListView: View {
                         .buttonStyle(.plain).foregroundStyle(.secondary)
                         .accessibilityLabel(LocalizedString.string("members.list.clearSearch"))
                 }
+                if canSelect {
+                    Button {
+                        selecting.toggle()
+                        if !selecting { selection = []; bulkResult = nil }
+                    } label: {
+                        Image(systemName: selecting ? "checkmark.circle.fill" : "checkmark.circle")
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(selecting ? Color.accentColor : .secondary)
+                    .help(LocalizedString.string(selecting ? "members.list.endSelection" : "members.list.startSelection"))
+                    .accessibilityLabel(LocalizedString.string(selecting ? "members.list.endSelection" : "members.list.startSelection"))
+                }
             }
             .padding(.horizontal, 10)
             .frame(height: 28)
             .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(.primary.opacity(0.06)))
             .padding(.horizontal, 8)
             .padding(.vertical, 8)
+            if selecting { bulkBar }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 1, pinnedViews: []) {
                     if let error = model.memberLoadError {
@@ -58,7 +75,12 @@ struct MemberListView: View {
                             .padding(.horizontal, 10)
                             .padding(.top, 16)
                             .padding(.bottom, 4)
-                        ForEach(section.members) { member in MemberRow(member: member, offline: section.isOffline) }
+                        ForEach(section.members) { member in
+                            MemberRow(member: member, offline: section.isOffline,
+                                      selecting: selecting,
+                                      isSelected: selection.contains(member.id),
+                                      onToggleSelection: { toggle(member) })
+                        }
                     }
                 }
                 .padding(.horizontal, 8)
@@ -70,6 +92,83 @@ struct MemberListView: View {
         .onDisappear { searchTask?.cancel() }
         // The inspector container (RootView) draws the `.panel` veil once for both this list and
         // the search panel, so crossfading them never doubles or dips the veil.
+    }
+
+    /// Selection is only offered where the account can actually change a member's roles.
+    private var canSelect: Bool {
+        guard case .guild(let guild) = model.scope else { return false }
+        return !model.assignableRoles(guild: guild).isEmpty
+    }
+
+    private var selectedMembers: [Member] {
+        let members = results ?? model.currentMembers
+        return members.filter { selection.contains($0.id) }
+    }
+
+    /// One role applied to every selected member. Discord has no bulk route, so the model
+    /// issues one call per member and reports the refusals.
+    private var bulkBar: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text(LocalizedString.string("members.list.selectedCount", selection.count))
+                    .font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                if applyingRole { ProgressView().controlSize(.mini) }
+                Menu(LocalizedString.string("members.list.bulkAddRole")) {
+                    roleButtons(adding: true)
+                }
+                .controlSize(.small)
+                .disabled(selection.isEmpty || applyingRole)
+                Menu(LocalizedString.string("members.list.bulkRemoveRole")) {
+                    roleButtons(adding: false)
+                }
+                .controlSize(.small)
+                .disabled(selection.isEmpty || applyingRole)
+                Button(LocalizedString.string("members.list.bulkClear")) { selection = [] }
+                    .controlSize(.small)
+                    .disabled(selection.isEmpty)
+            }
+            if let bulkResult {
+                Text(bulkResult.isComplete
+                     ? LocalizedString.string("members.list.bulkAllApplied", bulkResult.succeeded.count)
+                     : LocalizedString.string("members.list.bulkPartial", bulkResult.succeeded.count, bulkResult.failed.count))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.bottom, 8)
+    }
+
+    @ViewBuilder
+    private func roleButtons(adding: Bool) -> some View {
+        if case .guild(let guild) = model.scope {
+            let roles = model.assignableRoles(guild: guild)
+            if roles.isEmpty {
+                Button(LocalizedString.string("members.list.noAssignableRoles")) {}.disabled(true)
+            } else {
+                ForEach(roles) { role in
+                    Button(role.name) { apply(role, adding: adding) }
+                }
+            }
+        }
+    }
+
+    private func toggle(_ member: Member) {
+        if selection.contains(member.id) { selection.remove(member.id) } else { selection.insert(member.id) }
+        bulkResult = nil
+    }
+
+    private func apply(_ role: Role, adding: Bool) {
+        let members = selectedMembers
+        guard !members.isEmpty else { return }
+        applyingRole = true
+        Task {
+            let result = await model.applyRole(role, to: members, adding: adding)
+            applyingRole = false
+            bulkResult = result
+            // A member the service refused stays selected so the failure is visible.
+            selection = Set(result.failed)
+        }
     }
 
     private func scheduleSearch(_ value: String) {
@@ -122,6 +221,9 @@ private struct MemberRow: View {
     @Environment(AppModel.self) private var model
     var member: Member
     var offline: Bool
+    var selecting: Bool = false
+    var isSelected: Bool = false
+    var onToggleSelection: () -> Void = {}
     @State private var hovering = false
     @State private var renaming = false
     @State private var nickname = ""
@@ -133,6 +235,12 @@ private struct MemberRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
+            if selecting {
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 13))
+                    .foregroundStyle(isSelected ? Color.accentColor : .secondary)
+                    .accessibilityHidden(true)
+            }
             UserProfileButton(user: member.user, member: member, size: LayoutMetrics.sidebarAvatar,
                               showsStatus: !offline, statusRing: .clear,
                               loadProfile: { await model.loadProfile(user: member.user.id) },
@@ -183,10 +291,16 @@ private struct MemberRow: View {
         .opacity(offline && !hovering ? 0.7 : 1)
         .padding(.horizontal, 8)
         .frame(height: LayoutMetrics.sidebarRow)
-        .background(RoundedRectangle(cornerRadius: LayoutMetrics.rowRadius, style: .continuous).fill(.primary.opacity(hovering ? 0.06 : 0)))
+        .background(RoundedRectangle(cornerRadius: LayoutMetrics.rowRadius, style: .continuous)
+            .fill(.primary.opacity(isSelected ? 0.10 : (hovering ? 0.06 : 0))))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
+        .onTapGesture { if selecting { onToggleSelection() } }
         .contextMenu {
+            if selecting {
+                Button(LocalizedString.string(isSelected ? "members.list.deselect" : "members.list.select"),
+                       systemImage: isSelected ? "circle" : "checkmark.circle") { onToggleSelection() }
+            } else {
             Button(LocalizedString.string("members.list.changeNickname"), systemImage: "pencil") {
                 nickname = member.nickname ?? ""
                 renaming = true
@@ -240,6 +354,7 @@ private struct MemberRow: View {
                 confirmingBan = true
             }
             .disabled(member.id == model.currentUser?.id)
+            }
         }
         .sheet(isPresented: $renaming) {
             VStack(alignment: .leading, spacing: 12) {
