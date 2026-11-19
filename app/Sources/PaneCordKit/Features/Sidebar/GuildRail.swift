@@ -4,9 +4,9 @@ import SwiftUI
 /// glass over the behind-window material), so its items are plain neutral fills, not glass.
 struct GuildRail: View {
     @Environment(AppModel.self) private var model
-    @State private var joiningServer = false
 
     var body: some View {
+        @Bindable var model = model
         ScrollView(.vertical, showsIndicators: false) {
             VStack(spacing: 8) {
                 RailItem(isSelected: model.scope == .home, hasUnread: model.privateChannels.contains { $0.hasUnread },
@@ -32,7 +32,7 @@ struct GuildRail: View {
                 }
 
                 RailItem(isSelected: false, hasUnread: false, mentions: 0, id: "add", help: "Add a Server") {
-                    joiningServer = true
+                    model.presentJoinServer()
                 } icon: { _ in
                     Circle().fill(.primary.opacity(0.07))
                         .overlay { Image(systemName: "plus").font(.system(size: 17, weight: .semibold)).foregroundStyle(.primary.opacity(0.75)) }
@@ -42,7 +42,9 @@ struct GuildRail: View {
             .frame(maxWidth: .infinity)
         }
         .frame(width: LayoutMetrics.railWidth)
-        .sheet(isPresented: $joiningServer) { JoinServerView() }
+        .sheet(isPresented: $model.isJoinServerPresented) {
+            JoinServerView(initialCode: model.pendingInviteCode)
+        }
     }
 }
 

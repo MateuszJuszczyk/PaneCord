@@ -4,11 +4,16 @@ import SwiftUI
 struct JoinServerView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    @State private var input = ""
+    @State private var input: String
     @State private var preview: InvitePreview?
     @State private var isResolving = false
     @State private var isJoining = false
     @State private var error: String?
+
+    /// A code a deep link supplied seeds the field, so the sheet opens ready to look it up.
+    init(initialCode: String? = nil) {
+        _input = State(initialValue: initialCode ?? "")
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {

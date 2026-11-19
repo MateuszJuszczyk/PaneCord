@@ -53,6 +53,10 @@ public final class AppModel {
     /// The last deep link that named something this account cannot open, cleared by the next
     /// selection or by dismissing the banner.
     public private(set) var deepLinkError: String?
+    /// Whether the join sheet is open. A deep link and the rail's own button both drive it.
+    public var isJoinServerPresented = false
+    /// The invite code the join sheet starts with, when a link supplied one.
+    public private(set) var pendingInviteCode: String?
     public private(set) var isBootstrapping = false
     public private(set) var currentUser: User?
     public private(set) var guildNodes: [GuildNode] = []
@@ -2787,17 +2791,39 @@ public final class AppModel {
             await select(channel: channel)
             guard selectedChannelID == channel else { deepLinkError = Self.unavailableLink; return }
             if let message { await timeline(for: channel).jump(to: message) }
-        case .directMessage(let user):
+        case .directMessageChannel(let channel, let message):
+            guard privateChannels.contains(where: { $0.id == channel }) else {
+                deepLinkError = Self.unavailableLink
+                return
+            }
+            await open(channel: channel)
+            guard selectedChannelID == channel else { deepLinkError = Self.unavailableLink; return }
+            if let message { await timeline(for: channel).jump(to: message) }
+        case .user(let user):
             guard let dm = privateChannels.first(where: { $0.recipients.contains { $0.id == user } }) else {
                 deepLinkError = Self.unavailableLink
                 return
             }
             await open(channel: dm.id)
             guard selectedChannelID == dm.id else { deepLinkError = Self.unavailableLink; return }
+        case .guild(let guild):
+            guard self.guild(guild) != nil else { deepLinkError = Self.unavailableLink; return }
+            await select(scope: .guild(guild))
+            guard scope == .guild(guild) else { deepLinkError = Self.unavailableLink; return }
+        case .invite(let code):
+            // Joining is an explicit step, so the link only opens the sheet with the code.
+            presentJoinServer(code: code)
         }
     }
 
     public func dismissDeepLinkError() { deepLinkError = nil }
+
+    /// Opens the join sheet, optionally with a code already filled in. A deep link uses this
+    /// so an invite opens the same sheet the rail's own button does.
+    public func presentJoinServer(code: String? = nil) {
+        pendingInviteCode = code
+        isJoinServerPresented = true
+    }
 
     private static let unavailableLink = LocalizedString.string("deeplink.unavailable")
 

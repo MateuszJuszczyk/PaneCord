@@ -10507,6 +10507,43 @@ mod tests {
         )));
         (client, http)
     }
+    #[test]
+    fn a_discord_link_projects_every_kind() {
+        let channel = parse_discord_link("https://discord.com/channels/5/7/9".into()).unwrap();
+        assert_eq!(channel.kind, DiscordLinkKind::Channel);
+        assert_eq!(channel.guild, Some(5));
+        assert_eq!(channel.channel, Some(7));
+        assert_eq!(channel.message, Some(9));
+        assert_eq!(channel.user, None);
+        assert_eq!(channel.invite, None);
+
+        let dm = parse_discord_link("discord://-/channels/@me/7".into()).unwrap();
+        assert_eq!(dm.kind, DiscordLinkKind::DirectMessage);
+        assert_eq!(dm.guild, None);
+        assert_eq!(dm.channel, Some(7));
+        assert_eq!(dm.message, None);
+
+        let user = parse_discord_link("https://discord.com/users/5".into()).unwrap();
+        assert_eq!(user.kind, DiscordLinkKind::User);
+        assert_eq!(user.user, Some(5));
+        assert_eq!(user.channel, None);
+
+        let guild = parse_discord_link("https://discord.com/channels/5".into()).unwrap();
+        assert_eq!(guild.kind, DiscordLinkKind::Guild);
+        assert_eq!(guild.guild, Some(5));
+        assert_eq!(guild.channel, None);
+
+        let invite = parse_discord_link("https://discord.gg/abc".into()).unwrap();
+        assert_eq!(invite.kind, DiscordLinkKind::Invite);
+        assert_eq!(invite.invite.as_deref(), Some("abc"));
+        assert_eq!(invite.guild, None);
+
+        assert_eq!(
+            parse_discord_link("https://example.com/channels/5/7".into()),
+            None
+        );
+        assert_eq!(parse_discord_link(String::new()), None);
+    }
     #[tokio::test]
     async fn audit_log_filters_reach_the_wire_through_the_bridge() {
         let (client, http) = audit_log_client();
@@ -12202,6 +12239,74 @@ pub enum SystemEvent {
     WillSleep,
     NetworkChanged,
     AppActive,
+}
+
+/// The kind of destination a Discord link names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum DiscordLinkKind {
+    Channel,
+    DirectMessage,
+    User,
+    Guild,
+    Invite,
+}
+/// A Discord link resolved to the values it names. Only the fields the kind uses are set.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct DiscordLinkView {
+    pub kind: DiscordLinkKind,
+    pub guild: Option<u64>,
+    pub channel: Option<u64>,
+    pub message: Option<u64>,
+    pub user: Option<u64>,
+    pub invite: Option<String>,
+}
+impl From<pc_model::links::LinkTarget> for DiscordLinkView {
+    fn from(target: pc_model::links::LinkTarget) -> Self {
+        let mut view = Self {
+            kind: DiscordLinkKind::Channel,
+            guild: None,
+            channel: None,
+            message: None,
+            user: None,
+            invite: None,
+        };
+        match target {
+            pc_model::links::LinkTarget::Channel {
+                guild,
+                channel,
+                message,
+            } => {
+                view.kind = DiscordLinkKind::Channel;
+                view.guild = Some(guild);
+                view.channel = Some(channel);
+                view.message = message;
+            }
+            pc_model::links::LinkTarget::DirectMessage { channel, message } => {
+                view.kind = DiscordLinkKind::DirectMessage;
+                view.channel = Some(channel);
+                view.message = message;
+            }
+            pc_model::links::LinkTarget::User { user } => {
+                view.kind = DiscordLinkKind::User;
+                view.user = Some(user);
+            }
+            pc_model::links::LinkTarget::Guild { guild } => {
+                view.kind = DiscordLinkKind::Guild;
+                view.guild = Some(guild);
+            }
+            pc_model::links::LinkTarget::Invite { code } => {
+                view.kind = DiscordLinkKind::Invite;
+                view.invite = Some(code);
+            }
+        }
+        view
+    }
+}
+
+/// Resolve a Discord link. `None` means the string is not a link this client can open.
+#[uniffi::export]
+pub fn parse_discord_link(url: String) -> Option<DiscordLinkView> {
+    pc_model::links::parse_link(&url).map(Into::into)
 }
 
 #[uniffi::export]

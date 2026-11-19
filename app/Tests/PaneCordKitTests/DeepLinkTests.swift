@@ -52,19 +52,38 @@ private func link(_ text: String) -> DeepLink? {
     #expect(link("https://discord.com/channels/100/101/900") == .channel(guild: 100, channel: 101, message: 900))
     // A trailing slash is the same path.
     #expect(link("https://discord.com/channels/100/101/") == .channel(guild: 100, channel: 101, message: nil))
-    #expect(link("discord://-/users/400") == .directMessage(user: 400))
+    // The app scheme with a web host, the beta and canary hosts and the legacy host all work.
+    #expect(link("discord://discord.com/channels/100/101") == .channel(guild: 100, channel: 101, message: nil))
+    #expect(link("https://ptb.discord.com/channels/100/101") == .channel(guild: 100, channel: 101, message: nil))
+    #expect(link("https://canary.discord.com/channels/100/101") == .channel(guild: 100, channel: 101, message: nil))
+    #expect(link("https://discordapp.com/channels/100/101") == .channel(guild: 100, channel: 101, message: nil))
+    // A query or a fragment never changes the destination.
+    #expect(link("https://discord.com/channels/100/101?foo=bar") == .channel(guild: 100, channel: 101, message: nil))
+}
+
+@Test func deepLinkAcceptsTheOtherKinds() {
+    #expect(link("discord://-/users/400") == .user(400))
+    #expect(link("https://discord.com/users/400") == .user(400))
+    #expect(link("discord://-/channels/@me/300") == .directMessageChannel(channel: 300, message: nil))
+    #expect(link("https://discord.com/channels/@me/300/900") == .directMessageChannel(channel: 300, message: 900))
+    #expect(link("discord://-/channels/100") == .guild(100))
+    #expect(link("https://discord.com/channels/100") == .guild(100))
+    #expect(link("https://discord.gg/abc-1_2") == .invite(code: "abc-1_2"))
+    #expect(link("https://discord.com/invite/abc") == .invite(code: "abc"))
+    #expect(link("discord://-/invite/abc") == .invite(code: "abc"))
 }
 
 @Test func deepLinkRejectsEverythingElse() {
     // Wrong scheme or host.
-    #expect(link("https://discordapp.com/channels/100/101") == nil)
     #expect(link("https://example.com/channels/100/101") == nil)
+    #expect(link("https://notdiscord.com/channels/100/101") == nil)
+    #expect(link("https://discord.com.evil.example/channels/100/101") == nil)
     #expect(link("http://discord.com/channels/100/101") == nil)
-    #expect(link("discord://discord.com/channels/100/101") == nil)
+    #expect(link("http://discord.gg/abc") == nil)
     #expect(link("slack://-/channels/100/101") == nil)
     // Non-numeric and zero ids.
     #expect(link("discord://-/channels/100/@me") == nil)
-    #expect(link("https://discord.com/channels/@me/101") == nil)
+    #expect(link("https://discord.com/channels/@me") == nil)
     #expect(link("discord://-/channels/100/101/abc") == nil)
     #expect(link("discord://-/channels/0/101") == nil)
     #expect(link("discord://-/channels/100/0") == nil)
@@ -74,13 +93,14 @@ private func link(_ text: String) -> DeepLink? {
     #expect(link("discord://-/channels/+100/101") == nil)
     #expect(link("discord://-/users/-400") == nil)
     // Missing or extra path segments.
-    #expect(link("discord://-/channels/100") == nil)
     #expect(link("discord://-/channels/100/101/900/extra") == nil)
     #expect(link("discord://-/users") == nil)
     #expect(link("discord://-/users/400/extra") == nil)
     #expect(link("discord://-/") == nil)
     #expect(link("https://discord.com/") == nil)
-    #expect(link("discord://-/invite/abc") == nil)
+    // A bare path on a host that is not the short invite host is not an invite.
+    #expect(link("https://discord.com/abc") == nil)
+    #expect(link("https://discord.gg/abc/def") == nil)
 }
 
 @Suite @MainActor struct DeepLinkNavigationTests {
@@ -142,13 +162,53 @@ private func link(_ text: String) -> DeepLink? {
         let model = AppModel(service: service, persistsAppearance: false)
         await model.bootstrap()
 
-        await model.open(link: .directMessage(user: DeepLinkFixture.user))
+        await model.open(link: .user(DeepLinkFixture.user))
         #expect(model.scope == .home)
         #expect(model.selectedChannelID == DeepLinkFixture.dm)
         #expect(model.deepLinkError == nil)
 
-        await model.open(link: .directMessage(user: 777))
+        await model.open(link: .user(777))
         #expect(model.deepLinkError != nil)
+    }
+
+    @Test func linkToADirectMessageChannelOpensIt() async {
+        let service = DeepLinkFixture()
+        let model = AppModel(service: service, persistsAppearance: false)
+        await model.bootstrap()
+
+        await model.open(link: .directMessageChannel(channel: DeepLinkFixture.dm, message: nil))
+        #expect(model.scope == .home)
+        #expect(model.selectedChannelID == DeepLinkFixture.dm)
+        #expect(model.deepLinkError == nil)
+
+        await model.open(link: .directMessageChannel(channel: 999, message: nil))
+        #expect(model.deepLinkError != nil)
+    }
+
+    @Test func linkToAGuildSelectsIt() async {
+        let service = DeepLinkFixture()
+        let model = AppModel(service: service, persistsAppearance: false)
+        await model.bootstrap()
+
+        await model.open(link: .guild(DeepLinkFixture.guild))
+        #expect(model.scope == .guild(DeepLinkFixture.guild))
+        #expect(model.deepLinkError == nil)
+
+        await model.open(link: .guild(555))
+        #expect(model.deepLinkError != nil)
+    }
+
+    @Test func linkToAnInviteOpensTheJoinSheetWithTheCode() async {
+        let service = DeepLinkFixture()
+        let model = AppModel(service: service, persistsAppearance: false)
+        await model.bootstrap()
+        #expect(!model.isJoinServerPresented)
+
+        await model.open(link: .invite(code: "abc-1_2"))
+        #expect(model.isJoinServerPresented)
+        #expect(model.pendingInviteCode == "abc-1_2")
+        // Joining stays an explicit step, so nothing was joined and no error was raised.
+        #expect(model.deepLinkError == nil)
     }
 
     @Test func restoreReopensTheSavedChannel() async {
@@ -196,7 +256,7 @@ private func link(_ text: String) -> DeepLink? {
         await model.select(channel: DeepLinkFixture.random)
         #expect(reported.last == ChannelSelection(guild: DeepLinkFixture.guild, channel: DeepLinkFixture.random))
         // A direct message is not a guild channel, so it is not offered for persistence.
-        await model.open(link: .directMessage(user: DeepLinkFixture.user))
+        await model.open(link: .user(DeepLinkFixture.user))
         #expect(reported.last == ChannelSelection(guild: DeepLinkFixture.guild, channel: DeepLinkFixture.random))
     }
 }

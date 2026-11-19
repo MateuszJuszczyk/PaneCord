@@ -1,4 +1,5 @@
 //! Discord data types shared by the core crates.
+pub mod links;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// Discord snowflake, serialized as a decimal string.
