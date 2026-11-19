@@ -103,8 +103,13 @@
 "settings.voice.reset" = "Reset to Defaults";
 
 /* Voice call panel */
+<<<<<<< HEAD
 "voice.camera.sent" = "Camera is sent. Remote video is not shown yet.";
 "voice.screen.sent" = "Screen is sent. Other people's shares appear as video tiles.";
+=======
+"voice.camera.sent" = "Camera is sent.";
+"voice.video.decodeFailed" = "Video from another participant could not be decoded.";
+>>>>>>> t3/decode-remote-video
 
 /* Chat: shared controls */
 "chat.common.cancel" = "Cancel";

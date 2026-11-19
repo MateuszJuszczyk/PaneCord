@@ -175,6 +175,14 @@ final class VideoSendPath {
         }
     }
 }
+/// The decoder the receive path drives. `VideoDecoder` is the real one.
+protocol VideoFrameDecoding: AnyObject, Sendable {
+    var isRunning: Bool { get }
+    /// Decodes one encoded frame. Returns nil when the frame cannot be decoded.
+    func decode(_ data: Data, at timestamp: CMTime) -> CVPixelBuffer?
+    func stop()
+}
+extension VideoDecoder: VideoFrameDecoding {}
 
 /// Account-scoped call owner. Capture, playback and delayed results die with the call ticket.
 @MainActor @Observable final class VoiceController {
@@ -185,6 +193,10 @@ final class VideoSendPath {
     private(set) var muted = false
     private(set) var deafened = false
     private(set) var participants: [VoiceParticipant] = []
+    /// The participants whose video is arriving, oldest tile first.
+    private(set) var videoTiles: [VideoTileFrame] = []
+    /// Frames the receive path could not decode since the call started.
+    private(set) var videoDecodeFailures = 0
     var isActive: Bool { channel != nil }
     var isAvailable: Bool { service != nil }
     /// Whether the roster timer is running. Exposed so a test can observe the timer lifecycle.
@@ -194,6 +206,7 @@ final class VideoSendPath {
     @ObservationIgnored private let permission: @Sendable () async -> Bool
     @ObservationIgnored private let makeAudio: @MainActor (@escaping @Sendable ([Int16]) -> Void) -> any VoiceAudioDevice
     @ObservationIgnored private let makeEncoder: @Sendable (@escaping @Sendable (VideoEncodedFrame) -> Void) -> any VideoFrameEncoding
+    @ObservationIgnored private let makeDecoder: @Sendable () -> any VideoFrameDecoding
     @ObservationIgnored private let makeDeviceObserver: @MainActor (@escaping @Sendable () -> Void) -> any VoiceDeviceObserving
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let keyMonitor = PushToTalkKeyMonitor()
@@ -202,6 +215,9 @@ final class VideoSendPath {
     @ObservationIgnored private var audio: (any VoiceAudioDevice)?
     @ObservationIgnored private let cameraPath: VideoSendPath
     @ObservationIgnored private let screenPath: VideoSendPath
+    /// One decoder per remote participant, because parameter sets belong to one stream.
+    @ObservationIgnored private var videoDecoders: [Snowflake: any VideoFrameDecoding] = [:]
+    @ObservationIgnored private var videoTileRule = VideoTileRule()
     /// The generation of the live voice leg, so the video path can address it.
     @ObservationIgnored private var voiceGeneration: UInt64?
     @ObservationIgnored private var deviceHotPlug: (any VoiceDeviceObserving)?
@@ -230,12 +246,16 @@ final class VideoSendPath {
          makeEncoder: @escaping @Sendable (@escaping @Sendable (VideoEncodedFrame) -> Void) -> any VideoFrameEncoding = {
              VideoEncoder(onFrame: $0)
          },
+         makeDecoder: @escaping @Sendable () -> any VideoFrameDecoding = {
+             VideoDecoder()
+         },
          makeDeviceObserver: @escaping @MainActor (@escaping @Sendable () -> Void) -> any VoiceDeviceObserving = {
              CoreAudioDeviceObserver(onChange: $0)
          },
          defaults: UserDefaults = .standard) {
         self.service = service; self.permission = permission; self.makeAudio = makeAudio
         self.makeEncoder = makeEncoder
+        self.makeDecoder = makeDecoder
         self.makeDeviceObserver = makeDeviceObserver; self.defaults = defaults
         cameraPath = VideoSendPath(profile: Self.cameraProfile, makeEncoder: makeEncoder)
         screenPath = VideoSendPath(profile: Self.screenProfile, makeEncoder: makeEncoder)
@@ -300,6 +320,7 @@ final class VideoSendPath {
                         if audioGeneration != state.generation {
                             // A new voice leg cannot carry the old leg's video.
                             cameraPath.stop(); screenPath.stop()
+                            stopVideoReception()
                             audio?.stop(); playbackTask?.cancel()
                             captureContinuation?.finish(); captureTask?.cancel()
                             let generation = state.generation
@@ -335,6 +356,8 @@ final class VideoSendPath {
                     } else {
                         stopInputMonitoring()
                         cameraPath.stop(); screenPath.stop()
+                        stopVideoReception()
+                        stopVideoReception()
                         voiceGeneration = nil
                         audio?.stop(); audio = nil; audioGeneration = nil
                         captureContinuation?.finish(); captureContinuation = nil
@@ -374,6 +397,7 @@ final class VideoSendPath {
         captureTask?.cancel(); captureTask = nil
         stopInputMonitoring()
         cameraPath.stop(); screenPath.stop()
+        stopVideoReception()
         voiceGeneration = nil
         audio?.stop(); audio = nil; channel = nil; guild = nil; phase = "idle"
         refreshParticipants()
@@ -393,8 +417,9 @@ final class VideoSendPath {
             self.participants = list
         }
     }
-    /// Polls the roster so the speaking indicator follows the gateway. The timer is cancelled by
-    /// `stop()`, and a failed refresh leaves it running on the previous list.
+    /// Polls the roster so the speaking indicator follows the gateway, and drains the video the
+    /// core has received on the same tick. The timer is cancelled by `stop()`, and a failed
+    /// refresh leaves it running on the previous list.
     private func startParticipantsTimer() {
         participantsTimer?.cancel()
         let id = ticket
@@ -403,6 +428,7 @@ final class VideoSendPath {
                 try? await Task.sleep(for: .seconds(1))
                 guard !Task.isCancelled, let self, self.ticket == id, self.isActive else { return }
                 self.refreshParticipants()
+                await self.drainVideoFrames()
             }
         }
     }
@@ -496,8 +522,59 @@ final class VideoSendPath {
         guard ticket == id else { screenPath.stop(); return }
     }
 
-    /// Reports a video failure once. The path is already stopped, so a later failure cannot
-    /// overwrite the first reason.
+    /// Drains the core's video frames, decodes them and publishes the latest buffer per user. Runs
+    /// on the roster tick. A frame that cannot be decoded is counted and the path keeps running;
+    /// the first failure is reported once.
+    func drainVideoFrames() async {
+        guard let service, let generation = voiceGeneration, isActive else { return }
+        let id = ticket
+        let frames = await service.receiveVideoFrames(generation: generation)
+        guard ticket == id, voiceGeneration == generation else { return }
+        applyVideoFrames(frames)
+    }
+
+    /// Decodes the frames and publishes the newest buffer for each user. A frame that cannot be
+    /// decoded is counted and dropped, so one bad frame cannot stop the others.
+    func applyVideoFrames(_ frames: [VoiceRemoteVideoFrame]) {
+        for frame in frames {
+            let decoder = videoDecoders[frame.userId] ?? makeDecoder()
+            videoDecoders[frame.userId] = decoder
+            let timestamp = CMTime(value: CMTimeValue(frame.timestamp), timescale: 90_000)
+            guard let buffer = decoder.decode(frame.data, at: timestamp) else {
+                videoDecodeFailures += 1
+                reportVideoFailure(LocalizedString.string("voice.video.decodeFailed"))
+                continue
+            }
+            publishVideoFrame(user: frame.userId, buffer: buffer)
+        }
+    }
+
+    /// Publishes the newest buffer for a user, dropping the tile that has gone longest without a
+    /// frame when the ceiling is reached.
+    private func publishVideoFrame(user: Snowflake, buffer: CVPixelBuffer) {
+        for evicted in videoTileRule.admit(user) { dropVideoTile(evicted) }
+        var tiles = videoTiles.filter { $0.user != user }
+        tiles.append(VideoTileFrame(user: user, buffer: buffer))
+        videoTiles = videoTileRule.users.compactMap { id in tiles.first { $0.user == id } }
+    }
+
+    /// Stops a user's decoder and removes their tile.
+    private func dropVideoTile(_ user: Snowflake) {
+        videoDecoders[user]?.stop()
+        videoDecoders[user] = nil
+        videoTiles.removeAll { $0.user == user }
+    }
+
+    /// Stops every decoder and clears the tiles. Safe to call when nothing is running.
+    private func stopVideoReception() {
+        for decoder in videoDecoders.values { decoder.stop() }
+        videoDecoders.removeAll()
+        videoTileRule.removeAll()
+        videoTiles = []
+        videoDecodeFailures = 0
+    }
+
+    /// Reports a video failure once. The first reason wins, so a later failure cannot overwrite it.
     private func reportVideoFailure(_ message: String) {
         guard error == nil else { return }
         error = message

@@ -11,6 +11,16 @@ struct VoiceSessionState: Sendable, Equatable {
     var error: String?
 }
 
+/// One encoded video frame from a remote speaker. The bytes are the H.264 frame the core
+/// reassembled; nothing here decodes them.
+struct VoiceRemoteVideoFrame: Equatable, Sendable {
+    var generation: UInt64
+    var userId: Snowflake
+    /// The RTP timestamp every packet of the frame carried.
+    var timestamp: UInt32
+    var data: Data
+}
+
 protocol VoiceClientService: Sendable {
     func joinVoice(guild: UInt64, channel: UInt64) async throws
     func leaveVoice() async
@@ -29,6 +39,9 @@ protocol VoiceClientService: Sendable {
     /// Tells Discord whether the screen is being shared. The flag rides the same voice state
     /// update as the mute flags, so it names no guild.
     func setSelfStream(selfStream: Bool) async throws
+    /// Encoded video frames received since the last call, one per remote speaker. Empty when the
+    /// call cannot deliver video.
+    func receiveVideoFrames(generation: UInt64) async -> [VoiceRemoteVideoFrame]
 }
 
 extension VoiceClientService {
@@ -40,6 +53,8 @@ extension VoiceClientService {
     func setSelfVideo(guild: UInt64, selfVideo: Bool) async throws {}
     /// Services without screen signalling report success without telling Discord.
     func setSelfStream(selfStream: Bool) async throws {}
+    /// Services without a video receiver deliver no frames.
+    func receiveVideoFrames(generation: UInt64) async -> [VoiceRemoteVideoFrame] { [] }
 }
 
 extension CoreDiscordClient: VoiceClientService {
@@ -71,5 +86,11 @@ extension CoreDiscordClient: VoiceClientService {
     }
     func setSelfStream(selfStream: Bool) async throws {
         try client.setSelfStream(selfStream: selfStream)
+    }
+    func receiveVideoFrames(generation: UInt64) async -> [VoiceRemoteVideoFrame] {
+        client.receiveVoiceVideoFrames(generation: generation).map {
+            VoiceRemoteVideoFrame(generation: $0.generation, userId: $0.userId,
+                                  timestamp: $0.timestamp, data: $0.data)
+        }
     }
 }
