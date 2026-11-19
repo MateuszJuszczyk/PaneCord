@@ -22,38 +22,40 @@ struct ChannelNotificationsView: View {
                     }.buttonStyle(.plain).disabled(model.saving)
                 }
                 if let level = settings.messageNotifications, level > 3 {
-                    Text("Unknown notification level: \(level)").foregroundStyle(.secondary)
+                    Text(LocalizedString.string("chat.notifications.unknownLevel", level)).foregroundStyle(.secondary)
                 }
                 Divider()
-                Toggle("Mute channel", isOn: Binding(get: { isMuted(settings) }, set: { value in Task { await model.save(muted: value) } }))
+                Toggle(LocalizedString.string("chat.notifications.muteChannel"), isOn: Binding(get: { isMuted(settings) }, set: { value in Task { await model.save(muted: value) } }))
                     .disabled(model.saving || (settings.muted == nil && settings.guildMuted == nil))
-                if settings.muted == nil { Text(settings.guildMuted == nil ? "Mute status is unavailable." : "Using server mute setting.").font(.caption).foregroundStyle(.secondary) }
-                if model.saving { ProgressView("Saving…").controlSize(.small) }
+                if settings.muted == nil { Text(LocalizedString.string(settings.guildMuted == nil
+                                            ? "chat.notifications.muteUnavailable"
+                                            : "chat.notifications.usingServerMute")).font(.caption).foregroundStyle(.secondary) }
+                if model.saving { ProgressView(LocalizedString.string("settings.common.saving")).controlSize(.small) }
                 Divider()
-                Text("Mute duration").font(.subheadline.weight(.medium))
+                Text(LocalizedString.string("chat.notifications.muteDuration")).font(.subheadline.weight(.medium))
                 ForEach(ChannelMuteDuration.all) { option in
                     Button { Task { await model.mute(for: option) } } label: {
                         HStack { Text(option.title); Spacer(); if isSelected(option, settings) { Image(systemName: "checkmark") } }
                     }.buttonStyle(.plain).disabled(model.saving)
                 }
                 Button { Task { await model.useServerDefault() } } label: {
-                    HStack { Text("Use server default"); Spacer(); if usesServerDefault(settings) { Image(systemName: "checkmark") } }
+                    HStack { Text(LocalizedString.string("chat.notifications.useServerDefault")); Spacer(); if usesServerDefault(settings) { Image(systemName: "checkmark") } }
                 }.buttonStyle(.plain).disabled(model.saving)
                 if let window = settings.muteWindow, isMuted(settings) {
                     Text(windowDescription(window)).font(.caption).foregroundStyle(.secondary)
                 }
                 Divider()
-                Toggle("Suppress @everyone", isOn: Binding(get: { settings.suppressEveryone ?? false }, set: { value in Task { await model.save(suppressEveryone: value) } }))
+                Toggle(LocalizedString.string("chat.notifications.suppressEveryone"), isOn: Binding(get: { settings.suppressEveryone ?? false }, set: { value in Task { await model.save(suppressEveryone: value) } }))
                     .disabled(model.saving || !isMuted(settings))
-                Toggle("Suppress role mentions", isOn: Binding(get: { settings.suppressRoles ?? false }, set: { value in Task { await model.save(suppressRoles: value) } }))
+                Toggle(LocalizedString.string("chat.notifications.suppressRoles"), isOn: Binding(get: { settings.suppressRoles ?? false }, set: { value in Task { await model.save(suppressRoles: value) } }))
                     .disabled(model.saving || !isMuted(settings))
             } else if model.settings != nil {
-                Text("Notification settings are unknown.").foregroundStyle(.secondary)
-                Button("Retry") { model.reload() }
+                Text(LocalizedString.string("chat.notifications.unknownSettings")).foregroundStyle(.secondary)
+                Button(LocalizedString.string("chat.common.retry")) { model.reload() }
             }
             if let error = model.error {
                 Text(error).font(.caption).foregroundStyle(.secondary)
-                Button("Retry") { model.reload() }.disabled(model.saving)
+                Button(LocalizedString.string("chat.common.retry")) { model.reload() }.disabled(model.saving)
             }
         }
         .padding().frame(width: 260, alignment: .leading)
@@ -73,28 +75,40 @@ struct ChannelNotificationsView: View {
     }
 
     private func windowDescription(_ window: ChannelMuteWindow) -> String {
-        guard window.selectedTimeWindow > 0 else { return "Muted until you turn it back on." }
+        guard window.selectedTimeWindow > 0 else { return LocalizedString.string("chat.notifications.mutedUntilOn") }
         let title = ChannelMuteDuration.all.first { $0.seconds == window.selectedTimeWindow }?.title.lowercased()
-            ?? "\(window.selectedTimeWindow) seconds"
-        guard let end = window.endTime else { return "Muted for \(title)." }
-        return "Muted for \(title), until \(end.formatted(date: .abbreviated, time: .shortened))."
+            ?? LocalizedString.string("chat.notifications.seconds", window.selectedTimeWindow)
+        guard let end = window.endTime else { return LocalizedString.string("chat.notifications.mutedFor", title) }
+        return LocalizedString.string("chat.notifications.mutedUntil", title,
+                                       end.formatted(date: .abbreviated, time: .shortened))
     }
 }
 
 /// The mute windows Discord offers for a channel; 0 means until the user turns it back on.
 struct ChannelMuteDuration: Identifiable, Hashable {
     let id: String
-    let title: String
     let seconds: UInt64
 
+    /// Resolved on every read, so a locale change takes effect without a relaunch.
+    var title: String {
+        switch seconds {
+        case 0: LocalizedString.string("chat.notifications.duration.forever")
+        case 900: LocalizedString.string("chat.notifications.duration.15minutes")
+        case 3_600: LocalizedString.string("chat.notifications.duration.1hour")
+        case 28_800: LocalizedString.string("chat.notifications.duration.8hours")
+        case 86_400: LocalizedString.string("chat.notifications.duration.24hours")
+        default: LocalizedString.string("chat.notifications.seconds", seconds)
+        }
+    }
+
     /// The window that lasts until the user turns the mute off.
-    static let untilTurnedBackOn = ChannelMuteDuration(id: "0", title: "Until I turn it back on", seconds: 0)
+    static let untilTurnedBackOn = ChannelMuteDuration(id: "0", seconds: 0)
 
     static let all: [ChannelMuteDuration] = [
-        .init(id: "900", title: "15 minutes", seconds: 900),
-        .init(id: "3600", title: "1 hour", seconds: 3600),
-        .init(id: "28800", title: "8 hours", seconds: 28_800),
-        .init(id: "86400", title: "24 hours", seconds: 86_400),
+        .init(id: "900", seconds: 900),
+        .init(id: "3600", seconds: 3_600),
+        .init(id: "28800", seconds: 28_800),
+        .init(id: "86400", seconds: 86_400),
         untilTurnedBackOn,
     ]
 
