@@ -89,7 +89,7 @@ import Testing
         await model.mute(for: ChannelMuteDuration.all[2], now: Date(timeIntervalSince1970: 1_700_000_000))
         await model.useServerDefault()
         #expect(model.settings?.muted == false)
-        #expect(model.settings?.muteWindow == ChannelMuteWindow(selectedTimeWindow: 0, endTime: nil))
+        #expect(model.settings?.muteWindow == nil)
     }
 
     @Test func suppressionTogglesRoundTripThroughTheModel() async {

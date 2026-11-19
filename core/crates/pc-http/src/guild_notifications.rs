@@ -9,6 +9,9 @@ pub struct GuildNotificationPatch {
     pub message_notifications: Option<NotificationLevel>,
     pub muted: Option<bool>,
     pub mute_config: Option<ChannelMuteConfig>,
+    /// Send `"mute_config": null`, which is how Discord clears a stored window. `mute_config`
+    /// alone cannot express it, because `None` there means "leave the field out".
+    pub clear_mute_config: bool,
     pub suppress_everyone: Option<bool>,
     pub suppress_roles: Option<bool>,
     pub mobile_push: Option<bool>,
@@ -26,7 +29,12 @@ impl GuildNotificationPatch {
         if let Some(value) = self.muted {
             fields.insert("muted".into(), value.into());
         }
-        if let Some(config) = &self.mute_config {
+        if self.clear_mute_config && self.mute_config.is_some() {
+            return Err(Error::InvalidGuildSettings);
+        }
+        if self.clear_mute_config {
+            fields.insert("mute_config".into(), serde_json::Value::Null);
+        } else if let Some(config) = &self.mute_config {
             if config
                 .end_time
                 .as_ref()
@@ -126,6 +134,7 @@ mod tests {
                         selected_time_window: 3600,
                         end_time: Some("2024-05-01T12:00:00+00:00".into()),
                     }),
+                    clear_mute_config: false,
                     suppress_everyone: Some(true),
                     suppress_roles: Some(false),
                     mobile_push: Some(false),
@@ -210,6 +219,58 @@ mod tests {
                         }),
                         ..GuildNotificationPatch::default()
                     }
+                )
+                .await,
+            Err(Error::InvalidGuildSettings)
+        ));
+        assert!(fake.requests.lock().unwrap().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod clear_window_tests {
+    use super::*;
+    use crate::tests::{client, response};
+    use serde_json::json;
+
+    fn settings() -> serde_json::Value {
+        json!({"guild_id": "5", "muted": false, "mute_config": null})
+    }
+
+    #[tokio::test]
+    async fn a_cleared_mute_window_is_sent_as_an_explicit_null() {
+        let (client, fake) = client(vec![response(200, settings(), &[])]);
+        client
+            .update_guild_notifications(
+                5,
+                GuildNotificationPatch {
+                    muted: Some(false),
+                    clear_mute_config: true,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].1.body.as_ref().unwrap())
+                .unwrap(),
+            json!({"muted": false, "mute_config": null})
+        );
+    }
+
+    #[tokio::test]
+    async fn a_window_and_a_clear_at_once_are_rejected() {
+        let (client, fake) = client(vec![]);
+        assert!(matches!(
+            client
+                .update_guild_notifications(
+                    5,
+                    GuildNotificationPatch {
+                        mute_config: Some(ChannelMuteConfig::default()),
+                        clear_mute_config: true,
+                        ..Default::default()
+                    },
                 )
                 .await,
             Err(Error::InvalidGuildSettings)

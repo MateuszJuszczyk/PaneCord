@@ -15,10 +15,37 @@ struct MessageMarkupTests {
 
     @Test func listsAndHeadingsAreRendered() {
         let blocks = MessageContentRenderer.blocks("# Title\n- one\n  * **two**\n1. three", mentions: [], emoji: [], accent: .system)
-        guard blocks.count == 2, case .paragraph(let rich) = blocks[1] else {
-            Issue.record("Expected heading and list paragraph"); return
+        guard blocks.count == 4 else {
+            Issue.record("Expected a heading and three list items, got \(blocks.count) blocks"); return
         }
-        let text = rich.parts.map { String($0.characters) }.joined()
-        #expect(text == "• one\n  • two\n1. three")
+        guard case .heading(_, let level) = blocks[0] else {
+            Issue.record("Expected a heading first"); return
+        }
+        #expect(level == 1)
+
+        guard case .listItem(let one, let bullet, let firstDepth) = blocks[1] else {
+            Issue.record("Expected a bullet second"); return
+        }
+        #expect(bullet == "•")
+        #expect(firstDepth == 0)
+        #expect(Self.text(one) == "one")
+
+        guard case .listItem(let two, let nestedBullet, let nestedDepth) = blocks[2] else {
+            Issue.record("Expected a nested bullet third"); return
+        }
+        #expect(nestedBullet == "•")
+        #expect(nestedDepth == 1)
+        #expect(Self.text(two) == "two")
+
+        guard case .listItem(let three, let number, let numberDepth) = blocks[3] else {
+            Issue.record("Expected an ordered item fourth"); return
+        }
+        #expect(number == "1.")
+        #expect(numberDepth == 0)
+        #expect(Self.text(three) == "three")
+    }
+
+    private static func text(_ rich: RichText) -> String {
+        rich.parts.map { String($0.characters) }.joined()
     }
 }

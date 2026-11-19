@@ -1796,6 +1796,7 @@ impl PaneClient {
         message_notifications: Option<u64>,
         muted: Option<bool>,
         mute_config: Option<ChannelMuteConfig>,
+        clear_mute_config: bool,
         suppress_everyone: Option<bool>,
         suppress_roles: Option<bool>,
     ) -> Result<ChannelNotificationSettingsView, CoreError> {
@@ -1815,6 +1816,7 @@ impl PaneClient {
                     message_notifications.map(pc_account::NotificationLevel::from_raw),
                     muted,
                     mute_config.map(channel_mute_config),
+                    clear_mute_config,
                     suppress_everyone,
                     suppress_roles,
                 )

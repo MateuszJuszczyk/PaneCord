@@ -61,11 +61,11 @@ public protocol DiscordClientService: Sendable {
     func editThread(_ thread: Channel, parent: Snowflake, guild: Snowflake, name: String?, archived: Bool?) async throws -> Channel
     func createThread(from message: Message, parent: Channel, name: String) async throws -> Channel
     func readChannelNotifications(guild: Snowflake, channel: Snowflake) async throws -> ChannelNotificationSettings
-    func updateChannelNotifications(guild: Snowflake, channel: Snowflake, messageNotifications: UInt64?, muted: Bool?, muteWindow: ChannelMuteWindow?, suppressEveryone: Bool?, suppressRoles: Bool?) async throws -> ChannelNotificationSettings
+    func updateChannelNotifications(guild: Snowflake, channel: Snowflake, messageNotifications: UInt64?, muted: Bool?, muteWindow: ChannelMuteWindow?, clearMuteWindow: Bool, suppressEveryone: Bool?, suppressRoles: Bool?) async throws -> ChannelNotificationSettings
     /// The guild-wide notification settings, read fresh from the server.
     func readGuildNotifications(guild: Snowflake) async throws -> GuildNotificationSettings
     /// Modify only the supplied guild-wide fields.
-    func updateGuildNotifications(guild: Snowflake, messageNotifications: UInt64?, muted: Bool?, muteWindow: ChannelMuteWindow?, suppressEveryone: Bool?, suppressRoles: Bool?, mobilePush: Bool?) async throws -> GuildNotificationSettings
+    func updateGuildNotifications(guild: Snowflake, messageNotifications: UInt64?, muted: Bool?, muteWindow: ChannelMuteWindow?, clearMuteWindow: Bool, suppressEveryone: Bool?, suppressRoles: Bool?, mobilePush: Bool?) async throws -> GuildNotificationSettings
     func pins(channel: Snowflake) async throws -> [Message]
     func members(guild: Snowflake) async throws -> [Member]
     /// Every role the guild knows, highest position first. Used by `@` autocomplete.
@@ -395,9 +395,9 @@ public struct ChannelNotificationSettings: Equatable, Sendable {
 
 public extension DiscordClientService {
     func readChannelNotifications(guild: Snowflake, channel: Snowflake) async throws -> ChannelNotificationSettings { throw MessageSearchError.notImplemented }
-    func updateChannelNotifications(guild: Snowflake, channel: Snowflake, messageNotifications: UInt64?, muted: Bool?, muteWindow: ChannelMuteWindow? = nil, suppressEveryone: Bool? = nil, suppressRoles: Bool? = nil) async throws -> ChannelNotificationSettings { throw MessageSearchError.notImplemented }
+    func updateChannelNotifications(guild: Snowflake, channel: Snowflake, messageNotifications: UInt64?, muted: Bool?, muteWindow: ChannelMuteWindow? = nil, clearMuteWindow: Bool = false, suppressEveryone: Bool? = nil, suppressRoles: Bool? = nil) async throws -> ChannelNotificationSettings { throw MessageSearchError.notImplemented }
     func readGuildNotifications(guild: Snowflake) async throws -> GuildNotificationSettings { throw MessageSearchError.notImplemented }
-    func updateGuildNotifications(guild: Snowflake, messageNotifications: UInt64?, muted: Bool?, muteWindow: ChannelMuteWindow? = nil, suppressEveryone: Bool? = nil, suppressRoles: Bool? = nil, mobilePush: Bool? = nil) async throws -> GuildNotificationSettings { throw MessageSearchError.notImplemented }
+    func updateGuildNotifications(guild: Snowflake, messageNotifications: UInt64?, muted: Bool?, muteWindow: ChannelMuteWindow? = nil, clearMuteWindow: Bool = false, suppressEveryone: Bool? = nil, suppressRoles: Bool? = nil, mobilePush: Bool? = nil) async throws -> GuildNotificationSettings { throw MessageSearchError.notImplemented }
 }
 
 /// A channel-scoped window, not an assertion that the whole guild is loaded.

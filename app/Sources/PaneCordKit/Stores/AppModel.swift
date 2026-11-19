@@ -1325,6 +1325,7 @@ public final class AppModel {
     @discardableResult
     public func saveGuildNotifications(guild: Snowflake, level: UInt64? = nil, muted: Bool? = nil,
                                        muteWindow: ChannelMuteWindow? = nil,
+                                       clearMuteWindow: Bool = false,
                                        suppressEveryone: Bool? = nil, suppressRoles: Bool? = nil,
                                        mobilePush: Bool? = nil) async -> GuildNotificationSettings? {
         guard guild != 0 else {
@@ -1336,6 +1337,7 @@ public final class AppModel {
         do {
             let settings = try await service.updateGuildNotifications(
                 guild: guild, messageNotifications: level, muted: muted, muteWindow: muteWindow,
+                clearMuteWindow: clearMuteWindow,
                 suppressEveryone: suppressEveryone, suppressRoles: suppressRoles,
                 mobilePush: mobilePush)
             guildNotificationsByGuild[guild] = settings
@@ -1354,11 +1356,10 @@ public final class AppModel {
         await saveGuildNotifications(guild: guild, muted: true, muteWindow: duration.window(from: now))
     }
 
-    /// Drop the guild's mute override. The core cannot send an explicit null window, so
-    /// this unmutes the guild and clears the window.
+    /// Drop the guild's mute override, sending an explicit null window so a stored
+    /// mute window is cleared rather than left behind.
     func unmuteGuild(_ guild: Snowflake) async {
-        await saveGuildNotifications(guild: guild, muted: false,
-                                     muteWindow: ChannelMuteWindow(selectedTimeWindow: 0, endTime: nil))
+        await saveGuildNotifications(guild: guild, muted: false, clearMuteWindow: true)
     }
 
     /// Reads one guild's widget settings and its public payload, and caches both. The

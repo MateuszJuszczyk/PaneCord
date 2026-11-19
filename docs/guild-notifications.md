@@ -25,6 +25,7 @@ pub struct GuildNotificationPatch {
     pub message_notifications: Option<NotificationLevel>,
     pub muted: Option<bool>,
     pub mute_config: Option<ChannelMuteConfig>,
+    pub clear_mute_config: bool,
     pub suppress_everyone: Option<bool>,
     pub suppress_roles: Option<bool>,
     pub mobile_push: Option<bool>,
@@ -57,11 +58,23 @@ way. Both map to `Error::InvalidGuildSettings`, which the bridge reports as
 A guild-level update never touches the channel overrides: the dispatch handler replaces
 the override map only when the payload carries a `channel_overrides` array.
 
+## Clearing a stored window
+
+`clear_mute_config` sends `"mute_config": null`, which is the only way to drop a window the
+server already holds. Sending `selected_time_window: 0` instead stores a zero-length window
+rather than removing the override, so the app no longer does that: `unmuteGuild(_:)` and
+`ChannelNotificationsView.useServerDefault()` both pass `clearMuteWindow: true`.
+
+Setting `clear_mute_config` and a `mute_config` in the same patch is refused with
+`Error::InvalidGuildSettings` (and `Error::InvalidChannelSettings` at channel level) before
+any transport call, because the two instructions contradict each other and the server would
+silently pick one. `update_channel_notifications` carries the same flag.
+
 ## App surface
 
 `AppModel` caches `guildNotificationsByGuild` plus `guildNotificationError` and
 `isLoadingGuildNotifications`. `loadGuildNotifications(guild:)` reads and caches;
-`saveGuildNotifications(guild:level:muted:muteWindow:suppressEveryone:suppressRoles:mobilePush:)`
+`saveGuildNotifications(guild:level:muted:muteWindow:clearMuteWindow:suppressEveryone:suppressRoles:mobilePush:)`
 writes only what it is given and caches the result. `muteGuild(_:for:)` and
 `unmuteGuild(_:)` are internal conveniences over the same call, because
 `ChannelMuteDuration` is a view-level type.
@@ -80,8 +93,6 @@ saying how many channels carry their own override.
   environment.
 - The mute-duration titles come from `ChannelMuteDuration`, which is still English-only;
   the rest of the sheet is localized.
-- An explicit `mute_config: null` does not clear a stored window, at guild level or at
-  channel level. The app works around it by sending `selected_time_window: 0`.
 - No per-channel override list is shown in this sheet, and no `flags` bitfield (the
   "suppress highlights" and "all messages" bits) is read or written.
 - Mobile push is written but never exercised: the app sends no push notifications itself.

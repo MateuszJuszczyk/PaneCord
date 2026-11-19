@@ -321,9 +321,10 @@ public actor CoreDiscordClient: DiscordClientService {
     public func readChannelNotifications(guild: Snowflake, channel: Snowflake) async throws -> ChannelNotificationSettings {
         Self.notificationSettings(try await client.readChannelNotifications(guild: guild, channel: channel))
     }
-    public func updateChannelNotifications(guild: Snowflake, channel: Snowflake, messageNotifications: UInt64?, muted: Bool?, muteWindow: ChannelMuteWindow? = nil, suppressEveryone: Bool? = nil, suppressRoles: Bool? = nil) async throws -> ChannelNotificationSettings {
+    public func updateChannelNotifications(guild: Snowflake, channel: Snowflake, messageNotifications: UInt64?, muted: Bool?, muteWindow: ChannelMuteWindow? = nil, clearMuteWindow: Bool = false, suppressEveryone: Bool? = nil, suppressRoles: Bool? = nil) async throws -> ChannelNotificationSettings {
         Self.notificationSettings(try await client.updateChannelNotifications(guild: guild, channel: channel, messageNotifications: messageNotifications, muted: muted,
                                                                             muteConfig: muteWindow.map { ChannelMuteConfig(selectedTimeWindow: $0.selectedTimeWindow, endTime: $0.endTime.map(Self.isoString)) },
+                                                                            clearMuteConfig: clearMuteWindow,
                                                                             suppressEveryone: suppressEveryone, suppressRoles: suppressRoles))
     }
     nonisolated static func guildNotificationSettings(_ value: GuildNotificationSettingsView) -> GuildNotificationSettings {
@@ -337,10 +338,11 @@ public actor CoreDiscordClient: DiscordClientService {
     public func readGuildNotifications(guild: Snowflake) async throws -> GuildNotificationSettings {
         Self.guildNotificationSettings(try await client.readGuildNotifications(guild: guild))
     }
-    public func updateGuildNotifications(guild: Snowflake, messageNotifications: UInt64?, muted: Bool?, muteWindow: ChannelMuteWindow? = nil, suppressEveryone: Bool? = nil, suppressRoles: Bool? = nil, mobilePush: Bool? = nil) async throws -> GuildNotificationSettings {
+    public func updateGuildNotifications(guild: Snowflake, messageNotifications: UInt64?, muted: Bool?, muteWindow: ChannelMuteWindow? = nil, clearMuteWindow: Bool = false, suppressEveryone: Bool? = nil, suppressRoles: Bool? = nil, mobilePush: Bool? = nil) async throws -> GuildNotificationSettings {
         Self.guildNotificationSettings(try await client.updateGuildNotifications(
             guild: guild, messageNotifications: messageNotifications, muted: muted,
             muteConfig: muteWindow.map { ChannelMuteConfig(selectedTimeWindow: $0.selectedTimeWindow, endTime: $0.endTime.map(Self.isoString)) },
+            clearMuteConfig: clearMuteWindow,
             suppressEveryone: suppressEveryone, suppressRoles: suppressRoles, mobilePush: mobilePush))
     }
     public func pins(channel: Snowflake) async throws -> [Message] {

@@ -91,6 +91,7 @@ impl PaneClient {
         message_notifications: Option<u64>,
         muted: Option<bool>,
         mute_config: Option<ChannelMuteConfig>,
+        clear_mute_config: bool,
         suppress_everyone: Option<bool>,
         suppress_roles: Option<bool>,
         mobile_push: Option<bool>,
@@ -112,6 +113,7 @@ impl PaneClient {
                             .map(pc_account::NotificationLevel::from_raw),
                         muted,
                         mute_config: mute_config.map(channel_mute_config),
+                        clear_mute_config,
                         suppress_everyone,
                         suppress_roles,
                         mobile_push,
@@ -228,6 +230,7 @@ mod tests {
                 Some(2),
                 Some(false),
                 None,
+                false,
                 Some(false),
                 Some(true),
                 Some(true),
@@ -268,19 +271,67 @@ mod tests {
         ));
         assert!(matches!(
             client
-                .update_guild_notifications(5, None, None, None, None, None, None)
+                .update_guild_notifications(5, None, None, None, false, None, None, None)
                 .await,
             Err(CoreError::InvalidState { .. })
         ));
         // A level above 3 is rejected before any transport call.
         assert!(matches!(
             client
-                .update_guild_notifications(5, Some(4), None, None, None, None, None)
+                .update_guild_notifications(5, Some(4), None, None, false, None, None, None)
                 .await,
             Err(CoreError::InvalidState { .. })
         ));
         // Only the read reached the transport: the empty patch and the out-of-range level
         // were both refused locally.
         assert_eq!(http.requests.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn clearing_the_window_sends_an_explicit_null() {
+        let http = Arc::new(SettingsHttp {
+            requests: Mutex::new(vec![]),
+            guild_id: "5",
+        });
+        let client = client_with(http.clone());
+        client
+            .update_guild_notifications(5, None, Some(false), None, true, None, None, None)
+            .await
+            .unwrap();
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].body.as_ref().unwrap())
+                .unwrap(),
+            serde_json::json!({"muted": false, "mute_config": null})
+        );
+    }
+
+    #[tokio::test]
+    async fn a_window_and_a_clear_at_once_are_rejected_before_the_transport() {
+        let http = Arc::new(SettingsHttp {
+            requests: Mutex::new(vec![]),
+            guild_id: "5",
+        });
+        let client = client_with(http.clone());
+        assert!(matches!(
+            client
+                .update_guild_notifications(
+                    5,
+                    None,
+                    None,
+                    Some(ChannelMuteConfig {
+                        selected_time_window: 60,
+                        end_time: None,
+                    }),
+                    true,
+                    None,
+                    None,
+                    None,
+                )
+                .await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        assert!(http.requests.lock().unwrap().is_empty());
     }
 }

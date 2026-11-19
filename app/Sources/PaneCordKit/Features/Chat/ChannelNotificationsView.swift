@@ -134,12 +134,14 @@ struct ChannelMuteDuration: Identifiable, Hashable {
     func reload() { retry += 1 }
 
     func save(level: UInt64? = nil, muted: Bool? = nil, muteWindow: ChannelMuteWindow? = nil,
+              clearMuteWindow: Bool = false,
               suppressEveryone: Bool? = nil, suppressRoles: Bool? = nil) async {
         saving = true; error = nil
         defer { saving = false }
         do {
             let result = try await service.updateChannelNotifications(guild: guild, channel: channel, messageNotifications: level, muted: muted,
-                                                                      muteWindow: muteWindow, suppressEveryone: suppressEveryone, suppressRoles: suppressRoles)
+                                                                      muteWindow: muteWindow, clearMuteWindow: clearMuteWindow,
+                                                                      suppressEveryone: suppressEveryone, suppressRoles: suppressRoles)
             guard !Task.isCancelled else { return }
             settings = result
         } catch { self.error = ServiceErrorMessage.text(error) }
@@ -150,9 +152,9 @@ struct ChannelMuteDuration: Identifiable, Hashable {
         await save(muted: true, muteWindow: duration.window(from: now))
     }
 
-    /// Drop the channel's mute override so the server setting applies again. The core cannot
-    /// send an explicit null window, so this unmutes the channel and clears the window.
+    /// Drop the channel's mute override so the server setting applies again, sending an
+    /// explicit null window so a stored mute window is cleared rather than left behind.
     func useServerDefault() async {
-        await save(muted: false, muteWindow: ChannelMuteWindow(selectedTimeWindow: 0, endTime: nil))
+        await save(muted: false, clearMuteWindow: true)
     }
 }

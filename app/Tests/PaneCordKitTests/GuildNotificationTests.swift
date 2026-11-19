@@ -21,7 +21,7 @@ private struct FailingGuildNotificationService: DiscordClientService {
     func readGuildNotifications(guild: Snowflake) async throws -> GuildNotificationSettings {
         throw DiscordServiceError.sendFailed("settings unavailable")
     }
-    func updateGuildNotifications(guild: Snowflake, messageNotifications: UInt64?, muted: Bool?, muteWindow: ChannelMuteWindow?, suppressEveryone: Bool?, suppressRoles: Bool?, mobilePush: Bool?) async throws -> GuildNotificationSettings {
+    func updateGuildNotifications(guild: Snowflake, messageNotifications: UInt64?, muted: Bool?, muteWindow: ChannelMuteWindow?, clearMuteWindow: Bool, suppressEveryone: Bool?, suppressRoles: Bool?, mobilePush: Bool?) async throws -> GuildNotificationSettings {
         throw DiscordServiceError.sendFailed("settings unavailable")
     }
 }
@@ -123,7 +123,7 @@ private func firstGuild(_ service: MockDiscordClient) async throws -> Snowflake 
 
     await model.unmuteGuild(guild)
     #expect(model.guildNotificationsByGuild[guild]?.muted == false)
-    #expect(model.guildNotificationsByGuild[guild]?.muteWindow?.selectedTimeWindow == 0)
+    #expect(model.guildNotificationsByGuild[guild]?.muteWindow == nil)
 }
 
 @MainActor

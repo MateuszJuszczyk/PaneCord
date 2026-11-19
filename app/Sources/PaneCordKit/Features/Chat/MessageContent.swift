@@ -214,8 +214,9 @@ enum MessageBlock: Hashable {
     case paragraph(RichText)
     case heading(RichText, level: Int)
     case subtext(RichText)
-    case quote(RichText)
+    case quote(RichText, depth: Int)
     case code(language: String, body: String)
+    case listItem(RichText, marker: String, depth: Int)
     case spoiler([MessageBlock])
 }
 
@@ -252,58 +253,24 @@ enum MessageContentRenderer {
             return result
         }
         var result: [MessageBlock] = []
-        for (index, part) in raw.components(separatedBy: "```").enumerated() {
-            if index % 2 == 1 {
-                var lines = part.components(separatedBy: "\n")
-                let language = lines.count > 1 ? lines.removeFirst().trimmingCharacters(in: .whitespaces) : ""
-                result.append(.code(language: language, body: lines.joined(separator: "\n").trimmingCharacters(in: .newlines)))
-                continue
+        for block in MessageBlockParser.parse(raw) {
+            switch block {
+            case .paragraph(let text):
+                result.append(.paragraph(rich(text, mentions, emoji, accent)))
+            case .heading(let level, let text):
+                result.append(.heading(rich(text, mentions, emoji, accent), level: level))
+            case .subtext(let text):
+                result.append(.subtext(rich(text, mentions, emoji, accent)))
+            case .quote(let depth, let text):
+                result.append(.quote(rich(text, mentions, emoji, accent), depth: depth))
+            case .code(let language, let body):
+                result.append(.code(language: language, body: body))
+            case .listItem(let marker, let depth, let text):
+                result.append(.listItem(rich(text, mentions, emoji, accent), marker: marker, depth: depth))
             }
-            var paragraph: [String] = []
-            var quote: [String] = []
-            func flushParagraph() {
-                let text = paragraph.joined(separator: "\n").trimmingCharacters(in: .newlines)
-                if !text.isEmpty { result.append(.paragraph(rich(text, mentions, emoji, accent))) }
-                paragraph = []
-            }
-            func flushQuote() {
-                if !quote.isEmpty { result.append(.quote(rich(quote.joined(separator: "\n"), mentions, emoji, accent))) }
-                quote = []
-            }
-            var quoteRest = false
-            for line in part.components(separatedBy: "\n") {
-                if quoteRest { quote.append(line); continue }
-                if line.hasPrefix(">>> ") { flushParagraph(); quoteRest = true; quote.append(String(line.dropFirst(4))); continue }
-                if line.hasPrefix("> ") || line == ">" { flushParagraph(); quote.append(String(line.dropFirst(min(2, line.count)))); continue }
-                flushQuote()
-                if let (level, text) = heading(line) {
-                    flushParagraph()
-                    result.append(level == 0 ? .subtext(rich(text, mentions, emoji, accent)) : .heading(rich(text, mentions, emoji, accent), level: level))
-                } else {
-                    paragraph.append(listLine(line))
-                }
-            }
-            flushParagraph(); flushQuote()
         }
         cache[key] = result
         return result
-    }
-
-    /// Turn Discord list markers into display bullets while preserving indentation.
-    private static func listLine(_ line: String) -> String {
-        let indent = line.prefix { $0 == " " }
-        let body = line.dropFirst(indent.count)
-        if body.hasPrefix("- ") || body.hasPrefix("* ") {
-            return String(indent) + "• " + body.dropFirst(2)
-        }
-        return line
-    }
-
-    private static func heading(_ line: String) -> (Int, String)? {
-        for (prefix, level) in [("### ", 3), ("## ", 2), ("# ", 1), ("-# ", 0)] where line.hasPrefix(prefix) {
-            return (level, String(line.dropFirst(prefix.count)))
-        }
-        return nil
     }
 
     private static let emojiMarker: Character = "\u{FFFC}"
@@ -736,11 +703,24 @@ struct MarkdownBlocks: View {
                         .padding(.top, 2)
                 case .subtext(let text):
                     RichTextView(text: text, size: 12, suffix: last ? suffix : nil).id(text).foregroundStyle(.secondary)
-                case .quote(let text):
+                case .quote(let text, let depth):
                     HStack(alignment: .top, spacing: 8) {
                         RoundedRectangle(cornerRadius: 2).fill(.primary.opacity(0.25)).frame(width: 3)
                         RichTextView(text: text, size: size, suffix: last ? suffix : nil, lineSpacing: lineSpacing).id(text)
                     }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, CGFloat(depth - 1) * 12)
+                case .listItem(let text, let marker, let depth):
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(marker)
+                            .font(.system(size: size))
+                            .foregroundStyle(dimmed ? .secondary : .primary)
+                            .frame(minWidth: 14, alignment: .trailing)
+                        RichTextView(text: text, size: size, suffix: last ? suffix : nil, lineSpacing: lineSpacing)
+                            .id(text)
+                            .foregroundStyle(dimmed ? .secondary : .primary)
+                    }
+                    .padding(.leading, CGFloat(depth) * 14)
                     .fixedSize(horizontal: false, vertical: true)
                 case .code(let language, let body):
                     CodeBlock(language: language, code: body)

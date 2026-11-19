@@ -1943,6 +1943,7 @@ impl HttpClient {
         message_notifications: Option<pc_account::NotificationLevel>,
         muted: Option<bool>,
         mute_config: Option<ChannelMuteConfig>,
+        clear_mute_config: bool,
         suppress_everyone: Option<bool>,
         suppress_roles: Option<bool>,
     ) -> Result<serde_json::Value, Error> {
@@ -1953,7 +1954,12 @@ impl HttpClient {
         if let Some(value) = muted {
             fields.insert("muted".into(), value.into());
         }
-        if let Some(config) = mute_config {
+        if clear_mute_config && mute_config.is_some() {
+            return Err(Error::InvalidChannelSettings);
+        }
+        if clear_mute_config {
+            fields.insert("mute_config".into(), serde_json::Value::Null);
+        } else if let Some(config) = mute_config {
             if config
                 .end_time
                 .as_ref()
@@ -5417,6 +5423,7 @@ mod tests {
                     Some(pc_account::NotificationLevel::Mentions),
                     Some(true),
                     None,
+                    false,
                     None,
                     None,
                 )
@@ -5454,6 +5461,7 @@ mod tests {
                     selected_time_window: 3600,
                     end_time: Some("2024-05-01T12:00:00+00:00".into()),
                 }),
+                false,
                 None,
                 None,
             )
@@ -5476,6 +5484,7 @@ mod tests {
                 None,
                 Some(false),
                 Some(ChannelMuteConfig::default()),
+                false,
                 None,
                 None,
             )
@@ -5489,10 +5498,44 @@ mod tests {
         );
     }
     #[tokio::test]
+    async fn channel_notification_cleared_window_sends_an_explicit_null() {
+        let (client, fake) = client(vec![response(200, json!({"guild_id":"5"}), &[])]);
+        client
+            .update_channel_notifications(5, 9, None, Some(false), None, true, None, None)
+            .await
+            .unwrap();
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].1.body.as_ref().unwrap())
+                .unwrap(),
+            json!({"channel_overrides":{"9":{"muted":false,"mute_config":null}}})
+        );
+    }
+    #[tokio::test]
+    async fn channel_notification_rejects_a_window_and_a_clear_at_once() {
+        let (client, fake) = client(vec![]);
+        assert!(matches!(
+            client
+                .update_channel_notifications(
+                    5,
+                    9,
+                    None,
+                    None,
+                    Some(ChannelMuteConfig::default()),
+                    true,
+                    None,
+                    None,
+                )
+                .await,
+            Err(Error::InvalidChannelSettings)
+        ));
+        assert!(fake.requests.lock().unwrap().is_empty());
+    }
+    #[tokio::test]
     async fn channel_notification_suppress_flags_are_sent() {
         let (client, fake) = client(vec![response(200, json!({"guild_id":"5"}), &[])]);
         client
-            .update_channel_notifications(5, 9, None, None, None, Some(true), Some(false))
+            .update_channel_notifications(5, 9, None, None, None, false, Some(true), Some(false))
             .await
             .unwrap();
         let requests = fake.requests.lock().unwrap();
@@ -5507,7 +5550,7 @@ mod tests {
         let (client, fake) = client(vec![]);
         assert!(matches!(
             client
-                .update_channel_notifications(5, 9, None, None, None, None, None)
+                .update_channel_notifications(5, 9, None, None, None, false, None, None)
                 .await,
             Err(Error::InvalidChannelSettings)
         ));
@@ -5527,6 +5570,7 @@ mod tests {
                         selected_time_window: 60,
                         end_time: Some("2024-05-01\n12:00".into()),
                     }),
+                    false,
                     None,
                     None,
                 )
