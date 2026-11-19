@@ -1668,6 +1668,24 @@ public final class AppModel {
         }
     }
 
+    /// Removes one integration and reloads the list, because Discord does not echo the
+    /// remaining rows back. Returns whether the delete succeeded.
+    @discardableResult
+    public func deleteIntegration(_ integration: Snowflake, guild: Snowflake) async -> Bool {
+        guard guild != 0, integration != 0 else {
+            integrationsError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return false
+        }
+        do {
+            try await service.deleteGuildIntegration(guild: guild, integration: integration)
+        } catch {
+            integrationsError = ServiceErrorMessage.text(error)
+            return false
+        }
+        await loadIntegrations(guild: guild)
+        return true
+    }
+
     /// Reads one page of join requests in one status and caches it. The sheet calls this on
     /// every open and on every status change, so a decision made elsewhere shows up.
     public func loadJoinRequests(guild: Snowflake, status: JoinRequestStatus) async {

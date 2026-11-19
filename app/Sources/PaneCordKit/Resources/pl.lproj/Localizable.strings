@@ -1066,6 +1066,12 @@
 "members.integrations.type.youtube" = "Integracja YouTube";
 "members.integrations.type.guildSubscription" = "Subskrypcja serwera";
 "members.integrations.type.unknown" = "Nieznana integracja";
+"members.integrations.remove" = "Usuń integrację";
+"members.integrations.removeNamed" = "Usuń %@";
+"members.integrations.removeConfirm" = "Usunąć %@?";
+"members.integrations.removeMessage" = "Integracja przestanie synchronizować się z tym serwerem. Możesz dodać ją ponownie w Discordzie.";
+"members.integrations.removeAction" = "Usuń";
+"members.integrations.cancel" = "Anuluj";
 
 /* Model-level strings the member-management sheets render: the AutoMod draft and rule
    projections, the welcome-screen and soundboard validation messages. */

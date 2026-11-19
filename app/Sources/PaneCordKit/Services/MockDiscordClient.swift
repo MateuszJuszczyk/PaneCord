@@ -2342,6 +2342,9 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         onboardingSubmissions[guild] = answers
     }
 
+    /// Integrations the mock has removed, so a delete stays observable through the list.
+    private var deletedIntegrations: Set<Snowflake> = []
+
     /// The first guild has two integrations; every other guild has none, so the sheet's
     /// empty state is reachable. Discord does not let a client add one.
     public func guildIntegrations(guild: Snowflake) async throws -> [GuildIntegration] {
@@ -2354,7 +2357,18 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
                              enabled: true, account: account, syncing: true, roleConnections: false),
             GuildIntegration(id: 0x1A7E_0000_0000_0002, name: "YouTube", kind: "youtube",
                              enabled: false, account: account, syncing: false, roleConnections: true),
-        ]
+        ].filter { !deletedIntegrations.contains($0.id) }
+    }
+
+    public func deleteGuildIntegration(guild: Snowflake, integration: Snowflake) async throws {
+        try await delay()
+        guard guild != 0, integration != 0, world.channels[guild] != nil else {
+            throw DiscordServiceError.unknownChannel
+        }
+        guard try await guildIntegrations(guild: guild).contains(where: { $0.id == integration }) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        deletedIntegrations.insert(integration)
     }
 
     /// Join requests the mock has decided on, keyed by request id. The seeded page is

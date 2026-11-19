@@ -1,14 +1,16 @@
 import SwiftUI
 
-/// The guild's integrations. Discord does not let a client add one, so the sheet is a
-/// read-only list: each row names the integration, its type, the account it belongs to and
-/// the state flags Discord reports.
+/// The guild's integrations. Discord does not let a client add one, so the sheet lists them
+/// and allows removing one: each row names the integration, its type, the account it belongs
+/// to and the state flags Discord reports.
 struct IntegrationsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     var guild: Snowflake
     @State private var loading = true
     @State private var retry = 0
+    @State private var confirming: GuildIntegration?
+    @State private var deleting: Snowflake?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -85,11 +87,44 @@ struct IntegrationsView: View {
                 }
             }
             Spacer(minLength: 0)
+            Button {
+                confirming = integration
+            } label: {
+                if deleting == integration.id {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: "trash")
+                }
+            }
+            .buttonStyle(.borderless)
+            .controlSize(.small)
+            .disabled(deleting != nil)
+            .help(LocalizedString.string("members.integrations.remove"))
+            .accessibilityLabel(LocalizedString.string("members.integrations.removeNamed", integration.name))
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
+        .confirmationDialog(
+            LocalizedString.string("members.integrations.removeConfirm", integration.name),
+            isPresented: Binding(get: { confirming?.id == integration.id },
+                                 set: { if !$0 { confirming = nil } }),
+            presenting: integration
+        ) { value in
+            Button(LocalizedString.string("members.integrations.removeAction"), role: .destructive) {
+                Task { await remove(value) }
+            }
+            Button(LocalizedString.string("members.integrations.cancel"), role: .cancel) {}
+        } message: { _ in
+            Text(LocalizedString.string("members.integrations.removeMessage"))
+        }
+    }
+
+    private func remove(_ integration: GuildIntegration) async {
+        deleting = integration.id
+        await model.deleteIntegration(integration.id, guild: guild)
+        deleting = nil
+        confirming = nil
     }
 
     private func badge(_ text: String) -> some View {

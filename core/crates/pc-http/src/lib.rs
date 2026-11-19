@@ -4657,6 +4657,25 @@ impl HttpClient {
             .await
     }
 
+    /// Remove one integration from the guild. Discord does not let a client add one, so this
+    /// is the only write the surface has.
+    pub async fn delete_guild_integration(
+        &self,
+        guild: u64,
+        integration: u64,
+    ) -> Result<(), Error> {
+        validate_id(guild)?;
+        validate_id(integration)?;
+        let _: serde_json::Value = self
+            .request(
+                "DELETE",
+                format!("/guilds/{guild}/integrations/{integration}"),
+                None,
+            )
+            .await?;
+        Ok(())
+    }
+
     /// One guild's vanity invite. A guild that has never claimed one reports no code.
     pub async fn guild_vanity_url(&self, guild: u64) -> Result<GuildVanityUrl, Error> {
         validate_id(guild)?;
@@ -12956,6 +12975,40 @@ mod protection_tests {
         assert_eq!(
             requests[0].1.url,
             "https://discord.com/api/v9/guilds/5/integrations"
+        );
+        assert_eq!(requests[0].1.body, None);
+    }
+
+    #[tokio::test]
+    async fn deleting_an_integration_uses_the_guild_route_and_rejects_zero_ids() {
+        let (client, fake) = client(vec![response(204, json!(null), &[])]);
+        client.delete_guild_integration(5, 7).await.unwrap();
+        assert_eq!(
+            client
+                .delete_guild_integration(0, 7)
+                .await
+                .unwrap_err()
+                .to_string(),
+            "invalid ID"
+        );
+        assert_eq!(
+            client
+                .delete_guild_integration(5, 0)
+                .await
+                .unwrap_err()
+                .to_string(),
+            "invalid ID"
+        );
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(
+            requests.len(),
+            1,
+            "a rejected id never reaches the transport"
+        );
+        assert_eq!(requests[0].1.method, "DELETE");
+        assert_eq!(
+            requests[0].1.url,
+            "https://discord.com/api/v9/guilds/5/integrations/7"
         );
         assert_eq!(requests[0].1.body, None);
     }

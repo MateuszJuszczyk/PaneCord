@@ -1360,6 +1360,10 @@ extension CoreDiscordClient {
             syncing: view.syncing,
             roleConnections: view.roleConnections)
     }
+    public func deleteGuildIntegration(guild: Snowflake, integration: Snowflake) async throws {
+        guard guild != 0, integration != 0 else { throw DiscordServiceError.unknownChannel }
+        try await client.deleteGuildIntegration(guild: guild, integration: integration)
+    }
     public func guildIntegrations(guild: Snowflake) async throws -> [GuildIntegration] {
         guard guild != 0 else { throw DiscordServiceError.unknownChannel }
         return try await client.guildIntegrations(guild: guild).map(Self.guildIntegration)

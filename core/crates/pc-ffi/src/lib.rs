@@ -3360,6 +3360,23 @@ impl PaneClient {
         .map_err(|_| CoreError::Cancelled)?
     }
     /// Every integration the guild has. Discord does not let a client add one.
+    /// Remove one integration from the guild. Discord does not let a client add one, so this
+    /// is the only write the surface has.
+    pub async fn delete_guild_integration(
+        &self,
+        guild: u64,
+        integration: u64,
+    ) -> Result<(), CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.delete_guild_integration(guild, integration)
+                .await
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     pub async fn guild_integrations(
         &self,
         guild: u64,
@@ -10619,6 +10636,45 @@ mod tests {
             "fixture-token".into(),
         )));
         (client, http)
+    }
+    struct IntegrationDeleteHttp {
+        requests: std::sync::Mutex<Vec<HttpRequest>>,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for IntegrationDeleteHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            self.requests.lock().unwrap().push(request);
+            Ok(HttpResponse {
+                status: 204,
+                headers: vec![],
+                body: vec![],
+            })
+        }
+    }
+    #[tokio::test]
+    async fn deleting_an_integration_reaches_the_wire_through_the_bridge() {
+        let http = Arc::new(IntegrationDeleteHttp {
+            requests: std::sync::Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        client.delete_guild_integration(5, 7).await.unwrap();
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(requests[0].method, "DELETE");
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/guilds/5/integrations/7"
+        );
     }
     struct BulkAckHttp {
         requests: std::sync::Mutex<Vec<HttpRequest>>,

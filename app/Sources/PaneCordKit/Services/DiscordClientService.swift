@@ -244,6 +244,9 @@ public protocol DiscordClientService: Sendable {
     func submitGuildOnboarding(guild: Snowflake, answers: OnboardingAnswers) async throws
     /// Every integration the guild has. Discord does not let a client add one.
     func guildIntegrations(guild: Snowflake) async throws -> [GuildIntegration]
+    /// Remove one integration from the guild. Discord does not let a client add one, so this
+    /// is the only write the surface has.
+    func deleteGuildIntegration(guild: Snowflake, integration: Snowflake) async throws
     /// One page of join requests in the given status. `after` pages forward by request id.
     func guildJoinRequests(guild: Snowflake, status: JoinRequestStatus, limit: UInt32?, after: String?) async throws -> [GuildJoinRequest]
     /// Read one join request.
@@ -614,6 +617,7 @@ public extension DiscordClientService {
                                prompts: [OnboardingPrompt], mode: UInt8) async throws -> GuildOnboarding { throw MessageSearchError.notImplemented }
     func submitGuildOnboarding(guild: Snowflake, answers: OnboardingAnswers) async throws { throw MessageSearchError.notImplemented }
     func guildIntegrations(guild: Snowflake) async throws -> [GuildIntegration] { throw MessageSearchError.notImplemented }
+    func deleteGuildIntegration(guild: Snowflake, integration: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func guildJoinRequests(guild: Snowflake, status: JoinRequestStatus, limit: UInt32?, after: String?) async throws -> [GuildJoinRequest] { throw MessageSearchError.notImplemented }
     func guildJoinRequest(guild: Snowflake, request: String) async throws -> GuildJoinRequest { throw MessageSearchError.notImplemented }
     func actionGuildJoinRequest(guild: Snowflake, request: String, action: JoinRequestAction) async throws -> GuildJoinRequest { throw MessageSearchError.notImplemented }
