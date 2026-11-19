@@ -67,6 +67,9 @@ pub struct User {
     /// The nameplate this user has equipped, if any. Unofficial: read from
     /// `collectibles.nameplate` on user and member objects, as the official client does.
     pub nameplate: Option<Nameplate>,
+    /// The Nitro display name style this user has equipped, if any. Unofficial: read from
+    /// `display_name_styles` on user and member objects, as the official client does.
+    pub name_style: Option<NameStyle>,
 }
 /// One equipped avatar decoration. The asset is a preset hash, not a URL.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -93,6 +96,57 @@ impl AvatarDecoration {
     /// Whether the decoration is still equipped at `now` (seconds since the Unix epoch).
     pub fn active(&self, now: u64) -> bool {
         self.expires_at.is_none_or(|expires| expires > now)
+    }
+}
+/// A Nitro display name style. Unofficial: `display_name_styles` on user and member objects, as
+/// the official client reads it. Fonts and effects are the client's numeric IDs.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NameStyle {
+    pub font: u32,
+    pub effect: NameEffect,
+    /// 0xRRGGBB colours, at most [`NameStyle::MAX_COLORS`].
+    pub colors: Vec<u32>,
+}
+impl NameStyle {
+    pub const MAX_COLORS: usize = 4;
+    /// A style needs at least one colour and no more than four, each a real 0xRRGGBB value.
+    /// Anything else is dropped rather than drawn as a broken gradient.
+    pub fn valid(&self) -> bool {
+        !self.colors.is_empty()
+            && self.colors.len() <= Self::MAX_COLORS
+            && self.colors.iter().all(|color| *color <= 0xff_ffff)
+    }
+}
+/// The official client's display name effects.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NameEffect {
+    #[default]
+    Solid,
+    Gradient,
+    Neon,
+    Toon,
+    Pop,
+    Glow,
+    Prism,
+    Gummy,
+}
+impl NameEffect {
+    /// The client's effect ID; unknown and test effects draw as a solid colour.
+    pub fn from_id(id: u32) -> Self {
+        match id {
+            2 => Self::Gradient,
+            3 => Self::Neon,
+            4 => Self::Toon,
+            5 => Self::Pop,
+            6 => Self::Glow,
+            7 => Self::Prism,
+            8 => Self::Gummy,
+            _ => Self::Solid,
+        }
+    }
+    /// Whether the effect paints more than one colour, so a single-colour style stays solid.
+    pub fn is_gradient(self) -> bool {
+        !matches!(self, Self::Solid)
     }
 }
 /// Longest accepted nameplate asset path, such as `nameplates/nameplates_v3/bonsai/`.
@@ -1092,6 +1146,27 @@ fn user(s: &mut AccountSnapshot, v: &Value) {
     if let Some(nameplate) = v.get("collectibles").and_then(nameplate) {
         u.nameplate = Some(nameplate);
     }
+    // A style with no usable colour is dropped, so the name keeps its role colour.
+    if let Some(style) = v.get("display_name_styles").and_then(name_style) {
+        u.name_style = Some(style);
+    }
+}
+/// Reads one `display_name_styles` object. A style without a usable colour yields `None`, so a
+/// partial payload never clears a style that is already known.
+fn name_style(v: &Value) -> Option<NameStyle> {
+    let colors: Vec<u32> = v
+        .get("colors")?
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_i64)
+        .filter_map(|color| u32::try_from(color).ok())
+        .collect();
+    let style = NameStyle {
+        font: v.get("font_id").and_then(Value::as_u64).unwrap_or(0) as u32,
+        effect: NameEffect::from_id(v.get("effect_id").and_then(Value::as_u64).unwrap_or(0) as u32),
+        colors,
+    };
+    style.valid().then_some(style)
 }
 /// Reads one `collectibles.nameplate` object. A missing or unusable asset yields `None`, so a
 /// partial payload never clears a nameplate that is already known.
@@ -2834,6 +2909,104 @@ mod fidelity_tests {
         assert!(NameplatePalette::parse("chartreuse").is_none());
         assert!(NameplatePalette::parse("").is_none());
         assert!(NameplatePalette::parse("Bubble_Gum").is_none());
+    }
+    #[test]
+    fn an_equipped_name_style_is_read_and_a_broken_one_is_dropped() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({"user":{"id":"1"},"users":[
+                {"id":"2","username":"styled","display_name_styles":{"font_id":3,"effect_id":2,"colors":[16711680,65280]}},
+                {"id":"3","username":"solid","display_name_styles":{"font_id":0,"effect_id":0,"colors":[255]}},
+                {"id":"4","username":"unknown-effect","display_name_styles":{"effect_id":99,"colors":[255]}},
+                {"id":"5","username":"no-colors","display_name_styles":{"font_id":3,"effect_id":2}},
+                {"id":"6","username":"empty-colors","display_name_styles":{"effect_id":2,"colors":[]}},
+                {"id":"7","username":"too-many","display_name_styles":{"effect_id":2,"colors":[1,2,3,4,5]}},
+                {"id":"8","username":"out-of-range","display_name_styles":{"effect_id":2,"colors":[16777216]}},
+                {"id":"9","username":"negative","display_name_styles":{"effect_id":2,"colors":[-1]}},
+                {"id":"10","username":"plain"}
+            ]}))
+            .unwrap();
+        let styled = state.user("2").unwrap().name_style.clone().unwrap();
+        assert_eq!(styled.font, 3);
+        assert_eq!(styled.effect, NameEffect::Gradient);
+        assert!(styled.effect.is_gradient());
+        assert_eq!(styled.colors, [0xff0000, 0x00ff00]);
+        // A single colour with no effect is a solid name, not a gradient.
+        let solid = state.user("3").unwrap().name_style.clone().unwrap();
+        assert_eq!(solid.effect, NameEffect::Solid);
+        assert!(!solid.effect.is_gradient());
+        // An unknown effect ID still shows the colours, as a solid name.
+        let unknown = state.user("4").unwrap().name_style.clone().unwrap();
+        assert_eq!(unknown.effect, NameEffect::Solid);
+        assert_eq!(unknown.colors, [255]);
+        // A style without a usable colour is dropped, so the name keeps its role colour.
+        for id in ["5", "6", "7", "8", "9", "10"] {
+            assert!(state.user(id).unwrap().name_style.is_none(), "{id}");
+        }
+    }
+    #[test]
+    fn a_partial_name_style_payload_keeps_the_known_one() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({"user":{"id":"1"},"users":[
+                {"id":"2","username":"styled","display_name_styles":{"font_id":3,"effect_id":2,"colors":[16711680,65280]}}
+            ]}))
+            .unwrap();
+        state
+            .apply_dispatch(
+                "PRESENCE_UPDATE",
+                json!({"user":{"id":"2","display_name_styles":{"effect_id":2}},"status":"online"}),
+            )
+            .unwrap();
+        let user = state.user("2").unwrap();
+        assert_eq!(user.status.as_deref(), Some("online"));
+        let style = user.name_style.as_ref().unwrap();
+        assert_eq!(style.font, 3);
+        assert_eq!(style.colors, [0xff0000, 0x00ff00]);
+    }
+    #[test]
+    fn every_known_name_effect_has_its_own_id() {
+        for (id, effect) in [
+            (0, NameEffect::Solid),
+            (1, NameEffect::Solid),
+            (2, NameEffect::Gradient),
+            (3, NameEffect::Neon),
+            (4, NameEffect::Toon),
+            (5, NameEffect::Pop),
+            (6, NameEffect::Glow),
+            (7, NameEffect::Prism),
+            (8, NameEffect::Gummy),
+            (9, NameEffect::Solid),
+            (u32::MAX, NameEffect::Solid),
+        ] {
+            assert_eq!(NameEffect::from_id(id), effect, "{id}");
+        }
+        assert!(!NameEffect::Solid.is_gradient());
+        for effect in [
+            NameEffect::Gradient,
+            NameEffect::Neon,
+            NameEffect::Toon,
+            NameEffect::Pop,
+            NameEffect::Glow,
+            NameEffect::Prism,
+            NameEffect::Gummy,
+        ] {
+            assert!(effect.is_gradient(), "{effect:?}");
+        }
+    }
+    #[test]
+    fn a_name_style_accepts_one_to_four_real_colours() {
+        let style = |colors: Vec<u32>| NameStyle {
+            font: 0,
+            effect: NameEffect::Gradient,
+            colors,
+        };
+        assert!(style(vec![0]).valid());
+        assert!(style(vec![0xff_ffff]).valid());
+        assert!(style(vec![1, 2, 3, 4]).valid());
+        assert!(!style(vec![]).valid());
+        assert!(!style(vec![1, 2, 3, 4, 5]).valid());
+        assert!(!style(vec![0x100_0000]).valid());
     }
     #[test]
     fn new_dm_message_changes_order_without_erasing_identity() {

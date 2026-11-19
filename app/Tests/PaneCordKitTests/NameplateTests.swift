@@ -73,7 +73,7 @@ import Testing
             id: 1, username: "fixture", displayName: "Fixture User", bot: false,
             avatarUrl: "https://cdn.discordapp.com/avatars/1/a1b2c3.webp?size=128",
             status: "online", activities: [], activityViews: [],
-            avatarDecoration: nil, nameplate: view()))
+            avatarDecoration: nil, nameplate: view(), nameStyle: nil))
         let nameplate = try #require(user.nameplate)
         #expect(nameplate.asset == "nameplates/nameplates_v3/bonsai/")
         // The avatar itself is untouched by the nameplate.
@@ -84,7 +84,7 @@ import Testing
         let user = CoreDiscordClient.user(AccountUser(
             id: 1, username: "fixture", displayName: "Fixture User", bot: false,
             avatarUrl: nil, status: nil, activities: [], activityViews: [],
-            avatarDecoration: nil, nameplate: nil))
+            avatarDecoration: nil, nameplate: nil, nameStyle: nil))
         #expect(user.nameplate == nil)
     }
 
@@ -114,8 +114,10 @@ import Testing
         #expect(NameplatePalette.black.rawValue == "black")
     }
 
-    @Test func the_artwork_is_wider_than_it_is_tall() {
-        // Discord right-aligns the artwork at row height with a 16:3 ratio.
-        #expect(NameplateBackdrop.aspect > 5 && NameplateBackdrop.aspect < 6)
+    // `NameplateBackdrop` is a View, so its static constants are main-actor isolated.
+    @MainActor @Test func the_artwork_is_wider_than_it_is_tall() {
+        // Discord right-aligns the artwork at row height with a 16:3 ratio. The comparison is
+        // widened to Double: a CGFloat and a Double literal do not compare equal directly.
+        #expect(Double(NameplateBackdrop.aspect) == 16.0 / 3.0)
     }
 }

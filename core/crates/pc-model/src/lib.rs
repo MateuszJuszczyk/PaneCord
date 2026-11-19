@@ -88,6 +88,15 @@ pub struct User {
         skip_serializing_if = "Option::is_none"
     )]
     pub collectibles: Option<Collectibles>,
+    /// The equipped Nitro display name style. Unofficial: read from `display_name_styles`, which
+    /// the official client reads from user and member objects. A malformed object is dropped
+    /// rather than failing the whole user.
+    #[serde(
+        default,
+        deserialize_with = "lenient::opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub display_name_styles: Option<NameStyle>,
 }
 /// One equipped avatar decoration as it arrives on the wire. `asset` is a preset hash, not a URL.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -99,6 +108,16 @@ pub struct AvatarDecoration {
     /// Seconds since the Unix epoch, or absent for a permanent decoration.
     #[serde(default)]
     pub expires_at: Option<u64>,
+}
+/// One equipped display name style as it arrives on the wire. `colors` are 0xRRGGBB values.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct NameStyle {
+    #[serde(default)]
+    pub font_id: Option<u32>,
+    #[serde(default)]
+    pub effect_id: Option<u32>,
+    #[serde(default)]
+    pub colors: Option<Vec<i64>>,
 }
 /// Equipped collectibles other than the avatar decoration. Every field is optional, so a payload
 /// carrying only one cosmetic keeps the others absent.

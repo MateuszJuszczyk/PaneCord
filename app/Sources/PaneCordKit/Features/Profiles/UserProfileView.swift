@@ -58,9 +58,9 @@ struct UserProfileView: View {
             HStack(alignment: .top, spacing: 12) {
                 AvatarView(user: user, size: 56, showsStatus: true)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(displayName)
+                    StyledName(text: displayName, style: user.nameStyle,
+                               fallback: member?.colorRole?.color.map { Color(rgb: $0) } ?? .primary)
                         .font(.headline)
-                        .foregroundStyle(member?.colorRole?.color.map { Color(rgb: $0) } ?? .primary)
                         .textSelection(.enabled)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 2)

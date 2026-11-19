@@ -13,7 +13,7 @@ private func activityView(kind: UInt64? = 0, name: String? = "PaneCord", state: 
 
 private func accountUser(_ views: [ActivityView], activities: [String] = []) -> AccountUser {
     AccountUser(id: 7, username: "maya", displayName: "Maya Chen", bot: false, avatarUrl: nil,
-                status: "online", activities: activities, activityViews: views, avatarDecoration: nil, nameplate: nil)
+                status: "online", activities: activities, activityViews: views, avatarDecoration: nil, nameplate: nil, nameStyle: nil)
 }
 
 @Test func coreProjectionMapsEveryActivityField() throws {

@@ -487,7 +487,8 @@ public actor CoreDiscordClient: DiscordClientService {
              isBot: value.bot, avatarURL: value.avatarUrl.flatMap(URL.init(string:)), activities: value.activities,
              richActivities: richActivities(value.activityViews),
              avatarDecoration: decoration(value.avatarDecoration),
-             nameplate: nameplate(value.nameplate))
+             nameplate: nameplate(value.nameplate),
+             nameStyle: nameStyle(value.nameStyle))
     }
     /// A decoration whose preset address the core could not build is dropped rather than drawn
     /// as a broken image.
@@ -509,6 +510,25 @@ public actor CoreDiscordClient: DiscordClientService {
             palette: palette(value.palette), url: url,
             animatedURL: value.animatedUrl.flatMap(httpsURL),
             expiresAt: value.expiresAt.map { Date(timeIntervalSince1970: TimeInterval($0)) })
+    }
+    /// A style the core rejected never reaches the view, so a name is never painted with a
+    /// gradient the account does not own.
+    nonisolated static func nameStyle(_ value: NameStyleView?) -> NameStyle? {
+        guard let value, !value.colors.isEmpty, value.colors.count <= 4,
+              value.colors.allSatisfy({ $0 <= 0xFF_FFFF }) else { return nil }
+        return NameStyle(font: value.font, effect: effect(value.effect), colors: value.colors)
+    }
+    nonisolated static func effect(_ value: NameEffectView) -> NameEffect {
+        switch value {
+        case .solid: .solid
+        case .gradient: .gradient
+        case .neon: .neon
+        case .toon: .toon
+        case .pop: .pop
+        case .glow: .glow
+        case .prism: .prism
+        case .gummy: .gummy
+        }
     }
     /// A decoration address is only usable when it is an absolute https URL with a host, so a
     /// relative or non-https value never reaches the media pipeline.

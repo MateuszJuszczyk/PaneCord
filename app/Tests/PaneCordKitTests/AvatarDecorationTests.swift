@@ -51,7 +51,7 @@ import Testing
             id: 1, username: "fixture", displayName: "Fixture User", bot: false,
             avatarUrl: "https://cdn.discordapp.com/avatars/1/a1b2c3.webp?size=128",
             status: "online", activities: [], activityViews: [],
-            avatarDecoration: view(), nameplate: nil))
+            avatarDecoration: view(), nameplate: nil, nameStyle: nil))
         let decoration = try #require(user.avatarDecoration)
         #expect(decoration.asset == "a_0123456789abcdef")
         // The avatar itself is untouched by the decoration.
@@ -62,7 +62,7 @@ import Testing
         let user = CoreDiscordClient.user(AccountUser(
             id: 1, username: "fixture", displayName: "Fixture User", bot: false,
             avatarUrl: nil, status: nil, activities: [], activityViews: [],
-            avatarDecoration: nil, nameplate: nil))
+            avatarDecoration: nil, nameplate: nil, nameStyle: nil))
         #expect(user.avatarDecoration == nil)
     }
 

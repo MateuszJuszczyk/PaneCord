@@ -293,6 +293,31 @@ public enum NameplatePalette: String, CaseIterable, Hashable, Sendable {
     }
 }
 
+/// The official client's display name effects. An unknown effect draws as a solid colour.
+public enum NameEffect: String, CaseIterable, Hashable, Sendable {
+    case solid, gradient, neon, toon, pop, glow, prism, gummy
+
+    /// Whether the effect paints more than one colour, so a single-colour style stays solid.
+    public var isGradient: Bool { self != .solid }
+}
+
+/// A Nitro display name style: a font, an effect and one to four 0xRRGGBB colours.
+public struct NameStyle: Hashable, Sendable {
+    /// The client's font ID, or 0 for the default font.
+    public var font: UInt32
+    public var effect: NameEffect
+    /// 0xRRGGBB colours, one to four.
+    public var colors: [UInt32]
+
+    public init(font: UInt32, effect: NameEffect, colors: [UInt32]) {
+        self.font = font; self.effect = effect; self.colors = colors
+    }
+
+    /// Whether the name should be painted as a gradient. A single colour or a solid effect is
+    /// not a gradient, so the caller keeps its solid style.
+    public var paintsGradient: Bool { effect.isGradient && colors.count > 1 }
+}
+
 /// One equipped nameplate: artwork behind a display name, plus an optional tint.
 public struct Nameplate: Hashable, Sendable {
     /// The asset folder path, which is also the cache key.
@@ -339,12 +364,14 @@ public struct User: Identifiable, Hashable, Sendable {
     public var avatarDecoration: AvatarDecoration?
     /// The nameplate this user has equipped, if any.
     public var nameplate: Nameplate?
+    /// The Nitro display name style this user has equipped, if any.
+    public var nameStyle: NameStyle?
 
-    public init(id: Snowflake, username: String, displayName: String, avatarHue: Double, status: PresenceStatus = .online, isBot: Bool = false, avatarURL: URL? = nil, activities: [String] = [], richActivities: [RichActivity] = [], avatarDecoration: AvatarDecoration? = nil, nameplate: Nameplate? = nil) {
+    public init(id: Snowflake, username: String, displayName: String, avatarHue: Double, status: PresenceStatus = .online, isBot: Bool = false, avatarURL: URL? = nil, activities: [String] = [], richActivities: [RichActivity] = [], avatarDecoration: AvatarDecoration? = nil, nameplate: Nameplate? = nil, nameStyle: NameStyle? = nil) {
         self.id = id; self.username = username; self.displayName = displayName
         self.avatarHue = avatarHue; self.status = status; self.isBot = isBot; self.avatarURL = avatarURL; self.activities = activities
         self.richActivities = richActivities; self.avatarDecoration = avatarDecoration
-        self.nameplate = nameplate
+        self.nameplate = nameplate; self.nameStyle = nameStyle
     }
 
     public var initials: String {

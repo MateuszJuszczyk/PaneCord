@@ -6307,6 +6307,48 @@ impl From<pc_account::NameplatePalette> for NameplatePaletteView {
         }
     }
 }
+/// The official client's display name effects. An unknown effect draws as a solid colour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum NameEffectView {
+    Solid,
+    Gradient,
+    Neon,
+    Toon,
+    Pop,
+    Glow,
+    Prism,
+    Gummy,
+}
+impl From<pc_account::NameEffect> for NameEffectView {
+    fn from(value: pc_account::NameEffect) -> Self {
+        match value {
+            pc_account::NameEffect::Solid => Self::Solid,
+            pc_account::NameEffect::Gradient => Self::Gradient,
+            pc_account::NameEffect::Neon => Self::Neon,
+            pc_account::NameEffect::Toon => Self::Toon,
+            pc_account::NameEffect::Pop => Self::Pop,
+            pc_account::NameEffect::Glow => Self::Glow,
+            pc_account::NameEffect::Prism => Self::Prism,
+            pc_account::NameEffect::Gummy => Self::Gummy,
+        }
+    }
+}
+/// One equipped display name style: a font, an effect and up to four 0xRRGGBB colours.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct NameStyleView {
+    /// The client's font ID, or 0 for the default font.
+    pub font: u32,
+    pub effect: NameEffectView,
+    /// 0xRRGGBB colours, one to four.
+    pub colors: Vec<u32>,
+}
+fn project_name_style(value: &pc_account::NameStyle) -> Option<NameStyleView> {
+    value.valid().then(|| NameStyleView {
+        font: value.font,
+        effect: value.effect.into(),
+        colors: value.colors.clone(),
+    })
+}
 /// One equipped nameplate, already resolved to CDN addresses.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct NameplateView {
@@ -6363,6 +6405,8 @@ pub struct AccountUser {
     pub avatar_decoration: Option<AvatarDecorationView>,
     /// The nameplate this user has equipped, if any.
     pub nameplate: Option<NameplateView>,
+    /// The Nitro display name style this user has equipped, if any.
+    pub name_style: Option<NameStyleView>,
 }
 impl From<pc_model::User> for AccountUser {
     fn from(v: pc_model::User) -> Self {
@@ -6377,6 +6421,7 @@ impl From<pc_model::User> for AccountUser {
             activity_views: vec![],
             avatar_decoration: None,
             nameplate: None,
+            name_style: None,
         }
     }
 }
@@ -6826,6 +6871,7 @@ fn project_user(user: &pc_account::User) -> Option<AccountUser> {
             .collect(),
         avatar_decoration: user.avatar_decoration.as_ref().and_then(project_decoration),
         nameplate: user.nameplate.as_ref().and_then(project_nameplate),
+        name_style: user.name_style.as_ref().and_then(project_name_style),
     })
 }
 fn activity_text(a: &pc_account::Activity) -> Option<String> {
@@ -7171,6 +7217,7 @@ mod tests {
             member: None,
             avatar_decoration_data: None,
             collectibles: None,
+            display_name_styles: None,
         };
         let invite = project_invite(pc_http::InviteInfo {
             code: "abc".into(),
@@ -8774,6 +8821,87 @@ mod tests {
                 expected,
                 "{name}"
             );
+        }
+    }
+    struct NameStyleHttp;
+    #[async_trait::async_trait]
+    impl HttpTransport for NameStyleHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            let body: &[u8] = if request.url.ends_with("/users/@me") {
+                br#"{"id":"1","username":"fixture","global_name":"Fixture User","avatar":"a1b2c3","display_name_styles":{"font_id":3,"effect_id":2,"colors":[16711680,65280]}}"#
+            } else {
+                b"[]"
+            };
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: body.to_vec(),
+            })
+        }
+    }
+    #[tokio::test]
+    async fn an_equipped_name_style_reaches_the_projected_user() {
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            Arc::new(NameStyleHttp),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        let user = client.account_user().await.unwrap();
+        let style = user.name_style.unwrap();
+        assert_eq!(style.font, 3);
+        assert_eq!(style.effect, NameEffectView::Gradient);
+        assert_eq!(style.colors, [0xff0000, 0x00ff00]);
+        // The avatar itself is unchanged by the style.
+        assert_eq!(
+            user.avatar_url.as_deref(),
+            Some("https://cdn.discordapp.com/avatars/1/a1b2c3.webp?size=128")
+        );
+    }
+    #[test]
+    fn a_name_style_without_a_usable_colour_never_reaches_the_projection() {
+        for colors in [vec![], vec![1, 2, 3, 4, 5], vec![0x100_0000]] {
+            let value = pc_account::NameStyle {
+                font: 3,
+                effect: pc_account::NameEffect::Gradient,
+                colors,
+            };
+            assert!(project_name_style(&value).is_none(), "{value:?}");
+        }
+        let valid = pc_account::NameStyle {
+            font: 0,
+            effect: pc_account::NameEffect::Solid,
+            colors: vec![0xff_ffff],
+        };
+        let view = project_name_style(&valid).unwrap();
+        assert_eq!(view.font, 0);
+        assert_eq!(view.effect, NameEffectView::Solid);
+        assert_eq!(view.colors, [0xff_ffff]);
+    }
+    #[test]
+    fn every_name_effect_reaches_the_projection() {
+        for (effect, expected) in [
+            (pc_account::NameEffect::Solid, NameEffectView::Solid),
+            (pc_account::NameEffect::Gradient, NameEffectView::Gradient),
+            (pc_account::NameEffect::Neon, NameEffectView::Neon),
+            (pc_account::NameEffect::Toon, NameEffectView::Toon),
+            (pc_account::NameEffect::Pop, NameEffectView::Pop),
+            (pc_account::NameEffect::Glow, NameEffectView::Glow),
+            (pc_account::NameEffect::Prism, NameEffectView::Prism),
+            (pc_account::NameEffect::Gummy, NameEffectView::Gummy),
+        ] {
+            let value = pc_account::NameStyle {
+                font: 1,
+                effect,
+                colors: vec![1],
+            };
+            assert_eq!(project_name_style(&value).unwrap().effect, expected);
         }
     }
     struct EmojiWriteHttp {

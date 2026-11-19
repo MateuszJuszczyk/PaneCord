@@ -278,7 +278,7 @@ private func firstGuild(_ service: DiscordClientService) async throws -> Snowfla
                                                         values: ["I agree"])],
             user: AccountUser(id: 9, username: "applicant", displayName: "Applicant",
                               bot: false, avatarUrl: nil, status: nil, activities: [],
-                              activityViews: [], avatarDecoration: nil, nameplate: nil)))
+                              activityViews: [], avatarDecoration: nil, nameplate: nil, nameStyle: nil)))
 
         #expect(request.id == "req_abc-1")
         #expect(request.guildID == 5)

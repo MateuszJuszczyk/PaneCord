@@ -15,7 +15,7 @@ import PaneCordCore
     }
     @Test func guildIdentityAndRolesRemainScoped() throws {
         let user = AccountUser(id: 7, username: "name", displayName: "Global", bot: false,
-                               avatarUrl: "https://cdn.discordapp.com/avatars/7/a.webp", status: "idle", activities: ["Activity"], activityViews: [], avatarDecoration: nil, nameplate: nil)
+                               avatarUrl: "https://cdn.discordapp.com/avatars/7/a.webp", status: "idle", activities: ["Activity"], activityViews: [], avatarDecoration: nil, nameplate: nil, nameStyle: nil)
         let value = MemberView(userId: 7, user: user, nick: "Guild nick",
                                guildAvatarUrl: "https://cdn.discordapp.com/guilds/1/users/7/avatars/b.webp", roleIds: [9], timeoutUntil: nil,
                                mute: nil, deaf: nil, flags: nil)

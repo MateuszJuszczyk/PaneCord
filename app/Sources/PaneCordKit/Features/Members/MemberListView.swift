@@ -407,9 +407,9 @@ private struct MemberRow: View {
                               loadBadges: { await model.loadUserBadges(member.user.id) })
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
-                    Text(member.displayName)
+                    StyledName(text: member.displayName, style: member.user.nameStyle,
+                               fallback: member.colorRole?.color.map { Color(rgb: $0) } ?? .primary)
                         .font(.system(size: 13.5, weight: .medium))
-                        .foregroundStyle(member.colorRole?.color.map { Color(rgb: $0) } ?? .primary)
                         .lineLimit(1)
                     if member.user.isBot {
                         Text(LocalizedString.string("members.list.botBadge"))

@@ -196,6 +196,36 @@ struct AvatarView: View {
     }
 }
 
+extension NameStyle {
+    /// The colours to paint, or nil when the name keeps its role colour.
+    var gradientColors: [Color]? {
+        paintsGradient ? colors.map { Color(rgb: $0) } : nil
+    }
+
+    /// The one colour a solid style paints, or nil when the name keeps its role colour.
+    var solidColor: Color? {
+        guard !paintsGradient, let first = colors.first else { return nil }
+        return Color(rgb: first)
+    }
+}
+
+/// A display name painted with the user's Nitro style, falling back to the role colour. The
+/// gradient is a foreground style, so it never changes the text's layout.
+struct StyledName: View {
+    var text: String
+    var style: NameStyle?
+    var fallback: Color = .primary
+
+    var body: some View {
+        if let style, let colors = style.gradientColors {
+            Text(text).foregroundStyle(
+                LinearGradient(colors: colors, startPoint: .leading, endPoint: .trailing))
+        } else {
+            Text(text).foregroundStyle(style?.solidColor ?? fallback)
+        }
+    }
+}
+
 /// A nameplate drawn behind a display name: an optional palette tint across the whole width and
 /// the artwork right-aligned at row height. Both are decoration, so neither takes a hit test or
 /// reaches VoiceOver.

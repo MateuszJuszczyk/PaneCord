@@ -143,7 +143,7 @@ private func firstGuildAndChannel(_ service: MockDiscordClient) async throws -> 
         guildId: 9,
         channelId: 5,
         inviter: AccountUser(id: 1, username: "jordan", displayName: "Jordan", bot: false,
-                             avatarUrl: nil, status: nil, activities: [], activityViews: [], avatarDecoration: nil, nameplate: nil),
+                             avatarUrl: nil, status: nil, activities: [], activityViews: [], avatarDecoration: nil, nameplate: nil, nameStyle: nil),
         uses: 2,
         maxUses: 10,
         maxAge: 3_600,
