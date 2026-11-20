@@ -121,3 +121,59 @@ to grow past the cap rather than silently dropping an entry.
   gateway's own payloads show but no live `PATCH` confirmed.
 - The pane sends every field on every save, so a preference the core never reported is
   written with the pane's default rather than left alone.
+
+## Message requests, which live in the settings blob
+
+`filter_requests` and `unfiltered_guilds` are not in the legacy event at all. Discord moved
+them into the `settings-proto/1` payload, so they are read and written there instead of
+through `PATCH /users/@me/settings`.
+
+### Reading
+
+`GET /users/@me/settings-proto/1` returns `{ "settings": "<base64>", "out_of_date": bool }`.
+The base64 value is a protobuf message. Two fields matter:
+
+| Outer tag | Meaning |
+|---|---|
+| 1 | data version, in its own submessage at tag 3 |
+| 8 | privacy subtree |
+
+Inside the privacy subtree:
+
+| Tag | Meaning |
+|---|---|
+| 16 | `unfiltered_guilds`, repeated fixed64, packed or unpacked |
+| 17 | `filtered_requests`, a `UInt32Value` wrapper; non-zero means filtered |
+
+`out_of_date: true` means the blob is stale and is refused rather than read. The guild list
+is sorted, deduplicated and stripped of zero ids on read, because the payload is not trusted
+to have written it that way.
+
+### Writing
+
+A save never rebuilds the blob. It re-reads it, splices only tags 16 and 17 into the privacy
+subtree, and carries every other field through as raw bytes — the status, the folders, the
+game-DM switches, and anything this client does not model. The request body is
+
+```json
+{ "settings": "<base64>", "required_data_version": <version> }
+```
+
+The version is the one from the read. Discord rejects a write built on a stale version, and
+the client refuses one too: the caller passes the shape it edited, and a save whose base no
+longer matches the current blob fails with `PrivacySettingsChanged` before any write. The
+response is decoded and compared against what was asked for; a response that does not
+confirm the change is reported rather than assumed to have worked.
+
+`pc_http::privacy_settings` owns the wire work, `pc_ffi::privacy_settings` projects it as
+`PrivacySettingsView`, and `AppModel.loadPrivacySettings` / `savePrivacySettings` drive the
+pane. The pane's requests section has its own save button because it is a separate route
+from the profile patch, so a failure there cannot undo the rest of the pane.
+
+### Not verified, for this part
+
+- Nothing ran against a live Discord account; the routes, the wire shape and the version
+  guard are exercised only against fake transports and the mock client.
+- The requests section was never seen on screen.
+- Only these two fields are written. The `spam_filter` level (text tag 27) is read but not
+  written, and the rest of the pane still goes through the legacy profile patch.

@@ -131,7 +131,8 @@
 "settings.privacy.requestsSection" = "Message requests";
 "settings.privacy.filterRequests" = "Filter requests from strangers";
 "settings.privacy.unfilteredGuilds" = "Guilds whose requests are not filtered";
-"settings.privacy.requestsNote" = "These two come from Discord's settings payload and are shown as received; changing them needs a write path this pane does not have yet.";
+"settings.privacy.requestsNote" = "These two live in Discord's settings payload, so they are saved on their own, separately from the rest of this pane.";
+"settings.privacy.saveRequests" = "Save message requests";
 "settings.common.on" = "On";
 "settings.common.off" = "Off";
 "settings.privacy.contentSection" = "Content";

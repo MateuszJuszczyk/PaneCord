@@ -6,6 +6,7 @@ pub mod guild_preview;
 pub mod interactions;
 pub mod invites;
 pub mod poll_actions;
+pub mod privacy_settings;
 pub mod prune;
 pub mod screening;
 pub mod thread_actions;
@@ -91,6 +92,12 @@ pub enum Error {
     FolderSettingsChanged,
     #[error("server folder settings are unavailable or unsupported")]
     UnsupportedFolderSettings,
+    #[error("invalid messaging privacy settings")]
+    InvalidPrivacySettings,
+    #[error("messaging privacy changed elsewhere; refresh and try again")]
+    PrivacySettingsChanged,
+    #[error("messaging privacy settings are unavailable or unsupported")]
+    UnsupportedPrivacySettings,
     #[error("bulk delete needs between 2 and 100 distinct message ids")]
     InvalidBulkDelete,
     #[error("invalid nonce")]

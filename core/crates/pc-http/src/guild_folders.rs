@@ -12,11 +12,11 @@ use std::collections::{HashMap, HashSet};
 
 /// Discord allows 200 joined servers, but a stored layout can keep servers that were left.
 pub const MAX_FOLDERS: usize = 1000;
-pub const MAX_GUILDS: usize = 1000;
+pub(crate) const MAX_GUILDS: usize = 1000;
 pub const MAX_NAME_CHARS: usize = 100;
 pub const MAX_NAME_BYTES: usize = 400;
 /// Discord accepts a 5 MiB base64 settings value; leave bounded room for its JSON envelope.
-pub const MAX_SETTINGS_RESPONSE: usize = 6 * 1024 * 1024;
+pub(crate) const MAX_SETTINGS_RESPONSE: usize = 6 * 1024 * 1024;
 const MAX_FOLDER_WIRE: usize = 128 * 1024;
 const MAX_FIELDS: usize = 4096;
 
@@ -136,7 +136,7 @@ impl HttpClient {
 
     /// The raw JSON envelope, not the decoded base64 value: the decoder needs the
     /// `out_of_date` flag and the size cap applies to the envelope.
-    async fn settings_blob_with(
+    pub(crate) async fn settings_blob_with(
         &self,
         method: &str,
         body: Option<Vec<u8>>,
@@ -360,7 +360,7 @@ fn encode_patch(current: &Decoded, next: &GuildFolderLayout) -> Result<String, E
     Ok(STANDARD.encode(patch))
 }
 
-fn wrapper_integer(bytes: &[u8]) -> Result<u64, Error> {
+pub(crate) fn wrapper_integer(bytes: &[u8]) -> Result<u64, Error> {
     let mut number = 0;
     for field in fields(bytes)? {
         if field.number == 1 {
@@ -370,15 +370,15 @@ fn wrapper_integer(bytes: &[u8]) -> Result<u64, Error> {
     Ok(number)
 }
 
-struct Field<'a> {
-    number: u64,
-    wire_type: u8,
-    value: &'a [u8],
-    raw: &'a [u8],
+pub(crate) struct Field<'a> {
+    pub(crate) number: u64,
+    pub(crate) wire_type: u8,
+    pub(crate) value: &'a [u8],
+    pub(crate) raw: &'a [u8],
 }
 
 impl<'a> Field<'a> {
-    fn message(&self) -> Result<&'a [u8], Error> {
+    pub(crate) fn message(&self) -> Result<&'a [u8], Error> {
         if self.wire_type == 2 {
             Ok(self.value)
         } else {
@@ -386,7 +386,7 @@ impl<'a> Field<'a> {
         }
     }
 
-    fn integer(&self) -> Result<u64, Error> {
+    pub(crate) fn integer(&self) -> Result<u64, Error> {
         if self.wire_type != 0 {
             return Err(Error::UnsupportedFolderSettings);
         }
@@ -413,7 +413,7 @@ fn varint(input: &mut &[u8]) -> Result<u64, Error> {
     Err(Error::UnsupportedFolderSettings)
 }
 
-fn fields(mut bytes: &[u8]) -> Result<Vec<Field<'_>>, Error> {
+pub(crate) fn fields(mut bytes: &[u8]) -> Result<Vec<Field<'_>>, Error> {
     let mut result = Vec::new();
     while !bytes.is_empty() {
         if result.len() >= MAX_FIELDS {
@@ -465,13 +465,13 @@ fn write_varint(mut value: u64, output: &mut Vec<u8>) {
     output.push(value as u8);
 }
 
-fn message(number: u64, value: &[u8], output: &mut Vec<u8>) {
+pub(crate) fn message(number: u64, value: &[u8], output: &mut Vec<u8>) {
     write_varint(number << 3 | 2, output);
     write_varint(value.len() as u64, output);
     output.extend_from_slice(value);
 }
 
-fn integer_wrapper(number: u64, value: u64, output: &mut Vec<u8>) {
+pub(crate) fn integer_wrapper(number: u64, value: u64, output: &mut Vec<u8>) {
     let mut wrapper = vec![8];
     write_varint(value, &mut wrapper);
     message(number, &wrapper, output);

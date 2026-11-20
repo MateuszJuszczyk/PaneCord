@@ -589,6 +589,26 @@ public struct GuildFolderLayout: Equatable, Sendable {
     }
 }
 
+/// The account's messaging privacy, as the settings blob stores it.
+///
+/// These two facts are not in the legacy settings event Discord no longer sends, so they
+/// are read and written through `settings-proto/1` instead of the profile patch.
+public struct PrivacySettings: Equatable, Sendable {
+    /// True when message requests from strangers are filtered. Nil when the blob does not
+    /// name it, which is not the same as false.
+    public var filterRequests: Bool?
+    /// The servers whose message requests skip the filter.
+    public var unfilteredGuilds: [Snowflake]
+    /// Discord's data version for the entire settings blob, not a privacy version. A save
+    /// sends it back so Discord can refuse a write built on a stale read.
+    public var version: UInt64
+    public init(filterRequests: Bool? = nil, unfilteredGuilds: [Snowflake] = [], version: UInt64 = 0) {
+        self.filterRequests = filterRequests
+        self.unfilteredGuilds = unfilteredGuilds
+        self.version = version
+    }
+}
+
 /// What the folder editor sheet is editing: a new folder holding some servers, or an
 /// existing one.
 public struct GuildFolderEditorRequest: Identifiable, Equatable, Sendable {

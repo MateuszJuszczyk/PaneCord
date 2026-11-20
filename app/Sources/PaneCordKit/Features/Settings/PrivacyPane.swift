@@ -33,9 +33,9 @@ struct PrivacyPane: View {
     @State private var dmMutualFriends = false
     @State private var defaultGuildsRestricted = false
     @State private var restrictedGuilds: [Snowflake] = []
-    /// Read-only: the write path for these two lives in the settings-proto payload, which
-    /// this pane does not patch yet.
-    @State private var filterRequests: Bool?
+    /// These two live in the settings-proto payload, so they are saved through their own
+    /// route with a version guard rather than through the profile patch.
+    @State private var filterRequests = false
     @State private var unfilteredGuilds: [Snowflake] = []
     @State private var allowAccessibilityDetection = true
     @State private var detectPlatformAccounts = true
@@ -100,18 +100,37 @@ struct PrivacyPane: View {
                 }
             }
             Section(LocalizedString.string("settings.privacy.requestsSection")) {
-                if let filterRequests {
-                    LabeledContent(LocalizedString.string("settings.privacy.filterRequests"),
-                                   value: filterRequests
-                                       ? LocalizedString.string("settings.common.on")
-                                       : LocalizedString.string("settings.common.off"))
-                }
-                if !unfilteredGuilds.isEmpty {
-                    LabeledContent(LocalizedString.string("settings.privacy.unfilteredGuilds"),
-                                   value: "\(unfilteredGuilds.count)")
+                Toggle(LocalizedString.string("settings.privacy.filterRequests"),
+                       isOn: $filterRequests)
+                Text(LocalizedString.string("settings.privacy.unfilteredGuilds"))
+                    .font(.caption).foregroundStyle(.secondary)
+                if guilds.isEmpty {
+                    Text(LocalizedString.string("settings.privacy.restrictedEmpty"))
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(guilds) { guild in
+                                Toggle(guild.name, isOn: unfilteredBinding(for: guild.id))
+                                    .toggleStyle(.checkbox)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 2)
+                    }
+                    .frame(height: 120)
                 }
                 Text(LocalizedString.string("settings.privacy.requestsNote"))
                     .font(.caption).foregroundStyle(.secondary)
+                Button(model.isSavingPrivacy
+                       ? LocalizedString.string("settings.common.saving")
+                       : LocalizedString.string("settings.privacy.saveRequests")) {
+                    Task { await saveRequests() }
+                }
+                .disabled(model.isSavingPrivacy || model.privacySettings == nil)
+                if let error = model.privacyError {
+                    Text(error).font(.caption).foregroundStyle(.secondary)
+                }
             }
             Section(LocalizedString.string("settings.privacy.contentSection")) {
                 Toggle(LocalizedString.string("settings.privacy.viewNsfwGuilds"), isOn: $viewNsfwGuilds)
@@ -141,6 +160,7 @@ struct PrivacyPane: View {
         .formStyle(.grouped)
         .frame(height: 470)
         .task(id: model.userSettings) { load() }
+        .task { await model.loadPrivacySettings() }
     }
 
     private var guilds: [Guild] { RestrictedGuilds.candidates(model.guildNodes) }
@@ -148,6 +168,18 @@ struct PrivacyPane: View {
     private func binding(for guild: Snowflake) -> Binding<Bool> {
         Binding(get: { restrictedGuilds.contains(guild) },
                 set: { _ in restrictedGuilds = RestrictedGuilds.toggling(guild, in: restrictedGuilds) })
+    }
+
+    private func unfilteredBinding(for guild: Snowflake) -> Binding<Bool> {
+        Binding(get: { unfilteredGuilds.contains(guild) },
+                set: { _ in unfilteredGuilds = RestrictedGuilds.toggling(guild, in: unfilteredGuilds) })
+    }
+
+    /// Saves only the two settings-proto facts. The profile patch and this route are
+    /// separate writes, so a failure here cannot undo the rest of the pane.
+    private func saveRequests() async {
+        await model.savePrivacySettings(filterRequests: filterRequests,
+                                        unfilteredGuilds: unfilteredGuilds)
     }
 
     /// Seeds the controls once, so a later projection refresh cannot overwrite an edit
@@ -162,7 +194,7 @@ struct PrivacyPane: View {
         }
         if let value = settings.defaultGuildsRestricted { defaultGuildsRestricted = value }
         restrictedGuilds = settings.restrictedGuilds
-        filterRequests = settings.filterRequests
+        if let value = settings.filterRequests { filterRequests = value }
         unfilteredGuilds = settings.unfilteredGuilds
         if let value = settings.allowAccessibilityDetection { allowAccessibilityDetection = value }
         if let value = settings.detectPlatformAccounts { detectPlatformAccounts = value }

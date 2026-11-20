@@ -27,6 +27,7 @@ mod interactions;
 mod invites;
 mod poll_actions;
 mod poll_refresh;
+mod privacy_settings;
 mod prune;
 mod screening;
 mod thread_admin;

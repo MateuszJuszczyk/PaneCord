@@ -115,7 +115,8 @@
 "settings.privacy.requestsSection" = "Prośby o wiadomość";
 "settings.privacy.filterRequests" = "Filtruj prośby od nieznajomych";
 "settings.privacy.unfilteredGuilds" = "Serwery, których prośby nie są filtrowane";
-"settings.privacy.requestsNote" = "Te dwie wartości pochodzą z payloadu ustawień Discorda i są pokazywane tak, jak przyszły; ich zmiana wymaga ścieżki zapisu, której ten panel jeszcze nie ma.";
+"settings.privacy.requestsNote" = "Te dwie wartości żyją w payloadzie ustawień Discorda, więc zapisują się osobno, niezależnie od reszty tego panelu.";
+"settings.privacy.saveRequests" = "Zapisz ustawienia próśb";
 "settings.common.on" = "Wł.";
 "settings.common.off" = "Wył.";
 "settings.privacy.contentSection" = "Treści";

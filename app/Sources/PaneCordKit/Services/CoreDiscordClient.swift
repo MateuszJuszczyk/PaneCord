@@ -305,6 +305,25 @@ public actor CoreDiscordClient: DiscordClientService {
     public func saveGuildFolders(base: GuildFolderLayout, folders: [GuildFolderEntry]) async throws -> GuildFolderLayout {
         Self.folderLayout(try await client.saveGuildFolders(base: Self.folderLayoutView(base), folders: folders.map(Self.folderView)))
     }
+    public func privacySettings() async throws -> PrivacySettings {
+        Self.privacySettings(try await client.privacySettings())
+    }
+    public func savePrivacySettings(base: PrivacySettings, filterRequests: Bool?, unfilteredGuilds: [Snowflake]) async throws -> PrivacySettings {
+        Self.privacySettings(try await client.savePrivacySettings(
+            base: Self.privacySettingsView(base),
+            filterRequests: filterRequests,
+            unfilteredGuilds: unfilteredGuilds))
+    }
+    nonisolated static func privacySettings(_ value: PrivacySettingsView) -> PrivacySettings {
+        PrivacySettings(filterRequests: value.filterRequests,
+                        unfilteredGuilds: value.unfilteredGuilds,
+                        version: value.version)
+    }
+    nonisolated static func privacySettingsView(_ value: PrivacySettings) -> PrivacySettingsView {
+        PrivacySettingsView(filterRequests: value.filterRequests,
+                            unfilteredGuilds: value.unfilteredGuilds,
+                            version: value.version)
+    }
     nonisolated static func folderLayout(_ value: GuildFolderLayoutView) -> GuildFolderLayout {
         GuildFolderLayout(folders: value.folders.map {
             GuildFolderEntry(id: $0.id, guildIDs: $0.guildIds, name: $0.name, color: $0.color)

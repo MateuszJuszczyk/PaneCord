@@ -67,6 +67,10 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     private var folderLayout: GuildFolderLayout?
     /// Every layout this session saved, in order, so a test can see what was written.
     public private(set) var savedFolderLayouts: [GuildFolderLayout] = []
+    /// The messaging privacy written in this session. Nil means the seeded default.
+    private var privacy: PrivacySettings?
+    /// Every privacy shape this session saved, in order, so a test can see what was written.
+    public private(set) var savedPrivacySettings: [PrivacySettings] = []
     /// The account's connected accounts, seeded so the settings pane has rows to show.
     private var connections: [AccountConnection] = [
         AccountConnection(id: "octocat", name: "octocat", kind: "github",
@@ -594,6 +598,28 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         folderLayout = next
         savedFolderLayouts.append(next)
         return next
+    }
+    public func privacySettings() async throws -> PrivacySettings {
+        try await delay()
+        return privacy ?? seededPrivacySettings
+    }
+    public func savePrivacySettings(base: PrivacySettings, filterRequests: Bool?, unfilteredGuilds: [Snowflake]) async throws -> PrivacySettings {
+        try await delay()
+        let current = privacy ?? seededPrivacySettings
+        // A stale base is refused, exactly as the server refuses one.
+        guard current.filterRequests == base.filterRequests,
+              current.unfilteredGuilds == base.unfilteredGuilds
+        else { throw DiscordServiceError.unknownChannel }
+        let next = PrivacySettings(filterRequests: filterRequests,
+                                   unfilteredGuilds: unfilteredGuilds.sorted(),
+                                   version: current.version + 1)
+        privacy = next
+        savedPrivacySettings.append(next)
+        return next
+    }
+    /// Requests from strangers are filtered and no server is exempt.
+    private var seededPrivacySettings: PrivacySettings {
+        PrivacySettings(filterRequests: true, unfilteredGuilds: [], version: 1)
     }
     /// One standalone entry per guild, in the seeded rail order.
     private var seededFolderLayout: GuildFolderLayout {

@@ -89,6 +89,12 @@ public final class AppModel {
     /// The last folder read or write failure, cleared by the next success.
     public private(set) var folderError: String?
     public private(set) var isSavingFolders = false
+    /// The account's messaging privacy as the settings blob stores it, or nil before the
+    /// first read. It is the base a save is built on, so it carries the data version.
+    public private(set) var privacySettings: PrivacySettings?
+    /// The last privacy read or write failure, cleared by the next success.
+    public private(set) var privacyError: String?
+    public private(set) var isSavingPrivacy = false
     /// The folder editor sheet, or nil when it is closed.
     public var folderEditor: GuildFolderEditorRequest?
     public private(set) var privateChannels: [PrivateChannel] = []
@@ -1040,6 +1046,43 @@ public final class AppModel {
         } catch {
             folderError = ServiceErrorMessage.text(error)
             apply(folderLayout: previous)
+        }
+    }
+
+    /// Reads the account's messaging privacy from the settings blob. A failure leaves the
+    /// last known shape in place and surfaces through `privacyError`.
+    public func loadPrivacySettings() async {
+        do {
+            let settings = try await service.privacySettings()
+            privacyError = nil
+            privacySettings = settings
+        } catch {
+            privacyError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// Saves the two messaging-privacy facts the settings blob owns. The edit is applied
+    /// optimistically, then replaced by what Discord confirmed; a refused save restores
+    /// the shape the pane had before.
+    public func savePrivacySettings(filterRequests: Bool?, unfilteredGuilds: [Snowflake]) async {
+        guard let base = privacySettings else {
+            privacyError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        let previous = base
+        privacySettings = PrivacySettings(filterRequests: filterRequests,
+                                          unfilteredGuilds: unfilteredGuilds,
+                                          version: base.version)
+        isSavingPrivacy = true
+        defer { isSavingPrivacy = false }
+        do {
+            let saved = try await service.savePrivacySettings(
+                base: base, filterRequests: filterRequests, unfilteredGuilds: unfilteredGuilds)
+            privacyError = nil
+            privacySettings = saved
+        } catch {
+            privacyError = ServiceErrorMessage.text(error)
+            privacySettings = previous
         }
     }
 

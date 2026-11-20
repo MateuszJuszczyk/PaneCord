@@ -36,6 +36,12 @@ public protocol DiscordClientService: Sendable {
     /// Replace the folder entries, keeping every other account setting. `base` is the
     /// layout the caller edited; the save is refused when the folders moved since.
     func saveGuildFolders(base: GuildFolderLayout, folders: [GuildFolderEntry]) async throws -> GuildFolderLayout
+    /// The account's messaging privacy, read from the settings blob rather than from the
+    /// gateway, so a change made on another device is visible without a reconnect.
+    func privacySettings() async throws -> PrivacySettings
+    /// Replace the messaging privacy, keeping every other account setting. `base` is what
+    /// the caller edited; the save is refused when the privacy moved since.
+    func savePrivacySettings(base: PrivacySettings, filterRequests: Bool?, unfilteredGuilds: [Snowflake]) async throws -> PrivacySettings
     /// Create one invite for a channel. `maxAge` is in seconds and `maxUses` is a count;
     /// zero means never expires and unlimited respectively.
     func createChannelInvite(channel: Snowflake, maxAge: Int, maxUses: Int, temporary: Bool, unique: Bool) async throws -> ChannelInvite
@@ -611,6 +617,8 @@ public extension DiscordClientService {
     func guildWidget(guild: Snowflake) async throws -> GuildWidget { throw MessageSearchError.notImplemented }
     func guildFolders() async throws -> GuildFolderLayout { throw MessageSearchError.notImplemented }
     func saveGuildFolders(base: GuildFolderLayout, folders: [GuildFolderEntry]) async throws -> GuildFolderLayout { throw MessageSearchError.notImplemented }
+    func privacySettings() async throws -> PrivacySettings { throw MessageSearchError.notImplemented }
+    func savePrivacySettings(base: PrivacySettings, filterRequests: Bool?, unfilteredGuilds: [Snowflake]) async throws -> PrivacySettings { throw MessageSearchError.notImplemented }
     func createChannelInvite(channel: Snowflake, maxAge: Int, maxUses: Int, temporary: Bool, unique: Bool) async throws -> ChannelInvite { throw MessageSearchError.notImplemented }
     func channelInvites(channel: Snowflake) async throws -> [ChannelInvite] { throw MessageSearchError.notImplemented }
     func guildInvites(guild: Snowflake) async throws -> [ChannelInvite] { throw MessageSearchError.notImplemented }

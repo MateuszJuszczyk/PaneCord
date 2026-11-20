@@ -131,7 +131,8 @@
 "settings.privacy.requestsSection" = "Nachrichtenanfragen";
 "settings.privacy.filterRequests" = "Anfragen von Unbekannten filtern";
 "settings.privacy.unfilteredGuilds" = "Server, deren Anfragen nicht gefiltert werden";
-"settings.privacy.requestsNote" = "Diese beiden Werte stammen aus Discords Einstellungs-Payload und werden so angezeigt, wie sie ankommen; zum Ändern fehlt diesem Bereich noch ein Schreibpfad.";
+"settings.privacy.requestsNote" = "Diese beiden Werte liegen in Discords Einstellungs-Payload und werden daher getrennt vom Rest dieses Bereichs gespeichert.";
+"settings.privacy.saveRequests" = "Nachrichtenanfragen speichern";
 "settings.common.on" = "An";
 "settings.common.off" = "Aus";
 "settings.privacy.contentSection" = "Inhalte";
