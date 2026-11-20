@@ -175,6 +175,7 @@ public actor CoreDiscordClient: DiscordClientService {
             channel.threadArchived = value.threadMetadata?.archived
             channel.isThreadMember = value.threadMember != nil
             channel.voiceStartTime = value.voiceStartTime.map { Date(timeIntervalSince1970: TimeInterval($0)) }
+            channel.voiceStatus = value.voiceStatus
             channel.latestMessageID = value.lastMessageId
             if isThread { threads.append(channel) } else { channels.append(channel) }
         }
@@ -1348,6 +1349,13 @@ extension CoreDiscordClient {
         return Channel(id: value.id, guildID: guild, name: value.name, kind: kind,
                        parentID: value.parentId, position: Int(value.position), topic: value.topic,
                        slowmode: Int(value.slowmode), rtcRegion: value.rtcRegion)
+    }
+    public func setVoiceChannelStatus(channel: Snowflake, status: String?) async throws {
+        guard channel != 0 else { throw DiscordServiceError.unknownChannel }
+        // An empty string is the same as no status, so the UI has one case to draw.
+        let trimmed = status?.trimmingCharacters(in: .whitespacesAndNewlines)
+        try await client.setVoiceChannelStatus(channel: channel,
+                                               status: (trimmed?.isEmpty ?? true) ? nil : trimmed)
     }
     public func channelPermissionOverwrites(channel: Snowflake) async throws -> [PermissionOverwrite] {
         guard channel != 0 else { throw DiscordServiceError.unknownChannel }

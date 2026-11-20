@@ -3155,6 +3155,22 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// Set the line shown under a voice channel, or clear it with `None`.
+    pub async fn set_voice_channel_status(
+        &self,
+        channel: u64,
+        status: Option<String>,
+    ) -> Result<(), CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.set_voice_channel_status(channel, status.as_deref())
+                .await
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     /// Ask for the microphone on a stage channel, or withdraw the request with `None`.
     pub async fn request_to_speak(
         &self,
@@ -7053,6 +7069,7 @@ fn channel_change_guild(
         | "THREAD_MEMBER_UPDATE"
         | "THREAD_MEMBER_LIST_UPDATE"
         | "VOICE_CHANNEL_START_TIME_UPDATE"
+        | "VOICE_CHANNEL_STATUS_UPDATE"
         | "CHANNEL_INFO" => id("guild_id")
             .map(str::to_owned)
             .or_else(|| account.channel_guild(id("id")?))?
@@ -7175,6 +7192,9 @@ pub struct ProjectedGuildChannel {
     /// Unix seconds at which this voice channel's current session started. Absent means the
     /// channel is empty or Discord has not said.
     pub voice_start_time: Option<u64>,
+    /// The short status line under a voice channel's name. Absent means the channel has
+    /// none, which is also what an empty status means.
+    pub voice_status: Option<String>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct ProjectedThreadMember {
@@ -7219,6 +7239,7 @@ fn project_guild_channel(c: pc_account::GuildChannel) -> Option<ProjectedGuildCh
             flags: m.flags,
         }),
         voice_start_time: c.voice_start_time,
+        voice_status: c.voice_status,
     })
 }
 #[derive(Clone, uniffi::Record)]
@@ -15681,6 +15702,161 @@ mod voice_start_time_projection_tests {
             ),
             None
         );
+    }
+}
+
+#[cfg(test)]
+mod voice_status_projection_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn account() -> pc_account::AccountState {
+        let account = pc_account::AccountState::default();
+        account
+            .apply_ready(json!({"user":{"id":"1"},"guilds":[{"id":"2","channels":[
+                {"id":"3","type":2,"status":"Playing something loud"},
+                {"id":"4","type":2,"status":""},
+                {"id":"5","type":2}]}]}))
+            .unwrap();
+        account
+    }
+
+    fn status_of(account: &pc_account::AccountState, channel: &str) -> Option<String> {
+        let (channels, _) = account.guild_channel_listing("2").unwrap();
+        project_guild_channel(channels.into_iter().find(|c| c.id == channel).unwrap())
+            .unwrap()
+            .voice_status
+    }
+
+    #[test]
+    fn a_status_update_reaches_the_projection_and_refreshes_its_guild() {
+        let account = account();
+        assert_eq!(
+            status_of(&account, "3").as_deref(),
+            Some("Playing something loud")
+        );
+        // An empty status is stored as absent, so the UI has one case to draw.
+        assert_eq!(status_of(&account, "4"), None);
+        assert_eq!(status_of(&account, "5"), None);
+        let update = json!({"id":"5","guild_id":"2","status":"Watching a film"});
+        assert_eq!(
+            channel_change_guild(&account, "VOICE_CHANNEL_STATUS_UPDATE", &update),
+            Some(2)
+        );
+        account
+            .apply_dispatch("VOICE_CHANNEL_STATUS_UPDATE", update)
+            .unwrap();
+        assert_eq!(status_of(&account, "5").as_deref(), Some("Watching a film"));
+        // Clearing arrives as an empty string and drops the line.
+        account
+            .apply_dispatch(
+                "VOICE_CHANNEL_STATUS_UPDATE",
+                json!({"id":"5","guild_id":"2","status":""}),
+            )
+            .unwrap();
+        assert_eq!(status_of(&account, "5"), None);
+    }
+
+    #[test]
+    fn a_status_update_without_a_guild_falls_back_to_the_channel_owner() {
+        let account = account();
+        assert_eq!(
+            channel_change_guild(
+                &account,
+                "VOICE_CHANNEL_STATUS_UPDATE",
+                &json!({"id":"3","status":"x"})
+            ),
+            Some(2)
+        );
+        assert_eq!(
+            channel_change_guild(
+                &account,
+                "VOICE_CHANNEL_STATUS_UPDATE",
+                &json!({"id":"99","status":"x"})
+            ),
+            None
+        );
+    }
+
+    struct Ws;
+
+    #[async_trait::async_trait]
+    impl WsTransport for Ws {
+        async fn connect(
+            &self,
+            _: String,
+            _: Vec<HttpHeader>,
+            _: u32,
+        ) -> Result<Arc<WsConnectionHandle>, TransportError> {
+            unreachable!("offline voice status fixture must not connect")
+        }
+    }
+
+    struct StatusHttp {
+        requests: std::sync::Mutex<Vec<HttpRequest>>,
+    }
+
+    #[async_trait::async_trait]
+    impl HttpTransport for StatusHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            self.requests.lock().unwrap().push(request);
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: b"{}".to_vec(),
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn setting_a_status_puts_the_text_and_clears_it_with_an_empty_string() {
+        let http = Arc::new(StatusHttp {
+            requests: std::sync::Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        client
+            .set_voice_channel_status(5, Some("Playing something loud".into()))
+            .await
+            .unwrap();
+        client.set_voice_channel_status(5, None).await.unwrap();
+        // Over-long input is refused before it reaches the transport.
+        assert!(matches!(
+            client
+                .set_voice_channel_status(5, Some("x".repeat(501)))
+                .await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2, "rejected input never reaches the wire");
+        for (index, body) in [
+            json!({"status":"Playing something loud"}),
+            json!({"status":""}),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(requests[index].method, "PUT");
+            assert_eq!(
+                requests[index].url,
+                "https://discord.com/api/v9/channels/5/voice-status"
+            );
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(requests[index].body.as_ref().unwrap())
+                    .unwrap(),
+                body
+            );
+        }
     }
 }
 

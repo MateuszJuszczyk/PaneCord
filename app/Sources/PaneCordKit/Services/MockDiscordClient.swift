@@ -326,7 +326,12 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
 
     public func channels(guild: Snowflake) async throws -> [Channel] {
         try await delay()
-        return world.channels[guild] ?? []
+        return (world.channels[guild] ?? []).map { channel in
+            guard let status = voiceStatusOverrides[channel.id] else { return channel }
+            var updated = channel
+            updated.voiceStatus = status.isEmpty ? nil : status
+            return updated
+        }
     }
 
     /// The mock account moderates every messageable channel, so message moderation is reachable.
@@ -1728,6 +1733,9 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
 
     /// Region overrides layered over the seeded world, so a set stays observable.
     private var regionOverrides: [Snowflake: String?] = [:]
+    /// Voice channel status lines layered over the seeded world, so a set and a clear stay
+    /// observable through `channels(guild:)`.
+    private var voiceStatusOverrides: [Snowflake: String] = [:]
 
     public func setChannelRegion(_ channel: Snowflake, region: String?) async throws -> Channel {
         try await delay()
@@ -1746,6 +1754,22 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         var updated = existing
         updated.rtcRegion = region
         return updated
+    }
+
+    public func setVoiceChannelStatus(channel: Snowflake, status: String?) async throws {
+        try await delay()
+        guard channel != 0 else { throw DiscordServiceError.unknownChannel }
+        guard let existing = world.channels.values.joined().first(where: { $0.id == channel }) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        guard existing.kind == .voice || existing.kind == .stage else {
+            throw DiscordServiceError.unknownChannel
+        }
+        if let status, status.count > 500 {
+            throw DiscordServiceError.unknownChannel
+        }
+        // An empty string records a clear, so a seeded status does not come back.
+        voiceStatusOverrides[channel] = status ?? ""
     }
 
     /// Permission overwrite mutations layered over the seeded world, so a set and a

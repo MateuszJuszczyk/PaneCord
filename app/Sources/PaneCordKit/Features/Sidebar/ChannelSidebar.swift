@@ -84,6 +84,9 @@ struct ChannelList: View {
                         let collapsed = section.category.map { model.collapsedCategories.contains($0.id) } ?? false
                         ForEach(section.channels.filter { !collapsed || $0.id == model.selectedChannelID || $0.hasUnread }) { channel in
                             ChannelRow(channel: channel, height: metrics.sidebarRow)
+                            if let status = channel.voiceStatus {
+                                VoiceStatusLine(status: status)
+                            }
                         }
                     }
                 }
@@ -151,6 +154,24 @@ struct SidebarRowChrome: ViewModifier {
     }
 }
 
+/// The line a voice channel shows under its name. Discord allows 500 characters and newlines;
+/// the sidebar draws one line and truncates the rest.
+private struct VoiceStatusLine: View {
+    var status: String
+
+    var body: some View {
+        Text(status)
+            .font(.system(size: 11))
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .padding(.leading, 34)
+            .padding(.trailing, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityLabel(LocalizedString.string("sidebar.voiceStatus.announcement", status))
+    }
+}
+
 /// Spoken form of one channel row: name, kind, then unread and mention state.
 enum ChannelAnnouncement {
     static func text(for channel: Channel) -> String {
@@ -172,6 +193,7 @@ private struct ChannelRow: View {
     @State private var editing = false
     @State private var confirmingDelete = false
     @State private var bulkDeleting = false
+    @State private var settingStatus = false
 
     var body: some View {
         let selected = model.selectedChannelID == channel.id
@@ -217,6 +239,8 @@ private struct ChannelRow: View {
         .buttonStyle(.plain)
         .contextMenu {
             Button(LocalizedString.string("sidebar.channel.edit"), systemImage: "pencil") { editing = true }
+            Button(LocalizedString.string("sidebar.voiceStatus.set"), systemImage: "text.bubble") { settingStatus = true }
+                .disabled(channel.kind != .voice && channel.kind != .stage)
             Button(LocalizedString.string("sidebar.channel.bulkDelete"), systemImage: "trash.slash") { bulkDeleting = true }
                 .disabled(!channel.kind.isMessageable)
             Button(LocalizedString.string("sidebar.common.deleteChannel"), systemImage: "trash", role: .destructive) {
@@ -228,6 +252,9 @@ private struct ChannelRow: View {
         }
         .sheet(isPresented: $bulkDeleting) {
             BulkDeleteView(channel: channel)
+        }
+        .sheet(isPresented: $settingStatus) {
+            VoiceStatusSheet(channel: channel)
         }
         .confirmationDialog(LocalizedString.string("sidebar.channel.deleteTitle", channel.name), isPresented: $confirmingDelete, titleVisibility: .visible) {
             Button(LocalizedString.string("sidebar.common.deleteChannel"), role: .destructive) {

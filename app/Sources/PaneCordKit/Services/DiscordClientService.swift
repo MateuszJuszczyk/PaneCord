@@ -219,6 +219,8 @@ public protocol DiscordClientService: Sendable {
     func guildVoiceRegions(guild: Snowflake) async throws -> [VoiceRegion]
     /// Pin a channel to one RTP region, or pass nil to let Discord pick the closest one.
     func setChannelRegion(_ channel: Snowflake, region: String?) async throws -> Channel
+    /// Set the line shown under a voice channel, or clear it with nil.
+    func setVoiceChannelStatus(channel: Snowflake, status: String?) async throws
     /// Permission overwrites the core projected for one channel.
     func channelPermissionOverwrites(channel: Snowflake) async throws -> [PermissionOverwrite]
     /// Create or replace one channel permission overwrite.
@@ -682,6 +684,7 @@ public extension DiscordClientService {
     func voiceRegions() async throws -> [VoiceRegion] { throw MessageSearchError.notImplemented }
     func guildVoiceRegions(guild: Snowflake) async throws -> [VoiceRegion] { throw MessageSearchError.notImplemented }
     func setChannelRegion(_ channel: Snowflake, region: String?) async throws -> Channel { throw MessageSearchError.notImplemented }
+    func setVoiceChannelStatus(channel: Snowflake, status: String?) async throws { throw MessageSearchError.notImplemented }
     func setPresence(status: PresenceStatus, customStatus: String?) async throws { throw MessageSearchError.notImplemented }
     func modifyCurrentUser(username: String?, globalName: String?, avatar: String?, clearAvatar: Bool) async throws -> User { throw MessageSearchError.notImplemented }
     func modifyUserSettings(_ patch: AccountSettingsPatch) async throws { throw MessageSearchError.notImplemented }

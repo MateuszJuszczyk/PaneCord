@@ -798,13 +798,17 @@ public struct Channel: Identifiable, Hashable, Sendable {
     /// When this voice channel's current session started. Nil means the channel is empty or
     /// Discord has not said, so there is no call to time.
     public var voiceStartTime: Date? = nil
-    public init(id: Snowflake, guildID: Snowflake, name: String, kind: ChannelKind, parentID: Snowflake? = nil, position: Int, topic: String? = nil, hasUnread: Bool = false, mentionCount: Int = 0, isNSFW: Bool = false, slowmode: Int = 0, threadKind: ThreadChannelKind? = nil, threadArchived: Bool? = nil, appliedTags: [Snowflake] = [], rtcRegion: String? = nil, voiceStartTime: Date? = nil) {
+    /// The line shown under this voice channel. Nil means no status is set, so the
+    /// sidebar draws nothing.
+    public var voiceStatus: String? = nil
+    public init(id: Snowflake, guildID: Snowflake, name: String, kind: ChannelKind, parentID: Snowflake? = nil, position: Int, topic: String? = nil, hasUnread: Bool = false, mentionCount: Int = 0, isNSFW: Bool = false, slowmode: Int = 0, threadKind: ThreadChannelKind? = nil, threadArchived: Bool? = nil, appliedTags: [Snowflake] = [], rtcRegion: String? = nil, voiceStartTime: Date? = nil, voiceStatus: String? = nil) {
         self.threadKind = threadKind; self.threadArchived = threadArchived
         self.id = id; self.guildID = guildID; self.name = name; self.kind = kind; self.parentID = parentID
         self.position = position; self.topic = topic; self.hasUnread = hasUnread; self.mentionCount = mentionCount
         self.isNSFW = isNSFW; self.slowmode = slowmode; self.appliedTags = appliedTags
         self.rtcRegion = rtcRegion
         self.voiceStartTime = voiceStartTime
+        self.voiceStatus = voiceStatus
     }
 }
 

@@ -84,6 +84,8 @@ pub enum Error {
     InvalidAudio,
     #[error("invalid channel settings")]
     InvalidChannelSettings,
+    #[error("invalid voice channel status")]
+    InvalidVoiceStatus,
     #[error("invalid guild settings")]
     InvalidGuildSettings,
     #[error("invalid server folder layout")]
@@ -1702,6 +1704,9 @@ fn command_index_entries(
     }
     commands
 }
+
+/// Longest voice channel status Discord accepts, in characters.
+pub const MAX_VOICE_STATUS: usize = 500;
 
 fn validate_id(id: u64) -> Result<(), Error> {
     if id == 0 {
@@ -4655,6 +4660,35 @@ impl HttpClient {
                 "PATCH",
                 format!("/guilds/{guild}/voice-states/@me"),
                 Some(serde_json::Value::Object(body).to_string().into_bytes()),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Set the short status line under a voice channel's name, or clear it with `None`.
+    ///
+    /// The route takes the whole status, so clearing sends an empty string rather than
+    /// omitting the field: an absent `status` would leave the old one in place. Discord
+    /// caps the text at 500 characters and refuses control characters, so both are checked
+    /// before the request rather than after a refusal.
+    pub async fn set_voice_channel_status(
+        &self,
+        channel: u64,
+        status: Option<&str>,
+    ) -> Result<(), Error> {
+        validate_id(channel)?;
+        let status = status.unwrap_or("");
+        if status.chars().count() > MAX_VOICE_STATUS
+            || status.chars().any(|c| c.is_control() && c != '\n')
+        {
+            return Err(Error::InvalidVoiceStatus);
+        }
+        let body = serde_json::json!({ "status": status });
+        let _: serde_json::Value = self
+            .request(
+                "PUT",
+                format!("/channels/{channel}/voice-status"),
+                Some(body.to_string().into_bytes()),
             )
             .await?;
         Ok(())
@@ -11036,6 +11070,81 @@ mod protection_tests {
             client.set_self_video(0, true).await,
             Err(Error::InvalidId)
         ));
+        assert_eq!(fake.requests.lock().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn voice_channel_status_puts_the_text_and_clears_it_with_an_empty_string() {
+        let (client, fake) = client(vec![
+            response(204, json!(null), &[]),
+            response(204, json!(null), &[]),
+        ]);
+        client
+            .set_voice_channel_status(5, Some("Playing something loud"))
+            .await
+            .unwrap();
+        // Clearing sends an empty string, not an absent field: an absent `status` would
+        // leave the old one in place.
+        client.set_voice_channel_status(5, None).await.unwrap();
+        {
+            let requests = fake.requests.lock().unwrap();
+            for (index, body) in [
+                json!({"status":"Playing something loud"}),
+                json!({"status":""}),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                assert_eq!(requests[index].1.method, "PUT");
+                assert_eq!(
+                    requests[index].1.url,
+                    "https://discord.com/api/v9/channels/5/voice-status"
+                );
+                assert_eq!(
+                    serde_json::from_slice::<serde_json::Value>(
+                        requests[index].1.body.as_ref().unwrap()
+                    )
+                    .unwrap(),
+                    body
+                );
+            }
+        }
+        assert_eq!(fake.requests.lock().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn voice_channel_status_rejects_bad_input_before_transport() {
+        let (client, fake) = client(vec![
+            response(204, json!(null), &[]),
+            response(204, json!(null), &[]),
+        ]);
+        // The ceiling is characters, not bytes, so a multi-byte status at the limit passes.
+        let at_limit = "ą".repeat(MAX_VOICE_STATUS);
+        client
+            .set_voice_channel_status(5, Some(&at_limit))
+            .await
+            .unwrap();
+        // A newline is allowed; any other control character is not.
+        client
+            .set_voice_channel_status(5, Some("two\nlines"))
+            .await
+            .unwrap();
+        assert_eq!(fake.requests.lock().unwrap().len(), 2);
+
+        assert!(matches!(
+            client.set_voice_channel_status(0, Some("x")).await,
+            Err(Error::InvalidId)
+        ));
+        let over = "a".repeat(MAX_VOICE_STATUS + 1);
+        assert!(matches!(
+            client.set_voice_channel_status(5, Some(&over)).await,
+            Err(Error::InvalidVoiceStatus)
+        ));
+        assert!(matches!(
+            client.set_voice_channel_status(5, Some("bell\u{7}")).await,
+            Err(Error::InvalidVoiceStatus)
+        ));
+        // Nothing reached the transport for the three refusals.
         assert_eq!(fake.requests.lock().unwrap().len(), 2);
     }
 

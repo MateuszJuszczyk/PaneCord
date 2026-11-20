@@ -382,6 +382,18 @@
 "sidebar.channel.edit" = "Edit Channel…";
 "sidebar.channel.deleteTitle" = "Delete #%@?";
 
+/* Sidebar: voice channel status */
+"sidebar.voiceStatus.set" = "Set Voice Channel Status…";
+"sidebar.voiceStatus.title" = "Voice channel status for %@";
+"sidebar.voiceStatus.help" = "Shown under the channel name for everyone in the server.";
+"sidebar.voiceStatus.placeholder" = "What is happening in this channel?";
+"sidebar.voiceStatus.counter" = "%lld of %lld characters";
+"sidebar.voiceStatus.clear" = "Clear Status";
+"sidebar.voiceStatus.save" = "Save";
+"sidebar.voiceStatus.saving" = "Saving…";
+"sidebar.voiceStatus.failed" = "Discord rejected the status. Check your permissions and try again.";
+"sidebar.voiceStatus.announcement" = "Voice channel status: %@";
+
 /* Sidebar: direct messages */
 "sidebar.dm.friends" = "Friends";
 "sidebar.dm.memberCount" = "%lld members";

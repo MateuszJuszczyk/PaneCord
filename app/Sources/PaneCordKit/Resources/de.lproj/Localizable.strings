@@ -382,6 +382,18 @@
 "sidebar.channel.edit" = "Kanal bearbeiten…";
 "sidebar.channel.deleteTitle" = "#%@ löschen?";
 
+/* Sidebar: voice channel status */
+"sidebar.voiceStatus.set" = "Sprachkanal-Status setzen…";
+"sidebar.voiceStatus.title" = "Sprachkanal-Status für %@";
+"sidebar.voiceStatus.help" = "Wird unter dem Kanalnamen für alle auf dem Server angezeigt.";
+"sidebar.voiceStatus.placeholder" = "Was passiert gerade in diesem Kanal?";
+"sidebar.voiceStatus.counter" = "%lld von %lld Zeichen";
+"sidebar.voiceStatus.clear" = "Status löschen";
+"sidebar.voiceStatus.save" = "Speichern";
+"sidebar.voiceStatus.saving" = "Wird gespeichert…";
+"sidebar.voiceStatus.failed" = "Discord hat den Status abgelehnt. Prüfe deine Berechtigungen und versuche es erneut.";
+"sidebar.voiceStatus.announcement" = "Sprachkanal-Status: %@";
+
 /* Sidebar: direct messages */
 "sidebar.dm.friends" = "Freunde";
 "sidebar.dm.memberCount" = "%lld Mitglieder";

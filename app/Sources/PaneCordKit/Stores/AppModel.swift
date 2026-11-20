@@ -107,6 +107,8 @@ public final class AppModel {
     public private(set) var guildVoiceRegionsByGuild: [Snowflake: [VoiceRegion]] = [:]
     /// The last region read or write failure, cleared by the next success.
     public private(set) var voiceRegionError: String?
+    /// The last voice channel status write failure, cleared by the next success.
+    public private(set) var voiceStatusError: String?
     public private(set) var membersByGuild: [Snowflake: [Member]] = [:]
     private var rolesByGuild: [Snowflake: [Role]] = [:]
     public private(set) var memberPresentation: MemberPresentation?
@@ -3807,6 +3809,48 @@ public final class AppModel {
             voiceRegionError = ServiceErrorMessage.text(error)
             return false
         }
+    }
+
+    /// Sets the line shown under a voice channel, or clears it with nil. The cached channel is
+    /// updated first so the sidebar reacts immediately, and reverted if the write fails.
+    @discardableResult
+    public func setVoiceChannelStatus(_ channel: Channel, status: String?) async -> Bool {
+        guard channel.id != 0, channel.guildID != 0 else { return false }
+        guard channel.kind == .voice || channel.kind == .stage else { return false }
+        let trimmed = status?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let wanted = (trimmed?.isEmpty ?? true) ? nil : trimmed
+        // The caller's snapshot may be older than the cache, so the rollback restores what the
+        // sidebar is actually showing.
+        let previous: String?
+        if let cached = cachedChannel(channel.id, guild: channel.guildID) {
+            previous = cached.voiceStatus
+        } else {
+            previous = channel.voiceStatus
+        }
+        applyVoiceStatus(wanted, to: channel.id, guild: channel.guildID)
+        do {
+            try await service.setVoiceChannelStatus(channel: channel.id, status: wanted)
+            voiceStatusError = nil
+            return true
+        } catch {
+            applyVoiceStatus(previous, to: channel.id, guild: channel.guildID)
+            voiceStatusError = ServiceErrorMessage.text(error)
+            return false
+        }
+    }
+
+    private func cachedChannel(_ channel: Snowflake, guild: Snowflake) -> Channel? {
+        (channelsByGuild[guild] ?? unfilteredChannelsByGuild[guild] ?? [])
+            .first { $0.id == channel }
+    }
+
+    private func applyVoiceStatus(_ status: String?, to channel: Snowflake, guild: Snowflake) {
+        func merge(_ list: inout [Channel]) {
+            guard let index = list.firstIndex(where: { $0.id == channel }) else { return }
+            list[index].voiceStatus = status
+        }
+        if unfilteredChannelsByGuild[guild] != nil { merge(&unfilteredChannelsByGuild[guild]!) }
+        if channelsByGuild[guild] != nil { merge(&channelsByGuild[guild]!) }
     }
 
     /// Apply the fields an edit can change from the PATCH response, so the composer and

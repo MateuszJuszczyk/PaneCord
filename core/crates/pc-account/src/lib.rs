@@ -341,6 +341,10 @@ pub struct GuildChannel {
     /// channel is empty or Discord has not said; the gateway clears it when the last person
     /// leaves, so it is the only source for a call's duration.
     pub voice_start_time: Option<u64>,
+    /// The short status line Discord shows under a voice channel's name. Absent means the
+    /// channel has none, which is also what an empty status means: Discord clears it by
+    /// sending an empty string, and this stores that as absent so the UI has one case.
+    pub voice_status: Option<String>,
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ThreadMember {
@@ -1951,6 +1955,14 @@ fn guild_channel(s: &mut AccountSnapshot, guild_id: &str, v: &Value) {
     if let Some(start) = v.get("voice_start_time") {
         c.voice_start_time = start.as_u64().filter(|s| *s > 0);
     }
+    // The status is the same shape: an explicit null or an empty string clears it, and an
+    // absent key leaves what we already know.
+    if let Some(status) = v.get("status") {
+        c.voice_status = status
+            .as_str()
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned);
+    }
 }
 
 /// A voice channel's session started or ended. The payload names one channel, and a null
@@ -1969,6 +1981,26 @@ fn voice_start_time(s: &mut AccountSnapshot, v: &Value) {
         .and_then(|channels| channels.get_mut(&channel))
     {
         c.voice_start_time = start;
+    }
+}
+
+/// A voice channel's status line changed. The payload names one channel; an empty status
+/// clears it, which is stored as absent so the UI has one case to render.
+fn voice_status(s: &mut AccountSnapshot, v: &Value) {
+    let (Some(guild), Some(channel)) = (field(v, "guild_id"), field(v, "id")) else {
+        return;
+    };
+    let status = v
+        .get("status")
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned);
+    if let Some(c) = s
+        .guild_channels
+        .get_mut(&guild)
+        .and_then(|channels| channels.get_mut(&channel))
+    {
+        c.voice_status = status;
     }
 }
 
@@ -2587,6 +2619,7 @@ impl AccountState {
             "STREAM_DELETE" => stream_lifecycle(&mut s, &v, false),
             "STREAM_UPDATE" => stream_update(&mut s, &v),
             "VOICE_CHANNEL_START_TIME_UPDATE" => voice_start_time(&mut s, &v),
+            "VOICE_CHANNEL_STATUS_UPDATE" => voice_status(&mut s, &v),
             "CHANNEL_INFO" => channel_info(&mut s, &v),
             "CALL_CREATE" | "CALL_UPDATE" => call_lifecycle(&mut s, &v, false),
             "CALL_DELETE" => call_lifecycle(&mut s, &v, true),
@@ -5773,6 +5806,95 @@ mod voice_state_tests {
             snapshot.application_ids.insert(id.into());
         }
         assert_eq!(snapshot.application_ids(), vec![4, 30, 100]);
+    }
+}
+
+#[cfg(test)]
+mod voice_status_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn ready() -> AccountState {
+        let s = AccountState::default();
+        s.apply_ready(json!({"user":{"id":"me"},"guilds":[{"id":"g","channels":[
+            {"id":"c","type":2},{"id":"t","type":0}]}]}))
+            .unwrap();
+        s
+    }
+
+    fn status_of(s: &AccountState, channel: &str) -> Option<String> {
+        s.guild_channels("g")
+            .unwrap()
+            .into_iter()
+            .find(|c| c.id == channel)
+            .unwrap()
+            .voice_status
+    }
+
+    #[test]
+    fn a_status_update_sets_and_clears_one_channel() {
+        let s = ready();
+        assert_eq!(status_of(&s, "c"), None);
+        s.apply_dispatch(
+            "VOICE_CHANNEL_STATUS_UPDATE",
+            json!({"id":"c","guild_id":"g","status":"Playing something loud"}),
+        )
+        .unwrap();
+        assert_eq!(
+            status_of(&s, "c").as_deref(),
+            Some("Playing something loud")
+        );
+        // Discord clears the status with an empty string, which is stored as absent so the
+        // UI has one case to render.
+        s.apply_dispatch(
+            "VOICE_CHANNEL_STATUS_UPDATE",
+            json!({"id":"c","guild_id":"g","status":""}),
+        )
+        .unwrap();
+        assert_eq!(status_of(&s, "c"), None);
+    }
+
+    #[test]
+    fn a_status_update_for_an_unknown_channel_is_ignored() {
+        let s = ready();
+        s.apply_dispatch(
+            "VOICE_CHANNEL_STATUS_UPDATE",
+            json!({"id":"nope","guild_id":"g","status":"x"}),
+        )
+        .unwrap();
+        assert_eq!(status_of(&s, "c"), None);
+        // A missing guild or id is not a channel either.
+        s.apply_dispatch(
+            "VOICE_CHANNEL_STATUS_UPDATE",
+            json!({"id":"c","status":"x"}),
+        )
+        .unwrap();
+        assert_eq!(status_of(&s, "c"), None);
+    }
+
+    #[test]
+    fn a_channel_object_carries_its_status_and_an_absent_key_keeps_it() {
+        let s = ready();
+        s.apply_dispatch(
+            "CHANNEL_UPDATE",
+            json!({"id":"c","guild_id":"g","type":2,"status":"Listening"}),
+        )
+        .unwrap();
+        assert_eq!(status_of(&s, "c").as_deref(), Some("Listening"));
+        // A rename that does not mention the status leaves it alone.
+        s.apply_dispatch(
+            "CHANNEL_UPDATE",
+            json!({"id":"c","guild_id":"g","type":2,"name":"renamed"}),
+        )
+        .unwrap();
+        assert_eq!(status_of(&s, "c").as_deref(), Some("Listening"));
+        // An explicit null clears it.
+        s.apply_dispatch(
+            "CHANNEL_UPDATE",
+            json!({"id":"c","guild_id":"g","type":2,"status":null}),
+        )
+        .unwrap();
+        assert_eq!(status_of(&s, "c"), None);
     }
 }
 
