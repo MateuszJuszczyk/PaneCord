@@ -300,6 +300,19 @@ pub struct VideoFrame {
     pub data: Vec<u8>,
 }
 
+impl VideoFrame {
+    /// Whether this frame is a recovery point for `codec`. The receiver does not know
+    /// which codec the call negotiated, so the caller supplies it.
+    pub fn is_keyframe(&self, codec: crate::video_codec::VideoCodec) -> bool {
+        codec.is_keyframe(&self.data)
+    }
+
+    /// Whether this frame carries every parameter set a decoder needs to start.
+    pub fn has_parameter_sets(&self, codec: crate::video_codec::VideoCodec) -> bool {
+        codec.has_parameter_sets(&self.data)
+    }
+}
+
 /// Why a datagram was not accepted. A datagram that carries another SSRC is not
 /// an error: it is simply not ours, and `receive` reports it as `Ok(false)`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1280,5 +1293,33 @@ mod tests {
             Some(ReceiveError::UnknownSsrc)
         );
         assert_eq!(video_receiver().ssrc(), 0x0102_0304);
+    }
+    #[test]
+    fn a_reassembled_frame_reports_its_keyframe_and_parameter_sets() {
+        use crate::video_codec::VideoCodec;
+        let annex_b = |nals: &[&[u8]]| {
+            let mut out = Vec::new();
+            for nal in nals {
+                out.extend_from_slice(&[0, 0, 0, 1]);
+                out.extend_from_slice(nal);
+            }
+            out
+        };
+        let keyframe = VideoFrame {
+            ssrc: 0x0102_0304,
+            timestamp: 3_000,
+            data: annex_b(&[&[0x67, 0x42], &[0x68, 0xce], &[0x65, 0x88]]),
+        };
+        assert!(keyframe.is_keyframe(VideoCodec::H264));
+        assert!(keyframe.has_parameter_sets(VideoCodec::H264));
+        // The same bytes are not an H.265 keyframe: the NAL headers mean something else.
+        assert!(!keyframe.is_keyframe(VideoCodec::H265));
+        let predicted = VideoFrame {
+            ssrc: 0x0102_0304,
+            timestamp: 6_000,
+            data: annex_b(&[&[0x41, 0x9a]]),
+        };
+        assert!(!predicted.is_keyframe(VideoCodec::H264));
+        assert!(!predicted.has_parameter_sets(VideoCodec::H264));
     }
 }

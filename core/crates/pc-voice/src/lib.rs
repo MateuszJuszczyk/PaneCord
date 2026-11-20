@@ -11,6 +11,7 @@ pub mod rtcp;
 pub mod runtime;
 pub mod session;
 pub mod video;
+pub mod video_codec;
 pub mod video_sps;
 pub mod wire;
 
