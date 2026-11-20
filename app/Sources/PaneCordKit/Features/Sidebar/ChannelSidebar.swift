@@ -246,6 +246,13 @@ private struct ChannelRow: View {
             Button(LocalizedString.string("sidebar.common.deleteChannel"), systemImage: "trash", role: .destructive) {
                 confirmingDelete = true
             }
+            if model.developerMode {
+                Divider()
+                Button(LocalizedString.string("sidebar.channel.copyID"), systemImage: "number") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(String(channel.id), forType: .string)
+                }
+            }
         }
         .sheet(isPresented: $editing) {
             ChannelEditView(mode: .edit(channel))

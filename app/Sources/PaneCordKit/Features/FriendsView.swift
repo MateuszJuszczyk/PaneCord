@@ -119,7 +119,9 @@ struct FriendsView: View {
                             }
                         }
                         }.disabled(model.friendActions[entry.id] == .pending || model.friendActions[entry.id] == .waiting)
-                        Button(LocalizedString.string("friends.copyID")) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(String(entry.id), forType: .string) }
+                        if model.developerMode {
+                            Button(LocalizedString.string("friends.copyID")) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(String(entry.id), forType: .string) }
+                        }
                     }
                     .padding(.vertical, 4)
                 }.listStyle(.plain)

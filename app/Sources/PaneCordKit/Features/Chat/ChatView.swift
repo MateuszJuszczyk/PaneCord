@@ -316,7 +316,7 @@ struct ChatView: View {
             if let nick = member.nickname { names[member.id] = nick }
         }
         return RowContext(density: model.appearance.density, accent: model.appearance.accent, meID: model.currentUser?.id, roleColors: colors, displayNames: names,
-                          display: MessageDisplayPreferences(model.userSettings))
+                          display: MessageDisplayPreferences(model.userSettings), developerMode: model.developerMode)
     }
 }
 

@@ -15,6 +15,8 @@ struct RowContext: Equatable {
     var displayNames: [Snowflake: String]
     /// The account's message-display choices, applied to the body.
     var display = MessageDisplayPreferences()
+    /// Whether the account asked for developer mode, which reveals the copy-id entry.
+    var developerMode = false
 
     /// Only these fields change row height.
     var layoutKey: RowLayoutKey { RowLayoutKey(density: density, display: display) }
@@ -301,6 +303,13 @@ private struct MessageRow: View {
             } else if message.delivery == .sent && actions?.canModerate(message) == true {
                 Button(LocalizedString.string("chat.common.deleteMessage"), systemImage: "trash", role: .destructive) { actions?.delete(message) }
                     .help(LocalizedString.string("chat.row.deleteOther"))
+            }
+            if context.developerMode {
+                Divider()
+                Button(LocalizedString.string("chat.row.copyMessageID"), systemImage: "number") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(String(message.id), forType: .string)
+                }
             }
         }
         .accessibilityElement(children: .contain)

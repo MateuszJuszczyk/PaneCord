@@ -347,6 +347,8 @@
 "chat.ageGate.title" = "Altersbeschränkter Kanal";
 "chat.ageGate.body" = "„%@“ ist als altersbeschränkt markiert. Fahre nur fort, wenn du alt genug bist, um ihn anzusehen. Du kannst die Nachfrage in den Einstellungen unter Datenschutz abschalten.";
 "chat.ageGate.continue" = "Fortfahren";
+"chat.row.copyMessageID" = "Nachrichten-ID kopieren";
+"sidebar.channel.copyID" = "Kanal-ID kopieren";
 "chat.attachment.sticker" = "Sticker %@";
 "chat.attachment.imageFallback" = "Bild";
 "chat.reaction.label" = "%1$@, %2$lld";

@@ -620,6 +620,10 @@ public final class AppModel {
         return MessageRequest.isRequest(request, relationship: relationship(of: request))
     }
 
+    /// Whether the account asked for developer mode. It reveals the copy-id entries and
+    /// nothing else; PaneCord has no other developer surface.
+    public var developerMode: Bool { userSettings?.developerMode ?? false }
+
     /// The account's age-restriction state, as the chat reads it.
     public var ageRestriction: AgeRestriction {
         AgeRestriction(userSettings, acknowledged: acknowledgedNSFWChannels)

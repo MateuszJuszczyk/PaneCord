@@ -347,6 +347,8 @@
 "chat.ageGate.title" = "Age-restricted channel";
 "chat.ageGate.body" = "“%@” is marked age-restricted. Continue only if you are old enough to view it. You can stop being asked in Settings, under Privacy.";
 "chat.ageGate.continue" = "Continue";
+"chat.row.copyMessageID" = "Copy Message ID";
+"sidebar.channel.copyID" = "Copy Channel ID";
 "chat.attachment.sticker" = "Sticker %@";
 "chat.attachment.imageFallback" = "image";
 "chat.reaction.label" = "%1$@, %2$lld";
