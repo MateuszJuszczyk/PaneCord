@@ -1521,6 +1521,49 @@ fn optional<T>(dst: &mut Option<T>, v: &Value, key: &str, parse: impl FnOnce(&Va
         }
     }
 }
+/// `THREAD_LIST_SYNC` is authoritative for the threads of the channels it names. A thread
+/// flagged as obfuscated is one the account may no longer see, so it is removed rather than
+/// kept; every other thread is upserted. Threads the sync does not mention are left alone,
+/// because the event scopes itself to `channel_ids` and a thread outside that scope is not
+/// being revoked.
+fn thread_list_sync(s: &mut AccountSnapshot, v: &Value) {
+    let Some(guild) = field(v, "guild_id") else {
+        return;
+    };
+    if !s.guilds.contains_key(&guild) {
+        return;
+    }
+    let Some(threads) = v.get("threads").and_then(Value::as_array) else {
+        return;
+    };
+    for thread in threads {
+        let Some(id) = field(thread, "id") else {
+            continue;
+        };
+        // Only a thread channel can appear here, and it must hang off a parent that is not
+        // itself.
+        if !matches!(thread.get("type").and_then(Value::as_u64), Some(10..=12))
+            || field(thread, "parent_id").is_none_or(|parent| parent == id)
+            || field(thread, "guild_id").is_some_and(|other| other != guild)
+        {
+            continue;
+        }
+        // Bit 17 marks a thread the account may no longer see.
+        if thread
+            .get("flags")
+            .and_then(Value::as_u64)
+            .is_some_and(|flags| flags & (1 << 17) != 0)
+        {
+            s.read_states.remove(&id);
+            if let Some(channels) = s.guild_channels.get_mut(&guild) {
+                channels.remove(&id);
+            }
+            continue;
+        }
+        guild_channel(s, &guild, thread);
+    }
+}
+
 fn guild_channel(s: &mut AccountSnapshot, guild_id: &str, v: &Value) {
     let Some(id) = field(v, "id") else { return };
     if !s.guilds.contains_key(guild_id)
@@ -2109,6 +2152,7 @@ impl AccountState {
                     settings(&mut s, x)?;
                 }
             }
+            "THREAD_LIST_SYNC" => thread_list_sync(&mut s, &v),
             "CHANNEL_CREATE" | "CHANNEL_UPDATE" | "THREAD_CREATE" | "THREAD_UPDATE" => {
                 let guild = field(&v, "guild_id").or_else(|| {
                     let id = field(&v, "id")?;
@@ -3830,6 +3874,106 @@ mod channel_projection_tests {
         s.apply_dispatch("CHANNEL_DELETE", json!({"id":"dm"}))
             .unwrap();
         assert!(s.snapshot().private_channels.is_empty());
+    }
+
+    #[test]
+    fn a_thread_list_sync_upserts_every_listed_thread() {
+        let s = AccountState::default();
+        s.apply_ready(json!({"guilds":[{"id":"g","channels":[{"id":"parent","type":0}]}]}))
+            .unwrap();
+        s.apply_dispatch(
+            "THREAD_LIST_SYNC",
+            json!({
+                "guild_id": "g",
+                "channel_ids": ["parent"],
+                "threads": [
+                    {"id":"t1","guild_id":"g","type":11,"parent_id":"parent","name":"one",
+                     "thread_metadata":{"archived":false}},
+                    {"id":"t2","guild_id":"g","type":10,"parent_id":"parent","name":"two"}
+                ]
+            }),
+        )
+        .unwrap();
+        let channels = s.guild_channels("g").unwrap();
+        let ids: Vec<_> = channels.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["parent", "t1", "t2"]);
+        let thread = channels.iter().find(|c| c.id == "t1").unwrap();
+        assert_eq!(thread.name.as_deref(), Some("one"));
+        assert_eq!(thread.parent_id.as_deref(), Some("parent"));
+        assert_eq!(
+            thread.thread_metadata.as_ref().unwrap().archived,
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn a_thread_list_sync_removes_an_obfuscated_thread() {
+        let s = AccountState::default();
+        s.apply_ready(json!({"guilds":[{"id":"g","channels":[
+            {"id":"parent","type":0},
+            {"id":"t1","guild_id":"g","type":11,"parent_id":"parent","name":"one"}
+        ]}]}))
+        .unwrap();
+        assert_eq!(s.guild_channels("g").unwrap().len(), 2);
+        // Bit 17 means the account may no longer see the thread.
+        s.apply_dispatch(
+            "THREAD_LIST_SYNC",
+            json!({
+                "guild_id": "g",
+                "threads": [
+                    {"id":"t1","guild_id":"g","type":11,"parent_id":"parent","flags":131072}
+                ]
+            }),
+        )
+        .unwrap();
+        let ids: Vec<_> = s
+            .guild_channels("g")
+            .unwrap()
+            .iter()
+            .map(|c| c.id.clone())
+            .collect();
+        assert_eq!(ids, ["parent"]);
+    }
+
+    #[test]
+    fn a_thread_list_sync_ignores_entries_that_are_not_threads() {
+        let s = AccountState::default();
+        s.apply_ready(json!({"guilds":[{"id":"g","channels":[{"id":"parent","type":0}]}]}))
+            .unwrap();
+        s.apply_dispatch(
+            "THREAD_LIST_SYNC",
+            json!({
+                "guild_id": "g",
+                "threads": [
+                    // A text channel is not a thread.
+                    {"id":"c","guild_id":"g","type":0,"parent_id":"parent"},
+                    // A thread with no parent cannot be placed.
+                    {"id":"orphan","guild_id":"g","type":11},
+                    // A thread that is its own parent is malformed.
+                    {"id":"self","guild_id":"g","type":11,"parent_id":"self"},
+                    // A thread from another guild is not ours.
+                    {"id":"other","guild_id":"h","type":11,"parent_id":"parent"},
+                    // A sync for a guild the account does not have is ignored entirely.
+                    {"id":"t1","guild_id":"g","type":11,"parent_id":"parent","name":"one"}
+                ]
+            }),
+        )
+        .unwrap();
+        let ids: Vec<_> = s
+            .guild_channels("g")
+            .unwrap()
+            .iter()
+            .map(|c| c.id.clone())
+            .collect();
+        assert_eq!(ids, ["parent", "t1"]);
+        s.apply_dispatch(
+            "THREAD_LIST_SYNC",
+            json!({"guild_id":"gone","threads":[
+                {"id":"t9","guild_id":"gone","type":11,"parent_id":"parent"}
+            ]}),
+        )
+        .unwrap();
+        assert!(s.guild_channels("gone").is_none());
     }
 
     #[test]

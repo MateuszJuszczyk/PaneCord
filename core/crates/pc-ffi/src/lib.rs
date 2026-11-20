@@ -1445,6 +1445,7 @@ impl PaneClient {
                                     | "GUILD_DELETE"
                                     | "GUILD_EMOJIS_UPDATE"
                                     | "GUILD_STICKERS_UPDATE"
+                                    | "THREAD_LIST_SYNC"
                             ) || (kind == "MESSAGE_CREATE"
                                 && payload
                                     .d
@@ -6892,7 +6893,7 @@ fn channel_change_guild(
     match kind {
         "GUILD_CREATE" | "GUILD_UPDATE" | "GUILD_DELETE" => id("id")?.parse().ok(),
         "CHANNEL_CREATE" | "CHANNEL_UPDATE" | "CHANNEL_DELETE" | "THREAD_CREATE"
-        | "THREAD_UPDATE" | "THREAD_DELETE" => id("guild_id")
+        | "THREAD_UPDATE" | "THREAD_DELETE" | "THREAD_LIST_SYNC" => id("guild_id")
             .map(str::to_owned)
             .or_else(|| account.channel_guild(id("id")?))?
             .parse()
