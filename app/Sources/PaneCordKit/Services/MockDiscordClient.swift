@@ -1267,9 +1267,20 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     struct MockVoiceState: Equatable, Sendable {
         var mute: Bool?
         var deaf: Bool?
+        /// The voice channel the member was moved to, or nil when they were disconnected.
+        var channel: Snowflake?
+        /// True once a move or disconnect was applied, so a nil channel is not read as
+        /// "never moved".
+        var moved = false
     }
     private var voiceStates: [Snowflake: MockVoiceState] = [:]
     func mockVoiceState(_ user: Snowflake) -> MockVoiceState? { voiceStates[user] }
+    /// The voice channel a member was moved to in this session, or nil when they were
+    /// disconnected or never moved.
+    func mockVoiceChannel(_ user: Snowflake) -> Snowflake? {
+        guard let state = voiceStates[user], state.moved else { return nil }
+        return state.channel
+    }
     /// The world is immutable, so an applied voice state is layered on when a member is read.
     private func applyingVoiceState(_ member: Member) -> Member {
         guard let state = voiceStates[member.id] else { return member }
@@ -1311,6 +1322,22 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
             return role
         }
         return member
+    }
+    public func moveMemberVoice(guild: Snowflake, user: Snowflake, channel: Snowflake?) async throws -> Member {
+        try await delay()
+        guard let member = world.members[guild]?.first(where: { $0.id == user }) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        if let channel {
+            guard world.channels[guild]?.contains(where: { $0.id == channel }) == true else {
+                throw DiscordServiceError.unknownChannel
+            }
+        }
+        var state = voiceStates[user] ?? MockVoiceState()
+        state.channel = channel
+        state.moved = true
+        voiceStates[user] = state
+        return applyingVoiceState(member)
     }
     public func setMemberVoiceState(guild: Snowflake, user: Snowflake, mute: Bool?, deaf: Bool?) async throws -> Member {
         try await delay()

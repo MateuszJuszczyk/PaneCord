@@ -589,6 +589,11 @@
 "members.list.serverDeafen" = "Server Deafen";
 "members.list.removeServerMute" = "Remove Server Mute";
 "members.list.removeServerDeafen" = "Remove Server Deafen";
+"members.list.moveMenu" = "Move to Voice Channel";
+"members.list.noVoiceChannels" = "No voice channels";
+"members.list.disconnectVoice" = "Disconnect from Voice";
+"members.list.movedNotice" = "Moved to %@.";
+"members.list.disconnectedNotice" = "Disconnected from voice.";
 "members.list.rolesMenu" = "Roles";
 "members.list.noAssignableRoles" = "No assignable roles";
 "members.list.startSelection" = "Select members";

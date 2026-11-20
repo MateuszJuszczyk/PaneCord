@@ -4620,6 +4620,31 @@ impl HttpClient {
         .await
     }
 
+    /// Move one member to another voice channel, or disconnect them with `None`.
+    ///
+    /// This is the member route, not the voice-state route: Discord documents the move as
+    /// a `channel_id` on the member, and the voice-state route only accepts the account's
+    /// own state. The response is the member, whose `channel_id` is the new voice channel.
+    pub async fn move_member_voice(
+        &self,
+        guild: u64,
+        user: u64,
+        channel: Option<u64>,
+    ) -> Result<GuildMember, Error> {
+        validate_id(guild)?;
+        validate_id(user)?;
+        if let Some(channel) = channel {
+            validate_id(channel)?;
+        }
+        let body = serde_json::json!({ "channel_id": channel.map(|id| id.to_string()) });
+        self.request(
+            "PATCH",
+            format!("/guilds/{guild}/members/{user}"),
+            Some(body.to_string().into_bytes()),
+        )
+        .await
+    }
+
     /// Turn your own camera on or off. Discord negotiates screen sharing over the
     /// voice websocket, so there is no REST route for it.
     pub async fn set_self_video(&self, guild: u64, self_video: bool) -> Result<(), Error> {
@@ -10927,6 +10952,53 @@ mod protection_tests {
         ));
         assert!(matches!(
             client.set_member_voice_state(5, 0, Some(true), None).await,
+            Err(Error::InvalidId)
+        ));
+    }
+
+    #[tokio::test]
+    async fn moving_a_member_sends_the_channel_and_disconnect_sends_null() {
+        let member = json!({
+            "nick":"nick",
+            "roles":["7"],
+            "user":{"id":"2","username":"two"}
+        });
+        let (client, fake) = client(vec![
+            response(200, member.clone(), &[]),
+            response(200, member, &[]),
+        ]);
+        client.move_member_voice(5, 2, Some(9)).await.unwrap();
+        client.move_member_voice(5, 2, None).await.unwrap();
+        {
+            let requests = fake.requests.lock().unwrap();
+            for (index, body) in [json!({"channel_id":"9"}), json!({"channel_id":null})]
+                .into_iter()
+                .enumerate()
+            {
+                assert_eq!(requests[index].1.method, "PATCH");
+                assert_eq!(
+                    requests[index].1.url,
+                    "https://discord.com/api/v9/guilds/5/members/2"
+                );
+                assert_eq!(
+                    serde_json::from_slice::<serde_json::Value>(
+                        requests[index].1.body.as_ref().unwrap()
+                    )
+                    .unwrap(),
+                    body
+                );
+            }
+        }
+        assert!(matches!(
+            client.move_member_voice(0, 2, Some(9)).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client.move_member_voice(5, 0, Some(9)).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client.move_member_voice(5, 2, Some(0)).await,
             Err(Error::InvalidId)
         ));
     }

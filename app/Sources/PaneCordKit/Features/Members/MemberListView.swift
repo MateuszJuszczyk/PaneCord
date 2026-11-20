@@ -484,6 +484,21 @@ private struct MemberRow: View {
                     .disabled(!member.isServerMuted)
                 Button(LocalizedString.string("members.list.removeServerDeafen")) { Task { await applyVoiceState(mute: nil, deaf: false) } }
                     .disabled(!member.isServerDeafened)
+                Divider()
+                Menu(LocalizedString.string("members.list.moveMenu")) {
+                    let targets = model.voiceChannels(guild: guildID)
+                    if targets.isEmpty {
+                        Button(LocalizedString.string("members.list.noVoiceChannels")) {}.disabled(true)
+                    } else {
+                        ForEach(targets) { channel in
+                            Button(channel.name) { Task { await applyMove(to: channel.id) } }
+                        }
+                    }
+                    Divider()
+                    Button(LocalizedString.string("members.list.disconnectVoice")) {
+                        Task { await applyMove(to: nil) }
+                    }
+                }
             }
             .disabled(member.id == model.currentUser?.id)
             Menu(LocalizedString.string("members.list.rolesMenu")) {
@@ -618,8 +633,19 @@ private struct MemberRow: View {
         }
     }
 
-    private func applyVoiceState(mute: Bool?, deaf: Bool?) async {
+    private func applyMove(to channel: Snowflake?) async {
         timeoutNotice = nil
+        guard await model.moveMemberVoice(member, to: channel) else {
+            timeoutNotice = model.memberLoadError ?? LocalizedString.string("members.list.voiceFailed")
+            return
+        }
+        timeoutNotice = channel.map { id in
+            LocalizedString.string("members.list.movedNotice",
+                                   model.voiceChannels(guild: guildID).first { $0.id == id }?.name ?? "")
+        } ?? LocalizedString.string("members.list.disconnectedNotice")
+    }
+
+    private func applyVoiceState(mute: Bool?, deaf: Bool?) async {        timeoutNotice = nil
         guard await model.setMemberVoiceState(member, mute: mute, deaf: deaf) else {
             timeoutNotice = model.memberLoadError ?? LocalizedString.string("members.list.voiceFailed")
             return

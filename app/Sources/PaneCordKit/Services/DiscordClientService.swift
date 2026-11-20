@@ -167,6 +167,8 @@ public protocol DiscordClientService: Sendable {
     func timeoutGuildMember(guild: Snowflake, user: Snowflake, until: Date?) async throws -> Member
     /// Server-mute or server-deafen a member. At least one of `mute`/`deaf` must be set.
     func setMemberVoiceState(guild: Snowflake, user: Snowflake, mute: Bool?, deaf: Bool?) async throws -> Member
+    /// Move a member to another voice channel, or disconnect them with nil.
+    func moveMemberVoice(guild: Snowflake, user: Snowflake, channel: Snowflake?) async throws -> Member
     /// Members currently connected to one guild voice channel.
     func voiceParticipants(guild: Snowflake, channel: Snowflake) async throws -> [VoiceParticipant]
     /// The live stage instance of one stage channel, or nil when no stage is running.
@@ -419,6 +421,7 @@ public extension DiscordClientService {
     func createThread(from message: Message, parent: Channel, name: String) async throws -> Channel { throw MessageSearchError.notImplemented }
     func pins(channel: Snowflake) async throws -> [Message] { throw MessageSearchError.notImplemented }
     func setMemberVoiceState(guild: Snowflake, user: Snowflake, mute: Bool?, deaf: Bool?) async throws -> Member { throw MessageSearchError.notImplemented }
+    func moveMemberVoice(guild: Snowflake, user: Snowflake, channel: Snowflake?) async throws -> Member { throw MessageSearchError.notImplemented }
     func voiceParticipants(guild: Snowflake, channel: Snowflake) async throws -> [VoiceParticipant] { throw MessageSearchError.notImplemented }
     func stageInstance(channel: Snowflake) async throws -> StageInstance? { throw MessageSearchError.notImplemented }
     func startStage(channel: Snowflake, topic: String, privacyLevel: UInt8?, sendStartNotification: Bool?) async throws -> StageInstance { throw MessageSearchError.notImplemented }

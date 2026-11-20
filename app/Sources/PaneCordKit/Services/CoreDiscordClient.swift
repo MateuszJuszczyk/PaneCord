@@ -1090,6 +1090,14 @@ extension CoreDiscordClient {
         }
         return member
     }
+    public func moveMemberVoice(guild: Snowflake, user: Snowflake, channel: Snowflake?) async throws -> Member {
+        guard guild != 0, user != 0, channel != 0 else { throw DiscordServiceError.unknownChannel }
+        let value = try await client.moveMemberVoice(guild: guild, user: user, channel: channel)
+        guard let member = Self.member(value, roles: client.guildMembers(guildId: guild).roles ?? []) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        return member
+    }
     public func setMemberVoiceState(guild: Snowflake, user: Snowflake, mute: Bool?, deaf: Bool?) async throws -> Member {
         guard guild != 0, user != 0, mute != nil || deaf != nil else { throw DiscordServiceError.unknownChannel }
         let value = try await client.setMemberVoiceState(guild: guild, user: user, mute: mute, deaf: deaf)

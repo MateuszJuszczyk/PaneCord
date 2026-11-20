@@ -3070,6 +3070,31 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// Move one member to another voice channel, or disconnect them with `None`.
+    ///
+    /// This is the member route, not the voice-state route: Discord documents the move as
+    /// a `channel_id` on the member, and the voice-state route only accepts the account's
+    /// own state.
+    pub async fn move_member_voice(
+        &self,
+        guild: u64,
+        user: u64,
+        channel: Option<u64>,
+    ) -> Result<MemberView, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            let member = rest
+                .move_member_voice(guild, user, channel)
+                .await
+                .map_err(|error| rest_error(error, &changes))?;
+            project_fetched_member(guild, member).ok_or_else(|| CoreError::InvalidState {
+                message: "The member response did not include a user".into(),
+            })
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     /// Turn your own camera on or off. Discord negotiates screen sharing over the
     /// voice websocket, so there is no REST route for it.
     pub async fn set_self_video(&self, guild: u64, self_video: bool) -> Result<(), CoreError> {
@@ -8161,6 +8186,64 @@ mod tests {
             serde_json::from_slice::<serde_json::Value>(requests[1].body.as_ref().unwrap())
                 .unwrap(),
             serde_json::json!({"note": ""})
+        );
+    }
+    struct MoveVoiceHttp {
+        requests: Mutex<Vec<HttpRequest>>,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for MoveVoiceHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            let body: serde_json::Value =
+                serde_json::from_slice(request.body.as_ref().unwrap()).unwrap();
+            self.requests.lock().unwrap().push(request);
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: serde_json::to_vec(&serde_json::json!({
+                    "nick": "two",
+                    "roles": [],
+                    "channel_id": body.get("channel_id").cloned().unwrap_or_default(),
+                    "user": {"id": "2", "username": "two"}
+                }))
+                .unwrap(),
+            })
+        }
+    }
+    #[tokio::test]
+    async fn moving_a_member_sends_the_channel_and_projects_the_member() {
+        let http = Arc::new(MoveVoiceHttp {
+            requests: Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        let moved = client.move_member_voice(5, 2, Some(9)).await.unwrap();
+        assert_eq!(moved.user.as_ref().unwrap().id, 2);
+        let disconnected = client.move_member_voice(5, 2, None).await.unwrap();
+        assert_eq!(disconnected.user.as_ref().unwrap().id, 2);
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0].method, "PATCH");
+        assert!(requests[0].url.ends_with("/guilds/5/members/2"));
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].body.as_ref().unwrap())
+                .unwrap(),
+            serde_json::json!({"channel_id": "9"})
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[1].body.as_ref().unwrap())
+                .unwrap(),
+            serde_json::json!({"channel_id": null})
         );
     }
     struct ThreadEditHttp {

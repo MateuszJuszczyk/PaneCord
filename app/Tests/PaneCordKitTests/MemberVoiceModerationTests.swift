@@ -179,3 +179,94 @@ private struct VoiceFailingService: DiscordClientService {
     #expect(cleared.isServerMuted == false)
     #expect(cleared.isServerDeafened == false)
 }
+
+/// Moving a member between voice channels is a member patch, so it is checked against the
+/// mock's recorded channel rather than against a live account.
+@MainActor @Suite struct MemberVoiceMoveTests {
+    private func guildChannel(_ model: AppModel) -> (guild: Snowflake, channel: Snowflake)? {
+        for node in model.guildNodes {
+            guard case .guild(let guild) = node,
+                  let channel = model.channelsByGuild[guild.id]?.first(where: { $0.kind == .text }) else { continue }
+            return (guild.id, channel.id)
+        }
+        return nil
+    }
+
+    @Test func mockRecordsTheChannelAndTheDisconnect() async throws {
+        let mock = MockDiscordClient()
+        let me = try await mock.currentUser()
+        guard let guild = try await mock.guilds().flatMap(\.allGuilds).first else {
+            Issue.record("mock account has no guild")
+            return
+        }
+        guard let target = try await mock.members(guild: guild.id).first(where: { $0.id != me.id }) else {
+            Issue.record("mock guild has no other member")
+            return
+        }
+        guard let voice = try await mock.channels(guild: guild.id).first(where: { $0.kind == .voice }) else {
+            Issue.record("mock guild has no voice channel")
+            return
+        }
+
+        let moved = try await mock.moveMemberVoice(guild: guild.id, user: target.id, channel: voice.id)
+        #expect(moved.id == target.id)
+        #expect(await mock.mockVoiceChannel(target.id) == voice.id)
+
+        _ = try await mock.moveMemberVoice(guild: guild.id, user: target.id, channel: nil)
+        #expect(await mock.mockVoiceChannel(target.id) == nil)
+
+        await #expect(throws: DiscordServiceError.unknownChannel) {
+            try await mock.moveMemberVoice(guild: guild.id, user: target.id, channel: 0)
+        }
+        await #expect(throws: DiscordServiceError.unknownChannel) {
+            try await mock.moveMemberVoice(guild: guild.id, user: 0, channel: voice.id)
+        }
+    }
+
+    @Test func theModelMovesAMemberAndOffersTheVoiceChannels() async throws {
+        let mock = MockDiscordClient()
+        let model = AppModel(service: mock, persistsAppearance: false)
+        await model.bootstrap()
+        guard let target = guildChannel(model) else { Issue.record("mock account has no guild channel"); return }
+        await model.open(channel: target.channel)
+        guard let member = model.membersByGuild[target.guild]?.first(where: { $0.id != model.currentUser?.id }) else {
+            Issue.record("mock guild has no other member")
+            return
+        }
+        let targets = model.voiceChannels(guild: target.guild)
+        guard let voice = targets.first else { Issue.record("mock guild has no voice channel"); return }
+        // Only voice and stage channels are move targets, in rail order.
+        #expect(targets.allSatisfy { $0.kind == .voice || $0.kind == .stage })
+        #expect(targets.map(\.position) == targets.map(\.position).sorted())
+
+        #expect(await model.moveMemberVoice(member, to: voice.id))
+        #expect(model.memberLoadError == nil)
+        #expect(await mock.mockVoiceChannel(member.id) == voice.id)
+
+        #expect(await model.moveMemberVoice(member, to: nil))
+        #expect(await mock.mockVoiceChannel(member.id) == nil)
+    }
+
+    @Test func selfAndOutsideAGuildAreRefused() async throws {
+        let mock = MockDiscordClient()
+        let model = AppModel(service: mock, persistsAppearance: false)
+        await model.bootstrap()
+        guard let target = guildChannel(model) else { Issue.record("mock account has no guild channel"); return }
+        await model.open(channel: target.channel)
+        guard let own = model.currentUser else { Issue.record("mock account has no user"); return }
+        guard let voice = model.voiceChannels(guild: target.guild).first else {
+            Issue.record("mock guild has no voice channel")
+            return
+        }
+
+        #expect(await model.moveMemberVoice(Member(user: own, roles: []), to: voice.id) == false)
+        guard let other = model.membersByGuild[target.guild]?.first(where: { $0.id != own.id }) else {
+            Issue.record("mock guild has no other member")
+            return
+        }
+        guard let direct = model.privateChannels.first else { Issue.record("mock account has no DM"); return }
+        await model.open(channel: direct.id, loadHistory: false)
+        #expect(await model.moveMemberVoice(other, to: voice.id) == false)
+        #expect(await mock.mockVoiceChannel(other.id) == nil)
+    }
+}

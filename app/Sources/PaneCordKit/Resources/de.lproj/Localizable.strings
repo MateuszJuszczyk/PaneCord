@@ -589,6 +589,11 @@
 "members.list.serverDeafen" = "Serverseitig taubschalten";
 "members.list.removeServerMute" = "Serverseitige Stummschaltung aufheben";
 "members.list.removeServerDeafen" = "Serverseitige Taubschaltung aufheben";
+"members.list.moveMenu" = "In Sprachkanal verschieben";
+"members.list.noVoiceChannels" = "Keine Sprachkanäle";
+"members.list.disconnectVoice" = "Aus Sprachkanal trennen";
+"members.list.movedNotice" = "Verschoben nach %@.";
+"members.list.disconnectedNotice" = "Aus dem Sprachkanal getrennt.";
 "members.list.rolesMenu" = "Rollen";
 "members.list.noAssignableRoles" = "Keine zuweisbaren Rollen";
 "members.list.startSelection" = "Mitglieder auswählen";

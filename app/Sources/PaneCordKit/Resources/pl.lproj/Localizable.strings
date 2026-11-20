@@ -570,6 +570,11 @@
 "members.list.serverDeafen" = "Ogłusz na serwerze";
 "members.list.removeServerMute" = "Usuń wyciszenie na serwerze";
 "members.list.removeServerDeafen" = "Usuń ogłuszenie na serwerze";
+"members.list.moveMenu" = "Przenieś do kanału głosowego";
+"members.list.noVoiceChannels" = "Brak kanałów głosowych";
+"members.list.disconnectVoice" = "Rozłącz z kanałem głosowym";
+"members.list.movedNotice" = "Przeniesiono do %@.";
+"members.list.disconnectedNotice" = "Rozłączono z kanałem głosowym.";
 "members.list.rolesMenu" = "Role";
 "members.list.noAssignableRoles" = "Brak ról do przypisania";
 "members.list.startSelection" = "Wybierz osoby";

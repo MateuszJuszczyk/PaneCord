@@ -3692,6 +3692,29 @@ public final class AppModel {
         }
     }
 
+    /// Move a member to another voice channel, or disconnect them with nil. The move is a
+    /// member patch, so the member list is refreshed rather than the voice panel alone.
+    @discardableResult
+    public func moveMemberVoice(_ member: Member, to channel: Snowflake?) async -> Bool {
+        guard case .guild(let guild) = scope, member.id != 0, member.id != currentUser?.id else { return false }
+        do {
+            _ = try await service.moveMemberVoice(guild: guild, user: member.id, channel: channel)
+            await refreshMembers()
+            return true
+        } catch {
+            memberLoadError = ServiceErrorMessage.text(error)
+            return false
+        }
+    }
+
+    /// The voice and stage channels of one guild, in rail order, which is what a move
+    /// target list offers.
+    public func voiceChannels(guild: Snowflake) -> [Channel] {
+        (channelsByGuild[guild] ?? [])
+            .filter { $0.kind == .voice || $0.kind == .stage }
+            .sorted { $0.position < $1.position }
+    }
+
     /// Removes one ban. The caller owns the ban list, so this only reports success.
     @discardableResult
     public func unbanMember(guild: Snowflake, user: Snowflake) async -> Bool {
