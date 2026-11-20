@@ -4,11 +4,11 @@
 
 ## Sending
 
-`VideoStream` carries the per-stream state: `ssrc`, `payload_type`, `sequence`, `timestamp`, `timestamp_step` and `fragment_size`. `VideoStream::new(ssrc, payload_type)` starts at sequence 0 and timestamp 0 with the default step and payload ceiling; `VideoStream::from_state` takes only the SSRC from the `VideoState` that the voice websocket already learns, leaving the ports and the sink-wants bitrate with the caller. `packetize(frame, out)` appends packets to `out` and returns how many it wrote. It never clears `out`, and it leaves `sequence` and `timestamp` untouched when it returns an error, so a rejected frame cannot desynchronise the stream.
+`VideoStream` carries the per-stream state: `ssrc`, `payload_type`, `sequence`, `timestamp`, `timestamp_step`, `fragment_size` and `codec`. `VideoStream::new(ssrc, payload_type)` starts at sequence 0 and timestamp 0 with the default step and payload ceiling; `VideoStream::from_state` takes only the SSRC from the `VideoState` that the voice websocket already learns, leaving the ports and the sink-wants bitrate with the caller. `packetize(frame, out)` appends packets to `out` and returns how many it wrote. It never clears `out`, and it leaves `sequence` and `timestamp` untouched when it returns an error, so a rejected frame cannot desynchronise the stream.
 
 `encode_video_header` writes the fixed 12-byte RTP header: version 2, the payload type, the sequence number, the timestamp, the SSRC and the marker bit. The audio path's `packet::encode_voice_header` fixes payload type 120 and clears the marker, so it cannot express a video packet; the video writer reuses its version, sequence, timestamp and SSRC bytes and replaces the payload-type byte rather than duplicating the layout. Payload types above 127 are masked by the writer and rejected by `packetize`.
 
-A frame of at most `fragment_size` bytes becomes one packet with the marker set and the frame as the payload. A larger frame is fragmented as H.264 FU-A: the indicator byte is the original NAL header's forbidden and NRI bits with payload type 28, each fragment header carries the start bit on the first fragment, the end bit on the last and the original NAL type, and the fragment data follows. The marker bit is set on the last packet of the frame only. The sequence number advances by one per packet and wraps at 2^16; the timestamp is identical for every packet of a frame and advances by `timestamp_step` once per frame, defaulting to 3,000 ticks of the 90 kHz video clock, which is one frame at 30 frames per second. An empty frame writes no packets and advances nothing.
+A frame of at most `fragment_size` bytes becomes one packet with the marker set and the frame as the payload. A larger frame is fragmented as H.264 FU-A (or H.265 FU, when the stream's `codec` says so): the indicator byte is the original NAL header's forbidden and NRI bits with payload type 28, each fragment header carries the start bit on the first fragment, the end bit on the last and the original NAL type, and the fragment data follows. The marker bit is set on the last packet of the frame only. The sequence number advances by one per packet and wraps at 2^16; the timestamp is identical for every packet of a frame and advances by `timestamp_step` once per frame, defaulting to 3,000 ticks of the 90 kHz video clock, which is one frame at 30 frames per second. An empty frame writes no packets and advances nothing.
 
 Every bound is a ceiling and exceeding one is an error, never truncation. `MAX_FRAME_SIZE` is 65,536 bytes and rejects an absurd frame before any arithmetic. `MAX_FRAGMENT_SIZE` is 1,200 bytes of RTP payload per packet, including any fragment header, and `MIN_FRAGMENT_SIZE` is 3 so a fragment always carries at least one byte; a `fragment_size` outside that range is rejected. `MAX_PACKETS` is 48, so a frame needing more fragments than that is rejected with `VideoError::PacketCount`; with the default fragment size the packet ceiling binds first, at 57,505 bytes, and the frame ceiling is the coarser outer bound. No allocation is sized from an untrusted length: packet buffers are sized from the bounded payload, and the frame is only read.
 
@@ -28,7 +28,15 @@ Every bound is a ceiling and exceeding one is an error, never truncation. `MAX_F
 
 `receive(now, datagram)` decrypts the datagram with the same AEAD the audio path uses and feeds the plaintext payload to the reassembler. It returns whether the datagram completed a frame, which is then queued for `drain`. `now` is caller-provided monotonic milliseconds, the same convention `VoiceMachine::step` uses. A datagram carrying another SSRC returns `Ok(false)` before any decryption, so it consumes no nonce. A datagram that is not valid RTP is `ReceiveError::Malformed`; a datagram that fails authentication is `ReceiveError::Crypto`. Neither panics and neither emits a frame.
 
-A payload whose type is not 28 is a single NAL unit packet and is the whole frame. A payload whose type is 28 is an FU-A fragment: the start bit begins a frame, the end bit completes it, and the reconstructed NAL header is the indicator's forbidden and NRI bits with the fragment header's type. The reassembler handles:
+The receiver reads the payload types of the codec it was built for. `VideoReceiver::new` reads H.264; `with_codec` switches it, because the two codecs disagree about what a payload type means — byte `0x78` is a STAP-A in H.264 and an unrelated unit type in H.265.
+
+For H.264, a payload whose type is 24 is a STAP-A aggregation: the units that follow the indicator byte are each a two-byte length and a unit, and the frame is emitted as Annex-B with a four-byte start code before each unit. A payload whose type is 28 is an FU-A fragment: the start bit begins a frame, the end bit completes it, and the reconstructed NAL header is the indicator's forbidden and NRI bits with the fragment header's type. Any other type is a single NAL unit packet and is the whole frame.
+
+For H.265, a payload whose type is 48 is an AP aggregation with a two-byte payload header, and a payload whose type is 49 is an FU fragment with a two-byte payload header and its own header byte; the reconstructed NAL header is the payload header's forbidden bit with the fragment header's type, followed by the payload header's second byte, which carries the layer id and temporal id. Any other type is a single NAL unit packet.
+
+An aggregation payload that runs past its own length, that names a zero-length unit, or that carries no unit at all is refused and emits nothing, rather than being truncated into a frame a decoder would misread.
+
+The reassembler handles:
 
 - a single-packet frame, emitted as soon as it arrives;
 - a fragmented frame, reassembled in order and emitted on the end fragment;
@@ -52,7 +60,7 @@ Completed frames are queued in timestamp order, not arrival order, so a frame th
 
 ## Not covered
 
-Covered: H.264 single NAL unit packets, H.264 FU-A fragmentation and depacketization of one NAL unit, RTP-size AEAD of each packet, sending over a `driver::Datagram`, and reassembly of received fragments into one encoded frame. Not covered: decoding, display, STAP-A and MTAP aggregation of several NAL units, FU-B, the VP8 and VP9 payload descriptors, AV1, H.265, RTP header extensions, padding, FEC, RTX, RTCP, and any codec negotiation or payload-type assignment. A frame is assumed to be exactly one NAL unit; a caller that hands over an access unit with several NAL units will produce a stream that a receiver cannot depacketize. A single NAL unit whose type happens to be 28 is indistinguishable from an FU-A fragment, which is inherent to the payload format.
+Covered: H.264 and H.265 single NAL unit packets, STAP-A and H.265 AP aggregation, FU-A and H.265 FU fragmentation, depacketization of all four, RTP-size AEAD of each packet, sending over a `driver::Datagram`, and reassembly of received fragments into one encoded frame. Not covered: decoding, display, MTAP aggregation, FU-B, the VP8 and VP9 payload descriptors, AV1, RTP header extensions, padding, FEC, RTX, RTCP, and any codec negotiation or payload-type assignment — the caller supplies the codec and the payload type. `packetize` still treats its input as exactly one NAL unit; a caller that hands over an access unit with several NAL units must use `packetize_h264_access_unit` or `packetize_h265_access_unit`. A single NAL unit whose type happens to be 28 (H.264) or 49 (H.265) is indistinguishable from a fragment, which is inherent to the payload format.
 
 Still missing: peer validation, pacing, congestion control driven by the sink-wants bitrate, retransmission, RTCP, keyframe and parameter-set handling, DAVE frame encryption, a jitter buffer, a decoder and a display path. Sequence wrap is not a transport nonce strategy. The receive path is not attached to any socket, so no frame has ever been received from a real peer.
 
@@ -82,5 +90,23 @@ The marker bit is set on the last packet of the frame only, the sequence advance
 packet and the timestamp once per frame. A plan that would exceed `MAX_PACKETS` is refused
 with `VideoError::PacketCount` before anything is written, so the stream is untouched.
 
-Not covered: H.265 aggregation (the AP payload type needs a DONL field this does not
-write), MTAP, FU-B, and any codec other than H.264.
+## H.265 access units
+
+`packetize_h265_access_unit` runs the same plan with the H.265 payload layout, which differs
+in three places: the NAL header is two bytes rather than one, the aggregation payload header
+is two bytes rather than one, and the fragmentation payload header is two bytes plus its own
+header byte rather than one plus one. The aggregation payload type is 48 and the
+fragmentation payload type is 49.
+
+The aggregation header repeats the first unit's forbidden bit and its layer and temporal id,
+so a receiver can attribute the packet before it parses the units. The fragmentation header
+repeats the forbidden bit and the layer and temporal id, and its own header byte carries the
+start and end flags and the original unit type, exactly as FU-A does.
+
+`VideoStream::with_codec`, `VideoSender::with_codec` and `VideoReceiver::with_codec` set the
+codec; all three default to H.264, which is what the app's encoder produces. `send_frame`
+normalizes an H.264 SPS before encrypting it and leaves another codec's frame alone, because
+the rewrite reads H.264 NAL headers.
+
+Not covered: the DONL field that an H.265 aggregation packet may carry for decoding order,
+MTAP, FU-B, and any codec other than H.264 and H.265.

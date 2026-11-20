@@ -48,7 +48,7 @@ impl VideoCodec {
     /// Whether the frame contains an independently decodable picture. H.264 uses an IDR
     /// slice; H.265 accepts BLA and CRA as well, because both are recovery points.
     pub fn is_keyframe(self, frame: &[u8]) -> bool {
-        self.nals(frame).any(|nal| match self {
+        self.units(frame).any(|nal| match self {
             Self::H264 => nal[0] & 0x1f == 5,
             Self::H265 => (16..=21).contains(&((nal[0] >> 1) & 0x3f)),
         })
@@ -58,7 +58,7 @@ impl VideoCodec {
     /// an SPS and a PPS; H.265 also needs a VPS.
     pub fn has_parameter_sets(self, frame: &[u8]) -> bool {
         let mut found = 0u8;
-        for nal in self.nals(frame) {
+        for nal in self.units(frame) {
             match self {
                 Self::H264 => match nal[0] & 0x1f {
                     7 => found |= 1,
@@ -74,6 +74,17 @@ impl VideoCodec {
             }
         }
         found == if self == Self::H265 { 7 } else { 3 }
+    }
+
+    /// The units a frame carries, for inspection. A frame with no start code is
+    /// one unit, which is how a single-unit RTP payload arrives; [`Self::nals`]
+    /// alone would report nothing and a keyframe sent as one packet would go
+    /// unrecognised.
+    fn units(self, frame: &[u8]) -> impl Iterator<Item = &[u8]> {
+        let mut nals = self.nals(frame).peekable();
+        let bare = nals.peek().is_none().then_some(frame);
+        let minimum = self.minimum_nal();
+        nals.chain(bare.into_iter().filter(move |unit| unit.len() >= minimum))
     }
 
     /// Every NAL unit in an Annex-B frame, without its start code. A unit shorter than
@@ -207,6 +218,21 @@ mod tests {
         assert_eq!(VideoCodec::H264.nals(&[]).count(), 0);
         // A start code with nothing after it yields nothing.
         assert_eq!(VideoCodec::H264.nals(&[0, 0, 0, 1]).count(), 0);
+    }
+
+    #[test]
+    fn a_single_unit_frame_is_inspected_without_a_start_code() {
+        // A single-unit RTP payload arrives bare, so a keyframe sent as one packet
+        // must still be recognised; `nals` alone reports nothing for it.
+        assert!(VideoCodec::H264.is_keyframe(&[0x65, 0x88]));
+        assert!(!VideoCodec::H264.is_keyframe(&[0x41, 0x9a]));
+        // H.265 needs both header bytes, so a one-byte unit is not a picture.
+        assert!(VideoCodec::H265.is_keyframe(&[0x26, 0x01, 0x88]));
+        assert!(!VideoCodec::H265.is_keyframe(&[0x26]));
+        // One unit cannot carry both parameter sets, so a bare frame never has
+        // them; the check still reads the unit rather than reporting nothing.
+        assert!(!VideoCodec::H264.has_parameter_sets(&[0x67, 0x42]));
+        assert!(!VideoCodec::H265.has_parameter_sets(&[0x40, 0x01]));
     }
 
     #[test]

@@ -45,13 +45,27 @@ A unit shorter than `minimum_nal` is skipped rather than yielded — one byte fo
 for H.265, because an H.265 NAL header is two bytes. This is what stops a truncated tail
 from being read into the next unit's header.
 
-## Length-prefixed frames are not Annex-B
+## A frame with no start code is one unit
 
-The encoder emits length-prefixed NAL units, not Annex-B. A frame that was never converted
-therefore has no start code and `nals` yields nothing, so `is_keyframe` returns false. That
-is the correct answer: the bytes are not inspectable in this form, and reporting a keyframe
-because a length byte happens to look like a NAL header would be worse than reporting none.
-The conversion belongs to whoever packetizes the frame.
+`nals` reports nothing for a frame with no start code, which is the right answer for a
+frame that is not Annex-B at all. Inspection cannot use that answer, though: a single-unit
+RTP payload arrives bare, so a keyframe sent as one packet would go unrecognised and a
+playout queue that was reset would wait for a keyframe forever.
+
+`is_keyframe` and `has_parameter_sets` therefore read through `units`, which falls back to
+the whole frame as one unit when `nals` finds no start code. The fallback is not a guess
+about the format: a bare frame is exactly one unit by construction, and the header check
+then reads its first byte as a NAL header.
+
+The encoder emits length-prefixed NAL units, not Annex-B. Such a frame is now read as one
+unit whose first byte is a length, so `is_keyframe` returns false because a length byte is
+not a picture header — the same answer as before, for a different reason. Reporting a
+keyframe because a length byte happens to look like a NAL header would still be wrong, and
+the conversion belongs to whoever packetizes the frame.
+
+One unit can never carry both parameter sets, so `has_parameter_sets` is always false for a
+bare frame. That is correct: a frame that carries only an SPS is not a frame a decoder can
+start from.
 
 ## Integration
 
@@ -61,10 +75,10 @@ supplies it.
 
 ## Not covered
 
-- No AV1 or VP9 inspection.
+- No AV1 or VP9 inspection. H.264 and H.265 only.
 - No SPS/PPS content parsing: the bounds of a parameter set are not read, so a frame is
   never rejected for carrying an out-of-range profile or level.
-- No access-unit boundary detection. A frame is still assumed to be one NAL unit by the
-  packetizer; this module can see several, but nothing consumes that yet.
+- No access-unit boundary detection beyond the Annex-B start codes. A frame that is not
+  Annex-B is still assumed to be one NAL unit.
 - Nothing here is verified against a live Discord voice server or a real H.264/H.265
   decoder. The fixtures are synthetic.

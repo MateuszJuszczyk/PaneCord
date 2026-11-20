@@ -34,14 +34,64 @@ pub const MAX_QUEUED_FRAMES: usize = 8;
 const FU_A: u8 = 28;
 /// H.264 single-time aggregation packet payload type.
 const STAP_A: u8 = 24;
+/// H.265 fragmentation unit payload type.
+const H265_FU: u8 = 49;
+/// H.265 aggregation packet payload type.
+const H265_AP: u8 = 48;
+
+/// How one codec lays out an RTP payload. H.264 has a one-byte NAL header and a
+/// one-byte aggregation header; H.265 has a two-byte NAL header and a two-byte
+/// aggregation header, so the same plan needs different overheads.
+#[derive(Clone, Copy)]
+struct Layout {
+    /// Bytes before the first aggregated unit.
+    aggregate_header: usize,
+    /// Bytes of length prefix before each aggregated unit.
+    aggregate_length: usize,
+    /// Bytes before the fragment data: the fragmentation payload header and its
+    /// own header byte.
+    fragment_header: usize,
+    /// Bytes of NAL header the fragmentation header replaces.
+    nal_header: usize,
+    aggregate_type: u8,
+    fragment_type: u8,
+}
+const H264_LAYOUT: Layout = Layout {
+    aggregate_header: 1,
+    aggregate_length: 2,
+    fragment_header: 2,
+    nal_header: 1,
+    aggregate_type: STAP_A,
+    fragment_type: FU_A,
+};
+/// The payload layout of one codec.
+fn layout(codec: VideoCodec) -> Layout {
+    match codec {
+        VideoCodec::H264 => H264_LAYOUT,
+        VideoCodec::H265 => H265_LAYOUT,
+    }
+}
+const H265_LAYOUT: Layout = Layout {
+    aggregate_header: 2,
+    aggregate_length: 2,
+    fragment_header: 3,
+    nal_header: 2,
+    aggregate_type: H265_AP,
+    fragment_type: H265_FU,
+};
+
+/// How many fragments one NAL unit needs at this payload ceiling.
+fn fragment_count(nal: &[u8], fragment_size: usize, layout: Layout) -> usize {
+    (nal.len() - layout.nal_header).div_ceil(fragment_size - layout.fragment_header)
+}
 
 /// How one NAL unit of an access unit is carried.
 enum Plan<'a> {
-    /// Several small units in one STAP-A packet.
+    /// Several small units in one aggregation packet.
     Aggregate(Vec<&'a [u8]>),
     /// One unit that fits a packet on its own.
     Single(&'a [u8]),
-    /// One unit that needs FU-A fragments.
+    /// One unit that needs fragmentation.
     Fragment(&'a [u8]),
 }
 
@@ -99,6 +149,10 @@ pub struct VideoStream {
     pub timestamp_step: u32,
     /// Payload ceiling for one packet, including any fragment header.
     pub fragment_size: usize,
+    /// The codec the frames are packetized as. H.264 unless the signalling said
+    /// otherwise, because the two codecs disagree about what a payload type
+    /// means.
+    pub codec: VideoCodec,
 }
 impl VideoStream {
     pub fn new(ssrc: u32, payload_type: u8) -> Self {
@@ -109,7 +163,13 @@ impl VideoStream {
             timestamp: 0,
             timestamp_step: DEFAULT_TIMESTAMP_STEP,
             fragment_size: MAX_FRAGMENT_SIZE,
+            codec: VideoCodec::H264,
         }
+    }
+    /// Packetize as `codec` instead of H.264.
+    pub fn with_codec(mut self, codec: VideoCodec) -> Self {
+        self.codec = codec;
+        self
     }
     /// Takes the SSRC from the video signalling; ports and bitrate stay with the caller.
     pub fn from_state(state: VideoState, payload_type: u8) -> Self {
@@ -121,6 +181,15 @@ impl VideoStream {
     /// fragments. The marker bit is set on the last packet only, the sequence
     /// advances per packet and the timestamp per frame.
     pub fn packetize(&mut self, frame: &[u8], out: &mut Vec<Vec<u8>>) -> Result<usize, VideoError> {
+        self.packetize_with(frame, layout(self.codec), out)
+    }
+    /// Packetize one NAL unit with an explicit payload layout.
+    fn packetize_with(
+        &mut self,
+        frame: &[u8],
+        layout: Layout,
+        out: &mut Vec<Vec<u8>>,
+    ) -> Result<usize, VideoError> {
         if self.payload_type > 0x7f {
             return Err(VideoError::PayloadType);
         }
@@ -136,7 +205,7 @@ impl VideoStream {
         let count = if frame.len() <= self.fragment_size {
             1
         } else {
-            (frame.len() - 1).div_ceil(self.fragment_size - 2)
+            fragment_count(frame, self.fragment_size, layout)
         };
         if count > MAX_PACKETS {
             return Err(VideoError::PacketCount);
@@ -147,31 +216,47 @@ impl VideoStream {
             out.push(self.packet(sequence, timestamp, true, frame));
             sequence = sequence.wrapping_add(1);
         } else {
-            sequence = self.fragment(sequence, timestamp, frame, count, out);
+            sequence = self.fragment(sequence, timestamp, frame, count, layout, out);
         }
         self.sequence = sequence;
         self.timestamp = timestamp.wrapping_add(self.timestamp_step);
         Ok(count)
     }
-    /// Write the FU-A fragments of one NAL unit and return the next sequence
-    /// number. `count` is the fragment count the caller already validated.
+    /// Write the fragments of one NAL unit and return the next sequence number.
+    /// `count` is the fragment count the caller already validated. The payload
+    /// header repeats the NAL header's forbidden bit and, for H.265, its layer
+    /// and temporal id; the fragment header carries the start and end flags and
+    /// the original unit type.
     fn fragment(
         &self,
         mut sequence: u16,
         timestamp: u32,
         nal: &[u8],
         count: usize,
+        layout: Layout,
         out: &mut Vec<Vec<u8>>,
     ) -> u16 {
-        let indicator = (nal[0] & 0xe0) | FU_A;
-        let kind = nal[0] & 0x1f;
-        for (index, data) in nal[1..].chunks(self.fragment_size - 2).enumerate() {
+        let kind = if layout.nal_header == 2 {
+            (nal[0] >> 1) & 0x3f
+        } else {
+            nal[0] & 0x1f
+        };
+        let data = &nal[layout.nal_header..];
+        for (index, chunk) in data
+            .chunks(self.fragment_size - layout.fragment_header)
+            .enumerate()
+        {
             let start = index == 0;
             let end = index + 1 == count;
-            let mut payload = Vec::with_capacity(2 + data.len());
-            payload.push(indicator);
+            let mut payload = Vec::with_capacity(layout.fragment_header + chunk.len());
+            if layout.nal_header == 2 {
+                payload.push((nal[0] & 0x81) | (layout.fragment_type << 1));
+                payload.push(nal[1]);
+            } else {
+                payload.push((nal[0] & 0xe0) | layout.fragment_type);
+            }
             payload.push((u8::from(start) << 7) | (u8::from(end) << 6) | kind);
-            payload.extend_from_slice(data);
+            payload.extend_from_slice(chunk);
             out.push(self.packet(sequence, timestamp, end, &payload));
             sequence = sequence.wrapping_add(1);
         }
@@ -181,12 +266,32 @@ impl VideoStream {
     /// NAL units. Small units are aggregated into a STAP-A packet, a unit that
     /// does not fit is fragmented with FU-A, and a frame with no start code is
     /// treated as a single NAL unit, which is what `packetize` already does.
-    ///
-    /// The whole plan is built before anything is written, so a frame that would
-    /// exceed `MAX_PACKETS` leaves the stream untouched.
     pub fn packetize_h264_access_unit(
         &mut self,
         frame: &[u8],
+        out: &mut Vec<Vec<u8>>,
+    ) -> Result<usize, VideoError> {
+        self.packetize_access_unit(frame, VideoCodec::H264, H264_LAYOUT, out)
+    }
+    /// Packetize one H.265 access unit. The plan is the one H.264 uses, with the
+    /// two-byte NAL header and the two-byte aggregation header H.265 defines:
+    /// small units go into an AP packet, a unit that does not fit is fragmented
+    /// with the H.265 FU payload type.
+    pub fn packetize_h265_access_unit(
+        &mut self,
+        frame: &[u8],
+        out: &mut Vec<Vec<u8>>,
+    ) -> Result<usize, VideoError> {
+        self.packetize_access_unit(frame, VideoCodec::H265, H265_LAYOUT, out)
+    }
+    /// The shared access-unit plan. The whole plan is built before anything is
+    /// written, so a frame that would exceed `MAX_PACKETS` leaves the stream
+    /// untouched.
+    fn packetize_access_unit(
+        &mut self,
+        frame: &[u8],
+        codec: VideoCodec,
+        layout: Layout,
         out: &mut Vec<Vec<u8>>,
     ) -> Result<usize, VideoError> {
         if self.payload_type > 0x7f {
@@ -198,30 +303,30 @@ impl VideoStream {
         if frame.len() > MAX_FRAME_SIZE {
             return Err(VideoError::FrameSize);
         }
-        let nals: Vec<&[u8]> = VideoCodec::H264.nals(frame).collect();
+        let nals: Vec<&[u8]> = codec.nals(frame).collect();
         if nals.len() <= 1 {
-            return self.packetize(nals.first().copied().unwrap_or(frame), out);
+            return self.packetize_with(nals.first().copied().unwrap_or(frame), layout, out);
         }
+        let entry = layout.aggregate_length;
         let mut plan: Vec<Plan<'_>> = Vec::new();
         let mut aggregate: Vec<&[u8]> = Vec::new();
-        // A STAP-A payload starts with one indicator byte.
-        let mut aggregate_bytes = 1usize;
+        let mut aggregate_bytes = layout.aggregate_header;
         for nal in nals {
-            if 3 + nal.len() <= self.fragment_size {
-                if aggregate_bytes + 3 + nal.len() <= self.fragment_size {
-                    aggregate_bytes += 3 + nal.len();
+            if layout.aggregate_header + entry + nal.len() <= self.fragment_size {
+                if aggregate_bytes + entry + nal.len() <= self.fragment_size {
+                    aggregate_bytes += entry + nal.len();
                     aggregate.push(nal);
                 } else {
                     if !aggregate.is_empty() {
                         plan.push(Plan::Aggregate(std::mem::take(&mut aggregate)));
                     }
-                    aggregate_bytes = 1 + 3 + nal.len();
+                    aggregate_bytes = layout.aggregate_header + entry + nal.len();
                     aggregate.push(nal);
                 }
             } else {
                 if !aggregate.is_empty() {
                     plan.push(Plan::Aggregate(std::mem::take(&mut aggregate)));
-                    aggregate_bytes = 1;
+                    aggregate_bytes = layout.aggregate_header;
                 }
                 if nal.len() <= self.fragment_size {
                     plan.push(Plan::Single(nal));
@@ -236,7 +341,7 @@ impl VideoStream {
         let mut count = 0usize;
         for item in &plan {
             count += match item {
-                Plan::Fragment(nal) => (nal.len() - 1).div_ceil(self.fragment_size - 2),
+                Plan::Fragment(nal) => fragment_count(nal, self.fragment_size, layout),
                 _ => 1,
             };
         }
@@ -248,15 +353,21 @@ impl VideoStream {
         let mut written = 0usize;
         for item in &plan {
             let packets = match item {
-                Plan::Fragment(nal) => (nal.len() - 1).div_ceil(self.fragment_size - 2),
+                Plan::Fragment(nal) => fragment_count(nal, self.fragment_size, layout),
                 _ => 1,
             };
             let marker = written + packets == count;
             match item {
                 Plan::Aggregate(nals) if nals.len() > 1 => {
-                    let size = 1 + nals.iter().map(|nal| 3 + nal.len()).sum::<usize>();
+                    let size = layout.aggregate_header
+                        + nals.iter().map(|nal| entry + nal.len()).sum::<usize>();
                     let mut payload = Vec::with_capacity(size);
-                    payload.push((nals[0][0] & 0xe0) | STAP_A);
+                    if layout.nal_header == 2 {
+                        payload.push((nals[0][0] & 0x81) | (layout.aggregate_type << 1));
+                        payload.push(nals[0][1]);
+                    } else {
+                        payload.push((nals[0][0] & 0xe0) | layout.aggregate_type);
+                    }
                     for nal in nals {
                         payload.extend_from_slice(&(nal.len() as u16).to_be_bytes());
                         payload.extend_from_slice(nal);
@@ -273,7 +384,7 @@ impl VideoStream {
                     sequence = sequence.wrapping_add(1);
                 }
                 Plan::Fragment(nal) => {
-                    sequence = self.fragment(sequence, timestamp, nal, packets, out);
+                    sequence = self.fragment(sequence, timestamp, nal, packets, layout, out);
                 }
             }
             written += packets;
@@ -355,8 +466,13 @@ pub async fn send_frame(
         return Ok(0);
     }
     // A receive-side VUI rewrite would invalidate the tag of the frame that
-    // carried the SPS, so the SPS is normalized before it is encrypted.
-    let frame = video_sps::normalize_nal(frame).map_err(SendError::Sps)?;
+    // carried the SPS, so the SPS is normalized before it is encrypted. The
+    // rewrite reads H.264 NAL headers, so another codec is left alone.
+    let frame = if stream.codec == VideoCodec::H264 {
+        video_sps::normalize_nal(frame).map_err(SendError::Sps)?
+    } else {
+        std::borrow::Cow::Borrowed(frame)
+    };
     let mut packets = Vec::new();
     let count = stream.packetize(&frame, &mut packets)?;
     for packet in &packets {
@@ -400,6 +516,12 @@ impl VideoSender {
             stream: VideoStream::from_state(state, payload_type),
             peer: SocketAddr::new(address, state.port),
         })
+    }
+    /// Packetize as `codec` instead of H.264. The signalling names the codec, so
+    /// the caller sets it before the first frame.
+    pub fn with_codec(mut self, codec: VideoCodec) -> Self {
+        self.stream = self.stream.with_codec(codec);
+        self
     }
     pub fn stream(&self) -> &VideoStream {
         &self.stream
@@ -463,7 +585,34 @@ pub fn is_video(datagram: &[u8], ssrc: u32) -> bool {
     ssrc != 0 && packet::rtp_header(datagram).is_ok_and(|header| header.ssrc == ssrc)
 }
 
-/// A frame being reassembled from FU-A fragments.
+/// Parse a length-prefixed aggregation payload into an Annex-B frame. `header`
+/// is the aggregation payload header, which the units follow. A unit that runs
+/// past the payload, a zero length or a frame over the ceiling is refused rather
+/// than truncated.
+fn aggregate(payload: &[u8], header: usize) -> Option<Vec<u8>> {
+    let mut at = header;
+    let mut frame = Vec::new();
+    let mut units = 0usize;
+    while at < payload.len() {
+        let length = payload.get(at..at + 2)?;
+        let size = usize::from(u16::from_be_bytes([length[0], length[1]]));
+        at += 2;
+        if size == 0 {
+            return None;
+        }
+        let unit = payload.get(at..at + size)?;
+        frame.extend_from_slice(&[0, 0, 0, 1]);
+        frame.extend_from_slice(unit);
+        if frame.len() > MAX_FRAME_SIZE {
+            return None;
+        }
+        at += size;
+        units += 1;
+    }
+    (units > 0).then_some(frame)
+}
+
+/// A frame being reassembled from fragmentation packets.
 struct Partial {
     timestamp: u32,
     /// The sequence number the next fragment must carry.
@@ -481,6 +630,10 @@ struct Partial {
 pub struct VideoReceiver {
     ssrc: u32,
     receiver: Receiver,
+    /// The codec the payloads are read as. H.264 unless the signalling said
+    /// otherwise, because the two codecs disagree about what a payload type
+    /// means.
+    codec: VideoCodec,
     pending: Option<Partial>,
     last_sequence: Option<u16>,
     frames: VecDeque<VideoFrame>,
@@ -501,10 +654,21 @@ impl VideoReceiver {
         Ok(Self {
             ssrc,
             receiver: Receiver::new(mode, key, encoding),
+            codec: VideoCodec::H264,
             pending: None,
             last_sequence: None,
             frames: VecDeque::new(),
         })
+    }
+    /// Read the payloads as `codec`. The signalling names the codec, so the
+    /// caller sets it before the first datagram; a receiver left alone reads
+    /// H.264, which is what the packetizer writes by default.
+    pub fn with_codec(mut self, codec: VideoCodec) -> Self {
+        self.codec = codec;
+        self
+    }
+    pub fn codec(&self) -> VideoCodec {
+        self.codec
     }
     pub fn ssrc(&self) -> u32 {
         self.ssrc
@@ -548,7 +712,10 @@ impl VideoReceiver {
             self.pending = None;
         }
     }
-    /// Reassemble one payload. Returns whether it completed a frame.
+    /// Reassemble one payload. Returns whether it completed a frame. An
+    /// aggregation packet carries several units and completes a frame on its
+    /// own; a fragmentation packet is buffered until its end flag; anything else
+    /// is a single unit packet that carries the whole frame.
     fn depacketize(&mut self, now: u64, sequence: u16, timestamp: u32, payload: &[u8]) -> bool {
         self.expire(now);
         if self.last_sequence == Some(sequence) {
@@ -558,32 +725,79 @@ impl VideoReceiver {
         let Some(&first) = payload.first() else {
             return false;
         };
-        if first & 0x1f != FU_A {
-            // A single NAL unit packet carries the whole frame.
-            self.pending = None;
-            self.complete(timestamp, payload.to_vec());
-            return true;
+        match self.codec {
+            VideoCodec::H264 if first & 0x1f == STAP_A => {
+                self.pending = None;
+                let Some(frame) = aggregate(payload, 1) else {
+                    return false;
+                };
+                self.complete(timestamp, frame);
+                true
+            }
+            VideoCodec::H265 if (first >> 1) & 0x3f == H265_AP => {
+                self.pending = None;
+                let Some(frame) = aggregate(payload, 2) else {
+                    return false;
+                };
+                self.complete(timestamp, frame);
+                true
+            }
+            VideoCodec::H264 if first & 0x1f == FU_A => {
+                let Some(&header) = payload.get(1) else {
+                    return false;
+                };
+                let start = header & 0x80 != 0;
+                let end = header & 0x40 != 0;
+                let data = &payload[2..];
+                if !start {
+                    return self.continue_fragment(sequence, timestamp, data, end);
+                }
+                // A new frame begins; any partial frame is abandoned.
+                let mut buffer = Vec::with_capacity(1 + data.len());
+                buffer.push((first & 0xe0) | (header & 0x1f));
+                buffer.extend_from_slice(data);
+                self.begin_fragment(now, sequence, timestamp, buffer);
+                end && self.finish()
+            }
+            VideoCodec::H265 if (first >> 1) & 0x3f == H265_FU => {
+                let (Some(&layer), Some(&header)) = (payload.get(1), payload.get(2)) else {
+                    return false;
+                };
+                let start = header & 0x80 != 0;
+                let end = header & 0x40 != 0;
+                let data = &payload[3..];
+                if !start {
+                    return self.continue_fragment(sequence, timestamp, data, end);
+                }
+                let mut buffer = Vec::with_capacity(2 + data.len());
+                buffer.push((first & 0x81) | ((header & 0x3f) << 1));
+                buffer.push(layer);
+                buffer.extend_from_slice(data);
+                self.begin_fragment(now, sequence, timestamp, buffer);
+                end && self.finish()
+            }
+            _ => {
+                // A single unit packet carries the whole frame.
+                self.pending = None;
+                self.complete(timestamp, payload.to_vec());
+                true
+            }
         }
-        let Some(&header) = payload.get(1) else {
-            return false;
-        };
-        let start = header & 0x80 != 0;
-        let end = header & 0x40 != 0;
-        let data = &payload[2..];
-        if start {
-            // A new frame begins; any partial frame is abandoned.
-            let mut buffer = Vec::with_capacity(1 + data.len());
-            buffer.push((first & 0xe0) | (header & 0x1f));
-            buffer.extend_from_slice(data);
-            self.pending = Some(Partial {
-                timestamp,
-                expected: sequence.wrapping_add(1),
-                started: now,
-                fragments: 1,
-                data: buffer,
-            });
-            return end && self.finish();
-        }
+    }
+    /// Start a partial frame from its first fragment.
+    fn begin_fragment(&mut self, now: u64, sequence: u16, timestamp: u32, data: Vec<u8>) {
+        self.pending = Some(Partial {
+            timestamp,
+            expected: sequence.wrapping_add(1),
+            started: now,
+            fragments: 1,
+            data,
+        });
+    }
+    /// Append one continuation fragment. A fragment without its start, out of
+    /// order, or over a ceiling drops the frame rather than emitting a corrupt
+    /// one.
+    fn continue_fragment(&mut self, sequence: u16, timestamp: u32, data: &[u8], end: bool) -> bool {
         let usable = self.pending.as_ref().is_some_and(|pending| {
             pending.timestamp == timestamp
                 && pending.expected == sequence
@@ -591,9 +805,6 @@ impl VideoReceiver {
                 && pending.data.len().saturating_add(data.len()) <= MAX_FRAME_SIZE
         });
         if !usable {
-            // A fragment without its start, a fragment out of order, or a frame
-            // over the fragment or buffer ceiling: drop it rather than emit a
-            // corrupt frame.
             self.pending = None;
             return false;
         }
@@ -1574,5 +1785,225 @@ mod tests {
         assert!(out.is_empty());
         assert_eq!(stream.sequence, 0);
         assert_eq!(stream.timestamp, 0);
+    }
+
+    /// Packetize and encrypt one H.265 access unit, returning the datagrams in
+    /// send order.
+    fn h265_datagrams(
+        sender: &mut aead::Sender,
+        stream: &mut VideoStream,
+        frame: &[u8],
+    ) -> Vec<Vec<u8>> {
+        let mut packets = Vec::new();
+        stream
+            .packetize_h265_access_unit(frame, &mut packets)
+            .unwrap();
+        let mut out = Vec::with_capacity(packets.len());
+        for packet in &packets {
+            out.push(encrypt_packet(sender, stream.ssrc, packet).unwrap());
+        }
+        out
+    }
+    /// An H.265 NAL header: forbidden bit clear, the type, layer 0, temporal id 1.
+    fn h265_nal(kind: u8, payload: &[u8]) -> Vec<u8> {
+        let mut nal = vec![kind << 1, 0x01];
+        nal.extend_from_slice(payload);
+        nal
+    }
+    #[test]
+    fn h265_parameter_sets_and_a_picture_share_one_aggregation_packet() {
+        let vps = h265_nal(32, &[0xaa]);
+        let sps = h265_nal(33, &[0xbb]);
+        let pps = h265_nal(34, &[0xcc]);
+        let idr = h265_nal(19, &[0xdd]);
+        let mut stream = stream().with_codec(VideoCodec::H265);
+        let mut out = Vec::new();
+        let count = stream
+            .packetize_h265_access_unit(&annex_b(&[&vps, &sps, &pps, &idr]), &mut out)
+            .unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(
+            payload(&out[0]),
+            [
+                0x60, 0x01, // aggregation type 48, layer 0, temporal id 1
+                0, 3, 0x40, 0x01, 0xaa, //
+                0, 3, 0x42, 0x01, 0xbb, //
+                0, 3, 0x44, 0x01, 0xcc, //
+                0, 3, 0x26, 0x01, 0xdd,
+            ]
+        );
+        assert_eq!(out[0][1] & 0x80, 0x80);
+        assert_eq!(stream.sequence, 1);
+    }
+    #[test]
+    fn a_large_h265_picture_is_fragmented_with_the_h265_payload_type() {
+        let mut idr = h265_nal(19, &[]);
+        idr.extend(std::iter::repeat_n(0x88, 2_000));
+        let mut stream = stream().with_codec(VideoCodec::H265);
+        let mut out = Vec::new();
+        let count = stream
+            .packetize_h265_access_unit(&annex_b(&[&idr]), &mut out)
+            .unwrap();
+        assert_eq!(count, 2);
+        // The payload header names type 49 and repeats the layer and temporal id.
+        assert_eq!(payload(&out[0])[0], 0x62);
+        assert_eq!(payload(&out[0])[1], 0x01);
+        // Start on the first fragment, end on the last, and the unit type 19.
+        assert_eq!(payload(&out[0])[2], 0x80 | 19);
+        assert_eq!(payload(&out[1])[2], 0x40 | 19);
+        assert_eq!(out[0][1] & 0x80, 0);
+        assert_eq!(out[1][1] & 0x80, 0x80);
+    }
+    #[test]
+    fn an_h265_frame_without_a_start_code_falls_back_to_one_unit() {
+        let unit = h265_nal(19, &[0x88, 0x84]);
+        let mut stream = stream().with_codec(VideoCodec::H265);
+        let mut out = Vec::new();
+        let count = stream.packetize(&unit, &mut out).unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(payload(&out[0]), &unit[..]);
+    }
+    #[test]
+    fn a_stap_a_packet_reassembles_into_an_annex_b_frame() {
+        let mut receiver = video_receiver();
+        let payload = [
+            0x78, // NRI 3, aggregation type 24
+            0, 4, 0x67, 0x42, 0x00, 0x1e, //
+            0, 4, 0x68, 0xce, 0x3c, 0x80, //
+            0, 3, 0x65, 0x88, 0x84,
+        ];
+        assert!(receiver.depacketize(0, 1, 3_000, &payload));
+        let frames = receiver.drain();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(
+            frames[0].data,
+            annex_b(&[
+                &[0x67, 0x42, 0x00, 0x1e],
+                &[0x68, 0xce, 0x3c, 0x80],
+                &[0x65, 0x88, 0x84]
+            ])
+        );
+        // The reassembled frame is a recovery point with its parameter sets.
+        assert!(frames[0].is_keyframe(VideoCodec::H264));
+        assert!(frames[0].has_parameter_sets(VideoCodec::H264));
+    }
+    #[test]
+    fn an_h265_aggregation_packet_reassembles_into_an_annex_b_frame() {
+        let mut receiver = video_receiver().with_codec(VideoCodec::H265);
+        let payload = [
+            0x60, 0x01, // aggregation type 48, layer 0, temporal id 1
+            0, 3, 0x40, 0x01, 0xaa, //
+            0, 3, 0x42, 0x01, 0xbb, //
+            0, 3, 0x44, 0x01, 0xcc, //
+            0, 3, 0x26, 0x01, 0xdd,
+        ];
+        assert!(receiver.depacketize(0, 1, 3_000, &payload));
+        let frames = receiver.drain();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(
+            frames[0].data,
+            annex_b(&[
+                &[0x40, 0x01, 0xaa],
+                &[0x42, 0x01, 0xbb],
+                &[0x44, 0x01, 0xcc],
+                &[0x26, 0x01, 0xdd],
+            ])
+        );
+        assert!(frames[0].is_keyframe(VideoCodec::H265));
+        assert!(frames[0].has_parameter_sets(VideoCodec::H265));
+    }
+    #[test]
+    fn h265_fragments_reassemble_to_the_original_unit() {
+        let mut owner = owner();
+        let sender = owner.sender(1).unwrap();
+        let mut stream = stream().with_codec(VideoCodec::H265);
+        let mut idr = h265_nal(19, &[]);
+        idr.extend(std::iter::repeat_n(0x88, 2_000));
+        let sent = h265_datagrams(sender, &mut stream, &annex_b(&[&idr]));
+        assert_eq!(sent.len(), 2);
+        let mut receiver = video_receiver().with_codec(VideoCodec::H265);
+        for datagram in &sent {
+            receiver.receive(0, datagram).unwrap();
+        }
+        let frames = receiver.drain();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].data, idr);
+        assert!(frames[0].is_keyframe(VideoCodec::H265));
+    }
+    #[test]
+    fn an_h265_aggregation_packet_round_trips_through_the_receiver() {
+        let mut owner = owner();
+        let sender = owner.sender(1).unwrap();
+        let mut stream = stream().with_codec(VideoCodec::H265);
+        let vps = h265_nal(32, &[0xaa]);
+        let sps = h265_nal(33, &[0xbb]);
+        let pps = h265_nal(34, &[0xcc]);
+        let idr = h265_nal(19, &[0xdd]);
+        let sent = h265_datagrams(sender, &mut stream, &annex_b(&[&vps, &sps, &pps, &idr]));
+        assert_eq!(sent.len(), 1);
+        let mut receiver = video_receiver().with_codec(VideoCodec::H265);
+        assert!(receiver.receive(0, &sent[0]).unwrap());
+        let frames = receiver.drain();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].data, annex_b(&[&vps, &sps, &pps, &idr]));
+        assert!(frames[0].has_parameter_sets(VideoCodec::H265));
+    }
+    #[test]
+    fn a_malformed_aggregation_payload_emits_nothing() {
+        let mut receiver = video_receiver();
+        // A length that runs past the payload.
+        assert!(!receiver.depacketize(0, 1, 3_000, &[0x78, 0, 9, 0x67]));
+        // A zero length.
+        assert!(!receiver.depacketize(0, 2, 3_000, &[0x78, 0, 0]));
+        // A header with no units at all.
+        assert!(!receiver.depacketize(0, 3, 3_000, &[0x78]));
+        assert!(receiver.drain().is_empty());
+    }
+    #[tokio::test]
+    async fn a_sender_packetizes_h265_when_told_to() {
+        let fake = Arc::new(Fake::new(false));
+        let socket: Arc<dyn Datagram> = fake.clone();
+        let mut owner = owner();
+        let sender = owner.sender(1).unwrap();
+        let mut video = VideoSender::new(
+            socket,
+            "127.0.0.1".parse().unwrap(),
+            VideoState {
+                ssrc: 0x0102_0304,
+                port: 50_000,
+                rtcp_port: 50_001,
+                sink_wants: None,
+            },
+            96,
+        )
+        .unwrap()
+        .with_codec(VideoCodec::H265);
+        assert_eq!(video.stream().codec, VideoCodec::H265);
+        let mut idr = h265_nal(19, &[]);
+        idr.extend(std::iter::repeat_n(0x88, 2_000));
+        assert_eq!(video.send_frame(sender, &annex_b(&[&idr])).await, Ok(2));
+        let sent = fake.sent();
+        assert_eq!(sent.len(), 2);
+        let mut receiver = receiver();
+        let plain = receiver.decrypt(&sent[0].0).unwrap();
+        // The payload header names the H.265 fragmentation type, not FU-A.
+        assert_eq!(parse_rtp(&plain).unwrap().payload[0], 0x62);
+    }
+    #[test]
+    fn a_receiver_reads_h264_unless_told_otherwise() {
+        assert_eq!(video_receiver().codec(), VideoCodec::H264);
+        assert_eq!(
+            video_receiver().with_codec(VideoCodec::H265).codec(),
+            VideoCodec::H265
+        );
+        // The same payload means different things, so the codec decides.
+        let mut h264 = video_receiver();
+        assert!(h264.depacketize(0, 1, 3_000, &[0x78, 0, 2, 0x65, 0x88]));
+        assert_eq!(h264.drain().len(), 1);
+        let mut h265 = video_receiver().with_codec(VideoCodec::H265);
+        // 0x78 is type 60 in H.265, which is not an aggregation packet, so the
+        // payload is taken as one unit rather than parsed as lengths.
+        assert!(h265.depacketize(0, 1, 3_000, &[0x78, 0, 2, 0x65, 0x88]));
+        assert_eq!(h265.drain()[0].data, vec![0x78, 0, 2, 0x65, 0x88]);
     }
 }
