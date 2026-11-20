@@ -87,18 +87,33 @@ and `y`, so the artwork covers the card instead of letterboxing inside it.
 ## What is drawn
 
 `ProfileEffectBackdrop` paints every layer with `RemoteImage(animated: false)`,
-back to front. It takes no hit test and is hidden from VoiceOver: the effect is
-decoration, and the card's own text already carries the information.
+back to front, at the moment `ProfileEffectTimeline` says it is on screen. It
+takes no hit test and is hidden from VoiceOver: the effect is decoration, and the
+card's own text already carries the information.
+
+`ProfileEffectTimeline` is the part that decides *when*. Each layer carries a
+start offset, a duration, a loop delay and a loop flag, and the timeline answers
+one question per layer: is it visible `elapsed` milliseconds in. A layer with no
+duration is a still image that appears at its start and stays. A layer with a
+duration stops at its end unless it loops, in which case it repeats on a period
+of its duration plus its delay. Negative offsets are clamped to zero rather than
+inverting the window.
+
+The backdrop drives that from a `TimelineView(.animation)` and applies an
+`opacity` per layer, so a layer outside its window keeps its image loaded and is
+drawn transparent instead of being removed and re-fetched when it comes back. An
+effect whose layers all have zero duration and zero start needs no timeline at
+all, and `isAnimated` skips the `TimelineView` for it.
 
 The backdrop sits behind the card body, so the profile text stays legible over
 it.
 
 ## What is not drawn
 
-- **Animation.** Layers carry `start`, `duration`, `loopDelay` and `loop`, and
-  they reach Swift as `startMilliseconds`, `durationMilliseconds`,
-  `loopDelayMilliseconds` and `isLooping`, but only the first frame is drawn.
-  There is no timeline, no frame stepping and no loop.
+- **Frame stepping.** A layer's own artwork is drawn as a still image
+  (`animated: false`), so an APNG layer shows its first frame for the whole of
+  its window. The timeline decides *which* layers are on screen and when; it does
+  not step inside one layer's animation.
 - **Hover and click effects.** Discord plays some effects on hover; PaneCord
   does not.
 - **Frames.** Profile frames are a different collectible kind (`type: 3`) and are

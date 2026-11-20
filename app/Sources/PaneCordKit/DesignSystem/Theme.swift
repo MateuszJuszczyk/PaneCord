@@ -231,13 +231,33 @@ struct StyledName: View {
 /// frame is drawn, so the effect is a still backdrop rather than a playing animation.
 struct ProfileEffectBackdrop: View {
     var effect: ProfileEffect
+    /// When the card appeared, so the timeline starts at the effect's first frame rather than
+    /// at an arbitrary point in its loop.
+    @State private var started = Date()
 
     var body: some View {
+        let timeline = ProfileEffectTimeline(layers: effect.layers)
+        Group {
+            if timeline.isAnimated {
+                TimelineView(.animation) { context in
+                    layers(timeline, elapsed: Int(context.date.timeIntervalSince(started) * 1000))
+                }
+            } else {
+                layers(timeline, elapsed: 0)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    /// Every layer at one moment. A layer outside its window keeps its image loaded and is
+    /// drawn transparent, so a loop does not re-fetch the artwork each time it comes back.
+    private func layers(_ timeline: ProfileEffectTimeline, elapsed: Int) -> some View {
         GeometryReader { proxy in
             let scale = max(proxy.size.width / ProfileEffect.canvas.width,
                             proxy.size.height / ProfileEffect.canvas.height)
             ZStack(alignment: .topLeading) {
-                ForEach(Array(effect.layers.enumerated()), id: \.offset) { _, layer in
+                ForEach(Array(effect.layers.enumerated()), id: \.offset) { index, layer in
                     let width = CGFloat(layer.width ?? Int(ProfileEffect.canvas.width)) * scale
                     let height = CGFloat(layer.height ?? Int(ProfileEffect.canvas.height)) * scale
                     RemoteImage(
@@ -248,12 +268,11 @@ struct ProfileEffectBackdrop: View {
                         fill: true, placeholder: .clear)
                         .frame(width: width, height: height)
                         .offset(x: CGFloat(layer.x) * scale, y: CGFloat(layer.y) * scale)
+                        .opacity(timeline.isVisible(index, at: elapsed) ? 1 : 0)
                 }
             }
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
         }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 }
 
