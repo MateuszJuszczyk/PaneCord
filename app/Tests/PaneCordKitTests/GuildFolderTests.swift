@@ -179,6 +179,12 @@ struct GuildFolderLayoutTests {
         #expect(GuildFolderEntry(guildIDs: [1]).key == "server-1")
     }
 
+    @Test func aRailNodeNamesItsLayoutEntry() {
+        let guild = Guild(id: 7, name: "Seven", iconHue: 0)
+        #expect(GuildNode.guild(guild).folderKey == "server-7")
+        #expect(GuildNode.folder(GuildFolder(id: 4, name: "Work", hue: 0, guilds: [guild])).folderKey == "folder-4")
+    }
+
     @Test func theEditorPaletteNamesEverySwatch() {
         #expect(GuildFolderEditorRequest.palette.count == 8)
         let keys = Set(GuildFolderEditorRequest.palette.map(GuildFolderEditorRequest.colorKey))
@@ -306,6 +312,21 @@ struct GuildFolderModelTests {
         let folder = try #require(model.folderLayout?.folders.first { $0.id == id })
         #expect(folder.name == "Home")
         #expect(folder.color == 0x003b_a55d)
+    }
+
+    @Test func reorderingTheRailSavesTheNewOrder() async throws {
+        let mock = MockDiscordClient()
+        let model = await bootstrapped(mock)
+        let guilds = model.allGuilds.map(\.id)
+        try #require(guilds.count >= 3)
+        let last = try #require(model.guildNodes.last)
+
+        await model.moveGuildEntry(key: last.folderKey, to: 0)
+
+        #expect(model.folderError == nil)
+        #expect(model.guildNodes.first?.folderKey == last.folderKey)
+        #expect(Set(model.allGuilds.map(\.id)) == Set(guilds))
+        #expect(await mock.savedFolderLayouts.count == 1)
     }
 
     @Test func aBareServiceLeavesTheRailOnTheAccountOrder() async throws {

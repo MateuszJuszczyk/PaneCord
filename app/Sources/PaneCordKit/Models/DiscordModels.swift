@@ -539,6 +539,14 @@ public enum GuildNode: Identifiable, Hashable, Sendable {
     public var allGuilds: [Guild] {
         switch self { case .guild(let g): [g]; case .folder(let f): f.guilds }
     }
+    /// The matching `GuildFolderEntry.key`, so a rail row can name the layout entry it
+    /// stands for without a second lookup.
+    public var folderKey: String {
+        switch self {
+        case .guild(let g): "server-\(g.id)"
+        case .folder(let f): "folder-\(f.id)"
+        }
+    }
 }
 
 /// One editable entry of the rail layout: a folder when `id` is set, otherwise a single

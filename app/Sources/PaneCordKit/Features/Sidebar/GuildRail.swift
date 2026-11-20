@@ -4,6 +4,8 @@ import SwiftUI
 /// glass over the behind-window material), so its items are plain neutral fills, not glass.
 struct GuildRail: View {
     @Environment(AppModel.self) private var model
+    /// The layout key of the row being dragged, so a drop can name its source.
+    @State private var dragging: String?
 
     var body: some View {
         @Bindable var model = model
@@ -25,10 +27,24 @@ struct GuildRail: View {
                 Capsule().fill(.primary.opacity(0.12)).frame(width: 28, height: 2).padding(.vertical, 2)
 
                 ForEach(model.guildNodes) { node in
-                    switch node {
-                    case .guild(let guild): GuildButton(guild: guild)
-                    case .folder(let folder): FolderView(folder: folder)
+                    Group {
+                        switch node {
+                        case .guild(let guild): GuildButton(guild: guild)
+                        case .folder(let folder): FolderView(folder: folder)
+                        }
                     }
+                    .onDrag {
+                        dragging = node.folderKey
+                        return NSItemProvider(object: node.folderKey as NSString)
+                    }
+                    .onDrop(of: [.text], delegate: GuildNodeDrop(
+                        target: node.folderKey,
+                        dragging: $dragging,
+                        isEnabled: !model.isSavingFolders
+                    ) { key, target in
+                        guard let index = model.guildNodes.firstIndex(where: { $0.folderKey == target }) else { return }
+                        Task { await model.moveGuildEntry(key: key, to: index) }
+                    })
                 }
 
                 RailItem(isSelected: false, hasUnread: false, mentions: 0, id: "add", help: "Add a Server") {
@@ -279,4 +295,27 @@ private struct GuildFolderEditorSheet: View {
         dismiss()
         Task { await model.commitFolderEditor(committed) }
     }
+}
+
+/// Reorders the rail by drag. The row being dragged carries its layout key, so the drop
+/// names both ends without a second lookup.
+private struct GuildNodeDrop: DropDelegate {
+    let target: String
+    @Binding var dragging: String?
+    let isEnabled: Bool
+    let move: (String, String) -> Void
+
+    func validateDrop(info: DropInfo) -> Bool {
+        guard isEnabled, let dragging else { return false }
+        return dragging != target
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        defer { dragging = nil }
+        guard isEnabled, let dragging, dragging != target else { return false }
+        move(dragging, target)
+        return true
+    }
+
+    func dropExited(info: DropInfo) {}
 }

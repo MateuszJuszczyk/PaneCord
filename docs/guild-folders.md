@@ -100,5 +100,5 @@ keeps its place at the end, so a stale layout can never hide a server.
 - The guild positions (tag 2) are preserved verbatim and never recomputed, so whether a
   reorder takes effect depends on Discord honouring the entry order. A rename or a colour
   change is unaffected by this.
-- Drag-to-reorder in the rail is not wired; `moveEntry` exists and is tested, but no view
-  calls it yet.
+- Drag-to-reorder is wired through a `DropDelegate` on each rail row, but the gesture was
+  never performed: the drop path is covered only by `moveEntry` and the model test.
