@@ -3075,6 +3075,12 @@ public final class AppModel {
         await select(channel: thread.id)
     }
 
+    /// Who is in one thread, or nil when the gateway has not named its roster. Only the
+    /// roster event carries other members; the channel object names the account alone.
+    public func threadRoster(thread: Snowflake) async -> ThreadRoster? {
+        await service.threadRoster(thread: thread)
+    }
+
     /// Jumps to any channel (used by the quick switcher).
     public func open(channel id: Snowflake, loadHistory: Bool = true) async {
         beginNavigationIntent()

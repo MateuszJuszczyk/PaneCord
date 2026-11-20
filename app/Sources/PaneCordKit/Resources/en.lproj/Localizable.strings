@@ -281,6 +281,7 @@
 "chat.row.yesterday" = "Yesterday";
 "chat.row.react" = "React";
 "chat.row.createThread" = "Create thread…";
+"threads.rosterCount" = "%lld members";
 "chat.row.reply" = "Reply";
 "chat.row.pin" = "Pin Message";
 "chat.row.unpin" = "Unpin Message";

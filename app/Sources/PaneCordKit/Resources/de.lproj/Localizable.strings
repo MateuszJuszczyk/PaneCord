@@ -281,6 +281,7 @@
 "chat.row.yesterday" = "Gestern";
 "chat.row.react" = "Reagieren";
 "chat.row.createThread" = "Thread erstellen…";
+"threads.rosterCount" = "%lld Mitglieder";
 "chat.row.reply" = "Antworten";
 "chat.row.pin" = "Nachricht anpinnen";
 "chat.row.unpin" = "Nachricht lösen";

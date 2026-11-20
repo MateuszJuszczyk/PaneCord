@@ -1153,6 +1153,37 @@ fn project_stream(stream: &pc_account::Stream) -> StreamView {
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ThreadMemberView {
+    pub user_id: u64,
+    pub join_timestamp: Option<String>,
+    pub flags: Option<u64>,
+}
+/// Who is in one thread. `member_count` is Discord's own total, which can exceed the
+/// members it listed, so the two are kept apart rather than derived from each other.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ThreadRosterView {
+    pub thread_id: u64,
+    pub member_count: Option<u64>,
+    pub members: Vec<ThreadMemberView>,
+}
+fn project_thread_roster(thread: u64, roster: &pc_account::ThreadRoster) -> ThreadRosterView {
+    ThreadRosterView {
+        thread_id: thread,
+        member_count: roster.member_count,
+        members: roster
+            .members
+            .iter()
+            .filter_map(|member| {
+                Some(ThreadMemberView {
+                    user_id: member.user_id.as_deref()?.parse().ok()?,
+                    join_timestamp: member.join_timestamp.clone(),
+                    flags: member.flags,
+                })
+            })
+            .collect(),
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct CallView {
     pub channel_id: u64,
     /// Users Discord is ringing, in the order it named them.
@@ -1484,6 +1515,7 @@ impl PaneClient {
                                     | "THREAD_LIST_SYNC"
                                     | "THREAD_MEMBERS_UPDATE"
                                     | "THREAD_MEMBER_UPDATE"
+                                    | "THREAD_MEMBER_LIST_UPDATE"
                             ) || (kind == "MESSAGE_CREATE"
                                 && payload
                                     .d
@@ -1624,6 +1656,13 @@ impl PaneClient {
             .iter()
             .map(project_stream)
             .collect()
+    }
+    /// Who is in one thread, or nil when the gateway has not named its roster. Only
+    /// `THREAD_MEMBER_LIST_UPDATE` carries other members; the per-channel `member` object
+    /// names the account alone.
+    pub fn thread_roster(&self, thread: u64) -> Option<ThreadRosterView> {
+        let roster = self.account.thread_roster(&thread.to_string())?;
+        Some(project_thread_roster(thread, &roster))
     }
     /// Live direct-message calls, ordered by channel id.
     pub fn dm_calls(&self) -> Vec<CallView> {
@@ -7004,6 +7043,7 @@ fn channel_change_guild(
         | "THREAD_LIST_SYNC"
         | "THREAD_MEMBERS_UPDATE"
         | "THREAD_MEMBER_UPDATE"
+        | "THREAD_MEMBER_LIST_UPDATE"
         | "VOICE_CHANNEL_START_TIME_UPDATE"
         | "CHANNEL_INFO" => id("guild_id")
             .map(str::to_owned)
@@ -11157,6 +11197,62 @@ mod tests {
             )
             .unwrap();
         assert!(client.channel_streams(10).is_empty());
+    }
+    #[test]
+    fn a_thread_roster_is_projected_from_the_member_list_update() {
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            Arc::new(Http),
+            Arc::new(Ws),
+        );
+        client
+            .account
+            .apply_ready(serde_json::json!({
+                "user": {"id": "1"},
+                "guilds": [{"id": "1", "channels": [
+                    {"id": "10", "type": 0},
+                    {"id": "11", "type": 11, "parent_id": "10"}
+                ]}]
+            }))
+            .unwrap();
+        assert!(client.thread_roster(11).is_none());
+        client
+            .account
+            .apply_dispatch(
+                "THREAD_MEMBER_LIST_UPDATE",
+                serde_json::json!({
+                    "id": "11",
+                    "guild_id": "1",
+                    "member_count": 2,
+                    "members": [
+                        {"user_id": "1", "join_timestamp": "2026-01-01T00:00:00Z", "flags": 1},
+                        {"user_id": "2"}
+                    ]
+                }),
+            )
+            .unwrap();
+        let roster = client.thread_roster(11).unwrap();
+        assert_eq!(roster.thread_id, 11);
+        assert_eq!(roster.member_count, Some(2));
+        assert_eq!(
+            roster.members,
+            vec![
+                ThreadMemberView {
+                    user_id: 1,
+                    join_timestamp: Some("2026-01-01T00:00:00Z".into()),
+                    flags: Some(1),
+                },
+                ThreadMemberView {
+                    user_id: 2,
+                    join_timestamp: None,
+                    flags: None,
+                },
+            ]
+        );
+        assert!(client.thread_roster(10).is_none());
     }
     #[test]
     fn dm_calls_project_the_ringing_list_and_a_guildless_roster() {

@@ -589,6 +589,31 @@ public struct GuildFolderLayout: Equatable, Sendable {
     }
 }
 
+/// One member of a thread, as the gateway's roster event names them.
+public struct ThreadMember: Identifiable, Equatable, Sendable {
+    public var userID: Snowflake
+    public var joinTimestamp: String?
+    public var flags: UInt64?
+    public var id: Snowflake { userID }
+    public init(userID: Snowflake, joinTimestamp: String? = nil, flags: UInt64? = nil) {
+        self.userID = userID; self.joinTimestamp = joinTimestamp; self.flags = flags
+    }
+}
+
+/// Who is in one thread. `memberCount` is Discord's own total, which can exceed the members
+/// it listed, so the two are kept apart rather than derived from each other.
+public struct ThreadRoster: Equatable, Sendable {
+    public var threadID: Snowflake
+    public var memberCount: UInt64?
+    public var members: [ThreadMember]
+    public init(threadID: Snowflake, memberCount: UInt64? = nil, members: [ThreadMember] = []) {
+        self.threadID = threadID; self.memberCount = memberCount; self.members = members
+    }
+    /// The count to show: Discord's own total when it named one, otherwise the listed rows.
+    public var displayCount: Int { Int(memberCount ?? UInt64(members.count)) }
+    public var isEmpty: Bool { members.isEmpty }
+}
+
 /// The account's messaging privacy, as the settings blob stores it.
 ///
 /// These two facts are not in the legacy settings event Discord no longer sends, so they

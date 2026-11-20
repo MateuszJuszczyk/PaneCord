@@ -1352,6 +1352,8 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     /// start with two participants so the panel has something to show; one is speaking and one
     /// is playing a soundboard sound, and the join, leave and speaking helpers mutate it.
     private var voiceOccupancy: [Snowflake: [VoiceParticipant]] = [:]
+    /// Thread rosters the gateway would have reported, keyed by thread id.
+    private var threadRosters: [Snowflake: ThreadRoster] = [:]
     /// Request-to-speak timestamps per channel and user, layered over the occupancy.
     private var speakRequests: [Snowflake: [Snowflake: Date]] = [:]
     /// Suppression changes layered over the seeded roster, so a move between the
@@ -1388,6 +1390,14 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
             throw DiscordServiceError.unknownChannel
         }
         return occupancy(channel)
+    }
+    public func threadRoster(thread: Snowflake) async -> ThreadRoster? {
+        try? await delay()
+        return threadRosters[thread]
+    }
+    /// Seeds a thread roster, so the thread list has members to show.
+    func mockSetThreadRoster(_ roster: ThreadRoster) {
+        threadRosters[roster.threadID] = roster
     }
     /// Simulates a member joining the channel, so a test can watch the list grow.
     func mockJoinVoice(channel: Snowflake, user: Snowflake) {

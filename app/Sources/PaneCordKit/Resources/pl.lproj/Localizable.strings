@@ -265,6 +265,7 @@
 "chat.row.yesterday" = "Wczoraj";
 "chat.row.react" = "Zareaguj";
 "chat.row.createThread" = "Utwórz wątek…";
+"threads.rosterCount" = "%lld członków";
 "chat.row.reply" = "Odpowiedz";
 "chat.row.pin" = "Przypnij wiadomość";
 "chat.row.unpin" = "Odepnij wiadomość";

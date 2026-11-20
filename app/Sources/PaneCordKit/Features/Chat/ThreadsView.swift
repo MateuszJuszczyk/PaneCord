@@ -13,6 +13,9 @@ struct ThreadsView: View {
     @State private var confirmLeave = false
     @State private var renaming: Channel?
     @State private var renameDraft = ""
+    /// Rosters the gateway has named, keyed by thread id. A thread whose roster never
+    /// arrived simply shows no count.
+    @State private var rosters: [Snowflake: ThreadRoster] = [:]
     @FocusState private var renameFocused: Bool
 
     init(guild: Snowflake, parent: Snowflake, service: any DiscordClientService, isPresented: Binding<Bool>) {
@@ -70,6 +73,10 @@ struct ThreadsView: View {
                                 .accessibilityLabel("Actions for \(thread.name)")
                                 .disabled(list.loading || membershipTasks[thread.id] != nil || model.threadActions[thread.id] == .pending || !model.canChangeThreadMembership(thread, parent: list.parent, guild: list.guild))
                             }
+                            if let roster = rosters[thread.id], !roster.isEmpty {
+                                Text(LocalizedString.string("threads.rosterCount", roster.displayCount))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
                             if renaming?.id == thread.id {
                                 TextField("Thread name", text: $renameDraft)
                                     .textFieldStyle(.roundedBorder).focused($renameFocused)
@@ -117,6 +124,7 @@ struct ThreadsView: View {
         .frame(width: 420, height: 520)
         .task(id: "\(kind.rawValue)-\(reloadID)") { await list.reload(kind) }
         .task(id: retry) { if retry > 0 { await list.load() } }
+        .task(id: list.threads.map(\.id)) { await loadRosters() }
         .confirmationDialog("Leave this thread?", isPresented: $confirmLeave, titleVisibility: .visible) {
             if let leaving { Button("Leave thread", role: .destructive) { changeMembership(leaving, join: false) } }
             Button("Cancel", role: .cancel) {}
@@ -140,6 +148,16 @@ struct ThreadsView: View {
         renaming = nil
         changeThread(thread, action: .rename(name))
     }
+    /// Reads the roster of every listed thread once. A thread whose roster never arrived
+    /// stays absent rather than showing a zero, because zero would claim the thread is empty.
+    private func loadRosters() async {
+        for thread in list.threads where rosters[thread.id] == nil {
+            if let roster = await model.threadRoster(thread: thread.id) {
+                rosters[thread.id] = roster
+            }
+        }
+    }
+
     private func changeMembership(_ thread: Channel, join: Bool) {
         changeThread(thread, action: .membership(join))
     }

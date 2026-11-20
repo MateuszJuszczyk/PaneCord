@@ -348,6 +348,14 @@ pub struct ThreadMember {
     pub join_timestamp: Option<String>,
     pub flags: Option<u64>,
 }
+/// Who is in one thread. `member_count` is Discord's own total, which can exceed the
+/// members it listed, so the two are kept apart rather than derived from each other.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ThreadRoster {
+    pub member_count: Option<u64>,
+    /// In the order Discord listed them, deduplicated by user id.
+    pub members: Vec<ThreadMember>,
+}
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ThreadMetadata {
     pub archived: Option<bool>,
@@ -812,6 +820,9 @@ fn speaking(s: &mut AccountSnapshot, v: &Value) {
 pub const MAX_RELATIONSHIPS: usize = 10_000;
 /// Safety bound for one guild's synchronized member directory.
 pub const MAX_GUILD_MEMBERS: usize = 10_000;
+/// Safety bound for one thread's roster. Discord caps a thread far below this, so a larger
+/// list is a malformed payload rather than a real one.
+pub const MAX_THREAD_ROSTER: usize = 1_000;
 
 /// Relationship type as received from the user gateway.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -975,6 +986,10 @@ pub struct AccountSnapshot {
     pub user_settings: UserSettings,
     /// Private notes the account keeps about other users, keyed by user id.
     pub notes: BTreeMap<String, String>,
+    /// Who is in each thread, keyed by thread id. `THREAD_MEMBER_LIST_UPDATE` is the only
+    /// event that names other members; the per-channel `member` object names the account
+    /// alone.
+    pub thread_rosters: BTreeMap<String, ThreadRoster>,
     // Retained verbatim for forward compatibility; no settings write-back is performed.
     pub settings_payloads: Vec<Vec<u8>>,
 }
@@ -1740,6 +1755,52 @@ fn thread_member_update(s: &mut AccountSnapshot, v: &Value) {
     optional(&mut m.flags, v, "flags", Value::as_u64);
 }
 
+/// The whole roster of one thread. This is the only event that names other members of a
+/// thread: `THREAD_MEMBERS_UPDATE` reports joins and leaves but the client only tracks its
+/// own, and the per-channel `member` object is the account alone.
+///
+/// The thread must already be a known channel in a known guild, for the same reason the
+/// other thread events require it: a roster is not a source for the channel list. Entries
+/// without a user id are dropped, and a repeated user id keeps its first position.
+fn thread_member_list_update(s: &mut AccountSnapshot, v: &Value) {
+    let (Some(guild), Some(id)) = (field(v, "guild_id"), field(v, "id")) else {
+        return;
+    };
+    if !s
+        .guild_channels
+        .get(&guild)
+        .is_some_and(|channels| channels.contains_key(&id))
+    {
+        return;
+    }
+    let mut roster = ThreadRoster {
+        member_count: v.get("member_count").and_then(Value::as_u64),
+        members: Vec::new(),
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    for entry in v
+        .get("members")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let Some(user) = field(entry, "user_id") else {
+            continue;
+        };
+        if roster.members.len() >= MAX_THREAD_ROSTER || !seen.insert(user.clone()) {
+            continue;
+        }
+        let mut member = ThreadMember {
+            user_id: Some(user),
+            ..Default::default()
+        };
+        optional(&mut member.join_timestamp, entry, "join_timestamp", string);
+        optional(&mut member.flags, entry, "flags", Value::as_u64);
+        roster.members.push(member);
+    }
+    s.thread_rosters.insert(id, roster);
+}
+
 /// A screen share started or ended. The stream key is the identity; a key longer than the
 /// gateway's own bound is refused rather than stored, so a malformed payload cannot grow the
 /// map without limit.
@@ -2501,6 +2562,7 @@ impl AccountState {
             "THREAD_LIST_SYNC" => thread_list_sync(&mut s, &v),
             "THREAD_MEMBERS_UPDATE" => thread_members_update(&mut s, &v),
             "THREAD_MEMBER_UPDATE" => thread_member_update(&mut s, &v),
+            "THREAD_MEMBER_LIST_UPDATE" => thread_member_list_update(&mut s, &v),
             "STREAM_CREATE" => stream_lifecycle(&mut s, &v, true),
             "STREAM_DELETE" => stream_lifecycle(&mut s, &v, false),
             "VOICE_CHANNEL_START_TIME_UPDATE" => voice_start_time(&mut s, &v),
@@ -2603,6 +2665,15 @@ impl AccountState {
     }
     pub fn calls(&self) -> Vec<Call> {
         self.inner.read().expect("account lock poisoned").calls()
+    }
+    /// Who is in one thread, or nil when the gateway has not named its roster.
+    pub fn thread_roster(&self, thread_id: &str) -> Option<ThreadRoster> {
+        self.inner
+            .read()
+            .expect("account lock poisoned")
+            .thread_rosters
+            .get(thread_id)
+            .cloned()
     }
     pub fn call(&self, channel_id: &str) -> Option<Call> {
         self.inner
@@ -4491,6 +4562,98 @@ mod channel_projection_tests {
             .map(|c| c.id.clone())
             .collect();
         assert_eq!(ids, ["parent"]);
+    }
+
+    #[test]
+    fn a_thread_member_list_update_records_the_whole_roster() {
+        let s = AccountState::default();
+        s.apply_ready(json!({
+            "user": {"id": "me"},
+            "guilds": [{"id": "g", "channels": [
+                {"id": "parent", "type": 0},
+                {"id": "t1", "type": 11, "parent_id": "parent"}
+            ]}]
+        }))
+        .unwrap();
+        s.apply_dispatch(
+            "THREAD_MEMBER_LIST_UPDATE",
+            json!({
+                "id": "t1",
+                "guild_id": "g",
+                "member_count": 3,
+                "members": [
+                    {"id": "t1", "user_id": "me", "join_timestamp": "2026-01-01T00:00:00Z", "flags": 1},
+                    {"id": "t1", "user_id": "other"},
+                    {"id": "t1", "user_id": "me", "flags": 2},
+                    {"id": "t1"}
+                ]
+            }),
+        )
+        .unwrap();
+        let roster = s.thread_roster("t1").unwrap();
+        assert_eq!(roster.member_count, Some(3));
+        // The repeated user keeps its first position and its first flags; the entry with no
+        // user id is dropped.
+        assert_eq!(
+            roster
+                .members
+                .iter()
+                .map(|m| (m.user_id.as_deref(), m.flags))
+                .collect::<Vec<_>>(),
+            [(Some("me"), Some(1)), (Some("other"), None),]
+        );
+        assert_eq!(
+            roster.members[0].join_timestamp.as_deref(),
+            Some("2026-01-01T00:00:00Z")
+        );
+    }
+
+    #[test]
+    fn a_thread_member_list_update_never_invents_a_thread() {
+        let s = AccountState::default();
+        s.apply_ready(json!({
+            "user": {"id": "me"},
+            "guilds": [{"id": "g", "channels": [{"id": "parent", "type": 0}]}]
+        }))
+        .unwrap();
+        s.apply_dispatch(
+            "THREAD_MEMBER_LIST_UPDATE",
+            json!({"id": "t1", "guild_id": "g", "members": [{"user_id": "me"}]}),
+        )
+        .unwrap();
+        assert!(s.thread_roster("t1").is_none());
+        // A roster for a guild this account does not have is dropped too.
+        s.apply_dispatch(
+            "THREAD_MEMBER_LIST_UPDATE",
+            json!({"id": "parent", "guild_id": "elsewhere", "members": [{"user_id": "me"}]}),
+        )
+        .unwrap();
+        assert!(s.thread_roster("parent").is_none());
+    }
+
+    #[test]
+    fn a_thread_member_list_update_is_bounded() {
+        let s = AccountState::default();
+        s.apply_ready(json!({
+            "user": {"id": "me"},
+            "guilds": [{"id": "g", "channels": [
+                {"id": "parent", "type": 0},
+                {"id": "t1", "type": 11, "parent_id": "parent"}
+            ]}]
+        }))
+        .unwrap();
+        let members: Vec<_> = (1..=MAX_THREAD_ROSTER + 5)
+            .map(|id| json!({"user_id": id.to_string()}))
+            .collect();
+        s.apply_dispatch(
+            "THREAD_MEMBER_LIST_UPDATE",
+            json!({"id": "t1", "guild_id": "g", "members": members}),
+        )
+        .unwrap();
+        assert_eq!(
+            s.thread_roster("t1").unwrap().members.len(),
+            MAX_THREAD_ROSTER
+        );
     }
 
     #[test]

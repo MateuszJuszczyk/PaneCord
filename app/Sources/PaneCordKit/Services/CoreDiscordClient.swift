@@ -1114,6 +1114,16 @@ extension CoreDiscordClient {
         let streaming = Set(client.channelStreams(channel: channel).compactMap(\.userId))
         return Self.voiceParticipants(client.voiceStates(guild: guild, channel: channel), streaming: streaming)
     }
+    public func threadRoster(thread: Snowflake) async -> ThreadRoster? {
+        guard thread != 0, let view = client.threadRoster(thread: thread) else { return nil }
+        return ThreadRoster(threadID: view.threadId,
+                            memberCount: view.memberCount,
+                            members: view.members.map {
+                                ThreadMember(userID: $0.userId,
+                                             joinTimestamp: $0.joinTimestamp,
+                                             flags: $0.flags)
+                            })
+    }
     nonisolated static func voiceParticipants(_ views: [VoiceStateView], streaming: Set<Snowflake>) -> [VoiceParticipant] {
         views.map { view in
             var participant = voiceParticipant(view)
