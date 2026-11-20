@@ -335,6 +335,8 @@ public final class AppSession {
                 readIDs.formUnion(ids); allReadStates = allReadStates || all
             case .privateChannelsChanged:
                 privateChanged = true
+            case .callsChanged:
+                Task { await model.refreshDMCalls() }
             case .channelsChanged(let guild):
                 Task { await model.refreshProjectedChannels(guild: guild) }
             case .membersChanged(let guild, let complete):

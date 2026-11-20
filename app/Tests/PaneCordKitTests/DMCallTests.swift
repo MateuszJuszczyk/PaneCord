@@ -53,4 +53,61 @@ import PaneCordCore
         #expect(call.ringing == [7, 8])
         #expect(!call.unavailable)
     }
+
+    @Test func onlyACallRingingThisAccountIsIncoming() async throws {
+        let (model, service, dm) = await model()
+        try #require(dm.id != 0)
+        let me = try #require(model.currentUser?.id)
+        #expect(model.incomingCall == nil)
+        #expect(model.incomingCallChannel == nil)
+        // Ringing somebody else is not an incoming call for this account.
+        await service.mockSetDMCall(DiscordCall(channelID: dm.id, ringing: [me + 1]))
+        await model.refreshDMCalls()
+        #expect(model.incomingCall == nil)
+        await service.mockSetDMCall(DiscordCall(channelID: dm.id, ringing: [me]))
+        await model.refreshDMCalls()
+        #expect(model.incomingCall?.channelID == dm.id)
+        #expect(model.incomingCallChannel?.id == dm.id)
+    }
+
+    @Test func anUnavailableCallNeverPrompts() async throws {
+        let (model, service, dm) = await model()
+        try #require(dm.id != 0)
+        let me = try #require(model.currentUser?.id)
+        await service.mockSetDMCall(DiscordCall(channelID: dm.id, ringing: [me], unavailable: true))
+        await model.refreshDMCalls()
+        #expect(model.incomingCall == nil)
+    }
+
+    @Test func decliningACallStopsTheLocalRing() async throws {
+        let (model, service, dm) = await model()
+        try #require(dm.id != 0)
+        let me = try #require(model.currentUser?.id)
+        await service.mockSetDMCall(DiscordCall(channelID: dm.id, ringing: [me]))
+        await model.refreshDMCalls()
+        #expect(model.incomingCall != nil)
+        await model.declineCall(dm.id)
+        #expect(!model.isRinging(dm.id))
+        #expect(model.ringError == nil)
+    }
+
+    @Test func answeringACallStopsTheRingToo() async throws {
+        let (model, service, dm) = await model()
+        try #require(dm.id != 0)
+        let me = try #require(model.currentUser?.id)
+        await service.mockSetDMCall(DiscordCall(channelID: dm.id, ringing: [me]))
+        await model.refreshDMCalls()
+        await model.answerCall(dm.id)
+        #expect(!model.isRinging(dm.id))
+        #expect(model.ringError == nil)
+    }
+
+    @Test func aZeroChannelIsIgnored() async {
+        let (model, _, _) = await model()
+        await model.answerCall(0)
+        await model.declineCall(0)
+        model.joinCall(0)
+        #expect(model.ringError == nil)
+        #expect(!model.isRinging(0))
+    }
 }

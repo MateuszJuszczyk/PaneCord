@@ -379,6 +379,9 @@ pub enum Change {
     ScheduledEventsChanged {
         guild: u64,
     },
+    /// A direct-message call started, changed or ended. A private call has no guild, so
+    /// nothing else in the batch would tell a listener to re-read it.
+    CallsChanged,
     Badges {
         entries: Vec<Badge>,
     },
@@ -7078,6 +7081,10 @@ fn narrow_event_fully_represented(kind: &str, changes: &[pc_store::Change]) -> b
         "CHANNEL_CREATE" | "CHANNEL_UPDATE" | "CHANNEL_DELETE" | "MESSAGE_CREATE" => changes
             .iter()
             .any(|c| matches!(c, pc_store::Change::PrivateChannelsChanged)),
+        // A call event carries the whole call, so re-reading the call list is enough.
+        "CALL_CREATE" | "CALL_UPDATE" | "CALL_DELETE" => changes
+            .iter()
+            .any(|c| matches!(c, pc_store::Change::CallsChanged)),
         _ => false,
     }
 }
@@ -7143,6 +7150,9 @@ fn account_delta(
             ids: vec![],
             all: true,
         });
+    }
+    if matches!(kind, "CALL_CREATE" | "CALL_UPDATE" | "CALL_DELETE") {
+        changes.push(pc_store::Change::CallsChanged);
     }
     let id = if kind == "MESSAGE_CREATE" {
         v.get("channel_id")
@@ -11015,6 +11025,13 @@ mod tests {
             .is_empty()
         );
         assert!(account_delta(&account, "GUILD_UPDATE", &json!({"id":"7"})).is_empty());
+        // A call event names no guild, so the call list is the only thing to re-read.
+        for kind in ["CALL_CREATE", "CALL_UPDATE", "CALL_DELETE"] {
+            assert_eq!(
+                account_delta(&account, kind, &json!({"channel_id":"10"})),
+                vec![pc_store::Change::CallsChanged]
+            );
+        }
         assert_eq!(
             account_delta(
                 &account,
@@ -15319,6 +15336,7 @@ fn convert_change(v: pc_store::Change, p: &Projector<'_>) -> Change {
         pc_store::Change::UsersChanged { ids, all } => Change::UsersChanged { ids, all },
         pc_store::Change::ReadStatesChanged { ids, all } => Change::ReadStatesChanged { ids, all },
         pc_store::Change::PrivateChannelsChanged => Change::PrivateChannelsChanged,
+        pc_store::Change::CallsChanged => Change::CallsChanged,
         pc_store::Change::ChannelsChanged { guild } => Change::ChannelsChanged { guild },
         pc_store::Change::MembersChanged { guild, complete } => {
             Change::MembersChanged { guild, complete }
@@ -15645,9 +15663,14 @@ mod narrow_compatibility_tests {
             all: false,
         }];
         let private = vec![pc_store::Change::PrivateChannelsChanged];
+        let calls = vec![pc_store::Change::CallsChanged];
         assert!(narrow_event_fully_represented("PRESENCE_UPDATE", &users));
         assert!(!narrow_event_fully_represented("PRESENCE_UPDATE", &[]));
         assert!(narrow_event_fully_represented("CHANNEL_DELETE", &private));
+        for kind in ["CALL_CREATE", "CALL_UPDATE", "CALL_DELETE"] {
+            assert!(narrow_event_fully_represented(kind, &calls));
+            assert!(!narrow_event_fully_represented(kind, &private));
+        }
         for kind in [
             "RELATIONSHIP_ADD",
             "RELATIONSHIP_UPDATE",

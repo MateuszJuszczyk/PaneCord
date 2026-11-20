@@ -4183,6 +4183,42 @@ public final class AppModel {
     /// Whether this account is ringing one direct-message channel.
     public func isRinging(_ channel: Snowflake) -> Bool { ringingChannels.contains(channel) }
 
+    /// The call that is ringing this account, if any. Discord rings every member of a group
+    /// conversation, so the list is checked against the signed-in user rather than assumed.
+    /// A call this account already sits in is not incoming, whatever the ringing list says.
+    public var incomingCall: DiscordCall? {
+        guard let me = currentUser?.id else { return nil }
+        return dmCalls.first { $0.isRinging(me) && !$0.unavailable && $0.channelID != voice.channel }
+    }
+
+    /// The private channel an incoming call belongs to, so the banner can name the caller.
+    public var incomingCallChannel: PrivateChannel? {
+        guard let call = incomingCall else { return nil }
+        return privateChannels.first { $0.id == call.channelID }
+    }
+
+    /// Answer a ringing call: join its voice leg and tell Discord to stop ringing. Joining
+    /// first means a failed ring request still leaves the account in the call.
+    public func answerCall(_ channel: Snowflake) async {
+        guard channel != 0 else { return }
+        let name = privateChannels.first { $0.id == channel }?.displayName ?? ""
+        voice.join(guild: 0, channel: channel, name: name)
+        await stopRinging(channel)
+    }
+
+    /// Decline a ringing call without joining it.
+    public func declineCall(_ channel: Snowflake) async {
+        await stopRinging(channel)
+    }
+
+    /// Join a call that is already running. A private call has no guild, which the core
+    /// reads as a direct-message leg.
+    public func joinCall(_ channel: Snowflake) {
+        guard channel != 0 else { return }
+        let name = privateChannels.first { $0.id == channel }?.displayName ?? ""
+        voice.join(guild: 0, channel: channel, name: name)
+    }
+
     /// The account's own badge display settings. A failure leaves the previous settings in
     /// place, so a reopened sheet still shows what it had.
     public func loadBadgeSettings() async {

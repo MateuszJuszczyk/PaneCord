@@ -323,10 +323,17 @@ struct DirectMessageList: View {
                         .contextMenu {
                             if let call {
                                 Button(LocalizedString.string("sidebar.dm.joinCall"), systemImage: "phone.arrow.up.right") {
-                                    // A direct-message call has no guild, which the core reads as a DM leg.
-                                    model.voice.join(guild: 0, channel: dm.id, name: dm.displayName)
+                                    model.joinCall(dm.id)
                                 }
                                 .disabled(call.unavailable)
+                            } else {
+                                Button(LocalizedString.string("chat.header.startCall"), systemImage: "phone") {
+                                    model.joinCall(dm.id)
+                                    Task {
+                                        await model.ringCall(dm.id,
+                                                              recipient: dm.isGroup ? nil : dm.recipients.first?.id)
+                                    }
+                                }
                             }
                         }
                     }

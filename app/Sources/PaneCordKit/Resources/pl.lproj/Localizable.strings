@@ -1721,4 +1721,7 @@
 "sidebar.dm.callIncoming" = "Połączenie przychodzące";
 "sidebar.dm.callActive" = "Połączenie w toku";
 "sidebar.dm.callUnavailable" = "Połączenie niedostępne";
+"call.answer" = "Odbierz";
+"call.decline" = "Odrzuć";
+"call.incomingFrom" = "Połączenie przychodzące od %@";
 "sidebar.dm.joinCall" = "Dołącz do połączenia";

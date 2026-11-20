@@ -80,6 +80,17 @@ public struct RootView: View {
                 }
             }
         }
+        .overlay(alignment: .topTrailing) {
+            if let call = model.incomingCallChannel {
+                IncomingCallBanner(channel: call) {
+                    Task { await model.answerCall(call.id) }
+                } decline: {
+                    Task { await model.declineCall(call.id) }
+                }
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .animation(.smooth(duration: 0.22), value: model.incomingCallChannel?.id)
         .navigationTitle(title)
         .navigationSubtitle(subtitle)
         .toolbar {

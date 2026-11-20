@@ -1109,7 +1109,9 @@ extension CoreDiscordClient {
     }
 
     public func voiceParticipants(guild: Snowflake, channel: Snowflake) async throws -> [VoiceParticipant] {
-        guard guild != 0, channel != 0 else { throw DiscordServiceError.unknownChannel }
+        // A direct-message call has no guild, and the core reads a guild of zero as the
+        // guild-less roster such a call carries.
+        guard channel != 0 else { throw DiscordServiceError.unknownChannel }
         // A private call does not set `self_stream` on its participants, so a live stream is
         // the only signal that someone there is sharing their screen.
         return Self.voiceParticipants(client.voiceStates(guild: guild, channel: channel),

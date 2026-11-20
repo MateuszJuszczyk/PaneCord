@@ -91,6 +91,9 @@ pub enum Change {
     ScheduledEventsChanged {
         guild: u64,
     },
+    /// A direct-message call started, changed or ended. A private call has no guild, so
+    /// nothing else in the batch would tell a listener to re-read it.
+    CallsChanged,
     Badges {
         entries: Vec<Badge>,
     },
@@ -222,7 +225,7 @@ impl ChangeHub {
                     });
                 }
             }
-            Change::PrivateChannelsChanged => {
+            Change::PrivateChannelsChanged | Change::CallsChanged => {
                 if !s.pending.contains(&change) {
                     s.pending.push(change);
                 }

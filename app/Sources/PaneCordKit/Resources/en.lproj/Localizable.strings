@@ -1724,4 +1724,7 @@
 "sidebar.dm.callIncoming" = "Incoming call";
 "sidebar.dm.callActive" = "Call in progress";
 "sidebar.dm.callUnavailable" = "Call unavailable";
+"call.answer" = "Answer";
+"call.decline" = "Decline";
+"call.incomingFrom" = "Incoming call from %@";
 "sidebar.dm.joinCall" = "Join call";

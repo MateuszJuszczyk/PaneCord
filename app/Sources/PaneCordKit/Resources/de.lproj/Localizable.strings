@@ -1724,4 +1724,7 @@
 "sidebar.dm.callIncoming" = "Eingehender Anruf";
 "sidebar.dm.callActive" = "Anruf läuft";
 "sidebar.dm.callUnavailable" = "Anruf nicht verfügbar";
+"call.answer" = "Annehmen";
+"call.decline" = "Ablehnen";
+"call.incomingFrom" = "Eingehender Anruf von %@";
 "sidebar.dm.joinCall" = "Anruf beitreten";

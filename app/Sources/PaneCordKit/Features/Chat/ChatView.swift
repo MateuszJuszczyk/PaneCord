@@ -1057,8 +1057,7 @@ struct ChannelHeaderPill: View {
                     }
                 } else {
                     Button(LocalizedString.string("chat.header.startCall"), systemImage: "phone") {
-                        // A direct-message call has no guild, which the core reads as a DM leg.
-                        model.voice.join(guild: 0, channel: dm.id, name: dm.displayName)
+                        model.joinCall(dm.id)
                         Task {
                             await model.ringCall(dm.id,
                                                   recipient: dm.isGroup ? nil : dm.recipients.first?.id)
