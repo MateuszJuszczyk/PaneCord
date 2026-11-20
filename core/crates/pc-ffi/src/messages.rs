@@ -263,6 +263,8 @@ pub struct MessageView {
     pub forward: Option<ForwardView>,
     /// Server pin state when known.
     pub pinned: bool,
+    /// The body is meant to be spoken. Discord's `/tts` command sets it.
+    pub tts: bool,
     /// Names for every `<@id>`, `<@&id>` and `<#id>` in content, embeds and the forward.
     pub mentions: Vec<MentionView>,
     /// Every `<:name:id>` / `<a:name:id>` in content, embeds and the forward.
@@ -642,6 +644,7 @@ impl Projector<'_> {
             reply,
             forward,
             pinned: message.pinned,
+            tts: message.tts,
             mentions,
             custom_emoji,
             components,
@@ -1405,6 +1408,22 @@ mod tests {
             )));
             assert_eq!(v.author.name_style, None, "for {style}");
         }
+    }
+    #[test]
+    fn a_spoken_message_carries_the_flag() {
+        let (navigation, account) = projector();
+        let p = Projector {
+            navigation: &navigation,
+            account: &account,
+        };
+        let spoken = p.project(&fixture(
+            r#"{"id":"1300000000000000001","channel_id":"1200000000000000001","content":"hi","timestamp":"2024-01-01T00:00:00+00:00","tts":true,"author":{"id":"1000000000000000001","username":"ali"}}"#,
+        ));
+        assert!(spoken.tts);
+        let plain = p.project(&fixture(
+            r#"{"id":"1300000000000000001","channel_id":"1200000000000000001","content":"hi","timestamp":"2024-01-01T00:00:00+00:00","author":{"id":"1000000000000000001","username":"ali"}}"#,
+        ));
+        assert!(!plain.tts);
     }
 }
 

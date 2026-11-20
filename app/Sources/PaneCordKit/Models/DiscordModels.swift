@@ -2125,18 +2125,20 @@ public struct Message: Identifiable, Hashable, Sendable {
     public var components: [MessageComponent]
     /// Server pin state when known.
     public var pinned: Bool = false
+    /// The body is meant to be spoken. Discord's `/tts` command sets it.
+    public var tts: Bool = false
     /// Guild of the source message, when known.
     public var guildID: Snowflake? = nil
 
     public init(id: Snowflake, channelID: Snowflake, author: User, content: String, timestamp: Date, editedAt: Date? = nil, reply: ReplyPreview? = nil, reactions: [Reaction] = [], attachments: [Attachment] = [], mentions: [User] = [], mentionsMe: Bool = false, nonce: String? = nil, delivery: DeliveryState = .sent,
                 kind: Int = 0, flags: UInt64 = 0, systemText: String? = nil, hideContent: Bool = false, embeds: [Embed] = [], stickers: [Sticker] = [], forward: ForwardedMessage? = nil,
-                mentionRefs: [MentionRef] = [], customEmoji: [CustomEmoji] = [], components: [MessageComponent] = [], pinned: Bool = false, guildID: Snowflake? = nil) {
+                mentionRefs: [MentionRef] = [], customEmoji: [CustomEmoji] = [], components: [MessageComponent] = [], pinned: Bool = false, guildID: Snowflake? = nil, tts: Bool = false) {
         self.id = id; self.channelID = channelID; self.author = author; self.content = content; self.timestamp = timestamp
         self.editedAt = editedAt; self.reply = reply; self.reactions = reactions; self.attachments = attachments
         self.mentions = mentions; self.mentionsMe = mentionsMe; self.nonce = nonce; self.delivery = delivery
         self.kind = kind; self.flags = flags; self.systemText = systemText; self.hideContent = hideContent; self.embeds = embeds
         self.stickers = stickers; self.forward = forward; self.mentionRefs = mentionRefs; self.customEmoji = customEmoji; self.components = components
-        self.pinned = pinned; self.guildID = guildID
+        self.pinned = pinned; self.guildID = guildID; self.tts = tts
     }
     public var pendingUploadNames: [String] = []
     public var usesComponentsV2: Bool { flags & MessageFlags.componentsV2 != 0 }

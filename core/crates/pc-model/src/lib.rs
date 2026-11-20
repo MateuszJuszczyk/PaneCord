@@ -1015,6 +1015,9 @@ pub struct Message {
     pub nonce: Option<serde_json::Value>,
     #[serde(default)]
     pub pinned: bool,
+    /// The body is meant to be spoken. Discord's `/tts` command sets it.
+    #[serde(default)]
+    pub tts: bool,
     #[serde(default, deserialize_with = "lenient::vec")]
     pub sticker_items: Vec<StickerItem>,
     #[serde(default, deserialize_with = "lenient::vec")]
@@ -1231,6 +1234,7 @@ impl MessageUpdate {
             message_snapshots: vec![],
             nonce: None,
             pinned: false,
+            tts: false,
             sticker_items: vec![],
             components: vec![],
         };

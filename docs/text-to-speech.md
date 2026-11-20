@@ -28,13 +28,44 @@ An unreported flag allows the command, matching the official client's default.
 | `pc-http` | `send_message_with_attachments(…, silent, tts)` | the multipart payload carries the same field |
 | `pc-http` | `send_message_with_uploaded_attachments(…, silent, tts)` | the staged path carries it too |
 | `pc-ffi` | `send_chat_message(…, silent, tts)` and both attachment senders | pass the flag through |
+| `pc-model` | `Message.tts` | read from the wire, defaulting to false |
+| `pc-ffi` | `MessageView.tts` | projected through |
 | `PaneCordKit` | `MessageDraft.tts` | carried on the draft, so a retry keeps the flag |
 | `PaneCordKit` | `MessageDraft.splitTTSPrefix(_:)` | strips a leading `/tts` whole word |
 | `ChannelTimeline` | `send(…, ttsAllowed:)` | splits the prefix only when the account allows it |
 | `ChatView` | composer | passes `userSettings?.enableTtsCommand ?? true` |
+| `SpokenMessage` | gate | decides whether an incoming message is read, and what it says |
+| `AppModel` | `announceSpoken(_:)` | records the id and hands the words to `speech` |
+| `AppSession` | `.messages` batch | reads each upsert after the row is in place |
+| `SpeechSynthesizer` | `AVSpeechSynthesizer` | one voice, replacing whatever was reading |
 
 The prefix composes with `@silent`: `@silent /tts hello` sends `hello` both silent
 and spoken. `@silent` is stripped first, then `/tts`.
+
+## Reading incoming messages
+
+A message is read when all of these hold: the account allows the command, the
+message carries `tts`, it has been delivered, its author is not the signed-in
+account, its body has something a voice can say, and it has not been read
+already. The last rule is what stops an edit or a re-delivery from speaking
+twice; `AppModel.spokenMessages` remembers the ids for the session.
+
+`SpokenMessage.text(for:)` cleans the body before it reaches the voice:
+
+| Input | Read as |
+|---|---|
+| `<:party:123>` / `<a:dance:123>` | `party` / `dance` |
+| `<@123>`, `<@!123>`, `<@&123>`, `<#123>` | nothing |
+| runs of whitespace | one space |
+| markdown punctuation | left alone |
+
+Mention tokens are dropped rather than read as digits, because the name table
+lives in the view and the voice has no access to it. Markdown is left alone
+because the synthesizer already ignores punctuation and stripping it would
+mangle code and URLs.
+
+The row draws a small `TTS` chip before the body, so a spoken message is
+recognisable without hearing it.
 
 ## Why the prefix, not a slash-command entry
 
@@ -44,9 +75,11 @@ whole interface, which is also how the official client treats it.
 
 ## Not covered
 
-- **Incoming TTS is not spoken.** The projected `Message` carries no `tts` field,
-  so PaneCord cannot tell a spoken message from a drawn one and never plays audio.
-  Adding it needs a core projection change first.
+- **Only the selected channel is read.** The gateway batch is applied to the
+  selected timeline, so a spoken message in a channel the reader is not looking at
+  is not spoken. Discord behaves the same way.
+- **No voice choice.** The system default voice reads everything; there is no
+  per-account voice picker.
 - **The three attachment senders take eight arguments**, so each carries
   `#[allow(clippy::too_many_arguments)]`, matching the other wide senders in
   `pc-http`.

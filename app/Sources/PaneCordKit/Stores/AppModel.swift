@@ -135,6 +135,10 @@ public final class AppModel {
     public private(set) var userSettings: UserSettings?
     /// Age-restricted channels the reader has opened past the interstitial this session.
     public private(set) var acknowledgedNSFWChannels: Set<Snowflake> = []
+    /// Which incoming messages have already been read aloud, so an edit is not repeated.
+    public private(set) var spokenMessages = SpokenMessage()
+    /// The voice a spoken message goes through. A test replaces it to record the words.
+    public var speech = SpeechDelivery.live
     /// Every place the account is signed in, as last read or confirmed by a revoke.
     public private(set) var activeSessions: [ActiveSession] = []
     /// Every application the account has authorized, as last read or confirmed by a revoke.
@@ -623,6 +627,18 @@ public final class AppModel {
     /// Whether the account asked for developer mode. It reveals the copy-id entries and
     /// nothing else; PaneCord has no other developer surface.
     public var developerMode: Bool { userSettings?.developerMode ?? false }
+
+    /// Reads one incoming message aloud when it is marked for speech. Returns whether it
+    /// spoke, so a caller can tell a skipped message from a spoken one.
+    @discardableResult
+    public func announceSpoken(_ message: Message) -> Bool {
+        let enabled = userSettings?.enableTtsCommand ?? true
+        guard spokenMessages.shouldSpeak(message, me: currentUser?.id, enabled: enabled) else { return false }
+        guard let text = SpokenMessage.text(for: message) else { return false }
+        spokenMessages = spokenMessages.speaking(message.id)
+        speech.speak(text)
+        return true
+    }
 
     /// The account's age-restriction state, as the chat reads it.
     public var ageRestriction: AgeRestriction {

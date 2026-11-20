@@ -26,7 +26,7 @@ import PaneCordCore
         kind: 0, flags: 0, systemText: nil, hideContent: false, mentionsEveryone: false, mentionsMe: false,
         attachments: [], embeds: [], reactions: [], stickers: [], reply: nil,
         forward: ForwardView(pollJson: payload, content: "", timestampMs: nil, edited: false, attachments: [], embeds: [], stickers: []),
-        pinned: false,
+        pinned: false, tts: false,
         mentions: [], customEmoji: [], components: [])
     let mapped = CoreDiscordClient.message(wire)
     let poll = try #require(mapped.poll)

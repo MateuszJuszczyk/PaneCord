@@ -903,7 +903,7 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         let message = Message(id: SnowflakeCodec.make(date: date, sequence: sendSequence), channelID: channel, author: world.me,
                               content: draft.content, timestamp: date, reply: reply,
                               attachments: draft.files.enumerated().map { index, file in Attachment(id: UInt64(index + 1), filename: file.filename, width: nil, height: nil, placeholderHue: 0, size: file.data.count) },
-                              mentions: mentioned, nonce: draft.nonce)
+                              mentions: mentioned, nonce: draft.nonce, tts: draft.tts)
         all.append(message)
         messageCache[channel] = all
         return message

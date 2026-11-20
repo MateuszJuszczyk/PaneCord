@@ -448,6 +448,15 @@ private struct MessageBody: View {
             if message.usesComponentsV2 {
                 ComponentsView(message: message, accent: accent)
             } else {
+                if message.tts && !message.hideContent && !message.content.isEmpty {
+                    Text(LocalizedString.string("chat.row.tts"))
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 3))
+                        .accessibilityLabel(LocalizedString.string("chat.row.ttsSpoken"))
+                }
                 if !message.hideContent && !message.content.isEmpty {
                     if let jumbo = MessageContentRenderer.jumbo(message.content, emoji: message.customEmoji) {
                         JumboEmoji(items: jumbo, animatesEmoji: context.display.animatesEmoji).accessibilityHidden(true)

@@ -349,6 +349,8 @@
 "chat.ageGate.continue" = "Fortfahren";
 "chat.row.copyMessageID" = "Nachrichten-ID kopieren";
 "sidebar.channel.copyID" = "Kanal-ID kopieren";
+"chat.row.tts" = "TTS";
+"chat.row.ttsSpoken" = "Wird vorgelesen";
 "chat.attachment.sticker" = "Sticker %@";
 "chat.attachment.imageFallback" = "Bild";
 "chat.reaction.label" = "%1$@, %2$lld";

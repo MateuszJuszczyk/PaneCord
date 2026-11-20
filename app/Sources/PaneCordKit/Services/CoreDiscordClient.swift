@@ -709,7 +709,7 @@ public actor CoreDiscordClient: DiscordClientService {
                                  },
                                  disabled: c.disabled)
             },
-            pinned: value.pinned, guildID: value.guildId)
+            pinned: value.pinned, guildID: value.guildId, tts: value.tts)
         message.poll = poll(value.pollJson)
         return message
     }

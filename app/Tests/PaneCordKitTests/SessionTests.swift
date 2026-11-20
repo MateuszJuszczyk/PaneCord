@@ -234,7 +234,7 @@ private final class AlwaysFailingWs: WsTransport, @unchecked Sendable {
         content: "synthetic", timestampMs: 1000, editedMs: nil, nonce: nil,
         kind: 0, flags: 0, systemText: nil, hideContent: false, mentionsEveryone: false, mentionsMe: false,
         attachments: [], embeds: [], reactions: [], stickers: [], reply: nil, forward: nil,
-        pinned: false,
+        pinned: false, tts: false,
         mentions: [], customEmoji: [], components: [])
     let ops: [MessageOp] = [.upsert(message: message), .remove(id: 999), .upsert(message: message)]
     session.consume(ChangeBatch(epoch: 1, seq: 1, changes: [.messages(channel: 9, ops: ops)]), model: model)

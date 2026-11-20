@@ -333,6 +333,8 @@
 "chat.ageGate.continue" = "Kontynuuj";
 "chat.row.copyMessageID" = "Kopiuj ID wiadomości";
 "sidebar.channel.copyID" = "Kopiuj ID kanału";
+"chat.row.tts" = "TTS";
+"chat.row.ttsSpoken" = "Czytane na głos";
 "chat.attachment.sticker" = "Naklejka %@";
 "chat.attachment.imageFallback" = "obraz";
 "chat.reaction.label" = "%1$@, %2$lld";

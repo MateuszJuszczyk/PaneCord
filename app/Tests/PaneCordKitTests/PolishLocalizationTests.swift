@@ -57,6 +57,9 @@ struct LocalizationCatalog {
             "chat.emoji.tabEmoji",
             "voice.soundboard.title",
             "chat.emoji.emojiLabel",
+
+            // An acronym both languages keep.
+            "chat.row.tts",
         ],
         sampleKey: "settings.common.save",
         sampleValue: "Zapisz"
@@ -138,6 +141,9 @@ struct LocalizationCatalog {
             "chat.emoji.emojiLabel",
             "chat.emoji.stickerLabel",
             "forum.tags.open",
+
+            // An acronym both languages keep.
+            "chat.row.tts",
         ],
         sampleKey: "settings.common.save",
         sampleValue: "Speichern"

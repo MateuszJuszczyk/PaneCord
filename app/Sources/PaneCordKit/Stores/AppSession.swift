@@ -357,15 +357,19 @@ public final class AppSession {
                     mentionsMe: event.mentionsMe, isDM: event.isDm))
             case .messages(let channel, let ops):
                 guard channel == model.selectedChannelID else { continue }
+                var spoken: [Message] = []
                 model.selectedTimeline?.apply(ops.compactMap { op in
                     switch op {
                     case .upsert(let message):
                         let projected = CoreDiscordClient.message(message)
+                        spoken.append(projected)
                         return .upsert(projected)
                     case .remove(let id): return .remove(id)
                     default: return nil
                     }
                 })
+                // Read aloud after the row is in place, so a spoken message is also visible.
+                for message in spoken { model.announceSpoken(message) }
             case .authInvalid:
                 _ = resetAttempt()
                 model.clearTyping()
