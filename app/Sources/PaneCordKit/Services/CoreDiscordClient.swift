@@ -1067,7 +1067,17 @@ extension CoreDiscordClient {
 
     public func voiceParticipants(guild: Snowflake, channel: Snowflake) async throws -> [VoiceParticipant] {
         guard guild != 0, channel != 0 else { throw DiscordServiceError.unknownChannel }
-        return client.voiceStates(guild: guild, channel: channel).map(Self.voiceParticipant)
+        // A private call does not set `self_stream` on its participants, so a live stream is
+        // the only signal that someone there is sharing their screen.
+        let streaming = Set(client.channelStreams(channel: channel).compactMap(\.userId))
+        return Self.voiceParticipants(client.voiceStates(guild: guild, channel: channel), streaming: streaming)
+    }
+    nonisolated static func voiceParticipants(_ views: [VoiceStateView], streaming: Set<Snowflake>) -> [VoiceParticipant] {
+        views.map { view in
+            var participant = voiceParticipant(view)
+            participant.streaming = participant.streaming || streaming.contains(view.userId)
+            return participant
+        }
     }
     nonisolated static func voiceParticipant(_ view: VoiceStateView) -> VoiceParticipant {
         VoiceParticipant(user: view.userId, muted: view.mute ?? false, deafened: view.deaf ?? false,

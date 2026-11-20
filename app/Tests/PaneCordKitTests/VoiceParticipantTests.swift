@@ -140,6 +140,20 @@ private actor RosterVoiceService: VoiceClientService {
         #expect(!participant.streaming)
     }
 
+    @Test func aLiveStreamMarksTheParticipantEvenWithoutTheVoiceStateFlag() {
+        func view(_ user: UInt64, stream: Bool) -> VoiceStateView {
+            VoiceStateView(userId: user, channelId: 7, guildId: nil, sessionId: "session",
+                           mute: nil, deaf: nil, selfMute: nil, selfDeaf: nil, suppress: nil,
+                           requestToSpeak: nil, speaking: false, speakingSoundboard: false,
+                           selfVideo: false, selfStream: stream)
+        }
+        let participants = CoreDiscordClient.voiceParticipants(
+            [view(1, stream: false), view(2, stream: false), view(3, stream: true)],
+            streaming: [1])
+        #expect(participants.map(\.streaming) == [true, false, true])
+        #expect(participants.allSatisfy { !$0.cameraOn })
+    }
+
     @Test func announcementNamesTheCameraAndTheScreenShare() {
         let camera = VoiceParticipant(user: 1, cameraOn: true)
         #expect(VoiceParticipantAnnouncement.text(name: "Ada", participant: camera) == "Ada, camera on")

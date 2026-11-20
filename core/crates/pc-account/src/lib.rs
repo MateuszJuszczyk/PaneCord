@@ -690,6 +690,15 @@ pub struct VoiceState {
     /// Screen-share activity, from the `self_stream` flag on the voice state payload.
     pub self_stream: bool,
 }
+/// One live screen share. The stream key is what a later `STREAM_DELETE` names, so it is the
+/// only stable identity the gateway gives.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Stream {
+    pub stream_key: String,
+    pub guild_id: Option<String>,
+    pub channel_id: Option<String>,
+    pub user_id: Option<String>,
+}
 /// A payload without a channel means the user left voice, so the entry is dropped
 /// instead of kept as a half-empty record. Malformed payloads are ignored.
 fn voice_state(s: &mut AccountSnapshot, guild: Option<&str>, v: &Value) {
@@ -917,6 +926,9 @@ pub struct AccountSnapshot {
     pub member_syncs: BTreeMap<String, MemberSync>,
     /// Keyed by user id: a user can only occupy one voice channel at a time.
     pub voice_states: BTreeMap<String, VoiceState>,
+    /// Live screen shares, keyed by stream key. A private call does not set `self_stream` on
+    /// its participants, so this is the only signal that someone is streaming there.
+    pub streams: BTreeMap<String, Stream>,
     pub selected_member_list: Option<MemberList>,
     pub guild_notifications: BTreeMap<String, GuildNotificationSettings>,
     pub private_channels: Vec<PrivateChannel>,
@@ -974,6 +986,14 @@ impl AccountSnapshot {
         self.voice_states
             .values()
             .filter(|state| state.channel_id.as_deref() == Some(channel_id))
+            .cloned()
+            .collect()
+    }
+    /// Live screen shares in one channel, ordered by stream key so the list is stable.
+    pub fn channel_streams(&self, channel_id: &str) -> Vec<Stream> {
+        self.streams
+            .values()
+            .filter(|stream| stream.channel_id.as_deref() == Some(channel_id))
             .cloned()
             .collect()
     }
@@ -1638,6 +1658,29 @@ fn thread_member_update(s: &mut AccountSnapshot, v: &Value) {
     optional(&mut m.flags, v, "flags", Value::as_u64);
 }
 
+/// A screen share started or ended. The stream key is the identity; a key longer than the
+/// gateway's own bound is refused rather than stored, so a malformed payload cannot grow the
+/// map without limit.
+fn stream_lifecycle(s: &mut AccountSnapshot, v: &Value, started: bool) {
+    let Some(key) = field(v, "stream_key") else {
+        return;
+    };
+    if key.len() > 128 {
+        return;
+    }
+    if !started {
+        s.streams.remove(&key);
+        return;
+    }
+    let entry = s.streams.entry(key.clone()).or_insert_with(|| Stream {
+        stream_key: key,
+        ..Default::default()
+    });
+    optional(&mut entry.guild_id, v, "guild_id", string);
+    optional(&mut entry.channel_id, v, "channel_id", string);
+    optional(&mut entry.user_id, v, "user_id", string);
+}
+
 fn guild_channel(s: &mut AccountSnapshot, guild_id: &str, v: &Value) {
     let Some(id) = field(v, "id") else { return };
     if !s.guilds.contains_key(guild_id)
@@ -2239,6 +2282,8 @@ impl AccountState {
             "THREAD_LIST_SYNC" => thread_list_sync(&mut s, &v),
             "THREAD_MEMBERS_UPDATE" => thread_members_update(&mut s, &v),
             "THREAD_MEMBER_UPDATE" => thread_member_update(&mut s, &v),
+            "STREAM_CREATE" => stream_lifecycle(&mut s, &v, true),
+            "STREAM_DELETE" => stream_lifecycle(&mut s, &v, false),
             "CHANNEL_CREATE" | "CHANNEL_UPDATE" | "THREAD_CREATE" | "THREAD_UPDATE" => {
                 let guild = field(&v, "guild_id").or_else(|| {
                     let id = field(&v, "id")?;
@@ -2326,6 +2371,12 @@ impl AccountState {
             .read()
             .expect("account lock poisoned")
             .voice_states(channel_id)
+    }
+    pub fn channel_streams(&self, channel_id: &str) -> Vec<Stream> {
+        self.inner
+            .read()
+            .expect("account lock poisoned")
+            .channel_streams(channel_id)
     }
     /// Narrow read; list_received records supplied arrays, not permission completeness.
     pub fn guild_channel_listing(&self, guild_id: &str) -> Option<(Vec<GuildChannel>, bool)> {
@@ -4205,6 +4256,70 @@ mod channel_projection_tests {
             .map(|c| c.id.clone())
             .collect();
         assert_eq!(ids, ["parent"]);
+    }
+
+    #[test]
+    fn a_stream_create_and_delete_track_one_screen_share() {
+        let s = AccountState::default();
+        s.apply_ready(
+            json!({"user":{"id":"me"},"guilds":[{"id":"g","channels":[{"id":"c","type":2}]}]}),
+        )
+        .unwrap();
+        s.apply_dispatch(
+            "STREAM_CREATE",
+            json!({"stream_key":"guild:g:c:7","guild_id":"g","channel_id":"c","user_id":"7"}),
+        )
+        .unwrap();
+        let streams = s.channel_streams("c");
+        assert_eq!(streams.len(), 1);
+        assert_eq!(streams[0].stream_key, "guild:g:c:7");
+        assert_eq!(streams[0].user_id.as_deref(), Some("7"));
+        assert!(s.channel_streams("other").is_empty());
+        s.apply_dispatch("STREAM_DELETE", json!({"stream_key":"guild:g:c:7"}))
+            .unwrap();
+        assert!(s.channel_streams("c").is_empty());
+    }
+
+    #[test]
+    fn a_stream_delete_for_an_unknown_key_changes_nothing() {
+        let s = AccountState::default();
+        s.apply_ready(
+            json!({"user":{"id":"me"},"guilds":[{"id":"g","channels":[{"id":"c","type":2}]}]}),
+        )
+        .unwrap();
+        s.apply_dispatch(
+            "STREAM_CREATE",
+            json!({"stream_key":"call:1:2","channel_id":"c","user_id":"7"}),
+        )
+        .unwrap();
+        s.apply_dispatch("STREAM_DELETE", json!({"stream_key":"call:9:9"}))
+            .unwrap();
+        assert_eq!(s.channel_streams("c").len(), 1);
+        // A private call names no guild, and the entry is still usable.
+        assert!(s.channel_streams("c")[0].guild_id.is_none());
+    }
+
+    #[test]
+    fn a_stream_without_a_key_or_with_an_oversized_one_is_ignored() {
+        let s = AccountState::default();
+        s.apply_ready(
+            json!({"user":{"id":"me"},"guilds":[{"id":"g","channels":[{"id":"c","type":2}]}]}),
+        )
+        .unwrap();
+        s.apply_dispatch("STREAM_CREATE", json!({"channel_id":"c","user_id":"7"}))
+            .unwrap();
+        s.apply_dispatch(
+            "STREAM_CREATE",
+            json!({"stream_key":"x".repeat(129),"channel_id":"c","user_id":"7"}),
+        )
+        .unwrap();
+        assert!(s.channel_streams("c").is_empty());
+        s.apply_dispatch(
+            "STREAM_CREATE",
+            json!({"stream_key":"x".repeat(128),"channel_id":"c","user_id":"7"}),
+        )
+        .unwrap();
+        assert_eq!(s.channel_streams("c").len(), 1);
     }
 
     #[test]

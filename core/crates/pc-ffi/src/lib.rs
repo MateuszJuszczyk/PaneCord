@@ -1136,6 +1136,21 @@ fn project_voice_state(state: &pc_account::VoiceState) -> Option<VoiceStateView>
         self_stream: state.self_stream,
     })
 }
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct StreamView {
+    pub stream_key: String,
+    pub guild_id: Option<u64>,
+    pub channel_id: Option<u64>,
+    pub user_id: Option<u64>,
+}
+fn project_stream(stream: &pc_account::Stream) -> StreamView {
+    StreamView {
+        stream_key: stream.stream_key.clone(),
+        guild_id: stream.guild_id.as_deref().and_then(|id| id.parse().ok()),
+        channel_id: stream.channel_id.as_deref().and_then(|id| id.parse().ok()),
+        user_id: stream.user_id.as_deref().and_then(|id| id.parse().ok()),
+    }
+}
 fn project_member_list(s: &pc_account::AccountSnapshot) -> Option<MemberListSnapshot> {
     let list = s.selected_member_list.as_ref()?;
     let guild_id = list.guild_id.parse().ok()?;
@@ -1577,6 +1592,15 @@ impl PaneClient {
             .iter()
             .filter(|state| state.guild_id.as_deref() == Some(guild.as_str()))
             .filter_map(project_voice_state)
+            .collect()
+    }
+    /// Live screen shares in one voice channel. A private call does not set `self_stream` on
+    /// its participants, so this is the only signal that someone is streaming there.
+    pub fn channel_streams(&self, channel: u64) -> Vec<StreamView> {
+        self.account
+            .channel_streams(&channel.to_string())
+            .iter()
+            .map(project_stream)
             .collect()
     }
     /// Request the complete guild member directory through gateway opcode 8.
@@ -10936,6 +10960,47 @@ mod tests {
         assert_eq!(client.voice_states(1, 11).len(), 1);
         assert!(client.voice_states(2, 10).is_empty());
         assert!(client.voice_states(1, 12).is_empty());
+    }
+    #[test]
+    fn channel_streams_project_the_live_screen_shares() {
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            Arc::new(Http),
+            Arc::new(Ws),
+        );
+        client
+            .account
+            .apply_ready(
+                serde_json::json!({"guilds":[{"id":"1","channels":[{"id":"10","type":2}]}]}),
+            )
+            .unwrap();
+        assert!(client.channel_streams(10).is_empty());
+        client
+            .account
+            .apply_dispatch(
+                "STREAM_CREATE",
+                serde_json::json!({"stream_key":"guild:1:10:30","guild_id":"1",
+                                   "channel_id":"10","user_id":"30"}),
+            )
+            .unwrap();
+        let streams = client.channel_streams(10);
+        assert_eq!(streams.len(), 1);
+        assert_eq!(streams[0].stream_key, "guild:1:10:30");
+        assert_eq!(streams[0].guild_id, Some(1));
+        assert_eq!(streams[0].channel_id, Some(10));
+        assert_eq!(streams[0].user_id, Some(30));
+        assert!(client.channel_streams(11).is_empty());
+        client
+            .account
+            .apply_dispatch(
+                "STREAM_DELETE",
+                serde_json::json!({"stream_key":"guild:1:10:30"}),
+            )
+            .unwrap();
+        assert!(client.channel_streams(10).is_empty());
     }
     #[test]
     fn voice_states_project_the_speaking_flags() {
