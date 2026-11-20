@@ -5,6 +5,7 @@ use crate::{
     aead::{self, CounterEncoding, Receiver},
     driver::Datagram,
     packet,
+    video_sps::{self, SpsError},
 };
 use std::{
     collections::VecDeque,
@@ -53,6 +54,9 @@ pub enum SendError {
     Port,
     /// The packetizer rejected the frame; nothing was encrypted or sent.
     Packet(VideoError),
+    /// The frame's sequence parameter set could not be normalized; nothing was
+    /// encrypted or sent.
+    Sps(SpsError),
     /// The packet is not a valid RTP packet.
     Malformed,
     /// The packet does not carry the video SSRC.
@@ -214,8 +218,16 @@ pub async fn send_frame(
     if peer.port() == 0 {
         return Err(SendError::Port);
     }
+    // An empty frame is not a NAL unit, so it is answered before normalization
+    // rather than rejected by it.
+    if frame.is_empty() {
+        return Ok(0);
+    }
+    // A receive-side VUI rewrite would invalidate the tag of the frame that
+    // carried the SPS, so the SPS is normalized before it is encrypted.
+    let frame = video_sps::normalize_nal(frame).map_err(SendError::Sps)?;
     let mut packets = Vec::new();
-    let count = stream.packetize(frame, &mut packets)?;
+    let count = stream.packetize(&frame, &mut packets)?;
     for packet in &packets {
         let encrypted = encrypt_packet(sender, stream.ssrc, packet)?;
         let written = socket
@@ -776,6 +788,50 @@ mod tests {
             assert_eq!(*address, peer());
             assert_eq!(receiver.decrypt(datagram).unwrap(), expected[index]);
         }
+    }
+    /// A baseline SPS whose VUI asks for two reordered frames and a four-frame
+    /// buffer, so the normalizer has something to rewrite.
+    fn reordering_sps() -> Vec<u8> {
+        let mut sps = vec![0x67];
+        sps.extend_from_slice(&[
+            0x42, 0x00, 0x00, 0x0f, 0xe5, 0x20, 0x0f, 0x00, 0x44, 0xd0, 0x0d, 0xa0, 0x88, 0x45,
+            0x96,
+        ]);
+        sps
+    }
+    #[tokio::test]
+    async fn a_sequence_parameter_set_is_normalized_before_it_is_encrypted() {
+        let fake = Fake::new(false);
+        let mut owner = owner();
+        let sender = owner.sender(1).unwrap();
+        let mut stream = stream();
+        let sps = reordering_sps();
+        let expected = video_sps::normalize_nal(&sps).unwrap().into_owned();
+        assert_ne!(expected, sps, "the fixture must need a rewrite");
+        assert_eq!(
+            send_frame(&fake, sender, &mut stream, peer(), &sps).await,
+            Ok(1)
+        );
+        let sent = fake.sent();
+        assert_eq!(sent.len(), 1);
+        let mut receiver = receiver();
+        let plain = receiver.decrypt(&sent[0].0).unwrap();
+        assert_eq!(parse_rtp(&plain).unwrap().payload, &expected[..]);
+    }
+    #[tokio::test]
+    async fn a_frame_that_is_not_a_usable_nal_unit_is_refused_before_sending() {
+        let fake = Fake::new(false);
+        let mut owner = owner();
+        let sender = owner.sender(1).unwrap();
+        let mut stream = stream();
+        assert_eq!(
+            send_frame(&fake, sender, &mut stream, peer(), &[0x80, 0x00]).await,
+            Err(SendError::Sps(SpsError::NalUnit))
+        );
+        assert!(fake.sent().is_empty());
+        // The stream did not advance, so the next frame still starts at zero.
+        assert_eq!(stream.sequence, 0);
+        assert_eq!(stream.timestamp, 0);
     }
     #[tokio::test]
     async fn refusals_send_nothing_and_advance_nothing() {
