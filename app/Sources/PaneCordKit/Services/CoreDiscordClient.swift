@@ -166,6 +166,7 @@ public actor CoreDiscordClient: DiscordClientService {
             channel.threadKind = value.kind.flatMap { ThreadChannelKind(rawValue: UInt32(clamping: $0)) }
             channel.threadArchived = value.threadMetadata?.archived
             channel.isThreadMember = value.threadMember != nil
+            channel.voiceStartTime = value.voiceStartTime.map { Date(timeIntervalSince1970: TimeInterval($0)) }
             channel.latestMessageID = value.lastMessageId
             if isThread { threads.append(channel) } else { channels.append(channel) }
         }
@@ -173,7 +174,7 @@ public actor CoreDiscordClient: DiscordClientService {
                                         knownIDs: Set(listing.channels.map(\.id)), usable: usable)
     }
     public func channels(guild: Snowflake) async throws -> [Channel] {
-        try await client.guildChannels(guild: guild).compactMap { c in
+        try await client.guildChannels(guild: guild).compactMap { c -> Channel? in
             let kind: ChannelKind
             switch c.kind {
             case 0: kind = .text
@@ -184,6 +185,7 @@ public actor CoreDiscordClient: DiscordClientService {
             case 13: kind = .stage
             default: return nil
             }
+            // The REST channel object carries no start time; only the gateway projection does.
             return Channel(id: c.id, guildID: guild, name: c.name, kind: kind, parentID: c.parentId, position: Int(c.position), topic: c.topic, slowmode: Int(c.slowmode), appliedTags: c.appliedTags, rtcRegion: c.rtcRegion)
         }
     }

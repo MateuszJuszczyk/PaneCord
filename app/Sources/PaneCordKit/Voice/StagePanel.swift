@@ -202,6 +202,7 @@ struct StagePanel: View {
 
     private func toggleJoin() {
         if isHere { model.voice.stop() }
-        else { model.voice.join(guild: channel.guildID, channel: channel.id, name: channel.name) }
+        else { model.voice.join(guild: channel.guildID, channel: channel.id, name: channel.name,
+                                     startTime: channel.voiceStartTime) }
     }
 }

@@ -3028,9 +3028,12 @@ extension MockDiscordClient {
                     for (name, kind) in entries {
                         let unread = guild.hasUnread && kind.isMessageable && rng.chance(0.35)
                         let mentions = unread && guild.mentionCount > 0 && name == "general" ? guild.mentionCount : 0
+                        // One voice channel is already in use, so the sidebar has a running
+                        // clock to draw; the other is empty and has no call to time.
+                        let started = kind == .voice && name == "Lounge" ? now.addingTimeInterval(-754) : nil
                         let channel = Channel(id: id(), guildID: guild.id, name: name, kind: kind, parentID: parent, position: position,
                                               topic: MockCorpus.topics[name], hasUnread: unread || mentions > 0, mentionCount: mentions,
-                                              slowmode: MockCorpus.slowmode[name] ?? 0)
+                                              slowmode: MockCorpus.slowmode[name] ?? 0, voiceStartTime: started)
                         list.append(channel); position += 1
                         if kind.isMessageable { messageable.insert(channel.id) }
                     }

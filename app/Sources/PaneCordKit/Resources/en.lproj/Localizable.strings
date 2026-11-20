@@ -160,6 +160,7 @@
 "voice.camera.sent" = "Camera is sent.";
 "voice.video.decodeFailed" = "Video from another participant could not be decoded.";
 "voice.region" = "Region: %@";
+"voice.callDuration" = "Call duration: %@";
 "voice.regionUnknown" = "Region unknown";
 
 /* Chat: shared controls */
@@ -367,6 +368,7 @@
 "sidebar.channel.unread" = "unread";
 "sidebar.channel.mention.one" = "1 mention";
 "sidebar.channel.mention.other" = "%lld mentions";
+"sidebar.channel.callDuration" = "Call running for %@";
 "sidebar.channel.edit" = "Edit Channel…";
 "sidebar.channel.deleteTitle" = "Delete #%@?";
 

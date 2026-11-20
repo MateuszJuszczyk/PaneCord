@@ -33,6 +33,16 @@ struct VoiceConnectionPanel: View {
                             .font(.system(size: 12, weight: .semibold)).lineLimit(1)
                         HStack(spacing: 4) {
                             Text(status(voice.phase)).font(.system(size: 11)).foregroundStyle(.secondary)
+                            if voice.isActive, let start = voice.channelStartTime {
+                                Text("·").font(.system(size: 11)).foregroundStyle(.secondary)
+                                TimelineView(.periodic(from: .now, by: 1)) { context in
+                                    Text(VoiceCallDuration.clock(since: start, now: context.date))
+                                        .font(.system(size: 11).monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                        .accessibilityLabel(LocalizedString.string("voice.callDuration",
+                                                                                   VoiceCallDuration.clock(since: start, now: context.date)))
+                                }
+                            }
                             if voice.isActive, let region = voice.region {
                                 Text("·").font(.system(size: 11)).foregroundStyle(.secondary)
                                 Text(LocalizedString.string("voice.region", region))

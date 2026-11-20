@@ -160,6 +160,7 @@
 "voice.screen.sent" = "Der Bildschirm wird gesendet. Freigaben anderer Teilnehmer erscheinen als Videokacheln.";
 "voice.video.decodeFailed" = "Das Video eines anderen Teilnehmers konnte nicht dekodiert werden.";
 "voice.region" = "Serverregion: %@";
+"voice.callDuration" = "Anrufdauer: %@";
 "voice.regionUnknown" = "Serverregion unbekannt";
 
 /* Chat: shared controls */
@@ -367,6 +368,7 @@
 "sidebar.channel.unread" = "ungelesen";
 "sidebar.channel.mention.one" = "1 Erwähnung";
 "sidebar.channel.mention.other" = "%lld Erwähnungen";
+"sidebar.channel.callDuration" = "Anruf läuft seit %@";
 "sidebar.channel.edit" = "Kanal bearbeiten…";
 "sidebar.channel.deleteTitle" = "#%@ löschen?";
 

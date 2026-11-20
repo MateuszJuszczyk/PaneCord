@@ -144,6 +144,7 @@
 "voice.camera.sent" = "Kamera jest wysyłana.";
 "voice.video.decodeFailed" = "Nie udało się zdekodować wideo innej osoby.";
 "voice.region" = "Region serwera: %@";
+"voice.callDuration" = "Czas trwania rozmowy: %@";
 "voice.regionUnknown" = "Region serwera nieznany";
 
 /* Chat: shared controls */
@@ -351,6 +352,7 @@
 "sidebar.channel.unread" = "nieprzeczytane";
 "sidebar.channel.mention.one" = "1 wzmianka";
 "sidebar.channel.mention.other" = "Wzmianki: %lld";
+"sidebar.channel.callDuration" = "Rozmowa trwa %@";
 "sidebar.channel.edit" = "Edytuj kanał…";
 "sidebar.channel.deleteTitle" = "Usunąć #%@?";
 

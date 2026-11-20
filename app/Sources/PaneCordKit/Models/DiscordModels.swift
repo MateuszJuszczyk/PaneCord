@@ -743,12 +743,16 @@ public struct Channel: Identifiable, Hashable, Sendable {
     /// The RTP region a voice or stage channel is pinned to. Nil means Discord picks the
     /// closest region for each call.
     public var rtcRegion: String? = nil
-    public init(id: Snowflake, guildID: Snowflake, name: String, kind: ChannelKind, parentID: Snowflake? = nil, position: Int, topic: String? = nil, hasUnread: Bool = false, mentionCount: Int = 0, isNSFW: Bool = false, slowmode: Int = 0, threadKind: ThreadChannelKind? = nil, threadArchived: Bool? = nil, appliedTags: [Snowflake] = [], rtcRegion: String? = nil) {
+    /// When this voice channel's current session started. Nil means the channel is empty or
+    /// Discord has not said, so there is no call to time.
+    public var voiceStartTime: Date? = nil
+    public init(id: Snowflake, guildID: Snowflake, name: String, kind: ChannelKind, parentID: Snowflake? = nil, position: Int, topic: String? = nil, hasUnread: Bool = false, mentionCount: Int = 0, isNSFW: Bool = false, slowmode: Int = 0, threadKind: ThreadChannelKind? = nil, threadArchived: Bool? = nil, appliedTags: [Snowflake] = [], rtcRegion: String? = nil, voiceStartTime: Date? = nil) {
         self.threadKind = threadKind; self.threadArchived = threadArchived
         self.id = id; self.guildID = guildID; self.name = name; self.kind = kind; self.parentID = parentID
         self.position = position; self.topic = topic; self.hasUnread = hasUnread; self.mentionCount = mentionCount
         self.isNSFW = isNSFW; self.slowmode = slowmode; self.appliedTags = appliedTags
         self.rtcRegion = rtcRegion
+        self.voiceStartTime = voiceStartTime
     }
 }
 

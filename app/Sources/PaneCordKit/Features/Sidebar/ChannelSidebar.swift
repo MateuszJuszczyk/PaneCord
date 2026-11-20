@@ -178,7 +178,8 @@ private struct ChannelRow: View {
         let emphasized = selected || channel.hasUnread
         Button {
             if channel.kind == .voice {
-                model.voice.join(guild: channel.guildID, channel: channel.id, name: channel.name)
+                model.voice.join(guild: channel.guildID, channel: channel.id, name: channel.name,
+                                     startTime: channel.voiceStartTime)
                 return
             }
             guard channel.kind.isMessageable || channel.kind == .forum else { return }
@@ -194,6 +195,16 @@ private struct ChannelRow: View {
                     .foregroundStyle(emphasized ? .primary : .secondary)
                     .lineLimit(1)
                 Spacer(minLength: 4)
+                if let start = channel.voiceStartTime {
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        Text(VoiceCallDuration.clock(since: start, now: context.date))
+                            .font(.system(size: 11, weight: .regular).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .accessibilityLabel(LocalizedString.string("sidebar.channel.callDuration",
+                                                                       VoiceCallDuration.clock(since: start, now: context.date)))
+                    }
+                }
                 if channel.mentionCount > 0 { MentionBadge(count: channel.mentionCount) }
             }
             .modifier(SidebarRowChrome(selected: selected, height: height))

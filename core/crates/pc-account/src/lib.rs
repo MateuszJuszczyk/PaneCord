@@ -337,6 +337,10 @@ pub struct GuildChannel {
     /// The current account's own membership of a thread. Absent means the account is not a
     /// member, which is the only thing the gateway ever tells us about membership.
     pub member: Option<ThreadMember>,
+    /// Unix seconds at which this voice channel's current session started. Absent means the
+    /// channel is empty or Discord has not said; the gateway clears it when the last person
+    /// leaves, so it is the only source for a call's duration.
+    pub voice_start_time: Option<u64>,
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ThreadMember {
@@ -1804,6 +1808,62 @@ fn guild_channel(s: &mut AccountSnapshot, guild_id: &str, v: &Value) {
             optional(&mut m.flags, member, "flags", Value::as_u64);
         }
     }
+    // A channel object carries the start time only while the channel is in use, so an
+    // explicit null clears it and an absent key leaves what we already know.
+    if let Some(start) = v.get("voice_start_time") {
+        c.voice_start_time = start.as_u64().filter(|s| *s > 0);
+    }
+}
+
+/// A voice channel's session started or ended. The payload names one channel, and a null
+/// start time means the channel emptied.
+fn voice_start_time(s: &mut AccountSnapshot, v: &Value) {
+    let (Some(guild), Some(channel)) = (field(v, "guild_id"), field(v, "id")) else {
+        return;
+    };
+    let start = v
+        .get("voice_start_time")
+        .and_then(Value::as_u64)
+        .filter(|s| *s > 0);
+    if let Some(c) = s
+        .guild_channels
+        .get_mut(&guild)
+        .and_then(|channels| channels.get_mut(&channel))
+    {
+        c.voice_start_time = start;
+    }
+}
+
+/// A batch of channel start times for one guild. Discord sends this on connect so a client
+/// that joins a busy guild knows how long each call has been running.
+fn channel_info(s: &mut AccountSnapshot, v: &Value) {
+    let Some(guild) = field(v, "guild_id") else {
+        return;
+    };
+    let Some(channels) = v.get("channels").and_then(Value::as_array) else {
+        return;
+    };
+    // A guild cannot have more channels than this, so a longer array is a broken payload
+    // rather than a big guild.
+    if channels.len() > 500 {
+        return;
+    }
+    for entry in channels {
+        let Some(channel) = field(entry, "id") else {
+            continue;
+        };
+        let start = entry
+            .get("voice_start_time")
+            .and_then(Value::as_u64)
+            .filter(|s| *s > 0);
+        if let Some(c) = s
+            .guild_channels
+            .get_mut(&guild)
+            .and_then(|channels| channels.get_mut(&channel))
+        {
+            c.voice_start_time = start;
+        }
+    }
 }
 fn guild_channel_lists(s: &mut AccountSnapshot, guild_id: &str, v: &Value) {
     if v.get("channels").is_some_and(Value::is_array) {
@@ -2333,6 +2393,8 @@ impl AccountState {
             "THREAD_MEMBER_UPDATE" => thread_member_update(&mut s, &v),
             "STREAM_CREATE" => stream_lifecycle(&mut s, &v, true),
             "STREAM_DELETE" => stream_lifecycle(&mut s, &v, false),
+            "VOICE_CHANNEL_START_TIME_UPDATE" => voice_start_time(&mut s, &v),
+            "CHANNEL_INFO" => channel_info(&mut s, &v),
             "CALL_CREATE" | "CALL_UPDATE" => call_lifecycle(&mut s, &v, false),
             "CALL_DELETE" => call_lifecycle(&mut s, &v, true),
             "CHANNEL_CREATE" | "CHANNEL_UPDATE" | "THREAD_CREATE" | "THREAD_UPDATE" => {
@@ -5354,5 +5416,143 @@ mod voice_state_tests {
             snapshot.application_ids.insert(id.into());
         }
         assert_eq!(snapshot.application_ids(), vec![4, 30, 100]);
+    }
+}
+
+#[cfg(test)]
+mod voice_start_time_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn ready() -> AccountState {
+        let s = AccountState::default();
+        s.apply_ready(json!({"user":{"id":"me"},"guilds":[{"id":"g","channels":[
+            {"id":"c","type":2},{"id":"t","type":0}]}]}))
+            .unwrap();
+        s
+    }
+
+    fn start_of(s: &AccountState, channel: &str) -> Option<u64> {
+        s.guild_channels("g")
+            .unwrap()
+            .into_iter()
+            .find(|c| c.id == channel)
+            .unwrap()
+            .voice_start_time
+    }
+
+    #[test]
+    fn a_start_time_update_sets_and_clears_one_channel() {
+        let s = ready();
+        assert_eq!(start_of(&s, "c"), None);
+        s.apply_dispatch(
+            "VOICE_CHANNEL_START_TIME_UPDATE",
+            json!({"id":"c","guild_id":"g","voice_start_time":1_700_000_000}),
+        )
+        .unwrap();
+        assert_eq!(start_of(&s, "c"), Some(1_700_000_000));
+        // A null start time means the channel emptied.
+        s.apply_dispatch(
+            "VOICE_CHANNEL_START_TIME_UPDATE",
+            json!({"id":"c","guild_id":"g","voice_start_time":null}),
+        )
+        .unwrap();
+        assert_eq!(start_of(&s, "c"), None);
+    }
+
+    #[test]
+    fn a_start_time_update_for_an_unknown_channel_is_ignored() {
+        let s = ready();
+        s.apply_dispatch(
+            "VOICE_CHANNEL_START_TIME_UPDATE",
+            json!({"id":"nope","guild_id":"g","voice_start_time":5}),
+        )
+        .unwrap();
+        assert_eq!(start_of(&s, "c"), None);
+        // A missing guild or id is not a channel either.
+        s.apply_dispatch(
+            "VOICE_CHANNEL_START_TIME_UPDATE",
+            json!({"id":"c","voice_start_time":5}),
+        )
+        .unwrap();
+        assert_eq!(start_of(&s, "c"), None);
+    }
+
+    #[test]
+    fn a_zero_start_time_is_treated_as_no_session() {
+        let s = ready();
+        s.apply_dispatch(
+            "VOICE_CHANNEL_START_TIME_UPDATE",
+            json!({"id":"c","guild_id":"g","voice_start_time":0}),
+        )
+        .unwrap();
+        assert_eq!(start_of(&s, "c"), None);
+    }
+
+    #[test]
+    fn channel_info_applies_every_entry_it_names() {
+        let s = ready();
+        s.apply_dispatch(
+            "CHANNEL_INFO",
+            json!({"guild_id":"g","channels":[
+                {"id":"c","voice_start_time":1_700_000_100},
+                {"id":"t","voice_start_time":1_700_000_200},
+                {"id":"missing","voice_start_time":1_700_000_300}]}),
+        )
+        .unwrap();
+        assert_eq!(start_of(&s, "c"), Some(1_700_000_100));
+        assert_eq!(start_of(&s, "t"), Some(1_700_000_200));
+    }
+
+    #[test]
+    fn channel_info_ignores_a_payload_that_is_not_a_channel_list() {
+        let s = ready();
+        s.apply_dispatch(
+            "CHANNEL_INFO",
+            json!({"guild_id":"g","channels":[{"id":"c","voice_start_time":9}]}),
+        )
+        .unwrap();
+        assert_eq!(start_of(&s, "c"), Some(9));
+        // No guild, no list, or an oversized list changes nothing.
+        s.apply_dispatch(
+            "CHANNEL_INFO",
+            json!({"channels":[{"id":"c","voice_start_time":1}]}),
+        )
+        .unwrap();
+        assert_eq!(start_of(&s, "c"), Some(9));
+        s.apply_dispatch("CHANNEL_INFO", json!({"guild_id":"g","channels":"nope"}))
+            .unwrap();
+        assert_eq!(start_of(&s, "c"), Some(9));
+        let many: Vec<_> = (0..501)
+            .map(|i| json!({"id":format!("{i}"),"voice_start_time":1}))
+            .collect();
+        s.apply_dispatch("CHANNEL_INFO", json!({"guild_id":"g","channels":many}))
+            .unwrap();
+        assert_eq!(start_of(&s, "c"), Some(9));
+    }
+
+    #[test]
+    fn a_channel_object_carries_its_start_time_and_an_absent_key_keeps_it() {
+        let s = ready();
+        s.apply_dispatch(
+            "CHANNEL_UPDATE",
+            json!({"id":"c","guild_id":"g","type":2,"voice_start_time":1_700_000_500}),
+        )
+        .unwrap();
+        assert_eq!(start_of(&s, "c"), Some(1_700_000_500));
+        // A later update that does not mention the field leaves it alone.
+        s.apply_dispatch(
+            "CHANNEL_UPDATE",
+            json!({"id":"c","guild_id":"g","name":"Renamed"}),
+        )
+        .unwrap();
+        assert_eq!(start_of(&s, "c"), Some(1_700_000_500));
+        // An explicit null clears it.
+        s.apply_dispatch(
+            "CHANNEL_UPDATE",
+            json!({"id":"c","guild_id":"g","voice_start_time":null}),
+        )
+        .unwrap();
+        assert_eq!(start_of(&s, "c"), None);
     }
 }

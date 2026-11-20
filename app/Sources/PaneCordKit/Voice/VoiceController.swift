@@ -192,6 +192,9 @@ extension VideoDecoder: VideoFrameDecoding {}
     /// The region the voice server named for this call, e.g. `croatia`. Nil while the
     /// handshake is still in flight and for an endpoint with no usable label.
     private(set) var region: String?
+    /// When the call this client is in started. Taken from the channel's own start time when
+    /// the channel was already in use, and from the join instant otherwise.
+    private(set) var channelStartTime: Date?
     private(set) var error: String?
     private(set) var muted = false
     private(set) var deafened = false
@@ -291,11 +294,14 @@ extension VideoDecoder: VideoFrameDecoding {}
         if let userAudioObserver { NotificationCenter.default.removeObserver(userAudioObserver) }
     }
 
-    func join(guild: UInt64, channel: UInt64, name: String) {
+    func join(guild: UInt64, channel: UInt64, name: String, startTime: Date? = nil) {
         guard let service, self.channel != channel else { return }
         stop(sendLeave: false)
         let id = UUID(); ticket = id
         self.channel = channel; channelName = name; phase = "permission"; error = nil
+        // A channel that already has people carries its own start time; joining an empty one
+        // makes this instant the start, because we are the first person in it.
+        channelStartTime = startTime ?? Date()
         self.guild = guild
         let pendingLeave = leaveTask
         task = Task { [weak self] in
@@ -404,6 +410,7 @@ extension VideoDecoder: VideoFrameDecoding {}
         stopVideoReception()
         voiceGeneration = nil
         audio?.stop(); audio = nil; channel = nil; guild = nil; phase = "idle"; region = nil
+        channelStartTime = nil
         refreshParticipants()
         if sendLeave, let service {
             let previous = leaveTask

@@ -6961,7 +6961,9 @@ fn channel_change_guild(
         | "THREAD_DELETE"
         | "THREAD_LIST_SYNC"
         | "THREAD_MEMBERS_UPDATE"
-        | "THREAD_MEMBER_UPDATE" => id("guild_id")
+        | "THREAD_MEMBER_UPDATE"
+        | "VOICE_CHANNEL_START_TIME_UPDATE"
+        | "CHANNEL_INFO" => id("guild_id")
             .map(str::to_owned)
             .or_else(|| account.channel_guild(id("id")?))?
             .parse()
@@ -7072,6 +7074,9 @@ pub struct ProjectedGuildChannel {
     pub thread_metadata: Option<ProjectedThreadMetadata>,
     /// The current account's own membership of a thread. Absent means it is not a member.
     pub thread_member: Option<ProjectedThreadMember>,
+    /// Unix seconds at which this voice channel's current session started. Absent means the
+    /// channel is empty or Discord has not said.
+    pub voice_start_time: Option<u64>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct ProjectedThreadMember {
@@ -7115,6 +7120,7 @@ fn project_guild_channel(c: pc_account::GuildChannel) -> Option<ProjectedGuildCh
             join_timestamp: m.join_timestamp,
             flags: m.flags,
         }),
+        voice_start_time: c.voice_start_time,
     })
 }
 #[derive(Clone, uniffi::Record)]
@@ -15382,6 +15388,78 @@ mod reaction_user_tests {
             requests[0]
                 .url
                 .ends_with("/channels/10/messages/12/reactions/%F0%9F%91%8D?limit=25")
+        );
+    }
+}
+
+#[cfg(test)]
+mod voice_start_time_projection_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn account() -> pc_account::AccountState {
+        let account = pc_account::AccountState::default();
+        account
+            .apply_ready(json!({"user":{"id":"1"},"guilds":[{"id":"2","channels":[
+                {"id":"3","type":2},{"id":"4","type":2}]}]}))
+            .unwrap();
+        account
+    }
+
+    fn start_of(account: &pc_account::AccountState, channel: &str) -> Option<u64> {
+        let (channels, _) = account.guild_channel_listing("2").unwrap();
+        project_guild_channel(channels.into_iter().find(|c| c.id == channel).unwrap())
+            .unwrap()
+            .voice_start_time
+    }
+
+    #[test]
+    fn a_start_time_update_reaches_the_projection_and_refreshes_its_guild() {
+        let account = account();
+        assert_eq!(start_of(&account, "3"), None);
+        let update = json!({"id":"3","guild_id":"2","voice_start_time":1_700_000_000});
+        assert_eq!(
+            channel_change_guild(&account, "VOICE_CHANNEL_START_TIME_UPDATE", &update),
+            Some(2)
+        );
+        account
+            .apply_dispatch("VOICE_CHANNEL_START_TIME_UPDATE", update)
+            .unwrap();
+        assert_eq!(start_of(&account, "3"), Some(1_700_000_000));
+        assert_eq!(start_of(&account, "4"), None);
+    }
+
+    #[test]
+    fn channel_info_reaches_the_projection_and_refreshes_its_guild() {
+        let account = account();
+        let info = json!({"guild_id":"2","channels":[
+            {"id":"3","voice_start_time":1_700_000_100},
+            {"id":"4","voice_start_time":1_700_000_200}]});
+        assert_eq!(
+            channel_change_guild(&account, "CHANNEL_INFO", &info),
+            Some(2)
+        );
+        account.apply_dispatch("CHANNEL_INFO", info).unwrap();
+        assert_eq!(start_of(&account, "3"), Some(1_700_000_100));
+        assert_eq!(start_of(&account, "4"), Some(1_700_000_200));
+    }
+
+    #[test]
+    fn a_start_time_update_without_a_guild_falls_back_to_the_channel_owner() {
+        let account = account();
+        let update = json!({"id":"3","voice_start_time":7});
+        assert_eq!(
+            channel_change_guild(&account, "VOICE_CHANNEL_START_TIME_UPDATE", &update),
+            Some(2)
+        );
+        // An unknown channel names no guild at all.
+        assert_eq!(
+            channel_change_guild(
+                &account,
+                "VOICE_CHANNEL_START_TIME_UPDATE",
+                &json!({"id":"99","voice_start_time":7})
+            ),
+            None
         );
     }
 }
