@@ -59,3 +59,28 @@ Still missing: peer validation, pacing, congestion control driven by the sink-wa
 ## Provenance
 
 Original implementation from the documented wire format; no upstream code copied. Checked against [RFC 6184](https://www.rfc-editor.org/rfc/rfc6184) for the single NAL unit and FU-A layouts, the start and end bits and the marker rule, [RFC 3550](https://www.rfc-editor.org/rfc/rfc3550) for the fixed header, sequence and timestamp semantics, and Discord's pinned [voice documentation](https://github.com/discord/discord-api-docs/blob/36adecb2e0bbbf500c430147ef4acbe9aa1a389e/developers/topics/voice-connections.mdx) for the video SSRC and sink-wants signalling that feeds `VideoStream::from_state`. The transport AEAD construction is the one described in `docs/voice-aead.md`. Fixtures are synthetic and do not verify interoperability with Discord or with any H.264 depacketizer.
+
+## Access units with several NAL units
+
+`packetize` treats its input as exactly one NAL unit. A keyframe is usually not: it carries
+an SPS, a PPS and an IDR slice, and fragmenting that blob with FU-A produces a stream a
+receiver cannot depacketize.
+
+`packetize_h264_access_unit` splits an Annex-B frame with `video_codec::nals` and plans the
+packets before writing any:
+
+- units that fit together in one payload are aggregated into a **STAP-A** packet (type 24),
+  one indicator byte followed by a two-byte length and the unit for each member;
+- a unit that fits a packet on its own but not in the current aggregate is sent as a plain
+  single-NAL packet;
+- a unit larger than the payload ceiling is fragmented with **FU-A**, as before.
+
+A frame with no start code, or with exactly one NAL unit, is handed to `packetize`
+unchanged, so a caller that already passes a single unit sees no difference.
+
+The marker bit is set on the last packet of the frame only, the sequence advances per
+packet and the timestamp once per frame. A plan that would exceed `MAX_PACKETS` is refused
+with `VideoError::PacketCount` before anything is written, so the stream is untouched.
+
+Not covered: H.265 aggregation (the AP payload type needs a DONL field this does not
+write), MTAP, FU-B, and any codec other than H.264.

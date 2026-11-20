@@ -5,6 +5,7 @@ use crate::{
     aead::{self, CounterEncoding, Receiver},
     driver::Datagram,
     packet,
+    video_codec::VideoCodec,
     video_sps::{self, SpsError},
 };
 use std::{
@@ -31,6 +32,18 @@ pub const MAX_REASSEMBLY_TIME_MS: u64 = 500;
 pub const MAX_QUEUED_FRAMES: usize = 8;
 /// H.264 fragmentation unit payload type.
 const FU_A: u8 = 28;
+/// H.264 single-time aggregation packet payload type.
+const STAP_A: u8 = 24;
+
+/// How one NAL unit of an access unit is carried.
+enum Plan<'a> {
+    /// Several small units in one STAP-A packet.
+    Aggregate(Vec<&'a [u8]>),
+    /// One unit that fits a packet on its own.
+    Single(&'a [u8]),
+    /// One unit that needs FU-A fragments.
+    Fragment(&'a [u8]),
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VideoError {
@@ -134,18 +147,136 @@ impl VideoStream {
             out.push(self.packet(sequence, timestamp, true, frame));
             sequence = sequence.wrapping_add(1);
         } else {
-            let indicator = (frame[0] & 0xe0) | FU_A;
-            let nal = frame[0] & 0x1f;
-            for (index, data) in frame[1..].chunks(self.fragment_size - 2).enumerate() {
-                let start = index == 0;
-                let end = index + 1 == count;
-                let mut payload = Vec::with_capacity(2 + data.len());
-                payload.push(indicator);
-                payload.push((u8::from(start) << 7) | (u8::from(end) << 6) | nal);
-                payload.extend_from_slice(data);
-                out.push(self.packet(sequence, timestamp, end, &payload));
-                sequence = sequence.wrapping_add(1);
+            sequence = self.fragment(sequence, timestamp, frame, count, out);
+        }
+        self.sequence = sequence;
+        self.timestamp = timestamp.wrapping_add(self.timestamp_step);
+        Ok(count)
+    }
+    /// Write the FU-A fragments of one NAL unit and return the next sequence
+    /// number. `count` is the fragment count the caller already validated.
+    fn fragment(
+        &self,
+        mut sequence: u16,
+        timestamp: u32,
+        nal: &[u8],
+        count: usize,
+        out: &mut Vec<Vec<u8>>,
+    ) -> u16 {
+        let indicator = (nal[0] & 0xe0) | FU_A;
+        let kind = nal[0] & 0x1f;
+        for (index, data) in nal[1..].chunks(self.fragment_size - 2).enumerate() {
+            let start = index == 0;
+            let end = index + 1 == count;
+            let mut payload = Vec::with_capacity(2 + data.len());
+            payload.push(indicator);
+            payload.push((u8::from(start) << 7) | (u8::from(end) << 6) | kind);
+            payload.extend_from_slice(data);
+            out.push(self.packet(sequence, timestamp, end, &payload));
+            sequence = sequence.wrapping_add(1);
+        }
+        sequence
+    }
+    /// Packetize one H.264 access unit: an Annex-B frame that may carry several
+    /// NAL units. Small units are aggregated into a STAP-A packet, a unit that
+    /// does not fit is fragmented with FU-A, and a frame with no start code is
+    /// treated as a single NAL unit, which is what `packetize` already does.
+    ///
+    /// The whole plan is built before anything is written, so a frame that would
+    /// exceed `MAX_PACKETS` leaves the stream untouched.
+    pub fn packetize_h264_access_unit(
+        &mut self,
+        frame: &[u8],
+        out: &mut Vec<Vec<u8>>,
+    ) -> Result<usize, VideoError> {
+        if self.payload_type > 0x7f {
+            return Err(VideoError::PayloadType);
+        }
+        if !(MIN_FRAGMENT_SIZE..=MAX_FRAGMENT_SIZE).contains(&self.fragment_size) {
+            return Err(VideoError::FragmentSize);
+        }
+        if frame.len() > MAX_FRAME_SIZE {
+            return Err(VideoError::FrameSize);
+        }
+        let nals: Vec<&[u8]> = VideoCodec::H264.nals(frame).collect();
+        if nals.len() <= 1 {
+            return self.packetize(nals.first().copied().unwrap_or(frame), out);
+        }
+        let mut plan: Vec<Plan<'_>> = Vec::new();
+        let mut aggregate: Vec<&[u8]> = Vec::new();
+        // A STAP-A payload starts with one indicator byte.
+        let mut aggregate_bytes = 1usize;
+        for nal in nals {
+            if 3 + nal.len() <= self.fragment_size {
+                if aggregate_bytes + 3 + nal.len() <= self.fragment_size {
+                    aggregate_bytes += 3 + nal.len();
+                    aggregate.push(nal);
+                } else {
+                    if !aggregate.is_empty() {
+                        plan.push(Plan::Aggregate(std::mem::take(&mut aggregate)));
+                    }
+                    aggregate_bytes = 1 + 3 + nal.len();
+                    aggregate.push(nal);
+                }
+            } else {
+                if !aggregate.is_empty() {
+                    plan.push(Plan::Aggregate(std::mem::take(&mut aggregate)));
+                    aggregate_bytes = 1;
+                }
+                if nal.len() <= self.fragment_size {
+                    plan.push(Plan::Single(nal));
+                } else {
+                    plan.push(Plan::Fragment(nal));
+                }
             }
+        }
+        if !aggregate.is_empty() {
+            plan.push(Plan::Aggregate(aggregate));
+        }
+        let mut count = 0usize;
+        for item in &plan {
+            count += match item {
+                Plan::Fragment(nal) => (nal.len() - 1).div_ceil(self.fragment_size - 2),
+                _ => 1,
+            };
+        }
+        if count > MAX_PACKETS {
+            return Err(VideoError::PacketCount);
+        }
+        let timestamp = self.timestamp;
+        let mut sequence = self.sequence;
+        let mut written = 0usize;
+        for item in &plan {
+            let packets = match item {
+                Plan::Fragment(nal) => (nal.len() - 1).div_ceil(self.fragment_size - 2),
+                _ => 1,
+            };
+            let marker = written + packets == count;
+            match item {
+                Plan::Aggregate(nals) if nals.len() > 1 => {
+                    let size = 1 + nals.iter().map(|nal| 3 + nal.len()).sum::<usize>();
+                    let mut payload = Vec::with_capacity(size);
+                    payload.push((nals[0][0] & 0xe0) | STAP_A);
+                    for nal in nals {
+                        payload.extend_from_slice(&(nal.len() as u16).to_be_bytes());
+                        payload.extend_from_slice(nal);
+                    }
+                    out.push(self.packet(sequence, timestamp, marker, &payload));
+                    sequence = sequence.wrapping_add(1);
+                }
+                Plan::Aggregate(nals) => {
+                    out.push(self.packet(sequence, timestamp, marker, nals[0]));
+                    sequence = sequence.wrapping_add(1);
+                }
+                Plan::Single(nal) => {
+                    out.push(self.packet(sequence, timestamp, marker, nal));
+                    sequence = sequence.wrapping_add(1);
+                }
+                Plan::Fragment(nal) => {
+                    sequence = self.fragment(sequence, timestamp, nal, packets, out);
+                }
+            }
+            written += packets;
         }
         self.sequence = sequence;
         self.timestamp = timestamp.wrapping_add(self.timestamp_step);
@@ -1321,5 +1452,127 @@ mod tests {
         };
         assert!(!predicted.is_keyframe(VideoCodec::H264));
         assert!(!predicted.has_parameter_sets(VideoCodec::H264));
+    }
+    /// An Annex-B frame from NAL payloads, using a four-byte start code for each.
+    fn annex_b(nals: &[&[u8]]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for nal in nals {
+            out.extend_from_slice(&[0, 0, 0, 1]);
+            out.extend_from_slice(nal);
+        }
+        out
+    }
+    /// The RTP payload of one packet, without the 12-byte header.
+    fn payload(packet: &[u8]) -> &[u8] {
+        &packet[12..]
+    }
+    #[test]
+    fn a_parameter_set_and_a_picture_share_one_stap_a_packet() {
+        let sps = [0x67, 0x42, 0x00, 0x1e];
+        let pps = [0x68, 0xce, 0x3c, 0x80];
+        let idr = [0x65, 0x88, 0x84];
+        let mut stream = stream();
+        let mut out = Vec::new();
+        let count = stream
+            .packetize_h264_access_unit(&annex_b(&[&sps, &pps, &idr]), &mut out)
+            .unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(out.len(), 1);
+        assert_eq!(
+            payload(&out[0]),
+            [
+                0x78, // NRI 3 from the SPS, aggregation type 24
+                0, 4, 0x67, 0x42, 0x00, 0x1e, //
+                0, 4, 0x68, 0xce, 0x3c, 0x80, //
+                0, 3, 0x65, 0x88, 0x84,
+            ]
+        );
+        // The marker is set, because this is the only packet of the frame.
+        assert_eq!(out[0][1] & 0x80, 0x80);
+        assert_eq!(stream.sequence, 1);
+        assert_eq!(stream.timestamp, DEFAULT_TIMESTAMP_STEP);
+    }
+    #[test]
+    fn a_large_picture_is_fragmented_after_the_parameter_sets_are_aggregated() {
+        let sps = [0x67, 0x42];
+        let pps = [0x68, 0xce];
+        let mut idr = vec![0x65];
+        idr.extend(std::iter::repeat_n(0x88, 2_000));
+        let mut stream = stream();
+        let mut out = Vec::new();
+        let count = stream
+            .packetize_h264_access_unit(&annex_b(&[&sps, &pps, &idr]), &mut out)
+            .unwrap();
+        assert_eq!(count, 3);
+        assert_eq!(out.len(), 3);
+        // One STAP-A for the parameter sets, then two FU-A fragments.
+        assert_eq!(payload(&out[0])[0] & 0x1f, STAP_A);
+        assert_eq!(payload(&out[1])[0] & 0x1f, FU_A);
+        assert_eq!(payload(&out[2])[0] & 0x1f, FU_A);
+        // Start on the first fragment, end on the last, and the marker only on the last.
+        assert_eq!(payload(&out[1])[1] & 0xc0, 0x80);
+        assert_eq!(payload(&out[2])[1] & 0xc0, 0x40);
+        assert_eq!(out[0][1] & 0x80, 0);
+        assert_eq!(out[1][1] & 0x80, 0);
+        assert_eq!(out[2][1] & 0x80, 0x80);
+        assert_eq!(stream.sequence, 3);
+        assert_eq!(stream.timestamp, DEFAULT_TIMESTAMP_STEP);
+    }
+    #[test]
+    fn a_frame_without_a_start_code_falls_back_to_one_nal_unit() {
+        let mut bare = stream();
+        let mut out = Vec::new();
+        let count = bare
+            .packetize_h264_access_unit(&frame(40), &mut out)
+            .unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(payload(&out[0]), &frame(40)[..]);
+        // A single Annex-B unit behaves the same way, without a STAP-A wrapper.
+        let mut single = stream();
+        let mut out = Vec::new();
+        let count = single
+            .packetize_h264_access_unit(&annex_b(&[&[0x65, 0x88]]), &mut out)
+            .unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(payload(&out[0]), &[0x65, 0x88]);
+    }
+    #[test]
+    fn a_unit_that_fits_alone_but_not_in_an_aggregate_is_sent_on_its_own() {
+        let mut stream = stream();
+        stream.fragment_size = 10;
+        let mut out = Vec::new();
+        let count = stream
+            .packetize_h264_access_unit(
+                &annex_b(&[
+                    &[0x67, 0x42, 0x00, 0x1e],
+                    &[0x68, 0xce, 0x3c, 0x80],
+                    &[0x65, 0x88],
+                ]),
+                &mut out,
+            )
+            .unwrap();
+        assert_eq!(count, 3);
+        assert_eq!(payload(&out[0]), &[0x67, 0x42, 0x00, 0x1e]);
+        assert_eq!(payload(&out[1]), &[0x68, 0xce, 0x3c, 0x80]);
+        assert_eq!(payload(&out[2]), &[0x65, 0x88]);
+        assert_eq!(out[2][1] & 0x80, 0x80);
+    }
+    #[test]
+    fn an_access_unit_that_would_exceed_the_packet_ceiling_writes_nothing() {
+        let mut stream = stream();
+        stream.fragment_size = MIN_FRAGMENT_SIZE;
+        let mut nals: Vec<Vec<u8>> = Vec::new();
+        for _ in 0..MAX_PACKETS + 1 {
+            nals.push(vec![0x41, 0x9a, 0x00]);
+        }
+        let borrowed: Vec<&[u8]> = nals.iter().map(|nal| nal.as_slice()).collect();
+        let mut out = Vec::new();
+        assert_eq!(
+            stream.packetize_h264_access_unit(&annex_b(&borrowed), &mut out),
+            Err(VideoError::PacketCount)
+        );
+        assert!(out.is_empty());
+        assert_eq!(stream.sequence, 0);
+        assert_eq!(stream.timestamp, 0);
     }
 }
