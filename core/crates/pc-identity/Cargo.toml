@@ -1,0 +1,13 @@
+[package]
+name = "pc-identity"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+base64 = "0.22"
+rand = "0.9"
+serde_json = "1"

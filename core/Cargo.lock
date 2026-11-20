@@ -2572,6 +2572,7 @@ dependencies = [
  "pc-cache",
  "pc-gateway",
  "pc-http",
+ "pc-identity",
  "pc-markdown",
  "pc-model",
  "pc-store",
@@ -2611,12 +2612,22 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "pc-account",
+ "pc-identity",
  "pc-model",
  "pc-transport",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+]
+
+[[package]]
+name = "pc-identity"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "rand 0.9.5",
+ "serde_json",
 ]
 
 [[package]]

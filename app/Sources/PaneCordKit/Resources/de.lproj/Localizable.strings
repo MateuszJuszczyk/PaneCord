@@ -56,6 +56,7 @@
 "settings.about.revisionUnknown" = "%@ · Revision unbekannt";
 "settings.about.modified" = "geändert";
 "settings.about.tagline" = "Ein freier, quelloffener, nativer Discord-Client für macOS.\nGPL-3.0 · keine Telemetrie";
+"settings.about.clientIdentity" = "Von Discord gesehen als %@";
 
 /* Sessions pane: signed-in devices and authorized applications */
 "sessions.tab" = "Sitzungen";

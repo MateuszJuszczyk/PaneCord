@@ -1135,6 +1135,7 @@ private let errorKeys = [
 /// forwarding, polls, pins, forum lists, the stage and the voice panel.
 private let sheetKeys = [
     "common.loadMore",
+    "settings.about.clientIdentity",
 
     "sidebar.permissions.title",
     "sidebar.permissions.inherit",

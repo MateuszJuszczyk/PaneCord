@@ -10,6 +10,7 @@ workspace = true
 [dependencies]
 base64 = "0.22"
 pc-account = { path = "../pc-account" }
+pc-identity = { path = "../pc-identity" }
 pc-model = { path = "../pc-model" }
 pc-transport = { path = "../pc-transport" }
 serde = { version = "1", features = ["derive"] }

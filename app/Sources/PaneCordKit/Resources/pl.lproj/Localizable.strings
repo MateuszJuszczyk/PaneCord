@@ -56,6 +56,7 @@
 "settings.about.revisionUnknown" = "%@ · nieznana wersja";
 "settings.about.modified" = "zmodyfikowana";
 "settings.about.tagline" = "Darmowy, otwartoźródłowy, natywny klient Discorda na macOS.\nGPL-3.0 · bez telemetrii";
+"settings.about.clientIdentity" = "Discord widzi: %@";
 
 /* My Account pane: profile */
 "settings.account.profileSection" = "Profil";

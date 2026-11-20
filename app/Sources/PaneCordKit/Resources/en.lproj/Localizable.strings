@@ -56,6 +56,7 @@
 "settings.about.revisionUnknown" = "%@ · revision unknown";
 "settings.about.modified" = "modified";
 "settings.about.tagline" = "A free, open-source, native macOS Discord client.\nGPL-3.0 · no telemetry";
+"settings.about.clientIdentity" = "Seen by Discord as %@";
 
 /* Sessions pane: signed-in devices and authorized applications */
 "sessions.tab" = "Sessions";

@@ -1377,11 +1377,12 @@ impl PaneClient {
             let poll_refresh = poll_refresh::PollRefresher::new(session_rest.clone(), message_cache.clone(), open_channels.clone(), hub.clone());
             let mut projection_valid = false;
             let (tx, mut rx) = tokio::sync::mpsc::channel(64);
-            // Honest client identity until browser properties are configured by the platform.
+            // The same identity every REST request describes itself with, so one launch
+            // presents one client rather than two.
             let gateway = rt().spawn(pc_gateway::run_with_voice_queue_presence_and_members(
                 ws,
                 token,
-                serde_json::json!({"os":"Mac OS X","browser":"PaneCord","device":"PaneCord"}),
+                pc_identity::Identity::new().properties(),
                 tx,
                 receiver,
                 selection,
@@ -13376,6 +13377,23 @@ mod tests {
         );
         assert_eq!(parse_discord_link(String::new()), None);
     }
+    #[test]
+    fn the_client_identity_is_the_machines_own() {
+        let identity = client_identity();
+        assert_eq!(identity.browser, "PaneCord");
+        assert_eq!(identity.client_version, env!("CARGO_PKG_VERSION"));
+        assert!(!identity.os.is_empty());
+        assert!(!identity.os_arch.is_empty());
+        assert_eq!(
+            identity.system_locale.len(),
+            5,
+            "{}",
+            identity.system_locale
+        );
+        assert_eq!(identity.launch_id.len(), 36, "{}", identity.launch_id);
+        // One launch, one id: the About pane and the Gateway must agree.
+        assert_eq!(client_identity().launch_id, identity.launch_id);
+    }
     #[tokio::test]
     async fn audit_log_filters_reach_the_wire_through_the_bridge() {
         let (client, http) = audit_log_client();
@@ -15588,6 +15606,43 @@ impl From<pc_model::links::LinkTarget> for DiscordLinkView {
 #[uniffi::export]
 pub fn parse_discord_link(url: String) -> Option<DiscordLinkView> {
     pc_model::links::parse_link(&url).map(Into::into)
+}
+
+/// What PaneCord tells Discord about itself, for the About pane. Every field is read from
+/// the machine; none of it is a credential.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ClientIdentityView {
+    /// Discord's spelling of the host operating system.
+    pub os: String,
+    /// The client's own name.
+    pub browser: String,
+    /// PaneCord's version.
+    pub client_version: String,
+    /// Discord's spelling of the host architecture.
+    pub os_arch: String,
+    /// The system locale in `xx-YY` spelling.
+    pub system_locale: String,
+    /// A version-4 UUID, stable for this launch.
+    pub launch_id: String,
+}
+
+impl From<pc_identity::Identity> for ClientIdentityView {
+    fn from(identity: pc_identity::Identity) -> Self {
+        Self {
+            os: identity.os.to_owned(),
+            browser: identity.browser.to_owned(),
+            client_version: identity.client_version.to_owned(),
+            os_arch: identity.os_arch.to_owned(),
+            system_locale: identity.system_locale,
+            launch_id: identity.launch_id,
+        }
+    }
+}
+
+/// The identity this launch presents to Discord.
+#[uniffi::export]
+pub fn client_identity() -> ClientIdentityView {
+    pc_identity::Identity::new().into()
 }
 
 #[uniffi::export]

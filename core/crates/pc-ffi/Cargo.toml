@@ -11,6 +11,7 @@ crate-type = ["staticlib", "lib"]
 pc-account = { path = "../pc-account" }
 pc-auth = { path = "../pc-auth" }
 pc-http = { path = "../pc-http" }
+pc-identity = { path = "../pc-identity" }
 time = { version = "0.3", features = ["parsing"] }
 pc-gateway = { path = "../pc-gateway" }
 pc-voice = { path = "../pc-voice" }

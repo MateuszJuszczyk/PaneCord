@@ -2942,6 +2942,7 @@ pub struct HttpClient {
     rates: Mutex<Rates>,
     restrictions: Mutex<restrictions::Restrictions>,
     cancelled: tokio::sync::watch::Sender<bool>,
+    identity: Arc<pc_identity::Identity>,
 }
 impl HttpClient {
     pub fn new(transport: Arc<dyn Http>, token: String) -> Self {
@@ -2951,7 +2952,18 @@ impl HttpClient {
             rates: Mutex::new(Rates::default()),
             restrictions: Mutex::new(restrictions::Restrictions::default()),
             cancelled: tokio::sync::watch::channel(false).0,
+            identity: Arc::new(pc_identity::Identity::new()),
         }
+    }
+    /// Replaces the identity every request describes itself with. The default is the
+    /// machine's own, so this exists for a caller that wants one launch id shared with the
+    /// Gateway rather than a second one made here.
+    pub fn with_identity(mut self, identity: Arc<pc_identity::Identity>) -> Self {
+        self.identity = identity;
+        self
+    }
+    pub fn identity(&self) -> &pc_identity::Identity {
+        &self.identity
     }
     pub fn cancel(&self) {
         self.cancelled.send_replace(true);
@@ -2970,6 +2982,14 @@ impl HttpClient {
                     HttpHeader {
                         name: "Content-Type".into(),
                         value: "application/json".into(),
+                    },
+                    HttpHeader {
+                        name: "User-Agent".into(),
+                        value: pc_identity::USER_AGENT.into(),
+                    },
+                    HttpHeader {
+                        name: "X-Super-Properties".into(),
+                        value: self.identity.super_properties(),
                     },
                 ],
                 body: Some(b"{}".to_vec()),
@@ -6702,7 +6722,11 @@ impl HttpClient {
                     },
                     HttpHeader {
                         name: "User-Agent".into(),
-                        value: "PaneCord (https://github.com/MateuszJuszczyk/PaneCord, 0.1)".into(),
+                        value: pc_identity::USER_AGENT.into(),
+                    },
+                    HttpHeader {
+                        name: "X-Super-Properties".into(),
+                        value: self.identity.super_properties(),
                     },
                 ],
                 body: body.clone(),
@@ -16934,5 +16958,86 @@ mod protection_tests {
             fake.requests.lock().unwrap().is_empty(),
             "rejected input never reaches the transport"
         );
+    }
+
+    #[tokio::test]
+    async fn every_request_describes_the_client() {
+        let (client, fake) = client(vec![response(
+            200,
+            serde_json::json!({"id":"1","username":"me"}),
+            &[],
+        )]);
+        client.current_user().await.unwrap();
+        let requests = fake.requests.lock().unwrap();
+        let headers = &requests[0].1.headers;
+        let header = |name: &str| {
+            headers
+                .iter()
+                .find(|header| header.name == name)
+                .map(|header| header.value.clone())
+        };
+        assert_eq!(
+            header("User-Agent").as_deref(),
+            Some(pc_identity::USER_AGENT)
+        );
+        let encoded = header("X-Super-Properties").expect("no super properties");
+        use base64::Engine;
+        let decoded = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .expect("not base64");
+        let properties: serde_json::Value = serde_json::from_slice(&decoded).expect("not json");
+        assert_eq!(properties, client.identity().properties());
+        assert_eq!(properties["browser"], "PaneCord");
+    }
+
+    #[tokio::test]
+    async fn a_supplied_identity_replaces_the_machines_own() {
+        let (client, fake) = client(vec![response(
+            200,
+            serde_json::json!({"id":"1","username":"me"}),
+            &[],
+        )]);
+        let identity = pc_identity::Identity {
+            os: "Linux",
+            browser: "PaneCord",
+            device: "PaneCord",
+            client_version: "9.9.9",
+            os_arch: "arm64",
+            system_locale: "de-DE".into(),
+            launch_id: "00000000-0000-4000-8000-000000000000".into(),
+        };
+        let client = client.with_identity(Arc::new(identity.clone()));
+        client.current_user().await.unwrap();
+        let requests = fake.requests.lock().unwrap();
+        let encoded = requests[0]
+            .1
+            .headers
+            .iter()
+            .find(|header| header.name == "X-Super-Properties")
+            .map(|header| header.value.clone())
+            .expect("no super properties");
+        use base64::Engine;
+        let decoded = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .expect("not base64");
+        let properties: serde_json::Value = serde_json::from_slice(&decoded).expect("not json");
+        assert_eq!(properties, identity.properties());
+        assert_eq!(properties["client_version"], "9.9.9");
+        assert_eq!(properties["system_locale"], "de-DE");
+    }
+
+    #[tokio::test]
+    async fn logging_out_describes_the_client_too() {
+        let (client, fake) = client(vec![response(204, serde_json::json!({}), &[])]);
+        client.logout().await;
+        let requests = fake.requests.lock().unwrap();
+        let names: Vec<&str> = requests[0]
+            .1
+            .headers
+            .iter()
+            .map(|header| header.name.as_str())
+            .collect();
+        assert!(names.contains(&"X-Super-Properties"), "{names:?}");
+        assert!(names.contains(&"User-Agent"), "{names:?}");
     }
 }

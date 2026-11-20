@@ -1,3 +1,4 @@
+import PaneCordCore
 import SwiftUI
 
 public struct SettingsView: View {
@@ -96,6 +97,10 @@ private struct AboutPane: View {
                 .foregroundStyle(.secondary)
                 .textSelection(.enabled)
             Text(LocalizedString.string("settings.about.tagline")).multilineTextAlignment(.center).foregroundStyle(.secondary)
+            Text(LocalizedString.string("settings.about.clientIdentity", ClientIdentity(clientIdentity()).machineString))
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+                .textSelection(.enabled)
         }
         .frame(maxWidth: .infinity)
         .frame(height: 260)
