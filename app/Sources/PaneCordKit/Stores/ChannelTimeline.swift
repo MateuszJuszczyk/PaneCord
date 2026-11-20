@@ -98,7 +98,7 @@ public final class ChannelTimeline {
                 .filter { $0.channelID == channelID }
             guard generation == ticket else { return }
             guard !contextMutationsOverflowed else {
-                lastError = "Too many updates arrived while loading context. Retry this message."
+                lastError = LocalizedString.string("timeline.error.tooManyUpdates")
                 return
             }
             let page = response.map { contextMutations[$0.id] ?? $0 }
@@ -109,7 +109,7 @@ public final class ChannelTimeline {
             hasMoreOlder = !page.isEmpty // Around-page size cannot establish the older boundary.
             commit(merged, change: .reload)
             guard messages.contains(where: { $0.id == target && $0.delivery == .sent }) else {
-                lastError = "The message is no longer available in this channel."
+                lastError = LocalizedString.string("timeline.error.messageGone")
                 return
             }
             focus = Focus(id: target, token: UUID())
@@ -300,10 +300,10 @@ public final class ChannelTimeline {
             // so the only local ceiling here is what the shared budget could ever hold.
             guard files.count <= 10,
                   files.allSatisfy({ $0.data.count <= MessageDraft.stagedFileLimit }) else {
-                lastError = "Attachments exceed the local upload limit."; return false
+                lastError = LocalizedString.string("timeline.error.attachmentsTooLarge"); return false
             }
             lease = uploadBudget.reserve(files.reduce(0) { $0 + $1.data.count })
-            guard lease != nil else { lastError = "Pending uploads use the memory budget. Remove or finish an earlier upload and retry."; return false }
+            guard lease != nil else { lastError = LocalizedString.string("timeline.error.uploadBudget"); return false }
         }
         lastError = nil
         localSequence += 1
@@ -523,7 +523,7 @@ public final class ChannelTimeline {
                 contextMutations.removeValue(forKey: id)
                 if id == contextTarget {
                     focus = nil
-                    lastError = "The message is no longer available in this channel."
+                    lastError = LocalizedString.string("timeline.error.messageGone")
                 }
                 if outstandingSnapshots > 0 { deletedDuringSnapshots.insert(id) }
                 if let matches = ids[id], !matches.isEmpty {
@@ -630,7 +630,7 @@ public final class ChannelTimeline {
 
     private func updatedDraftAvailable(message: Message, upload: RetainedUpload?) -> Bool {
         guard message.pendingUploadNames.isEmpty || upload != nil else {
-            lastError = "This upload is no longer retained. Select the files again."; return false
+            lastError = LocalizedString.string("timeline.error.uploadExpired"); return false
         }
         return true
     }

@@ -1642,3 +1642,10 @@
 "announcement.followers.empty" = "Noch kein Kanal folgt diesem.";
 "announcement.followers.remove" = "Entfernen";
 "announcement.followers.removeFor" = "Nicht mehr von %@ folgen";
+
+// MARK: Timeline errors
+"timeline.error.tooManyUpdates" = "Beim Laden des Kontexts kamen zu viele Aktualisierungen an. Wiederhole diese Nachricht.";
+"timeline.error.messageGone" = "Diese Nachricht ist in diesem Kanal nicht mehr verfügbar.";
+"timeline.error.attachmentsTooLarge" = "Die Anhänge überschreiten das lokale Upload-Limit.";
+"timeline.error.uploadBudget" = "Ausstehende Uploads belegen das Speicherbudget. Entferne oder beende einen früheren Upload und versuche es erneut.";
+"timeline.error.uploadExpired" = "Dieser Upload wird nicht mehr vorgehalten. Wähle die Dateien erneut.";

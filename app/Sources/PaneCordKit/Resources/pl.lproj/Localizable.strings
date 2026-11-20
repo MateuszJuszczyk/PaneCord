@@ -1639,3 +1639,10 @@
 "announcement.followers.empty" = "Żaden kanał jeszcze tego nie obserwuje.";
 "announcement.followers.remove" = "Usuń";
 "announcement.followers.removeFor" = "Przestań obserwować z %@";
+
+// MARK: Timeline errors
+"timeline.error.tooManyUpdates" = "Podczas wczytywania kontekstu przyszło zbyt wiele aktualizacji. Ponów tę wiadomość.";
+"timeline.error.messageGone" = "Ta wiadomość nie jest już dostępna w tym kanale.";
+"timeline.error.attachmentsTooLarge" = "Załączniki przekraczają lokalny limit wysyłania.";
+"timeline.error.uploadBudget" = "Oczekujące wysyłki zajmują budżet pamięci. Usuń lub dokończ wcześniejszą wysyłkę i spróbuj ponownie.";
+"timeline.error.uploadExpired" = "Ta wysyłka nie jest już zachowana. Wybierz pliki ponownie.";

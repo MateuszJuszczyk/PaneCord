@@ -1642,3 +1642,10 @@
 "announcement.followers.empty" = "No channel follows this one yet.";
 "announcement.followers.remove" = "Remove";
 "announcement.followers.removeFor" = "Stop following from %@";
+
+// MARK: Timeline errors
+"timeline.error.tooManyUpdates" = "Too many updates arrived while loading context. Retry this message.";
+"timeline.error.messageGone" = "The message is no longer available in this channel.";
+"timeline.error.attachmentsTooLarge" = "Attachments exceed the local upload limit.";
+"timeline.error.uploadBudget" = "Pending uploads use the memory budget. Remove or finish an earlier upload and retry.";
+"timeline.error.uploadExpired" = "This upload is no longer retained. Select the files again.";
