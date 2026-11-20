@@ -1255,6 +1255,8 @@
 "permissions.manageNicknames.explanation" = "Zmieniać pseudonimy innych członków.";
 "permissions.moderateMembers.name" = "Wyciszanie czasowe";
 "permissions.moderateMembers.explanation" = "Wyciszać członków czasowo, blokując im pisanie i reakcje.";
+"permissions.administrator.name" = "Administrator serwera";
+"permissions.administrator.explanation" = "Przyznaje wszystkie uprawnienia naraz. Discord ignoruje je w nadpisaniu kanału, więc ustawia się je tylko na roli.";
 
 /* User profile popover */
 "profile.showFor" = "Pokaż profil %@";

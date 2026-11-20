@@ -935,6 +935,8 @@ private let permissionKeys = [
     "permissions.manageNicknames.explanation",
     "permissions.moderateMembers.name",
     "permissions.moderateMembers.explanation",
+    "permissions.administrator.name",
+    "permissions.administrator.explanation",
 ]
 
 /// Every key the user profile popover uses.

@@ -1274,6 +1274,8 @@
 "permissions.manageNicknames.explanation" = "Change other members' nicknames.";
 "permissions.moderateMembers.name" = "Timeout Members";
 "permissions.moderateMembers.explanation" = "Time members out so they cannot talk or react.";
+"permissions.administrator.name" = "Administrator";
+"permissions.administrator.explanation" = "Grants every permission at once. Discord ignores it in a channel overwrite, so it is set on a role only.";
 
 /* User profile popover */
 "profile.showFor" = "Show profile for %@";

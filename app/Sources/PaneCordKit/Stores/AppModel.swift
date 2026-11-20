@@ -2380,13 +2380,24 @@ public final class AppModel {
     /// The moderation permissions the signed-in member holds in one guild, read from the guild
     /// role bitfield. Channel overwrites are not consulted, for the same reason
     /// `canInviteToSpeak` does not: the app caches no overwrites.
+    ///
+    /// `@everyone` carries the guild id and is not in a member's role list, so it is read from
+    /// the guild's own roles. `ADMINISTRATOR` grants every permission at once, so a member who
+    /// holds it is not asked about the individual bits — reading only the bits would hide every
+    /// moderation control from an administrator.
     public func moderationPermissions(guild: Snowflake) -> ModerationPermissions {
         guard let me = currentUser?.id,
               let member = membersByGuild[guild]?.first(where: { $0.id == me }) else {
             return ModerationPermissions()
         }
+        let everyone = rolesByGuild[guild]?.first { $0.id == guild }
+        let held = member.roles + (everyone.map { [$0] } ?? [])
+        if held.contains(where: { $0.permissions & PermissionFlag.administrator.bit != 0 }) {
+            return ModerationPermissions(canKick: true, canBan: true, canTimeout: true,
+                                         canRename: true)
+        }
         func holds(_ flag: PermissionFlag) -> Bool {
-            member.roles.contains { $0.permissions & flag.bit != 0 }
+            held.contains { $0.permissions & flag.bit != 0 }
         }
         return ModerationPermissions(
             canKick: holds(.kickMembers),

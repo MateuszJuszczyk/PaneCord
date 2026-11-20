@@ -1274,6 +1274,8 @@
 "permissions.manageNicknames.explanation" = "Spitznamen anderer Mitglieder ändern.";
 "permissions.moderateMembers.name" = "Mitglieder stummschalten";
 "permissions.moderateMembers.explanation" = "Mitglieder zeitweise stummschalten, sodass sie weder schreiben noch reagieren können.";
+"permissions.administrator.name" = "Server-Administrator";
+"permissions.administrator.explanation" = "Gewährt alle Berechtigungen auf einmal. Discord ignoriert sie in einer Kanalüberschreibung, daher wird sie nur an einer Rolle gesetzt.";
 
 /* User profile popover */
 "profile.showFor" = "Profil von %@ anzeigen";

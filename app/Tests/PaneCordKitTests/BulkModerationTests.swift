@@ -105,6 +105,43 @@ private func others(_ model: AppModel, _ guild: Snowflake, count: Int = 2) throw
 }
 
 @MainActor
+@Test func anAdministratorHoldsEveryModerationPermission() async throws {
+    let service = MockDiscordClient()
+    let (model, guild) = try await scopedModel(service)
+    // ADMINISTRATOR grants every permission at once, so reading only the named bits
+    // would hide every moderation control from an administrator.
+    #expect(model.moderationPermissions(guild: guild).canModerate == false)
+
+    await service.mockGrantAdministrator(guild: guild)
+    await model.refreshMembers()
+
+    let granted = model.moderationPermissions(guild: guild)
+    #expect(granted.canKick)
+    #expect(granted.canBan)
+    #expect(granted.canTimeout)
+    #expect(granted.canRename)
+}
+
+@MainActor
+@Test func aPermissionGrantedToEveryoneIsInherited() async throws {
+    let service = MockDiscordClient()
+    let guild = try await firstGuild(service)
+    // @everyone carries the guild id and is not in a member's role list, so it has to be
+    // read from the guild's own roles. The grant lands before the role cache is filled,
+    // because `loadRoles` loads once and never refetches.
+    await service.mockGrantEveryone(guild: guild, flag: .kickMembers)
+    let model = AppModel(service: service, persistsAppearance: false)
+    await model.bootstrap()
+    await model.select(scope: .guild(guild))
+    await model.refreshMembers()
+    await model.loadRoles(guild: guild)
+
+    let granted = model.moderationPermissions(guild: guild)
+    #expect(granted.canKick)
+    #expect(!granted.canBan)
+}
+
+@MainActor
 @Test func anUnknownGuildGrantsNothing() async {
     let model = AppModel(service: MockDiscordClient(), persistsAppearance: false)
     #expect(model.moderationPermissions(guild: 999).canModerate == false)

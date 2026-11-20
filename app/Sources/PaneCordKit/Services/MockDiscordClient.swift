@@ -1299,11 +1299,32 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     private var moderationGuilds: Set<Snowflake> = []
     /// Grants the signed-in account kick, ban, timeout and nickname permissions in one guild.
     func mockGrantModeration(guild: Snowflake) { moderationGuilds.insert(guild) }
+    /// Guilds where the signed-in account holds `ADMINISTRATOR`.
+    private var administratorGuilds: Set<Snowflake> = []
+    /// Simulates the guild giving the signed-in member `ADMINISTRATOR`, which grants every
+    /// permission at once without naming any of them.
+    func mockGrantAdministrator(guild: Snowflake) { administratorGuilds.insert(guild) }
+    /// Simulates the guild granting one permission to `@everyone`, so a test can watch the
+    /// signed-in member inherit it without holding a role of their own.
+    func mockGrantEveryone(guild: Snowflake, flag: PermissionFlag) {
+        guard var list = roles(guild: guild) else { return }
+        list = list.map { role in
+            guard role.id == guild else { return role }
+            var role = role
+            role.permissions |= flag.bit
+            return role
+        }
+        roleOverrides[guild] = list
+    }
     /// The world is immutable, so a granted permission is layered on when a member is read.
     private func applyingModeration(_ member: Member, guild: Snowflake) -> Member {
-        guard moderationGuilds.contains(guild), member.id == world.me.id else { return member }
-        let bits = PermissionFlag.kickMembers.bit | PermissionFlag.banMembers.bit
-            | PermissionFlag.moderateMembers.bit | PermissionFlag.manageNicknames.bit
+        guard member.id == world.me.id else { return member }
+        let administrator = administratorGuilds.contains(guild)
+        guard administrator || moderationGuilds.contains(guild) else { return member }
+        let bits = administrator
+            ? PermissionFlag.administrator.bit
+            : PermissionFlag.kickMembers.bit | PermissionFlag.banMembers.bit
+                | PermissionFlag.moderateMembers.bit | PermissionFlag.manageNicknames.bit
         var member = member
         member.roles = member.roles.map { role in
             var role = role
