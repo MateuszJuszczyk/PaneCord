@@ -9,6 +9,7 @@ pub mod invites;
 pub mod poll_actions;
 pub mod privacy_settings;
 pub mod prune;
+pub mod restrictions;
 pub mod screening;
 pub mod thread_actions;
 pub mod upload;
@@ -116,6 +117,10 @@ pub enum Error {
     EmojiFrecencyChanged,
     #[error("emoji frecency settings are unavailable or unsupported")]
     UnsupportedEmojiFrecency,
+    #[error("this person is not accepting messages from you")]
+    NotMessageable,
+    #[error("opening direct messages too fast; wait {retry_after_ms} ms before opening another")]
+    OpeningDmsTooFast { retry_after_ms: u64 },
     #[error("bulk delete needs between 2 and 100 distinct message ids")]
     InvalidBulkDelete,
     #[error("invalid nonce")]
@@ -2935,6 +2940,7 @@ pub struct HttpClient {
     transport: Arc<dyn Http>,
     token: String,
     rates: Mutex<Rates>,
+    restrictions: Mutex<restrictions::Restrictions>,
     cancelled: tokio::sync::watch::Sender<bool>,
 }
 impl HttpClient {
@@ -2943,6 +2949,7 @@ impl HttpClient {
             transport,
             token,
             rates: Mutex::new(Rates::default()),
+            restrictions: Mutex::new(restrictions::Restrictions::default()),
             cancelled: tokio::sync::watch::channel(false).0,
         }
     }
@@ -6655,6 +6662,10 @@ impl HttpClient {
     ) -> Result<T, Error> {
         let route = route_key(method, &path);
         let major = major_resource(&path);
+        self.restrictions
+            .lock()
+            .await
+            .check(method, &path, std::time::Instant::now())?;
         let route_gate = self.rates.lock().await.gate(&route)?;
         for attempt in 0..=3 {
             // Only requests for the same route queue behind one another.
@@ -6768,11 +6779,24 @@ impl HttpClient {
                             || header(&response, "x-ratelimit-global") == Some("true")
                             || header(&response, "x-ratelimit-scope") == Some("global"),
                     },
-                    status => Error::Http {
-                        status,
-                        code,
-                        message,
-                    },
+                    status => {
+                        let retry_after_ms = retry_delay(&response)
+                            .map(|delay| delay.as_millis().min(u128::from(u64::MAX)) as u64);
+                        match self.restrictions.lock().await.rejected(
+                            method,
+                            &path,
+                            code,
+                            retry_after_ms,
+                            std::time::Instant::now(),
+                        ) {
+                            Some(restriction) => restriction,
+                            None => Error::Http {
+                                status,
+                                code,
+                                message,
+                            },
+                        }
+                    }
                 });
             }
             return serde_json::from_slice(if response.body.is_empty() {

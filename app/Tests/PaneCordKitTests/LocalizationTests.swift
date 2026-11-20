@@ -1,4 +1,5 @@
 import Foundation
+import PaneCordCore
 import Testing
 @testable import PaneCordKit
 
@@ -1125,6 +1126,8 @@ private let errorKeys = [
     "error.cancelled",
     "error.network",
     "error.generic",
+    "error.notMessageable",
+    "error.openingDmsTooFast",
 ]
 
 /// Every key the app ships, so a key used without a catalog entry fails here.
@@ -1406,5 +1409,20 @@ struct LocalizationTests {
         #expect(!info.displayString.isEmpty)
         #expect(info.displayString.contains("0.0.1"))
         #expect(!BuildInfo(values: [:]).displayString.isEmpty)
+    }
+
+    /// A documented account restriction reads as its own sentence, not the generic one.
+    @Test func accountRestrictionsReadAsTheirOwnSentences() {
+        let generic = LocalizedString.string("error.generic")
+        let unreachable = ServiceErrorMessage.text(CoreError.NotMessageable)
+        #expect(unreachable == LocalizedString.string("error.notMessageable"))
+        #expect(unreachable != generic)
+
+        let held = ServiceErrorMessage.text(CoreError.OpeningDmsTooFast(retryAfterMs: 120_000))
+        #expect(held == LocalizedString.string("error.openingDmsTooFast", Int64(2)))
+        #expect(held != generic)
+        // A hold shorter than a minute still reads as one, never as zero.
+        #expect(ServiceErrorMessage.text(CoreError.OpeningDmsTooFast(retryAfterMs: 1_000))
+                == LocalizedString.string("error.openingDmsTooFast", Int64(1)))
     }
 }

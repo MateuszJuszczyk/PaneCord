@@ -1445,6 +1445,8 @@
 "error.cancelled" = "Der Vorgang wurde abgebrochen.";
 "error.network" = "Discord konnte nicht erreicht werden. Prüfe deine Verbindung und versuche es erneut.";
 "error.generic" = "Die Daten konnten nicht geladen werden. Versuche es erneut.";
+"error.notMessageable" = "Diese Person nimmt keine Nachrichten von dir an. Es wurde nichts gesendet.";
+"error.openingDmsTooFast" = "Discord meldet, dass du Direktnachrichten zu schnell öffnest. Versuche es in %lld Min. erneut.";
 /* Deep links: a discord:// or discord.com link that names something this account cannot open */
 "deeplink.unavailable" = "Dieser Link zeigt auf einen Kanal, den dieses Konto nicht öffnen kann.";
 "deeplink.dismiss" = "Schließen";

@@ -508,6 +508,10 @@ pub enum CoreError {
     Cancelled,
     #[error("invalid state: {message}")]
     InvalidState { message: String },
+    #[error("this person is not accepting messages from you")]
+    NotMessageable,
+    #[error("opening direct messages too fast")]
+    OpeningDmsTooFast { retry_after_ms: u64 },
     #[error("not implemented")]
     NotImplemented,
 }
@@ -5807,6 +5811,10 @@ fn rest_error(error: pc_http::Error, changes: &pc_store::ChangeHub) -> CoreError
         pc_http::Error::Transport => CoreError::Network {
             message: "Request could not be completed".into(),
         },
+        pc_http::Error::NotMessageable => CoreError::NotMessageable,
+        pc_http::Error::OpeningDmsTooFast { retry_after_ms } => {
+            CoreError::OpeningDmsTooFast { retry_after_ms }
+        }
         other => CoreError::InvalidState {
             message: other.to_string(),
         },
@@ -8861,6 +8869,72 @@ mod tests {
                 Some(429) => assert!(matches!(error, CoreError::RateLimited { .. })),
                 _ => unreachable!(),
             }
+            assert_eq!(http.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+            client.shutdown(false).await;
+        }
+    }
+    /// Answers every request with one fixed body and counts the calls.
+    struct FixedHttp {
+        status: u16,
+        body: &'static [u8],
+        calls: std::sync::atomic::AtomicUsize,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for FixedHttp {
+        async fn send(&self, _: HttpRequest) -> Result<HttpResponse, TransportError> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(HttpResponse {
+                status: self.status,
+                headers: vec![],
+                body: self.body.to_vec(),
+            })
+        }
+    }
+    #[tokio::test]
+    async fn documented_restrictions_reach_the_bridge_as_their_own_errors() {
+        for (body, opening) in [
+            (
+                &br#"{"message":"fixture-token","code":40003,"retry_after":120.0}"#[..],
+                true,
+            ),
+            (&br#"{"message":"fixture-token","code":50007}"#[..], false),
+        ] {
+            let http = Arc::new(FixedHttp {
+                status: 403,
+                body,
+                calls: Default::default(),
+            });
+            let client = PaneClient::new(
+                ClientConfig {
+                    locale: "en".into(),
+                    cache_dir: "".into(),
+                },
+                http.clone(),
+                Arc::new(Ws),
+            );
+            *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+                client.http.clone(),
+                "fixture-token".into(),
+            )));
+            client
+                .account
+                .apply_ready(serde_json::json!({"user":{"id":"1","username":"me"}}))
+                .unwrap();
+            let error = match client.open_dm(2).await {
+                Err(error) => error,
+                Ok(_) => panic!("a documented restriction must not open a conversation"),
+            };
+            if opening {
+                assert!(matches!(
+                    error,
+                    CoreError::OpeningDmsTooFast {
+                        retry_after_ms: 120_000
+                    }
+                ));
+            } else {
+                assert!(matches!(error, CoreError::NotMessageable));
+            }
+            assert!(!format!("{error:?} {error}").contains("fixture-token"));
             assert_eq!(http.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
             client.shutdown(false).await;
         }

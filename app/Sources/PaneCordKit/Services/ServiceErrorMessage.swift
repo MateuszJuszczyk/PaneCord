@@ -12,6 +12,10 @@ enum ServiceErrorMessage {
             return LocalizedString.string("error.rateLimited", Int64(max(1, milliseconds / 1000)))
         case CoreError.Cancelled: return LocalizedString.string("error.cancelled")
         case CoreError.Network: return LocalizedString.string("error.network")
+        case CoreError.NotMessageable: return LocalizedString.string("error.notMessageable")
+        case CoreError.OpeningDmsTooFast(let milliseconds):
+            let minutes = Int64(max(1, milliseconds / 60_000))
+            return LocalizedString.string("error.openingDmsTooFast", minutes)
         default: return LocalizedString.string("error.generic")
         }
     }

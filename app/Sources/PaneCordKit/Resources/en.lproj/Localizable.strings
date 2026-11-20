@@ -1445,6 +1445,8 @@
 "error.cancelled" = "The operation was cancelled.";
 "error.network" = "Could not reach Discord. Check your connection and try again.";
 "error.generic" = "Could not load the data. Try again.";
+"error.notMessageable" = "This person is not accepting messages from you. Nothing was sent.";
+"error.openingDmsTooFast" = "Discord says you are opening direct messages too fast. Try again in %lld min.";
 /* Deep links: a discord:// or discord.com link that names something this account cannot open */
 "deeplink.unavailable" = "That link points to a channel this account cannot open.";
 "deeplink.dismiss" = "Dismiss";
