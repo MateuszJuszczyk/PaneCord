@@ -469,16 +469,34 @@ impl VideoReceiver {
         self.complete(pending.timestamp, pending.data);
         true
     }
-    /// Queue one completed frame, dropping the oldest when the queue is full.
+    /// Queue one completed frame in timestamp order, dropping the oldest when the
+    /// queue is full. RTP timestamps wrap, so the comparison is the signed
+    /// difference rather than the raw value. A frame whose timestamp is already
+    /// queued is a duplicate and is dropped: one timestamp is one picture.
     fn complete(&mut self, timestamp: u32, data: Vec<u8>) {
+        if self
+            .frames
+            .iter()
+            .any(|queued| queued.timestamp == timestamp)
+        {
+            return;
+        }
         if self.frames.len() == MAX_QUEUED_FRAMES {
             self.frames.pop_front();
         }
-        self.frames.push_back(VideoFrame {
-            ssrc: self.ssrc,
-            timestamp,
-            data,
-        });
+        let at = self
+            .frames
+            .iter()
+            .position(|queued| queued.timestamp.wrapping_sub(timestamp) as i32 > 0)
+            .unwrap_or(self.frames.len());
+        self.frames.insert(
+            at,
+            VideoFrame {
+                ssrc: self.ssrc,
+                timestamp,
+                data,
+            },
+        );
     }
 }
 
@@ -1001,6 +1019,53 @@ mod tests {
         );
         assert!(receiver.drain().is_empty());
     }
+    #[test]
+    fn completed_frames_are_queued_in_timestamp_order() {
+        let mut receiver = video_receiver();
+        // Three single-packet frames whose timestamps arrive out of order.
+        for timestamp in [9_000u32, 3_000, 6_000] {
+            receiver.complete(timestamp, vec![timestamp as u8]);
+        }
+        let drained: Vec<u32> = receiver.drain().iter().map(|f| f.timestamp).collect();
+        assert_eq!(drained, vec![3_000, 6_000, 9_000]);
+    }
+
+    #[test]
+    fn a_wrapping_timestamp_still_orders_after_the_one_before_it() {
+        let mut receiver = video_receiver();
+        // The clock wraps between the two frames, so a raw comparison would put
+        // the later frame first.
+        receiver.complete(u32::MAX - 1_000, vec![1]);
+        receiver.complete(2_000, vec![2]);
+        let drained: Vec<u32> = receiver.drain().iter().map(|f| f.timestamp).collect();
+        assert_eq!(drained, vec![u32::MAX - 1_000, 2_000]);
+    }
+
+    #[test]
+    fn a_second_frame_for_the_same_timestamp_is_dropped() {
+        let mut receiver = video_receiver();
+        receiver.complete(3_000, vec![1, 2, 3]);
+        receiver.complete(3_000, vec![9, 9, 9]);
+        let drained = receiver.drain();
+        assert_eq!(drained.len(), 1);
+        assert_eq!(drained[0].data, vec![1, 2, 3], "the first copy wins");
+    }
+
+    #[test]
+    fn the_queue_ceiling_drops_the_earliest_frame() {
+        let mut receiver = video_receiver();
+        for index in 0..=MAX_QUEUED_FRAMES {
+            receiver.complete(index as u32 * 3_000, vec![index as u8]);
+        }
+        let drained = receiver.drain();
+        assert_eq!(drained.len(), MAX_QUEUED_FRAMES);
+        assert_eq!(drained[0].timestamp, 3_000, "the first frame was dropped");
+        assert_eq!(
+            drained[MAX_QUEUED_FRAMES - 1].timestamp,
+            MAX_QUEUED_FRAMES as u32 * 3_000
+        );
+    }
+
     #[test]
     fn fragmented_frame_reassembles_to_the_original_bytes() {
         let mut owner = owner();

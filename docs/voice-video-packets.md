@@ -42,6 +42,8 @@ Every receive bound is a ceiling and exceeding one drops the frame, never trunca
 
 `drain()` takes every frame completed since the last call and empties the queue. Each frame is returned once, with the SSRC and the RTP timestamp every packet of it carried.
 
+Completed frames are queued in timestamp order, not arrival order, so a frame that arrives after a later one is still handed out in the order it was captured. The comparison is the signed difference of the two timestamps rather than the raw values, so a clock that wraps does not put the later frame first. A second frame for a timestamp already queued is dropped and the first copy wins, because one timestamp is one picture. There is no hold-back deadline: a frame that arrives after its successors were already drained is still late, and the queue ceiling still drops the earliest frame when it is full.
+
 `driver::receive_video(socket, receiver, now, buffer)` is the socket seam: it reads one datagram, drops it when `is_video` says it is not ours, and otherwise feeds it to the receiver. It returns whether a frame completed. A datagram that was ours but failed to decrypt or parse is `DriverError::Video`, so a caller can log it and keep reading; a foreign datagram is `Ok(false)` and is not an error.
 
 ## The FFI seam

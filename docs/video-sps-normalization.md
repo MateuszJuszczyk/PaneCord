@@ -74,9 +74,10 @@ encrypted or sent, so the sequence and timestamp do not advance.
   whole Annex-B access unit, but `packetize` would treat such a frame as a single
   NAL unit and produce a stream a receiver cannot depacketize. Splitting an access
   unit into NAL units is the caller's job and is not implemented.
-- **No receive-side reordering.** `VideoReceiver` queues completed frames in arrival
-  order; there is no timestamp-ordered release, no NACK, no retransmission window
-  and no transport feedback.
+- **No receive-side hold-back.** `VideoReceiver` queues completed frames in
+  timestamp order, but it releases them on `drain` rather than waiting a deadline
+  for a missing earlier frame. There is no NACK, no retransmission window and no
+  transport feedback.
 - **No AV1 or H.265.** Only H.264 single NAL unit packets and FU-A fragmentation.
 - **Nothing verified against a real encoder or decoder.** The fixtures are built
   field by field by a test bit writer, not captured from VideoToolbox, and no
