@@ -8,6 +8,8 @@ enum VoiceParticipantAnnouncement {
         if participant.speakingSoundboard { parts.append("playing a soundboard sound") }
         if participant.cameraOn { parts.append("camera on") }
         if participant.streaming { parts.append("screen sharing") }
+        if let viewers = participant.streamViewers { parts.append("\(viewers) watching") }
+        if participant.streamPaused { parts.append("stream paused") }
         if participant.suppressed { parts.append("suppressed") }
         if participant.muted { parts.append("server muted") }
         if participant.deafened { parts.append("server deafened") }
@@ -288,6 +290,14 @@ private struct VoiceParticipantRow: View {
                 flag("music.note", "Playing a soundboard sound", accent: true)
             }
             if participant.streaming { flag("rectangle.dashed.badge.record", "Screen sharing") }
+            if let viewers = participant.streamViewers {
+                Text(LocalizedString.string("voice.streamViewers", Int(viewers)))
+                    .font(.system(size: 10)).monospacedDigit().foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+            if participant.streamPaused {
+                flag("pause.circle", LocalizedString.string("voice.streamPaused"))
+            }
             if participant.cameraOn { flag("video.fill", "Camera on") }
             if participant.suppressed { flag("speaker.zzz.fill", "Suppressed") }
             if participant.muted { flag("mic.slash.fill", "Server muted") }

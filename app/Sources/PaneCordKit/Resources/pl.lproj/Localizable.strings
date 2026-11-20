@@ -153,6 +153,8 @@
 "voice.region" = "Region serwera: %@";
 "voice.callDuration" = "Czas trwania rozmowy: %@";
 "voice.regionUnknown" = "Region serwera nieznany";
+"voice.streamViewers" = "%lld ogląda";
+"voice.streamPaused" = "Transmisja wstrzymana";
 
 /* Chat: shared controls */
 "chat.common.cancel" = "Anuluj";

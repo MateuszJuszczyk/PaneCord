@@ -1419,6 +1419,18 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
             return participant
         }
     }
+    /// Simulates the gateway reporting a stream's viewer count or pause, so a test can watch
+    /// the participant row change without a live stream.
+    func mockSetStreamViewers(channel: Snowflake, user: Snowflake, viewers: UInt64?, paused: Bool = false) {
+        voiceOccupancy[channel] = occupancy(channel).map { participant in
+            guard participant.user == user else { return participant }
+            var participant = participant
+            participant.streaming = true
+            participant.streamViewers = viewers
+            participant.streamPaused = paused
+            return participant
+        }
+    }
     /// Video frames the mock was asked to send, so a test can watch the send path without a
     /// camera or a transport.
     private var sentVideoFrames: [Data] = []

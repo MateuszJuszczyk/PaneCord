@@ -169,6 +169,8 @@
 "voice.region" = "Region: %@";
 "voice.callDuration" = "Call duration: %@";
 "voice.regionUnknown" = "Region unknown";
+"voice.streamViewers" = "%lld watching";
+"voice.streamPaused" = "Stream paused";
 
 /* Chat: shared controls */
 "chat.common.cancel" = "Cancel";

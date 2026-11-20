@@ -147,11 +147,89 @@ private actor RosterVoiceService: VoiceClientService {
                            requestToSpeak: nil, speaking: false, speakingSoundboard: false,
                            selfVideo: false, selfStream: stream)
         }
+        func stream(_ user: UInt64, viewers: UInt64?, paused: Bool?) -> StreamView {
+            StreamView(streamKey: "guild:1:7:\(user)", guildId: 1, channelId: 7, userId: user,
+                       viewerCount: viewers, paused: paused)
+        }
         let participants = CoreDiscordClient.voiceParticipants(
             [view(1, stream: false), view(2, stream: false), view(3, stream: true)],
-            streaming: [1])
+            streams: [stream(1, viewers: 4, paused: nil)])
         #expect(participants.map(\.streaming) == [true, false, true])
         #expect(participants.allSatisfy { !$0.cameraOn })
+        // The count reaches the participant the stream names, and only that one.
+        #expect(participants.map(\.streamViewers) == [4, nil, nil])
+        #expect(participants.allSatisfy { !$0.streamPaused })
+    }
+
+    @Test func aStreamWithoutACountLeavesTheCountUnknownRatherThanZero() {
+        func view(_ user: UInt64) -> VoiceStateView {
+            VoiceStateView(userId: user, channelId: 7, guildId: nil, sessionId: "session",
+                           mute: nil, deaf: nil, selfMute: nil, selfDeaf: nil, suppress: nil,
+                           requestToSpeak: nil, speaking: false, speakingSoundboard: false,
+                           selfVideo: false, selfStream: false)
+        }
+        let participants = CoreDiscordClient.voiceParticipants(
+            [view(1)],
+            streams: [StreamView(streamKey: "guild:1:7:1", guildId: 1, channelId: 7, userId: 1,
+                                 viewerCount: nil, paused: nil)])
+        #expect(participants[0].streaming)
+        #expect(participants[0].streamViewers == nil)
+        #expect(!participants[0].streamPaused)
+    }
+
+    @Test func aPausedStreamIsReportedOnTheParticipant() {
+        func view(_ user: UInt64) -> VoiceStateView {
+            VoiceStateView(userId: user, channelId: 7, guildId: nil, sessionId: "session",
+                           mute: nil, deaf: nil, selfMute: nil, selfDeaf: nil, suppress: nil,
+                           requestToSpeak: nil, speaking: false, speakingSoundboard: false,
+                           selfVideo: false, selfStream: false)
+        }
+        let participants = CoreDiscordClient.voiceParticipants(
+            [view(1)],
+            streams: [StreamView(streamKey: "guild:1:7:1", guildId: 1, channelId: 7, userId: 1,
+                                 viewerCount: 2, paused: true)])
+        #expect(participants[0].streamPaused)
+        #expect(participants[0].streamViewers == 2)
+    }
+
+    @Test func aStreamWithNoUserMarksNobody() {
+        func view(_ user: UInt64) -> VoiceStateView {
+            VoiceStateView(userId: user, channelId: 7, guildId: nil, sessionId: "session",
+                           mute: nil, deaf: nil, selfMute: nil, selfDeaf: nil, suppress: nil,
+                           requestToSpeak: nil, speaking: false, speakingSoundboard: false,
+                           selfVideo: false, selfStream: false)
+        }
+        let participants = CoreDiscordClient.voiceParticipants(
+            [view(1)],
+            streams: [StreamView(streamKey: "guild:1:7", guildId: 1, channelId: 7, userId: nil,
+                                 viewerCount: 9, paused: false)])
+        #expect(participants.allSatisfy { !$0.streaming })
+        #expect(participants.allSatisfy { $0.streamViewers == nil })
+    }
+
+    @Test func theMockReportsASeededViewerCount() async throws {
+        let mock = MockDiscordClient()
+        guard let target = try await voiceChannel(mock) else { Issue.record("mock account has no voice channel"); return }
+        let seeded = try await mock.voiceParticipants(guild: target.guild, channel: target.channel)
+        let sharer = try #require(seeded.first { $0.streaming })
+        #expect(sharer.streamViewers == nil)
+
+        await mock.mockSetStreamViewers(channel: target.channel, user: sharer.user,
+                                        viewers: 12, paused: true)
+        let updated = try await mock.voiceParticipants(guild: target.guild, channel: target.channel)
+        let row = try #require(updated.first { $0.user == sharer.user })
+        #expect(row.streaming)
+        #expect(row.streamViewers == 12)
+        #expect(row.streamPaused)
+    }
+
+    @Test func theAnnouncementNamesTheViewerCountAndThePause() {
+        let watching = VoiceParticipant(user: 1, streaming: true, streamViewers: 3)
+        #expect(VoiceParticipantAnnouncement.text(name: "Ada", participant: watching)
+                == "Ada, screen sharing, 3 watching")
+        let paused = VoiceParticipant(user: 2, streaming: true, streamViewers: 0, streamPaused: true)
+        #expect(VoiceParticipantAnnouncement.text(name: "Bo", participant: paused)
+                == "Bo, screen sharing, 0 watching, stream paused")
     }
 
     @Test func announcementNamesTheCameraAndTheScreenShare() {

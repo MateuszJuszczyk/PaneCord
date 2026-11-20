@@ -1143,6 +1143,11 @@ pub struct StreamView {
     pub guild_id: Option<u64>,
     pub channel_id: Option<u64>,
     pub user_id: Option<u64>,
+    /// How many people are watching, as the last stream update reported. Absent means
+    /// Discord has not said, which is not the same as nobody watching.
+    pub viewer_count: Option<u64>,
+    /// True while the sharer paused the stream. Absent means Discord has not said.
+    pub paused: Option<bool>,
 }
 fn project_stream(stream: &pc_account::Stream) -> StreamView {
     StreamView {
@@ -1150,6 +1155,8 @@ fn project_stream(stream: &pc_account::Stream) -> StreamView {
         guild_id: stream.guild_id.as_deref().and_then(|id| id.parse().ok()),
         channel_id: stream.channel_id.as_deref().and_then(|id| id.parse().ok()),
         user_id: stream.user_id.as_deref().and_then(|id| id.parse().ok()),
+        viewer_count: stream.viewer_count,
+        paused: stream.paused,
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
@@ -1516,6 +1523,7 @@ impl PaneClient {
                                     | "THREAD_MEMBERS_UPDATE"
                                     | "THREAD_MEMBER_UPDATE"
                                     | "THREAD_MEMBER_LIST_UPDATE"
+                                    | "STREAM_UPDATE"
                             ) || (kind == "MESSAGE_CREATE"
                                 && payload
                                     .d
@@ -7048,6 +7056,14 @@ fn channel_change_guild(
         | "CHANNEL_INFO" => id("guild_id")
             .map(str::to_owned)
             .or_else(|| account.channel_guild(id("id")?))?
+            .parse()
+            .ok(),
+        // A stream update names only the stream key, so the guild comes from the stream the
+        // create already recorded.
+        "STREAM_UPDATE" => account
+            .stream(id("stream_key")?)?
+            .guild_id
+            .as_deref()?
             .parse()
             .ok(),
         "MESSAGE_CREATE" => id("guild_id")?.parse().ok(),

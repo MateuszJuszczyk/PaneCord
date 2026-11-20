@@ -1111,8 +1111,8 @@ extension CoreDiscordClient {
         guard guild != 0, channel != 0 else { throw DiscordServiceError.unknownChannel }
         // A private call does not set `self_stream` on its participants, so a live stream is
         // the only signal that someone there is sharing their screen.
-        let streaming = Set(client.channelStreams(channel: channel).compactMap(\.userId))
-        return Self.voiceParticipants(client.voiceStates(guild: guild, channel: channel), streaming: streaming)
+        return Self.voiceParticipants(client.voiceStates(guild: guild, channel: channel),
+                                      streams: client.channelStreams(channel: channel))
     }
     public func threadRoster(thread: Snowflake) async -> ThreadRoster? {
         guard thread != 0, let view = client.threadRoster(thread: thread) else { return nil }
@@ -1124,10 +1124,20 @@ extension CoreDiscordClient {
                                              flags: $0.flags)
                             })
     }
-    nonisolated static func voiceParticipants(_ views: [VoiceStateView], streaming: Set<Snowflake>) -> [VoiceParticipant] {
-        views.map { view in
+    nonisolated static func voiceParticipants(_ views: [VoiceStateView], streams: [StreamView]) -> [VoiceParticipant] {
+        // A member can only share one screen at a time, so the last stream for a user wins.
+        var byUser: [Snowflake: StreamView] = [:]
+        for stream in streams {
+            guard let user = stream.userId else { continue }
+            byUser[user] = stream
+        }
+        return views.map { view in
             var participant = voiceParticipant(view)
-            participant.streaming = participant.streaming || streaming.contains(view.userId)
+            if let stream = byUser[view.userId] {
+                participant.streaming = true
+                participant.streamViewers = stream.viewerCount
+                participant.streamPaused = stream.paused ?? false
+            }
             return participant
         }
     }

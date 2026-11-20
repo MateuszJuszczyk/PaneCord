@@ -725,6 +725,11 @@ pub struct Stream {
     pub guild_id: Option<String>,
     pub channel_id: Option<String>,
     pub user_id: Option<String>,
+    /// How many people are watching, as `STREAM_UPDATE` last reported. Absent means Discord
+    /// has not said, which is not the same as nobody watching.
+    pub viewer_count: Option<u64>,
+    /// True while the sharer paused the stream. Absent means Discord has not said.
+    pub paused: Option<bool>,
 }
 /// One live direct-message call. A guild voice channel is described by its voice states
 /// alone; a private call is announced by its own event, which is the only place the ringing
@@ -1822,6 +1827,21 @@ fn stream_lifecycle(s: &mut AccountSnapshot, v: &Value, started: bool) {
     optional(&mut entry.guild_id, v, "guild_id", string);
     optional(&mut entry.channel_id, v, "channel_id", string);
     optional(&mut entry.user_id, v, "user_id", string);
+    optional(&mut entry.viewer_count, v, "viewer_count", Value::as_u64);
+    optional(&mut entry.paused, v, "paused", Value::as_bool);
+}
+
+/// A live stream's viewer count or pause state changed. The create carries the identity, so
+/// an update for a key this client never saw is ignored rather than inventing a stream.
+fn stream_update(s: &mut AccountSnapshot, v: &Value) {
+    let Some(key) = field(v, "stream_key") else {
+        return;
+    };
+    let Some(entry) = s.streams.get_mut(&key) else {
+        return;
+    };
+    optional(&mut entry.viewer_count, v, "viewer_count", Value::as_u64);
+    optional(&mut entry.paused, v, "paused", Value::as_bool);
 }
 
 /// A direct-message call started, changed or ended. The payload carries the participants as
@@ -2565,6 +2585,7 @@ impl AccountState {
             "THREAD_MEMBER_LIST_UPDATE" => thread_member_list_update(&mut s, &v),
             "STREAM_CREATE" => stream_lifecycle(&mut s, &v, true),
             "STREAM_DELETE" => stream_lifecycle(&mut s, &v, false),
+            "STREAM_UPDATE" => stream_update(&mut s, &v),
             "VOICE_CHANNEL_START_TIME_UPDATE" => voice_start_time(&mut s, &v),
             "CHANNEL_INFO" => channel_info(&mut s, &v),
             "CALL_CREATE" | "CALL_UPDATE" => call_lifecycle(&mut s, &v, false),
@@ -2673,6 +2694,15 @@ impl AccountState {
             .expect("account lock poisoned")
             .thread_rosters
             .get(thread_id)
+            .cloned()
+    }
+    /// One live stream by its key, or nil when this client never saw it start.
+    pub fn stream(&self, stream_key: &str) -> Option<Stream> {
+        self.inner
+            .read()
+            .expect("account lock poisoned")
+            .streams
+            .get(stream_key)
             .cloned()
     }
     pub fn call(&self, channel_id: &str) -> Option<Call> {
@@ -4676,6 +4706,58 @@ mod channel_projection_tests {
         s.apply_dispatch("STREAM_DELETE", json!({"stream_key":"guild:g:c:7"}))
             .unwrap();
         assert!(s.channel_streams("c").is_empty());
+    }
+
+    #[test]
+    fn a_stream_update_records_the_viewer_count_and_the_pause() {
+        let s = AccountState::default();
+        s.apply_ready(
+            json!({"user":{"id":"me"},"guilds":[{"id":"g","channels":[{"id":"c","type":2}]}]}),
+        )
+        .unwrap();
+        s.apply_dispatch(
+            "STREAM_CREATE",
+            json!({"stream_key":"guild:g:c:7","guild_id":"g","channel_id":"c","user_id":"7"}),
+        )
+        .unwrap();
+        // A create carries no count, so the absence is not read as zero viewers.
+        assert_eq!(s.channel_streams("c")[0].viewer_count, None);
+        assert_eq!(s.channel_streams("c")[0].paused, None);
+        s.apply_dispatch(
+            "STREAM_UPDATE",
+            json!({"stream_key":"guild:g:c:7","viewer_count":4,"paused":true}),
+        )
+        .unwrap();
+        let stream = &s.channel_streams("c")[0];
+        assert_eq!(stream.viewer_count, Some(4));
+        assert_eq!(stream.paused, Some(true));
+        // An update that names only one field leaves the other alone.
+        s.apply_dispatch(
+            "STREAM_UPDATE",
+            json!({"stream_key":"guild:g:c:7","viewer_count":5}),
+        )
+        .unwrap();
+        let stream = &s.channel_streams("c")[0];
+        assert_eq!(stream.viewer_count, Some(5));
+        assert_eq!(stream.paused, Some(true));
+        // The identity came from the create, so the guild is still known.
+        assert_eq!(stream.guild_id.as_deref(), Some("g"));
+    }
+
+    #[test]
+    fn a_stream_update_for_an_unknown_key_invents_nothing() {
+        let s = AccountState::default();
+        s.apply_ready(
+            json!({"user":{"id":"me"},"guilds":[{"id":"g","channels":[{"id":"c","type":2}]}]}),
+        )
+        .unwrap();
+        s.apply_dispatch(
+            "STREAM_UPDATE",
+            json!({"stream_key":"guild:g:c:7","viewer_count":4}),
+        )
+        .unwrap();
+        assert!(s.channel_streams("c").is_empty());
+        assert!(s.stream("guild:g:c:7").is_none());
     }
 
     #[test]

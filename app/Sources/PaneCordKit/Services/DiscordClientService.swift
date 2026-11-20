@@ -391,17 +391,24 @@ public struct VoiceParticipant: Identifiable, Equatable, Sendable {
     public var cameraOn: Bool
     /// Whether the member is screen sharing. The flag is a presence signal; no video is received.
     public var streaming: Bool
+    /// How many people are watching the member's stream, as the last stream update reported.
+    /// Absent means Discord has not said, which is not the same as nobody watching.
+    public var streamViewers: UInt64?
+    /// Whether the sharer paused the stream. False also covers "Discord has not said".
+    public var streamPaused: Bool
     public var id: Snowflake { user }
     public init(user: Snowflake, muted: Bool = false, deafened: Bool = false,
                 selfMuted: Bool = false, selfDeafened: Bool = false, suppressed: Bool = false,
                 requestedToSpeak: Bool = false,
                 speaking: Bool = false, speakingSoundboard: Bool = false,
-                cameraOn: Bool = false, streaming: Bool = false) {
+                cameraOn: Bool = false, streaming: Bool = false,
+                streamViewers: UInt64? = nil, streamPaused: Bool = false) {
         self.user = user; self.muted = muted; self.deafened = deafened
         self.selfMuted = selfMuted; self.selfDeafened = selfDeafened; self.suppressed = suppressed
         self.requestedToSpeak = requestedToSpeak
         self.speaking = speaking; self.speakingSoundboard = speakingSoundboard
         self.cameraOn = cameraOn; self.streaming = streaming
+        self.streamViewers = streamViewers; self.streamPaused = streamPaused
     }
 }
 
