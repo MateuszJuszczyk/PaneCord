@@ -1724,6 +1724,13 @@
 "sidebar.dm.callIncoming" = "Incoming call";
 "sidebar.dm.callActive" = "Call in progress";
 "sidebar.dm.callUnavailable" = "Call unavailable";
+"server.create.title" = "Create a Server";
+"server.create.hint" = "Give your server a name. You can add channels and invite people once it exists.";
+"server.create.namePlaceholder" = "Server name";
+"server.create.submit" = "Create";
+"server.create.creating" = "Creating…";
+"server.create.cancel" = "Cancel";
+"server.create.open" = "Create a Server";
 "voice.effect.send" = "Send an emoji burst";
 "voice.effect.sentBy" = "%@ sent %@";
 "call.answer" = "Answer";

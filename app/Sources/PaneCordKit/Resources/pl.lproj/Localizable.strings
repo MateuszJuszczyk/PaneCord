@@ -1721,6 +1721,13 @@
 "sidebar.dm.callIncoming" = "Połączenie przychodzące";
 "sidebar.dm.callActive" = "Połączenie w toku";
 "sidebar.dm.callUnavailable" = "Połączenie niedostępne";
+"server.create.title" = "Utwórz serwer";
+"server.create.hint" = "Nadaj serwerowi nazwę. Kanały dodasz i ludzi zaprosisz, gdy już powstanie.";
+"server.create.namePlaceholder" = "Nazwa serwera";
+"server.create.submit" = "Utwórz";
+"server.create.creating" = "Tworzenie…";
+"server.create.cancel" = "Anuluj";
+"server.create.open" = "Utwórz serwer";
 "voice.effect.send" = "Wyślij wybuch emoji";
 "voice.effect.sentBy" = "%@ wysłał %@";
 "call.answer" = "Odbierz";

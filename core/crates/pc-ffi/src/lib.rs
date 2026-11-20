@@ -4170,6 +4170,19 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// Create a guild from scratch. Returns the new guild's id; the guild itself arrives
+    /// through the gateway, so nothing is projected here.
+    pub async fn create_guild(&self, name: String, icon: Option<String>) -> Result<u64, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.create_guild(&name, icon.as_deref())
+                .await
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     /// Read the stage instance of one stage channel, if it is live.
     pub async fn stage_instance(
         &self,
@@ -15337,6 +15350,44 @@ mod tests {
             "https://discord.com/api/v9/guilds/5/templates"
         );
         assert_eq!(requests[0].body, None);
+    }
+    #[tokio::test]
+    async fn create_guild_posts_the_blank_template_and_returns_the_new_id() {
+        let (client, http) = template_client();
+        assert_eq!(
+            client
+                .create_guild("New".into(), Some("data:image/png;base64,AAA".into()))
+                .await
+                .unwrap(),
+            99
+        );
+        assert!(matches!(
+            client.create_guild("a".into(), None).await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        assert!(matches!(
+            client
+                .create_guild("New".into(), Some("not-a-data-uri".into()))
+                .await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(
+            requests.len(),
+            1,
+            "rejected input never reaches the transport"
+        );
+        assert_eq!(requests[0].method, "POST");
+        assert_eq!(requests[0].url, "https://discord.com/api/v9/guilds");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[0].body.as_ref().unwrap())
+                .unwrap(),
+            serde_json::json!({
+                "name":"New","icon":"data:image/png;base64,AAA",
+                "system_channel_id":null,"channels":[],
+                "guild_template_code": pc_http::BLANK_GUILD_TEMPLATE
+            })
+        );
     }
     #[tokio::test]
     async fn create_guild_from_template_posts_the_body_and_returns_the_new_id() {

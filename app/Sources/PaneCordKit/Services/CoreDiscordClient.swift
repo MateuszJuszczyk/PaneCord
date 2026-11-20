@@ -1857,6 +1857,12 @@ extension CoreDiscordClient {
         guard !code.isEmpty, !name.isEmpty else { throw DiscordServiceError.unknownChannel }
         return try await client.createGuildFromTemplate(code: code, name: name, icon: icon)
     }
+    public func createGuild(name: String, icon: String?) async throws -> Snowflake {
+        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw DiscordServiceError.unknownChannel
+        }
+        return try await client.createGuild(name: name, icon: icon)
+    }
     public func guildSettings(guild: Snowflake) async -> GuildSettings? {
         client.guildSettings(guild: guild).map(Self.guildSettings)
     }

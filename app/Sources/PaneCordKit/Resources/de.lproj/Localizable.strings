@@ -1724,6 +1724,13 @@
 "sidebar.dm.callIncoming" = "Eingehender Anruf";
 "sidebar.dm.callActive" = "Anruf läuft";
 "sidebar.dm.callUnavailable" = "Anruf nicht verfügbar";
+"server.create.title" = "Server erstellen";
+"server.create.hint" = "Gib deinem Server einen Namen. Kanäle und Einladungen kommen danach.";
+"server.create.namePlaceholder" = "Servername";
+"server.create.submit" = "Erstellen";
+"server.create.creating" = "Wird erstellt…";
+"server.create.cancel" = "Abbrechen";
+"server.create.open" = "Server erstellen";
 "voice.effect.send" = "Emoji-Explosion senden";
 "voice.effect.sentBy" = "%@ hat %@ gesendet";
 "call.answer" = "Annehmen";

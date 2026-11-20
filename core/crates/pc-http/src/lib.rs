@@ -1710,6 +1710,10 @@ fn command_index_entries(
 /// Longest voice channel status Discord accepts, in characters.
 pub const MAX_VOICE_STATUS: usize = 500;
 
+/// The template code Discord's own client sends when it creates a blank server. The route
+/// refuses a creation that names no template, so this is not optional.
+pub const BLANK_GUILD_TEMPLATE: &str = "2TffvPucqHkN";
+
 /// Longest emoji name a voice channel effect may carry, in characters. Discord's own names
 /// are far shorter; the bound only stops a broken caller from sending a whole message.
 pub const MAX_VOICE_EFFECT_EMOJI: usize = 64;
@@ -4327,6 +4331,41 @@ impl HttpClient {
             .request("GET", format!("/guilds/templates/{code}"), None)
             .await?;
         Ok(template.into())
+    }
+
+    /// Create a guild from scratch. Returns the new guild's id.
+    ///
+    /// The route is the same one the template flow uses, so it carries the template code
+    /// Discord's own client sends for a blank server: without it the request is refused.
+    /// A guild name is 2 to 100 characters, one more than a channel name allows.
+    pub async fn create_guild(&self, name: &str, icon: Option<&str>) -> Result<u64, Error> {
+        let name = name.trim();
+        if !(2..=100).contains(&name.chars().count()) || name.chars().any(char::is_control) {
+            return Err(Error::InvalidName);
+        }
+        let mut body = serde_json::Map::new();
+        body.insert("name".into(), name.into());
+        body.insert("system_channel_id".into(), serde_json::Value::Null);
+        body.insert("channels".into(), serde_json::Value::Array(Vec::new()));
+        body.insert("guild_template_code".into(), BLANK_GUILD_TEMPLATE.into());
+        if let Some(icon) = icon {
+            validate_image_data(icon)?;
+            body.insert("icon".into(), icon.into());
+        }
+        let response: serde_json::Value = self
+            .request(
+                "POST",
+                "/guilds".to_string(),
+                Some(serde_json::Value::Object(body).to_string().into_bytes()),
+            )
+            .await?;
+        response
+            .get("id")
+            .cloned()
+            .and_then(|id| serde_json::from_value::<pc_model::Snowflake>(id).ok())
+            .filter(|id| id.0 != 0)
+            .map(|id| id.0)
+            .ok_or(Error::InvalidId)
     }
 
     /// Every template the guild has.
@@ -15600,6 +15639,96 @@ mod protection_tests {
             "https://discord.com/api/v9/guilds/5/templates"
         );
         assert_eq!(requests[0].1.body, None);
+    }
+
+    #[tokio::test]
+    async fn create_guild_posts_the_blank_template_and_reads_the_new_id() {
+        let (client, fake) = client(vec![
+            response(201, json!({"id":"99","name":"New"}), &[]),
+            response(201, json!({"id":100,"name":"Plain"}), &[]),
+        ]);
+        assert_eq!(
+            client
+                .create_guild("New", Some("data:image/png;base64,AAA"))
+                .await
+                .unwrap(),
+            99
+        );
+        assert_eq!(client.create_guild("Plain", None).await.unwrap(), 100);
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        for (index, body) in [
+            json!({"name":"New","icon":"data:image/png;base64,AAA",
+                   "system_channel_id":null,"channels":[],
+                   "guild_template_code":BLANK_GUILD_TEMPLATE}),
+            json!({"name":"Plain","system_channel_id":null,"channels":[],
+                   "guild_template_code":BLANK_GUILD_TEMPLATE}),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(requests[index].1.method, "POST");
+            assert_eq!(requests[index].1.url, "https://discord.com/api/v9/guilds");
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(
+                    requests[index].1.body.as_ref().unwrap()
+                )
+                .unwrap(),
+                body
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn create_guild_rejects_bad_input_before_the_transport() {
+        let (client, fake) = client(vec![response(201, json!({"id":"99"}), &[])]);
+        // The name is trimmed, and the ceiling is characters rather than bytes.
+        let at_limit = "ą".repeat(100);
+        assert_eq!(client.create_guild(&at_limit, None).await.unwrap(), 99);
+        assert_eq!(fake.requests.lock().unwrap().len(), 1);
+        {
+            let requests = fake.requests.lock().unwrap();
+            let body: serde_json::Value =
+                serde_json::from_slice(requests[0].1.body.as_ref().unwrap()).unwrap();
+            assert_eq!(body["name"], json!(at_limit));
+        }
+        // A guild name is at least two characters, unlike a channel name.
+        for name in ["", " ", "a", "  a  "] {
+            assert!(matches!(
+                client.create_guild(name, None).await,
+                Err(Error::InvalidName)
+            ));
+        }
+        assert!(matches!(
+            client.create_guild(&"a".repeat(101), None).await,
+            Err(Error::InvalidName)
+        ));
+        assert!(matches!(
+            client.create_guild("bell\u{7}", None).await,
+            Err(Error::InvalidName)
+        ));
+        assert!(matches!(
+            client.create_guild("New", Some("not-an-image")).await,
+            Err(Error::InvalidImage)
+        ));
+        // Nothing reached the transport for the eight refusals.
+        assert_eq!(fake.requests.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn create_guild_rejects_a_body_without_a_usable_id() {
+        let (client, _fake) = client(vec![
+            response(201, json!({"name":"New"}), &[]),
+            response(201, json!({"id":"0"}), &[]),
+        ]);
+        assert!(matches!(
+            client.create_guild("New", None).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client.create_guild("New", None).await,
+            Err(Error::InvalidId)
+        ));
     }
 
     #[tokio::test]

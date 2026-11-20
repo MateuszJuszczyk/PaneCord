@@ -75,6 +75,7 @@ struct JoinServerView: View {
                 Text(error).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
             }
             HStack {
+                Button(LocalizedString.string("server.create.open")) { model.presentCreateServer() }
                 Spacer()
                 Button(isJoining ? "Joining…" : "Join Server") { join() }
                     .keyboardShortcut(.defaultAction)

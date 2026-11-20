@@ -61,6 +61,9 @@ struct GuildRail: View {
         .sheet(isPresented: $model.isJoinServerPresented) {
             JoinServerView(initialCode: model.pendingInviteCode)
         }
+        .sheet(isPresented: $model.isCreateServerPresented) {
+            CreateServerView()
+        }
         .sheet(item: $model.folderEditor) { request in
             GuildFolderEditorSheet(request: request)
         }

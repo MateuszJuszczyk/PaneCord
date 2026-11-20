@@ -77,6 +77,8 @@ public final class AppModel {
     public private(set) var deepLinkError: String?
     /// Whether the join sheet is open. A deep link and the rail's own button both drive it.
     public var isJoinServerPresented = false
+    /// Whether the create-server sheet is open.
+    public var isCreateServerPresented = false
     /// The invite code the join sheet starts with, when a link supplied one.
     public private(set) var pendingInviteCode: String?
     public private(set) var isBootstrapping = false
@@ -247,7 +249,7 @@ public final class AppModel {
     /// Guild templates per guild, as last read from the service.
     public private(set) var guildTemplatesByGuild: [Snowflake: [GuildTemplate]] = [:]
     /// The last template failure, cleared by the next success.
-    public private(set) var templateError: String?
+    public var templateError: String?
     /// Server settings per guild, as last read or written.
     public private(set) var guildSettingsByGuild: [Snowflake: GuildSettings] = [:]
     /// The last server-settings failure, cleared by the next success.
@@ -1647,6 +1649,29 @@ public final class AppModel {
         }
         do {
             let guild = try await service.createGuildFromTemplate(code: code, name: name, icon: icon)
+            templateError = nil
+            if !allGuilds.contains(where: { $0.id == guild }) {
+                guildNodes.append(.guild(Guild(id: guild, name: name, iconHue: 0)))
+            }
+            await select(scope: .guild(guild))
+            return guild
+        } catch {
+            templateError = ServiceErrorMessage.text(error)
+            return nil
+        }
+    }
+
+    /// Creates a blank guild, folds it into the rail and selects it. The service reports only
+    /// the new id, so the name comes from the form.
+    @discardableResult
+    public func createGuild(name: String, icon: String? = nil) async -> Snowflake? {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (2...100).contains(name.count) else {
+            templateError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return nil
+        }
+        do {
+            let guild = try await service.createGuild(name: name, icon: icon)
             templateError = nil
             if !allGuilds.contains(where: { $0.id == guild }) {
                 guildNodes.append(.guild(Guild(id: guild, name: name, iconHue: 0)))
@@ -3230,6 +3255,13 @@ public final class AppModel {
     public func presentJoinServer(code: String? = nil) {
         pendingInviteCode = code
         isJoinServerPresented = true
+    }
+
+    /// Opens the create-server sheet. The join sheet hands over to it, so the rail keeps one
+    /// entry point for both.
+    public func presentCreateServer() {
+        isJoinServerPresented = false
+        isCreateServerPresented = true
     }
 
     private static let unavailableLink = LocalizedString.string("deeplink.unavailable")

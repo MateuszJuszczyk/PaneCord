@@ -191,6 +191,69 @@ private struct BareService: DiscordClientService {
         #expect(model.allGuilds.isEmpty)
     }
 
+    @Test func mockCreatesABlankGuildAndAddsItToTheRail() async throws {
+        let mock = MockDiscordClient()
+        let before = try await mock.guilds().flatMap(\.allGuilds).count
+
+        let created = try await mock.createGuild(name: "  Blank Server  ", icon: nil)
+        #expect(created != 0)
+        let rail = try await mock.guilds().flatMap(\.allGuilds)
+        #expect(rail.count == before + 1)
+        // The name is trimmed before it reaches the rail.
+        #expect(rail.first { $0.id == created }?.name == "Blank Server")
+
+        let second = try await mock.createGuild(name: "Another", icon: nil)
+        #expect(second != created, "each create gets its own id")
+        #expect(try await mock.guilds().flatMap(\.allGuilds).count == before + 2)
+    }
+
+    @Test func mockRejectsAGuildNameOutsideTwoToAHundredCharacters() async throws {
+        let mock = MockDiscordClient()
+        let before = try await mock.guilds().flatMap(\.allGuilds).count
+        for name in ["", " ", "a", "  a  ", String(repeating: "a", count: 101)] {
+            await #expect(throws: DiscordServiceError.unknownChannel) {
+                _ = try await mock.createGuild(name: name, icon: nil)
+            }
+        }
+        #expect(try await mock.guilds().flatMap(\.allGuilds).count == before,
+                "a rejected create leaves the rail alone")
+    }
+
+    @Test func modelCreatesABlankGuildAndSelectsIt() async throws {
+        let mock = MockDiscordClient()
+        let model = AppModel(service: mock, persistsAppearance: false)
+        await model.bootstrap()
+
+        let created = await model.createGuild(name: "Fresh Server")
+        let id = try #require(created)
+        #expect(model.templateError == nil)
+        #expect(model.allGuilds.contains { $0.id == id })
+        #expect(model.selectedGuild?.id == id, "a new server is selected")
+    }
+
+    @Test func modelRejectsAShortNameWithoutCallingTheService() async throws {
+        let mock = MockDiscordClient()
+        let model = AppModel(service: mock, persistsAppearance: false)
+        await model.bootstrap()
+        let before = model.allGuilds.count
+
+        #expect(await model.createGuild(name: "a") == nil)
+        #expect(model.templateError != nil)
+        #expect(await model.createGuild(name: "   ") == nil)
+        #expect(model.templateError != nil)
+        #expect(model.allGuilds.count == before)
+    }
+
+    @Test func theCreateSheetHandsOverFromTheJoinSheet() async throws {
+        let mock = MockDiscordClient()
+        let model = AppModel(service: mock, persistsAppearance: false)
+        model.presentJoinServer(code: "abc")
+        #expect(model.isJoinServerPresented)
+        model.presentCreateServer()
+        #expect(!model.isJoinServerPresented, "only one sheet is open at a time")
+        #expect(model.isCreateServerPresented)
+    }
+
     @Test func projectionMapsEveryField() throws {
         let template = CoreDiscordClient.guildTemplate(GuildTemplateView(
             code: "community", name: "Community Hub", description: "A hub for everyone",

@@ -2681,6 +2681,18 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         return id
     }
 
+    /// A blank server needs no template, so only the name is checked. The guild is appended
+    /// to the rail the same way a template create does.
+    public func createGuild(name: String, icon: String?) async throws -> Snowflake {
+        try await delay()
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (2...100).contains(trimmed.count) else { throw DiscordServiceError.unknownChannel }
+        let id = 0x7E30_0000_0000_0000 &+ Snowflake(createdGuilds.count + 1)
+        createdGuilds.append(Guild(id: id, name: trimmed, iconHue: 0,
+                                   iconURL: icon.flatMap(URL.init(string:))))
+        return id
+    }
+
     public func guildSettings(guild: Snowflake) async -> GuildSettings? {
         guard let base = seededGuildSettings(guild) else { return nil }
         return guildSettingsOverrides[guild] ?? base

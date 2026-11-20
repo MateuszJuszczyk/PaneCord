@@ -289,6 +289,9 @@ public protocol DiscordClientService: Sendable {
     func guildTemplates(guild: Snowflake) async throws -> [GuildTemplate]
     /// Create a guild from a template. Returns the new guild's id.
     func createGuildFromTemplate(code: String, name: String, icon: String?) async throws -> Snowflake
+    /// Create a guild from scratch. Returns the new guild's id; the guild itself arrives
+    /// through the gateway, so the caller waits for it rather than assuming it is there.
+    func createGuild(name: String, icon: String?) async throws -> Snowflake
     /// The server settings the account already knows, or nil for a guild it has never seen.
     func guildSettings(guild: Snowflake) async -> GuildSettings?
     /// Update only the supplied server settings and return the folded result.
@@ -727,6 +730,7 @@ public extension DiscordClientService {
     func guildTemplate(code: String) async throws -> GuildTemplate { throw MessageSearchError.notImplemented }
     func guildTemplates(guild: Snowflake) async throws -> [GuildTemplate] { throw MessageSearchError.notImplemented }
     func createGuildFromTemplate(code: String, name: String, icon: String?) async throws -> Snowflake { throw MessageSearchError.notImplemented }
+    func createGuild(name: String, icon: String?) async throws -> Snowflake { throw MessageSearchError.notImplemented }
     func guildSettings(guild: Snowflake) async -> GuildSettings? { nil }
     func modifyGuild(guild: Snowflake, patch: GuildSettingsPatch) async throws -> GuildSettings { throw MessageSearchError.notImplemented }
     func guildVanityURL(guild: Snowflake) async throws -> GuildVanityURL { throw MessageSearchError.notImplemented }
