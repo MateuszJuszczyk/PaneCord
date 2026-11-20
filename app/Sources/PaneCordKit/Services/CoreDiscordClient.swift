@@ -1484,7 +1484,8 @@ extension CoreDiscordClient {
             scheduledStartTime: Self.isoString(start),
             scheduledEndTime: draft.end.map(Self.isoString),
             entityType: entityType.rawValue,
-            channel: draft.channelID, location: draft.location, image: draft.image))
+            channel: draft.channelID, location: draft.location, image: draft.image,
+            recurrenceRule: draft.recurrenceRule.map(Self.recurrenceRuleView)))
     }
     public func modifyScheduledEvent(guild: Snowflake, event: Snowflake, draft: ScheduledEventDraft) async throws -> ScheduledEvent {
         guard guild != 0, event != 0, !draft.isEmpty else { throw DiscordServiceError.unknownChannel }
@@ -1495,7 +1496,8 @@ extension CoreDiscordClient {
             scheduledEndTime: draft.end.map(Self.isoString),
             status: draft.status?.rawValue,
             channel: draft.channelID, location: draft.location,
-            image: draft.image, clearImage: draft.clearImage))
+            image: draft.image, clearImage: draft.clearImage,
+            recurrenceRule: draft.recurrenceRule.map(Self.recurrenceRuleView)))
     }
     public func deleteScheduledEvent(guild: Snowflake, event: Snowflake) async throws {
         guard guild != 0, event != 0 else { throw DiscordServiceError.unknownChannel }
@@ -1504,6 +1506,39 @@ extension CoreDiscordClient {
     public func scheduledEventInterested(guild: Snowflake, event: Snowflake) async throws -> [User] {
         guard guild != 0, event != 0 else { throw DiscordServiceError.unknownChannel }
         return try await client.guildScheduledEventUsers(guild: guild, event: event).map(Self.user)
+    }
+    public func scheduledEventExceptions(guild: Snowflake, event: Snowflake) async throws -> [ScheduledEventException] {
+        guard guild != 0, event != 0 else { throw DiscordServiceError.unknownChannel }
+        return try await client.guildScheduledEventExceptions(guild: guild, event: event)
+            .map(Self.scheduledEventException)
+    }
+    public func createScheduledEventException(guild: Snowflake, event: Snowflake, start: Date?, end: Date?, isCanceled: Bool) async throws -> ScheduledEventException {
+        guard guild != 0, event != 0 else { throw DiscordServiceError.unknownChannel }
+        // A cancelled occurrence names no time, and a moved one must name a start; the core
+        // refuses both mistakes, so the check here only saves a round trip.
+        if isCanceled ? (start != nil || end != nil) : start == nil {
+            throw DiscordServiceError.unknownChannel
+        }
+        return Self.scheduledEventException(try await client.createGuildScheduledEventException(
+            guild: guild, event: event,
+            scheduledStartTime: start.map(Self.isoString),
+            scheduledEndTime: end.map(Self.isoString),
+            isCanceled: isCanceled))
+    }
+    public func modifyScheduledEventException(guild: Snowflake, event: Snowflake, exception: Snowflake, start: Date?, end: Date?, isCanceled: Bool) async throws -> ScheduledEventException {
+        guard guild != 0, event != 0, exception != 0 else { throw DiscordServiceError.unknownChannel }
+        if isCanceled ? (start != nil || end != nil) : start == nil {
+            throw DiscordServiceError.unknownChannel
+        }
+        return Self.scheduledEventException(try await client.modifyGuildScheduledEventException(
+            guild: guild, event: event, exception: exception,
+            scheduledStartTime: start.map(Self.isoString),
+            scheduledEndTime: end.map(Self.isoString),
+            isCanceled: isCanceled))
+    }
+    public func deleteScheduledEventException(guild: Snowflake, event: Snowflake, exception: Snowflake) async throws {
+        guard guild != 0, event != 0, exception != 0 else { throw DiscordServiceError.unknownChannel }
+        try await client.deleteGuildScheduledEventException(guild: guild, event: event, exception: exception)
     }
     public func welcomeScreen(guild: Snowflake) async throws -> WelcomeScreen {
         guard guild != 0 else { throw DiscordServiceError.unknownChannel }
@@ -1894,7 +1929,51 @@ extension CoreDiscordClient {
             interestedCount: Int(clamping: view.userCount ?? 0),
             rawStart: view.scheduledStartTime,
             imageHash: view.image,
-            guildID: view.guildId)
+            guildID: view.guildId,
+            recurrenceRule: view.recurrenceRule.map(Self.recurrenceRule),
+            exceptions: view.exceptions.map(Self.scheduledEventException))
+    }
+    /// A frequency this build does not know projects as `unknown` rather than failing the
+    /// whole event, so a newer rule still lists.
+    nonisolated static func recurrenceRule(_ view: RecurrenceRuleView) -> RecurrenceRule {
+        RecurrenceRule(
+            start: view.start,
+            end: view.end,
+            frequency: RecurrenceRule.Frequency(rawValue: view.frequency) ?? .unknown,
+            interval: Int(clamping: view.interval),
+            byWeekday: [UInt8](view.byWeekday).map { Int($0) },
+            byNWeekday: view.byNWeekday.map {
+                RecurrenceRule.NWeekday(n: Int(clamping: $0.n), day: Int(clamping: $0.day))
+            },
+            byMonth: [UInt8](view.byMonth).map { Int($0) },
+            byMonthDay: view.byMonthDay.map { Int(clamping: $0) },
+            byYearDay: view.byYearDay.map { Int(clamping: $0) },
+            count: view.count.map { Int(clamping: $0) })
+    }
+    /// The reverse of `recurrenceRule`, for a rule the user built in the editor.
+    nonisolated static func recurrenceRuleView(_ rule: RecurrenceRule) -> RecurrenceRuleView {
+        RecurrenceRuleView(
+            start: rule.start,
+            end: rule.end,
+            frequency: rule.frequency.rawValue,
+            interval: UInt8(clamping: rule.interval),
+            // UniFFI maps a `Vec<u8>` to `Data`, so the byte lists cross as bytes.
+            byWeekday: Data(rule.byWeekday.map { UInt8(clamping: $0) }),
+            byNWeekday: rule.byNWeekday.map {
+                NWeekdayView(n: Int8(clamping: $0.n), day: UInt8(clamping: $0.day))
+            },
+            byMonth: Data(rule.byMonth.map { UInt8(clamping: $0) }),
+            byMonthDay: rule.byMonthDay.map { Int8(clamping: $0) },
+            byYearDay: rule.byYearDay.map { Int16(clamping: $0) },
+            count: rule.count.map { UInt8(clamping: $0) })
+    }
+    nonisolated static func scheduledEventException(_ view: ScheduledEventExceptionView) -> ScheduledEventException {
+        ScheduledEventException(
+            eventID: view.eventId,
+            start: ScheduledEvent.parseTimestamp(view.scheduledStartTime),
+            end: ScheduledEvent.parseTimestamp(view.scheduledEndTime),
+            rawStart: view.scheduledStartTime,
+            isCanceled: view.isCanceled)
     }
     /// The core reports trigger and action kinds as raw numbers, so a kind this build does
     /// not know projects as `unknown` instead of failing the whole list.

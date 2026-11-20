@@ -2083,6 +2083,74 @@ fn validate_event_time(value: &str) -> Result<(), Error> {
     Ok(())
 }
 
+/// A recurrence rule is checked for shape only: Discord owns the calendar, so a rule that
+/// names a real weekday and a real frequency is accepted and the server decides the rest.
+fn validate_recurrence_rule(rule: &pc_model::RecurrenceRule) -> Result<(), Error> {
+    validate_event_time(&rule.start)?;
+    if let Some(end) = &rule.end {
+        validate_event_time(end)?;
+        if end < &rule.start {
+            return Err(Error::InvalidChannelSettings);
+        }
+    }
+    if rule.frequency > 3 || rule.interval == 0 {
+        return Err(Error::InvalidChannelSettings);
+    }
+    if rule.by_weekday.iter().any(|day| *day > 6)
+        || rule.by_month.iter().any(|month| !(1..=12).contains(month))
+        || rule
+            .by_month_day
+            .iter()
+            .any(|day| *day == 0 || *day < -1 || *day > 31)
+        || rule
+            .by_year_day
+            .iter()
+            .any(|day| *day == 0 || *day < -1 || *day > 364)
+        || rule
+            .by_n_weekday
+            .iter()
+            .any(|entry| entry.day > 6 || entry.n == 0 || entry.n < -1 || entry.n > 5)
+        || rule.count == Some(0)
+    {
+        return Err(Error::InvalidChannelSettings);
+    }
+    Ok(())
+}
+
+/// The body both exception writes share. A cancelled occurrence names no time, and a moved
+/// one names both ends, so a half-specified exception is refused before it reaches the wire.
+fn exception_body(
+    scheduled_start_time: Option<String>,
+    scheduled_end_time: Option<String>,
+    is_canceled: bool,
+) -> Result<serde_json::Value, Error> {
+    if is_canceled {
+        if scheduled_start_time.is_some() || scheduled_end_time.is_some() {
+            return Err(Error::InvalidChannelSettings);
+        }
+    } else {
+        let start = scheduled_start_time
+            .as_deref()
+            .ok_or(Error::InvalidChannelSettings)?;
+        validate_event_time(start)?;
+        if let Some(end) = &scheduled_end_time {
+            validate_event_time(end)?;
+            if end.as_str() < start {
+                return Err(Error::InvalidChannelSettings);
+            }
+        }
+    }
+    let mut body = serde_json::Map::new();
+    if let Some(start) = scheduled_start_time {
+        body.insert("scheduled_start_time".into(), start.into());
+    }
+    if let Some(end) = scheduled_end_time {
+        body.insert("scheduled_end_time".into(), end.into());
+    }
+    body.insert("is_canceled".into(), is_canceled.into());
+    Ok(serde_json::Value::Object(body))
+}
+
 fn validate_emoji_name(name: &str) -> Result<(), Error> {
     if !(2..=32).contains(&name.chars().count())
         || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
@@ -5518,12 +5586,16 @@ impl HttpClient {
         channel: Option<u64>,
         location: Option<String>,
         image: Option<String>,
+        recurrence_rule: Option<pc_model::RecurrenceRule>,
     ) -> Result<pc_model::ScheduledEvent, Error> {
         validate_id(guild)?;
         if let Some(channel) = channel {
             validate_id(channel)?;
         }
         validate_name(&name)?;
+        if let Some(rule) = &recurrence_rule {
+            validate_recurrence_rule(rule)?;
+        }
         if let Some(image) = &image {
             validate_avatar_data(image)?;
         }
@@ -5569,6 +5641,9 @@ impl HttpClient {
         if let Some(image) = image {
             body.insert("image".into(), image.into());
         }
+        if let Some(rule) = recurrence_rule {
+            body.insert("recurrence_rule".into(), serde_json::json!(rule));
+        }
         self.request(
             "POST",
             format!("/guilds/{guild}/scheduled-events"),
@@ -5592,11 +5667,15 @@ impl HttpClient {
         location: Option<String>,
         image: Option<String>,
         clear_image: bool,
+        recurrence_rule: Option<pc_model::RecurrenceRule>,
     ) -> Result<pc_model::ScheduledEvent, Error> {
         validate_id(guild)?;
         validate_id(event)?;
         if image.is_some() && clear_image {
             return Err(Error::InvalidImage);
+        }
+        if let Some(rule) = &recurrence_rule {
+            validate_recurrence_rule(rule)?;
         }
         let mut body = serde_json::Map::new();
         if let Some(name) = name {
@@ -5642,6 +5721,9 @@ impl HttpClient {
         if clear_image {
             body.insert("image".into(), serde_json::Value::Null);
         }
+        if let Some(rule) = recurrence_rule {
+            body.insert("recurrence_rule".into(), serde_json::json!(rule));
+        }
         if body.is_empty() {
             return Err(Error::InvalidChannelSettings);
         }
@@ -5681,6 +5763,85 @@ impl HttpClient {
             None,
         )
         .await
+    }
+
+    /// The occurrences of a recurring event that were cancelled or moved.
+    pub async fn guild_scheduled_event_exceptions(
+        &self,
+        guild: u64,
+        event: u64,
+    ) -> Result<Vec<pc_model::ScheduledEventException>, Error> {
+        validate_id(guild)?;
+        validate_id(event)?;
+        self.request(
+            "GET",
+            format!("/guilds/{guild}/scheduled-events/{event}/exceptions"),
+            None,
+        )
+        .await
+    }
+
+    /// Cancel one occurrence of a recurring event, or move it to a new time. A cancelled
+    /// occurrence carries no start time; a moved one must carry both.
+    pub async fn create_guild_scheduled_event_exception(
+        &self,
+        guild: u64,
+        event: u64,
+        scheduled_start_time: Option<String>,
+        scheduled_end_time: Option<String>,
+        is_canceled: bool,
+    ) -> Result<pc_model::ScheduledEventException, Error> {
+        validate_id(guild)?;
+        validate_id(event)?;
+        let body = exception_body(scheduled_start_time, scheduled_end_time, is_canceled)?;
+        self.request(
+            "POST",
+            format!("/guilds/{guild}/scheduled-events/{event}/exceptions"),
+            Some(body.to_string().into_bytes()),
+        )
+        .await
+    }
+
+    /// Change one existing exception. The same shape rules apply as on create.
+    pub async fn modify_guild_scheduled_event_exception(
+        &self,
+        guild: u64,
+        event: u64,
+        exception: u64,
+        scheduled_start_time: Option<String>,
+        scheduled_end_time: Option<String>,
+        is_canceled: bool,
+    ) -> Result<pc_model::ScheduledEventException, Error> {
+        validate_id(guild)?;
+        validate_id(event)?;
+        validate_id(exception)?;
+        let body = exception_body(scheduled_start_time, scheduled_end_time, is_canceled)?;
+        self.request(
+            "PATCH",
+            format!("/guilds/{guild}/scheduled-events/{event}/exceptions/{exception}"),
+            Some(body.to_string().into_bytes()),
+        )
+        .await
+    }
+
+    /// Drop one exception, which puts the occurrence back on its original schedule.
+    pub async fn delete_guild_scheduled_event_exception(
+        &self,
+        guild: u64,
+        event: u64,
+        exception: u64,
+    ) -> Result<(), Error> {
+        validate_id(guild)?;
+        validate_id(event)?;
+        validate_id(exception)?;
+        let _: serde_json::Value = self
+            .request(
+                "DELETE",
+                format!("/guilds/{guild}/scheduled-events/{event}/exceptions/{exception}"),
+                None,
+            )
+            .await?;
+        Ok(())
     }
 
     /// Read one guild's welcome screen. A guild without one returns an empty screen.
@@ -13779,6 +13940,7 @@ mod protection_tests {
                 Some(3),
                 None,
                 None,
+                None,
             )
             .await
             .unwrap();
@@ -13793,6 +13955,7 @@ mod protection_tests {
                 3,
                 None,
                 Some("The park".into()),
+                None,
                 None,
             )
             .await
@@ -13853,12 +14016,13 @@ mod protection_tests {
                 Some(3),
                 None,
                 Some(cover.into()),
+                None,
             )
             .await
             .unwrap();
         client
             .modify_guild_scheduled_event(
-                5, 7, None, None, None, None, None, None, None, None, true,
+                5, 7, None, None, None, None, None, None, None, None, true, None,
             )
             .await
             .unwrap();
@@ -13898,6 +14062,7 @@ mod protection_tests {
                     Some(3),
                     None,
                     Some("not-a-data-uri".into()),
+                    None,
                 )
                 .await,
             Err(Error::InvalidImage)
@@ -13915,7 +14080,8 @@ mod protection_tests {
                     None,
                     None,
                     Some("not-a-data-uri".into()),
-                    false
+                    false,
+                    None,
                 )
                 .await,
             Err(Error::InvalidImage)
@@ -13934,7 +14100,8 @@ mod protection_tests {
                         None,
                         None,
                         Some("data:image/png;base64,AAAA".into()),
-                        true
+                        true,
+                        None,
                     )
                     .await,
                 Err(Error::InvalidImage)
@@ -13966,6 +14133,7 @@ mod protection_tests {
                 Some("The park".into()),
                 None,
                 false,
+                None,
             )
             .await
             .unwrap();
@@ -13983,6 +14151,7 @@ mod protection_tests {
                 None,
                 None,
                 false,
+                None,
             )
             .await
             .unwrap();
@@ -14030,6 +14199,283 @@ mod protection_tests {
             "https://discord.com/api/v9/guilds/5/scheduled-events/7"
         );
         assert_eq!(requests[0].1.body, None);
+    }
+
+    #[tokio::test]
+    async fn a_recurrence_rule_rides_the_create_and_modify_bodies() {
+        let (client, fake) = client(vec![
+            response(200, scheduled_event_payload(), &[]),
+            response(200, scheduled_event_payload(), &[]),
+        ]);
+        let rule = pc_model::RecurrenceRule {
+            start: "2026-05-01T18:00:00Z".into(),
+            end: Some("2026-08-01T18:00:00Z".into()),
+            frequency: 2,
+            interval: 1,
+            by_weekday: vec![0, 2],
+            by_n_weekday: vec![pc_model::NWeekday { n: 2, day: 1 }],
+            by_month: vec![],
+            by_month_day: vec![],
+            by_year_day: vec![],
+            count: Some(10),
+        };
+        client
+            .create_guild_scheduled_event(
+                5,
+                "Weekly".into(),
+                None,
+                "2026-05-01T18:00:00Z".into(),
+                None,
+                2,
+                Some(3),
+                None,
+                None,
+                Some(rule.clone()),
+            )
+            .await
+            .unwrap();
+        client
+            .modify_guild_scheduled_event(
+                5,
+                7,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                false,
+                Some(rule),
+            )
+            .await
+            .unwrap();
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        for (index, method) in ["POST", "PATCH"].into_iter().enumerate() {
+            assert_eq!(requests[index].1.method, method);
+            let body: serde_json::Value =
+                serde_json::from_slice(requests[index].1.body.as_ref().unwrap()).unwrap();
+            assert_eq!(
+                body["recurrence_rule"],
+                json!({
+                    "start":"2026-05-01T18:00:00Z",
+                    "end":"2026-08-01T18:00:00Z",
+                    "frequency":2,
+                    "interval":1,
+                    "by_weekday":[0,2],
+                    "by_n_weekday":[{"n":2,"day":1}],
+                    "by_month":[],
+                    "by_month_day":[],
+                    "by_year_day":[],
+                    "count":10
+                })
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_malformed_recurrence_rule_never_reaches_the_transport() {
+        let (client, fake) = client(vec![]);
+        let base = pc_model::RecurrenceRule {
+            start: "2026-05-01T18:00:00Z".into(),
+            end: None,
+            frequency: 2,
+            interval: 1,
+            by_weekday: vec![],
+            by_n_weekday: vec![],
+            by_month: vec![],
+            by_month_day: vec![],
+            by_year_day: vec![],
+            count: None,
+        };
+        let broken = [
+            // A frequency Discord does not define.
+            pc_model::RecurrenceRule {
+                frequency: 4,
+                ..base.clone()
+            },
+            // Every zero units is not a schedule.
+            pc_model::RecurrenceRule {
+                interval: 0,
+                ..base.clone()
+            },
+            // Sunday is 6, so 7 names no weekday.
+            pc_model::RecurrenceRule {
+                by_weekday: vec![7],
+                ..base.clone()
+            },
+            // Month 13 does not exist.
+            pc_model::RecurrenceRule {
+                by_month: vec![13],
+                ..base.clone()
+            },
+            // Day zero is neither the first nor the last of a month.
+            pc_model::RecurrenceRule {
+                by_month_day: vec![0],
+                ..base.clone()
+            },
+            // An end before the start is not a window.
+            pc_model::RecurrenceRule {
+                end: Some("2026-04-01T18:00:00Z".into()),
+                ..base.clone()
+            },
+            // A start that is not an ISO-8601 timestamp.
+            pc_model::RecurrenceRule {
+                start: "tomorrow".into(),
+                ..base.clone()
+            },
+        ];
+        for rule in broken {
+            assert!(matches!(
+                client
+                    .create_guild_scheduled_event(
+                        5,
+                        "Weekly".into(),
+                        None,
+                        "2026-05-01T18:00:00Z".into(),
+                        None,
+                        2,
+                        Some(3),
+                        None,
+                        None,
+                        Some(rule),
+                    )
+                    .await,
+                Err(Error::InvalidChannelSettings)
+            ));
+        }
+        assert!(
+            fake.requests.lock().unwrap().is_empty(),
+            "rejected input never reaches the transport"
+        );
+    }
+
+    #[tokio::test]
+    async fn scheduled_event_exceptions_use_the_expected_wire_contract() {
+        let exception = json!({
+            "event_id":"7",
+            "scheduled_start_time":"2026-05-08T18:00:00Z",
+            "scheduled_end_time":"2026-05-08T20:00:00Z",
+            "is_canceled":false
+        });
+        let (client, fake) = client(vec![
+            response(200, json!([exception]), &[]),
+            response(200, exception.clone(), &[]),
+            response(200, exception, &[]),
+            response(204, json!(null), &[]),
+        ]);
+        let listed = client.guild_scheduled_event_exceptions(5, 7).await.unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].event_id.0, 7);
+        assert_eq!(
+            listed[0].scheduled_start_time.as_deref(),
+            Some("2026-05-08T18:00:00Z")
+        );
+        assert!(!listed[0].is_canceled);
+        let moved = client
+            .create_guild_scheduled_event_exception(
+                5,
+                7,
+                Some("2026-05-08T18:00:00Z".into()),
+                Some("2026-05-08T20:00:00Z".into()),
+                false,
+            )
+            .await
+            .unwrap();
+        assert_eq!(moved.event_id.0, 7);
+        client
+            .modify_guild_scheduled_event_exception(5, 7, 11, None, None, true)
+            .await
+            .unwrap();
+        client
+            .delete_guild_scheduled_event_exception(5, 7, 11)
+            .await
+            .unwrap();
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 4);
+        assert_eq!(requests[0].1.method, "GET");
+        assert_eq!(
+            requests[0].1.url,
+            "https://discord.com/api/v9/guilds/5/scheduled-events/7/exceptions"
+        );
+        assert_eq!(requests[0].1.body, None);
+        assert_eq!(requests[1].1.method, "POST");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[1].1.body.as_ref().unwrap())
+                .unwrap(),
+            json!({
+                "scheduled_start_time":"2026-05-08T18:00:00Z",
+                "scheduled_end_time":"2026-05-08T20:00:00Z",
+                "is_canceled":false
+            })
+        );
+        assert_eq!(requests[2].1.method, "PATCH");
+        assert_eq!(
+            requests[2].1.url,
+            "https://discord.com/api/v9/guilds/5/scheduled-events/7/exceptions/11"
+        );
+        // A cancelled occurrence names no time at all.
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(requests[2].1.body.as_ref().unwrap())
+                .unwrap(),
+            json!({"is_canceled":true})
+        );
+        assert_eq!(requests[3].1.method, "DELETE");
+        assert_eq!(
+            requests[3].1.url,
+            "https://discord.com/api/v9/guilds/5/scheduled-events/7/exceptions/11"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_half_specified_exception_never_reaches_the_transport() {
+        let (client, fake) = client(vec![]);
+        // A cancelled occurrence must not carry a time.
+        assert!(matches!(
+            client
+                .create_guild_scheduled_event_exception(
+                    5,
+                    7,
+                    Some("2026-05-08T18:00:00Z".into()),
+                    None,
+                    true,
+                )
+                .await,
+            Err(Error::InvalidChannelSettings)
+        ));
+        // A moved occurrence must carry a start.
+        assert!(matches!(
+            client
+                .create_guild_scheduled_event_exception(5, 7, None, None, false)
+                .await,
+            Err(Error::InvalidChannelSettings)
+        ));
+        // An end before the start is not a window.
+        assert!(matches!(
+            client
+                .create_guild_scheduled_event_exception(
+                    5,
+                    7,
+                    Some("2026-05-08T18:00:00Z".into()),
+                    Some("2026-05-08T17:00:00Z".into()),
+                    false,
+                )
+                .await,
+            Err(Error::InvalidChannelSettings)
+        ));
+        // Zero names no event.
+        assert!(matches!(
+            client
+                .delete_guild_scheduled_event_exception(5, 0, 11)
+                .await,
+            Err(Error::InvalidId)
+        ));
+        assert!(
+            fake.requests.lock().unwrap().is_empty(),
+            "rejected input never reaches the transport"
+        );
     }
 
     #[tokio::test]
@@ -14082,6 +14528,7 @@ mod protection_tests {
                         entity_type,
                         channel,
                         location,
+                        None,
                         None,
                     )
                     .await
@@ -14173,7 +14620,7 @@ mod protection_tests {
         assert!(matches!(
             client
                 .modify_guild_scheduled_event(
-                    0, 7, None, None, None, None, None, None, None, None, false
+                    0, 7, None, None, None, None, None, None, None, None, false, None,
                 )
                 .await,
             Err(Error::InvalidId)
@@ -14181,7 +14628,7 @@ mod protection_tests {
         assert!(matches!(
             client
                 .modify_guild_scheduled_event(
-                    5, 0, None, None, None, None, None, None, None, None, false
+                    5, 0, None, None, None, None, None, None, None, None, false, None,
                 )
                 .await,
             Err(Error::InvalidId)
@@ -14189,7 +14636,7 @@ mod protection_tests {
         assert!(matches!(
             client
                 .modify_guild_scheduled_event(
-                    5, 7, None, None, None, None, None, None, None, None, false
+                    5, 7, None, None, None, None, None, None, None, None, false, None,
                 )
                 .await,
             Err(Error::InvalidChannelSettings)
@@ -14208,7 +14655,8 @@ mod protection_tests {
                         None,
                         None,
                         None,
-                        false
+                        false,
+                        None,
                     )
                     .await,
                 Err(Error::InvalidChannelSettings)
@@ -14227,7 +14675,8 @@ mod protection_tests {
                     None,
                     None,
                     None,
-                    false
+                    false,
+                    None,
                 )
                 .await,
             Err(Error::InvalidChannelSettings)
@@ -14245,7 +14694,8 @@ mod protection_tests {
                     Some(0),
                     None,
                     None,
-                    false
+                    false,
+                    None,
                 )
                 .await,
             Err(Error::InvalidId)

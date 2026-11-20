@@ -87,6 +87,10 @@ pub enum Change {
     GuildEmojisChanged {
         guild: u64,
     },
+    /// A guild's scheduled events changed, so a list read over REST is stale.
+    ScheduledEventsChanged {
+        guild: u64,
+    },
     Badges {
         entries: Vec<Badge>,
     },
@@ -226,7 +230,8 @@ impl ChangeHub {
             Change::ChannelListInvalidated { .. }
             | Change::ChannelsChanged { .. }
             | Change::MembersChanged { .. }
-            | Change::GuildEmojisChanged { .. } => {
+            | Change::GuildEmojisChanged { .. }
+            | Change::ScheduledEventsChanged { .. } => {
                 if !s.pending.contains(&change) {
                     s.pending.push(change);
                 }

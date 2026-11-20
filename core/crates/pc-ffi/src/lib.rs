@@ -375,6 +375,10 @@ pub enum Change {
     GuildEmojisChanged {
         guild: u64,
     },
+    /// A guild's scheduled events changed, so a list read over REST is stale.
+    ScheduledEventsChanged {
+        guild: u64,
+    },
     Badges {
         entries: Vec<Badge>,
     },
@@ -1485,6 +1489,22 @@ impl PaneClient {
                                     .and_then(|id| id.parse::<u64>().ok())
                             {
                                 hub.push(pc_store::Change::GuildEmojisChanged { guild });
+                            }
+                            if matches!(
+                                kind,
+                                "GUILD_SCHEDULED_EVENT_CREATE"
+                                    | "GUILD_SCHEDULED_EVENT_UPDATE"
+                                    | "GUILD_SCHEDULED_EVENT_DELETE"
+                                    | "GUILD_SCHEDULED_EVENT_EXCEPTIONS_CREATE"
+                                    | "GUILD_SCHEDULED_EVENT_EXCEPTIONS_UPDATE"
+                                    | "GUILD_SCHEDULED_EVENT_EXCEPTIONS_DELETE"
+                            ) && let Some(guild) = payload
+                                .d
+                                .get("guild_id")
+                                .and_then(serde_json::Value::as_str)
+                                .and_then(|id| id.parse::<u64>().ok())
+                            {
+                                hub.push(pc_store::Change::ScheduledEventsChanged { guild });
                             }
                             if kind == "GUILD_MEMBERS_CHUNK"
                                 && let Some(guild) = payload
@@ -3524,6 +3544,7 @@ impl PaneClient {
         channel: Option<u64>,
         location: Option<String>,
         image: Option<String>,
+        recurrence_rule: Option<RecurrenceRuleView>,
     ) -> Result<ScheduledEventView, CoreError> {
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
@@ -3538,6 +3559,7 @@ impl PaneClient {
                 channel,
                 location,
                 image,
+                recurrence_rule.map(into_recurrence_rule),
             )
             .await
             .map(project_scheduled_event)
@@ -3561,6 +3583,7 @@ impl PaneClient {
         location: Option<String>,
         image: Option<String>,
         clear_image: bool,
+        recurrence_rule: Option<RecurrenceRuleView>,
     ) -> Result<ScheduledEventView, CoreError> {
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
@@ -3577,6 +3600,7 @@ impl PaneClient {
                 location,
                 image,
                 clear_image,
+                recurrence_rule.map(into_recurrence_rule),
             )
             .await
             .map(project_scheduled_event)
@@ -3595,6 +3619,98 @@ impl PaneClient {
         let changes = self.hub.clone();
         rt().spawn(async move {
             rest.delete_guild_scheduled_event(guild, event)
+                .await
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// The occurrences of a recurring event that were cancelled or moved.
+    pub async fn guild_scheduled_event_exceptions(
+        &self,
+        guild: u64,
+        event: u64,
+    ) -> Result<Vec<ScheduledEventExceptionView>, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.guild_scheduled_event_exceptions(guild, event)
+                .await
+                .map(|list| {
+                    list.into_iter()
+                        .map(project_scheduled_event_exception)
+                        .collect::<Vec<_>>()
+                })
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Cancel one occurrence of a recurring event, or move it to a new time.
+    pub async fn create_guild_scheduled_event_exception(
+        &self,
+        guild: u64,
+        event: u64,
+        scheduled_start_time: Option<String>,
+        scheduled_end_time: Option<String>,
+        is_canceled: bool,
+    ) -> Result<ScheduledEventExceptionView, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.create_guild_scheduled_event_exception(
+                guild,
+                event,
+                scheduled_start_time,
+                scheduled_end_time,
+                is_canceled,
+            )
+            .await
+            .map(project_scheduled_event_exception)
+            .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Change one existing exception.
+    pub async fn modify_guild_scheduled_event_exception(
+        &self,
+        guild: u64,
+        event: u64,
+        exception: u64,
+        scheduled_start_time: Option<String>,
+        scheduled_end_time: Option<String>,
+        is_canceled: bool,
+    ) -> Result<ScheduledEventExceptionView, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.modify_guild_scheduled_event_exception(
+                guild,
+                event,
+                exception,
+                scheduled_start_time,
+                scheduled_end_time,
+                is_canceled,
+            )
+            .await
+            .map(project_scheduled_event_exception)
+            .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Drop one exception, which puts the occurrence back on its original schedule.
+    pub async fn delete_guild_scheduled_event_exception(
+        &self,
+        guild: u64,
+        event: u64,
+        exception: u64,
+    ) -> Result<(), CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.delete_guild_scheduled_event_exception(guild, event, exception)
                 .await
                 .map_err(|error| rest_error(error, &changes))
         })
@@ -5995,6 +6111,89 @@ pub struct ScheduledEventView {
     pub entity_metadata: Option<ScheduledEventMetadataView>,
     pub user_count: Option<u64>,
     pub image: Option<String>,
+    /// Present only on a recurring event.
+    pub recurrence_rule: Option<RecurrenceRuleView>,
+    /// The occurrences that were cancelled or moved. Empty for a one-off event.
+    pub exceptions: Vec<ScheduledEventExceptionView>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct RecurrenceRuleView {
+    pub start: String,
+    pub end: Option<String>,
+    /// 0 yearly, 1 monthly, 2 weekly, 3 daily.
+    pub frequency: u8,
+    pub interval: u8,
+    /// 0 Monday through 6 Sunday.
+    pub by_weekday: Vec<u8>,
+    pub by_n_weekday: Vec<NWeekdayView>,
+    pub by_month: Vec<u8>,
+    pub by_month_day: Vec<i8>,
+    pub by_year_day: Vec<i16>,
+    pub count: Option<u8>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct NWeekdayView {
+    pub n: i8,
+    pub day: u8,
+}
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ScheduledEventExceptionView {
+    pub event_id: u64,
+    pub scheduled_start_time: Option<String>,
+    pub scheduled_end_time: Option<String>,
+    pub is_canceled: bool,
+}
+pub(crate) fn project_recurrence_rule(value: pc_model::RecurrenceRule) -> RecurrenceRuleView {
+    RecurrenceRuleView {
+        start: value.start,
+        end: value.end,
+        frequency: value.frequency,
+        interval: value.interval,
+        by_weekday: value.by_weekday,
+        by_n_weekday: value
+            .by_n_weekday
+            .into_iter()
+            .map(|entry| NWeekdayView {
+                n: entry.n,
+                day: entry.day,
+            })
+            .collect(),
+        by_month: value.by_month,
+        by_month_day: value.by_month_day,
+        by_year_day: value.by_year_day,
+        count: value.count,
+    }
+}
+pub(crate) fn into_recurrence_rule(value: RecurrenceRuleView) -> pc_model::RecurrenceRule {
+    pc_model::RecurrenceRule {
+        start: value.start,
+        end: value.end,
+        frequency: value.frequency,
+        interval: value.interval,
+        by_weekday: value.by_weekday,
+        by_n_weekday: value
+            .by_n_weekday
+            .into_iter()
+            .map(|entry| pc_model::NWeekday {
+                n: entry.n,
+                day: entry.day,
+            })
+            .collect(),
+        by_month: value.by_month,
+        by_month_day: value.by_month_day,
+        by_year_day: value.by_year_day,
+        count: value.count,
+    }
+}
+pub(crate) fn project_scheduled_event_exception(
+    value: pc_model::ScheduledEventException,
+) -> ScheduledEventExceptionView {
+    ScheduledEventExceptionView {
+        event_id: value.event_id.0,
+        scheduled_start_time: value.scheduled_start_time,
+        scheduled_end_time: value.scheduled_end_time,
+        is_canceled: value.is_canceled,
+    }
 }
 pub(crate) fn project_scheduled_event(value: pc_model::ScheduledEvent) -> ScheduledEventView {
     ScheduledEventView {
@@ -6016,6 +6215,12 @@ pub(crate) fn project_scheduled_event(value: pc_model::ScheduledEvent) -> Schedu
             }),
         user_count: value.user_count,
         image: value.image,
+        recurrence_rule: value.recurrence_rule.map(project_recurrence_rule),
+        exceptions: value
+            .guild_scheduled_event_exceptions
+            .into_iter()
+            .map(project_scheduled_event_exception)
+            .collect(),
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
@@ -12265,6 +12470,8 @@ mod tests {
             entity_metadata: None,
             user_count: Some(4),
             image: Some("abc".into()),
+            recurrence_rule: None,
+            exceptions: vec![],
         }
     }
     #[tokio::test]
@@ -12303,6 +12510,7 @@ mod tests {
                 Some(3),
                 None,
                 None,
+                None,
             )
             .await
             .unwrap();
@@ -12318,6 +12526,7 @@ mod tests {
                     3,
                     Some(3),
                     Some("The park".into()),
+                    None,
                     None,
                 )
                 .await,
@@ -12362,12 +12571,13 @@ mod tests {
                 Some(3),
                 None,
                 Some("data:image/png;base64,AAAA".into()),
+                None,
             )
             .await
             .unwrap();
         client
             .modify_guild_scheduled_event(
-                5, 7, None, None, None, None, None, None, None, None, true,
+                5, 7, None, None, None, None, None, None, None, None, true, None,
             )
             .await
             .unwrap();
@@ -12399,6 +12609,7 @@ mod tests {
                 None,
                 None,
                 false,
+                None,
             )
             .await
             .unwrap();
@@ -12406,7 +12617,7 @@ mod tests {
         assert!(matches!(
             client
                 .modify_guild_scheduled_event(
-                    5, 7, None, None, None, None, None, None, None, None, false
+                    5, 7, None, None, None, None, None, None, None, None, false, None,
                 )
                 .await,
             Err(CoreError::InvalidState { .. })
@@ -15151,6 +15362,9 @@ fn convert_change(v: pc_store::Change, p: &Projector<'_>) -> Change {
             },
         },
         pc_store::Change::GuildEmojisChanged { guild } => Change::GuildEmojisChanged { guild },
+        pc_store::Change::ScheduledEventsChanged { guild } => {
+            Change::ScheduledEventsChanged { guild }
+        }
         pc_store::Change::TokenRefreshed { token } => Change::TokenRefreshed { token },
         pc_store::Change::SessionInvalid { reason } => Change::SessionInvalid { reason },
         pc_store::Change::AuthInvalid => Change::AuthInvalid,
@@ -15940,5 +16154,183 @@ mod channel_permission_tests {
             client.channel_permission(99, MUTE_MEMBERS),
             ChannelVisibility::Unknown
         );
+    }
+}
+
+#[cfg(test)]
+mod scheduled_event_recurrence_tests {
+    use super::*;
+
+    const RECURRING: &str = r#"{"id":"7","guild_id":"5","channel_id":"3","name":"Weekly",
+        "scheduled_start_time":"2026-05-01T18:00:00Z","privacy_level":2,"status":1,
+        "entity_type":2,
+        "recurrence_rule":{"start":"2026-05-01T18:00:00Z","end":"2026-08-01T18:00:00Z",
+            "frequency":2,"interval":1,"by_weekday":[0,2],
+            "by_n_weekday":[{"n":2,"day":1}],"by_month":[],"by_month_day":[],
+            "by_year_day":[],"count":10},
+        "guild_scheduled_event_exceptions":[
+            {"event_id":"7","scheduled_start_time":"2026-05-08T18:00:00Z",
+             "scheduled_end_time":"2026-05-08T20:00:00Z","is_canceled":false},
+            {"event_id":"7","is_canceled":true}]}"#;
+
+    const EXCEPTION: &str = r#"{"event_id":"7","scheduled_start_time":"2026-05-08T18:00:00Z",
+        "scheduled_end_time":"2026-05-08T20:00:00Z","is_canceled":false}"#;
+
+    struct Ws;
+
+    #[async_trait::async_trait]
+    impl WsTransport for Ws {
+        async fn connect(
+            &self,
+            _: String,
+            _: Vec<HttpHeader>,
+            _: u32,
+        ) -> Result<Arc<WsConnectionHandle>, TransportError> {
+            unreachable!("offline recurrence fixture must not connect")
+        }
+    }
+
+    struct RecurrenceHttp {
+        requests: std::sync::Mutex<Vec<HttpRequest>>,
+    }
+
+    #[async_trait::async_trait]
+    impl HttpTransport for RecurrenceHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            let body = if request.method == "GET" {
+                format!("[{EXCEPTION}]")
+            } else if request.method == "DELETE" {
+                "{}".to_string()
+            } else {
+                EXCEPTION.to_string()
+            };
+            self.requests.lock().unwrap().push(request);
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: body.into_bytes(),
+            })
+        }
+    }
+
+    fn client() -> (Arc<PaneClient>, Arc<RecurrenceHttp>) {
+        let http = Arc::new(RecurrenceHttp {
+            requests: std::sync::Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        (client, http)
+    }
+
+    #[test]
+    fn a_recurring_event_projects_its_rule_and_its_exceptions() {
+        let event: pc_model::ScheduledEvent = serde_json::from_str(RECURRING).unwrap();
+        let view = project_scheduled_event(event);
+        let rule = view
+            .recurrence_rule
+            .expect("a recurring event carries a rule");
+        assert_eq!(rule.start, "2026-05-01T18:00:00Z");
+        assert_eq!(rule.end.as_deref(), Some("2026-08-01T18:00:00Z"));
+        assert_eq!(rule.frequency, 2);
+        assert_eq!(rule.interval, 1);
+        assert_eq!(rule.by_weekday, vec![0, 2]);
+        assert_eq!(rule.by_n_weekday, vec![NWeekdayView { n: 2, day: 1 }]);
+        assert_eq!(rule.count, Some(10));
+        assert_eq!(view.exceptions.len(), 2);
+        assert_eq!(view.exceptions[0].event_id, 7);
+        assert_eq!(
+            view.exceptions[0].scheduled_start_time.as_deref(),
+            Some("2026-05-08T18:00:00Z")
+        );
+        assert!(!view.exceptions[0].is_canceled);
+        // A cancelled occurrence names no time at all.
+        assert_eq!(view.exceptions[1].scheduled_start_time, None);
+        assert!(view.exceptions[1].is_canceled);
+    }
+
+    #[test]
+    fn a_one_off_event_projects_no_rule_and_no_exceptions() {
+        let event: pc_model::ScheduledEvent = serde_json::from_str(
+            r#"{"id":"7","name":"Launch","privacy_level":2,"status":1,"entity_type":2}"#,
+        )
+        .unwrap();
+        let view = project_scheduled_event(event);
+        assert_eq!(view.recurrence_rule, None);
+        assert!(view.exceptions.is_empty());
+    }
+
+    #[test]
+    fn a_rule_survives_the_round_trip_through_the_view() {
+        let rule = RecurrenceRuleView {
+            start: "2026-05-01T18:00:00Z".into(),
+            end: None,
+            frequency: 3,
+            interval: 2,
+            by_weekday: vec![1],
+            by_n_weekday: vec![NWeekdayView { n: -1, day: 4 }],
+            by_month: vec![5],
+            by_month_day: vec![-1],
+            by_year_day: vec![],
+            count: None,
+        };
+        let model = into_recurrence_rule(rule.clone());
+        assert_eq!(model.frequency, 3);
+        assert_eq!(model.interval, 2);
+        assert_eq!(
+            model.by_n_weekday,
+            vec![pc_model::NWeekday { n: -1, day: 4 }]
+        );
+        assert_eq!(model.by_month_day, vec![-1]);
+        assert_eq!(project_recurrence_rule(model), rule);
+    }
+
+    #[tokio::test]
+    async fn the_exception_routes_project_and_use_the_expected_paths() {
+        let (client, http) = client();
+        let listed = client.guild_scheduled_event_exceptions(5, 7).await.unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].event_id, 7);
+        let created = client
+            .create_guild_scheduled_event_exception(
+                5,
+                7,
+                Some("2026-05-08T18:00:00Z".into()),
+                Some("2026-05-08T20:00:00Z".into()),
+                false,
+            )
+            .await
+            .unwrap();
+        assert_eq!(created.event_id, 7);
+        client
+            .modify_guild_scheduled_event_exception(5, 7, 11, None, None, true)
+            .await
+            .unwrap();
+        client
+            .delete_guild_scheduled_event_exception(5, 7, 11)
+            .await
+            .unwrap();
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(requests.len(), 4);
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/guilds/5/scheduled-events/7/exceptions"
+        );
+        assert_eq!(requests[1].method, "POST");
+        assert_eq!(requests[2].method, "PATCH");
+        assert_eq!(
+            requests[2].url,
+            "https://discord.com/api/v9/guilds/5/scheduled-events/7/exceptions/11"
+        );
+        assert_eq!(requests[3].method, "DELETE");
     }
 }

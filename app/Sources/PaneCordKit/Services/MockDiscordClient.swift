@@ -2402,7 +2402,8 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         let event = ScheduledEvent(id: nextScheduledEventID, name: name, description: draft.description,
                                    start: start, end: draft.end, status: .scheduled, entityType: entityType,
                                    channelID: draft.channelID, location: draft.location,
-                                   imageHash: draft.image.map(Self.coverHash), guildID: guild)
+                                   imageHash: draft.image.map(Self.coverHash), guildID: guild,
+                                   recurrenceRule: draft.recurrenceRule)
         var list = events(guild: guild)
         list.append(event)
         scheduledEventOverrides[guild] = list
@@ -2426,6 +2427,7 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         if let location = draft.location { list[index].location = location }
         if let image = draft.image { list[index].imageHash = Self.coverHash(image) }
         if draft.clearImage { list[index].imageHash = nil }
+        if let rule = draft.recurrenceRule { list[index].recurrenceRule = rule }
         scheduledEventOverrides[guild] = list
         return list[index]
     }
@@ -2444,6 +2446,75 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
             throw DiscordServiceError.unknownChannel
         }
         return Array(world.users.prefix(3))
+    }
+    public func scheduledEventExceptions(guild: Snowflake, event: Snowflake) async throws -> [ScheduledEventException] {
+        try await delay()
+        guard guild != 0, event != 0, world.channels[guild] != nil,
+              let found = events(guild: guild).first(where: { $0.id == event }) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        return found.exceptions
+    }
+    public func createScheduledEventException(guild: Snowflake, event: Snowflake, start: Date?, end: Date?, isCanceled: Bool) async throws -> ScheduledEventException {
+        try await delay()
+        guard guild != 0, event != 0, world.channels[guild] != nil else {
+            throw DiscordServiceError.unknownChannel
+        }
+        // A cancelled occurrence names no time, and a moved one must name a start.
+        if isCanceled ? (start != nil || end != nil) : start == nil {
+            throw DiscordServiceError.unknownChannel
+        }
+        var list = events(guild: guild)
+        guard let index = list.firstIndex(where: { $0.id == event }) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        guard list[index].recurrenceRule != nil else {
+            // Only a recurring event has occurrences to cancel or move.
+            throw DiscordServiceError.unknownChannel
+        }
+        let exception = ScheduledEventException(eventID: event, start: start, end: end,
+                                                isCanceled: isCanceled)
+        list[index].exceptions.append(exception)
+        scheduledEventOverrides[guild] = list
+        return exception
+    }
+    public func modifyScheduledEventException(guild: Snowflake, event: Snowflake, exception: Snowflake, start: Date?, end: Date?, isCanceled: Bool) async throws -> ScheduledEventException {
+        try await delay()
+        guard guild != 0, event != 0, exception != 0, world.channels[guild] != nil else {
+            throw DiscordServiceError.unknownChannel
+        }
+        if isCanceled ? (start != nil || end != nil) : start == nil {
+            throw DiscordServiceError.unknownChannel
+        }
+        var list = events(guild: guild)
+        guard let index = list.firstIndex(where: { $0.id == event }) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        // An exception is identified by the occurrence it replaces, so the mock matches on
+        // the event and the position rather than inventing a second identifier.
+        guard let position = list[index].exceptions.firstIndex(where: { $0.eventID == exception }) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        let updated = ScheduledEventException(eventID: event, start: start, end: end,
+                                              isCanceled: isCanceled)
+        list[index].exceptions[position] = updated
+        scheduledEventOverrides[guild] = list
+        return updated
+    }
+    public func deleteScheduledEventException(guild: Snowflake, event: Snowflake, exception: Snowflake) async throws {
+        try await delay()
+        guard guild != 0, event != 0, exception != 0, world.channels[guild] != nil else {
+            throw DiscordServiceError.unknownChannel
+        }
+        var list = events(guild: guild)
+        guard let index = list.firstIndex(where: { $0.id == event }) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        guard let position = list[index].exceptions.firstIndex(where: { $0.eventID == exception }) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        list[index].exceptions.remove(at: position)
+        scheduledEventOverrides[guild] = list
     }
 
     /// The first guild has a welcome screen; every other guild has none, so the empty state

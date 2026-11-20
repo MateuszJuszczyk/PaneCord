@@ -936,6 +936,24 @@
 "members.events.imageTooLarge" = "That image is too large for a cover.";
 "members.events.image.bothForms" = "Pick a new cover or remove the old one, not both.";
 "members.events.image.notADataURI" = "A cover must be a base64 image.";
+
+/* Members: recurring scheduled events */
+"members.events.recurrence.unitYearly" = "year";
+"members.events.recurrence.unitMonthly" = "month";
+"members.events.recurrence.unitWeekly" = "week";
+"members.events.recurrence.unitDaily" = "day";
+"members.events.recurrence.unitUnknown" = "period";
+"members.events.recurrence.every" = "Every %@";
+"members.events.recurrence.everyN" = "Every %lld %@s";
+"members.events.recurrence.onDays" = "on %@";
+"members.events.recurrence.times" = "%lld times in total";
+"members.events.recurrence.last" = "last";
+"members.events.recurrence.repeats" = "Repeats";
+"members.events.recurrence.cancelled" = "Cancelled occurrences";
+"members.events.recurrence.moved" = "Moved occurrences";
+"members.events.recurrence.cancel" = "Cancel This Occurrence";
+"members.events.recurrence.restore" = "Restore This Occurrence";
+"members.events.recurrence.none" = "No occurrence has been cancelled or moved.";
 "members.events.deleteDetail" = "Members lose their interest and the event disappears. This cannot be undone.";
 "members.events.edit" = "Edit…";
 "members.events.actions" = "Event actions";

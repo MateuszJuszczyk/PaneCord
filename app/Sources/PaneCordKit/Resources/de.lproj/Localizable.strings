@@ -936,6 +936,24 @@
 "members.events.imageTooLarge" = "Dieses Bild ist zu groß für ein Titelbild.";
 "members.events.image.bothForms" = "Wähle ein neues Titelbild oder entferne das alte, nicht beides.";
 "members.events.image.notADataURI" = "Ein Titelbild muss ein Base64-Bild sein.";
+
+/* Members: recurring scheduled events */
+"members.events.recurrence.unitYearly" = "Jahr";
+"members.events.recurrence.unitMonthly" = "Monat";
+"members.events.recurrence.unitWeekly" = "Woche";
+"members.events.recurrence.unitDaily" = "Tag";
+"members.events.recurrence.unitUnknown" = "Zeitraum";
+"members.events.recurrence.every" = "Jeden %@";
+"members.events.recurrence.everyN" = "Alle %lld %@";
+"members.events.recurrence.onDays" = "am %@";
+"members.events.recurrence.times" = "insgesamt %lld Mal";
+"members.events.recurrence.last" = "letzter";
+"members.events.recurrence.repeats" = "Wiederholt sich";
+"members.events.recurrence.cancelled" = "Abgesagte Termine";
+"members.events.recurrence.moved" = "Verschobene Termine";
+"members.events.recurrence.cancel" = "Diesen Termin absagen";
+"members.events.recurrence.restore" = "Diesen Termin wiederherstellen";
+"members.events.recurrence.none" = "Kein Termin wurde abgesagt oder verschoben.";
 "members.events.deleteDetail" = "Mitglieder verlieren ihr Interesse und das Event verschwindet. Das lässt sich nicht rückgängig machen.";
 "members.events.edit" = "Bearbeiten…";
 "members.events.actions" = "Event-Aktionen";

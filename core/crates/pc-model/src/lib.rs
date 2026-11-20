@@ -623,6 +623,70 @@ pub struct ScheduledEvent {
     pub user_count: Option<u64>,
     #[serde(default)]
     pub image: Option<String>,
+    /// Present only on a recurring event. Absent means the event happens once.
+    #[serde(default)]
+    pub recurrence_rule: Option<RecurrenceRule>,
+    /// The occurrences of a recurring event that were cancelled or moved. Empty for a
+    /// one-off event.
+    #[serde(default)]
+    pub guild_scheduled_event_exceptions: Vec<ScheduledEventException>,
+}
+/// How often a recurring scheduled event repeats. Discord sends this only on the event
+/// object; the create and modify routes accept it as `recurrence_rule`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecurrenceRule {
+    /// ISO-8601 timestamp of the first occurrence.
+    pub start: String,
+    /// ISO-8601 timestamp after which the event stops repeating.
+    #[serde(default)]
+    pub end: Option<String>,
+    /// 0 yearly, 1 monthly, 2 weekly, 3 daily.
+    pub frequency: u8,
+    /// Every how many `frequency` units. Discord defaults it to 1.
+    #[serde(default = "one")]
+    pub interval: u8,
+    /// 0 Monday through 6 Sunday.
+    #[serde(default)]
+    pub by_weekday: Vec<u8>,
+    /// The nth weekday of the month, such as the second Tuesday.
+    #[serde(default)]
+    pub by_n_weekday: Vec<NWeekday>,
+    /// 1 through 12.
+    #[serde(default)]
+    pub by_month: Vec<u8>,
+    /// 1 through 31, or -1 for the last day of the month.
+    #[serde(default)]
+    pub by_month_day: Vec<i8>,
+    /// 1 through 364, or -1 for the last day of the year.
+    #[serde(default)]
+    pub by_year_day: Vec<i16>,
+    /// How many occurrences to hold in total.
+    #[serde(default)]
+    pub count: Option<u8>,
+}
+fn one() -> u8 {
+    1
+}
+/// One nth weekday of the month, such as the second Tuesday.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NWeekday {
+    /// 1 through 5, or -1 for the last one in the month.
+    pub n: i8,
+    /// 0 Monday through 6 Sunday.
+    pub day: u8,
+}
+/// One occurrence of a recurring event that was cancelled or moved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScheduledEventException {
+    pub event_id: Snowflake,
+    /// The occurrence this exception replaces. Absent means the occurrence is cancelled.
+    #[serde(default)]
+    pub scheduled_start_time: Option<String>,
+    #[serde(default)]
+    pub scheduled_end_time: Option<String>,
+    /// True when the occurrence is cancelled rather than moved.
+    #[serde(default)]
+    pub is_canceled: bool,
 }
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScheduledEventMetadata {

@@ -116,6 +116,12 @@ struct ScheduledEventsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                if let rule = event.recurrenceRule {
+                    Text(rule.summary)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
             }
             Spacer(minLength: 0)
             Text(interested(event))
@@ -124,6 +130,19 @@ struct ScheduledEventsView: View {
                 .lineLimit(1)
             Menu {
                 Button(LocalizedString.string("members.events.edit"), systemImage: "pencil") { beginEditing(event) }
+                if event.isRecurring {
+                    Divider()
+                    Button(LocalizedString.string("members.events.recurrence.cancel"), systemImage: "calendar.badge.minus") {
+                        cancelOccurrence(event)
+                    }
+                    .disabled(busy != nil || editor != nil)
+                    if let exception = event.cancelledOccurrences.last {
+                        Button(LocalizedString.string("members.events.recurrence.restore"), systemImage: "calendar.badge.plus") {
+                            restoreOccurrence(event, exception: exception)
+                        }
+                        .disabled(busy != nil || editor != nil)
+                    }
+                }
                 Divider()
                 Button(LocalizedString.string("members.events.delete"), systemImage: "trash", role: .destructive) { confirming = event }
             } label: {
@@ -233,6 +252,26 @@ struct ScheduledEventsView: View {
             ? event.location ?? LocalizedString.string("members.events.noLocation")
             : channelName(event.channelID) ?? LocalizedString.string("members.events.noChannel")
         return LocalizedString.string("members.events.summary", start, place)
+    }
+
+    /// Cancels one occurrence of a recurring event. Discord's exception object names no
+    /// occurrence when it is cancelled, so the client cannot say which one it took out; the
+    /// list of exceptions is the only record.
+    private func cancelOccurrence(_ event: ScheduledEvent) {
+        busy = event.id
+        Task {
+            _ = await model.createScheduledEventException(event.id, start: nil, end: nil, isCanceled: true)
+            busy = nil
+        }
+    }
+
+    /// Drops one exception, which puts the occurrence back on its original schedule.
+    private func restoreOccurrence(_ event: ScheduledEvent, exception: ScheduledEventException) {
+        busy = event.id
+        Task {
+            _ = await model.deleteScheduledEventException(event.id, exception: exception.eventID)
+            busy = nil
+        }
     }
 
     private func interested(_ event: ScheduledEvent) -> String {

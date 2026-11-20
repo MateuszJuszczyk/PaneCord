@@ -1399,6 +1399,63 @@ public final class AppModel {
         scheduledEventsByGuild.first { $0.value.contains { $0.id == event } }?.key
     }
 
+    /// Cancels one occurrence of a recurring event, or moves it to a new time. The cached
+    /// event is updated from the answer so the sheet shows the new exception immediately.
+    @discardableResult
+    public func createScheduledEventException(_ event: Snowflake, start: Date?, end: Date?,
+                                              isCanceled: Bool) async -> Bool {
+        guard let guild = scheduledEventGuild(owning: event) else {
+            scheduledEventError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return false
+        }
+        do {
+            let exception = try await service.createScheduledEventException(
+                guild: guild, event: event, start: start, end: end, isCanceled: isCanceled)
+            scheduledEventError = nil
+            appendException(exception, to: event, guild: guild)
+            return true
+        } catch {
+            scheduledEventError = ServiceErrorMessage.text(error)
+            return false
+        }
+    }
+
+    /// Drops one exception, which puts the occurrence back on its original schedule.
+    @discardableResult
+    public func deleteScheduledEventException(_ event: Snowflake, exception: Snowflake) async -> Bool {
+        guard let guild = scheduledEventGuild(owning: event) else {
+            scheduledEventError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return false
+        }
+        do {
+            try await service.deleteScheduledEventException(guild: guild, event: event, exception: exception)
+            scheduledEventError = nil
+            guard var list = scheduledEventsByGuild[guild],
+                  let index = list.firstIndex(where: { $0.id == event }) else { return true }
+            list[index].exceptions.removeAll { $0.eventID == exception }
+            scheduledEventsByGuild[guild] = list
+            return true
+        } catch {
+            scheduledEventError = ServiceErrorMessage.text(error)
+            return false
+        }
+    }
+
+    private func appendException(_ exception: ScheduledEventException, to event: Snowflake,
+                                 guild: Snowflake) {
+        guard var list = scheduledEventsByGuild[guild],
+              let index = list.firstIndex(where: { $0.id == event }) else { return }
+        list[index].exceptions.append(exception)
+        scheduledEventsByGuild[guild] = list
+    }
+
+    /// A gateway event says the guild's events changed, so a cached list is stale. The list
+    /// is re-read rather than patched, because the event names no field that changed.
+    public func handleScheduledEventsChanged(guild: Snowflake) async {
+        guard scheduledEventsByGuild[guild] != nil else { return }
+        await loadScheduledEvents(guild: guild)
+    }
+
     /// Reads one guild's welcome screen and caches it. The sheet calls this on every open,
     /// so a screen changed elsewhere shows up instead of a stale copy.
     public func loadWelcomeScreen(guild: Snowflake) async {

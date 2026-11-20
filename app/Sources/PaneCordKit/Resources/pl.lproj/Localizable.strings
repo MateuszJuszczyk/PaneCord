@@ -917,6 +917,24 @@
 "members.events.imageTooLarge" = "Ten obraz jest za duży na okładkę.";
 "members.events.image.bothForms" = "Wybierz nową okładkę albo usuń starą, nie oba naraz.";
 "members.events.image.notADataURI" = "Okładka musi być obrazem w base64.";
+
+/* Members: recurring scheduled events */
+"members.events.recurrence.unitYearly" = "rok";
+"members.events.recurrence.unitMonthly" = "miesiąc";
+"members.events.recurrence.unitWeekly" = "tydzień";
+"members.events.recurrence.unitDaily" = "dzień";
+"members.events.recurrence.unitUnknown" = "okres";
+"members.events.recurrence.every" = "Co %@";
+"members.events.recurrence.everyN" = "Co %lld %@";
+"members.events.recurrence.onDays" = "w %@";
+"members.events.recurrence.times" = "łącznie %lld razy";
+"members.events.recurrence.last" = "ostatni";
+"members.events.recurrence.repeats" = "Powtarza się";
+"members.events.recurrence.cancelled" = "Odwołane wystąpienia";
+"members.events.recurrence.moved" = "Przeniesione wystąpienia";
+"members.events.recurrence.cancel" = "Odwołaj to wystąpienie";
+"members.events.recurrence.restore" = "Przywróć to wystąpienie";
+"members.events.recurrence.none" = "Żadne wystąpienie nie zostało odwołane ani przeniesione.";
 "members.events.deleteDetail" = "Członkowie utracą zainteresowanie, a wydarzenie zniknie. Tej operacji nie można cofnąć.";
 "members.events.edit" = "Edytuj…";
 "members.events.actions" = "Działania wydarzenia";

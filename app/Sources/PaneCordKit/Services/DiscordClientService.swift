@@ -267,6 +267,15 @@ public protocol DiscordClientService: Sendable {
     func deleteScheduledEvent(guild: Snowflake, event: Snowflake) async throws
     /// Users who marked one event as interested.
     func scheduledEventInterested(guild: Snowflake, event: Snowflake) async throws -> [User]
+    /// The occurrences of a recurring event that were cancelled or moved.
+    func scheduledEventExceptions(guild: Snowflake, event: Snowflake) async throws -> [ScheduledEventException]
+    /// Cancel one occurrence of a recurring event, or move it to a new time. A cancelled
+    /// occurrence carries no time; a moved one must carry a start.
+    func createScheduledEventException(guild: Snowflake, event: Snowflake, start: Date?, end: Date?, isCanceled: Bool) async throws -> ScheduledEventException
+    /// Change one existing exception.
+    func modifyScheduledEventException(guild: Snowflake, event: Snowflake, exception: Snowflake, start: Date?, end: Date?, isCanceled: Bool) async throws -> ScheduledEventException
+    /// Drop one exception, which puts the occurrence back on its original schedule.
+    func deleteScheduledEventException(guild: Snowflake, event: Snowflake, exception: Snowflake) async throws
     /// The guild's welcome screen. A guild without one returns an empty screen.
     func welcomeScreen(guild: Snowflake) async throws -> WelcomeScreen
     /// Replace the guild's welcome screen. An empty description and no channels disables it.
@@ -704,6 +713,10 @@ public extension DiscordClientService {
     func modifyScheduledEvent(guild: Snowflake, event: Snowflake, draft: ScheduledEventDraft) async throws -> ScheduledEvent { throw MessageSearchError.notImplemented }
     func deleteScheduledEvent(guild: Snowflake, event: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func scheduledEventInterested(guild: Snowflake, event: Snowflake) async throws -> [User] { throw MessageSearchError.notImplemented }
+    func scheduledEventExceptions(guild: Snowflake, event: Snowflake) async throws -> [ScheduledEventException] { throw MessageSearchError.notImplemented }
+    func createScheduledEventException(guild: Snowflake, event: Snowflake, start: Date?, end: Date?, isCanceled: Bool) async throws -> ScheduledEventException { throw MessageSearchError.notImplemented }
+    func modifyScheduledEventException(guild: Snowflake, event: Snowflake, exception: Snowflake, start: Date?, end: Date?, isCanceled: Bool) async throws -> ScheduledEventException { throw MessageSearchError.notImplemented }
+    func deleteScheduledEventException(guild: Snowflake, event: Snowflake, exception: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func welcomeScreen(guild: Snowflake) async throws -> WelcomeScreen { throw MessageSearchError.notImplemented }
     func modifyWelcomeScreen(guild: Snowflake, description: String?, channels: [WelcomeChannel], enabled: Bool) async throws -> WelcomeScreen { throw MessageSearchError.notImplemented }
     func guildDiscovery(guild: Snowflake) async throws -> GuildDiscovery? { throw MessageSearchError.notImplemented }

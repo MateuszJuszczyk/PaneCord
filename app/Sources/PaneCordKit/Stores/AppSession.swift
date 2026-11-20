@@ -341,6 +341,8 @@ public final class AppSession {
                 Task { await model.handleMembersChanged(guild: guild, complete: complete) }
             case .guildEmojisChanged(let guild):
                 model.invalidateEmoji(guild: guild)
+            case .scheduledEventsChanged(let guild):
+                Task { await model.handleScheduledEventsChanged(guild: guild) }
             case .typingState(let channel, let generation, let updates):
                 guard client?.channelTypingGeneration(channel: channel) == generation else { continue }
                 model.receiveTypingChanges(channel: channel, started: updates.filter(\.active).map(\.user), stopped: updates.filter { !$0.active }.map(\.user))
