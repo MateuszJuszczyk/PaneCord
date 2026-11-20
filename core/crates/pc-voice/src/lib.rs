@@ -7,6 +7,7 @@ pub mod driver;
 pub mod media;
 pub mod owner;
 pub mod packet;
+pub mod rtcp;
 pub mod runtime;
 pub mod session;
 pub mod video;
