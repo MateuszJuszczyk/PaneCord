@@ -292,7 +292,7 @@ public final class ChannelTimeline {
     /// the server copy (matched by nonce) or marked `.failed`.
     @discardableResult
     public func send(_ text: String, author: User, replyTo: Snowflake? = nil, files: [MessageUpload] = [], onEnqueued: (() -> Void)? = nil) async -> Bool {
-        let content = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let (content, silent) = MessageDraft.splitSilentPrefix(text.trimmingCharacters(in: .whitespacesAndNewlines))
         guard !isRetired, contextTarget == nil, !content.isEmpty || !files.isEmpty else { return false }
         var lease: UploadByteLease?
         if !files.isEmpty {
@@ -316,7 +316,7 @@ public final class ChannelTimeline {
         }
         var pending = Message(id: localID, channelID: channelID, author: author, content: content, timestamp: now, reply: reply, nonce: nonce, delivery: .sending)
         pending.pendingUploadNames = files.map(\.filename)
-        let draft = MessageDraft(content: content, nonce: nonce, replyTo: replyTo, files: files)
+        let draft = MessageDraft(content: content, nonce: nonce, replyTo: replyTo, files: files, silent: silent)
         if let lease { pendingUploads[nonce] = RetainedUpload(draft: draft, lease: lease) }
         commit(messages + [pending], change: .append(fromMe: true))
         onEnqueued?()

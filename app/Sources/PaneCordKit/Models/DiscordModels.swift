@@ -2021,7 +2021,21 @@ public struct MessageDraft: Hashable, Sendable {
     public var nonce: String
     public var replyTo: Snowflake?
     public var files: [MessageUpload]
-    public init(content: String, nonce: String, replyTo: Snowflake? = nil, files: [MessageUpload] = []) { self.content = content; self.nonce = nonce; self.replyTo = replyTo; self.files = files }
+    /// Whether the message skips the push notification. Discord's `@silent` prefix sets it.
+    public var silent: Bool
+    public init(content: String, nonce: String, replyTo: Snowflake? = nil, files: [MessageUpload] = [], silent: Bool = false) {
+        self.content = content; self.nonce = nonce; self.replyTo = replyTo; self.files = files; self.silent = silent
+    }
+
+    /// Splits Discord's `@silent` prefix off a composer body. The prefix only counts at the
+    /// very start and only as a whole word, so `@silentfoo` stays text.
+    public static func splitSilentPrefix(_ text: String) -> (content: String, silent: Bool) {
+        let prefix = "@silent"
+        guard text.hasPrefix(prefix) else { return (text, false) }
+        let rest = text.dropFirst(prefix.count)
+        guard rest.isEmpty || rest.first == " " || rest.first == "\n" else { return (text, false) }
+        return (String(rest).trimmingCharacters(in: .whitespacesAndNewlines), true)
+    }
 
     /// The path this draft has to take. A draft with no files needs neither.
     public var uploadPath: MessageUploadPath {

@@ -36,6 +36,8 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     public private(set) var rings: [(channel: Snowflake, recipient: Snowflake?)] = []
     /// The upload path each send with files took, in order.
     public private(set) var uploadPaths: [MessageUploadPath] = []
+    /// The content of every message sent with the silent flag, in send order.
+    public private(set) var silentSends: [String] = []
     private var notificationSettings: [Snowflake: [Snowflake: ChannelNotificationSettings]] = [:]
     /// Guild-wide settings written in this session; a guild with no entry reads its default.
     private var guildNotificationSettings: [Snowflake: GuildNotificationSettings] = [:]
@@ -775,6 +777,7 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         try await delay()
         if failSends { throw DiscordServiceError.sendFailed("Mock send failure") }
         if !draft.files.isEmpty { uploadPaths.append(draft.uploadPath) }
+        if draft.silent { silentSends.append(draft.content) }
         var all = try history(channel)
         sendSequence += 1
         let date = max(Date(), (all.last?.timestamp ?? now).addingTimeInterval(1))

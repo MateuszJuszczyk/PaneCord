@@ -154,17 +154,31 @@ pub struct UploadAttachment {
     pub bytes: Vec<u8>,
 }
 
+/// Discord's `SUPPRESS_NOTIFICATIONS` message flag, which the `@silent` prefix sets. A silent
+/// message still mentions and still counts as unread; it only skips the push notification.
+pub const SUPPRESS_NOTIFICATIONS: u32 = 1 << 12;
+
+/// Adds the silent flag to a message body. Absent means the message notifies normally, so the
+/// field is left out rather than sent as zero.
+fn apply_silent(body: &mut serde_json::Value, silent: bool) {
+    if silent {
+        body["flags"] = serde_json::json!(SUPPRESS_NOTIFICATIONS);
+    }
+}
+
 fn multipart_body(
     content: String,
     nonce: String,
     reply_to: Option<u64>,
     files: &[UploadAttachment],
+    silent: bool,
 ) -> Result<(String, Vec<u8>), Error> {
     let mut payload = serde_json::json!({"content":content,"nonce":nonce,"enforce_nonce":true,
         "attachments":files.iter().enumerate().map(|(id, f)| serde_json::json!({"id":id,"filename":f.filename})).collect::<Vec<_>>()});
     if let Some(id) = reply_to {
         payload["message_reference"] = serde_json::json!({"message_id":id.to_string()});
     }
+    apply_silent(&mut payload, silent);
     multipart_with_payload(payload, files)
 }
 
@@ -3773,11 +3787,13 @@ impl HttpClient {
         content: String,
         nonce: String,
         reply_to: Option<u64>,
+        silent: bool,
     ) -> Result<pc_model::Message, Error> {
         let mut body = serde_json::json!({"content":content,"nonce":nonce,"enforce_nonce":true});
         if let Some(id) = reply_to {
             body["message_reference"] = serde_json::json!({"message_id":id.to_string()});
         }
+        apply_silent(&mut body, silent);
         self.request(
             "POST",
             format!("/channels/{channel}/messages"),
@@ -3793,11 +3809,12 @@ impl HttpClient {
         nonce: String,
         reply_to: Option<u64>,
         files: Vec<UploadAttachment>,
+        silent: bool,
     ) -> Result<pc_model::Message, Error> {
         if *self.cancelled.borrow() {
             return Err(Error::Cancelled);
         }
-        let (content_type, body) = multipart_body(content, nonce, reply_to, &files)?;
+        let (content_type, body) = multipart_body(content, nonce, reply_to, &files, silent)?;
         self.request_with_content_type(
             "POST",
             format!("/channels/{channel}/messages"),
@@ -8161,11 +8178,43 @@ mod tests {
         let (client, fake) = client(vec![Err(TransportError::Timeout)]);
         assert!(matches!(
             client
-                .send_message(1, "hi".into(), "123".into(), None)
+                .send_message(1, "hi".into(), "123".into(), None, false)
                 .await,
             Err(Error::Transport)
         ));
         assert_eq!(fake.requests.lock().unwrap().len(), 1);
+    }
+    #[tokio::test]
+    async fn a_silent_message_sets_the_suppress_notifications_flag() {
+        let (client, fake) = client(vec![
+            response(
+                200,
+                json!({"id":"1","channel_id":"5","author":{"id":"2"},"timestamp":"2026-01-01T00:00:00Z","content":"hi"}),
+                &[],
+            ),
+            response(
+                200,
+                json!({"id":"2","channel_id":"5","author":{"id":"2"},"timestamp":"2026-01-01T00:00:00Z","content":"hi"}),
+                &[],
+            ),
+        ]);
+        client
+            .send_message(5, "hi".into(), "1".into(), None, true)
+            .await
+            .unwrap();
+        client
+            .send_message(5, "hi".into(), "2".into(), None, false)
+            .await
+            .unwrap();
+        let requests = fake.requests.lock().unwrap();
+        let silent: serde_json::Value =
+            serde_json::from_slice(requests[0].1.body.as_deref().unwrap()).unwrap();
+        assert_eq!(silent["flags"], json!(SUPPRESS_NOTIFICATIONS));
+        assert_eq!(silent["flags"], json!(4096));
+        // A normal message leaves the field out rather than sending zero.
+        let normal: serde_json::Value =
+            serde_json::from_slice(requests[1].1.body.as_deref().unwrap()).unwrap();
+        assert!(normal.get("flags").is_none());
     }
     #[tokio::test]
     async fn unauthorized_is_distinct_from_missing_permissions_and_redacts_token() {
@@ -8788,7 +8837,7 @@ mod tests {
         let messages = client.messages(10, Some(6), 2).await.unwrap();
         assert_eq!(messages.iter().map(|m| m.id.0).collect::<Vec<_>>(), [3, 4]);
         client
-            .send_message(10, "hi".into(), "123".into(), Some(4))
+            .send_message(10, "hi".into(), "123".into(), Some(4), false)
             .await
             .unwrap();
         let requests = fake.requests.lock().unwrap();
@@ -8817,7 +8866,7 @@ mod tests {
             },
         ];
         client
-            .send_message_with_attachments(10, "hello".into(), "123".into(), Some(4), files)
+            .send_message_with_attachments(10, "hello".into(), "123".into(), Some(4), files, false)
             .await
             .unwrap();
         let requests = fake.requests.lock().unwrap();
@@ -8872,7 +8921,8 @@ mod tests {
                 &[UploadAttachment {
                     filename: "fixture.txt".into(),
                     bytes
-                }]
+                }],
+                false
             ),
             Err(Error::MultipartBoundaryCollision)
         ));
@@ -8892,7 +8942,8 @@ mod tests {
                         "".into(),
                         "1".into(),
                         None,
-                        vec![file(name, vec![])]
+                        vec![file(name, vec![])],
+                        false
                     )
                     .await,
                 Err(Error::InvalidAttachmentFilename)
@@ -8900,7 +8951,7 @@ mod tests {
         }
         assert!(matches!(
             client
-                .send_message_with_attachments(1, "".into(), "1".into(), None, vec![])
+                .send_message_with_attachments(1, "".into(), "1".into(), None, vec![], false)
                 .await,
             Err(Error::InvalidAttachmentCount)
         ));
@@ -8911,7 +8962,8 @@ mod tests {
                     "".into(),
                     "1".into(),
                     None,
-                    vec![file("a", vec![0; MAX_ATTACHMENT_BYTES + 1])]
+                    vec![file("a", vec![0; MAX_ATTACHMENT_BYTES + 1])],
+                    false
                 )
                 .await,
             Err(Error::AttachmentTooLarge)
@@ -8926,7 +8978,8 @@ mod tests {
                     vec![
                         file("a", vec![0; MAX_ATTACHMENT_BYTES]),
                         file("b", vec![0; MAX_ATTACHMENT_BYTES])
-                    ]
+                    ],
+                    false
                 )
                 .await,
             Err(Error::MultipartTooLarge)
@@ -8938,7 +8991,8 @@ mod tests {
                     "".into(),
                     "1".into(),
                     None,
-                    vec![file("a", vec![])]
+                    vec![file("a", vec![])],
+                    false
                 )
                 .await,
             Err(Error::Transport)
@@ -8952,7 +9006,8 @@ mod tests {
                     "".into(),
                     "1".into(),
                     None,
-                    vec![file("a", vec![])]
+                    vec![file("a", vec![])],
+                    false
                 )
                 .await,
             Err(Error::Cancelled)
@@ -9681,14 +9736,14 @@ mod cancellation_tests {
         let first = client.clone();
         let one = tokio::spawn(async move {
             first
-                .send_message(1, "first".into(), "1".into(), None)
+                .send_message(1, "first".into(), "1".into(), None, false)
                 .await
         });
         transport.started.notified().await;
         let second = client.clone();
         let two = tokio::spawn(async move {
             second
-                .send_message(1, "second".into(), "2".into(), None)
+                .send_message(1, "second".into(), "2".into(), None, false)
                 .await
         });
         tokio::task::yield_now().await;
@@ -9697,7 +9752,7 @@ mod cancellation_tests {
         assert!(matches!(two.await.unwrap(), Err(Error::Cancelled)));
         assert!(matches!(
             client
-                .send_message(3, "after".into(), "3".into(), None)
+                .send_message(3, "after".into(), "3".into(), None, false)
                 .await,
             Err(Error::Cancelled)
         ));

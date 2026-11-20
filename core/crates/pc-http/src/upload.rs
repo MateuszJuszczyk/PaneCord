@@ -221,6 +221,7 @@ impl HttpClient {
         nonce: String,
         reply_to: Option<u64>,
         uploaded: &[UploadedAttachment],
+        silent: bool,
     ) -> Result<pc_model::Message, Error> {
         validate_id(channel)?;
         if uploaded.is_empty() || uploaded.len() > MAX_STAGED_ATTACHMENTS {
@@ -241,6 +242,9 @@ impl HttpClient {
         });
         if let Some(id) = reply_to {
             body["message_reference"] = serde_json::json!({ "message_id": id.to_string() });
+        }
+        if silent {
+            body["flags"] = serde_json::json!(crate::SUPPRESS_NOTIFICATIONS);
         }
         self.request(
             "POST",
@@ -440,7 +444,14 @@ mod tests {
             uploaded_filename: "0/report.pdf".into(),
         }];
         let message = client
-            .send_message_with_uploaded_attachments(5, "hi".into(), "n".into(), Some(7), &uploaded)
+            .send_message_with_uploaded_attachments(
+                5,
+                "hi".into(),
+                "n".into(),
+                Some(7),
+                &uploaded,
+                false,
+            )
             .await
             .unwrap();
         assert_eq!(message.id.0, 9);
@@ -468,7 +479,14 @@ mod tests {
         let (client, fake) = client(vec![]);
         assert!(matches!(
             client
-                .send_message_with_uploaded_attachments(5, "hi".into(), "n".into(), None, &[])
+                .send_message_with_uploaded_attachments(
+                    5,
+                    "hi".into(),
+                    "n".into(),
+                    None,
+                    &[],
+                    false
+                )
                 .await,
             Err(Error::InvalidAttachmentCount)
         ));

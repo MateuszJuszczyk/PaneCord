@@ -4718,6 +4718,7 @@ impl PaneClient {
         content: String,
         nonce: String,
         reply_to: Option<u64>,
+        silent: bool,
     ) -> Result<MessageView, CoreError> {
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
@@ -4725,7 +4726,7 @@ impl PaneClient {
         let account = self.account.clone();
         rt().spawn(async move {
             let message = rest
-                .send_message(channel, content, nonce, reply_to)
+                .send_message(channel, content, nonce, reply_to, silent)
                 .await
                 .map_err(|error| rest_error(error, &changes))?;
             Ok(Projector {
@@ -4769,6 +4770,7 @@ impl PaneClient {
         nonce: String,
         reply_to: Option<u64>,
         files: Vec<UploadFile>,
+        silent: bool,
     ) -> Result<MessageView, CoreError> {
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
@@ -4783,7 +4785,7 @@ impl PaneClient {
                 })
                 .collect();
             let message = rest
-                .send_message_with_attachments(channel, content, nonce, reply_to, files)
+                .send_message_with_attachments(channel, content, nonce, reply_to, files, silent)
                 .await
                 .map_err(|error| rest_error(error, &changes))?;
             Ok(Projector {
@@ -4805,6 +4807,7 @@ impl PaneClient {
         nonce: String,
         reply_to: Option<u64>,
         files: Vec<UploadFile>,
+        silent: bool,
     ) -> Result<MessageView, CoreError> {
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
@@ -4835,7 +4838,7 @@ impl PaneClient {
             }
             let message = rest
                 .send_message_with_uploaded_attachments(
-                    channel, content, nonce, reply_to, &uploaded,
+                    channel, content, nonce, reply_to, &uploaded, silent,
                 )
                 .await
                 .map_err(|error| rest_error(error, &changes))?;
@@ -8561,7 +8564,14 @@ mod tests {
         let data = files();
         let request = tokio::spawn(async move {
             sending
-                .send_chat_message_with_attachments(3, "caption".into(), "99".into(), Some(7), data)
+                .send_chat_message_with_attachments(
+                    3,
+                    "caption".into(),
+                    "99".into(),
+                    Some(7),
+                    data,
+                    false,
+                )
                 .await
         });
         http.entered.notified().await;
@@ -8583,7 +8593,7 @@ mod tests {
         let data = files();
         let request = tokio::spawn(async move {
             sending
-                .send_chat_message_with_attachments(3, "".into(), "100".into(), None, data)
+                .send_chat_message_with_attachments(3, "".into(), "100".into(), None, data, false)
                 .await
         });
         http.entered.notified().await;
@@ -13252,6 +13262,7 @@ mod tests {
                     filename: "a.txt".into(),
                     bytes: b"bytes".to_vec(),
                 }],
+                false,
             )
             .await
             .unwrap();
