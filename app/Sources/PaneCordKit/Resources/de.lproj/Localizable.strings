@@ -1547,6 +1547,7 @@
 "forum.tags.remove" = "Tag entfernen";
 "forum.tags.moveUp" = "Nach oben";
 "forum.tags.moveDown" = "Nach unten";
+"forum.tags.dragHandle" = "Zum Umsortieren ziehen";
 "forum.tags.save" = "Speichern";
 "forum.tags.saving" = "Wird gespeichert…";
 "forum.tags.cancel" = "Abbrechen";

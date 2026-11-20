@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// One editable row in the tag manager. `id` is nil for a tag that has not been saved yet,
 /// which is how the sheet tells an addition from a rename.
@@ -81,6 +82,8 @@ struct ForumTagManagementSheet: View {
     @State private var rows: [ForumTagRow]
     @State private var saving = false
     @State private var draftError: String?
+    /// The row being dragged, by id. Nil when no drag is in flight.
+    @State private var dragging: UUID?
 
     init(tags: [ForumTag], onSave: @escaping @MainActor ([ForumTagDraft]) async -> Bool) {
         self.tags = tags
@@ -147,7 +150,18 @@ struct ForumTagManagementSheet: View {
     private func row(_ row: Binding<ForumTagRow>, at index: Int) -> some View {
         HStack(spacing: 8) {
             // Discord has no per-tag route, so the order of the rows is the order of the
-            // tags. Buttons rather than drag, so the control is reachable from the keyboard.
+            // tags. The grip reorders by drag; the chevrons stay so the same move is
+            // reachable from the keyboard.
+            Image(systemName: "line.3.horizontal")
+                .font(.system(size: 10))
+                .foregroundStyle(.secondary)
+                .frame(width: 12)
+                .help(LocalizedString.string("forum.tags.dragHandle"))
+                .accessibilityLabel(LocalizedString.string("forum.tags.dragHandle"))
+                .onDrag {
+                    dragging = row.wrappedValue.id
+                    return NSItemProvider(object: row.wrappedValue.id.uuidString as NSString)
+                }
             VStack(spacing: 0) {
                 Button {
                     rows = ForumTagOrder.move(rows, from: index, to: index - 1)
@@ -191,6 +205,12 @@ struct ForumTagManagementSheet: View {
             .disabled(saving)
             .help(LocalizedString.string("forum.tags.remove"))
         }
+        .onDrop(of: [.text], delegate: ForumTagDrop(
+            target: index,
+            rows: $rows,
+            dragging: $dragging,
+            isEnabled: !saving
+        ))
     }
 
     private func save() {
@@ -212,4 +232,29 @@ struct ForumTagManagementSheet: View {
             if saved { dismiss() }
         }
     }
+}
+
+/// Reorders the tag rows when a dragged grip is released over another row. The move is
+/// applied on drop rather than on hover, so the list does not shuffle under the pointer.
+private struct ForumTagDrop: DropDelegate {
+    let target: Int
+    @Binding var rows: [ForumTagRow]
+    @Binding var dragging: UUID?
+    let isEnabled: Bool
+
+    func validateDrop(info: DropInfo) -> Bool {
+        guard isEnabled, let dragging else { return false }
+        return rows.firstIndex { $0.id == dragging } != target
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        defer { dragging = nil }
+        guard isEnabled, let dragging else { return false }
+        let moved = ForumTagOrder.move(rows, id: dragging, to: target)
+        guard moved != rows else { return false }
+        rows = moved
+        return true
+    }
+
+    func dropExited(info: DropInfo) {}
 }

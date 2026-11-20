@@ -76,6 +76,13 @@ public enum ForumTagOrder {
         copy.insert(element, at: to)
         return copy
     }
+    /// Moves the element whose id is `id` to `to`. A drag carries an id rather than an
+    /// index, so a row that was deleted or reordered mid-drag cannot move the wrong element.
+    /// An unknown id or an out-of-range target leaves the list unchanged.
+    public static func move<T: Identifiable>(_ items: [T], id: T.ID, to: Int) -> [T] {
+        guard let from = items.firstIndex(where: { $0.id == id }) else { return items }
+        return move(items, from: from, to: to)
+    }
     /// Whether the row at `index` has a neighbour in that direction.
     public static func canMove(_ index: Int, in count: Int, up: Bool) -> Bool {
         guard index >= 0, index < count else { return false }

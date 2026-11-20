@@ -1327,6 +1327,14 @@ extension CoreDiscordClient {
     public func stickerPacks() async throws -> [StickerPack] {
         try await client.stickerPacks().map(Self.stickerPack)
     }
+    public func sticker(_ sticker: Snowflake) async throws -> Sticker {
+        guard sticker != 0 else { throw DiscordServiceError.unknownChannel }
+        return Self.sticker(try await client.sticker(sticker: sticker))
+    }
+    public func streamPreview(key: String) async throws -> URL? {
+        guard !key.isEmpty else { return nil }
+        return try await client.streamPreview(key: key).flatMap(URL.init(string:))
+    }
     public func sendSticker(channel: Snowflake, sticker: Snowflake, nonce: String) async throws -> Message {
         Self.message(try await client.sendSticker(channel: channel, sticker: sticker, nonce: nonce))
     }

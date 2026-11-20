@@ -1755,6 +1755,32 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         return Self.mockStickerPacks
     }
 
+    /// One sticker by id, searched across every guild's stickers and then the global packs.
+    /// A guild sticker wins over a pack sticker with the same id, which cannot happen in the
+    /// seeded world but keeps the lookup deterministic.
+    public func sticker(_ sticker: Snowflake) async throws -> Sticker {
+        try await delay()
+        guard sticker != 0 else { throw DiscordServiceError.unknownChannel }
+        let guildStickers = world.channels.keys.sorted().flatMap { stickers(guild: $0) }
+        let packStickers = Self.mockStickerPacks.flatMap(\.stickers)
+        guard let match = (guildStickers + packStickers).first(where: { $0.id == sticker }) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        return match
+    }
+
+    /// A preview image for a well-formed stream key, nil for anything else. The mock does not
+    /// model live streams, so the address is synthetic but shaped like the real one.
+    public func streamPreview(key: String) async throws -> URL? {
+        try await delay()
+        let parts = key.split(separator: ":", omittingEmptySubsequences: false)
+        let shapeIsValid = (parts.count == 4 && parts[0] == "guild") || (parts.count == 3 && parts[0] == "call")
+        guard shapeIsValid, parts.dropFirst().allSatisfy({ UInt64($0).map { $0 != 0 } == true }) else {
+            return nil
+        }
+        return MockMedia.url("stream", key, ["hue": "0.58"])
+    }
+
     /// Sticker mutations layered over the seeded world, so an upload, rename or delete
     /// stays observable through `guildStickers`.
     private var stickerOverrides: [Snowflake: [Sticker]] = [:]

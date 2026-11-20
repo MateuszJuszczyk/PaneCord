@@ -281,6 +281,22 @@ private struct BareForumTagService: DiscordClientService, ForumClientService {
         #expect(ForumTagOrder.move([String](), from: 0, to: 0) == [])
     }
 
+    @Test func aDragMovesTheRowItCarriesById() {
+        let rows = [ForumTagRow(tagID: 1, name: "a", moderated: false),
+                    ForumTagRow(tagID: 2, name: "b", moderated: false),
+                    ForumTagRow(tagID: 3, name: "c", moderated: false)]
+        let moved = ForumTagOrder.move(rows, id: rows[0].id, to: 2)
+        #expect(moved.map(\.name) == ["b", "c", "a"])
+        // The id survives the move, so a second drag still finds the same row.
+        #expect(moved[2].id == rows[0].id)
+        // Dropping a row onto itself, an unknown id and an out-of-range target all leave
+        // the order alone.
+        #expect(ForumTagOrder.move(rows, id: rows[1].id, to: 1).map(\.name) == ["a", "b", "c"])
+        #expect(ForumTagOrder.move(rows, id: UUID(), to: 0).map(\.name) == ["a", "b", "c"])
+        #expect(ForumTagOrder.move(rows, id: rows[0].id, to: 3).map(\.name) == ["a", "b", "c"])
+        #expect(ForumTagOrder.move([ForumTagRow](), id: UUID(), to: 0).isEmpty)
+    }
+
     @Test func theEndsOfTheListCannotMoveFurther() {
         #expect(!ForumTagOrder.canMove(0, in: 3, up: true))
         #expect(ForumTagOrder.canMove(1, in: 3, up: true))

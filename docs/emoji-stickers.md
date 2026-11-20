@@ -11,9 +11,25 @@ live account in this batch.
 | Guild emoji | `GET /guilds/{id}/emojis` | Unavailable emoji are kept so the picker can disable them |
 | Guild stickers | `GET /guilds/{id}/stickers` | Unavailable stickers are dropped: Discord rejects sending them |
 | Send sticker | `POST /channels/{id}/messages` with `sticker_ids` | No `content`; Discord rejects content alongside a sticker |
+| One sticker | `GET /stickers/{id}` | Any guild or pack sticker; an unavailable one is still returned |
+| Stream preview | `GET /streams/{key}/preview` | `{ url }`, validated against the CDN before it is returned |
 
 `send_sticker` sends `{"sticker_ids":["<id>"],"nonce":…,"enforce_nonce":true}` through
 the same authenticated, rate-limited client as `send_message`.
+
+`sticker` rejects a response whose `id` differs from the one asked for, or whose
+`name` is empty, with `Error::InvalidResponse`. An unavailable sticker is not an
+error: the caller decides whether to offer it.
+
+`stream_preview` takes a stream key of the form `guild:<guild>:<channel>:<user>` or
+`call:<channel>:<user>`. `validate_stream_key` requires every id to be a non-zero
+`u64`, no extra segments, and at most `MAX_STREAM_KEY` bytes. The returned address
+must be `https://cdn.discordapp.com/streams/{key}/…` or
+`https://media.discordapp.net/streams/{key}/…` with a 16–128 hex-digit hash;
+`stream_preview_url` strips a query string and a `.png` suffix and rejects control
+bytes, backslashes and anything longer than `MAX_STREAM_PREVIEW_URL`. A rejected
+address is `Error::InvalidResponse`, which the bridge turns into `None` rather than
+an error, because a preview is decoration and its absence is not a failure.
 
 ## Model (`pc-model`)
 
@@ -25,9 +41,11 @@ default for a present emoji.
 ## Bridge (`pc-ffi`)
 
 `GuildEmojiView { id, name, animated, available, url, token }` is new; `StickerView`
-is reused from message projection. `guild_emojis`, `guild_stickers` and
+is reused from message projection. `guild_emojis`, `guild_stickers`, `sticker` and
 `send_sticker` follow the existing spawn-and-project pattern, so a sent sticker
 returns the projected `MessageView` and the gateway echo reconciles it.
+`stream_preview` returns `Option<String>`: `None` covers both a rejected address and
+a key the core refuses to send.
 
 The token is produced by the core so the wire format has one owner. `url` is `None`
 for an unavailable emoji, which keeps the picker from requesting a dead CDN asset.
@@ -55,8 +73,9 @@ into the picker footer, so one button owns both emoji tools.
 
 - No Unicode emoji picker: the system Character Viewer still inserts them, and the
   renderer already draws them.
-- No GIF picker (needs a Tenor key) and no sticker packs or Nitro-only stickers.
+- No GIF picker (needs a Tenor key). Nitro-only stickers are not marked as such.
 - Lottie stickers have no image and render as a name placeholder.
-- No emoji or sticker management (upload, rename, delete) and no `MANAGE_EXPRESSIONS`
-  permission checks.
+- `sticker(_:)` and `streamPreview(key:)` are on the service protocol with no UI
+  consumer yet: nothing in the app resolves a lone sticker id, and there is no live
+  stream tile to draw a preview in.
 - The picker is not visually verified in this batch; only the offline tests ran.

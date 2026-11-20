@@ -215,6 +215,12 @@ public protocol DiscordClientService: Sendable {
     /// Global sticker packs. Not tied to a guild, so they are the only stickers a direct
     /// message can send.
     func stickerPacks() async throws -> [StickerPack]
+    /// One sticker by id, from any guild or pack. An unavailable sticker is still returned;
+    /// the caller decides whether to offer it.
+    func sticker(_ sticker: Snowflake) async throws -> Sticker
+    /// Preview image for a live stream key, or nil when the CDN address is not one the core
+    /// accepts. The key is `guild:<guild>:<channel>:<user>` or `call:<channel>:<user>`.
+    func streamPreview(key: String) async throws -> URL?
     /// Every AutoModeration rule the guild has, in the order the core reports them.
     func automodRules(guild: Snowflake) async throws -> [AutoModRule]
     /// Create one rule. `draft.validationFailure` must be nil.
@@ -637,6 +643,8 @@ public extension DiscordClientService {
     func guildEmojis(guild: Snowflake) async throws -> [CustomEmoji] { [] }
     func guildStickers(guild: Snowflake) async throws -> [Sticker] { [] }
     func stickerPacks() async throws -> [StickerPack] { [] }
+    func sticker(_ sticker: Snowflake) async throws -> Sticker { throw MessageSearchError.notImplemented }
+    func streamPreview(key: String) async throws -> URL? { nil }
     func sendSticker(channel: Snowflake, sticker: Snowflake, nonce: String) async throws -> Message { throw MessageSearchError.notImplemented }
     func automodRules(guild: Snowflake) async throws -> [AutoModRule] { throw MessageSearchError.notImplemented }
     func createAutoModRule(_ draft: AutoModRuleDraft, guild: Snowflake) async throws -> AutoModRule { throw MessageSearchError.notImplemented }

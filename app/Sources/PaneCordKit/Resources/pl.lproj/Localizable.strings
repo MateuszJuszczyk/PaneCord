@@ -1544,6 +1544,7 @@
 "forum.tags.remove" = "Usuń tag";
 "forum.tags.moveUp" = "W górę";
 "forum.tags.moveDown" = "W dół";
+"forum.tags.dragHandle" = "Przeciągnij, aby zmienić kolejność";
 "forum.tags.save" = "Zapisz";
 "forum.tags.saving" = "Zapisywanie…";
 "forum.tags.cancel" = "Anuluj";

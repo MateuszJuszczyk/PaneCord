@@ -97,6 +97,41 @@ private struct FailingStickerPackService: DiscordClientService {
         #expect(model.isLoading == false)
     }
 
+    @Test func aStickerIsFoundByIdAcrossGuildsAndPacks() async throws {
+        let service = MockDiscordClient()
+        let guild = try await service.guilds().first!.id
+        let guildSticker = try await service.guildStickers(guild: guild).first!
+        let found = try await service.sticker(guildSticker.id)
+        #expect(found.id == guildSticker.id)
+        #expect(found.name == guildSticker.name)
+        let packSticker = try await service.stickerPacks().first!.stickers.first!
+        let fromPack = try await service.sticker(packSticker.id)
+        #expect(fromPack.id == packSticker.id)
+        #expect(fromPack.name == packSticker.name)
+    }
+
+    @Test func anUnknownStickerIdIsRejected() async throws {
+        let service = MockDiscordClient()
+        await #expect(throws: DiscordServiceError.self) {
+            _ = try await service.sticker(0)
+        }
+        await #expect(throws: DiscordServiceError.self) {
+            _ = try await service.sticker(0xDEAD_BEEF)
+        }
+    }
+
+    @Test func aStreamPreviewNeedsAWellFormedKey() async throws {
+        let service = MockDiscordClient()
+        let guild = try await service.streamPreview(key: "guild:1:2:3")
+        #expect(guild != nil)
+        let call = try await service.streamPreview(key: "call:2:3")
+        #expect(call != nil)
+        for bad in ["", "guild:1:2", "guild:1:2:3:4", "call:2", "room:1:2:3", "guild:1:2:0", "guild:a:2:3"] {
+            let rejected = try await service.streamPreview(key: bad)
+            #expect(rejected == nil, "expected \(bad) to be rejected")
+        }
+    }
+
     @Test func aSuccessfulLoadFillsTheModel() async throws {
         let model = StickerPackModel()
         model.load(service: MockDiscordClient())

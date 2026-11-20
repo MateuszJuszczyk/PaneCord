@@ -2259,6 +2259,34 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// One sticker by id, from any guild or pack. An unavailable sticker is still returned;
+    /// the caller decides whether to offer it.
+    pub async fn sticker(&self, sticker: u64) -> Result<messages::StickerView, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.sticker(sticker)
+                .await
+                .map(|sticker| messages::guild_sticker(&sticker))
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Preview image for a live stream key, or `None` when the CDN address is not one we accept.
+    pub async fn stream_preview(&self, key: String) -> Result<Option<String>, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            match rest.stream_preview(&key).await {
+                Ok(url) => Ok(Some(url)),
+                Err(pc_http::Error::InvalidResponse) => Ok(None),
+                Err(error) => Err(rest_error(error, &changes)),
+            }
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     /// Create one guild sticker. `image` is a base64 data URI.
     pub async fn create_guild_sticker(
         &self,
@@ -8738,6 +8766,90 @@ mod tests {
         );
         let requests = http.requests.lock().unwrap();
         assert_eq!(requests[0].url, "https://discord.com/api/v9/sticker-packs");
+    }
+    struct StickerLookupHttp {
+        requests: std::sync::Mutex<Vec<HttpRequest>>,
+        answers: std::sync::Mutex<Vec<(u16, Vec<u8>)>>,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for StickerLookupHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            self.requests.lock().unwrap().push(request);
+            let mut answers = self.answers.lock().unwrap();
+            let (status, body) = answers.remove(0);
+            Ok(HttpResponse {
+                status,
+                headers: vec![],
+                body,
+            })
+        }
+    }
+    fn sticker_lookup(answers: Vec<(u16, Vec<u8>)>) -> (Arc<PaneClient>, Arc<StickerLookupHttp>) {
+        let http = Arc::new(StickerLookupHttp {
+            requests: std::sync::Mutex::new(vec![]),
+            answers: std::sync::Mutex::new(answers),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        (client, http)
+    }
+    #[tokio::test]
+    async fn a_sticker_is_fetched_by_id_and_projected() {
+        let (client, http) = sticker_lookup(vec![(
+            200,
+            br#"{"id":"77","name":"Wave","description":"","tags":"wave","format_type":1}"#.to_vec(),
+        )]);
+        let sticker = client.sticker(77).await.unwrap();
+        assert_eq!(sticker.id, 77);
+        assert_eq!(sticker.name, "Wave");
+        assert_eq!(sticker.description, None, "an empty description is dropped");
+        assert_eq!(sticker.tags, "wave");
+        assert_eq!(
+            sticker.url.as_deref(),
+            Some("https://cdn.discordapp.com/stickers/77.png?size=320")
+        );
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(requests[0].method, "GET");
+        assert_eq!(requests[0].url, "https://discord.com/api/v9/stickers/77");
+    }
+    #[tokio::test]
+    async fn a_stream_preview_is_fetched_and_an_unusable_address_is_none() {
+        let (client, http) = sticker_lookup(vec![
+            (
+                200,
+                br#"{"url":"https://cdn.discordapp.com/streams/guild:1:2:3/0123456789abcdef0123456789abcdef.png"}"#
+                    .to_vec(),
+            ),
+            (
+                200,
+                br#"{"url":"https://example.com/streams/guild:1:2:3/0123456789abcdef0123456789abcdef.png"}"#
+                    .to_vec(),
+            ),
+        ]);
+        let url = client.stream_preview("guild:1:2:3".into()).await.unwrap();
+        assert_eq!(
+            url.as_deref(),
+            Some(
+                "https://cdn.discordapp.com/streams/guild:1:2:3/0123456789abcdef0123456789abcdef.png"
+            )
+        );
+        let rejected = client.stream_preview("guild:1:2:3".into()).await.unwrap();
+        assert_eq!(rejected, None, "a foreign host is not a preview we accept");
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(
+            requests[0].url,
+            "https://discord.com/api/v9/streams/guild:1:2:3/preview"
+        );
     }
     struct SignInHttp {
         requests: std::sync::Mutex<Vec<HttpRequest>>,

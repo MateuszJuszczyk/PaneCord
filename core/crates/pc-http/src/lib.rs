@@ -656,6 +656,56 @@ pub struct LegacyProfileEffect {
     #[serde(default)]
     pub expires_at: Option<u64>,
 }
+/// A stream key names a guild or a call, then the channel and the user. Anything else names
+/// nothing, so it never reaches a route.
+pub fn validate_stream_key(key: &str) -> Result<(), Error> {
+    if key.len() > MAX_STREAM_KEY {
+        return Err(Error::InvalidName);
+    }
+    let mut parts = key.split(':');
+    let head = parts.next().ok_or(Error::InvalidName)?;
+    let guild = match head {
+        "guild" => Some(parts.next().ok_or(Error::InvalidName)?),
+        "call" => None,
+        _ => return Err(Error::InvalidName),
+    };
+    let channel = parts.next().ok_or(Error::InvalidName)?;
+    let user = parts.next().ok_or(Error::InvalidName)?;
+    if parts.next().is_some() {
+        return Err(Error::InvalidName);
+    }
+    let id = |value: &str| value.parse::<u64>().ok().filter(|id| *id != 0);
+    if guild.is_some_and(|value| id(value).is_none()) || id(channel).is_none() || id(user).is_none()
+    {
+        return Err(Error::InvalidName);
+    }
+    Ok(())
+}
+/// A preview URL is only usable when it is Discord's own CDN below `/streams/{key}/` with a
+/// hex hash, so a foreign host or a path that could escape the prefix never loads.
+pub fn stream_preview_url(url: &str, key: &str) -> Option<String> {
+    if url.len() > MAX_STREAM_PREVIEW_URL
+        || url
+            .bytes()
+            .any(|byte| byte.is_ascii_control() || byte == b'\\')
+    {
+        return None;
+    }
+    let path = [
+        format!("https://cdn.discordapp.com/streams/{key}/"),
+        format!("https://media.discordapp.net/streams/{key}/"),
+    ]
+    .into_iter()
+    .find_map(|prefix| url.strip_prefix(&prefix).map(str::to_owned))?;
+    let hash = path.split_once('?').map_or(path.as_str(), |(path, _)| path);
+    let hash = hash.strip_suffix(".png").unwrap_or(hash);
+    let usable = (16..=128).contains(&hash.len()) && hash.bytes().all(|b| b.is_ascii_hexdigit());
+    usable.then(|| url.to_owned())
+}
+/// A stream key is a short structured token, never free text.
+pub const MAX_STREAM_KEY: usize = 128;
+/// A preview URL longer than this is not a CDN address.
+pub const MAX_STREAM_PREVIEW_URL: usize = 2048;
 /// One channel that follows an announcement channel, as `GET /channels/{id}/followers` returns
 /// it. The response is a list of webhooks, so the webhook id is what undoes the follow.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize)]
@@ -3195,6 +3245,37 @@ impl HttpClient {
             .into_iter()
             .filter(|sticker| sticker.available)
             .collect())
+    }
+    /// The preview still of one screen stream. `key` is the stream key Discord handed out, in
+    /// the `guild:<guild>:<channel>:<user>` or `call:<channel>:<user>` shape.
+    ///
+    /// The response is a URL rather than an image, so it is validated here: only Discord's own
+    /// CDN below `/streams/{key}/` with a hex hash is accepted, and anything else is refused
+    /// instead of being handed to an image loader.
+    pub async fn stream_preview(&self, key: &str) -> Result<String, Error> {
+        validate_stream_key(key)?;
+        #[derive(serde::Deserialize)]
+        struct Preview {
+            url: String,
+        }
+        let preview: Preview = self
+            .request("GET", format!("/streams/{key}/preview"), None)
+            .await?;
+        stream_preview_url(&preview.url, key).ok_or(Error::InvalidResponse)
+    }
+    /// One sticker by id, from either a guild or a global pack. A sticker that is no longer
+    /// available is still returned: the caller decides whether it can be sent, and a sticker
+    /// that vanished from a guild list is exactly the case this route answers.
+    pub async fn sticker(&self, sticker: u64) -> Result<pc_model::Sticker, Error> {
+        validate_id(sticker)?;
+        let value: pc_model::Sticker = self
+            .request("GET", format!("/stickers/{sticker}"), None)
+            .await?;
+        // A response for another sticker is not the one that was asked for.
+        if value.id.0 != sticker || value.name.is_empty() {
+            return Err(Error::InvalidResponse);
+        }
+        Ok(value)
     }
     /// Global sticker packs. Packs are not tied to a guild, so they are the only stickers a
     /// direct message can send. A pack without an id or name is dropped, and so is a sticker
@@ -9922,6 +10003,138 @@ mod protection_tests {
         }
     }
 
+    #[tokio::test]
+    async fn a_sticker_is_read_by_id_and_must_be_the_one_asked_for() {
+        let (http, fake) = client(vec![response(
+            200,
+            json!({"id": "77", "name": "wave", "description": "hi", "tags": "wave",
+                   "format_type": 4, "available": false, "guild_id": "5"}),
+            &[],
+        )]);
+        let sticker = http.sticker(77).await.unwrap();
+        assert_eq!(sticker.id.0, 77);
+        assert_eq!(sticker.name, "wave");
+        assert_eq!(sticker.tags, "wave");
+        // An unavailable sticker is still returned: the caller decides whether it can be sent.
+        assert!(!sticker.available);
+        assert_eq!(sticker.guild_id.map(|id| id.0), Some(5));
+        assert_eq!(
+            fake.requests.lock().unwrap()[0].1.url,
+            "https://discord.com/api/v9/stickers/77"
+        );
+        // A response for another sticker, or one with no name, is not the sticker asked for.
+        for body in [
+            json!({"id": "78", "name": "wave"}),
+            json!({"id": "77", "name": ""}),
+        ] {
+            let (http, _) = client(vec![response(200, body, &[])]);
+            assert!(matches!(
+                http.sticker(77).await.unwrap_err(),
+                Error::InvalidResponse
+            ));
+        }
+        let (bare, bare_fake) = client(vec![]);
+        assert!(matches!(
+            bare.sticker(0).await.unwrap_err(),
+            Error::InvalidId
+        ));
+        assert!(bare_fake.requests.lock().unwrap().is_empty());
+    }
+    #[tokio::test]
+    async fn a_stream_preview_is_read_and_its_url_validated() {
+        let key = "guild:1:2:3";
+        let (http, fake) = client(vec![response(
+            200,
+            json!({"url": "https://cdn.discordapp.com/streams/guild:1:2:3/0123456789abcdef.png"}),
+            &[],
+        )]);
+        let url = http.stream_preview(key).await.unwrap();
+        assert_eq!(
+            url,
+            "https://cdn.discordapp.com/streams/guild:1:2:3/0123456789abcdef.png"
+        );
+        assert_eq!(
+            fake.requests.lock().unwrap()[0].1.url,
+            "https://discord.com/api/v9/streams/guild:1:2:3/preview"
+        );
+        // A URL that is not this stream's own CDN path is refused rather than loaded.
+        for bad in [
+            "https://evil.example/streams/guild:1:2:3/0123456789abcdef.png",
+            "https://cdn.discordapp.com/streams/guild:1:2:4/0123456789abcdef.png",
+            "https://cdn.discordapp.com/streams/guild:1:2:3/../token.png",
+            "https://cdn.discordapp.com/streams/guild:1:2:3/short.png",
+            "https://cdn.discordapp.com/streams/guild:1:2:3/0123456789abcdeZ.png",
+        ] {
+            let (http, _) = client(vec![response(200, json!({"url": bad}), &[])]);
+            assert!(
+                matches!(
+                    http.stream_preview(key).await.unwrap_err(),
+                    Error::InvalidResponse
+                ),
+                "{bad}"
+            );
+        }
+        // A malformed key never reaches the transport.
+        let (bare, bare_fake) = client(vec![]);
+        for bad in [
+            "",
+            "guild",
+            "guild:1",
+            "guild:1:2",
+            "guild:1:2:3:4",
+            "call:2",
+            "channel:1:2:3",
+            "guild:0:2:3",
+            "guild:1:0:3",
+            "guild:1:2:0",
+            "guild:x:2:3",
+        ] {
+            assert!(
+                matches!(
+                    bare.stream_preview(bad).await.unwrap_err(),
+                    Error::InvalidName
+                ),
+                "{bad:?}"
+            );
+        }
+        assert!(bare_fake.requests.lock().unwrap().is_empty());
+    }
+    #[test]
+    fn a_stream_key_names_a_guild_or_a_call() {
+        assert!(validate_stream_key("guild:1:2:3").is_ok());
+        assert!(validate_stream_key("call:2:3").is_ok());
+        // A key longer than the bound is refused before it is split.
+        let long = format!("guild:1:2:{}", "3".repeat(MAX_STREAM_KEY));
+        assert!(matches!(
+            validate_stream_key(&long),
+            Err(Error::InvalidName)
+        ));
+        // A media host is normalised to the same accepted shape.
+        assert_eq!(
+            stream_preview_url(
+                "https://media.discordapp.net/streams/call:2:3/0123456789abcdef.png",
+                "call:2:3"
+            )
+            .as_deref(),
+            Some("https://media.discordapp.net/streams/call:2:3/0123456789abcdef.png")
+        );
+        // A query string after the hash is allowed; the hash is what is checked.
+        assert!(
+            stream_preview_url(
+                "https://cdn.discordapp.com/streams/call:2:3/0123456789abcdef.png?size=128",
+                "call:2:3"
+            )
+            .is_some()
+        );
+        // A backslash or a control character is refused outright.
+        assert!(
+            stream_preview_url(
+                "https://cdn.discordapp.com/streams/call:2:3/0123456789abcdef.png\\x",
+                "call:2:3"
+            )
+            .is_none()
+        );
+    }
     #[tokio::test]
     async fn followers_are_listed_and_a_follow_can_be_undone() {
         // A zero id never reaches the transport.

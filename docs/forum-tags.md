@@ -153,6 +153,7 @@ is the order the tags appear in. `ForumTagOrder` holds the pure part:
 ```swift
 public enum ForumTagOrder {
     public static func move<T>(_ items: [T], from: Int, to: Int) -> [T]
+    public static func move<T: Identifiable>(_ items: [T], id: T.ID, to: Int) -> [T]
     public static func canMove(_ index: Int, in count: Int, up: Bool) -> Bool
 }
 ```
@@ -162,7 +163,16 @@ returns the list unchanged, so a stale row cannot crash the sheet. `canMove` rep
 whether a row has a neighbour in that direction, which is what disables the first row's up
 button and the last row's down button.
 
-Each row in the tag sheet carries a two-button chevron column. Buttons rather than drag,
-so the control is reachable from the keyboard and from VoiceOver; drag reordering is not
-implemented. A reorder is saved with the rest of the set, since every edit is one `PATCH`.
-The chevron column has not been checked visually.
+The id overload exists for drag. A drag carries the row's `UUID`, not its index, so a row
+deleted or reordered while the pointer is down cannot move the wrong element: an unknown id
+returns the list unchanged. It resolves the id to an index and delegates to the index
+overload, so both paths share one definition of "move".
+
+Each row carries a grip on the left and the two-button chevron column beside it. The grip
+is `.onDrag` and the row is the `.onDrop` target, so the same reorder is reachable by
+pointer and by keyboard. The move is applied on drop rather than on hover, so the list does
+not shuffle under the pointer. A reorder is saved with the rest of the set, since every
+edit is one `PATCH`.
+
+Neither the grip nor the chevron column has been checked visually, and the drag gesture has
+not been exercised: the tests cover `ForumTagOrder` only, not the SwiftUI drop path.
