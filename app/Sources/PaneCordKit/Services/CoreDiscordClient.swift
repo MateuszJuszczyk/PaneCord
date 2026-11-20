@@ -657,6 +657,7 @@ public actor CoreDiscordClient: DiscordClientService {
     nonisolated public static func message(_ value: MessageView) -> Message {
         let author = User(id: value.author.id, username: value.author.username, displayName: value.author.displayName, avatarHue: 0,
                           status: .unknown, isBot: value.author.bot, avatarURL: value.author.avatarUrl.flatMap(URL.init(string:)),
+                          nameplate: nameplate(value.author.nameplate),
                           nameStyle: nameStyle(value.author.nameStyle))
         let reply = value.reply.map { r -> ReplyPreview in
             let state: ReplyPreview.State = switch r.state { case .present: .present; case .deleted: .deleted; case .unknown: .unknown }

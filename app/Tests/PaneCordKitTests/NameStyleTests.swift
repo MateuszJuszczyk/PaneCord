@@ -93,7 +93,7 @@ import Testing
         CoreDiscordClient.message(MessageView(
             pollJson: nil, id: 999, channelId: 9, guildId: nil,
             author: MessageAuthor(id: 1, username: "ali", displayName: "Ali", avatarUrl: nil,
-                                  bot: false, nameStyle: style),
+                                  bot: false, nameStyle: style, nameplate: nil),
             content: "hi", timestampMs: 1000, editedMs: nil, nonce: nil,
             kind: 0, flags: 0, systemText: nil, hideContent: false,
             mentionsEveryone: false, mentionsMe: false,

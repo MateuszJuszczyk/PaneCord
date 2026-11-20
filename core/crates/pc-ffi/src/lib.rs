@@ -7114,6 +7114,25 @@ pub(crate) fn nameplate_animated_url(sku: u64) -> Option<String> {
     (sku != 0)
         .then(|| format!("https://cdn.discordapp.com/media/v1/collectibles-shop/{sku}/animated"))
 }
+/// Reads a nameplate from the shared wire type. The account path parses its own payload, so
+/// this converts first and then applies the same validation: a message author and the profile
+/// card must agree on which artwork is drawable.
+fn wire_nameplate(value: &pc_model::Nameplate) -> Option<NameplateView> {
+    project_nameplate(&pc_account::Nameplate {
+        asset: value.asset.clone(),
+        sku: value
+            .sku_id
+            .map(|sku| sku.0.to_string())
+            .unwrap_or_default(),
+        label: value.label.clone().unwrap_or_default(),
+        palette: value
+            .palette
+            .as_deref()
+            .and_then(pc_account::NameplatePalette::parse)
+            .unwrap_or_default(),
+        expires_at: value.expires_at,
+    })
+}
 fn project_nameplate(value: &pc_account::Nameplate) -> Option<NameplateView> {
     let sku = value.sku.parse().unwrap_or(0);
     value.valid().then(|| NameplateView {

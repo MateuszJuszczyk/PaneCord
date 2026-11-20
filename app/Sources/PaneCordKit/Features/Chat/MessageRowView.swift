@@ -331,11 +331,25 @@ private struct MessageRow: View {
         }
     }
 
+    /// The author's name, with their nameplate behind it when they have one. The padding exists
+    /// only for a nameplate, so a name without one keeps the row's original spacing.
+    @ViewBuilder private var authorName: some View {
+        let name = StyledName(text: context.displayNames[message.author.id] ?? message.author.displayName,
+                              style: message.author.nameStyle, fallback: nameColor)
+            .font(.system(size: 14.5, weight: .semibold))
+        if let nameplate = message.author.nameplate, nameplate.isActive() {
+            name
+                .padding(.horizontal, 6)
+                .padding(.vertical, 1)
+                .background { NameplateBackdrop(nameplate: nameplate, cornerRadius: 4) }
+        } else {
+            name
+        }
+    }
+
     private var header: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            StyledName(text: context.displayNames[message.author.id] ?? message.author.displayName,
-                       style: message.author.nameStyle, fallback: nameColor)
-                .font(.system(size: 14.5, weight: .semibold))
+            authorName
             if message.author.isBot {
                 Text(LocalizedString.string("chat.row.botBadge")).font(.system(size: 9.5, weight: .bold)).foregroundStyle(.white)
                     .padding(.horizontal, 4).padding(.vertical, 1)

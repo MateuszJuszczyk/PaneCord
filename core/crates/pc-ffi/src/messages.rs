@@ -18,6 +18,9 @@ pub struct MessageAuthor {
     /// member list and the profile card do. Absent when the author has none, or when the
     /// payload's colours were unusable.
     pub name_style: Option<crate::NameStyleView>,
+    /// The author's equipped nameplate, so a message row draws the same backdrop the profile
+    /// card does. Absent when the author has none, or when the artwork path was unusable.
+    pub nameplate: Option<crate::NameplateView>,
 }
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct AttachmentView {
@@ -489,6 +492,11 @@ impl Projector<'_> {
                 .display_name_styles
                 .as_ref()
                 .and_then(crate::wire_name_style),
+            nameplate: user
+                .collectibles
+                .as_ref()
+                .and_then(|collectibles| collectibles.nameplate.as_ref())
+                .and_then(crate::wire_nameplate),
         }
     }
 
@@ -1278,6 +1286,96 @@ mod tests {
         assert_eq!(style.font, 3);
         assert_eq!(style.effect, crate::NameEffectView::Gradient);
         assert_eq!(style.colors, vec![0xff0000, 0x00ff00]);
+    }
+    #[test]
+    fn a_message_author_carries_the_equipped_nameplate() {
+        let (navigation, account) = projector();
+        let p = Projector {
+            navigation: &navigation,
+            account: &account,
+        };
+        let v = p.project(&styled(
+            r#"{"id":"1000000000000000001","username":"ali","collectibles":{"nameplate":{"asset":"nameplates/aurora/","sku_id":"1400000000000000001","label":"Aurora","palette":"sky"}}}"#,
+        ));
+        let nameplate = v.author.nameplate.expect("no nameplate");
+        assert_eq!(nameplate.asset, "nameplates/aurora/");
+        assert_eq!(nameplate.sku, 1_400_000_000_000_000_001);
+        assert_eq!(nameplate.label, "Aurora");
+        assert_eq!(nameplate.palette, crate::NameplatePaletteView::Sky);
+        assert_eq!(
+            nameplate.url,
+            "https://cdn.discordapp.com/assets/collectibles/nameplates/aurora/static.png"
+        );
+        assert_eq!(
+            nameplate.animated_url.as_deref(),
+            Some(
+                "https://cdn.discordapp.com/media/v1/collectibles-shop/1400000000000000001/animated"
+            )
+        );
+    }
+    #[test]
+    fn an_author_without_a_nameplate_has_none() {
+        let (navigation, account) = projector();
+        let p = Projector {
+            navigation: &navigation,
+            account: &account,
+        };
+        let v = p.project(&styled(r#"{"id":"1000000000000000001","username":"ali"}"#));
+        assert_eq!(v.author.nameplate, None);
+        let v = p.project(&styled(
+            r#"{"id":"1000000000000000001","username":"ali","collectibles":{}}"#,
+        ));
+        assert_eq!(v.author.nameplate, None);
+    }
+    #[test]
+    fn an_unusable_nameplate_is_dropped_rather_than_drawn() {
+        let (navigation, account) = projector();
+        let p = Projector {
+            navigation: &navigation,
+            account: &account,
+        };
+        // An asset that escapes the prefix, one with no folder, and one with no SKU at all.
+        for nameplate in [
+            r#"{"asset":"../etc/","sku_id":"1"}"#,
+            r#"{"asset":"nameplates/","sku_id":"1"}"#,
+            r#"{"asset":"nameplates/aurora/"}"#,
+            r#"{"asset":"nameplates/aurora/","sku_id":""}"#,
+        ] {
+            let v = p.project(&styled(&format!(
+                r#"{{"id":"1000000000000000001","username":"ali","collectibles":{{"nameplate":{nameplate}}}}}"#
+            )));
+            assert_eq!(v.author.nameplate, None, "for {nameplate}");
+        }
+    }
+    #[test]
+    fn a_nameplate_with_no_shop_entry_keeps_its_still_artwork() {
+        let (navigation, account) = projector();
+        let p = Projector {
+            navigation: &navigation,
+            account: &account,
+        };
+        let v = p.project(&styled(
+            r#"{"id":"1000000000000000001","username":"ali","collectibles":{"nameplate":{"asset":"nameplates/aurora/","sku_id":"0"}}}"#,
+        ));
+        let nameplate = v.author.nameplate.expect("no nameplate");
+        assert_eq!(nameplate.sku, 0);
+        // The shop serves the animated artwork per SKU, so a zero SKU has none.
+        assert_eq!(nameplate.animated_url, None);
+        assert!(nameplate.url.ends_with("/nameplates/aurora/static.png"));
+    }
+    #[test]
+    fn an_unknown_palette_keeps_the_artwork_without_a_tint() {
+        let (navigation, account) = projector();
+        let p = Projector {
+            navigation: &navigation,
+            account: &account,
+        };
+        let v = p.project(&styled(
+            r#"{"id":"1000000000000000001","username":"ali","collectibles":{"nameplate":{"asset":"nameplates/aurora/","sku_id":"7","palette":"chartreuse"}}}"#,
+        ));
+        let nameplate = v.author.nameplate.expect("no nameplate");
+        assert_eq!(nameplate.palette, crate::NameplatePaletteView::None);
+        assert_eq!(nameplate.label, "");
     }
     #[test]
     fn an_author_without_a_style_has_none() {
