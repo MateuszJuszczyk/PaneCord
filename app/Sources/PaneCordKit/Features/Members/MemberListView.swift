@@ -391,6 +391,23 @@ private struct MemberRow: View {
     @State private var confirmingServerDeafen = false
     @State private var timeoutNotice: String?
 
+    /// The member's name, with their nameplate behind it when they have one. The padding exists
+    /// only for a nameplate, so a name without one keeps the row's original spacing.
+    @ViewBuilder private var memberName: some View {
+        let name = StyledName(text: member.displayName, style: member.user.nameStyle,
+                              fallback: member.colorRole?.color.map { Color(rgb: $0) } ?? .primary)
+            .font(.system(size: 13.5, weight: .medium))
+            .lineLimit(1)
+        if let nameplate = member.user.nameplate, nameplate.isActive() {
+            name
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1)
+                .background { NameplateBackdrop(nameplate: nameplate, cornerRadius: 4) }
+        } else {
+            name
+        }
+    }
+
     var body: some View {
         HStack(spacing: 8) {
             if selecting {
@@ -408,10 +425,7 @@ private struct MemberRow: View {
                               loadProfileEffect: { await model.loadProfileEffect($0) })
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
-                    StyledName(text: member.displayName, style: member.user.nameStyle,
-                               fallback: member.colorRole?.color.map { Color(rgb: $0) } ?? .primary)
-                        .font(.system(size: 13.5, weight: .medium))
-                        .lineLimit(1)
+                    memberName
                     if member.user.isBot {
                         Text(LocalizedString.string("members.list.botBadge"))
                             .font(.system(size: 8.5, weight: .bold)).foregroundStyle(.white)
