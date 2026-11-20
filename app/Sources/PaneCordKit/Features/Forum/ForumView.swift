@@ -10,6 +10,8 @@ struct ForumView: View {
     @State private var tags: Set<UInt64> = []
     @State private var retagging: Channel?
     @State private var managingTags = false
+    /// Read once per channel, because the answer needs the core and a view body cannot await.
+    @State private var canManageTags = false
     @State private var attachments = AttachmentDraftStore()
     @State private var importing = false
     init(parent: Channel, service: any DiscordClientService) { _forum = State(initialValue: ForumModel(parent: parent, service: service)) }
@@ -20,7 +22,7 @@ struct ForumView: View {
                 Spacer()
                 Button("Refresh") { Task { await forum.load(kind) } }.disabled(forum.loading || forum.creating)
                 Button(LocalizedString.string("forum.tags.manage")) { managingTags = true }
-                    .disabled(forum.details == nil || forum.creating || !app.canManageForumTags(guild: forum.parent.guildID))
+                    .disabled(forum.details == nil || forum.creating || !canManageTags)
                     .help(LocalizedString.string("forum.tags.manageHelp"))
                 Button("New post") { forum.newDraft(); composing = true }.disabled(forum.details == nil || forum.creating)
             }
@@ -58,6 +60,7 @@ struct ForumView: View {
         }
         .padding(20).surface(.content)
         .task(id: kind) { await forum.load(kind) }
+        .task(id: forum.parent.id) { canManageTags = await app.canManageForumTags(channel: forum.parent.id) }
         .onDisappear { forum.cancel() }
         .sheet(item: $retagging) { post in
             ForumTagsSheet(post: post, tags: forum.details?.tags ?? []) { tags in

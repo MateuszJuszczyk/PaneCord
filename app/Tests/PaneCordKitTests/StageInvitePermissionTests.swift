@@ -57,3 +57,40 @@ import Testing
         #expect(await model.canInviteToSpeak(channel: other.id))
     }
 }
+
+@MainActor @Suite struct ForumTagPermissionTests {
+    private func forumChannel(_ model: AppModel) async throws -> Channel {
+        let guild = try #require(model.guildNodes.first?.allGuilds.first)
+        let channels = try #require(model.channelsByGuild[guild.id])
+        return try #require(channels.first { $0.kind == .forum })
+    }
+
+    @Test func managingTagsNeedsManageChannelsInThatChannel() async throws {
+        let service = MockDiscordClient()
+        let model = AppModel(service: service, persistsAppearance: false)
+        await model.bootstrap()
+        let forum = try await forumChannel(model)
+        // The seeded account holds no MANAGE_CHANNELS.
+        #expect(!(await model.canManageForumTags(channel: forum.id)))
+        await service.setChannelPermission(.manageChannels, channel: forum.id, state: .allowed)
+        #expect(await model.canManageForumTags(channel: forum.id))
+    }
+
+    @Test func anOverwriteCanTakeManageChannelsAway() async throws {
+        let service = MockDiscordClient()
+        let model = AppModel(service: service, persistsAppearance: false)
+        await model.bootstrap()
+        let forum = try await forumChannel(model)
+        await service.setChannelPermission(.manageChannels, channel: forum.id, state: .allowed)
+        #expect(await model.canManageForumTags(channel: forum.id))
+        await service.setChannelPermission(.manageChannels, channel: forum.id, state: .denied)
+        #expect(!(await model.canManageForumTags(channel: forum.id)))
+    }
+
+    @Test func anUnknownChannelIsNeverReadAsGranted() async throws {
+        let service = MockDiscordClient()
+        let model = AppModel(service: service, persistsAppearance: false)
+        await model.bootstrap()
+        #expect(!(await model.canManageForumTags(channel: 999)))
+    }
+}
