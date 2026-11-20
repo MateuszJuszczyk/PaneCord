@@ -764,6 +764,13 @@ enum UnicodeEmoji {
         allEntries.first { $0.name == name }
     }
 
+    /// The entry drawing this character, or nil when the catalogue does not carry it. A
+    /// reaction carries the glyph rather than the shortcode, so recording a use has to map
+    /// back; a glyph this build does not know is not recorded under a key nothing can draw.
+    static func entry(for character: String) -> Entry? {
+        allEntries.first { $0.character == character }
+    }
+
     /// Entries whose shortcode or keywords contain `query`, in catalogue order. An empty query
     /// returns the whole catalogue.
     static func search(_ query: String) -> [Entry] {

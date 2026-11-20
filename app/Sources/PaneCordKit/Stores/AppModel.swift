@@ -2863,6 +2863,9 @@ public final class AppModel {
         let timeline = ChannelTimeline(channelID: channel, service: service, pageSize: pageSize, messageLimit: pageSize == 10_000 ? 10_000 : 1_500)
         timelines[channel] = timeline
         timeline.retentionDidChange = { [weak self] in self?.trimTimelines() }
+        timeline.emojiUsed = { [weak self] key, reaction in
+            Task { await self?.recordEmojiUse(key, reaction: reaction) }
+        }
         trimTimelines()
         return timeline
     }

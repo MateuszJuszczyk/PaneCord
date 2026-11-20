@@ -140,4 +140,43 @@ private actor ReactionFixture: DiscordClientService {
         #expect(await timeline.toggleReaction(message: message.id, reaction: emoji))
         #expect(timeline.messages.first { $0.id == message.id }?.reactions.contains { $0.key == emoji.key } == false)
     }
+
+    /// Adding a reaction records a use in the reaction ranking; removing one does not.
+    @Test func addingAReactionRecordsAUseAndRemovingDoesNot() async {
+        let service = ReactionFixture()
+        let timeline = ChannelTimeline(channelID: 3, service: service)
+        timeline.receive(reactionMessage())
+        var recorded: [(String, Bool)] = []
+        timeline.emojiUsed = { recorded.append(($0, $1)) }
+
+        let thumbs = Reaction(emoji: "👍", count: 0, me: false)
+        #expect(await timeline.toggleReaction(message: 30, reaction: thumbs))
+        #expect(recorded.map(\.0) == ["thumbsup"])
+        #expect(recorded.map(\.1) == [true])
+
+        // Removing the same reaction is not a use.
+        #expect(await timeline.toggleReaction(message: 30, reaction: thumbs))
+        #expect(recorded.count == 1)
+    }
+
+    /// A custom emoji is keyed by its id, and a glyph the catalogue does not carry is skipped.
+    @Test func reactionKeysMatchTheRankingAndUnknownGlyphsAreSkipped() async {
+        let service = ReactionFixture()
+        let timeline = ChannelTimeline(channelID: 3, service: service)
+        timeline.receive(reactionMessage())
+        var recorded: [String] = []
+        timeline.emojiUsed = { key, _ in recorded.append(key) }
+
+        let custom = Reaction(emoji: "party", count: 0, me: false,
+                              custom: CustomEmoji(id: 77, name: "party", animated: false, url: nil))
+        #expect(custom.frecencyKey == "77")
+        #expect(await timeline.toggleReaction(message: 30, reaction: custom))
+        #expect(recorded == ["77"])
+
+        // A glyph outside the catalogue has no key, so nothing is recorded for it.
+        let unknown = Reaction(emoji: "🫠", count: 0, me: false)
+        #expect(unknown.frecencyKey == nil)
+        #expect(await timeline.toggleReaction(message: 30, reaction: unknown))
+        #expect(recorded == ["77"])
+    }
 }

@@ -90,6 +90,7 @@ because a ranking that did not save must not interrupt sending a message.
 | `pc-http` | both rankings ranked by score then total then key; a use rewriting only its own entry while the other ranking and the GIF field survive; a new key appended; a reaction use writing the other subtree; a save Discord ignores being reported; an unusable key refused before the transport; a blob with no version, an `out_of_date` flag, bad base64 or no `settings` key being refused; a blob with no ranking reading as empty; the score weights; only the newest uses kept; key validation |
 | `pc-ffi` | the round trip through the settings blob, a reaction use landing in the reaction ranking, and an unusable key refused |
 | `EmojiFrecencyTests` | the seeded read, a use moving the key to the front, a reaction use, a key never appearing in both rankings, a failed read and a failed save leaving the ranking alone, the display list order and bound, and a shortcode resolving to a catalogue entry |
+| `ReactionLifecycleTests` | adding a reaction recording a use while removing one does not, a custom emoji keyed by its id, and a glyph outside the catalogue recording nothing |
 
 ## Not verified
 
@@ -99,7 +100,9 @@ because a ranking that did not save must not interrupt sending a message.
   so the strip button, the grid and the empty state are unconfirmed.
 - The score weights are this client's own. Discord's are not documented, so a ranking built
   here and one built by the official client will not agree exactly.
-- Only message uses are recorded from the picker. Adding a reaction from the message row does
-  not record a use yet, so the reaction ranking only fills from another device.
+- The picker records message uses and the message row records reaction uses. A reaction
+  carries the glyph rather than the shortcode, so recording one maps the glyph back through
+  the catalogue; a glyph this build does not carry is not recorded, because the key would
+  name nothing the picker can draw. Removing a reaction is not a use.
 - The picker's other strings are still raw English literals; only the three this feature
   added go through the catalog.

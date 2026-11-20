@@ -1470,6 +1470,13 @@ public struct Reaction: Hashable, Sendable {
         self.emoji = emoji; self.count = count; self.me = me; self.custom = custom; self.burstCount = burstCount; self.meBurst = meBurst
     }
     public var key: String { custom.map { "c\($0.id)" } ?? emoji }
+    /// The key the account's emoji ranking uses for this reaction: a custom emoji's id, or
+    /// the Unicode shortcode. Nil when the catalogue does not carry the glyph, so an
+    /// unknown character is not recorded under a key nothing can draw.
+    public var frecencyKey: String? {
+        if let custom { return custom.id.description }
+        return UnicodeEmoji.entry(for: emoji)?.name
+    }
 }
 
 public struct Attachment: Identifiable, Hashable, Sendable {

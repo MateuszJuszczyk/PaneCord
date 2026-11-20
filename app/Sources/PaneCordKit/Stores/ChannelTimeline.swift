@@ -17,6 +17,9 @@ public final class ChannelTimeline {
     public var isHistoryCapped: Bool { hasMoreOlder && messages.lazy.filter { $0.delivery == .sent }.count >= messageLimit }
     var preventsEviction: Bool { outstandingSnapshots > 0 || messages.contains { $0.delivery != .sent } }
     @ObservationIgnored var retentionDidChange: (() -> Void)?
+    /// Called with the ranking key and `true` after a reaction this account added is
+    /// accepted, so the account's reaction ranking fills from this device too.
+    @ObservationIgnored var emojiUsed: ((String, Bool) -> Void)?
     @ObservationIgnored private var isRetired = false
 
     /// Permanently detach an evicted instance, including references held by old views.
@@ -454,6 +457,8 @@ public final class ChannelTimeline {
         lastError = nil
         do {
             try await service.setReaction(channel: channelID, message: id, reaction: reaction, add: add)
+            // Only adding is a use; removing a reaction says nothing about preference.
+            if add, let key = reaction.frecencyKey { emojiUsed?(key, true) }
             guard generation == ticket, !Task.isCancelled, !isRetired else { return true }
             // Use history only if nothing has changed since the request began.
             if let refreshed = try? await service.messagesAround(channel: channelID, message: id, limit: 1).first(where: { $0.id == id }),
