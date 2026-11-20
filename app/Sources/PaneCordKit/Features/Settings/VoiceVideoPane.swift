@@ -1,11 +1,18 @@
 import SwiftUI
 
 struct VoiceVideoPane: View {
+    @Environment(AppModel.self) private var model
     @State private var settings = VoiceDeviceSettings.load()
     @State private var inputs: [VoiceDevice] = []
     @State private var outputs: [VoiceDevice] = []
     @State private var loaded = false
+    /// The account's idle timeout, seeded from the model once and saved explicitly. It is
+    /// not part of `VoiceDeviceSettings`, which is local to this machine.
+    @State private var idleSeconds: UInt32?
     private let listing: any VoiceDeviceListing = CoreAudioDeviceList()
+
+    /// The whole minutes the picker offers, in seconds.
+    private static let idleMinutes: [UInt32] = [1, 5, 15, 30, 60]
 
     var body: some View {
         Form {
@@ -52,6 +59,27 @@ struct VoiceVideoPane: View {
                 TextField(LocalizedString.string("settings.voice.pushToTalkKey"), text: $settings.pushToTalkKey)
                     .disabled(settings.inputMode != .pushToTalk)
             }
+            Section(LocalizedString.string("settings.voice.idleSection")) {
+                Picker(LocalizedString.string("settings.voice.idleTimeout"),
+                       selection: $idleSeconds) {
+                    ForEach(idleChoices, id: \.self) { seconds in
+                        Text(Self.idleLabel(seconds)).tag(UInt32?.some(seconds))
+                    }
+                }
+                .disabled(model.isSavingVoiceSettings || model.voiceSettings == nil)
+                Text(LocalizedString.string("settings.voice.idleNote"))
+                    .font(.caption).foregroundStyle(.secondary)
+                Button(model.isSavingVoiceSettings
+                       ? LocalizedString.string("settings.common.saving")
+                       : LocalizedString.string("settings.voice.idleSave")) {
+                    Task { await saveIdleTimeout() }
+                }
+                .disabled(model.isSavingVoiceSettings || model.voiceSettings == nil
+                          || idleSeconds == nil)
+                if let error = model.voiceSettingsError {
+                    Text(error).font(.caption).foregroundStyle(.secondary)
+                }
+            }
             Section {
                 Button(LocalizedString.string("settings.voice.reset")) { settings = VoiceDeviceSettings() }
             }
@@ -64,6 +92,33 @@ struct VoiceVideoPane: View {
             outputs = listing.outputDevices()
             loaded = true
         }
+        .task { await model.loadVoiceSettings() }
+        .task(id: model.voiceSettings) { seedIdleTimeout() }
+    }
+
+    /// The standard minutes plus whatever the account already holds, so a value set on
+    /// another device is shown rather than silently dropped from the picker.
+    private var idleChoices: [UInt32] {
+        let standard = Self.idleMinutes.map { $0 * 60 }
+        guard let current = model.voiceSettings?.idleTimeout,
+              !standard.contains(current) else { return standard }
+        return (standard + [current]).sorted()
+    }
+
+    private static func idleLabel(_ seconds: UInt32) -> String {
+        LocalizedString.string("settings.voice.idleMinutes", Int(seconds / 60))
+    }
+
+    /// Seeds the control once per loaded shape, so a projection refresh cannot overwrite an
+    /// edit in progress.
+    private func seedIdleTimeout() {
+        guard let current = model.voiceSettings else { return }
+        idleSeconds = current.idleTimeout
+    }
+
+    private func saveIdleTimeout() async {
+        guard let seconds = idleSeconds else { return }
+        await model.saveVoiceIdleTimeout(seconds)
     }
 
     /// True when a saved UID is absent from the enumerated list, for example an unplugged headset.

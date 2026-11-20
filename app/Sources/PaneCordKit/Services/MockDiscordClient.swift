@@ -73,6 +73,10 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     private var privacy: PrivacySettings?
     /// Every privacy shape this session saved, in order, so a test can see what was written.
     public private(set) var savedPrivacySettings: [PrivacySettings] = []
+    /// The voice idle timeout written in this session. Nil means the seeded default.
+    private var voice: VoiceSettings?
+    /// Every voice shape this session saved, in order, so a test can see what was written.
+    public private(set) var savedVoiceSettings: [VoiceSettings] = []
     /// The account's connected accounts, seeded so the settings pane has rows to show.
     private var connections: [AccountConnection] = [
         AccountConnection(id: "octocat", name: "octocat", kind: "github",
@@ -627,6 +631,27 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     /// Requests from strangers are filtered and no server is exempt.
     private var seededPrivacySettings: PrivacySettings {
         PrivacySettings(filterRequests: true, unfilteredGuilds: [], version: 1)
+    }
+    public func voiceSettings() async throws -> VoiceSettings {
+        try await delay()
+        return voice ?? seededVoiceSettings
+    }
+    public func saveVoiceIdleTimeout(base: UInt32?, seconds: UInt32) async throws -> VoiceSettings {
+        try await delay()
+        guard VoiceSettings.idleTimeoutRange.contains(seconds) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        let current = voice ?? seededVoiceSettings
+        // A stale base is refused, exactly as the server refuses one.
+        guard current.idleTimeout == base else { throw DiscordServiceError.unknownChannel }
+        let next = VoiceSettings(idleTimeout: seconds, version: current.version + 1)
+        voice = next
+        savedVoiceSettings.append(next)
+        return next
+    }
+    /// Five minutes, the value Discord's own client starts from.
+    private var seededVoiceSettings: VoiceSettings {
+        VoiceSettings(idleTimeout: 300, version: 1)
     }
     /// One standalone entry per guild, in the seeded rail order.
     private var seededFolderLayout: GuildFolderLayout {

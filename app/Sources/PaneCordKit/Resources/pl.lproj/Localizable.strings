@@ -145,6 +145,11 @@
 "settings.voice.mode" = "Tryb";
 "settings.voice.pushToTalkKey" = "Klawisz przycisku mówienia";
 "settings.voice.reset" = "Przywróć domyślne";
+"settings.voice.idleSection" = "Limit bezczynności";
+"settings.voice.idleTimeout" = "Rozłącz po";
+"settings.voice.idleMinutes" = "%d min";
+"settings.voice.idleNote" = "Discord rozłącza konto od rozmowy głosowej po tylu minutach bezczynności. Ustawienie działa na wszystkich urządzeniach.";
+"settings.voice.idleSave" = "Zapisz limit bezczynności";
 
 /* Voice call panel */
 "voice.screen.sent" = "Ekran jest wysyłany. Udostępnione ekrany innych osób pojawiają się jako kafelki wideo.";

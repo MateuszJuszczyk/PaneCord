@@ -97,6 +97,12 @@ public final class AppModel {
     /// The last privacy read or write failure, cleared by the next success.
     public private(set) var privacyError: String?
     public private(set) var isSavingPrivacy = false
+    /// The account's voice idle timeout as the settings blob stores it, or nil before the
+    /// first read. It is the base a save is built on, so it carries the data version.
+    public private(set) var voiceSettings: VoiceSettings?
+    /// The last voice-settings read or write failure, cleared by the next success.
+    public private(set) var voiceSettingsError: String?
+    public private(set) var isSavingVoiceSettings = false
     /// The folder editor sheet, or nil when it is closed.
     public var folderEditor: GuildFolderEditorRequest?
     public private(set) var privateChannels: [PrivateChannel] = []
@@ -1092,6 +1098,40 @@ public final class AppModel {
         } catch {
             privacyError = ServiceErrorMessage.text(error)
             privacySettings = previous
+        }
+    }
+
+    /// Reads the account's voice idle timeout from the settings blob. A failure leaves the
+    /// last known shape in place and surfaces through `voiceSettingsError`.
+    public func loadVoiceSettings() async {
+        do {
+            let settings = try await service.voiceSettings()
+            voiceSettingsError = nil
+            voiceSettings = settings
+        } catch {
+            voiceSettingsError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// Saves the voice idle timeout. The edit is applied optimistically, then replaced by
+    /// what Discord confirmed; a refused save restores the shape the pane had before.
+    public func saveVoiceIdleTimeout(_ seconds: UInt32) async {
+        guard let base = voiceSettings else {
+            voiceSettingsError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        let previous = base
+        voiceSettings = VoiceSettings(idleTimeout: seconds, version: base.version)
+        isSavingVoiceSettings = true
+        defer { isSavingVoiceSettings = false }
+        do {
+            let saved = try await service.saveVoiceIdleTimeout(base: base.idleTimeout,
+                                                               seconds: seconds)
+            voiceSettingsError = nil
+            voiceSettings = saved
+        } catch {
+            voiceSettingsError = ServiceErrorMessage.text(error)
+            voiceSettings = previous
         }
     }
 

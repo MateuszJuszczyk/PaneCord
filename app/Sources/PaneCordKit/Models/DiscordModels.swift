@@ -614,6 +614,25 @@ public struct ThreadRoster: Equatable, Sendable {
     public var isEmpty: Bool { members.isEmpty }
 }
 
+/// The account's voice idle timeout, as the settings blob stores it.
+///
+/// The legacy settings event Discord no longer sends does not carry it, so it is read and
+/// written through `settings-proto/1` instead of the profile patch.
+public struct VoiceSettings: Equatable, Sendable {
+    /// Seconds of inactivity after which Discord disconnects the account from voice. Nil
+    /// when the blob does not name one, which is not the same as zero.
+    public var idleTimeout: UInt32?
+    /// Discord's data version for the entire settings blob, not a voice version. A save
+    /// sends it back so Discord can refuse a write built on a stale read.
+    public var version: UInt64
+    /// The range Discord accepts, in seconds. The pane offers whole minutes inside it.
+    public static let idleTimeoutRange: ClosedRange<UInt32> = 60...3600
+    public init(idleTimeout: UInt32? = nil, version: UInt64 = 0) {
+        self.idleTimeout = idleTimeout
+        self.version = version
+    }
+}
+
 /// The account's messaging privacy, as the settings blob stores it.
 ///
 /// These two facts are not in the legacy settings event Discord no longer sends, so they

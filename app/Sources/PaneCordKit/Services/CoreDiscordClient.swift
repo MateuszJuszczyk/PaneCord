@@ -325,6 +325,15 @@ public actor CoreDiscordClient: DiscordClientService {
                             unfilteredGuilds: value.unfilteredGuilds,
                             version: value.version)
     }
+    public func voiceSettings() async throws -> VoiceSettings {
+        Self.voiceSettings(try await client.voiceSettings())
+    }
+    public func saveVoiceIdleTimeout(base: UInt32?, seconds: UInt32) async throws -> VoiceSettings {
+        Self.voiceSettings(try await client.saveVoiceIdleTimeout(base: base, seconds: seconds))
+    }
+    nonisolated static func voiceSettings(_ value: VoiceSettingsView) -> VoiceSettings {
+        VoiceSettings(idleTimeout: value.idleTimeout, version: value.version)
+    }
     nonisolated static func folderLayout(_ value: GuildFolderLayoutView) -> GuildFolderLayout {
         GuildFolderLayout(folders: value.folders.map {
             GuildFolderEntry(id: $0.id, guildIDs: $0.guildIds, name: $0.name, color: $0.color)

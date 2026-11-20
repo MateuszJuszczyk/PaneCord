@@ -161,6 +161,11 @@
 "settings.voice.mode" = "Modus";
 "settings.voice.pushToTalkKey" = "Push-to-Talk-Taste";
 "settings.voice.reset" = "Auf Standard zurücksetzen";
+"settings.voice.idleSection" = "Leerlaufzeit";
+"settings.voice.idleTimeout" = "Trennen nach";
+"settings.voice.idleMinutes" = "%d Minuten";
+"settings.voice.idleNote" = "Discord trennt das Konto nach dieser Untätigkeit vom Sprachkanal. Die Einstellung gilt für alle Geräte.";
+"settings.voice.idleSave" = "Leerlaufzeit speichern";
 
 /* Voice call panel */
 "voice.camera.sent" = "Die Kamera wird gesendet.";

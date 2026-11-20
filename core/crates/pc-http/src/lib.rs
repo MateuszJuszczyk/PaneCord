@@ -12,6 +12,7 @@ pub mod screening;
 pub mod thread_actions;
 pub mod upload;
 pub mod voice_regions;
+pub mod voice_settings;
 pub mod widget;
 
 use pc_transport::{Http, HttpHeader, HttpRequest, HttpResponse};
@@ -102,6 +103,12 @@ pub enum Error {
     PrivacySettingsChanged,
     #[error("messaging privacy settings are unavailable or unsupported")]
     UnsupportedPrivacySettings,
+    #[error("voice idle timeout must be between 60 and 3600 seconds")]
+    InvalidVoiceSettings,
+    #[error("voice settings changed elsewhere; refresh and try again")]
+    VoiceSettingsChanged,
+    #[error("voice settings are unavailable or unsupported")]
+    UnsupportedVoiceSettings,
     #[error("bulk delete needs between 2 and 100 distinct message ids")]
     InvalidBulkDelete,
     #[error("invalid nonce")]

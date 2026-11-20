@@ -31,6 +31,7 @@ mod privacy_settings;
 mod prune;
 mod screening;
 mod thread_admin;
+mod voice_settings;
 mod widget;
 pub use messages::*;
 use messages::{Projector, asset_hash, avatar_url};

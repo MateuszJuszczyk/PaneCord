@@ -161,6 +161,11 @@
 "settings.voice.mode" = "Mode";
 "settings.voice.pushToTalkKey" = "Push-to-talk key";
 "settings.voice.reset" = "Reset to Defaults";
+"settings.voice.idleSection" = "Idle timeout";
+"settings.voice.idleTimeout" = "Disconnect after";
+"settings.voice.idleMinutes" = "%d minutes";
+"settings.voice.idleNote" = "Discord disconnects the account from voice after this much inactivity. It applies to every device.";
+"settings.voice.idleSave" = "Save idle timeout";
 
 /* Voice call panel */
 "voice.screen.sent" = "Screen is sent. Other people's shares appear as video tiles.";
