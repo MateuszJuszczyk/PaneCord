@@ -15,16 +15,21 @@ enum MediaMetrics {
 
 struct AttachmentsView: View {
     var attachments: [Attachment]
+    /// Draw image and video attachments inline. File, voice and other attachments keep
+    /// their card either way, so a message never loses its download link.
+    var showsInlineMedia = true
+    /// Let animated images play; when false the first frame is drawn.
+    var playsGIFs = true
 
     var body: some View {
-        let visual = attachments.filter { $0.kind == .image || $0.kind == .video }
+        let visual = showsInlineMedia ? attachments.filter { $0.kind == .image || $0.kind == .video } : []
         let others = attachments.filter { $0.kind != .image && $0.kind != .video }
         VStack(alignment: .leading, spacing: 6) {
             if visual.count == 1, let only = visual.first {
-                VisualAttachment(attachment: only, grid: false)
+                VisualAttachment(attachment: only, grid: false, playsGIFs: playsGIFs)
             } else if visual.count > 1 {
                 MediaGridLayout(maxWidth: MediaMetrics.attachmentMax.width) {
-                    ForEach(visual) { VisualAttachment(attachment: $0, grid: true) }
+                    ForEach(visual) { VisualAttachment(attachment: $0, grid: true, playsGIFs: playsGIFs) }
                 }
             }
             ForEach(others) { attachment in
@@ -43,6 +48,11 @@ struct AttachmentsView: View {
 private struct VisualAttachment: View {
     var attachment: Attachment
     var grid: Bool
+    var playsGIFs = true
+
+    /// An animated attachment is only requested as animated when the account allows it;
+    /// otherwise the pipeline hands back the first frame.
+    private var animates: Bool { attachment.isAnimated && playsGIFs }
 
     private var natural: CGSize { CGSize(width: attachment.width ?? 400, height: attachment.height ?? 300) }
     private var source: URL? { attachment.proxyURL ?? attachment.url }
@@ -92,8 +102,8 @@ private struct VisualAttachment: View {
             target = pixelBox
         }
         let url = MediaPipeline.resized(source, width: Int(target.width), height: Int(target.height),
-                                        format: attachment.isAnimated ? nil : "webp", animated: attachment.isAnimated)
-        return MediaRequest(url: url, maxPixel: Int(max(target.width, target.height)), animated: attachment.isAnimated)
+                                        format: animates ? nil : "webp", animated: animates)
+        return MediaRequest(url: url, maxPixel: Int(max(target.width, target.height)), animated: animates)
     }
     private var posterRequest: MediaRequest? {
         guard let source = attachment.proxyURL ?? attachment.url else { return nil }
@@ -207,12 +217,13 @@ struct VoiceMessageView: View {
 
 struct StickersView: View {
     var stickers: [Sticker]
+    var animatesEmoji = true
     var body: some View {
         HStack(spacing: 8) {
             ForEach(stickers) { sticker in
                 Group {
                     if let url = sticker.url {
-                        RemoteImage(request: MediaRequest(url: url, maxPixel: Int(MediaMetrics.sticker * mediaScale), animated: sticker.format != .png),
+                        RemoteImage(request: MediaRequest(url: url, maxPixel: Int(MediaMetrics.sticker * mediaScale), animated: sticker.format != .png && animatesEmoji),
                                     fill: false, placeholder: .clear)
                     } else {
                         VStack(spacing: 6) {
@@ -593,6 +604,7 @@ struct ForwardedView: View {
     var mentions: [MentionRef]
     var emoji: [CustomEmoji]
     var accent: AccentChoice
+    var display = MessageDisplayPreferences()
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -605,9 +617,14 @@ struct ForwardedView: View {
                     MarkdownBlocks(blocks: MessageContentRenderer.blocks(forward.content, mentions: mentions, emoji: emoji, accent: accent))
                 }
                 if let poll = forward.poll { PollView(poll: poll) }
-                if !forward.attachments.isEmpty { AttachmentsView(attachments: forward.attachments) }
-                if !forward.stickers.isEmpty { StickersView(stickers: forward.stickers) }
-                if !forward.embeds.isEmpty { EmbedsView(embeds: forward.embeds, sourceContent: forward.content, mentions: mentions, emoji: emoji, accent: accent) }
+                if !forward.attachments.isEmpty {
+                    AttachmentsView(attachments: forward.attachments,
+                                    showsInlineMedia: display.showsInlineMedia, playsGIFs: display.playsGIFs)
+                }
+                if !forward.stickers.isEmpty { StickersView(stickers: forward.stickers, animatesEmoji: display.animatesEmoji) }
+                if !forward.embeds.isEmpty && display.showsEmbeds {
+                    EmbedsView(embeds: forward.embeds, sourceContent: forward.content, mentions: mentions, emoji: emoji, accent: accent)
+                }
                 if let timestamp = forward.timestamp {
                     Text(timestamp.formatted(date: .abbreviated, time: .shortened)).font(.system(size: 11)).foregroundStyle(.tertiary)
                 }

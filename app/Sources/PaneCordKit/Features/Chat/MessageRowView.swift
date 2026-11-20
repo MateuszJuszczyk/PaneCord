@@ -13,9 +13,11 @@ struct RowContext: Equatable {
     var meID: Snowflake?
     var roleColors: [Snowflake: UInt32]
     var displayNames: [Snowflake: String]
+    /// The account's message-display choices, applied to the body.
+    var display = MessageDisplayPreferences()
 
     /// Only these fields change row height.
-    var layoutKey: Density { density }
+    var layoutKey: RowLayoutKey { RowLayoutKey(density: density, display: display) }
 }
 
 @MainActor @Observable
@@ -439,7 +441,7 @@ private struct MessageBody: View {
             } else {
                 if !message.hideContent && !message.content.isEmpty {
                     if let jumbo = MessageContentRenderer.jumbo(message.content, emoji: message.customEmoji) {
-                        JumboEmoji(items: jumbo).accessibilityHidden(true)
+                        JumboEmoji(items: jumbo, animatesEmoji: context.display.animatesEmoji).accessibilityHidden(true)
                     } else if MessageContentRenderer.hasRelativeTimestamp(message.content) {
                         // A relative timestamp is worded against the current time, so the body
                         // is re-rendered once a minute instead of freezing at first paint.
@@ -456,9 +458,15 @@ private struct MessageBody: View {
                         Label(name, systemImage: "doc").font(.callout).foregroundStyle(.secondary)
                     }
                 }
-                if !message.attachments.isEmpty { AttachmentsView(attachments: message.attachments) }
-                if !message.stickers.isEmpty { StickersView(stickers: message.stickers) }
-                if !message.embeds.isEmpty { EmbedsView(embeds: message.embeds, sourceContent: message.content, mentions: mentions, emoji: message.customEmoji, accent: accent) }
+                if !message.attachments.isEmpty {
+                    AttachmentsView(attachments: message.attachments,
+                                    showsInlineMedia: context.display.showsInlineMedia,
+                                    playsGIFs: context.display.playsGIFs)
+                }
+                if !message.stickers.isEmpty { StickersView(stickers: message.stickers, animatesEmoji: context.display.animatesEmoji) }
+                if !message.embeds.isEmpty && context.display.showsEmbeds {
+                    EmbedsView(embeds: message.embeds, sourceContent: message.content, mentions: mentions, emoji: message.customEmoji, accent: accent)
+                }
             }
             // A Components v2 message draws its own action rows, so the parsed payload only
             // adds the rows a legacy message carries.
@@ -467,7 +475,7 @@ private struct MessageBody: View {
                                       send: actions?.componentInteraction)
             }
             if let poll = message.poll { PollMessageView(poll: poll, message: message, meID: context.meID, actions: actions) }
-            if let forward = message.forward { ForwardedView(forward: forward, mentions: mentions, emoji: message.customEmoji, accent: accent) }
+            if let forward = message.forward { ForwardedView(forward: forward, mentions: mentions, emoji: message.customEmoji, accent: accent, display: context.display) }
             if !message.reactions.isEmpty { ReactionsRow(reactions: message.reactions, accent: accent.color, onToggle: actions?.react == nil ? nil : { actions?.react?(message, $0) }, isPending: { actions?.reactionPending(message, $0) == true }, users: actions?.reactionUsers == nil ? nil : { reaction, after in await actions?.reactionUsers?(message, reaction, after) ?? [] }, me: context.meID) }
             if message.delivery == .failed, let nonce = message.nonce {
                 HStack(spacing: 6) {
@@ -498,12 +506,13 @@ private struct MessageBody: View {
 /// Emoji-only message: 48 pt custom emoji (animated ones play) and large Unicode emoji.
 private struct JumboEmoji: View {
     var items: [MessageContentRenderer.JumboItem]
+    var animatesEmoji: Bool = true
     var body: some View {
         WrapLayout(spacing: 4, lineSpacing: 4) {
             ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                 switch item {
                 case .custom(let emoji):
-                    RemoteImage(request: emoji.url.map { MediaRequest(url: $0, maxPixel: 96, animated: emoji.animated) }, fill: false, placeholder: .clear)
+                    RemoteImage(request: emoji.url.map { MediaRequest(url: $0, maxPixel: 96, animated: emoji.animated && animatesEmoji) }, fill: false, placeholder: .clear)
                         .frame(width: 48, height: 48)
                         .help(":\(emoji.name):")
                         .accessibilityLabel(emoji.name)

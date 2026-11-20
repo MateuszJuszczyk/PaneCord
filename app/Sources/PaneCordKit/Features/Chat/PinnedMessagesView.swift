@@ -35,7 +35,8 @@ struct PinnedMessagesView: View {
                         ForEach(messages) { message in
                             MessageRowView(item: .message(message, groupStart: true), context: RowContext(
                                 density: model.appearance.density, accent: model.appearance.accent,
-                                meID: model.currentUser?.id, roleColors: [:], displayNames: [:]), actions: nil)
+                                meID: model.currentUser?.id, roleColors: [:], displayNames: [:],
+                                display: MessageDisplayPreferences(model.userSettings)), actions: nil)
                             .padding(.bottom, 8)
                             .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
                             HStack(spacing: 12) {

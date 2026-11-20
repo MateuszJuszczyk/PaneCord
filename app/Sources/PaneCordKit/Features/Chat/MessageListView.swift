@@ -139,7 +139,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     private var selectedItemID: TimelineItem.ID?
     private var hasKeyboardFocus = false
 
-    private struct HeightKey: Hashable { let id: TimelineItem.ID; let revision: Int; let layout: Density; let width: CGFloat; let divider: Bool }
+    private struct HeightKey: Hashable { let id: TimelineItem.ID; let revision: Int; let layout: RowLayoutKey; let width: CGFloat; let divider: Bool }
     private var rowVersions: [TimelineItem.ID: Int] = [:]
     var retainedHeightCount: Int { heights.count + staleHeights.count }
     private var heights: [TimelineItem.ID: (key: HeightKey, height: CGFloat)] = [:]
