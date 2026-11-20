@@ -3026,6 +3026,24 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// Move one member between the audience and the speakers of a stage channel.
+    /// `suppressed` true puts them in the audience, false makes them a speaker.
+    pub async fn set_voice_suppressed(
+        &self,
+        guild: u64,
+        user: u64,
+        suppressed: bool,
+    ) -> Result<(), CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.set_voice_suppressed(guild, user, suppressed)
+                .await
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     /// Remove one member from a guild.
     pub async fn kick_guild_member(&self, guild: u64, user: u64) -> Result<(), CoreError> {
         let rest = self.rest_client()?;
@@ -12620,6 +12638,35 @@ mod tests {
         );
         assert_eq!(requests[0].body, None);
     }
+    #[tokio::test]
+    async fn a_stage_member_is_moved_between_audience_and_speakers() {
+        let (client, http) = stage_instance_client();
+        client.set_voice_suppressed(5, 2, false).await.unwrap();
+        client.set_voice_suppressed(5, 2, true).await.unwrap();
+        assert!(matches!(
+            client.set_voice_suppressed(0, 2, false).await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(
+            requests.len(),
+            2,
+            "rejected input never reaches the transport"
+        );
+        for (index, suppressed) in [false, true].into_iter().enumerate() {
+            assert_eq!(requests[index].method, "PATCH");
+            assert_eq!(
+                requests[index].url,
+                "https://discord.com/api/v9/guilds/5/voice-states/2"
+            );
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(requests[index].body.as_ref().unwrap())
+                    .unwrap(),
+                serde_json::json!({ "suppress": suppressed })
+            );
+        }
+    }
+
     #[tokio::test]
     async fn create_stage_instance_projects_the_response() {
         let (client, http) = stage_instance_client();

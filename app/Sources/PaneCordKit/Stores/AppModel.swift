@@ -2130,13 +2130,34 @@ public final class AppModel {
         await setRequestToSpeak(channel, guild: guild, user: nil, timestamp: nil)
     }
 
-    /// Grants the microphone to one requester by clearing their request timestamp.
+    /// Grants the microphone to one member: clears their request timestamp and moves
+    /// them out of the audience. Clearing the request alone leaves them suppressed, so
+    /// both writes are needed for the member to actually be heard.
     public func inviteToSpeak(_ channel: Snowflake, guild: Snowflake, user: Snowflake) async {
         guard user != 0 else {
             stageError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
             return
         }
         await setRequestToSpeak(channel, guild: guild, user: user, timestamp: nil)
+        await setSuppressed(guild: guild, user: user, suppressed: false)
+    }
+
+    /// Moves one speaker back into the audience, which mutes them for everyone.
+    public func moveToAudience(guild: Snowflake, user: Snowflake) async {
+        guard user != 0 else {
+            stageError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        await setSuppressed(guild: guild, user: user, suppressed: true)
+    }
+
+    private func setSuppressed(guild: Snowflake, user: Snowflake, suppressed: Bool) async {
+        do {
+            try await service.setVoiceSuppressed(guild: guild, user: user, suppressed: suppressed)
+            stageError = nil
+        } catch {
+            stageError = ServiceErrorMessage.text(error)
+        }
     }
 
     /// Whether the signed-in user holds `MUTE_MEMBERS` in one guild, which is what grants the

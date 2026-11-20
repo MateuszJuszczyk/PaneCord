@@ -4656,6 +4656,29 @@ impl HttpClient {
         Ok(())
     }
 
+    /// Move one member between the audience and the speakers of a stage channel.
+    /// `suppressed` true puts them in the audience, false makes them a speaker.
+    /// Discord requires `MUTE_MEMBERS` to move someone else and refuses the
+    /// request for yourself, so `@me` is not accepted here.
+    pub async fn set_voice_suppressed(
+        &self,
+        guild: u64,
+        user: u64,
+        suppressed: bool,
+    ) -> Result<(), Error> {
+        validate_id(guild)?;
+        validate_id(user)?;
+        let body = serde_json::json!({ "suppress": suppressed });
+        let _: serde_json::Value = self
+            .request(
+                "PATCH",
+                format!("/guilds/{guild}/voice-states/{user}"),
+                Some(body.to_string().into_bytes()),
+            )
+            .await?;
+        Ok(())
+    }
+
     /// Create one guild role. Every field is optional; Discord fills the rest.
     pub async fn create_guild_role(
         &self,
@@ -10891,6 +10914,45 @@ mod protection_tests {
                 );
             }
         }
+    }
+
+    #[tokio::test]
+    async fn a_stage_member_is_moved_between_audience_and_speakers() {
+        let (client, fake) = client(vec![
+            response(204, json!(null), &[]),
+            response(204, json!(null), &[]),
+        ]);
+        client.set_voice_suppressed(5, 2, false).await.unwrap();
+        client.set_voice_suppressed(5, 2, true).await.unwrap();
+        let requests = fake.requests.lock().unwrap();
+        for (index, suppressed) in [false, true].into_iter().enumerate() {
+            assert_eq!(requests[index].1.method, "PATCH");
+            assert_eq!(
+                requests[index].1.url,
+                "https://discord.com/api/v9/guilds/5/voice-states/2"
+            );
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(
+                    requests[index].1.body.as_ref().unwrap()
+                )
+                .unwrap(),
+                json!({ "suppress": suppressed })
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn moving_a_stage_member_rejects_bad_ids_before_the_transport() {
+        let (client, fake) = client(vec![]);
+        assert!(matches!(
+            client.set_voice_suppressed(0, 2, false).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client.set_voice_suppressed(5, 0, true).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(fake.requests.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

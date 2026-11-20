@@ -1229,6 +1229,9 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     private var voiceOccupancy: [Snowflake: [VoiceParticipant]] = [:]
     /// Request-to-speak timestamps per channel and user, layered over the occupancy.
     private var speakRequests: [Snowflake: [Snowflake: Date]] = [:]
+    /// Suppression changes layered over the seeded roster, so a move between the
+    /// audience and the speakers stays observable through `voiceParticipants`.
+    private var suppressedOverrides: [Snowflake: [Snowflake: Bool]] = [:]
     private func seededVoiceOccupancy(_ channel: Snowflake) -> [VoiceParticipant] {
         guard world.users.count >= 2,
               let guild = world.channels.first(where: { $0.value.contains { $0.id == channel } })?.key,
@@ -1241,11 +1244,13 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     }
     private func occupancy(_ channel: Snowflake) -> [VoiceParticipant] {
         let base = voiceOccupancy[channel] ?? seededVoiceOccupancy(channel)
-        guard let requests = speakRequests[channel], !requests.isEmpty else { return base }
+        let requests = speakRequests[channel] ?? [:]
+        let suppressed = suppressedOverrides[channel] ?? [:]
+        guard !requests.isEmpty || !suppressed.isEmpty else { return base }
         return base.map { participant in
-            guard requests[participant.user] != nil else { return participant }
             var participant = participant
-            participant.requestedToSpeak = true
+            if requests[participant.user] != nil { participant.requestedToSpeak = true }
+            if let value = suppressed[participant.user] { participant.suppressed = value }
             return participant
         }
     }
@@ -1305,6 +1310,22 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         } else {
             speakRequests[channel]?[target] = nil
         }
+    }
+    /// Move one member between the audience and the speakers of a stage channel. The
+    /// channel is found from the roster, because the route names only the guild and the
+    /// member.
+    public func setVoiceSuppressed(guild: Snowflake, user: Snowflake, suppressed: Bool) async throws {
+        try await delay()
+        guard guild != 0, user != 0 else { throw DiscordServiceError.unknownChannel }
+        let stages = (world.channels[guild] ?? []).filter { $0.kind == .stage }
+        guard let channel = stages.first(where: { occupancy($0.id).contains { $0.user == user } }) else {
+            throw DiscordServiceError.sendFailed("the member is not in a stage channel")
+        }
+        suppressedOverrides[channel.id, default: [:]][user] = suppressed
+    }
+    /// The suppression the mock holds for one member, so a write is observable.
+    func mockSuppressed(channel: Snowflake, user: Snowflake) -> Bool? {
+        suppressedOverrides[channel]?[user]
     }
     /// The request-to-speak timestamp the mock holds for one member, so a write is observable.
     func mockRequestToSpeak(channel: Snowflake, user: Snowflake) -> Date? {

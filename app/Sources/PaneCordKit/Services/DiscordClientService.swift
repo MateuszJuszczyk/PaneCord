@@ -159,6 +159,9 @@ public protocol DiscordClientService: Sendable {
     /// Ask for the microphone on a stage channel, or withdraw the request with nil.
     /// `user` defaults to the signed-in account; a moderator passes the requester.
     func requestToSpeak(guild: Snowflake, channel: Snowflake, user: Snowflake?, timestamp: Date?) async throws
+    /// Move one member between the audience and the speakers of a stage channel.
+    /// `suppressed` true puts them in the audience, false makes them a speaker.
+    func setVoiceSuppressed(guild: Snowflake, user: Snowflake, suppressed: Bool) async throws
     func banGuildMember(guild: Snowflake, user: Snowflake, deleteMessageSeconds: Int?) async throws
     func unbanGuildMember(guild: Snowflake, user: Snowflake) async throws
     /// One page of guild bans, newest first. `before` is the last user ID of the previous page.
@@ -402,6 +405,7 @@ public extension DiscordClientService {
     func modifyStage(channel: Snowflake, topic: String?, privacyLevel: UInt8?) async throws -> StageInstance { throw MessageSearchError.notImplemented }
     func endStage(channel: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func requestToSpeak(guild: Snowflake, channel: Snowflake, user: Snowflake?, timestamp: Date?) async throws { throw MessageSearchError.notImplemented }
+    func setVoiceSuppressed(guild: Snowflake, user: Snowflake, suppressed: Bool) async throws { throw MessageSearchError.notImplemented }
     func createGuildRole(guild: Snowflake, name: String?, color: UInt32?, hoist: Bool?, mentionable: Bool?) async throws -> Role { throw MessageSearchError.notImplemented }
     func modifyGuildRole(guild: Snowflake, role: Snowflake, name: String?, color: UInt32?, hoist: Bool?, mentionable: Bool?, permissions: UInt64?) async throws -> Role { throw MessageSearchError.notImplemented }
     func deleteGuildRole(guild: Snowflake, role: Snowflake) async throws { throw MessageSearchError.notImplemented }

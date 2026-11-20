@@ -180,6 +180,61 @@ private struct StageFailingService: DiscordClientService {
         #expect(await mock.mockRequestToSpeak(channel: target.channel, user: me.id) == nil)
     }
 
+    @Test func invitingAMemberAlsoMovesThemOutOfTheAudience() async throws {
+        let mock = MockDiscordClient()
+        let model = AppModel(service: mock, persistsAppearance: false)
+        await model.bootstrap()
+        guard let target = try await stageChannel(mock) else {
+            Issue.record("mock account has no stage channel")
+            return
+        }
+        await model.open(channel: target.channel)
+        let seeded = try await mock.voiceParticipants(guild: target.guild, channel: target.channel)
+        guard let requester = seeded.first else { Issue.record("stage channel has no roster"); return }
+        try await mock.requestToSpeak(guild: target.guild, channel: target.channel,
+                                      user: requester.user, timestamp: Date())
+
+        await model.inviteToSpeak(target.channel, guild: target.guild, user: requester.user)
+        #expect(model.stageError == nil)
+        // Clearing the request alone would leave them suppressed, so both writes land.
+        #expect(await mock.mockRequestToSpeak(channel: target.channel, user: requester.user) == nil)
+        #expect(await mock.mockSuppressed(channel: target.channel, user: requester.user) == false)
+        let roster = try await mock.voiceParticipants(guild: target.guild, channel: target.channel)
+        #expect(roster.first { $0.user == requester.user }?.suppressed == false)
+    }
+
+    @Test func aSpeakerIsMovedBackIntoTheAudience() async throws {
+        let mock = MockDiscordClient()
+        let model = AppModel(service: mock, persistsAppearance: false)
+        await model.bootstrap()
+        guard let target = try await stageChannel(mock) else {
+            Issue.record("mock account has no stage channel")
+            return
+        }
+        await model.open(channel: target.channel)
+        let seeded = try await mock.voiceParticipants(guild: target.guild, channel: target.channel)
+        guard let speaker = seeded.first else { Issue.record("stage channel has no roster"); return }
+
+        await model.moveToAudience(guild: target.guild, user: speaker.user)
+        #expect(model.stageError == nil)
+        #expect(await mock.mockSuppressed(channel: target.channel, user: speaker.user) == true)
+        let roster = try await mock.voiceParticipants(guild: target.guild, channel: target.channel)
+        #expect(roster.first { $0.user == speaker.user }?.suppressed == true)
+    }
+
+    @Test func movingAZeroUserIsRefusedBeforeTheService() async throws {
+        let mock = MockDiscordClient()
+        let model = AppModel(service: mock, persistsAppearance: false)
+        await model.bootstrap()
+        guard let target = try await stageChannel(mock) else {
+            Issue.record("mock account has no stage channel")
+            return
+        }
+        await model.open(channel: target.channel)
+        await model.moveToAudience(guild: target.guild, user: 0)
+        #expect(model.stageError != nil)
+    }
+
     @Test func aZeroUserIsRefusedBeforeTheService() async throws {
         let mock = MockDiscordClient()
         let model = AppModel(service: mock, persistsAppearance: false)

@@ -18,6 +18,8 @@ struct StagePanel: View {
         return model.voice.participants.first { $0.user == id }
     }
     private var requesters: [VoiceParticipant] { model.voice.participants.filter(\.requestedToSpeak) }
+    /// Everyone the gateway reports as unsuppressed, which on a stage is the speaker row.
+    private var speakers: [VoiceParticipant] { model.voice.participants.filter { !$0.suppressed } }
     private var canInvite: Bool { model.canInviteToSpeak(guild: channel.guildID) }
 
     var body: some View {
@@ -98,6 +100,25 @@ struct StagePanel: View {
                             .controlSize(.small)
                             .help("Clear this member's request and grant the microphone")
                         }
+                    }
+                }
+            }
+            if canInvite && !speakers.isEmpty {
+                Text("Speakers")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                ForEach(speakers) { participant in
+                    HStack(spacing: 8) {
+                        Text(name(participant.user)).font(.system(size: 12))
+                        Spacer(minLength: 0)
+                        Button("Move to Audience") {
+                            Task {
+                                await model.moveToAudience(guild: channel.guildID,
+                                                           user: participant.user)
+                            }
+                        }
+                        .controlSize(.small)
+                        .help("Move this member back into the audience")
                     }
                 }
             }
