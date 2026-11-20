@@ -61,12 +61,14 @@ private actor ChannelNavigationService: DiscordClientService {
 }
 
 @Test func channelProjectionKeepsThreadsAndUnknownDistinct() {
-    func value(_ id: UInt64, _ kind: UInt64?, _ name: String?) -> ProjectedGuildChannel {
-        ProjectedGuildChannel(id: id, guildId: 100, kind: kind, name: name, position: nil, parentId: nil, topic: "topic", nsfw: true, rateLimitPerUser: nil, lastMessageId: nil, flags: nil, ownerId: nil, threadMetadata: nil)
+    func value(_ id: UInt64, _ kind: UInt64?, _ name: String?, member: ProjectedThreadMember? = nil) -> ProjectedGuildChannel {
+        ProjectedGuildChannel(id: id, guildId: 100, kind: kind, name: name, position: nil, parentId: nil, topic: "topic", nsfw: true, rateLimitPerUser: nil, lastMessageId: nil, flags: nil, ownerId: nil, threadMetadata: nil, threadMember: member)
     }
-    let listing = CoreDiscordClient.navigationListing(GuildChannelListing(guildId: 100, listReceived: true, channels: [value(101, 0, "general"), value(102, 11, "thread"), value(103, 999, "future")]))
+    let joined = ProjectedThreadMember(userId: 7, joinTimestamp: "2026-01-01T00:00:00Z", flags: nil)
+    let listing = CoreDiscordClient.navigationListing(GuildChannelListing(guildId: 100, listReceived: true, channels: [value(101, 0, "general"), value(102, 11, "thread", member: joined), value(103, 999, "future")]))
     #expect(listing.channels.map(\.id) == [101])
     #expect(listing.threads.map(\.id) == [102])
+    #expect(listing.threads.first?.isThreadMember == true)
     #expect(listing.knownIDs == [101, 102, 103])
     #expect(listing.channels.first?.isNSFW == true)
     #expect(!CoreDiscordClient.navigationListing(GuildChannelListing(guildId: 100, listReceived: true, channels: [value(104, 0, nil)])).usable)

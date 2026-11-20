@@ -8206,6 +8206,36 @@ mod tests {
         );
     }
     #[tokio::test]
+    async fn active_threads_keep_the_current_accounts_membership() {
+        let (client, _) = client(vec![response(
+            200,
+            json!({"threads":[
+                {"id":"1","type":11,"parent_id":"10","name":"Joined",
+                 "member":{"id":"1","user_id":"7","join_timestamp":"2026-01-01T00:00:00Z","flags":1}},
+                {"id":"2","type":11,"parent_id":"10","name":"Not joined"}
+            ],"members":[]}),
+            &[],
+        )]);
+        let threads = client.active_threads(5, 10).await.unwrap();
+        assert_eq!(threads.len(), 2);
+        let joined = threads.iter().find(|t| t.id.0 == 1).unwrap();
+        let member = joined.member.as_ref().unwrap();
+        assert_eq!(member.user_id.map(|id| id.0), Some(7));
+        assert_eq!(
+            member.join_timestamp.as_deref(),
+            Some("2026-01-01T00:00:00Z")
+        );
+        assert_eq!(member.flags, Some(1));
+        assert!(
+            threads
+                .iter()
+                .find(|t| t.id.0 == 2)
+                .unwrap()
+                .member
+                .is_none()
+        );
+    }
+    #[tokio::test]
     async fn archived_pages_preserve_cursors_and_use_authenticated_routes() {
         let (client, fake) = client(vec![
             response(

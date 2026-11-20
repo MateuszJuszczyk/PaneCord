@@ -334,6 +334,15 @@ pub struct GuildChannel {
     pub flags: Option<u64>,
     pub owner_id: Option<String>,
     pub thread_metadata: Option<ThreadMetadata>,
+    /// The current account's own membership of a thread. Absent means the account is not a
+    /// member, which is the only thing the gateway ever tells us about membership.
+    pub member: Option<ThreadMember>,
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ThreadMember {
+    pub user_id: Option<String>,
+    pub join_timestamp: Option<String>,
+    pub flags: Option<u64>,
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ThreadMetadata {
@@ -1564,6 +1573,71 @@ fn thread_list_sync(s: &mut AccountSnapshot, v: &Value) {
     }
 }
 
+/// The account's own membership of one thread changed. Only the current account is tracked:
+/// the gateway reports other members' joins too, and none of them change what this client
+/// may show.
+fn thread_members_update(s: &mut AccountSnapshot, v: &Value) {
+    let (Some(guild), Some(id)) = (field(v, "guild_id"), field(v, "id")) else {
+        return;
+    };
+    let Some(me) = s.current_user_id.clone() else {
+        return;
+    };
+    let Some(channel) = s
+        .guild_channels
+        .get_mut(&guild)
+        .and_then(|channels| channels.get_mut(&id))
+    else {
+        return;
+    };
+    let removed = v
+        .get("removed_member_ids")
+        .and_then(Value::as_array)
+        .is_some_and(|ids| ids.iter().any(|other| other.as_str() == Some(me.as_str())));
+    if removed {
+        channel.member = None;
+        return;
+    }
+    let added = v
+        .get("added_members")
+        .and_then(Value::as_array)
+        .and_then(|members| {
+            members
+                .iter()
+                .find(|member| field(member, "user_id").as_deref() == Some(me.as_str()))
+        });
+    if let Some(member) = added {
+        let m = channel.member.get_or_insert_default();
+        m.user_id = Some(me);
+        optional(&mut m.join_timestamp, member, "join_timestamp", string);
+        optional(&mut m.flags, member, "flags", Value::as_u64);
+    }
+}
+
+/// The account joined or left one thread, reported as a single member object.
+fn thread_member_update(s: &mut AccountSnapshot, v: &Value) {
+    let (Some(guild), Some(id)) = (field(v, "guild_id"), field(v, "id")) else {
+        return;
+    };
+    let Some(me) = s.current_user_id.clone() else {
+        return;
+    };
+    if field(v, "user_id").as_deref() != Some(me.as_str()) {
+        return;
+    }
+    let Some(channel) = s
+        .guild_channels
+        .get_mut(&guild)
+        .and_then(|channels| channels.get_mut(&id))
+    else {
+        return;
+    };
+    let m = channel.member.get_or_insert_default();
+    m.user_id = Some(me);
+    optional(&mut m.join_timestamp, v, "join_timestamp", string);
+    optional(&mut m.flags, v, "flags", Value::as_u64);
+}
+
 fn guild_channel(s: &mut AccountSnapshot, guild_id: &str, v: &Value) {
     let Some(id) = field(v, "id") else { return };
     if !s.guilds.contains_key(guild_id)
@@ -1626,6 +1700,16 @@ fn guild_channel(s: &mut AccountSnapshot, guild_id: &str, v: &Value) {
                 "create_timestamp",
                 string,
             );
+        }
+    }
+    if let Some(member) = v.get("member") {
+        if member.is_null() {
+            c.member = None;
+        } else if member.is_object() {
+            let m = c.member.get_or_insert_default();
+            optional(&mut m.user_id, member, "user_id", string);
+            optional(&mut m.join_timestamp, member, "join_timestamp", string);
+            optional(&mut m.flags, member, "flags", Value::as_u64);
         }
     }
 }
@@ -2153,6 +2237,8 @@ impl AccountState {
                 }
             }
             "THREAD_LIST_SYNC" => thread_list_sync(&mut s, &v),
+            "THREAD_MEMBERS_UPDATE" => thread_members_update(&mut s, &v),
+            "THREAD_MEMBER_UPDATE" => thread_member_update(&mut s, &v),
             "CHANNEL_CREATE" | "CHANNEL_UPDATE" | "THREAD_CREATE" | "THREAD_UPDATE" => {
                 let guild = field(&v, "guild_id").or_else(|| {
                     let id = field(&v, "id")?;
@@ -3974,6 +4060,151 @@ mod channel_projection_tests {
         )
         .unwrap();
         assert!(s.guild_channels("gone").is_none());
+    }
+
+    #[test]
+    fn a_thread_members_update_records_the_current_account_joining() {
+        let s = AccountState::default();
+        s.apply_ready(json!({
+            "user": {"id": "me"},
+            "guilds": [{"id": "g", "channels": [
+                {"id": "parent", "type": 0},
+                {"id": "t1", "type": 11, "parent_id": "parent"}
+            ]}]
+        }))
+        .unwrap();
+        s.apply_dispatch(
+            "THREAD_MEMBERS_UPDATE",
+            json!({
+                "id": "t1", "guild_id": "g", "member_count": 2,
+                "added_members": [
+                    {"id":"t1","user_id":"other","join_timestamp":"2026-01-01T00:00:00Z"},
+                    {"id":"t1","user_id":"me","join_timestamp":"2026-01-02T00:00:00Z","flags":1}
+                ]
+            }),
+        )
+        .unwrap();
+        let thread = s
+            .guild_channels("g")
+            .unwrap()
+            .into_iter()
+            .find(|c| c.id == "t1")
+            .unwrap();
+        let member = thread.member.unwrap();
+        assert_eq!(member.user_id.as_deref(), Some("me"));
+        assert_eq!(
+            member.join_timestamp.as_deref(),
+            Some("2026-01-02T00:00:00Z")
+        );
+        assert_eq!(member.flags, Some(1));
+    }
+
+    #[test]
+    fn a_thread_members_update_clears_membership_when_the_account_is_removed() {
+        let s = AccountState::default();
+        s.apply_ready(json!({
+            "user": {"id": "me"},
+            "guilds": [{"id": "g", "channels": [
+                {"id": "parent", "type": 0},
+                {"id": "t1", "type": 11, "parent_id": "parent",
+                 "member": {"id":"t1","user_id":"me","join_timestamp":"2026-01-01T00:00:00Z"}}
+            ]}]
+        }))
+        .unwrap();
+        // Someone else leaving says nothing about this account.
+        s.apply_dispatch(
+            "THREAD_MEMBERS_UPDATE",
+            json!({"id":"t1","guild_id":"g","removed_member_ids":["other"]}),
+        )
+        .unwrap();
+        let thread = s
+            .guild_channels("g")
+            .unwrap()
+            .into_iter()
+            .find(|c| c.id == "t1")
+            .unwrap();
+        assert!(thread.member.is_some());
+        s.apply_dispatch(
+            "THREAD_MEMBERS_UPDATE",
+            json!({"id":"t1","guild_id":"g","removed_member_ids":["me"]}),
+        )
+        .unwrap();
+        let thread = s
+            .guild_channels("g")
+            .unwrap()
+            .into_iter()
+            .find(|c| c.id == "t1")
+            .unwrap();
+        assert!(thread.member.is_none());
+    }
+
+    #[test]
+    fn a_thread_member_update_records_only_the_current_account() {
+        let s = AccountState::default();
+        s.apply_ready(json!({
+            "user": {"id": "me"},
+            "guilds": [{"id": "g", "channels": [
+                {"id": "parent", "type": 0},
+                {"id": "t1", "type": 11, "parent_id": "parent"}
+            ]}]
+        }))
+        .unwrap();
+        s.apply_dispatch(
+            "THREAD_MEMBER_UPDATE",
+            json!({"id":"t1","guild_id":"g","user_id":"other",
+                   "join_timestamp":"2026-01-01T00:00:00Z"}),
+        )
+        .unwrap();
+        let thread = s
+            .guild_channels("g")
+            .unwrap()
+            .into_iter()
+            .find(|c| c.id == "t1")
+            .unwrap();
+        assert!(thread.member.is_none());
+        s.apply_dispatch(
+            "THREAD_MEMBER_UPDATE",
+            json!({"id":"t1","guild_id":"g","user_id":"me",
+                   "join_timestamp":"2026-01-03T00:00:00Z"}),
+        )
+        .unwrap();
+        let thread = s
+            .guild_channels("g")
+            .unwrap()
+            .into_iter()
+            .find(|c| c.id == "t1")
+            .unwrap();
+        assert_eq!(
+            thread.member.unwrap().join_timestamp.as_deref(),
+            Some("2026-01-03T00:00:00Z")
+        );
+    }
+
+    #[test]
+    fn thread_membership_events_never_invent_a_channel() {
+        let s = AccountState::default();
+        s.apply_ready(json!({
+            "user": {"id": "me"},
+            "guilds": [{"id": "g", "channels": [{"id": "parent", "type": 0}]}]
+        }))
+        .unwrap();
+        s.apply_dispatch(
+            "THREAD_MEMBERS_UPDATE",
+            json!({"id":"ghost","guild_id":"g","added_members":[{"user_id":"me"}]}),
+        )
+        .unwrap();
+        s.apply_dispatch(
+            "THREAD_MEMBER_UPDATE",
+            json!({"id":"ghost","guild_id":"g","user_id":"me"}),
+        )
+        .unwrap();
+        let ids: Vec<_> = s
+            .guild_channels("g")
+            .unwrap()
+            .iter()
+            .map(|c| c.id.clone())
+            .collect();
+        assert_eq!(ids, ["parent"]);
     }
 
     #[test]

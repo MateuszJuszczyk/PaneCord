@@ -141,4 +141,24 @@ private actor MembershipFixture: DiscordClientService {
         let next = try await service.archivedThreads(guild: parent.guildID, parent: parent.id, kind: .joinedPrivateArchive, before: nil, limit: 50)
         #expect(next.threads.isEmpty)
     }
+    @Test func threadListsReportWhetherTheAccountIsAMember() async throws {
+        let service = MockDiscordClient(messagesPerChannel: 1)
+        let model = AppModel(service: service, persistsAppearance: false)
+        await model.bootstrap()
+        let parent = try #require(model.selectedChannel)
+        let active = try #require(try await service.activeThreads(guild: parent.guildID, parent: parent.id).first)
+        #expect(active.threadKind == .public)
+        #expect(!active.isThreadMember)
+        try await service.setThreadMembership(active, parent: parent.id, guild: parent.guildID, join: true)
+        let joined = try #require(try await service.activeThreads(guild: parent.guildID, parent: parent.id).first { $0.id == active.id })
+        #expect(joined.isThreadMember)
+        try await service.setThreadMembership(joined, parent: parent.id, guild: parent.guildID, join: false)
+        let left = try #require(try await service.activeThreads(guild: parent.guildID, parent: parent.id).first { $0.id == active.id })
+        #expect(!left.isThreadMember)
+        // The seeded private thread is one the account is already in, so leaving it is the
+        // only action the menu can offer.
+        let archive = try await service.archivedThreads(guild: parent.guildID, parent: parent.id, kind: .joinedPrivateArchive, before: nil, limit: 50)
+        let privateThread = try #require(archive.threads.first?.channel)
+        #expect(privateThread.isThreadMember)
+    }
 }

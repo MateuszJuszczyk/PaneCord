@@ -60,8 +60,11 @@ struct ThreadsView: View {
                                         Button("Unlock thread") { changeThread(thread, action: .lock(false)) }
                                     }
                                     Divider()
-                                    Button("Join thread") { changeMembership(thread, join: true) }
-                                    Button("Leave thread…") { leaving = thread; confirmLeave = true }
+                                    if thread.isThreadMember {
+                                        Button("Leave thread…") { leaving = thread; confirmLeave = true }
+                                    } else {
+                                        Button("Join thread") { changeMembership(thread, join: true) }
+                                    }
                                 } label: { Image(systemName: "ellipsis") }
                                 .menuStyle(.borderlessButton).fixedSize()
                                 .accessibilityLabel("Actions for \(thread.name)")

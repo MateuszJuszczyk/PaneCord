@@ -183,6 +183,18 @@ pub struct Channel {
     /// closest region for each call.
     #[serde(default)]
     pub rtc_region: Option<String>,
+    /// The current account's own membership of a thread. Absent means it is not a member.
+    #[serde(default)]
+    pub member: Option<ChannelThreadMember>,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChannelThreadMember {
+    #[serde(default)]
+    pub user_id: Option<Snowflake>,
+    #[serde(default)]
+    pub join_timestamp: Option<String>,
+    #[serde(default)]
+    pub flags: Option<u64>,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ChannelThreadMetadata {

@@ -1446,6 +1446,8 @@ impl PaneClient {
                                     | "GUILD_EMOJIS_UPDATE"
                                     | "GUILD_STICKERS_UPDATE"
                                     | "THREAD_LIST_SYNC"
+                                    | "THREAD_MEMBERS_UPDATE"
+                                    | "THREAD_MEMBER_UPDATE"
                             ) || (kind == "MESSAGE_CREATE"
                                 && payload
                                     .d
@@ -6892,8 +6894,15 @@ fn channel_change_guild(
     let id = |key| data.get(key).and_then(serde_json::Value::as_str);
     match kind {
         "GUILD_CREATE" | "GUILD_UPDATE" | "GUILD_DELETE" => id("id")?.parse().ok(),
-        "CHANNEL_CREATE" | "CHANNEL_UPDATE" | "CHANNEL_DELETE" | "THREAD_CREATE"
-        | "THREAD_UPDATE" | "THREAD_DELETE" | "THREAD_LIST_SYNC" => id("guild_id")
+        "CHANNEL_CREATE"
+        | "CHANNEL_UPDATE"
+        | "CHANNEL_DELETE"
+        | "THREAD_CREATE"
+        | "THREAD_UPDATE"
+        | "THREAD_DELETE"
+        | "THREAD_LIST_SYNC"
+        | "THREAD_MEMBERS_UPDATE"
+        | "THREAD_MEMBER_UPDATE" => id("guild_id")
             .map(str::to_owned)
             .or_else(|| account.channel_guild(id("id")?))?
             .parse()
@@ -7002,6 +7011,14 @@ pub struct ProjectedGuildChannel {
     pub flags: Option<u64>,
     pub owner_id: Option<u64>,
     pub thread_metadata: Option<ProjectedThreadMetadata>,
+    /// The current account's own membership of a thread. Absent means it is not a member.
+    pub thread_member: Option<ProjectedThreadMember>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ProjectedThreadMember {
+    pub user_id: Option<u64>,
+    pub join_timestamp: Option<String>,
+    pub flags: Option<u64>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct ProjectedThreadMetadata {
@@ -7033,6 +7050,11 @@ fn project_guild_channel(c: pc_account::GuildChannel) -> Option<ProjectedGuildCh
             locked: m.locked,
             invitable: m.invitable,
             create_timestamp: m.create_timestamp,
+        }),
+        thread_member: c.member.map(|m| ProjectedThreadMember {
+            user_id: m.user_id.and_then(|id| id.parse().ok()),
+            join_timestamp: m.join_timestamp,
+            flags: m.flags,
         }),
     })
 }
@@ -7086,6 +7108,8 @@ pub struct AccountChannel {
     /// The RTP region a voice or stage channel is pinned to. Absent means Discord picks
     /// the closest region for each call.
     pub rtc_region: Option<String>,
+    /// Whether the signed-in account is a member of this thread.
+    pub is_thread_member: bool,
 }
 impl From<pc_model::Channel> for AccountChannel {
     fn from(v: pc_model::Channel) -> Self {
@@ -7103,6 +7127,7 @@ impl From<pc_model::Channel> for AccountChannel {
             recipients: v.recipients.into_iter().map(Into::into).collect(),
             applied_tags: v.applied_tags.into_iter().map(|t| t.0).collect(),
             rtc_region: v.rtc_region,
+            is_thread_member: v.member.is_some(),
         }
     }
 }
@@ -7364,6 +7389,7 @@ fn project_account(snapshot: &pc_account::AccountSnapshot) -> AccountProjection 
                     .collect(),
                 applied_tags: Vec::new(),
                 rtc_region: None,
+                is_thread_member: false,
             })
         })
         .collect();
@@ -7650,6 +7676,7 @@ mod tests {
             recipients: vec![user(2, "two")],
             applied_tags: Vec::new(),
             rtc_region: None,
+            member: None,
         });
         assert_eq!(payload["id"], 9);
         assert_eq!(payload["type"], 3);
@@ -14916,6 +14943,47 @@ mod channel_bridge_tests {
             .apply_ready(json!({"user":{"id":"1"},"guilds":[{"id":"4"}]}))
             .unwrap();
         assert_eq!(account.guild_channel_listing("4"), Some((vec![], false)));
+    }
+
+    #[test]
+    fn thread_membership_events_refresh_the_channel_list_and_project_the_member() {
+        let account = pc_account::AccountState::default();
+        account
+            .apply_ready(json!({"user":{"id":"1"},"guilds":[{"id":"2","channels":[
+                {"id":"3","type":0},
+                {"id":"4","type":11,"parent_id":"3"}
+            ]}]}))
+            .unwrap();
+        let read = || {
+            let (channels, _) = account.guild_channel_listing("2").unwrap();
+            project_guild_channel(channels.into_iter().find(|c| c.id == "4").expect("thread"))
+                .unwrap()
+        };
+        assert!(read().thread_member.is_none());
+        let join = json!({"id":"4","guild_id":"2","user_id":"1",
+                          "join_timestamp":"2026-01-01T00:00:00Z"});
+        assert_eq!(
+            channel_change_guild(&account, "THREAD_MEMBER_UPDATE", &join),
+            Some(2)
+        );
+        account
+            .apply_dispatch("THREAD_MEMBER_UPDATE", join)
+            .unwrap();
+        let member = read().thread_member.unwrap();
+        assert_eq!(member.user_id, Some(1));
+        assert_eq!(
+            member.join_timestamp.as_deref(),
+            Some("2026-01-01T00:00:00Z")
+        );
+        let leave = json!({"id":"4","guild_id":"2","removed_member_ids":["1"]});
+        assert_eq!(
+            channel_change_guild(&account, "THREAD_MEMBERS_UPDATE", &leave),
+            Some(2)
+        );
+        account
+            .apply_dispatch("THREAD_MEMBERS_UPDATE", leave)
+            .unwrap();
+        assert!(read().thread_member.is_none());
     }
 
     #[test]

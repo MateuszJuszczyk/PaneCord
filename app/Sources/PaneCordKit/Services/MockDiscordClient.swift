@@ -358,6 +358,9 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
             var channel = channel
             channel.name = threadNames[channel.id] ?? channel.name
             channel.threadArchived = threadArchives[channel.id] ?? channel.threadArchived
+            // The seeded private thread is one the account is already in; everything else
+            // follows whatever the join and leave calls recorded.
+            channel.isThreadMember = threadMemberships[channel.id] ?? (channel.threadKind == .private)
             return channel
         }
     }

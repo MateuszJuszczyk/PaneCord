@@ -722,6 +722,9 @@ public enum ThreadChannelKind: UInt32, Hashable, Sendable {
 public struct Channel: Identifiable, Hashable, Sendable {
     public var threadKind: ThreadChannelKind? = nil
     public var threadArchived: Bool? = nil
+    /// Whether the signed-in account is a member of this thread. Only threads carry it; the
+    /// gateway reports membership for the current account alone.
+    public var isThreadMember: Bool = false
     public let id: Snowflake
     public var guildID: Snowflake
     public var name: String
