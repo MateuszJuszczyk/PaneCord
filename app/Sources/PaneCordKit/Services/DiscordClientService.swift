@@ -56,6 +56,10 @@ public protocol DiscordClientService: Sendable {
     func userSettings() async -> UserSettings?
     func guilds() async throws -> [GuildNode]
     func channelVisibilities(guild: Snowflake) async -> [Snowflake: ChannelVisibilityState]
+    /// Whether the signed-in account holds one permission bit in one channel, with channel
+    /// overwrites applied. `unknown` means the projection is incomplete, so it must not be
+    /// read as granted.
+    func channelPermission(channel: Snowflake, flag: PermissionFlag) async -> ChannelVisibilityState
     /// Channels where the current user may delete other members' messages.
     func manageableChannels(guild: Snowflake) async -> Set<Snowflake>
     func projectedChannels(guild: Snowflake) async -> ChannelNavigationListing?
@@ -531,6 +535,8 @@ public struct ChannelNavigationListing: Sendable {
 }
 public extension DiscordClientService {
     func channelVisibilities(guild: Snowflake) async -> [Snowflake: ChannelVisibilityState] { [:] }
+    /// A service that cannot answer reports `unknown`, never `allowed`.
+    func channelPermission(channel: Snowflake, flag: PermissionFlag) async -> ChannelVisibilityState { .unknown }
     func manageableChannels(guild: Snowflake) async -> Set<Snowflake> { [] }
     func visibleChannels(_ channels: [Channel], policy: [Snowflake: ChannelVisibilityState]) -> [Channel] {
         channels.filter { policy[$0.id] != .denied }

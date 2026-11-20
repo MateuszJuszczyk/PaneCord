@@ -126,14 +126,14 @@ private struct StageFailingService: DiscordClientService {
         let plain = AppModel(service: mock, persistsAppearance: false)
         await plain.bootstrap()
         await plain.open(channel: target.channel)
-        #expect(plain.canInviteToSpeak(guild: target.guild) == false)
-        #expect(plain.canInviteToSpeak(guild: 0) == false)
+        #expect(await plain.canInviteToSpeak(channel: target.channel) == false)
+        #expect(await plain.canInviteToSpeak(channel: 0) == false)
 
         await mock.mockGrantMuteMembers(guild: target.guild)
         let moderator = AppModel(service: mock, persistsAppearance: false)
         await moderator.bootstrap()
         await moderator.open(channel: target.channel)
-        #expect(moderator.canInviteToSpeak(guild: target.guild))
+        #expect(await moderator.canInviteToSpeak(channel: target.channel))
     }
 
     @Test func aFailedRequestSurfacesStageError() async throws {

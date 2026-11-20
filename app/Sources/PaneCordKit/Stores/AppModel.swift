@@ -2327,12 +2327,11 @@ public final class AppModel {
         }
     }
 
-    /// Whether the signed-in user holds `MUTE_MEMBERS` in one guild, which is what grants the
-    /// microphone on a stage channel. Channel overwrites are not consulted.
-    public func canInviteToSpeak(guild: Snowflake) -> Bool {
-        guard let me = currentUser?.id,
-              let member = membersByGuild[guild]?.first(where: { $0.id == me }) else { return false }
-        return member.roles.contains { $0.permissions & PermissionFlag.muteMembers.bit != 0 }
+    /// Whether the signed-in user may grant the microphone on one stage channel, which is
+    /// `MUTE_MEMBERS` with that channel's overwrites applied. An incomplete projection reads
+    /// as no, never as yes.
+    public func canInviteToSpeak(channel: Snowflake) async -> Bool {
+        await service.channelPermission(channel: channel, flag: .muteMembers) == .allowed
     }
 
     /// The moderation permissions the signed-in member holds in one guild, read from the guild

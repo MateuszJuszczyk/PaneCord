@@ -38,6 +38,13 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     public private(set) var uploadPaths: [MessageUploadPath] = []
     /// The content of every message sent with the silent flag, in send order.
     public private(set) var silentSends: [String] = []
+    /// Permission bits a channel overwrite decides for the signed-in account. A channel with
+    /// no entry falls back to the guild role bitfield, which is what the mock seeds.
+    private var channelPermissions: [Snowflake: [PermissionFlag: ChannelVisibilityState]] = [:]
+    /// Records one channel's answer for one permission bit, standing in for an overwrite.
+    public func setChannelPermission(_ flag: PermissionFlag, channel: Snowflake, state: ChannelVisibilityState) {
+        channelPermissions[channel, default: [:]][flag] = state
+    }
     private var notificationSettings: [Snowflake: [Snowflake: ChannelNotificationSettings]] = [:]
     /// Guild-wide settings written in this session; a guild with no entry reads its default.
     private var guildNotificationSettings: [Snowflake: GuildNotificationSettings] = [:]
@@ -311,6 +318,17 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     /// The mock account moderates every messageable channel, so message moderation is reachable.
     public func manageableChannels(guild: Snowflake) async -> Set<Snowflake> {
         Set((world.channels[guild] ?? []).filter { $0.kind.isMessageable }.map(\.id))
+    }
+    /// A recorded overwrite wins; otherwise the signed-in member's roles decide, which is the
+    /// same answer the app used before channel overwrites were consulted.
+    public func channelPermission(channel: Snowflake, flag: PermissionFlag) async -> ChannelVisibilityState {
+        if let state = channelPermissions[channel]?[flag] { return state }
+        guard let guild = world.channels.first(where: { $0.value.contains { $0.id == channel } })?.key,
+              let seeded = world.members[guild]?.first(where: { $0.id == world.me.id }) else {
+            return .unknown
+        }
+        let member = applyingMuteMembers(seeded, guild: guild)
+        return member.roles.contains { $0.permissions & flag.bit != 0 } ? .allowed : .denied
     }
 
     private var threadMemberships: [Snowflake: Bool] = [:]

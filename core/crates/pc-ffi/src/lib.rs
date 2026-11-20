@@ -1719,6 +1719,22 @@ impl PaneClient {
     pub fn guild_channel_visibilities(&self, guild: u64) -> Option<Vec<ChannelVisibilityEntry>> {
         project_channel_visibilities(&self.account, guild)
     }
+    /// Whether the signed-in account holds one permission bit in one channel, with channel
+    /// overwrites applied. `Unknown` means the projection is incomplete, so a caller must
+    /// not read it as granted.
+    pub fn channel_permission(&self, channel: u64, bit: u64) -> ChannelVisibility {
+        let Some(guild) = self.account.channel_guild(&channel.to_string()) else {
+            return ChannelVisibility::Unknown;
+        };
+        match self
+            .account
+            .current_user_channel_permission(&guild, &channel.to_string(), bit)
+        {
+            pc_account::permissions::Visibility::Allowed => ChannelVisibility::Allowed,
+            pc_account::permissions::Visibility::Denied => ChannelVisibility::Denied,
+            pc_account::permissions::Visibility::Unknown => ChannelVisibility::Unknown,
+        }
+    }
     /// Permission overwrites the gateway projected for one channel. An unknown
     /// channel has no known overwrites, so it reads as an empty list.
     pub fn channel_permission_overwrites(&self, channel: u64) -> Vec<PermissionOverwriteView> {
@@ -15460,6 +15476,89 @@ mod voice_start_time_projection_tests {
                 &json!({"id":"99","voice_start_time":7})
             ),
             None
+        );
+    }
+}
+
+#[cfg(test)]
+mod channel_permission_tests {
+    use super::*;
+    use serde_json::json;
+
+    /// `MUTE_MEMBERS` is what grants the microphone on a stage channel.
+    const MUTE_MEMBERS: u64 = 1 << 22;
+
+    struct OfflineHttp;
+    #[async_trait::async_trait]
+    impl HttpTransport for OfflineHttp {
+        async fn send(&self, _: HttpRequest) -> Result<HttpResponse, TransportError> {
+            unreachable!("offline permission fixture must not send")
+        }
+    }
+    struct OfflineWs;
+    #[async_trait::async_trait]
+    impl WsTransport for OfflineWs {
+        async fn connect(
+            &self,
+            _: String,
+            _: Vec<HttpHeader>,
+            _: u32,
+        ) -> Result<Arc<WsConnectionHandle>, TransportError> {
+            unreachable!("offline permission fixture must not connect")
+        }
+    }
+    fn client() -> Arc<PaneClient> {
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            Arc::new(OfflineHttp),
+            Arc::new(OfflineWs),
+        );
+        client
+            .account
+            .apply_ready(json!({"user":{"id":"1"},"guilds":[{
+                "id":"2","owner_id":"9",
+                "roles":[{"id":"2","permissions":"0"},{"id":"3","permissions":"4194304"}],
+                "members":[{"user":{"id":"1"},"roles":["3"]}],
+                "channels":[{"id":"4","type":13,"permission_overwrites":[]}]
+            }]}))
+            .unwrap();
+        client
+    }
+
+    #[test]
+    fn a_channel_permission_is_read_with_overwrites_applied() {
+        let client = client();
+        assert_eq!(
+            client.channel_permission(4, MUTE_MEMBERS),
+            ChannelVisibility::Allowed
+        );
+        assert_eq!(
+            client.channel_permission(4, 1 << 1),
+            ChannelVisibility::Denied
+        );
+        client
+            .account
+            .apply_dispatch(
+                "CHANNEL_UPDATE",
+                json!({"id":"4","permission_overwrites":[
+                    {"id":"3","type":0,"deny":"4194304","allow":"0"}]}),
+            )
+            .unwrap();
+        assert_eq!(
+            client.channel_permission(4, MUTE_MEMBERS),
+            ChannelVisibility::Denied
+        );
+    }
+
+    #[test]
+    fn an_unknown_channel_is_unknown_never_granted() {
+        let client = client();
+        assert_eq!(
+            client.channel_permission(99, MUTE_MEMBERS),
+            ChannelVisibility::Unknown
         );
     }
 }

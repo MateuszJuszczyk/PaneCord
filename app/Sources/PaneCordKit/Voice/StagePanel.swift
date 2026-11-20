@@ -20,7 +20,8 @@ struct StagePanel: View {
     private var requesters: [VoiceParticipant] { model.voice.participants.filter(\.requestedToSpeak) }
     /// Everyone the gateway reports as unsuppressed, which on a stage is the speaker row.
     private var speakers: [VoiceParticipant] { model.voice.participants.filter { !$0.suppressed } }
-    private var canInvite: Bool { model.canInviteToSpeak(guild: channel.guildID) }
+    /// Read once per channel, because the answer needs the core and a view body cannot await.
+    @State private var canInvite = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -50,6 +51,7 @@ struct StagePanel: View {
         .task(id: channel.id) {
             editing = false
             topic = ""
+            canInvite = await model.canInviteToSpeak(channel: channel.id)
             await model.loadStageInstance(channel: channel.id)
         }
         .confirmationDialog("End this stage?", isPresented: $confirmingEnd, titleVisibility: .visible) {

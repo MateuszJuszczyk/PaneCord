@@ -218,6 +218,24 @@ impl AccountState {
         )
     }
 
+    /// Whether the current user holds one permission bit in one channel, with channel
+    /// overwrites applied. `Unknown` means the projection is incomplete, so a caller must
+    /// not read it as granted.
+    pub fn current_user_channel_permission(
+        &self,
+        guild: &str,
+        channel: &str,
+        bit: u64,
+    ) -> Visibility {
+        let Ok(s) = self.inner.read() else {
+            return Visibility::Unknown;
+        };
+        let Some(user) = s.current_user_id.as_deref() else {
+            return Visibility::Unknown;
+        };
+        s.channel_permission(guild, channel, user, bit)
+    }
+
     /// Whether an event can change the current user's projected membership permissions.
     pub fn affects_current_member_visibility(&self, kind: &str, data: &Value) -> bool {
         let Ok(s) = self.inner.read() else {
@@ -533,5 +551,74 @@ mod tests {
         );
         s.apply_dispatch("GUILD_DELETE", json!({"id":"g"})).unwrap();
         assert!(!s.snapshot().members.contains_key("g"));
+    }
+}
+
+#[cfg(test)]
+mod current_user_permission_tests {
+    use super::*;
+    use serde_json::json;
+
+    /// `MUTE_MEMBERS` is what grants the microphone on a stage channel.
+    const MUTE_MEMBERS: u64 = 1 << 22;
+
+    fn fixture() -> AccountState {
+        let s = AccountState::default();
+        s.apply_ready(json!({"user":{"id":"u"},"guilds":[{
+            "id":"g","owner_id":"owner",
+            "roles":[{"id":"g","permissions":"0"},{"id":"r","permissions":"4194304"}],
+            "members":[{"user":{"id":"u"},"roles":["r"]}],
+            "channels":[{"id":"c","type":13,"permission_overwrites":[]}]
+        }]}))
+        .unwrap();
+        s
+    }
+
+    #[test]
+    fn the_current_user_reads_its_own_channel_permission() {
+        let s = fixture();
+        assert_eq!(
+            s.current_user_channel_permission("g", "c", MUTE_MEMBERS),
+            Visibility::Allowed
+        );
+        // A bit the role does not carry is denied, not unknown.
+        assert_eq!(
+            s.current_user_channel_permission("g", "c", 1 << 1),
+            Visibility::Denied
+        );
+    }
+
+    #[test]
+    fn a_channel_overwrite_can_take_the_bit_away() {
+        let s = fixture();
+        s.apply_dispatch(
+            "CHANNEL_UPDATE",
+            json!({"id":"c","permission_overwrites":[
+                {"id":"r","type":0,"deny":"4194304","allow":"0"}]}),
+        )
+        .unwrap();
+        assert_eq!(
+            s.current_user_channel_permission("g", "c", MUTE_MEMBERS),
+            Visibility::Denied
+        );
+    }
+
+    #[test]
+    fn an_incomplete_projection_is_unknown_never_granted() {
+        let s = fixture();
+        assert_eq!(
+            s.current_user_channel_permission("missing", "c", MUTE_MEMBERS),
+            Visibility::Unknown
+        );
+        assert_eq!(
+            s.current_user_channel_permission("g", "missing", MUTE_MEMBERS),
+            Visibility::Unknown
+        );
+        // No signed-in account means no answer at all.
+        let anonymous = AccountState::default();
+        assert_eq!(
+            anonymous.current_user_channel_permission("g", "c", MUTE_MEMBERS),
+            Visibility::Unknown
+        );
     }
 }

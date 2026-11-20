@@ -126,6 +126,14 @@ public actor CoreDiscordClient: DiscordClientService {
     public func manageableChannels(guild: Snowflake) async -> Set<Snowflake> {
         Set(client.guildManageableChannels(guild: guild) ?? [])
     }
+    public func channelPermission(channel: Snowflake, flag: PermissionFlag) async -> ChannelVisibilityState {
+        guard channel != 0 else { return .unknown }
+        switch client.channelPermission(channel: channel, bit: flag.bit) {
+        case .allowed: return .allowed
+        case .denied: return .denied
+        case .unknown: return .unknown
+        }
+    }
     nonisolated static func visibilityPolicy(_ entries: [ChannelVisibilityEntry]) -> [Snowflake: ChannelVisibilityState] {
         entries.reduce(into: [:]) { result, entry in
             switch entry.visibility {
