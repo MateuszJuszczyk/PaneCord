@@ -19,6 +19,9 @@ struct ChatView: View {
                 FriendsView()
             } else if let forum = model.selectedChannel, forum.kind == .forum {
                 ForumView(parent: forum, service: model.service).id(forum.id)
+            } else if let gated = model.selectedChannel, model.needsAgeConfirmation(gated) {
+                AgeRestrictedChannelView(channel: gated) { model.acknowledgeAgeRestriction(gated.id) }
+                    .id(gated.id)
             } else if let channelID = model.selectedChannelID {
                 let timeline = model.timeline(for: channelID)
                 ZStack(alignment: .bottom) {

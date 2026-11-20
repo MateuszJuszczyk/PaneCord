@@ -344,6 +344,9 @@
 "chat.attachment.playVoice" = "Sprachnachricht abspielen";
 "chat.attachment.voiceUnsupported" = "Die Wiedergabe von Sprachnachrichten wird noch nicht unterstützt";
 "chat.attachment.voiceLabel" = "Sprachnachricht, %@";
+"chat.ageGate.title" = "Altersbeschränkter Kanal";
+"chat.ageGate.body" = "„%@“ ist als altersbeschränkt markiert. Fahre nur fort, wenn du alt genug bist, um ihn anzusehen. Du kannst die Nachfrage in den Einstellungen unter Datenschutz abschalten.";
+"chat.ageGate.continue" = "Fortfahren";
 "chat.attachment.sticker" = "Sticker %@";
 "chat.attachment.imageFallback" = "Bild";
 "chat.reaction.label" = "%1$@, %2$lld";

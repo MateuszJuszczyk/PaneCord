@@ -133,6 +133,8 @@ public final class AppModel {
     public private(set) var accountSettingsError: String?
     /// The account preferences the core projects, or nil before the first read.
     public private(set) var userSettings: UserSettings?
+    /// Age-restricted channels the reader has opened past the interstitial this session.
+    public private(set) var acknowledgedNSFWChannels: Set<Snowflake> = []
     /// Every place the account is signed in, as last read or confirmed by a revoke.
     public private(set) var activeSessions: [ActiveSession] = []
     /// Every application the account has authorized, as last read or confirmed by a revoke.
@@ -616,6 +618,22 @@ public final class AppModel {
     public func isMessageRequest(_ channel: Snowflake) -> Bool {
         guard let request = privateChannels.first(where: { $0.id == channel }) else { return false }
         return MessageRequest.isRequest(request, relationship: relationship(of: request))
+    }
+
+    /// The account's age-restriction state, as the chat reads it.
+    public var ageRestriction: AgeRestriction {
+        AgeRestriction(userSettings, acknowledged: acknowledgedNSFWChannels)
+    }
+
+    /// True when the channel is age-restricted and the reader has not yet agreed to see it.
+    public func needsAgeConfirmation(_ channel: Channel) -> Bool {
+        ageRestriction.needsConfirmation(channel)
+    }
+
+    /// Records that the reader agreed to see one age-restricted channel. The choice lasts
+    /// for the session; the account flag is what makes it permanent.
+    public func acknowledgeAgeRestriction(_ channel: Snowflake) {
+        acknowledgedNSFWChannels.insert(channel)
     }
 
     private func relationship(of channel: PrivateChannel) -> RelationshipEntry? {

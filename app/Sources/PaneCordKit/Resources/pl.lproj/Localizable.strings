@@ -328,6 +328,9 @@
 "chat.attachment.playVoice" = "Odtwórz wiadomość głosową";
 "chat.attachment.voiceUnsupported" = "Odtwarzanie wiadomości głosowych nie jest jeszcze obsługiwane";
 "chat.attachment.voiceLabel" = "Wiadomość głosowa, %@";
+"chat.ageGate.title" = "Kanał z ograniczeniem wieku";
+"chat.ageGate.body" = "Kanał „%@” jest oznaczony jako z ograniczeniem wieku. Przejdź dalej tylko wtedy, gdy masz ukończone lata wymagane do jego oglądania. O pytanie możesz przestać prosić w Ustawieniach, w zakładce Prywatność.";
+"chat.ageGate.continue" = "Kontynuuj";
 "chat.attachment.sticker" = "Naklejka %@";
 "chat.attachment.imageFallback" = "obraz";
 "chat.reaction.label" = "%1$@, %2$lld";

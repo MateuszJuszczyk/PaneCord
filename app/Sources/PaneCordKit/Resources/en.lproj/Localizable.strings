@@ -344,6 +344,9 @@
 "chat.attachment.playVoice" = "Play voice message";
 "chat.attachment.voiceUnsupported" = "Voice message playback is not supported yet";
 "chat.attachment.voiceLabel" = "Voice message, %@";
+"chat.ageGate.title" = "Age-restricted channel";
+"chat.ageGate.body" = "“%@” is marked age-restricted. Continue only if you are old enough to view it. You can stop being asked in Settings, under Privacy.";
+"chat.ageGate.continue" = "Continue";
 "chat.attachment.sticker" = "Sticker %@";
 "chat.attachment.imageFallback" = "image";
 "chat.reaction.label" = "%1$@, %2$lld";
