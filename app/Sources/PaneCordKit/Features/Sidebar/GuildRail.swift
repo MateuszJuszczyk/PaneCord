@@ -45,6 +45,9 @@ struct GuildRail: View {
         .sheet(isPresented: $model.isJoinServerPresented) {
             JoinServerView(initialCode: model.pendingInviteCode)
         }
+        .sheet(item: $model.folderEditor) { request in
+            GuildFolderEditorSheet(request: request)
+        }
     }
 }
 
@@ -60,6 +63,7 @@ private struct GuildButton: View {
         } icon: { selected in
             GuildIcon(guild: guild, selected: selected, size: size)
         }
+        .contextMenu { GuildFolderMenu(guild: guild) }
     }
 }
 
@@ -147,5 +151,132 @@ private struct FolderView: View {
         .background {
             if expanded { RoundedRectangle(cornerRadius: 16, style: .continuous).fill(tint.opacity(0.04)).frame(width: 52) }
         }
+        .contextMenu {
+            Button(LocalizedString.string("rail.folder.rename")) {
+                model.presentFolderEditor(GuildFolderEditorRequest(
+                    mode: .edit(folder: folder.id), name: folder.name, color: folder.color))
+            }
+            Menu(LocalizedString.string("rail.folder.color")) {
+                ForEach(GuildFolderEditorRequest.palette, id: \.self) { rgb in
+                    Button {
+                        Task { await model.recolorGuildFolder(folder.id, color: rgb) }
+                    } label: {
+                        Label { Text(LocalizedString.string(GuildFolderEditorRequest.colorKey(rgb))) } icon: { Circle().fill(Color(rgb: rgb)) }
+                    }
+                }
+                Divider()
+                Button(LocalizedString.string("rail.folder.noColor")) {
+                    Task { await model.recolorGuildFolder(folder.id, color: nil) }
+                }
+            }
+            Divider()
+            Button(LocalizedString.string("rail.folder.dissolve"), role: .destructive) {
+                Task { await model.dissolveGuildFolder(folder.id) }
+            }
+        }
+    }
+}
+
+/// The rail's server menu: start a folder with this server, move it into an existing one,
+/// or take it back out.
+private struct GuildFolderMenu: View {
+    @Environment(AppModel.self) private var model
+    var guild: Guild
+
+    var body: some View {
+        let folders = (model.folderLayout?.folders ?? []).filter(\.isFolder)
+        let current = model.folderLayout?.folder(holding: guild.id)
+        Button(LocalizedString.string("rail.folder.new")) {
+            model.presentFolderEditor(GuildFolderEditorRequest(
+                mode: .create(guilds: [guild.id]), name: guild.name))
+        }
+        if !folders.isEmpty {
+            Divider()
+            ForEach(folders, id: \.key) { folder in
+                Button(LocalizedString.string("rail.folder.move", folder.name ?? "")) {
+                    Task { await model.moveGuild(guild.id, intoFolder: folder.id) }
+                }
+                .disabled(folder.id == current?.id)
+            }
+        }
+        if current?.isFolder == true {
+            Divider()
+            Button(LocalizedString.string("rail.folder.remove")) {
+                Task { await model.removeGuildFromFolder(guild.id) }
+            }
+        }
+    }
+}
+
+/// Name and colour for a new or existing folder.
+private struct GuildFolderEditorSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var request: GuildFolderEditorRequest
+
+    init(request: GuildFolderEditorRequest) {
+        _request = State(initialValue: request)
+    }
+
+    private var isCreate: Bool {
+        if case .create = request.mode { return true }
+        return false
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(LocalizedString.string(isCreate ? "rail.folder.editor.create" : "rail.folder.editor.edit"))
+                .font(.headline)
+            TextField(LocalizedString.string("rail.folder.editor.name"), text: $request.name)
+                .textFieldStyle(.roundedBorder)
+                .onSubmit { commit() }
+            VStack(alignment: .leading, spacing: 8) {
+                Text(LocalizedString.string("rail.folder.color")).font(.subheadline).foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    ForEach(GuildFolderEditorRequest.palette, id: \.self) { rgb in
+                        Button {
+                            request.color = rgb
+                        } label: {
+                            Circle()
+                                .fill(Color(rgb: rgb))
+                                .frame(width: 22, height: 22)
+                                .overlay {
+                                    if request.color == rgb {
+                                        Circle().strokeBorder(.primary, lineWidth: 2)
+                                    }
+                                }
+                        }
+                        .buttonStyle(.plain)
+                        .help(LocalizedString.string(GuildFolderEditorRequest.colorKey(rgb)))
+                        .accessibilityLabel(LocalizedString.string(GuildFolderEditorRequest.colorKey(rgb)))
+                    }
+                    Button(LocalizedString.string("rail.folder.noColor")) { request.color = nil }
+                        .buttonStyle(.plain)
+                        .font(.caption)
+                }
+            }
+            if let error = model.folderError {
+                Text(error).font(.caption).foregroundStyle(.red)
+            }
+            HStack {
+                Spacer()
+                Button(LocalizedString.string("rail.folder.editor.cancel")) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button(LocalizedString.string("rail.folder.editor.save")) { commit() }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(request.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 340)
+    }
+
+    private func commit() {
+        let trimmed = request.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        var committed = request
+        committed.name = trimmed
+        dismiss()
+        Task { await model.commitFolderEditor(committed) }
     }
 }

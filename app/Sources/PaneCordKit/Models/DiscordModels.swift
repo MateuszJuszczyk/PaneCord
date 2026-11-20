@@ -541,6 +541,166 @@ public enum GuildNode: Identifiable, Hashable, Sendable {
     }
 }
 
+/// One editable entry of the rail layout: a folder when `id` is set, otherwise a single
+/// server shown outside any folder. This is the shape Discord stores, not the shape the
+/// rail draws, so it survives a save and a reload unchanged.
+public struct GuildFolderEntry: Equatable, Sendable {
+    public var id: Snowflake?
+    public var guildIDs: [Snowflake]
+    public var name: String?
+    public var color: UInt32?
+    public init(id: Snowflake? = nil, guildIDs: [Snowflake], name: String? = nil, color: UInt32? = nil) {
+        self.id = id; self.guildIDs = guildIDs; self.name = name; self.color = color
+    }
+    public var isFolder: Bool { id != nil }
+    /// Stable row identity: the folder id, or the lone server's id.
+    public var key: String { id.map { "folder-\($0)" } ?? "server-\(guildIDs.first ?? 0)" }
+}
+
+/// The account's whole rail layout, in the order it is drawn.
+public struct GuildFolderLayout: Equatable, Sendable {
+    public var folders: [GuildFolderEntry]
+    /// Discord's data version for the entire settings blob, not a folder version. A save
+    /// sends it back so Discord can refuse a write built on a stale read.
+    public var version: UInt64
+    public init(folders: [GuildFolderEntry] = [], version: UInt64 = 0) {
+        self.folders = folders; self.version = version
+    }
+    public var isEmpty: Bool { folders.isEmpty }
+    /// Every guild the layout places, in rail order.
+    public var guildIDs: [Snowflake] { folders.flatMap(\.guildIDs) }
+    public func folder(holding guild: Snowflake) -> GuildFolderEntry? {
+        folders.first { $0.guildIDs.contains(guild) }
+    }
+}
+
+/// What the folder editor sheet is editing: a new folder holding some servers, or an
+/// existing one.
+public struct GuildFolderEditorRequest: Identifiable, Equatable, Sendable {
+    public enum Mode: Equatable, Sendable {
+        case create(guilds: [Snowflake])
+        case edit(folder: Snowflake)
+    }
+    public let id = UUID()
+    public var mode: Mode
+    public var name: String
+    public var color: UInt32?
+    public init(mode: Mode, name: String = "", color: UInt32? = nil) {
+        self.mode = mode; self.name = name; self.color = color
+    }
+    /// The colours the editor offers. Discord's own client uses the same eight.
+    public static let palette: [UInt32] = [
+        0x5865f2, 0x3ba55d, 0xfaa61a, 0xed4245,
+        0xeb459e, 0x9b59b6, 0x1abc9c, 0x747f8d,
+    ]
+
+    /// The catalog key naming one palette colour, so a swatch is never colour-only.
+    public static func colorKey(_ rgb: UInt32) -> String {
+        switch rgb {
+        case 0x5865f2: "rail.folder.color.blue"
+        case 0x3ba55d: "rail.folder.color.green"
+        case 0xfaa61a: "rail.folder.color.orange"
+        case 0xed4245: "rail.folder.color.red"
+        case 0xeb459e: "rail.folder.color.pink"
+        case 0x9b59b6: "rail.folder.color.purple"
+        case 0x1abc9c: "rail.folder.color.teal"
+        default: "rail.folder.color.grey"
+        }
+    }
+}
+
+extension GuildFolderLayout {
+    /// The next free folder id. Discord's own client hands out small integers here, and
+    /// the server accepts any non-zero id that is not already taken.
+    var nextFolderID: Snowflake {
+        (folders.compactMap(\.id).max() ?? 0) + 1
+    }
+
+    /// Put `guild` into `folder`, creating the folder where the guild currently sits when
+    /// it does not exist yet. Returns the folder id, or nil when the guild is unknown.
+    @discardableResult
+    public mutating func move(guild: Snowflake, into folder: Snowflake?) -> Snowflake? {
+        guard let index = folders.firstIndex(where: { $0.guildIDs.contains(guild) }) else { return nil }
+        let target = folder ?? nextFolderID
+        if folders[index].id == target { return target }
+        if let existing = folders.firstIndex(where: { $0.id == target }) {
+            folders[existing].guildIDs.append(guild)
+        } else {
+            folders.insert(GuildFolderEntry(id: target, guildIDs: [guild]), at: index)
+        }
+        detach(guild, keeping: target)
+        return target
+    }
+
+    /// Take `guild` out of its folder, leaving it as a standalone server in the same place.
+    @discardableResult
+    public mutating func remove(guild: Snowflake) -> Bool {
+        guard let index = folders.firstIndex(where: { $0.guildIDs.contains(guild) }),
+              folders[index].isFolder else { return false }
+        detach(guild, keeping: nil)
+        folders.insert(GuildFolderEntry(guildIDs: [guild]), at: index)
+        return true
+    }
+
+    /// Remove `guild` from every entry except the one being kept, then drop an entry that
+    /// lost its last guild. `keeping` is the folder the guild is moving into, which must
+    /// survive even while it is still empty.
+    private mutating func detach(_ guild: Snowflake, keeping: Snowflake?) {
+        for index in folders.indices {
+            if let keeping, folders[index].id == keeping { continue }
+            folders[index].guildIDs.removeAll { $0 == guild }
+        }
+        folders.removeAll { $0.guildIDs.isEmpty && $0.id != keeping }
+    }
+
+    /// Create a folder holding `guilds`, placed where the first of them was. Returns the
+    /// new folder id, or nil when none of the guilds is in the layout.
+    @discardableResult
+    public mutating func createFolder(name: String, guilds: [Snowflake], color: UInt32? = nil) -> Snowflake? {
+        let present = guilds.filter { id in folders.contains { $0.guildIDs.contains(id) } }
+        guard let first = present.first,
+              let index = folders.firstIndex(where: { $0.guildIDs.contains(first) }) else { return nil }
+        let id = nextFolderID
+        folders.insert(GuildFolderEntry(id: id, guildIDs: present, name: name, color: color), at: index)
+        for guild in present { detach(guild, keeping: id) }
+        return id
+    }
+
+    @discardableResult
+    public mutating func rename(folder: Snowflake, to name: String) -> Bool {
+        guard let index = folders.firstIndex(where: { $0.id == folder }) else { return false }
+        folders[index].name = name
+        return true
+    }
+
+    @discardableResult
+    public mutating func recolor(folder: Snowflake, to color: UInt32?) -> Bool {
+        guard let index = folders.firstIndex(where: { $0.id == folder }) else { return false }
+        folders[index].color = color
+        return true
+    }
+
+    /// Dissolve a folder, leaving its servers standalone in the same place.
+    @discardableResult
+    public mutating func dissolve(folder: Snowflake) -> Bool {
+        guard let index = folders.firstIndex(where: { $0.id == folder }) else { return false }
+        let guilds = folders.remove(at: index).guildIDs
+        folders.insert(contentsOf: guilds.map { GuildFolderEntry(guildIDs: [$0]) }, at: index)
+        return true
+    }
+
+    /// Move one entry to a new index. An unknown key or an out-of-range index leaves the
+    /// layout untouched.
+    @discardableResult
+    public mutating func moveEntry(key: String, to index: Int) -> Bool {
+        guard let from = folders.firstIndex(where: { $0.key == key }),
+              folders.indices.contains(index), from != index else { return false }
+        let entry = folders.remove(at: from)
+        folders.insert(entry, at: index)
+        return true
+    }
+}
+
 public enum ChannelKind: String, Sendable, Hashable, Codable {
     case category, text, announcement, forum, voice, stage
     /// A stage channel carries a text chat under its stage panel, so it takes messages too.

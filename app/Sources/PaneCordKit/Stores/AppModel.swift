@@ -82,6 +82,15 @@ public final class AppModel {
     public private(set) var isBootstrapping = false
     public private(set) var currentUser: User?
     public private(set) var guildNodes: [GuildNode] = []
+    /// The rail layout as Discord stores it, or nil before the first read. When it is
+    /// present it is the rail's source of truth; the account projection is the fallback
+    /// for the first paint.
+    public private(set) var folderLayout: GuildFolderLayout?
+    /// The last folder read or write failure, cleared by the next success.
+    public private(set) var folderError: String?
+    public private(set) var isSavingFolders = false
+    /// The folder editor sheet, or nil when it is closed.
+    public var folderEditor: GuildFolderEditorRequest?
     public private(set) var privateChannels: [PrivateChannel] = []
     public private(set) var channelsByGuild: [Snowflake: [Channel]] = [:]
     /// Every voice region Discord offers, as last read.
@@ -712,6 +721,8 @@ public final class AppModel {
                 guildNodes = guilds
                 privateChannels = privateList
                 if let settings { userSettings = settings }
+                // The rail layout lives in the settings blob, not in the gateway payload.
+                if folderLayout == nil { await loadGuildFolders() }
                 await refreshRelationships()
                 await refreshReadStates(ids: Set(privateChannels.map(\.id)))
                 for guild in guildNodes.flatMap(\.allGuilds) where !service.loadsChannelsOnDemand {
@@ -760,6 +771,9 @@ public final class AppModel {
         if let user = presentation.user { currentUser = user }
         guildNodes = presentation.guilds
         privateChannels = presentation.privateChannels
+        // The rail layout lives in the settings blob, not in the gateway payload, so it is
+        // read once per session rather than on every account refresh.
+        if folderLayout == nil { await loadGuildFolders() }
         if let settings = await service.userSettings(), accountRefreshGeneration == generation { userSettings = settings }
         await refreshRelationships()
         await refreshUserNotes()
@@ -947,10 +961,141 @@ public final class AppModel {
         (rolesByGuild[guild] ?? []).filter { $0.id != guild }
     }
 
+    // MARK: Server folders
+
+    public func presentFolderEditor(_ request: GuildFolderEditorRequest) {
+        folderEditor = request
+    }
+
+    public func dismissFolderEditor() {
+        folderEditor = nil
+    }
+
+    /// Commit whatever the editor sheet holds: a new folder, or a rename and recolour.
+    public func commitFolderEditor(_ request: GuildFolderEditorRequest) async {
+        folderEditor = nil
+        let name = request.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch request.mode {
+        case .create(let guilds):
+            await createGuildFolder(name: name, guilds: guilds, color: request.color)
+        case .edit(let folder):
+            guard var layout = folderLayout else { return }
+            layout.rename(folder: folder, to: name)
+            layout.recolor(folder: folder, to: request.color)
+            await saveGuildFolders(layout)
+        }
+    }
+
+    /// Reads the rail layout from the settings blob and rebuilds the rail from it. A
+    /// failure leaves the account projection's order in place and surfaces through
+    /// `folderError`.
+    public func loadGuildFolders() async {
+        do {
+            let layout = try await service.guildFolders()
+            folderError = nil
+            apply(folderLayout: layout)
+        } catch {
+            folderError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// Saves an edited layout. The edit is applied optimistically so the rail responds at
+    /// once, then replaced by what Discord confirmed; a refused save restores the layout
+    /// the rail had before.
+    public func saveGuildFolders(_ layout: GuildFolderLayout) async {
+        guard let base = folderLayout else {
+            folderError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        let previous = base
+        apply(folderLayout: layout)
+        isSavingFolders = true
+        defer { isSavingFolders = false }
+        do {
+            let saved = try await service.saveGuildFolders(base: base, folders: layout.folders)
+            folderError = nil
+            apply(folderLayout: saved)
+        } catch {
+            folderError = ServiceErrorMessage.text(error)
+            apply(folderLayout: previous)
+        }
+    }
+
+    /// Create a folder holding `guilds`, named and coloured as given.
+    public func createGuildFolder(name: String, guilds: [Snowflake], color: UInt32?) async {
+        guard var layout = folderLayout else { return }
+        guard layout.createFolder(name: name, guilds: guilds, color: color) != nil else { return }
+        await saveGuildFolders(layout)
+    }
+
+    public func renameGuildFolder(_ folder: Snowflake, to name: String) async {
+        guard var layout = folderLayout, layout.rename(folder: folder, to: name) else { return }
+        await saveGuildFolders(layout)
+    }
+
+    public func recolorGuildFolder(_ folder: Snowflake, color: UInt32?) async {
+        guard var layout = folderLayout, layout.recolor(folder: folder, to: color) else { return }
+        await saveGuildFolders(layout)
+    }
+
+    /// Dissolve a folder, leaving its servers standalone in the same place.
+    public func dissolveGuildFolder(_ folder: Snowflake) async {
+        guard var layout = folderLayout, layout.dissolve(folder: folder) else { return }
+        await saveGuildFolders(layout)
+    }
+
+    /// Put a server into a folder, or into a new one when `folder` is nil.
+    public func moveGuild(_ guild: Snowflake, intoFolder folder: Snowflake?) async {
+        guard var layout = folderLayout, layout.move(guild: guild, into: folder) != nil else { return }
+        await saveGuildFolders(layout)
+    }
+
+    /// Take a server out of its folder, leaving it standalone in the same place.
+    public func removeGuildFromFolder(_ guild: Snowflake) async {
+        guard var layout = folderLayout, layout.remove(guild: guild) else { return }
+        await saveGuildFolders(layout)
+    }
+
+    /// Move one rail entry to a new index.
+    public func moveGuildEntry(key: String, to index: Int) async {
+        guard var layout = folderLayout, layout.moveEntry(key: key, to: index) else { return }
+        await saveGuildFolders(layout)
+    }
+
+    /// Rebuild the rail from a layout, keeping the guilds the account already knows. A
+    /// guild the layout does not place keeps its place at the end, so a stale layout can
+    /// never hide a server.
+    private func apply(folderLayout layout: GuildFolderLayout) {
+        folderLayout = layout
+        let known = Dictionary(uniqueKeysWithValues: allGuilds.map { ($0.id, $0) })
+        var seen: Set<Snowflake> = []
+        var nodes: [GuildNode] = []
+        for entry in layout.folders {
+            let guilds = entry.guildIDs.compactMap { id -> Guild? in
+                guard !seen.contains(id), let guild = known[id] else { return nil }
+                seen.insert(id)
+                return guild
+            }
+            guard !guilds.isEmpty else { continue }
+            if let id = entry.id {
+                nodes.append(.folder(GuildFolder(
+                    id: id,
+                    name: entry.name ?? guilds.map(\.name).joined(separator: ", "),
+                    hue: 0,
+                    guilds: guilds,
+                    color: entry.color
+                )))
+            } else {
+                nodes += guilds.map(GuildNode.guild)
+            }
+        }
+        nodes += allGuilds.filter { !seen.contains($0.id) }.map(GuildNode.guild)
+        guildNodes = nodes
+    }
+
     /// Reads one channel's webhooks and caches them. The sheet calls this on every open,
     /// so a webhook created elsewhere shows up instead of a stale list.
-    public func loadWebhooks(channel: Snowflake) async {
-        guard channel != 0 else {
+    public func loadWebhooks(channel: Snowflake) async {        guard channel != 0 else {
             webhookError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
             return
         }

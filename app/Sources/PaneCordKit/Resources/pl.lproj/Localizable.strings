@@ -1647,3 +1647,25 @@
 "timeline.error.attachmentsTooLarge" = "Załączniki przekraczają lokalny limit wysyłania.";
 "timeline.error.uploadBudget" = "Oczekujące wysyłki zajmują budżet pamięci. Usuń lub dokończ wcześniejszą wysyłkę i spróbuj ponownie.";
 "timeline.error.uploadExpired" = "Ta wysyłka nie jest już zachowana. Wybierz pliki ponownie.";
+
+/* Server folders in the guild rail. */
+"rail.folder.new" = "Nowy folder z serwerem";
+"rail.folder.move" = "Przenieś do %@";
+"rail.folder.remove" = "Usuń z folderu";
+"rail.folder.rename" = "Zmień nazwę folderu…";
+"rail.folder.color" = "Kolor folderu";
+"rail.folder.noColor" = "Bez koloru";
+"rail.folder.dissolve" = "Usuń folder";
+"rail.folder.editor.create" = "Nowy folder";
+"rail.folder.editor.edit" = "Edytuj folder";
+"rail.folder.editor.name" = "Nazwa folderu";
+"rail.folder.editor.save" = "Zapisz";
+"rail.folder.editor.cancel" = "Anuluj";
+"rail.folder.color.blue" = "Niebieski";
+"rail.folder.color.green" = "Zielony";
+"rail.folder.color.orange" = "Pomarańczowy";
+"rail.folder.color.red" = "Czerwony";
+"rail.folder.color.pink" = "Różowy";
+"rail.folder.color.purple" = "Fioletowy";
+"rail.folder.color.teal" = "Morski";
+"rail.folder.color.grey" = "Szary";

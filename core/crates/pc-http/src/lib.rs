@@ -1,5 +1,6 @@
 //! Authenticated Discord REST client over an injected transport.
 pub mod connections;
+pub mod guild_folders;
 pub mod guild_notifications;
 pub mod guild_preview;
 pub mod interactions;
@@ -84,6 +85,12 @@ pub enum Error {
     InvalidChannelSettings,
     #[error("invalid guild settings")]
     InvalidGuildSettings,
+    #[error("invalid server folder layout")]
+    InvalidFolderSettings,
+    #[error("server folders changed elsewhere; refresh folders and try again")]
+    FolderSettingsChanged,
+    #[error("server folder settings are unavailable or unsupported")]
+    UnsupportedFolderSettings,
     #[error("bulk delete needs between 2 and 100 distinct message ids")]
     InvalidBulkDelete,
     #[error("invalid nonce")]

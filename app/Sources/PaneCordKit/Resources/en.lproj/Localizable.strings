@@ -1650,3 +1650,25 @@
 "timeline.error.attachmentsTooLarge" = "Attachments exceed the local upload limit.";
 "timeline.error.uploadBudget" = "Pending uploads use the memory budget. Remove or finish an earlier upload and retry.";
 "timeline.error.uploadExpired" = "This upload is no longer retained. Select the files again.";
+
+/* Server folders in the guild rail. */
+"rail.folder.new" = "New Folder with Server";
+"rail.folder.move" = "Move to %@";
+"rail.folder.remove" = "Remove from Folder";
+"rail.folder.rename" = "Rename Folder…";
+"rail.folder.color" = "Folder Color";
+"rail.folder.noColor" = "No Color";
+"rail.folder.dissolve" = "Remove Folder";
+"rail.folder.editor.create" = "New Folder";
+"rail.folder.editor.edit" = "Edit Folder";
+"rail.folder.editor.name" = "Folder name";
+"rail.folder.editor.save" = "Save";
+"rail.folder.editor.cancel" = "Cancel";
+"rail.folder.color.blue" = "Blue";
+"rail.folder.color.green" = "Green";
+"rail.folder.color.orange" = "Orange";
+"rail.folder.color.red" = "Red";
+"rail.folder.color.pink" = "Pink";
+"rail.folder.color.purple" = "Purple";
+"rail.folder.color.teal" = "Teal";
+"rail.folder.color.grey" = "Grey";

@@ -53,6 +53,11 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     private var notesByUser: [Snowflake: String] = [:]
     /// Widget settings per guild, layered over the disabled default.
     private var widgetSettings: [Snowflake: GuildWidgetSettings] = [:]
+    /// The rail layout written in this session. Nil means the seeded order, which is one
+    /// standalone entry per guild.
+    private var folderLayout: GuildFolderLayout?
+    /// Every layout this session saved, in order, so a test can see what was written.
+    public private(set) var savedFolderLayouts: [GuildFolderLayout] = []
     /// The account's connected accounts, seeded so the settings pane has rows to show.
     private var connections: [AccountConnection] = [
         AccountConnection(id: "octocat", name: "octocat", kind: "github",
@@ -542,6 +547,29 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         let stored = GuildWidgetSettings(enabled: enabled, channelID: enabled ? channel : nil)
         widgetSettings[guild] = stored
         return stored
+    }
+    public func guildFolders() async throws -> GuildFolderLayout {
+        try await delay()
+        return folderLayout ?? seededFolderLayout
+    }
+    public func saveGuildFolders(base: GuildFolderLayout, folders: [GuildFolderEntry]) async throws -> GuildFolderLayout {
+        try await delay()
+        let current = folderLayout ?? seededFolderLayout
+        // A stale base is refused, exactly as the server refuses one.
+        guard current.folders == base.folders else { throw DiscordServiceError.unknownChannel }
+        let next = GuildFolderLayout(folders: folders, version: current.version + 1)
+        folderLayout = next
+        savedFolderLayouts.append(next)
+        return next
+    }
+    /// One standalone entry per guild, in the seeded rail order.
+    private var seededFolderLayout: GuildFolderLayout {
+        GuildFolderLayout(folders: world.nodes.flatMap { node -> [GuildFolderEntry] in
+            switch node {
+            case .guild(let guild): [GuildFolderEntry(guildIDs: [guild.id])]
+            case .folder(let folder): folder.guilds.map { GuildFolderEntry(guildIDs: [$0.id]) }
+            }
+        }, version: 1)
     }
     public func guildWidget(guild: Snowflake) async throws -> GuildWidget {
         try await delay()

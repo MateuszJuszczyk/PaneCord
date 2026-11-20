@@ -284,6 +284,23 @@ public actor CoreDiscordClient: DiscordClientService {
     public func guildWidget(guild: Snowflake) async throws -> GuildWidget {
         Self.widget(try await client.guildWidget(guild: guild))
     }
+    public func guildFolders() async throws -> GuildFolderLayout {
+        Self.folderLayout(try await client.guildFolders())
+    }
+    public func saveGuildFolders(base: GuildFolderLayout, folders: [GuildFolderEntry]) async throws -> GuildFolderLayout {
+        Self.folderLayout(try await client.saveGuildFolders(base: Self.folderLayoutView(base), folders: folders.map(Self.folderView)))
+    }
+    nonisolated static func folderLayout(_ value: GuildFolderLayoutView) -> GuildFolderLayout {
+        GuildFolderLayout(folders: value.folders.map {
+            GuildFolderEntry(id: $0.id, guildIDs: $0.guildIds, name: $0.name, color: $0.color)
+        }, version: value.version)
+    }
+    nonisolated static func folderLayoutView(_ value: GuildFolderLayout) -> GuildFolderLayoutView {
+        GuildFolderLayoutView(folders: value.folders.map(folderView), version: value.version)
+    }
+    nonisolated static func folderView(_ value: GuildFolderEntry) -> GuildFolderView {
+        GuildFolderView(id: value.id, guildIds: value.guildIDs, name: value.name, color: value.color)
+    }
     nonisolated static func widgetSettings(_ value: GuildWidgetSettingsView) -> GuildWidgetSettings {
         GuildWidgetSettings(enabled: value.enabled, channelID: value.channelId)
     }
