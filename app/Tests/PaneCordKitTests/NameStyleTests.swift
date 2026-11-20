@@ -85,3 +85,36 @@ import Testing
         #expect(user.nameStyle == nil)
     }
 }
+
+/// A message row paints the author's name with the same style the member list and the profile
+/// card use, so a Nitro style is not visible in one place and missing in another.
+@Suite struct MessageAuthorNameStyleTests {
+    private func message(_ style: NameStyleView?) -> Message {
+        CoreDiscordClient.message(MessageView(
+            pollJson: nil, id: 999, channelId: 9, guildId: nil,
+            author: MessageAuthor(id: 1, username: "ali", displayName: "Ali", avatarUrl: nil,
+                                  bot: false, nameStyle: style),
+            content: "hi", timestampMs: 1000, editedMs: nil, nonce: nil,
+            kind: 0, flags: 0, systemText: nil, hideContent: false,
+            mentionsEveryone: false, mentionsMe: false,
+            attachments: [], embeds: [], reactions: [], stickers: [], reply: nil,
+            forward: nil, pinned: false, mentions: [], customEmoji: [], components: []))
+    }
+
+    @Test func theAuthorKeepsTheEquippedStyle() throws {
+        let style = try #require(message(NameStyleView(font: 3, effect: .gradient,
+                                                       colors: [0xFF0000, 0x00FF00])).author.nameStyle)
+        #expect(style.font == 3)
+        #expect(style.effect == .gradient)
+        #expect(style.colors == [0xFF0000, 0x00FF00])
+    }
+
+    @Test func anAuthorWithoutAStyleKeepsTheRoleColour() {
+        #expect(message(nil).author.nameStyle == nil)
+    }
+
+    @Test func anUnusableStyleNeverReachesTheRow() {
+        #expect(message(NameStyleView(font: 1, effect: .solid, colors: [])).author.nameStyle == nil)
+        #expect(message(NameStyleView(font: 1, effect: .solid, colors: [0x100_0000])).author.nameStyle == nil)
+    }
+}

@@ -333,9 +333,9 @@ private struct MessageRow: View {
 
     private var header: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(context.displayNames[message.author.id] ?? message.author.displayName)
+            StyledName(text: context.displayNames[message.author.id] ?? message.author.displayName,
+                       style: message.author.nameStyle, fallback: nameColor)
                 .font(.system(size: 14.5, weight: .semibold))
-                .foregroundStyle(nameColor)
             if message.author.isBot {
                 Text(LocalizedString.string("chat.row.botBadge")).font(.system(size: 9.5, weight: .bold)).foregroundStyle(.white)
                     .padding(.horizontal, 4).padding(.vertical, 1)

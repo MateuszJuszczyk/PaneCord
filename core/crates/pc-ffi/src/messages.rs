@@ -14,6 +14,10 @@ pub struct MessageAuthor {
     pub display_name: String,
     pub avatar_url: Option<String>,
     pub bot: bool,
+    /// The author's equipped display name style, so a message row paints the same name the
+    /// member list and the profile card do. Absent when the author has none, or when the
+    /// payload's colours were unusable.
+    pub name_style: Option<crate::NameStyleView>,
 }
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct AttachmentView {
@@ -481,6 +485,10 @@ impl Projector<'_> {
                 .unwrap_or_else(|| user.username.clone()),
             avatar_url: avatar,
             bot: user.bot,
+            name_style: user
+                .display_name_styles
+                .as_ref()
+                .and_then(crate::wire_name_style),
         }
     }
 
@@ -1249,6 +1257,56 @@ mod tests {
         assert!(p.project(&m).system_text.unwrap().contains("pinned"));
         m.kind = MessageType::Default;
         assert!(p.project(&m).system_text.is_none());
+    }
+
+    fn styled(text: &str) -> Message {
+        fixture(&format!(
+            r#"{{"id":"1300000000000000001","channel_id":"1200000000000000001","guild_id":"1100000000000000001","content":"hi","timestamp":"2024-01-01T00:00:00+00:00","author":{text}}}"#
+        ))
+    }
+    #[test]
+    fn a_message_author_carries_the_equipped_name_style() {
+        let (navigation, account) = projector();
+        let p = Projector {
+            navigation: &navigation,
+            account: &account,
+        };
+        let v = p.project(&styled(
+            r#"{"id":"1000000000000000001","username":"ali","display_name_styles":{"font_id":3,"effect_id":2,"colors":[16711680,65280]}}"#,
+        ));
+        let style = v.author.name_style.expect("no style");
+        assert_eq!(style.font, 3);
+        assert_eq!(style.effect, crate::NameEffectView::Gradient);
+        assert_eq!(style.colors, vec![0xff0000, 0x00ff00]);
+    }
+    #[test]
+    fn an_author_without_a_style_has_none() {
+        let (navigation, account) = projector();
+        let p = Projector {
+            navigation: &navigation,
+            account: &account,
+        };
+        let v = p.project(&styled(r#"{"id":"1000000000000000001","username":"ali"}"#));
+        assert_eq!(v.author.name_style, None);
+    }
+    #[test]
+    fn an_unusable_style_is_dropped_rather_than_drawn() {
+        let (navigation, account) = projector();
+        let p = Projector {
+            navigation: &navigation,
+            account: &account,
+        };
+        // No colours, and a colour past 0xRRGGBB: neither can be painted.
+        for style in [
+            r#"{"font_id":1,"effect_id":1,"colors":[]}"#,
+            r#"{"font_id":1,"effect_id":1,"colors":[16777216]}"#,
+            r#"{"font_id":1,"effect_id":1,"colors":[1,2,3,4,5]}"#,
+        ] {
+            let v = p.project(&styled(&format!(
+                r#"{{"id":"1000000000000000001","username":"ali","display_name_styles":{style}}}"#
+            )));
+            assert_eq!(v.author.name_style, None, "for {style}");
+        }
     }
 }
 

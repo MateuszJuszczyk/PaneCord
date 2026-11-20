@@ -230,7 +230,7 @@ private final class AlwaysFailingWs: WsTransport, @unchecked Sendable {
     let timeline = try #require(model.selectedTimeline)
     let revision = timeline.revision
     let message = MessageView(pollJson: nil, id: 999, channelId: 9, guildId: nil,
-        author: MessageAuthor(id: 1, username: "fixture", displayName: "Fixture", avatarUrl: nil, bot: false),
+        author: MessageAuthor(id: 1, username: "fixture", displayName: "Fixture", avatarUrl: nil, bot: false, nameStyle: nil),
         content: "synthetic", timestampMs: 1000, editedMs: nil, nonce: nil,
         kind: 0, flags: 0, systemText: nil, hideContent: false, mentionsEveryone: false, mentionsMe: false,
         attachments: [], embeds: [], reactions: [], stickers: [], reply: nil, forward: nil,

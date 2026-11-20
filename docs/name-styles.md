@@ -32,7 +32,8 @@ objects.
 | Layer | Type | Behaviour |
 |---|---|---|
 | `pc-model` | `User.display_name_styles: Option<NameStyle>` | `lenient::opt`, so a malformed object is dropped instead of failing the whole user |
-| `pc-account` | `User.name_style: Option<NameStyle>` | filled in `user()`, so READY, `USER_UPDATE`, `PRESENCE_UPDATE` and message authors all carry it |
+| `pc-account` | `User.name_style: Option<NameStyle>` | filled in `user()`, so READY, `USER_UPDATE` and `PRESENCE_UPDATE` carry it |
+| `pc-ffi` | `MessageAuthor.name_style: Option<NameStyleView>` | projected from the message author's `display_name_styles` |
 | `pc-ffi` | `AccountUser.name_style: Option<NameStyleView>` | effect as a uniffi enum |
 | Swift | `User.nameStyle: NameStyle?` | mapped by `CoreDiscordClient.nameStyle(_:)` |
 | SwiftUI | `StyledName` | paints the name in the profile card and the member list |
@@ -76,8 +77,15 @@ name used before this change.
 The gradient is a `foregroundStyle`, so it never changes the text's layout: a
 styled name occupies exactly the box an unstyled one did.
 
-Applied in the profile card and the member list. Message rows, the mention
-autocomplete and the search results still paint the role colour.
+Applied in the profile card, the member list and the message row's author name.
+The mention autocomplete and the search results still paint the role colour.
+
+A message row gets the style from `MessageAuthor.name_style`, which the core
+projects from the author's `display_name_styles` through the same validation the
+account path uses: a style with no colour, more than four, or a colour past
+`0xRRGGBB` is dropped rather than drawn as a broken gradient. The reply line
+above a message cannot carry one, because `ReplyView` only knows the author's id
+and name.
 
 ## Not covered
 

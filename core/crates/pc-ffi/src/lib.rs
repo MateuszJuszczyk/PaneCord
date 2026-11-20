@@ -7068,6 +7068,23 @@ fn project_name_style(value: &pc_account::NameStyle) -> Option<NameStyleView> {
         colors: value.colors.clone(),
     })
 }
+/// Reads a display name style from the shared wire type. The account path parses its own
+/// payload, so this converts first and then applies the same validation: a message author and
+/// the profile card must agree on which styles are drawable.
+fn wire_name_style(value: &pc_model::NameStyle) -> Option<NameStyleView> {
+    let colors: Vec<u32> = value
+        .colors
+        .as_deref()
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|color| u32::try_from(*color).ok())
+        .collect();
+    project_name_style(&pc_account::NameStyle {
+        font: value.font_id.unwrap_or(0),
+        effect: pc_account::NameEffect::from_id(value.effect_id.unwrap_or(0)),
+        colors,
+    })
+}
 /// One equipped nameplate, already resolved to CDN addresses.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct NameplateView {
