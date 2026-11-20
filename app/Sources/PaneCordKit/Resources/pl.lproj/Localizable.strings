@@ -12,6 +12,13 @@
 "settings.tab.notifications" = "Powiadomienia";
 "settings.tab.voiceVideo" = "Głos i wideo";
 "settings.tab.language" = "Język";
+"app.menu.account" = "Konto";
+"app.menu.signOut" = "Wyloguj się";
+"app.menu.go" = "Przejdź";
+"app.menu.quickSwitcher" = "Szybkie przełączanie…";
+"app.menu.searchMessages" = "Szukaj wiadomości…";
+"app.menu.memberList" = "Lista członków";
+"app.settings.signInRequired" = "Zaloguj się, aby otworzyć ustawienia.";
 "settings.language.section" = "Język interfejsu";
 "settings.language.picker" = "Język";
 "settings.language.system" = "Domyślny systemowy";

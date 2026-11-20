@@ -3,7 +3,7 @@ import Foundation
 /// Resolves catalog keys against the PaneCordKit resource bundle. SwiftUI's
 /// `LocalizedStringKey` overloads look in the main bundle, which does not carry
 /// this target's catalog, so every user-facing string goes through here instead.
-enum LocalizedString {
+public enum LocalizedString {
     static let bundle = Bundle.module
 
     /// The languages the app ships a catalog for, in the order the picker lists them. The
@@ -73,12 +73,12 @@ enum LocalizedString {
         return table
     }
 
-    static func string(_ key: String) -> String {
+    public static func string(_ key: String) -> String {
         string(key, language: override)
     }
 
     /// For values assembled at runtime, such as a counter or a version line.
-    static func string(_ key: String, _ arguments: CVarArg...) -> String {
+    public static func string(_ key: String, _ arguments: CVarArg...) -> String {
         String(format: string(key), arguments: arguments)
     }
 

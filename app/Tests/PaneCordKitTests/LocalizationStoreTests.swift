@@ -87,4 +87,21 @@ struct LocalizationStoreTests {
         #expect(LocalizedString.string("settings.tab.language", language: "fr")
                 == LocalizedString.string("settings.tab.language", language: "en"))
     }
+
+    @Test func theAppMenuIsTranslatedInEveryCatalog() {
+        // The menu bar used to carry hardcoded Polish titles, so it is checked here rather
+        // than left to the catalog parity test.
+        let keys = ["app.menu.account", "app.menu.signOut", "app.menu.go",
+                    "app.menu.quickSwitcher", "app.menu.searchMessages",
+                    "app.menu.memberList", "app.settings.signInRequired"]
+        for key in keys {
+            let english = LocalizedString.string(key, language: "en")
+            #expect(english != key, "\(key) is missing from the English catalog")
+            for language in ["pl", "de"] {
+                let value = LocalizedString.string(key, language: language)
+                #expect(value != key, "\(key) is missing from the \(language) catalog")
+                #expect(value != english, "\(key) is untranslated in \(language)")
+            }
+        }
+    }
 }

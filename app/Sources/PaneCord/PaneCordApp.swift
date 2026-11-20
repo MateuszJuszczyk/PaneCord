@@ -69,16 +69,16 @@ struct PaneCordApp: App {
         .defaultSize(width: 1320, height: 820)
         .windowToolbarStyle(.unified)
         .commands {
-            CommandMenu("Konto") {
-                Button("Wyloguj się") { session.signOut() }
+            CommandMenu(LocalizedString.string("app.menu.account")) {
+                Button(LocalizedString.string("app.menu.signOut")) { session.signOut() }
                     .disabled(session.model == nil || mockModel != nil)
             }
-            CommandMenu("Go") {
-                Button("Quick Switcher…") { activeModel?.isQuickSwitcherPresented = true }
+            CommandMenu(LocalizedString.string("app.menu.go")) {
+                Button(LocalizedString.string("app.menu.quickSwitcher")) { activeModel?.isQuickSwitcherPresented = true }
                     .keyboardShortcut("k", modifiers: .command).disabled(activeModel == nil)
-                Button("Search Messages…") { activeModel?.search.requestFocus() }
+                Button(LocalizedString.string("app.menu.searchMessages")) { activeModel?.search.requestFocus() }
                     .keyboardShortcut("f", modifiers: .command).disabled(activeModel == nil)
-                Button("Member List") { activeModel?.isMemberListVisible.toggle() }
+                Button(LocalizedString.string("app.menu.memberList")) { activeModel?.isMemberListVisible.toggle() }
                     .keyboardShortcut("m", modifiers: [.command, .shift]).disabled(activeModel == nil)
             }
         }
@@ -86,7 +86,7 @@ struct PaneCordApp: App {
             if let model = activeModel {
                 SettingsView().environment(model).id(localization.language)
             } else {
-                Text("Zaloguj się, aby otworzyć ustawienia.").padding(32)
+                Text(LocalizedString.string("app.settings.signInRequired")).padding(32)
             }
         }
     }

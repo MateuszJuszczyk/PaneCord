@@ -12,6 +12,13 @@
 "settings.tab.notifications" = "Notifications";
 "settings.tab.voiceVideo" = "Voice & Video";
 "settings.tab.language" = "Language";
+"app.menu.account" = "Account";
+"app.menu.signOut" = "Sign Out";
+"app.menu.go" = "Go";
+"app.menu.quickSwitcher" = "Quick Switcher…";
+"app.menu.searchMessages" = "Search Messages…";
+"app.menu.memberList" = "Member List";
+"app.settings.signInRequired" = "Sign in to open settings.";
 "settings.language.section" = "Interface language";
 "settings.language.picker" = "Language";
 "settings.language.system" = "System default";
