@@ -214,6 +214,7 @@ impl HttpClient {
 
     /// Send a message that names already-stored files. The `attachments` array carries the id
     /// the client chose, the original filename and the stored name.
+    #[allow(clippy::too_many_arguments)]
     pub async fn send_message_with_uploaded_attachments(
         &self,
         channel: u64,
@@ -222,6 +223,7 @@ impl HttpClient {
         reply_to: Option<u64>,
         uploaded: &[UploadedAttachment],
         silent: bool,
+        tts: bool,
     ) -> Result<pc_model::Message, Error> {
         validate_id(channel)?;
         if uploaded.is_empty() || uploaded.len() > MAX_STAGED_ATTACHMENTS {
@@ -245,6 +247,9 @@ impl HttpClient {
         }
         if silent {
             body["flags"] = serde_json::json!(crate::SUPPRESS_NOTIFICATIONS);
+        }
+        if tts {
+            body["tts"] = serde_json::json!(true);
         }
         self.request(
             "POST",
@@ -451,6 +456,7 @@ mod tests {
                 Some(7),
                 &uploaded,
                 false,
+                false,
             )
             .await
             .unwrap();
@@ -485,6 +491,7 @@ mod tests {
                     "n".into(),
                     None,
                     &[],
+                    false,
                     false
                 )
                 .await,

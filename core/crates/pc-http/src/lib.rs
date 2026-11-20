@@ -196,12 +196,21 @@ fn apply_silent(body: &mut serde_json::Value, silent: bool) {
     }
 }
 
+/// Marks a message for text-to-speech playback. Discord's `/tts` command sets it, and the
+/// receiving clients speak the body instead of only drawing it.
+fn apply_tts(body: &mut serde_json::Value, tts: bool) {
+    if tts {
+        body["tts"] = serde_json::json!(true);
+    }
+}
+
 fn multipart_body(
     content: String,
     nonce: String,
     reply_to: Option<u64>,
     files: &[UploadAttachment],
     silent: bool,
+    tts: bool,
 ) -> Result<(String, Vec<u8>), Error> {
     let mut payload = serde_json::json!({"content":content,"nonce":nonce,"enforce_nonce":true,
         "attachments":files.iter().enumerate().map(|(id, f)| serde_json::json!({"id":id,"filename":f.filename})).collect::<Vec<_>>()});
@@ -209,6 +218,7 @@ fn multipart_body(
         payload["message_reference"] = serde_json::json!({"message_id":id.to_string()});
     }
     apply_silent(&mut payload, silent);
+    apply_tts(&mut payload, tts);
     multipart_with_payload(payload, files)
 }
 
@@ -3985,12 +3995,14 @@ impl HttpClient {
         nonce: String,
         reply_to: Option<u64>,
         silent: bool,
+        tts: bool,
     ) -> Result<pc_model::Message, Error> {
         let mut body = serde_json::json!({"content":content,"nonce":nonce,"enforce_nonce":true});
         if let Some(id) = reply_to {
             body["message_reference"] = serde_json::json!({"message_id":id.to_string()});
         }
         apply_silent(&mut body, silent);
+        apply_tts(&mut body, tts);
         self.request_with_context(
             "POST",
             format!("/channels/{channel}/messages"),
@@ -4000,6 +4012,7 @@ impl HttpClient {
         .await
     }
     /// Send already-loaded attachments with the same nonce and reply semantics as `send_message`.
+    #[allow(clippy::too_many_arguments)]
     pub async fn send_message_with_attachments(
         &self,
         channel: u64,
@@ -4008,11 +4021,12 @@ impl HttpClient {
         reply_to: Option<u64>,
         files: Vec<UploadAttachment>,
         silent: bool,
+        tts: bool,
     ) -> Result<pc_model::Message, Error> {
         if *self.cancelled.borrow() {
             return Err(Error::Cancelled);
         }
-        let (content_type, body) = multipart_body(content, nonce, reply_to, &files, silent)?;
+        let (content_type, body) = multipart_body(content, nonce, reply_to, &files, silent, tts)?;
         self.request_with_retry_policy(
             "POST",
             format!("/channels/{channel}/messages"),
@@ -8622,7 +8636,7 @@ mod tests {
         let (client, fake) = client(vec![Err(TransportError::Timeout)]);
         assert!(matches!(
             client
-                .send_message(1, "hi".into(), "123".into(), None, false)
+                .send_message(1, "hi".into(), "123".into(), None, false, false)
                 .await,
             Err(Error::Transport)
         ));
@@ -8643,11 +8657,11 @@ mod tests {
             ),
         ]);
         client
-            .send_message(5, "hi".into(), "1".into(), None, true)
+            .send_message(5, "hi".into(), "1".into(), None, true, false)
             .await
             .unwrap();
         client
-            .send_message(5, "hi".into(), "2".into(), None, false)
+            .send_message(5, "hi".into(), "2".into(), None, false, false)
             .await
             .unwrap();
         let requests = fake.requests.lock().unwrap();
@@ -8659,6 +8673,54 @@ mod tests {
         let normal: serde_json::Value =
             serde_json::from_slice(requests[1].1.body.as_deref().unwrap()).unwrap();
         assert!(normal.get("flags").is_none());
+    }
+    #[tokio::test]
+    async fn a_tts_message_sets_the_tts_field() {
+        let (client, fake) = client(vec![
+            response(
+                200,
+                json!({"id":"1","channel_id":"5","author":{"id":"2"},"timestamp":"2026-01-01T00:00:00Z","content":"hi"}),
+                &[],
+            ),
+            response(
+                200,
+                json!({"id":"2","channel_id":"5","author":{"id":"2"},"timestamp":"2026-01-01T00:00:00Z","content":"hi"}),
+                &[],
+            ),
+        ]);
+        client
+            .send_message(5, "hi".into(), "1".into(), None, false, true)
+            .await
+            .unwrap();
+        client
+            .send_message(5, "hi".into(), "2".into(), None, false, false)
+            .await
+            .unwrap();
+        let requests = fake.requests.lock().unwrap();
+        let spoken: serde_json::Value =
+            serde_json::from_slice(requests[0].1.body.as_deref().unwrap()).unwrap();
+        assert_eq!(spoken["tts"], json!(true));
+        // A normal message leaves the field out rather than sending false.
+        let normal: serde_json::Value =
+            serde_json::from_slice(requests[1].1.body.as_deref().unwrap()).unwrap();
+        assert!(normal.get("tts").is_none());
+    }
+    #[tokio::test]
+    async fn a_tts_message_can_also_be_silent() {
+        let (client, fake) = client(vec![response(
+            200,
+            json!({"id":"1","channel_id":"5","author":{"id":"2"},"timestamp":"2026-01-01T00:00:00Z","content":"hi"}),
+            &[],
+        )]);
+        client
+            .send_message(5, "hi".into(), "1".into(), None, true, true)
+            .await
+            .unwrap();
+        let requests = fake.requests.lock().unwrap();
+        let body: serde_json::Value =
+            serde_json::from_slice(requests[0].1.body.as_deref().unwrap()).unwrap();
+        assert_eq!(body["tts"], json!(true));
+        assert_eq!(body["flags"], json!(SUPPRESS_NOTIFICATIONS));
     }
     #[tokio::test]
     async fn unauthorized_is_distinct_from_missing_permissions_and_redacts_token() {
@@ -9281,7 +9343,7 @@ mod tests {
         let messages = client.messages(10, Some(6), 2).await.unwrap();
         assert_eq!(messages.iter().map(|m| m.id.0).collect::<Vec<_>>(), [3, 4]);
         client
-            .send_message(10, "hi".into(), "123".into(), Some(4), false)
+            .send_message(10, "hi".into(), "123".into(), Some(4), false, false)
             .await
             .unwrap();
         let requests = fake.requests.lock().unwrap();
@@ -9310,7 +9372,15 @@ mod tests {
             },
         ];
         client
-            .send_message_with_attachments(10, "hello".into(), "123".into(), Some(4), files, false)
+            .send_message_with_attachments(
+                10,
+                "hello".into(),
+                "123".into(),
+                Some(4),
+                files,
+                false,
+                false,
+            )
             .await
             .unwrap();
         let requests = fake.requests.lock().unwrap();
@@ -9350,6 +9420,43 @@ mod tests {
             payload["attachments"],
             json!([{"id":0,"filename":"a.txt"},{"id":1,"filename":"b.bin"}])
         );
+        // A normal send leaves the tts field out of the multipart payload too.
+        assert!(payload.get("tts").is_none());
+    }
+    #[tokio::test]
+    async fn a_tts_message_with_attachments_sets_the_tts_field() {
+        let (client, fake) = client(vec![response(
+            200,
+            json!({"id":"1","channel_id":"10","author":{"id":"2"},"timestamp":"2026-01-01T00:00:00Z","content":"hello"}),
+            &[],
+        )]);
+        let files = vec![UploadAttachment {
+            filename: "a.txt".into(),
+            bytes: b"bytes".to_vec(),
+        }];
+        client
+            .send_message_with_attachments(
+                10,
+                "hello".into(),
+                "123".into(),
+                None,
+                files,
+                false,
+                true,
+            )
+            .await
+            .unwrap();
+        let requests = fake.requests.lock().unwrap();
+        let text = String::from_utf8_lossy(requests[0].1.body.as_ref().unwrap());
+        let json = text
+            .split("Content-Type: application/json\r\n\r\n")
+            .nth(1)
+            .unwrap()
+            .split("\r\n--")
+            .next()
+            .unwrap();
+        let payload: serde_json::Value = serde_json::from_str(json).unwrap();
+        assert_eq!(payload["tts"], json!(true));
     }
     #[test]
     fn attachment_boundary_search_is_bounded() {
@@ -9366,6 +9473,7 @@ mod tests {
                     filename: "fixture.txt".into(),
                     bytes
                 }],
+                false,
                 false
             ),
             Err(Error::MultipartBoundaryCollision)
@@ -9387,6 +9495,7 @@ mod tests {
                         "1".into(),
                         None,
                         vec![file(name, vec![])],
+                        false,
                         false
                     )
                     .await,
@@ -9395,7 +9504,7 @@ mod tests {
         }
         assert!(matches!(
             client
-                .send_message_with_attachments(1, "".into(), "1".into(), None, vec![], false)
+                .send_message_with_attachments(1, "".into(), "1".into(), None, vec![], false, false)
                 .await,
             Err(Error::InvalidAttachmentCount)
         ));
@@ -9407,6 +9516,7 @@ mod tests {
                     "1".into(),
                     None,
                     vec![file("a", vec![0; MAX_ATTACHMENT_BYTES + 1])],
+                    false,
                     false
                 )
                 .await,
@@ -9423,6 +9533,7 @@ mod tests {
                         file("a", vec![0; MAX_ATTACHMENT_BYTES]),
                         file("b", vec![0; MAX_ATTACHMENT_BYTES])
                     ],
+                    false,
                     false
                 )
                 .await,
@@ -9436,6 +9547,7 @@ mod tests {
                     "1".into(),
                     None,
                     vec![file("a", vec![])],
+                    false,
                     false
                 )
                 .await,
@@ -9451,6 +9563,7 @@ mod tests {
                     "1".into(),
                     None,
                     vec![file("a", vec![])],
+                    false,
                     false
                 )
                 .await,
@@ -10180,14 +10293,14 @@ mod cancellation_tests {
         let first = client.clone();
         let one = tokio::spawn(async move {
             first
-                .send_message(1, "first".into(), "1".into(), None, false)
+                .send_message(1, "first".into(), "1".into(), None, false, false)
                 .await
         });
         transport.started.notified().await;
         let second = client.clone();
         let two = tokio::spawn(async move {
             second
-                .send_message(1, "second".into(), "2".into(), None, false)
+                .send_message(1, "second".into(), "2".into(), None, false, false)
                 .await
         });
         tokio::task::yield_now().await;
@@ -10196,7 +10309,7 @@ mod cancellation_tests {
         assert!(matches!(two.await.unwrap(), Err(Error::Cancelled)));
         assert!(matches!(
             client
-                .send_message(3, "after".into(), "3".into(), None, false)
+                .send_message(3, "after".into(), "3".into(), None, false, false)
                 .await,
             Err(Error::Cancelled)
         ));
@@ -17089,7 +17202,7 @@ mod protection_tests {
             &[],
         )]);
         client
-            .send_message(2, "hi".into(), "n".into(), None, false)
+            .send_message(2, "hi".into(), "n".into(), None, false, false)
             .await
             .unwrap();
         let requests = fake.requests.lock().unwrap();

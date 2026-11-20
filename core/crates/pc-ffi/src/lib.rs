@@ -5011,6 +5011,7 @@ impl PaneClient {
         nonce: String,
         reply_to: Option<u64>,
         silent: bool,
+        tts: bool,
     ) -> Result<MessageView, CoreError> {
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
@@ -5018,7 +5019,7 @@ impl PaneClient {
         let account = self.account.clone();
         rt().spawn(async move {
             let message = rest
-                .send_message(channel, content, nonce, reply_to, silent)
+                .send_message(channel, content, nonce, reply_to, silent, tts)
                 .await
                 .map_err(|error| rest_error(error, &changes))?;
             Ok(Projector {
@@ -5055,6 +5056,7 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    #[allow(clippy::too_many_arguments)]
     pub async fn send_chat_message_with_attachments(
         &self,
         channel: u64,
@@ -5063,6 +5065,7 @@ impl PaneClient {
         reply_to: Option<u64>,
         files: Vec<UploadFile>,
         silent: bool,
+        tts: bool,
     ) -> Result<MessageView, CoreError> {
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
@@ -5077,7 +5080,9 @@ impl PaneClient {
                 })
                 .collect();
             let message = rest
-                .send_message_with_attachments(channel, content, nonce, reply_to, files, silent)
+                .send_message_with_attachments(
+                    channel, content, nonce, reply_to, files, silent, tts,
+                )
                 .await
                 .map_err(|error| rest_error(error, &changes))?;
             Ok(Projector {
@@ -5092,6 +5097,7 @@ impl PaneClient {
     /// Send attachments through the staged upload: ask Discord where to put each file, PUT
     /// the bytes to that address, then send the message that names the stored files. This is
     /// the path for files larger than the one-shot multipart ceiling.
+    #[allow(clippy::too_many_arguments)]
     pub async fn send_chat_message_with_large_attachments(
         &self,
         channel: u64,
@@ -5100,6 +5106,7 @@ impl PaneClient {
         reply_to: Option<u64>,
         files: Vec<UploadFile>,
         silent: bool,
+        tts: bool,
     ) -> Result<MessageView, CoreError> {
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
@@ -5130,7 +5137,7 @@ impl PaneClient {
             }
             let message = rest
                 .send_message_with_uploaded_attachments(
-                    channel, content, nonce, reply_to, &uploaded, silent,
+                    channel, content, nonce, reply_to, &uploaded, silent, tts,
                 )
                 .await
                 .map_err(|error| rest_error(error, &changes))?;
@@ -9193,6 +9200,7 @@ mod tests {
                     Some(7),
                     data,
                     false,
+                    false,
                 )
                 .await
         });
@@ -9215,7 +9223,15 @@ mod tests {
         let data = files();
         let request = tokio::spawn(async move {
             sending
-                .send_chat_message_with_attachments(3, "".into(), "100".into(), None, data, false)
+                .send_chat_message_with_attachments(
+                    3,
+                    "".into(),
+                    "100".into(),
+                    None,
+                    data,
+                    false,
+                    false,
+                )
                 .await
         });
         http.entered.notified().await;
@@ -14016,6 +14032,7 @@ mod tests {
                     filename: "a.txt".into(),
                     bytes: b"bytes".to_vec(),
                 }],
+                false,
                 false,
             )
             .await

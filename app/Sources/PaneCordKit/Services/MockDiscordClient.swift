@@ -40,6 +40,8 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     public private(set) var uploadPaths: [MessageUploadPath] = []
     /// The content of every message sent with the silent flag, in send order.
     public private(set) var silentSends: [String] = []
+    /// The content of every message sent with the text-to-speech flag, in send order.
+    public private(set) var ttsSends: [String] = []
     /// Permission bits a channel overwrite decides for the signed-in account. A channel with
     /// no entry falls back to the guild role bitfield, which is what the mock seeds.
     private var channelPermissions: [Snowflake: [PermissionFlag: ChannelVisibilityState]] = [:]
@@ -890,6 +892,7 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         if failSends { throw DiscordServiceError.sendFailed("Mock send failure") }
         if !draft.files.isEmpty { uploadPaths.append(draft.uploadPath) }
         if draft.silent { silentSends.append(draft.content) }
+        if draft.tts { ttsSends.append(draft.content) }
         var all = try history(channel)
         sendSequence += 1
         let date = max(Date(), (all.last?.timestamp ?? now).addingTimeInterval(1))

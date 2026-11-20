@@ -387,13 +387,13 @@ mod tests {
         ]);
         assert!(matches!(
             client
-                .send_message(5, "hello".into(), "n".into(), None, false)
+                .send_message(5, "hello".into(), "n".into(), None, false, false)
                 .await,
             Err(Error::NotMessageable)
         ));
         assert!(matches!(
             client
-                .send_message(5, "hello".into(), "n".into(), None, false)
+                .send_message(5, "hello".into(), "n".into(), None, false, false)
                 .await,
             Err(Error::NotMessageable)
         ));
@@ -401,7 +401,7 @@ mod tests {
         // Another conversation still sends.
         assert!(
             client
-                .send_message(6, "hello".into(), "n".into(), None, false)
+                .send_message(6, "hello".into(), "n".into(), None, false, false)
                 .await
                 .is_ok()
         );
@@ -420,14 +420,14 @@ mod tests {
         ]);
         assert!(matches!(
             client
-                .send_message(5, "hello".into(), "n".into(), None, false)
+                .send_message(5, "hello".into(), "n".into(), None, false, false)
                 .await,
             Err(Error::Http { status: 403, .. })
         ));
         // Nothing was held, so the next send goes out.
         assert!(
             client
-                .send_message(5, "hello".into(), "n".into(), None, false)
+                .send_message(5, "hello".into(), "n".into(), None, false, false)
                 .await
                 .is_ok()
         );

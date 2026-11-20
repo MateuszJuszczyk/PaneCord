@@ -294,9 +294,11 @@ public final class ChannelTimeline {
     /// Optimistic send: the message appears immediately as `.sending`, then is replaced by
     /// the server copy (matched by nonce) or marked `.failed`.
     @discardableResult
-    public func send(_ text: String, author: User, replyTo: Snowflake? = nil, files: [MessageUpload] = [], onEnqueued: (() -> Void)? = nil) async -> Bool {
+    public func send(_ text: String, author: User, replyTo: Snowflake? = nil, files: [MessageUpload] = [], ttsAllowed: Bool = true, onEnqueued: (() -> Void)? = nil) async -> Bool {
         let (content, silent) = MessageDraft.splitSilentPrefix(text.trimmingCharacters(in: .whitespacesAndNewlines))
-        guard !isRetired, contextTarget == nil, !content.isEmpty || !files.isEmpty else { return false }
+        // The account can switch the command off, in which case `/tts` stays literal text.
+        let (spoken, tts) = ttsAllowed ? MessageDraft.splitTTSPrefix(content) : (content, false)
+        guard !isRetired, contextTarget == nil, !spoken.isEmpty || !files.isEmpty else { return false }
         var lease: UploadByteLease?
         if !files.isEmpty {
             // A file over the one-shot multipart ceiling still goes through the staged upload,
@@ -317,9 +319,9 @@ public final class ChannelTimeline {
             messages.first(where: { $0.id == id }).map { ReplyPreview(messageID: id, author: $0.author, excerpt: $0.content, hasMedia: !$0.attachments.isEmpty) }
                 ?? ReplyPreview(messageID: id, author: author, excerpt: "", state: .unknown)
         }
-        var pending = Message(id: localID, channelID: channelID, author: author, content: content, timestamp: now, reply: reply, nonce: nonce, delivery: .sending)
+        var pending = Message(id: localID, channelID: channelID, author: author, content: spoken, timestamp: now, reply: reply, nonce: nonce, delivery: .sending)
         pending.pendingUploadNames = files.map(\.filename)
-        let draft = MessageDraft(content: content, nonce: nonce, replyTo: replyTo, files: files, silent: silent)
+        let draft = MessageDraft(content: spoken, nonce: nonce, replyTo: replyTo, files: files, silent: silent, tts: tts)
         if let lease { pendingUploads[nonce] = RetainedUpload(draft: draft, lease: lease) }
         commit(messages + [pending], change: .append(fromMe: true))
         onEnqueued?()

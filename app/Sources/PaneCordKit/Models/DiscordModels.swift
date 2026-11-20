@@ -2173,14 +2173,27 @@ public struct MessageDraft: Hashable, Sendable {
     public var files: [MessageUpload]
     /// Whether the message skips the push notification. Discord's `@silent` prefix sets it.
     public var silent: Bool
-    public init(content: String, nonce: String, replyTo: Snowflake? = nil, files: [MessageUpload] = [], silent: Bool = false) {
-        self.content = content; self.nonce = nonce; self.replyTo = replyTo; self.files = files; self.silent = silent
+    /// Whether receiving clients speak the body. Discord's `/tts` prefix sets it.
+    public var tts: Bool
+    public init(content: String, nonce: String, replyTo: Snowflake? = nil, files: [MessageUpload] = [], silent: Bool = false, tts: Bool = false) {
+        self.content = content; self.nonce = nonce; self.replyTo = replyTo; self.files = files
+        self.silent = silent; self.tts = tts
     }
 
     /// Splits Discord's `@silent` prefix off a composer body. The prefix only counts at the
     /// very start and only as a whole word, so `@silentfoo` stays text.
     public static func splitSilentPrefix(_ text: String) -> (content: String, silent: Bool) {
         let prefix = "@silent"
+        guard text.hasPrefix(prefix) else { return (text, false) }
+        let rest = text.dropFirst(prefix.count)
+        guard rest.isEmpty || rest.first == " " || rest.first == "\n" else { return (text, false) }
+        return (String(rest).trimmingCharacters(in: .whitespacesAndNewlines), true)
+    }
+
+    /// Splits Discord's `/tts` prefix off a composer body. Like `@silent`, the prefix only
+    /// counts at the very start and only as a whole word, so `/ttsfoo` stays text.
+    public static func splitTTSPrefix(_ text: String) -> (content: String, tts: Bool) {
+        let prefix = "/tts"
         guard text.hasPrefix(prefix) else { return (text, false) }
         let rest = text.dropFirst(prefix.count)
         guard rest.isEmpty || rest.first == " " || rest.first == "\n" else { return (text, false) }

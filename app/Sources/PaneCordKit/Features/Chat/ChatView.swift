@@ -741,7 +741,8 @@ struct Composer: View {
         let token = replyState.generation
         let replyID = replyState.reply?.messageID
         Task {
-            let success = await timeline.send(text, author: author, replyTo: replyID, files: files, onEnqueued: {
+            let success = await timeline.send(text, author: author, replyTo: replyID, files: files,
+                                              ttsAllowed: model.userSettings?.enableTtsCommand ?? true, onEnqueued: {
                 guard pickerToken == owner, model.selectedChannelID == channelID else { return }
                 isEnqueuing = false
                 guard draft == text, attachmentDraft.attachments.map(\.id) == fileIDs else { return }

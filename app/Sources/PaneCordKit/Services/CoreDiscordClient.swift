@@ -520,14 +520,14 @@ public actor CoreDiscordClient: DiscordClientService {
     }
     public func sendMessage(channel: Snowflake, draft: MessageDraft) async throws -> Message {
         if draft.files.isEmpty {
-            return Self.message(try await client.sendChatMessage(channel: channel, content: draft.content, nonce: draft.nonce, replyTo: draft.replyTo, silent: draft.silent))
+            return Self.message(try await client.sendChatMessage(channel: channel, content: draft.content, nonce: draft.nonce, replyTo: draft.replyTo, silent: draft.silent, tts: draft.tts))
         }
         let files = draft.files.map { UploadFile(filename: $0.filename, bytes: $0.data) }
         switch draft.uploadPath {
         case .multipart:
-            return Self.message(try await client.sendChatMessageWithAttachments(channel: channel, content: draft.content, nonce: draft.nonce, replyTo: draft.replyTo, files: files, silent: draft.silent))
+            return Self.message(try await client.sendChatMessageWithAttachments(channel: channel, content: draft.content, nonce: draft.nonce, replyTo: draft.replyTo, files: files, silent: draft.silent, tts: draft.tts))
         case .staged:
-            return Self.message(try await client.sendChatMessageWithLargeAttachments(channel: channel, content: draft.content, nonce: draft.nonce, replyTo: draft.replyTo, files: files, silent: draft.silent))
+            return Self.message(try await client.sendChatMessageWithLargeAttachments(channel: channel, content: draft.content, nonce: draft.nonce, replyTo: draft.replyTo, files: files, silent: draft.silent, tts: draft.tts))
         }
     }
     public func editMessage(channel: Snowflake, message: Snowflake, content: String) async throws -> Message {
