@@ -23,8 +23,8 @@ struct ForumTagsSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Tags for \(post.name)").font(.headline).lineLimit(2)
-            Text("Up to 5 tags. A post can be untagged unless the forum requires one.")
+            Text(LocalizedString.string("forum.tags.heading", post.name)).font(.headline).lineLimit(2)
+            Text(LocalizedString.string("forum.tags.hint"))
                 .font(.caption).foregroundStyle(.secondary)
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {

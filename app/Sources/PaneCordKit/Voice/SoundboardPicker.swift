@@ -15,7 +15,7 @@ struct SoundboardPicker: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 4) {
-                Text("Soundboard").font(.system(size: 11, weight: .semibold))
+                Text(LocalizedString.string("voice.soundboard.title")).font(.system(size: 11, weight: .semibold))
                 Spacer(minLength: 0)
                 if loading { ProgressView().controlSize(.mini) }
             }

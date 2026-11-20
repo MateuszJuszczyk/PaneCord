@@ -250,8 +250,8 @@ struct EmojiPickerView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Picker("Kind", selection: $tab) {
-                Text("Emoji").tag(Tab.emoji)
-                Text("Stickers").tag(Tab.stickers)
+                Text(LocalizedString.string("chat.emoji.tabEmoji")).tag(Tab.emoji)
+                Text(LocalizedString.string("chat.emoji.tabStickers")).tag(Tab.stickers)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -443,7 +443,7 @@ struct EmojiPickerView: View {
     private var loading: some View {
         HStack(spacing: 8) {
             ProgressView().controlSize(.small)
-            Text("Loading…").font(.callout).foregroundStyle(.secondary)
+            Text(LocalizedString.string("chat.emoji.loading")).font(.callout).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

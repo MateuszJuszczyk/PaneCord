@@ -741,7 +741,7 @@ private struct UnreadDivider: View {
     var body: some View {
         HStack(spacing: 10) {
             line
-            Text("New Messages").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(accent.color).fixedSize()
+            Text(LocalizedString.string("chat.newMessages")).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(accent.color).fixedSize()
             line
         }
         .padding(.horizontal, LayoutMetrics.columnInset)

@@ -25,7 +25,7 @@ struct ThreadsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("Threads").font(.headline)
+                Text(LocalizedString.string("chat.threads.title")).font(.headline)
                 Spacer()
                 if model.selectedChannel?.kind == .text, model.selectedChannel?.threadKind == nil, model.service is any ThreadAdministrationService {
                     Button("New thread…") { creatingStandalone = true }
@@ -93,7 +93,7 @@ struct ThreadsView: View {
                                 switch status {
                                 case .pending: EmptyView()
                                 case .accepted:
-                                    Text("Request accepted. Showing server state.").font(.caption).foregroundStyle(.secondary)
+                                    Text(LocalizedString.string("chat.threads.requestAccepted")).font(.caption).foregroundStyle(.secondary)
                                 case .failed(let error):
                                     Text(error).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                                 }
@@ -102,14 +102,14 @@ struct ThreadsView: View {
                     }
                     if let error = list.error {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("Couldn’t load threads").font(.headline)
+                            Text(LocalizedString.string("chat.threads.loadFailed")).font(.headline)
                             Text(error).foregroundStyle(.secondary).textSelection(.enabled)
                             Button("Retry") { retry += 1 }
                         }.padding(.vertical, 8)
                     }
                     if list.canLoadMore && list.error == nil {
                         Button { retry += 1 } label: {
-                            if list.loading { ProgressView("Loading threads…").controlSize(.small) } else { Text("Load more") }
+                            if list.loading { ProgressView(LocalizedString.string("chat.threads.loading")).controlSize(.small) } else { Text(LocalizedString.string("common.loadMore")) }
                         }.disabled(list.loading)
                     }
                 }
@@ -129,7 +129,7 @@ struct ThreadsView: View {
             if let leaving { Button("Leave thread", role: .destructive) { changeMembership(leaving, join: false) } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("You may need an invitation to rejoin a private thread.")
+            Text(LocalizedString.string("chat.threads.privateHint"))
         }
         .sheet(isPresented: $creatingStandalone, onDismiss: { reloadID += 1 }) {
             if let parent = model.selectedChannel, parent.id == list.parent { StandaloneThreadView(parent: parent) }

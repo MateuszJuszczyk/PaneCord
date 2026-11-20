@@ -18,7 +18,7 @@ struct ChannelPermissionsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Permissions").font(.headline)
+                Text(LocalizedString.string("sidebar.permissions.title")).font(.headline)
                 Spacer()
                 if editing == nil {
                     addMenu
@@ -191,9 +191,9 @@ struct ChannelPermissionsView: View {
             }
             Spacer(minLength: 0)
             Picker(flag.name, selection: stateBinding(flag)) {
-                Text("Inherit").tag(PermissionState.inherit)
-                Text("Allow").tag(PermissionState.allow)
-                Text("Deny").tag(PermissionState.deny)
+                Text(LocalizedString.string("sidebar.permissions.inherit")).tag(PermissionState.inherit)
+                Text(LocalizedString.string("sidebar.permissions.allow")).tag(PermissionState.allow)
+                Text(LocalizedString.string("sidebar.permissions.deny")).tag(PermissionState.deny)
             }
             .pickerStyle(.segmented)
             .labelsHidden()

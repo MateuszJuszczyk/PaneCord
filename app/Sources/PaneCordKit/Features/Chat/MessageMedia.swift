@@ -512,7 +512,7 @@ struct VideoBox: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel(openExternally != nil ? "Open video in browser" : "Play video")
                 }
-                else { Text("Inline playback unavailable").font(.caption.weight(.medium)).padding(8).background(.regularMaterial, in: Capsule()) }
+                else { Text(LocalizedString.string("chat.media.inlineUnavailable")).font(.caption.weight(.medium)).padding(8).background(.regularMaterial, in: Capsule()) }
             }
         }
         .onChange(of: video) { _, _ in playing = false; status = nil }

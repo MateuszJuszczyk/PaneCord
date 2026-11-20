@@ -9,7 +9,7 @@ struct MentionInboxView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("Inbox").font(.headline)
+                Text(LocalizedString.string("chat.inbox.title")).font(.headline)
                 Spacer()
                 if model.inbox.unreadCount > 0 {
                     Button("Mark All Read") { model.inbox.markAllRead() }
@@ -22,7 +22,7 @@ struct MentionInboxView: View {
             .padding(.vertical, 10)
             Divider()
             if model.inbox.entries.isEmpty {
-                Text("No mentions yet. Messages that mention you appear here.")
+                Text(LocalizedString.string("chat.inbox.empty"))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

@@ -28,8 +28,8 @@ struct ForumView: View {
             }
             if let topic = forum.parent.topic { Text(topic).foregroundStyle(.secondary).textSelection(.enabled) }
             Picker("Posts", selection: $kind) {
-                Text("Active").tag(ThreadListKind.active)
-                Text("Archived").tag(ThreadListKind.publicArchive)
+                Text(LocalizedString.string("forum.list.active")).tag(ThreadListKind.active)
+                Text(LocalizedString.string("forum.list.archived")).tag(ThreadListKind.publicArchive)
             }.pickerStyle(.segmented).disabled(forum.creating)
             if let details = forum.details, !details.tags.isEmpty { tagFilter(details.tags) }
             if composing { composer }
@@ -49,9 +49,9 @@ struct ForumView: View {
             .overlay {
                 if !forum.loading && forum.visibleThreads.isEmpty && forum.error == nil && forum.list.error == nil {
                     if forum.isFiltering {
-                        ContentUnavailableView("No matching posts", systemImage: "tag.slash", description: Text("No post carries the selected tags."))
+                        ContentUnavailableView(LocalizedString.string("forum.empty.noMatchTitle"), systemImage: "tag.slash", description: Text(LocalizedString.string("forum.empty.noMatchBody")))
                     } else {
-                        ContentUnavailableView("No posts", systemImage: "text.bubble", description: Text("Start a discussion or check the archive."))
+                        ContentUnavailableView(LocalizedString.string("forum.empty.noPostsTitle"), systemImage: "text.bubble", description: Text(LocalizedString.string("forum.empty.noPostsBody")))
                     }
                 }
             }
@@ -109,7 +109,7 @@ struct ForumView: View {
     @ViewBuilder private var composer: some View {
         if let post = forum.created {
             HStack {
-                Text("Post created.")
+                Text(LocalizedString.string("forum.post.created"))
                 Button("Open post") { Task { await app.openThread(post, parent: forum.parent.id, guild: forum.parent.guildID) } }
                 Button("Done") { composing = false; title = ""; content = ""; tags = [] }
             }

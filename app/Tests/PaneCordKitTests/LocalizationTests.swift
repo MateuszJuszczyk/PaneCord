@@ -1130,10 +1130,86 @@ private let errorKeys = [
     "error.openingDmsTooFast",
 ]
 
+
+/// The remaining sheets and panels: permissions, invites, channel kinds, threads,
+/// forwarding, polls, pins, forum lists, the stage and the voice panel.
+private let sheetKeys = [
+    "common.loadMore",
+
+    "sidebar.permissions.title",
+    "sidebar.permissions.inherit",
+    "sidebar.permissions.allow",
+    "sidebar.permissions.deny",
+    "sidebar.groupDm.title",
+    "sidebar.groupDm.noFriends",
+    "sidebar.join.title",
+    "sidebar.join.hint",
+    "sidebar.join.resolving",
+    "sidebar.join.invitedBy",
+    "sidebar.join.expires",
+    "sidebar.channelKind.text",
+    "sidebar.channelKind.announcement",
+    "sidebar.channelKind.forum",
+    "sidebar.channelKind.voice",
+    "sidebar.channelKind.stage",
+    "sidebar.channelKind.category",
+    "sidebar.channelKind.none",
+
+    "chat.notifications.title",
+    "chat.notifications.messageSection",
+    "chat.inbox.title",
+    "chat.inbox.empty",
+    "chat.thread.new",
+    "chat.thread.newHint",
+    "chat.thread.checkList",
+    "chat.thread.messageGone",
+    "chat.thread.created",
+    "chat.thread.refreshList",
+    "chat.newMessages",
+    "chat.threads.title",
+    "chat.threads.requestAccepted",
+    "chat.threads.loadFailed",
+    "chat.threads.loading",
+    "chat.threads.privateHint",
+    "chat.forward.title",
+    "chat.forward.loading",
+    "chat.forward.openServer",
+    "chat.poll.create",
+    "chat.media.inlineUnavailable",
+    "chat.emoji.tabEmoji",
+    "chat.emoji.tabStickers",
+    "chat.emoji.loading",
+    "chat.pins.title",
+    "chat.pins.loadFailed",
+    "chat.pins.emptyTitle",
+    "chat.pins.emptyBody",
+
+    "search.sort.default",
+
+    "forum.tags.heading",
+    "forum.tags.hint",
+    "forum.list.active",
+    "forum.list.archived",
+    "forum.empty.noMatchTitle",
+    "forum.empty.noMatchBody",
+    "forum.empty.noPostsTitle",
+    "forum.empty.noPostsBody",
+    "forum.post.created",
+
+    "voice.stage.title",
+    "voice.stage.endHint",
+    "voice.stage.requested",
+    "voice.stage.speakers",
+    "voice.soundboard.title",
+    "voice.panel.empty",
+    "voice.panel.camera",
+    "voice.panel.screen",
+]
+
 /// Every key the app ships, so a key used without a catalog entry fails here.
 private let localizedKeys = settingsKeys + chatKeys + sidebarKeys + membersKeys
     + modelKeys + permissionKeys + profileKeys + friendsKeys + switcherKeys + loginKeys + searchKeys
-    + presenceKeys + errorKeys
+    + presenceKeys + errorKeys + sheetKeys
 
 struct LocalizationTests {
     /// The catalog has to reach the resource bundle, not just the source tree.

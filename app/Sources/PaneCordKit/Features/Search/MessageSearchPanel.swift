@@ -137,7 +137,7 @@ private struct ResultList: View {
                         Task { await search.loadMore() }
                     } label: {
                         ZStack {
-                            Text("Load more").opacity(search.isLoadingMore ? 0 : 1)
+                            Text(LocalizedString.string("common.loadMore")).opacity(search.isLoadingMore ? 0 : 1)
                             if search.isLoadingMore { ProgressView().controlSize(.small) }
                         }
                         .frame(maxWidth: .infinity)
@@ -274,11 +274,11 @@ private struct FilterControls: View {
     private var sortMenu: some View {
         Menu {
             Picker("Sort by", selection: field) {
-                Text("Default").tag(SearchSortField?.none)
+                Text(LocalizedString.string("search.sort.default")).tag(SearchSortField?.none)
                 ForEach(SearchSortField.allCases, id: \.self) { Text($0.title).tag(SearchSortField?.some($0)) }
             }
             Picker("Order", selection: direction) {
-                Text("Default").tag(SearchSortDirection?.none)
+                Text(LocalizedString.string("search.sort.default")).tag(SearchSortDirection?.none)
                 ForEach(SearchSortDirection.allCases, id: \.self) { Text($0.title).tag(SearchSortDirection?.some($0)) }
             }
         } label: {

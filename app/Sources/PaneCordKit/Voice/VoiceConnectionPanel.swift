@@ -66,7 +66,7 @@ struct VoiceConnectionPanel: View {
                         VideoTileRow(tiles: voice.videoTiles, name: name)
                     }
                     if voice.participants.isEmpty {
-                        Text("No one else is here").font(.system(size: 11)).foregroundStyle(.secondary)
+                        Text(LocalizedString.string("voice.panel.empty")).font(.system(size: 11)).foregroundStyle(.secondary)
                     } else {
                         ForEach(voice.participants) { participant in
                             VoiceParticipantRow(participant: participant, name: name(participant.user))
@@ -162,7 +162,7 @@ private struct CameraSection: View {
                 .help(camera.isRunning ? "Turn the camera off" : "Turn the camera on")
                 .accessibilityLabel(camera.isRunning ? "Turn the camera off" : "Turn the camera on")
                 .disabled(camera.devices.isEmpty && !camera.isRunning)
-                Text("Camera").font(.system(size: 11))
+                Text(LocalizedString.string("voice.panel.camera")).font(.system(size: 11))
                 Spacer(minLength: 0)
                 if camera.devices.count > 1 { picker }
             }
@@ -233,7 +233,7 @@ private struct ScreenSection: View {
                 .help(screen.isRunning ? "Stop sharing the screen" : "Share a screen")
                 .accessibilityLabel(screen.isRunning ? "Stop sharing the screen" : "Share a screen")
                 .disabled(!screen.canStart)
-                Text("Screen").font(.system(size: 11))
+                Text(LocalizedString.string("voice.panel.screen")).font(.system(size: 11))
                 Spacer(minLength: 0)
                 if screen.sources.count > 1 { picker }
             }

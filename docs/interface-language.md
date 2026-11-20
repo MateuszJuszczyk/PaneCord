@@ -59,5 +59,6 @@ app runs on.
   switch is rare enough that the cost was not worth a finer-grained invalidation.
 - Only the three catalogs the app ships are offered. A language Discord supports but
   PaneCord has not translated is not listed, and choosing it would show English.
-- The app's own menu bar still carries hardcoded Polish titles (`Konto`, `Wyloguj się`,
-  `Zaloguj się, aby otworzyć ustawienia.`), which this setting does not reach.
+- Every `Text(...)` literal in the app now resolves through the catalog. The remaining raw
+  English is in other modifiers: `Button`, `Label`, `TextField`, `.help`,
+  `accessibilityLabel`, `ContentUnavailableView` and `ProgressView` titles.

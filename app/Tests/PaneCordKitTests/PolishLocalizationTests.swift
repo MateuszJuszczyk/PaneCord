@@ -51,6 +51,11 @@ struct LocalizationCatalog {
             "members.soundboard.emojiField",
             "chat.composer.emojiSuggestion",
             "members.automod.trigger.spam",
+
+            // Words Polish spells the same as English.
+            "sidebar.channelKind.forum",
+            "chat.emoji.tabEmoji",
+            "voice.soundboard.title",
         ],
         sampleKey: "settings.common.save",
         sampleValue: "Zapisz"
@@ -123,6 +128,12 @@ struct LocalizationCatalog {
             "members.settings.banner",
             "members.settings.moderationSection",
             "members.requests.statusField",
+
+            // Words German spells the same as English.
+            "sidebar.channelKind.forum",
+            "chat.emoji.tabEmoji",
+            "voice.soundboard.title",
+            "chat.threads.title",
         ],
         sampleKey: "settings.common.save",
         sampleValue: "Speichern"

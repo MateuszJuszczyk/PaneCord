@@ -14,7 +14,7 @@ struct PollComposerView: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Create poll").font(.title2.bold())
+            Text(LocalizedString.string("chat.poll.create")).font(.title2.bold())
             TextField("Question", text: $question)
             ForEach(answers.indices, id: \.self) { index in
                 HStack {

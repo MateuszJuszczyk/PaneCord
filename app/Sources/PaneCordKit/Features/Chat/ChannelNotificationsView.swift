@@ -10,12 +10,12 @@ struct ChannelNotificationsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Channel Notifications").font(.headline)
+            Text(LocalizedString.string("chat.notifications.title")).font(.headline)
             Divider()
             if model.loading {
                 ProgressView("Loading settings…")
             } else if let settings = model.settings, settings.known {
-                Text("Message notifications").font(.subheadline.weight(.medium))
+                Text(LocalizedString.string("chat.notifications.messageSection")).font(.subheadline.weight(.medium))
                 ForEach([(UInt64(3), "Use server default"), (0, "All messages"), (1, "Only mentions"), (2, "Nothing")], id: \.0) { level, title in
                     Button { Task { await model.save(level: level) } } label: {
                         HStack { Text(title); Spacer(); if (settings.messageNotifications ?? 3) == level { Image(systemName: "checkmark") } }

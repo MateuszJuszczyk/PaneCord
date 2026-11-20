@@ -30,7 +30,7 @@ struct ForwardPickerView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Forward Message").font(.headline)
+                Text(LocalizedString.string("chat.forward.title")).font(.headline)
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
             }
@@ -40,11 +40,11 @@ struct ForwardPickerView: View {
                 Text(error).font(.caption).foregroundStyle(.red)
             }
             if isLoading {
-                HStack { ProgressView().controlSize(.small); Text("Loading destinations…").font(.callout) }
+                HStack { ProgressView().controlSize(.small); Text(LocalizedString.string("chat.forward.loading")).font(.callout) }
                     .frame(maxWidth: .infinity, minHeight: 120)
             } else if filtered.isEmpty {
                 ContentUnavailableView("No destinations", systemImage: "arrowshape.turn.up.right",
-                                       description: Text("Open a server once to include its channels."))
+                                       description: Text(LocalizedString.string("chat.forward.openServer")))
                     .frame(minHeight: 160)
             } else {
                 ScrollView {

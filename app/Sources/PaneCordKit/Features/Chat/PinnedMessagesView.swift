@@ -13,18 +13,18 @@ struct PinnedMessagesView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Pinned Messages").font(.headline).padding()
+            Text(LocalizedString.string("chat.pins.title")).font(.headline).padding()
             Divider()
             if loading {
                 ProgressView("Loading pinned messages…").frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let error {
                 VStack(spacing: 12) {
-                    Text("Couldn’t load pinned messages").font(.headline)
+                    Text(LocalizedString.string("chat.pins.loadFailed")).font(.headline)
                     Text(error).foregroundStyle(.secondary)
                     Button("Retry") { retry += 1 }
                 }.padding().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if messages.isEmpty {
-                ContentUnavailableView("No pinned messages", systemImage: "pin", description: Text("Messages pinned in this channel will appear here."))
+                ContentUnavailableView(LocalizedString.string("chat.pins.emptyTitle"), systemImage: "pin", description: Text(LocalizedString.string("chat.pins.emptyBody")))
             } else {
                 ScrollView {
                     LazyVStack(spacing: 12) {

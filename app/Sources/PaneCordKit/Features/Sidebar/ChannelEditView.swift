@@ -114,16 +114,16 @@ struct ChannelEditView: View {
                 }
                 if case .create = mode {
                     Picker("Type", selection: $kind) {
-                        Text("Text").tag(ChannelKind.text)
-                        Text("Announcement").tag(ChannelKind.announcement)
-                        Text("Forum").tag(ChannelKind.forum)
-                        Text("Voice").tag(ChannelKind.voice)
-                        Text("Stage").tag(ChannelKind.stage)
-                        Text("Category").tag(ChannelKind.category)
+                        Text(LocalizedString.string("sidebar.channelKind.text")).tag(ChannelKind.text)
+                        Text(LocalizedString.string("sidebar.channelKind.announcement")).tag(ChannelKind.announcement)
+                        Text(LocalizedString.string("sidebar.channelKind.forum")).tag(ChannelKind.forum)
+                        Text(LocalizedString.string("sidebar.channelKind.voice")).tag(ChannelKind.voice)
+                        Text(LocalizedString.string("sidebar.channelKind.stage")).tag(ChannelKind.stage)
+                        Text(LocalizedString.string("sidebar.channelKind.category")).tag(ChannelKind.category)
                     }
                     if kind != .category {
                         Picker("Category", selection: $parent) {
-                            Text("None").tag(Optional<Snowflake>.none)
+                            Text(LocalizedString.string("sidebar.channelKind.none")).tag(Optional<Snowflake>.none)
                             ForEach(categories) { category in
                                 Text(category.name).tag(Optional(category.id))
                             }

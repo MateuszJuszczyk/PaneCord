@@ -28,7 +28,7 @@ struct NewGroupDMView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("New Group DM").font(.headline)
+                Text(LocalizedString.string("sidebar.groupDm.title")).font(.headline)
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
             }
@@ -36,7 +36,7 @@ struct NewGroupDMView: View {
                 .textFieldStyle(.roundedBorder)
             if friends.isEmpty {
                 ContentUnavailableView("No friends available", systemImage: "person.2",
-                                       description: Text("Add friends first, then create a group."))
+                                       description: Text(LocalizedString.string("sidebar.groupDm.noFriends")))
                     .frame(minHeight: 160)
             } else {
                 ScrollView {

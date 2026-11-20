@@ -18,11 +18,11 @@ struct JoinServerView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("Join a Server").font(.headline)
+                Text(LocalizedString.string("sidebar.join.title")).font(.headline)
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
             }
-            Text("Paste a Discord invite link or code.")
+            Text(LocalizedString.string("sidebar.join.hint"))
                 .font(.callout).foregroundStyle(.secondary)
             HStack {
                 TextField("https://discord.gg/…", text: $input)
@@ -32,7 +32,7 @@ struct JoinServerView: View {
                     .disabled(code == nil || isResolving || isJoining)
             }
             if isResolving {
-                HStack { ProgressView().controlSize(.small); Text("Resolving invite…").font(.callout) }
+                HStack { ProgressView().controlSize(.small); Text(LocalizedString.string("sidebar.join.resolving")).font(.callout) }
             }
             if let preview {
                 VStack(alignment: .leading, spacing: 8) {
@@ -60,10 +60,10 @@ struct JoinServerView: View {
                     }
                     .font(.caption).foregroundStyle(.secondary)
                     if let inviter = preview.inviter {
-                        Text("Invited by \(inviter.displayName)").font(.caption).foregroundStyle(.secondary)
+                        Text(LocalizedString.string("sidebar.join.invitedBy", inviter.displayName)).font(.caption).foregroundStyle(.secondary)
                     }
                     if let expires = preview.expiresAt {
-                        Text("Expires \(expires.formatted(date: .abbreviated, time: .shortened))")
+                        Text(LocalizedString.string("sidebar.join.expires", expires.formatted(date: .abbreviated, time: .shortened)))
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }

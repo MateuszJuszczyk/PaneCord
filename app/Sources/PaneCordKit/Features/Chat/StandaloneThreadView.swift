@@ -14,9 +14,9 @@ struct StandaloneThreadView: View {
     private var valid: Bool { !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && name.unicodeScalars.count <= 100 }
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("New thread").font(.headline)
+            Text(LocalizedString.string("chat.thread.new")).font(.headline)
             if let created {
-                Text("Thread created.").foregroundStyle(.secondary)
+                Text(LocalizedString.string("chat.thread.created")).foregroundStyle(.secondary)
                 Button("Open thread") {
                     Task { await model.openThread(created, parent: parent.id, guild: parent.guildID) }
                     dismiss()
@@ -28,7 +28,7 @@ struct StandaloneThreadView: View {
                 if privateThread { Toggle("Allow members to invite others", isOn: $invitable) }
                 if let error {
                     Text(error).foregroundStyle(.secondary).textSelection(.enabled)
-                    Text("Refresh the thread list before trying again; the request may have succeeded.").font(.caption).foregroundStyle(.secondary)
+                    Text(LocalizedString.string("chat.thread.refreshList")).font(.caption).foregroundStyle(.secondary)
                 }
                 HStack {
                     Button("Cancel") { task?.cancel(); dismiss() }.keyboardShortcut(.cancelAction)

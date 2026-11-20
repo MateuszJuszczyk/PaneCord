@@ -16,8 +16,8 @@ struct ThreadCreationView: View {
     private var valid: Bool { (1...100).contains(name.unicodeScalars.count) && model.canCreateThread(from: message) }
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("New thread").font(.headline)
-            Text("Start a discussion from this message.").foregroundStyle(.secondary)
+            Text(LocalizedString.string("chat.thread.new")).font(.headline)
+            Text(LocalizedString.string("chat.thread.newHint")).foregroundStyle(.secondary)
             if let created {
                 Label(created.name, systemImage: "number.square")
                 HStack {
@@ -34,11 +34,11 @@ struct ThreadCreationView: View {
                     .accessibilityLabel("Thread name")
                 if case .failed(let error) = model.threadCreations[message.id] {
                     Text(error).foregroundStyle(.secondary).textSelection(.enabled)
-                    Text("Check the thread list before trying again; the request may have succeeded.")
+                    Text(LocalizedString.string("chat.thread.checkList"))
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 if !model.canCreateThread(from: message) {
-                    Text("This message is no longer available in the selected channel.").font(.caption).foregroundStyle(.secondary)
+                    Text(LocalizedString.string("chat.thread.messageGone")).font(.caption).foregroundStyle(.secondary)
                 }
                 HStack {
                     Button("Cancel") { creationTask?.cancel(); dismiss() }.keyboardShortcut(.cancelAction)

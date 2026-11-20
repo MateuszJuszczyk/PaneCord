@@ -27,7 +27,7 @@ struct StagePanel: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Image(systemName: "person.wave.2").font(.system(size: 12))
-                Text("Stage").font(.system(size: 12, weight: .semibold))
+                Text(LocalizedString.string("voice.stage.title")).font(.system(size: 12, weight: .semibold))
                 if let instance { privacyBadge(instance.privacyLevel) }
                 Spacer(minLength: 0)
                 Button(isHere ? "Leave Stage" : "Join Stage") { toggleJoin() }
@@ -60,7 +60,7 @@ struct StagePanel: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("The stage ends for everyone in the channel.")
+            Text(LocalizedString.string("voice.stage.endHint"))
         }
     }
 
@@ -85,7 +85,7 @@ struct StagePanel: View {
                 Spacer(minLength: 0)
             }
             if !requesters.isEmpty {
-                Text("Requested to speak")
+                Text(LocalizedString.string("voice.stage.requested"))
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
                 ForEach(requesters) { participant in
@@ -106,7 +106,7 @@ struct StagePanel: View {
                 }
             }
             if canInvite && !speakers.isEmpty {
-                Text("Speakers")
+                Text(LocalizedString.string("voice.stage.speakers"))
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
                 ForEach(speakers) { participant in
