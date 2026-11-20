@@ -255,7 +255,7 @@ struct EmojiPickerView: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            TextField("Search", text: $query)
+            TextField(LocalizedString.string("common.search"), text: $query)
                 .textFieldStyle(.roundedBorder)
             content
             if let error = picker.error {
@@ -263,11 +263,11 @@ struct EmojiPickerView: View {
             }
             if let onConvertLinks {
                 Divider()
-                Button("Convert typed custom emoji to image links", action: onConvertLinks)
+                Button(LocalizedString.string("chat.emoji.convertLinks"), action: onConvertLinks)
                     .buttonStyle(.plain)
                     .font(.caption)
                     .disabled(!canConvertLinks)
-                    .help("Unavailable with code, spoilers or Markdown links.")
+                    .help(LocalizedString.string("chat.emoji.convertLinksHint"))
             }
         }
         .padding(12)
@@ -435,7 +435,7 @@ struct EmojiPickerView: View {
                     .buttonStyle(.plain)
                     .disabled(sending != nil)
                     .help(sticker.name)
-                    .accessibilityLabel("Sticker \(sticker.name)")
+                    .accessibilityLabel(LocalizedString.string("chat.emoji.stickerLabel", sticker.name))
             }
         }
     }
@@ -466,7 +466,7 @@ struct EmojiPickerView: View {
         } label: { UnicodeEmojiCell(character: entry.character) }
             .buttonStyle(.plain)
             .help(":\(entry.name):")
-            .accessibilityLabel("Emoji \(entry.name)")
+            .accessibilityLabel(LocalizedString.string("chat.emoji.emojiLabel", entry.name))
     }
 
     private func placeholder(_ title: String, _ description: String) -> some View {

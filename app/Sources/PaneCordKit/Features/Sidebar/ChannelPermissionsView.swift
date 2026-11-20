@@ -23,11 +23,11 @@ struct ChannelPermissionsView: View {
                 if editing == nil {
                     addMenu
                 }
-                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(LocalizedString.string("common.done")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
             Divider()
             if loading {
-                ProgressView("Loading permissions…").frame(maxWidth: .infinity, alignment: .center)
+                ProgressView(LocalizedString.string("sidebar.permissions.loading")).frame(maxWidth: .infinity, alignment: .center)
             } else if let editing {
                 editor(editing)
             } else if !showsList {
@@ -36,7 +36,7 @@ struct ChannelPermissionsView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if error != nil {
-                    Button("Try Again") { retry += 1 }.controlSize(.small)
+                    Button(LocalizedString.string("common.tryAgain")) { retry += 1 }.controlSize(.small)
                 }
             } else {
                 ScrollView {
@@ -56,7 +56,7 @@ struct ChannelPermissionsView: View {
             if let error, !loading, showsList {
                 HStack(spacing: 8) {
                     Text(error).font(.caption).foregroundStyle(.secondary)
-                    Button("Try Again") { retry += 1 }.controlSize(.small)
+                    Button(LocalizedString.string("common.tryAgain")) { retry += 1 }.controlSize(.small)
                 }
             }
         }
@@ -104,13 +104,13 @@ struct ChannelPermissionsView: View {
                 }
             }
         } label: {
-            Label("Add Overwrite", systemImage: "plus")
+            Label(LocalizedString.string("sidebar.permissions.addOverwrite"), systemImage: "plus")
         }
         .menuStyle(.button)
         .controlSize(.small)
         .fixedSize()
         .disabled(loading || busy)
-        .help("Add a role or member overwrite")
+        .help(LocalizedString.string("sidebar.permissions.addOverwriteHint"))
     }
 
     private func sectionHeader(_ text: String) -> some View {
@@ -160,7 +160,7 @@ struct ChannelPermissionsView: View {
                     .lineLimit(1)
                 badge(overwrite.isRole ? "Role" : "Member")
                 Spacer(minLength: 0)
-                Button("Back") { editing = nil }.controlSize(.small)
+                Button(LocalizedString.string("common.back")) { editing = nil }.controlSize(.small)
             }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
@@ -171,7 +171,7 @@ struct ChannelPermissionsView: View {
             }
             .frame(height: 320)
             HStack(spacing: 8) {
-                Button("Delete", role: .destructive) { delete(overwrite) }
+                Button(LocalizedString.string("common.delete"), role: .destructive) { delete(overwrite) }
                     .controlSize(.small)
                     .disabled(busy)
                 Spacer()

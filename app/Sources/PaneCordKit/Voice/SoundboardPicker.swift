@@ -64,6 +64,6 @@ struct SoundboardPicker: View {
         .disabled(!sound.available)
         .opacity(sound.available ? 1 : 0.45)
         .help(sound.available ? "Play \(sound.name)" : "\(sound.name) is unavailable")
-        .accessibilityLabel("Play \(sound.name)")
+        .accessibilityLabel(LocalizedString.string("voice.soundboard.play", sound.name))
     }
 }

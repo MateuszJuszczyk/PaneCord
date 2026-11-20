@@ -20,7 +20,7 @@ struct JoinServerView: View {
             HStack {
                 Text(LocalizedString.string("sidebar.join.title")).font(.headline)
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(LocalizedString.string("common.cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
             Text(LocalizedString.string("sidebar.join.hint"))
                 .font(.callout).foregroundStyle(.secondary)
@@ -28,7 +28,7 @@ struct JoinServerView: View {
                 TextField("https://discord.gg/…", text: $input)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit { resolve() }
-                Button("Look Up") { resolve() }
+                Button(LocalizedString.string("sidebar.join.lookUp")) { resolve() }
                     .disabled(code == nil || isResolving || isJoining)
             }
             if isResolving {

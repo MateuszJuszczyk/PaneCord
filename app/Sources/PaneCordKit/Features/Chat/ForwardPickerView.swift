@@ -32,9 +32,9 @@ struct ForwardPickerView: View {
             HStack {
                 Text(LocalizedString.string("chat.forward.title")).font(.headline)
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(LocalizedString.string("common.cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
-            TextField("Search conversations", text: $query)
+            TextField(LocalizedString.string("chat.forward.search"), text: $query)
                 .textFieldStyle(.roundedBorder)
             if let error {
                 Text(error).font(.caption).foregroundStyle(.red)
@@ -43,7 +43,7 @@ struct ForwardPickerView: View {
                 HStack { ProgressView().controlSize(.small); Text(LocalizedString.string("chat.forward.loading")).font(.callout) }
                     .frame(maxWidth: .infinity, minHeight: 120)
             } else if filtered.isEmpty {
-                ContentUnavailableView("No destinations", systemImage: "arrowshape.turn.up.right",
+                ContentUnavailableView(LocalizedString.string("chat.forward.emptyTitle"), systemImage: "arrowshape.turn.up.right",
                                        description: Text(LocalizedString.string("chat.forward.openServer")))
                     .frame(minHeight: 160)
             } else {

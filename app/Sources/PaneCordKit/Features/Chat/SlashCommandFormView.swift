@@ -24,8 +24,8 @@ struct SlashCommandFormView: View {
             if let error { Text(error).font(.callout).foregroundStyle(.red) }
             HStack {
                 Spacer()
-                Button("Cancel") { dismiss() }
-                Button("Send") {
+                Button(LocalizedString.string("common.cancel")) { dismiss() }
+                Button(LocalizedString.string("common.send")) {
                     pending = true
                     error = nil
                     let values = form.values()

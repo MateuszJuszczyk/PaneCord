@@ -294,15 +294,15 @@ struct SpoilerCover<Content: View>: View {
                 if let context { context.state.reveal(context.key(identity)) }
                 else { localRevealed = true }
             } label: {
-                Label("Reveal spoiler", systemImage: "eye")
+                Label(LocalizedString.string("chat.media.revealSpoiler"), systemImage: "eye")
                     .font(.system(size: 12, weight: .medium))
                     .padding(12)
                     .frame(maxWidth: .infinity, minHeight: 42)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: cornerRadius))
             }
             .buttonStyle(.plain)
-            .help("Reveal spoiler")
-            .accessibilityLabel("Reveal spoiler")
+            .help(LocalizedString.string("chat.media.revealSpoiler"))
+            .accessibilityLabel(LocalizedString.string("chat.media.revealSpoiler"))
         }
     }
 }
@@ -501,7 +501,7 @@ struct VideoBox: View {
                         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
                     if status == nil { ProgressView().controlSize(.small) }
                     if status == false {
-                        Button("Playback failed — Retry") { playing = false; status = nil; DispatchQueue.main.async { playing = true } }
+                        Button(LocalizedString.string("chat.media.playbackFailed")) { playing = false; status = nil; DispatchQueue.main.async { playing = true } }
                             .padding(8).background(.regularMaterial, in: Capsule())
                     }
                 } else if openExternally != nil || canPlay {
@@ -583,8 +583,8 @@ private struct ViewerContent: View {
             .toolbar {
                 if let original = item.original {
                     ToolbarItemGroup {
-                        Button { ExternalURLRouter.shared.open(original) } label: { Label("Open in Browser", systemImage: "safari") }
-                        Button { save(original) } label: { Label("Save…", systemImage: "square.and.arrow.down") }
+                        Button { ExternalURLRouter.shared.open(original) } label: { Label(LocalizedString.string("chat.media.openInBrowser"), systemImage: "safari") }
+                        Button { save(original) } label: { Label(LocalizedString.string("chat.media.save"), systemImage: "square.and.arrow.down") }
                     }
                 }
             }

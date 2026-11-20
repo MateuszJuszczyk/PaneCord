@@ -12,7 +12,7 @@ struct MentionInboxView: View {
                 Text(LocalizedString.string("chat.inbox.title")).font(.headline)
                 Spacer()
                 if model.inbox.unreadCount > 0 {
-                    Button("Mark All Read") { model.inbox.markAllRead() }
+                    Button(LocalizedString.string("chat.inbox.markAllRead")) { model.inbox.markAllRead() }
                         .buttonStyle(.plain)
                         .font(.caption)
                         .foregroundStyle(model.appearance.accent.color)
@@ -45,7 +45,7 @@ struct MentionInboxView: View {
             HStack {
                 Text("\(model.inbox.entries.count) of \(MentionInboxStore.limit)")
                 Spacer()
-                Button("Clear") { model.inbox.clear() }
+                Button(LocalizedString.string("common.clear")) { model.inbox.clear() }
                     .buttonStyle(.plain)
                     .disabled(model.inbox.entries.isEmpty)
             }
@@ -84,7 +84,7 @@ struct MentionInboxView: View {
                     .fill(model.appearance.accent.color)
                     .frame(width: 6, height: 6)
                     .padding(.top, 5)
-                    .accessibilityLabel("Unread mention")
+                    .accessibilityLabel(LocalizedString.string("chat.inbox.unread"))
             }
         }
         .padding(.horizontal, 8)
@@ -94,8 +94,8 @@ struct MentionInboxView: View {
         .contentShape(Rectangle())
         .onTapGesture { open(entry) }
         .contextMenu {
-            Button("Open") { open(entry) }
-            Button("Dismiss", role: .destructive) { model.inbox.dismiss(entry.message) }
+            Button(LocalizedString.string("common.open")) { open(entry) }
+            Button(LocalizedString.string("common.dismiss"), role: .destructive) { model.inbox.dismiss(entry.message) }
         }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)

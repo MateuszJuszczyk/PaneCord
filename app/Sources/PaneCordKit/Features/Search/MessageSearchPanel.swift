@@ -81,7 +81,7 @@ struct MessageSearchPanel: View {
                     Text(message)
                 } actions: {
                     if !unavailable, let scope = search.scope {
-                        Button("Ponów") {
+                        Button(LocalizedString.string("common.retry")) {
                             search.text = search.query.rawValue
                             search.begin(scope: scope)
                             Task { await search.load() }
@@ -213,7 +213,7 @@ private struct ResultRow: View {
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.12), value: hovering)
-        .help("Jump to message")
+        .help(LocalizedString.string("chat.pins.jump"))
         .accessibilityElement(children: .combine)
         .accessibilityHint("Opens the conversation")
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -287,8 +287,8 @@ private struct FilterControls: View {
         .menuIndicator(.hidden)
         .buttonStyle(.plain)
         .fixedSize()
-        .help("Sort results")
-        .accessibilityLabel("Sort results")
+        .help(LocalizedString.string("search.sort"))
+        .accessibilityLabel(LocalizedString.string("search.sort"))
     }
 
     private var field: Binding<SearchSortField?> {
@@ -369,7 +369,7 @@ private struct FilterChips: View {
                                 .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("Remove filter \(filter.token)")
+                        .accessibilityLabel(LocalizedString.string("search.removeFilter", filter.token))
                     }
                     .font(.system(size: 11.5))
                     .padding(.leading, 10)
@@ -397,8 +397,8 @@ private struct CloseButton: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help("Close Search (Esc)")
-        .accessibilityLabel("Close search")
+        .help(LocalizedString.string("search.close"))
+        .accessibilityLabel(LocalizedString.string("search.closeLabel"))
     }
 }
 

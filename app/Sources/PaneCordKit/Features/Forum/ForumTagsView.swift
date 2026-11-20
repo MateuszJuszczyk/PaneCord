@@ -45,8 +45,8 @@ struct ForumTagsSheet: View {
             HStack {
                 Text("\(selected.count) of 5").font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Save") {
+                Button(LocalizedString.string("common.cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(LocalizedString.string("settings.common.save")) {
                     saving = true; failure = nil
                     Task {
                         let ok = await onSave(selected)

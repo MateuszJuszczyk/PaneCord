@@ -96,7 +96,7 @@ public struct RootView: View {
         .toolbar {
             ToolbarItem(id: "channelActions", placement: .primaryAction) {
                 HStack(spacing: 12) {
-                    Button("Inbox", systemImage: "tray") { showingInbox = true }
+                    Button(LocalizedString.string("chat.inbox.title"), systemImage: "tray") { showingInbox = true }
                         .help(model.inbox.unreadCount > 0 ? "Inbox (\(model.inbox.unreadCount) unread mentions)" : "Inbox")
                         .overlay(alignment: .topTrailing) {
                             if model.inbox.unreadCount > 0 {
@@ -104,14 +104,14 @@ public struct RootView: View {
                             }
                         }
                         .popover(isPresented: $showingInbox, arrowEdge: .bottom) { MentionInboxView() }
-                    Button("Threads", systemImage: "number.square") { showingThreads = true }
+                    Button(LocalizedString.string("chat.threads.title"), systemImage: "number.square") { showingThreads = true }
                         .disabled(model.selectedChannel == nil || model.selectedChannel?.parentID.flatMap { parent in model.channelsByGuild[model.selectedChannel!.guildID]?.first { $0.id == parent && $0.kind != .category } } != nil)
                         .popover(isPresented: $showingThreads, arrowEdge: .bottom) {
                             if let channel = model.selectedChannel {
                                 ThreadsView(guild: channel.guildID, parent: channel.id, service: model.service, isPresented: $showingThreads).id(channel.id)
                             }
                         }
-                    Button("Notifications", systemImage: "bell") { showingNotifications = true }
+                    Button(LocalizedString.string("root.notifications"), systemImage: "bell") { showingNotifications = true }
                         .disabled(model.selectedChannel == nil)
                         .help(model.selectedChannel == nil ? "Notifications are available for server channels only" : "Channel notification settings")
                         .popover(isPresented: $showingNotifications, arrowEdge: .bottom) {
@@ -120,7 +120,7 @@ public struct RootView: View {
                                     .id(channel.id)
                             }
                         }
-                    Button("Pinned Messages", systemImage: "pin") { showingPins = true }
+                    Button(LocalizedString.string("chat.pins.title"), systemImage: "pin") { showingPins = true }
                         .disabled(model.selectedChannelID == nil || model.selectedChannel?.kind == .forum)
                         .popover(isPresented: $showingPins, arrowEdge: .bottom) {
                             if let channel = model.selectedChannelID {
@@ -128,7 +128,7 @@ public struct RootView: View {
                                     .id(channel)
                             }
                         }
-                    Button("Member List", systemImage: "person.2") {
+                    Button(LocalizedString.string("root.memberList"), systemImage: "person.2") {
                         withAnimation(panelAnimation) {
                             if search.isPanelVisible {
                                 search.close()
@@ -139,7 +139,7 @@ public struct RootView: View {
                         }
                     }
                     .disabled(model.showingFriends)
-                    .help("Show Member List")
+                    .help(LocalizedString.string("root.showMemberList"))
                 }
                 .background { ToolbarAlignment() }
             }
@@ -177,8 +177,8 @@ public struct RootView: View {
                             .frame(width: 240)
                         }
                     } else {
-                        Button("Search", systemImage: "magnifyingglass") { expandSearch() }
-                            .help("Search messages (⌘F)")
+                        Button(LocalizedString.string("common.search"), systemImage: "magnifyingglass") { expandSearch() }
+                            .help(LocalizedString.string("root.searchHint"))
                             .transition(.opacity)
                     }
                 }

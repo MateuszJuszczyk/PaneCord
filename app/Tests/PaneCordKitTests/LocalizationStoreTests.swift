@@ -16,9 +16,10 @@ struct LocalizationStoreTests {
         return defaults
     }
 
-    @Test func aFreshInstallFollowsTheSystem() {
+    @Test func aFreshInstallStartsInEnglish() {
         let store = LocalizationStore(defaults: scratch())
-        #expect(store.language == nil)
+        #expect(store.language == "en")
+        #expect(LocalizedString.defaultLanguage == "en")
     }
 
     @Test func aChosenLanguageIsStoredAndReadBack() {
@@ -31,27 +32,38 @@ struct LocalizationStoreTests {
         #expect(LocalizationStore(defaults: defaults).language == "pl")
     }
 
-    @Test func followingTheSystemAgainClearsTheStoredChoice() {
+    @Test func followingTheSystemIsAnExplicitChoice() {
         let defaults = scratch()
         let store = LocalizationStore(defaults: defaults)
         store.setLanguage("de", defaults: defaults)
         store.setLanguage(nil, defaults: defaults)
         #expect(store.language == nil)
-        #expect(defaults.string(forKey: LocalizedString.languageDefaultsKey) == nil)
+        // The sentinel, not an absent key: absent now means English.
+        #expect(defaults.string(forKey: LocalizedString.languageDefaultsKey)
+                == LocalizedString.followSystem)
+        #expect(LocalizationStore(defaults: defaults).language == nil)
     }
 
     @Test func anUnsupportedLanguageIsIgnoredRatherThanStored() {
         let defaults = scratch()
         let store = LocalizationStore(defaults: defaults)
         store.setLanguage("fr", defaults: defaults)
-        #expect(store.language == nil)
+        #expect(store.language == "en")
         #expect(defaults.string(forKey: LocalizedString.languageDefaultsKey) == nil)
     }
 
-    @Test func aStoredLanguageTheAppNoLongerShipsIsDropped() {
+    @Test func aStoredLanguageTheAppNoLongerShipsFallsBackToEnglish() {
         let defaults = scratch()
         defaults.set("fr", forKey: LocalizedString.languageDefaultsKey)
-        #expect(LocalizationStore(defaults: defaults).language == nil)
+        #expect(LocalizationStore(defaults: defaults).language == "en")
+    }
+
+    @Test func theStoredValueResolvesToTheLanguageItStandsFor() {
+        #expect(LocalizationStore.resolve(nil) == "en")
+        #expect(LocalizationStore.resolve(LocalizedString.followSystem) == nil)
+        #expect(LocalizationStore.resolve("pl") == "pl")
+        #expect(LocalizationStore.resolve("de") == "de")
+        #expect(LocalizationStore.resolve("fr") == "en")
     }
 
     @Test func everyShippedLanguageHasACatalogAndADistinctName() {

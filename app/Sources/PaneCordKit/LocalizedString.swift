@@ -14,8 +14,17 @@ public enum LocalizedString {
         ("de", "Deutsch"),
     ]
 
-    /// Where the interface language is stored. Nil means follow the system.
+    /// Where the interface language is stored. Nothing stored means English, which is the
+    /// language this app is written in; `followSystem` is the explicit choice to follow the
+    /// operating system instead.
     static let languageDefaultsKey = "PaneCord.language"
+
+    /// The stored value that means "follow the operating system". A sentinel rather than an
+    /// absent key, because an absent key now means English.
+    static let followSystem = "system"
+
+    /// The language the app falls back to when nothing was chosen.
+    static let defaultLanguage = "en"
 
     /// The catalog for the user's preferred language. Every language, English included, lives in
     /// its own `.lproj` directory, so a language with no directory of its own falls back to the
@@ -45,10 +54,15 @@ public enum LocalizedString {
     /// defaults on every resolve rather than held in a static, so a service that builds an
     /// error message off the main actor cannot race the picker and no test can leak a switch
     /// into another test running beside it.
+    ///
+    /// Nothing stored means English: this app is written in English, so a Polish or German
+    /// system does not silently translate it. Following the system is an explicit choice.
     static var override: String? {
-        guard let code = UserDefaults.standard.string(forKey: languageDefaultsKey),
-              supportedLanguages.contains(where: { $0.code == code }) else { return nil }
-        return code
+        guard let stored = UserDefaults.standard.string(forKey: languageDefaultsKey) else {
+            return defaultLanguage
+        }
+        if stored == followSystem { return nil }
+        return supportedLanguages.contains(where: { $0.code == stored }) ? stored : defaultLanguage
     }
 
     /// The last table built, and the language it was built for. A language switch drops it.

@@ -21,17 +21,17 @@ struct ThreadCreationView: View {
             if let created {
                 Label(created.name, systemImage: "number.square")
                 HStack {
-                    Button("Done") { dismiss() }
+                    Button(LocalizedString.string("common.done")) { dismiss() }
                     Spacer()
-                    Button("Open thread") {
+                    Button(LocalizedString.string("chat.thread.open")) {
                         Task { await model.openThread(created, parent: message.channelID, guild: created.guildID) }
                         dismiss()
                     }.keyboardShortcut(.defaultAction)
                 }
             } else {
-                TextField("Thread name", text: $name).textFieldStyle(.roundedBorder)
+                TextField(LocalizedString.string("chat.threads.nameField"), text: $name).textFieldStyle(.roundedBorder)
                     .focused($focused).disabled(pending).onSubmit(create)
-                    .accessibilityLabel("Thread name")
+                    .accessibilityLabel(LocalizedString.string("chat.threads.nameField"))
                 if case .failed(let error) = model.threadCreations[message.id] {
                     Text(error).foregroundStyle(.secondary).textSelection(.enabled)
                     Text(LocalizedString.string("chat.thread.checkList"))
@@ -41,10 +41,10 @@ struct ThreadCreationView: View {
                     Text(LocalizedString.string("chat.thread.messageGone")).font(.caption).foregroundStyle(.secondary)
                 }
                 HStack {
-                    Button("Cancel") { creationTask?.cancel(); dismiss() }.keyboardShortcut(.cancelAction)
+                    Button(LocalizedString.string("common.cancel")) { creationTask?.cancel(); dismiss() }.keyboardShortcut(.cancelAction)
                     Spacer()
-                    if pending { ProgressView("Creating…").controlSize(.small) }
-                    Button("Create thread", action: create).keyboardShortcut(.defaultAction)
+                    if pending { ProgressView(LocalizedString.string("chat.thread.creating")).controlSize(.small) }
+                    Button(LocalizedString.string("chat.thread.create"), action: create).keyboardShortcut(.defaultAction)
                         .disabled(!valid || pending)
                 }
             }

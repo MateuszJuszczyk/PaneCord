@@ -17,13 +17,13 @@ struct StandaloneThreadView: View {
             Text(LocalizedString.string("chat.thread.new")).font(.headline)
             if let created {
                 Text(LocalizedString.string("chat.thread.created")).foregroundStyle(.secondary)
-                Button("Open thread") {
+                Button(LocalizedString.string("chat.thread.open")) {
                     Task { await model.openThread(created, parent: parent.id, guild: parent.guildID) }
                     dismiss()
                 }
-                Button("Done") { dismiss() }
+                Button(LocalizedString.string("common.done")) { dismiss() }
             } else {
-                TextField("Thread name", text: $name).textFieldStyle(.roundedBorder)
+                TextField(LocalizedString.string("chat.threads.nameField"), text: $name).textFieldStyle(.roundedBorder)
                 Toggle("Private thread", isOn: $privateThread)
                 if privateThread { Toggle("Allow members to invite others", isOn: $invitable) }
                 if let error {
@@ -31,10 +31,10 @@ struct StandaloneThreadView: View {
                     Text(LocalizedString.string("chat.thread.refreshList")).font(.caption).foregroundStyle(.secondary)
                 }
                 HStack {
-                    Button("Cancel") { task?.cancel(); dismiss() }.keyboardShortcut(.cancelAction)
+                    Button(LocalizedString.string("common.cancel")) { task?.cancel(); dismiss() }.keyboardShortcut(.cancelAction)
                     Spacer()
-                    if pending { ProgressView("Creating…").controlSize(.small) }
-                    Button("Create thread", action: create).keyboardShortcut(.defaultAction).disabled(!valid || pending)
+                    if pending { ProgressView(LocalizedString.string("chat.thread.creating")).controlSize(.small) }
+                    Button(LocalizedString.string("chat.thread.create"), action: create).keyboardShortcut(.defaultAction).disabled(!valid || pending)
                 }
             }
         }.padding(24).frame(width: 400)

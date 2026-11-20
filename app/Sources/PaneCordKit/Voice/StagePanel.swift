@@ -55,10 +55,10 @@ struct StagePanel: View {
             await model.loadStageInstance(channel: channel.id)
         }
         .confirmationDialog("End this stage?", isPresented: $confirmingEnd, titleVisibility: .visible) {
-            Button("End Stage", role: .destructive) {
+            Button(LocalizedString.string("voice.stage.end"), role: .destructive) {
                 Task { await model.endStage(channel.id) }
             }
-            Button("Cancel", role: .cancel) {}
+            Button(LocalizedString.string("common.cancel"), role: .cancel) {}
         } message: {
             Text(LocalizedString.string("voice.stage.endHint"))
         }
@@ -70,17 +70,17 @@ struct StagePanel: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 if me?.requestedToSpeak == true {
-                    Button("Withdraw Request") {
+                    Button(LocalizedString.string("voice.stage.withdraw")) {
                         Task { await model.withdrawRequestToSpeak(channel.id, guild: channel.guildID) }
                     }
                     .controlSize(.small)
-                    .help("Withdraw your request for the microphone")
+                    .help(LocalizedString.string("voice.stage.withdrawHint"))
                 } else {
-                    Button("Request to Speak") {
+                    Button(LocalizedString.string("voice.stage.request")) {
                         Task { await model.requestToSpeak(channel.id, guild: channel.guildID) }
                     }
                     .controlSize(.small)
-                    .help("Ask the moderators for the microphone")
+                    .help(LocalizedString.string("voice.stage.requestHint"))
                 }
                 Spacer(minLength: 0)
             }
@@ -93,14 +93,14 @@ struct StagePanel: View {
                         Text(name(participant.user)).font(.system(size: 12))
                         Spacer(minLength: 0)
                         if canInvite {
-                            Button("Invite to Speak") {
+                            Button(LocalizedString.string("voice.stage.invite")) {
                                 Task {
                                     await model.inviteToSpeak(channel.id, guild: channel.guildID,
                                                               user: participant.user)
                                 }
                             }
                             .controlSize(.small)
-                            .help("Clear this member's request and grant the microphone")
+                            .help(LocalizedString.string("voice.stage.clearRequest"))
                         }
                     }
                 }
@@ -113,14 +113,14 @@ struct StagePanel: View {
                     HStack(spacing: 8) {
                         Text(name(participant.user)).font(.system(size: 12))
                         Spacer(minLength: 0)
-                        Button("Move to Audience") {
+                        Button(LocalizedString.string("voice.stage.moveToAudience")) {
                             Task {
                                 await model.moveToAudience(guild: channel.guildID,
                                                            user: participant.user)
                             }
                         }
                         .controlSize(.small)
-                        .help("Move this member back into the audience")
+                        .help(LocalizedString.string("voice.stage.moveToAudienceHint"))
                     }
                 }
             }
@@ -136,13 +136,13 @@ struct StagePanel: View {
             Text(instance.topic).font(.system(size: 13, weight: .medium))
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
-                Button("Edit Topic") {
+                Button(LocalizedString.string("voice.stage.editTopic")) {
                     topic = instance.topic
                     privacy = instance.privacyLevel
                     editing = true
                 }
                 .controlSize(.small)
-                Button("End Stage", role: .destructive) { confirmingEnd = true }
+                Button(LocalizedString.string("voice.stage.end"), role: .destructive) { confirmingEnd = true }
                     .controlSize(.small)
                 Spacer(minLength: 0)
             }
@@ -152,7 +152,7 @@ struct StagePanel: View {
     private func form(starting: Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                TextField("Stage topic", text: $topic)
+                TextField(LocalizedString.string("voice.stage.topicField"), text: $topic)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit { submit(starting: starting) }
                 Text("\(topic.count)/\(StageInstance.Limits.topicLength)")
@@ -167,14 +167,14 @@ struct StagePanel: View {
                     }
                 }
                 .pickerStyle(.menu).labelsHidden().controlSize(.small)
-                .help("Who may join the stage")
+                .help(LocalizedString.string("voice.stage.whoMayJoin"))
                 if starting {
                     Toggle("Notify members", isOn: $notify)
                         .toggleStyle(.checkbox).controlSize(.small)
                 }
                 Spacer(minLength: 0)
                 if !starting {
-                    Button("Cancel") { editing = false }.controlSize(.small)
+                    Button(LocalizedString.string("common.cancel")) { editing = false }.controlSize(.small)
                 }
                 Button(starting ? "Start Stage" : "Save") { submit(starting: starting) }
                     .controlSize(.small)

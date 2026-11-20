@@ -748,7 +748,7 @@ private struct UnreadDivider: View {
         .padding(.top, 12)
         .padding(.bottom, 6)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("New messages")
+        .accessibilityLabel(LocalizedString.string("chat.newMessagesLabel"))
     }
     private var line: some View { Rectangle().fill(accent.color.opacity(0.45)).frame(height: 1) }
 }

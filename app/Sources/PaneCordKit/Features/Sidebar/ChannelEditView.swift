@@ -80,9 +80,9 @@ struct ChannelEditView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text(title).font(.headline)
             Form {
-                TextField("Channel name", text: $name)
+                TextField(LocalizedString.string("sidebar.channel.nameField"), text: $name)
                 if isTextLike {
-                    TextField("Topic", text: $topic, axis: .vertical)
+                    TextField(LocalizedString.string("sidebar.channel.topicField"), text: $topic, axis: .vertical)
                         .lineLimit(2...4)
                     Toggle("Age-restricted (NSFW)", isOn: $nsfw)
                     if case .edit = mode {
@@ -139,15 +139,15 @@ struct ChannelEditView: View {
             HStack {
                 // A new channel has no id yet, so it has no overwrites to edit.
                 if case .edit = mode {
-                    Button("Permissions…") { showingPermissions = true }
+                    Button(LocalizedString.string("sidebar.permissions.open")) { showingPermissions = true }
                         .disabled(saving)
-                        .help("Edit this channel's role and member overwrites")
+                        .help(LocalizedString.string("sidebar.permissions.openHint"))
                     Button(LocalizedString.string("sidebar.webhooks.open")) { showingWebhooks = true }
                         .disabled(saving || !isTextLike)
                         .help(LocalizedString.string("sidebar.webhooks.openHelp"))
                 }
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(LocalizedString.string("common.cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button(saving ? "Saving…" : "Save") { save() }
                     .keyboardShortcut(.defaultAction)
                     .disabled(saving || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)

@@ -30,12 +30,12 @@ struct NewGroupDMView: View {
             HStack {
                 Text(LocalizedString.string("sidebar.groupDm.title")).font(.headline)
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(LocalizedString.string("common.cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
-            TextField("Search friends", text: $query)
+            TextField(LocalizedString.string("sidebar.groupDm.searchFriends"), text: $query)
                 .textFieldStyle(.roundedBorder)
             if friends.isEmpty {
-                ContentUnavailableView("No friends available", systemImage: "person.2",
+                ContentUnavailableView(LocalizedString.string("sidebar.groupDm.noFriendsTitle"), systemImage: "person.2",
                                        description: Text(LocalizedString.string("sidebar.groupDm.noFriends")))
                     .frame(minHeight: 160)
             } else {

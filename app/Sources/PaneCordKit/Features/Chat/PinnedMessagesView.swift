@@ -16,12 +16,12 @@ struct PinnedMessagesView: View {
             Text(LocalizedString.string("chat.pins.title")).font(.headline).padding()
             Divider()
             if loading {
-                ProgressView("Loading pinned messages…").frame(maxWidth: .infinity, maxHeight: .infinity)
+                ProgressView(LocalizedString.string("chat.pins.loading")).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let error {
                 VStack(spacing: 12) {
                     Text(LocalizedString.string("chat.pins.loadFailed")).font(.headline)
                     Text(error).foregroundStyle(.secondary)
-                    Button("Retry") { retry += 1 }
+                    Button(LocalizedString.string("common.retry")) { retry += 1 }
                 }.padding().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if messages.isEmpty {
                 ContentUnavailableView(LocalizedString.string("chat.pins.emptyTitle"), systemImage: "pin", description: Text(LocalizedString.string("chat.pins.emptyBody")))
@@ -39,11 +39,11 @@ struct PinnedMessagesView: View {
                             .padding(.bottom, 8)
                             .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
                             HStack(spacing: 12) {
-                                Button("Jump to message", systemImage: "arrow.turn.down.right") {
+                                Button(LocalizedString.string("chat.pins.jump"), systemImage: "arrow.turn.down.right") {
                                     dismiss()
                                     Task { await model.openSearchResult(message) }
                                 }
-                                Button("Unpin", systemImage: "pin.slash") { unpin(message) }
+                                Button(LocalizedString.string("chat.pins.unpin"), systemImage: "pin.slash") { unpin(message) }
                                     .disabled(unpinning.contains(message.id))
                             }
                         }

@@ -57,8 +57,8 @@ struct VoiceConnectionPanel: View {
                     Spacer(minLength: 0)
                     if voice.isActive {
                         Button { voice.stop() } label: { Image(systemName: "phone.down.fill") }
-                            .buttonStyle(.borderless).help("Disconnect from voice")
-                            .accessibilityLabel("Disconnect from voice")
+                            .buttonStyle(.borderless).help(LocalizedString.string("voice.panel.disconnect"))
+                            .accessibilityLabel(LocalizedString.string("voice.panel.disconnect"))
                     }
                 }
                 if voice.isActive {
@@ -170,7 +170,7 @@ private struct CameraSection: View {
                 CameraPreview(session: session)
                     .frame(maxWidth: .infinity)
                     .frame(height: 108)
-                    .accessibilityLabel("Local camera preview")
+                    .accessibilityLabel(LocalizedString.string("voice.panel.cameraPreview"))
             }
             Text(status).font(.system(size: 11)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -202,8 +202,8 @@ private struct CameraSection: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
-        .help("Choose a camera")
-        .accessibilityLabel("Choose a camera")
+        .help(LocalizedString.string("voice.panel.chooseCamera"))
+        .accessibilityLabel(LocalizedString.string("voice.panel.chooseCamera"))
     }
 
     private func toggle() {
@@ -241,7 +241,7 @@ private struct ScreenSection: View {
                 ScreenPreview(frames: screen.frames)
                     .frame(maxWidth: .infinity)
                     .frame(height: 108)
-                    .accessibilityLabel("Local screen preview")
+                    .accessibilityLabel(LocalizedString.string("voice.panel.screenPreview"))
             }
             Text(status).font(.system(size: 11)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -272,8 +272,8 @@ private struct ScreenSection: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
-        .help("Choose a screen or window")
-        .accessibilityLabel("Choose a screen or window")
+        .help(LocalizedString.string("voice.panel.chooseScreen"))
+        .accessibilityLabel(LocalizedString.string("voice.panel.chooseScreen"))
     }
 
     private func toggle() {
@@ -321,8 +321,8 @@ private struct VoiceParticipantRow: View {
                 Image(systemName: "slider.horizontal.3").font(.system(size: 10))
             }
             .buttonStyle(.borderless)
-            .help("Volume and mute for \(name)")
-            .accessibilityLabel("Audio settings for \(name)")
+            .help(LocalizedString.string("voice.panel.volumeHint", name))
+            .accessibilityLabel(LocalizedString.string("voice.panel.audioSettings", name))
             .popover(isPresented: $showsAudio, arrowEdge: .bottom) { audioControls }
         }
         .accessibilityElement(children: .contain)
@@ -344,7 +344,7 @@ private struct VoiceParticipantRow: View {
                     settings.setMuted(muted, for: participant.user)
                     settings.save()
                 }))
-            .accessibilityLabel("Mute \(name) for me")
+            .accessibilityLabel(LocalizedString.string("voice.panel.muteForMe", name))
             HStack(spacing: 8) {
                 Image(systemName: "speaker.fill").font(.system(size: 10)).foregroundStyle(.secondary)
                     .accessibilityHidden(true)
@@ -354,7 +354,7 @@ private struct VoiceParticipantRow: View {
                         settings.setVolume(volume, for: participant.user)
                         settings.save()
                     }), in: 0...1)
-                .accessibilityLabel("Volume for \(name)")
+                .accessibilityLabel(LocalizedString.string("voice.panel.volumeFor", name))
                 Text(settings.volume(for: participant.user), format: .percent.precision(.fractionLength(0)))
                     .monospacedDigit().frame(width: 40, alignment: .trailing)
                     .accessibilityHidden(true)
@@ -368,7 +368,7 @@ private struct VoiceParticipantRow: View {
     /// start and stop talking.
     private var speakingRing: some View {
         Capsule().strokeBorder(Color.accentColor, lineWidth: 1).padding(-3)
-            .accessibilityElement().accessibilityLabel("Speaking")
+            .accessibilityElement().accessibilityLabel(LocalizedString.string("voice.panel.speaking"))
     }
     private func flag(_ symbol: String, _ label: String, accent: Bool = false) -> some View {
         Image(systemName: symbol).font(.system(size: 10))

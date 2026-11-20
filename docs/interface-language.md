@@ -13,8 +13,14 @@ the bundle's preferred localization is not the same thing as the language this t
 resolved. The order is:
 
 1. The stored override, when it names a language the app ships.
-2. `Locale.preferredLanguages`, first match wins.
+2. The stored override, when it is the `system` sentinel: `Locale.preferredLanguages`, first
+   match wins.
 3. The English source catalog.
+
+With nothing stored the app starts in English rather than following the system, so the first
+release and the open repository read in one language on every machine. Following the system
+is still available, but it is an explicit choice the picker records as `system` instead of
+the absence of a choice.
 
 A language with no `.lproj` directory falls back to the source catalog rather than to
 whichever directory the bundle happens to list first.
@@ -29,7 +35,9 @@ language behind a lock, so a resolve costs a dictionary lookup.
 `LocalizationStore` is the only writer. It holds the chosen code, persists it under
 `PaneCord.language`, and drops a stored code the app no longer ships rather than leaving it
 to resolve to the source catalog silently. An unsupported code passed to `setLanguage` is
-ignored, so the picker cannot leave the app on a missing catalog.
+ignored, so the picker cannot leave the app on a missing catalog. Passing `nil` stores the
+`system` sentinel rather than clearing the key, which is what keeps "follow the system"
+distinguishable from "never chose".
 
 Every string is resolved while a body is evaluated, so a switch has to rebuild the tree
 rather than wait for the next redraw. The app root and the settings window both carry
@@ -42,11 +50,13 @@ it.
 
 ## Tests
 
-`LocalizationStoreTests` covers a fresh install following the system, a choice being stored
-and read back across a relaunch, clearing it, an unsupported code being ignored, a stored
-code the app no longer ships being dropped, every shipped language having a catalog and a
-distinct name, one key resolving differently in all three catalogs, an unknown key coming
-back as itself, and a language with no catalog falling back to the source.
+`LocalizationStoreTests` covers a fresh install starting in English, a choice being stored
+and read back across a relaunch, following the system being an explicit choice, an
+unsupported code being ignored rather than stored, a stored code the app no longer ships
+falling back to English, the stored value resolving to the language it stands for, every
+shipped language having a catalog and a distinct name, one key resolving differently in all
+three catalogs, an unknown key coming back as itself, and a language with no catalog falling
+back to the source.
 
 The suite uses a scratch `UserDefaults` domain per test, so it never touches the domain the
 app runs on.
@@ -59,6 +69,10 @@ app runs on.
   switch is rare enough that the cost was not worth a finer-grained invalidation.
 - Only the three catalogs the app ships are offered. A language Discord supports but
   PaneCord has not translated is not listed, and choosing it would show English.
-- Every `Text(...)` literal in the app now resolves through the catalog. The remaining raw
-  English is in other modifiers: `Button`, `Label`, `TextField`, `.help`,
-  `accessibilityLabel`, `ContentUnavailableView` and `ProgressView` titles.
+- Every `Text(...)`, `Button`, `Label`, `TextField`, `.help`, `accessibilityLabel`,
+  `ContentUnavailableView` and `ProgressView` title in the app now resolves through the
+  catalog. Raw English survives only in strings built outside a view body, mostly the
+  validation messages on the models.
+- The default is English, not the system language. A Polish or German system sees English
+  until the picker is used, which is deliberate for the first release but is a choice a
+  later release may revisit.

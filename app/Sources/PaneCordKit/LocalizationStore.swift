@@ -16,13 +16,21 @@ public final class LocalizationStore {
     /// The languages the app ships a catalog for, in the order the picker lists them.
     public static var supported: [(code: String, name: String)] { LocalizedString.supportedLanguages }
 
-    /// The chosen language code, or nil to follow the system. A stored code the app no
-    /// longer ships is dropped rather than left to resolve to the source catalog silently.
+    /// The chosen language code, or nil to follow the system. Nothing stored means English,
+    /// which is the language this app is written in.
     public private(set) var language: String?
 
     public init(defaults: UserDefaults = .standard) {
-        let stored = defaults.string(forKey: LocalizedString.languageDefaultsKey)
-        language = stored.flatMap { Self.isSupported($0) ? $0 : nil }
+        language = Self.resolve(defaults.string(forKey: LocalizedString.languageDefaultsKey))
+    }
+
+    /// The language a stored value stands for. Absent means English; the sentinel means the
+    /// system; a code the app no longer ships falls back to English rather than to a catalog
+    /// that is not there.
+    static func resolve(_ stored: String?) -> String? {
+        guard let stored else { return LocalizedString.defaultLanguage }
+        if stored == LocalizedString.followSystem { return nil }
+        return isSupported(stored) ? stored : LocalizedString.defaultLanguage
     }
 
     public static func isSupported(_ code: String) -> Bool {
@@ -37,13 +45,16 @@ public final class LocalizationStore {
     /// Switch the interface language. Nil follows the system again. An unsupported code is
     /// ignored rather than stored, so the picker cannot leave the app on a missing catalog.
     public func setLanguage(_ code: String?, defaults: UserDefaults = .standard) {
-        let next = code.flatMap { Self.isSupported($0) ? $0 : nil }
+        let next: String?
+        if let code {
+            guard Self.isSupported(code) else { return }
+            next = code
+        } else {
+            next = nil
+        }
         guard next != language else { return }
         language = next
-        if let next {
-            defaults.set(next, forKey: LocalizedString.languageDefaultsKey)
-        } else {
-            defaults.removeObject(forKey: LocalizedString.languageDefaultsKey)
-        }
+        defaults.set(next ?? LocalizedString.followSystem,
+                     forKey: LocalizedString.languageDefaultsKey)
     }
 }

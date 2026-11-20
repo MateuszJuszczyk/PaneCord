@@ -56,6 +56,7 @@ struct LocalizationCatalog {
             "sidebar.channelKind.forum",
             "chat.emoji.tabEmoji",
             "voice.soundboard.title",
+            "chat.emoji.emojiLabel",
         ],
         sampleKey: "settings.common.save",
         sampleValue: "Zapisz"
@@ -134,6 +135,9 @@ struct LocalizationCatalog {
             "chat.emoji.tabEmoji",
             "voice.soundboard.title",
             "chat.threads.title",
+            "chat.emoji.emojiLabel",
+            "chat.emoji.stickerLabel",
+            "forum.tags.open",
         ],
         sampleKey: "settings.common.save",
         sampleValue: "Speichern"

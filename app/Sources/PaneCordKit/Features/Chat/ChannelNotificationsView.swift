@@ -13,7 +13,7 @@ struct ChannelNotificationsView: View {
             Text(LocalizedString.string("chat.notifications.title")).font(.headline)
             Divider()
             if model.loading {
-                ProgressView("Loading settings…")
+                ProgressView(LocalizedString.string("chat.notifications.loading"))
             } else if let settings = model.settings, settings.known {
                 Text(LocalizedString.string("chat.notifications.messageSection")).font(.subheadline.weight(.medium))
                 ForEach([(UInt64(3), "Use server default"), (0, "All messages"), (1, "Only mentions"), (2, "Nothing")], id: \.0) { level, title in
