@@ -61,6 +61,10 @@ public protocol DiscordClientService: Sendable {
     func projectedChannels(guild: Snowflake) async -> ChannelNavigationListing?
     func channels(guild: Snowflake) async throws -> [Channel]
     func privateChannels() async throws -> [PrivateChannel]
+    /// Live direct-message calls. A private call has no guild, so its roster arrives only
+    /// through the call event.
+    func dmCalls() async -> [DiscordCall]
+    func dmCall(channel: Snowflake) async -> DiscordCall?
     /// Messages older than `before` (or newest when nil), ascending by id, at most `limit`.
     func messages(channel: Snowflake, before: Snowflake?, limit: Int) async throws -> [Message]
     func messagesAround(channel: Snowflake, message: Snowflake, limit: Int) async throws -> [Message]
@@ -443,6 +447,8 @@ public extension DiscordClientService {
     func submitModal(_ form: ModalForm, values: [ModalInputValue]) async throws -> String { throw MessageSearchError.notImplemented }
     func detectableApplications() async throws -> [DetectableApplication] { throw MessageSearchError.notImplemented }
     func createActivityInvite(channel: Snowflake, application: Snowflake, maxAge: Int, maxUses: Int) async throws -> ActivityInvite { throw MessageSearchError.notImplemented }
+    func dmCalls() async -> [DiscordCall] { [] }
+    func dmCall(channel: Snowflake) async -> DiscordCall? { nil }
 }
 
 public extension DiscordClientService {

@@ -699,6 +699,18 @@ pub struct Stream {
     pub channel_id: Option<String>,
     pub user_id: Option<String>,
 }
+/// One live direct-message call. A guild voice channel is described by its voice states
+/// alone; a private call is announced by its own event, which is the only place the ringing
+/// list appears.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Call {
+    pub channel_id: String,
+    /// Users Discord is ringing, in the order it named them.
+    pub ringing: Vec<String>,
+    /// Discord reports a call it cannot describe, such as one in a channel this account may
+    /// no longer see.
+    pub unavailable: bool,
+}
 /// A payload without a channel means the user left voice, so the entry is dropped
 /// instead of kept as a half-empty record. Malformed payloads are ignored.
 fn voice_state(s: &mut AccountSnapshot, guild: Option<&str>, v: &Value) {
@@ -929,6 +941,8 @@ pub struct AccountSnapshot {
     /// Live screen shares, keyed by stream key. A private call does not set `self_stream` on
     /// its participants, so this is the only signal that someone is streaming there.
     pub streams: BTreeMap<String, Stream>,
+    /// Live direct-message calls, keyed by channel id.
+    pub calls: BTreeMap<String, Call>,
     pub selected_member_list: Option<MemberList>,
     pub guild_notifications: BTreeMap<String, GuildNotificationSettings>,
     pub private_channels: Vec<PrivateChannel>,
@@ -996,6 +1010,13 @@ impl AccountSnapshot {
             .filter(|stream| stream.channel_id.as_deref() == Some(channel_id))
             .cloned()
             .collect()
+    }
+    /// Live direct-message calls, ordered by channel id so the list is stable.
+    pub fn calls(&self) -> Vec<Call> {
+        self.calls.values().cloned().collect()
+    }
+    pub fn call(&self, channel_id: &str) -> Option<&Call> {
+        self.calls.get(channel_id)
     }
     pub fn current_user(&self) -> Option<&User> {
         self.current_user_id.as_deref().and_then(|id| self.user(id))
@@ -1681,6 +1702,34 @@ fn stream_lifecycle(s: &mut AccountSnapshot, v: &Value, started: bool) {
     optional(&mut entry.user_id, v, "user_id", string);
 }
 
+/// A direct-message call started, changed or ended. The payload carries the participants as
+/// voice states, which is the only place a private call's roster arrives: a private call has
+/// no guild, so no `VOICE_STATE_UPDATE` names it.
+fn call_lifecycle(s: &mut AccountSnapshot, v: &Value, ended: bool) {
+    let Some(channel) = field(v, "channel_id") else {
+        return;
+    };
+    if ended {
+        s.calls.remove(&channel);
+        // The call is over, so nobody is in it. Leaving the states behind would keep a
+        // roster for a channel that no longer has a call.
+        s.voice_states
+            .retain(|_, state| state.channel_id.as_deref() != Some(channel.as_str()));
+        return;
+    }
+    let entry = s.calls.entry(channel.clone()).or_insert_with(|| Call {
+        channel_id: channel,
+        ..Default::default()
+    });
+    if let Some(ringing) = v.get("ringing").and_then(Value::as_array) {
+        entry.ringing = ringing.iter().filter_map(string).take(100).collect();
+    }
+    if let Some(unavailable) = v.get("unavailable").and_then(Value::as_bool) {
+        entry.unavailable = unavailable;
+    }
+    project_voice_states(s, None, v.get("voice_states").unwrap_or(&Value::Null));
+}
+
 fn guild_channel(s: &mut AccountSnapshot, guild_id: &str, v: &Value) {
     let Some(id) = field(v, "id") else { return };
     if !s.guilds.contains_key(guild_id)
@@ -2284,6 +2333,8 @@ impl AccountState {
             "THREAD_MEMBER_UPDATE" => thread_member_update(&mut s, &v),
             "STREAM_CREATE" => stream_lifecycle(&mut s, &v, true),
             "STREAM_DELETE" => stream_lifecycle(&mut s, &v, false),
+            "CALL_CREATE" | "CALL_UPDATE" => call_lifecycle(&mut s, &v, false),
+            "CALL_DELETE" => call_lifecycle(&mut s, &v, true),
             "CHANNEL_CREATE" | "CHANNEL_UPDATE" | "THREAD_CREATE" | "THREAD_UPDATE" => {
                 let guild = field(&v, "guild_id").or_else(|| {
                     let id = field(&v, "id")?;
@@ -2377,6 +2428,16 @@ impl AccountState {
             .read()
             .expect("account lock poisoned")
             .channel_streams(channel_id)
+    }
+    pub fn calls(&self) -> Vec<Call> {
+        self.inner.read().expect("account lock poisoned").calls()
+    }
+    pub fn call(&self, channel_id: &str) -> Option<Call> {
+        self.inner
+            .read()
+            .expect("account lock poisoned")
+            .call(channel_id)
+            .cloned()
     }
     /// Narrow read; list_received records supplied arrays, not permission completeness.
     pub fn guild_channel_listing(&self, guild_id: &str) -> Option<(Vec<GuildChannel>, bool)> {
@@ -4320,6 +4381,83 @@ mod channel_projection_tests {
         )
         .unwrap();
         assert_eq!(s.channel_streams("c").len(), 1);
+    }
+
+    #[test]
+    fn a_call_create_records_the_ringing_list_and_the_roster() {
+        let s = AccountState::default();
+        s.apply_ready(json!({"user":{"id":"me"},"private_channels":[
+            {"id":"dm","type":1,"recipients":[{"id":"7"}]}
+        ]}))
+        .unwrap();
+        s.apply_dispatch(
+            "CALL_CREATE",
+            json!({
+                "channel_id": "dm",
+                "ringing": ["7", "8"],
+                "voice_states": [
+                    {"user_id":"7","channel_id":"dm","session_id":"s7","self_video":true}
+                ]
+            }),
+        )
+        .unwrap();
+        let call = s.call("dm").unwrap();
+        assert_eq!(call.ringing, ["7", "8"]);
+        assert!(!call.unavailable);
+        // A private call has no guild, so the roster arrives only through this event.
+        let states = s.voice_states("dm");
+        assert_eq!(states.len(), 1);
+        assert_eq!(states[0].user_id, "7");
+        assert!(states[0].guild_id.is_none());
+        assert!(states[0].self_video);
+    }
+
+    #[test]
+    fn a_call_update_replaces_the_ringing_list_without_dropping_the_call() {
+        let s = AccountState::default();
+        s.apply_ready(json!({"user":{"id":"me"},"private_channels":[{"id":"dm","type":1}]}))
+            .unwrap();
+        s.apply_dispatch("CALL_CREATE", json!({"channel_id":"dm","ringing":["7"]}))
+            .unwrap();
+        s.apply_dispatch(
+            "CALL_UPDATE",
+            json!({"channel_id":"dm","ringing":[],"unavailable":true}),
+        )
+        .unwrap();
+        let call = s.call("dm").unwrap();
+        assert!(call.ringing.is_empty());
+        assert!(call.unavailable);
+        assert_eq!(s.calls().len(), 1);
+    }
+
+    #[test]
+    fn a_call_delete_ends_the_call_and_clears_its_roster() {
+        let s = AccountState::default();
+        s.apply_ready(json!({"user":{"id":"me"},"private_channels":[{"id":"dm","type":1}]}))
+            .unwrap();
+        s.apply_dispatch(
+            "CALL_CREATE",
+            json!({"channel_id":"dm","ringing":["7"],
+                   "voice_states":[{"user_id":"7","channel_id":"dm"}]}),
+        )
+        .unwrap();
+        assert_eq!(s.voice_states("dm").len(), 1);
+        s.apply_dispatch("CALL_DELETE", json!({"channel_id":"dm"}))
+            .unwrap();
+        assert!(s.call("dm").is_none());
+        assert!(s.calls().is_empty());
+        assert!(s.voice_states("dm").is_empty());
+    }
+
+    #[test]
+    fn a_call_without_a_channel_is_ignored() {
+        let s = AccountState::default();
+        s.apply_ready(json!({"user":{"id":"me"},"private_channels":[{"id":"dm","type":1}]}))
+            .unwrap();
+        s.apply_dispatch("CALL_CREATE", json!({"ringing":["7"]}))
+            .unwrap();
+        s.apply_dispatch("CALL_DELETE", json!({})).unwrap();
+        assert!(s.calls().is_empty());
     }
 
     #[test]

@@ -1669,3 +1669,7 @@
 "rail.folder.color.purple" = "Fioletowy";
 "rail.folder.color.teal" = "Morski";
 "rail.folder.color.grey" = "Szary";
+"sidebar.dm.callIncoming" = "Połączenie przychodzące";
+"sidebar.dm.callActive" = "Połączenie w toku";
+"sidebar.dm.callUnavailable" = "Połączenie niedostępne";
+"sidebar.dm.joinCall" = "Dołącz do połączenia";

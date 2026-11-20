@@ -248,6 +248,7 @@ struct DirectMessageList: View {
                     .accessibilityAddTraits(model.showingFriends ? .isSelected : [])
                     ForEach(model.acceptedPrivateChannels) { dm in
                         let selected = model.selectedChannelID == dm.id
+                        let call = model.dmCall(channel: dm.id)
                         Button { Task { await model.select(channel: dm.id) } } label: {
                             HStack(spacing: 8) {
                                 if dm.isGroup {
@@ -258,9 +259,10 @@ struct DirectMessageList: View {
                                 }
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(dm.displayName).font(.system(size: 13.5, weight: dm.hasUnread || selected ? .semibold : .regular)).lineLimit(1)
-                                    let subtitle = dm.isGroup
-                                        ? LocalizedString.string("sidebar.dm.memberCount", dm.recipients.count + 1)
-                                        : dm.recipients.first?.activities.first ?? dm.recipients.first?.status.label ?? ""
+                                    let subtitle = call.map(Self.callSubtitle)
+                                        ?? (dm.isGroup
+                                            ? LocalizedString.string("sidebar.dm.memberCount", dm.recipients.count + 1)
+                                            : dm.recipients.first?.activities.first ?? dm.recipients.first?.status.label ?? "")
                                     if !subtitle.isEmpty {
                                         Text(subtitle)
                                             .font(.system(size: 11)).foregroundStyle(.secondary)
@@ -268,12 +270,27 @@ struct DirectMessageList: View {
                                     }
                                 }
                                 Spacer(minLength: 4)
+                                if call != nil {
+                                    Image(systemName: "phone.fill")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(.green)
+                                        .accessibilityLabel(LocalizedString.string("sidebar.dm.callActive"))
+                                }
                                 if dm.mentionCount > 0 { MentionBadge(count: dm.mentionCount) }
                             }
                             .modifier(SidebarRowChrome(selected: selected, height: LayoutMetrics.sidebarRow))
                         }
                         .buttonStyle(.plain)
                         .accessibilityAddTraits(selected ? .isSelected : [])
+                        .contextMenu {
+                            if let call {
+                                Button(LocalizedString.string("sidebar.dm.joinCall"), systemImage: "phone.arrow.up.right") {
+                                    // A direct-message call has no guild, which the core reads as a DM leg.
+                                    model.voice.join(guild: 0, channel: dm.id, name: dm.displayName)
+                                }
+                                .disabled(call.unavailable)
+                            }
+                        }
                     }
                     if !model.messageRequests.isEmpty {
                         MessageRequestSection(expanded: $requestsExpanded)
@@ -282,6 +299,14 @@ struct DirectMessageList: View {
                 .padding(.horizontal, 8)
             }
         }
+    }
+
+    /// What the row says instead of a status line while a call is live. An unavailable call
+    /// is one Discord cannot describe, so it says so rather than pretending nobody is there.
+    static func callSubtitle(_ call: DiscordCall) -> String {
+        if call.unavailable { return LocalizedString.string("sidebar.dm.callUnavailable") }
+        if !call.ringing.isEmpty { return LocalizedString.string("sidebar.dm.callIncoming") }
+        return LocalizedString.string("sidebar.dm.callActive")
     }
 }
 

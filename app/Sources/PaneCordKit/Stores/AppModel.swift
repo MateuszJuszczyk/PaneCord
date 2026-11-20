@@ -92,6 +92,8 @@ public final class AppModel {
     /// The folder editor sheet, or nil when it is closed.
     public var folderEditor: GuildFolderEditorRequest?
     public private(set) var privateChannels: [PrivateChannel] = []
+    /// Live direct-message calls, ordered by channel id.
+    public private(set) var dmCalls: [DiscordCall] = []
     public private(set) var channelsByGuild: [Snowflake: [Channel]] = [:]
     /// Every voice region Discord offers, as last read.
     public private(set) var voiceRegions: [VoiceRegion] = []
@@ -786,6 +788,7 @@ public final class AppModel {
         await refreshRelationships()
         await refreshUserNotes()
         await refreshReadStates(ids: Set(privateChannels.map(\.id)))
+        await refreshDMCalls()
         let ids = Set(timelines.values.flatMap { $0.messages.map { $0.author.id } })
         let users = await service.knownUsers(ids: Array(ids))
         guard accountRefreshGeneration == generation else { return }
@@ -829,6 +832,17 @@ public final class AppModel {
             if let channels { privateChannels = channels; await refreshReadStates(ids: Set(channels.map(\.id))) }
             await refreshRelationships()
         }
+        await refreshDMCalls()
+    }
+
+    /// Reads the live direct-message calls. A private call has no guild, so its roster and
+    /// its ringing list arrive only through the call event.
+    public func refreshDMCalls() async {
+        dmCalls = await service.dmCalls()
+    }
+
+    public func dmCall(channel: Snowflake) -> DiscordCall? {
+        dmCalls.first { $0.channelID == channel }
     }
 
     public func refreshMembers() async {

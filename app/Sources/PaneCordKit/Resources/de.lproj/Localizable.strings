@@ -1672,3 +1672,7 @@
 "rail.folder.color.purple" = "Violett";
 "rail.folder.color.teal" = "Türkis";
 "rail.folder.color.grey" = "Grau";
+"sidebar.dm.callIncoming" = "Eingehender Anruf";
+"sidebar.dm.callActive" = "Anruf läuft";
+"sidebar.dm.callUnavailable" = "Anruf nicht verfügbar";
+"sidebar.dm.joinCall" = "Anruf beitreten";

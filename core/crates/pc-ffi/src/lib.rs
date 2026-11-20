@@ -1151,6 +1151,26 @@ fn project_stream(stream: &pc_account::Stream) -> StreamView {
         user_id: stream.user_id.as_deref().and_then(|id| id.parse().ok()),
     }
 }
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct CallView {
+    pub channel_id: u64,
+    /// Users Discord is ringing, in the order it named them.
+    pub ringing: Vec<u64>,
+    /// Discord reports a call it cannot describe, such as one in a channel this account may
+    /// no longer see.
+    pub unavailable: bool,
+}
+fn project_call(call: &pc_account::Call) -> Option<CallView> {
+    Some(CallView {
+        channel_id: call.channel_id.parse().ok()?,
+        ringing: call
+            .ringing
+            .iter()
+            .filter_map(|id| id.parse().ok())
+            .collect(),
+        unavailable: call.unavailable,
+    })
+}
 fn project_member_list(s: &pc_account::AccountSnapshot) -> Option<MemberListSnapshot> {
     let list = s.selected_member_list.as_ref()?;
     let guild_id = list.guild_id.parse().ok()?;
@@ -1584,13 +1604,14 @@ impl PaneClient {
     pub fn member_list(&self) -> Option<MemberListSnapshot> {
         project_member_list(&self.account.member_list_snapshot())
     }
-    /// Participants of one voice channel, ordered by user id.
+    /// Participants of one voice channel, ordered by user id. A guild of zero means a
+    /// direct-message call, whose participants carry no guild.
     pub fn voice_states(&self, guild: u64, channel: u64) -> Vec<VoiceStateView> {
-        let guild = guild.to_string();
+        let guild = (guild != 0).then(|| guild.to_string());
         self.account
             .voice_states(&channel.to_string())
             .iter()
-            .filter(|state| state.guild_id.as_deref() == Some(guild.as_str()))
+            .filter(|state| state.guild_id == guild)
             .filter_map(project_voice_state)
             .collect()
     }
@@ -1602,6 +1623,17 @@ impl PaneClient {
             .iter()
             .map(project_stream)
             .collect()
+    }
+    /// Live direct-message calls, ordered by channel id.
+    pub fn dm_calls(&self) -> Vec<CallView> {
+        self.account
+            .calls()
+            .iter()
+            .filter_map(project_call)
+            .collect()
+    }
+    pub fn dm_call(&self, channel: u64) -> Option<CallView> {
+        project_call(&self.account.call(&channel.to_string())?)
     }
     /// Request the complete guild member directory through gateway opcode 8.
     /// Chunks are merged into the account projection; `guild_members` reports
@@ -11001,6 +11033,51 @@ mod tests {
             )
             .unwrap();
         assert!(client.channel_streams(10).is_empty());
+    }
+    #[test]
+    fn dm_calls_project_the_ringing_list_and_a_guildless_roster() {
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            Arc::new(Http),
+            Arc::new(Ws),
+        );
+        client
+            .account
+            .apply_ready(serde_json::json!({"user":{"id":"1"},"private_channels":[
+                {"id":"20","type":1,"recipients":[{"id":"7"}]}
+            ]}))
+            .unwrap();
+        assert!(client.dm_calls().is_empty());
+        assert!(client.dm_call(20).is_none());
+        client
+            .account
+            .apply_dispatch(
+                "CALL_CREATE",
+                serde_json::json!({"channel_id":"20","ringing":["7"],
+                                   "voice_states":[{"user_id":"7","channel_id":"20"}]}),
+            )
+            .unwrap();
+        let calls = client.dm_calls();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].channel_id, 20);
+        assert_eq!(calls[0].ringing, [7]);
+        assert!(!calls[0].unavailable);
+        assert_eq!(client.dm_call(20).unwrap().channel_id, 20);
+        // A guild of zero selects the guild-less roster a private call has.
+        let roster = client.voice_states(0, 20);
+        assert_eq!(roster.len(), 1);
+        assert_eq!(roster[0].user_id, 7);
+        assert_eq!(roster[0].guild_id, None);
+        assert!(client.voice_states(1, 20).is_empty());
+        client
+            .account
+            .apply_dispatch("CALL_DELETE", serde_json::json!({"channel_id":"20"}))
+            .unwrap();
+        assert!(client.dm_calls().is_empty());
+        assert!(client.voice_states(0, 20).is_empty());
     }
     #[test]
     fn voice_states_project_the_speaking_flags() {

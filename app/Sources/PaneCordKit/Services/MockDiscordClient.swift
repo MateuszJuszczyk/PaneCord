@@ -656,6 +656,16 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
             .map { dmOverrides[$0.id] ?? $0 }
     }
 
+    /// Live direct-message calls, keyed by channel. A test seeds one to reach the banner.
+    private var dmCallOverrides: [Snowflake: DiscordCall] = [:]
+    func mockSetDMCall(_ call: DiscordCall?) {
+        guard let call else { return }
+        dmCallOverrides[call.channelID] = call
+    }
+    func mockClearDMCall(channel: Snowflake) { dmCallOverrides[channel] = nil }
+    public func dmCalls() async -> [DiscordCall] { dmCallOverrides.values.sorted { $0.channelID < $1.channelID } }
+    public func dmCall(channel: Snowflake) async -> DiscordCall? { dmCallOverrides[channel] }
+
     public func members(guild: Snowflake) async throws -> [Member] {
         try await delay()
         return (world.members[guild] ?? []).map {

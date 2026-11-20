@@ -796,6 +796,24 @@ public struct PrivateChannel: Identifiable, Hashable, Sendable {
     public var displayName: String { name ?? recipients.map(\.displayName).joined(separator: ", ") }
 }
 
+/// One live direct-message call. A guild voice channel is described by its voice states
+/// alone; a private call is announced by its own event, which is the only place the ringing
+/// list appears.
+public struct DiscordCall: Identifiable, Hashable, Sendable {
+    public var id: Snowflake { channelID }
+    public var channelID: Snowflake
+    /// Users Discord is ringing, in the order it named them.
+    public var ringing: [Snowflake]
+    /// Discord reports a call it cannot describe, such as one in a channel this account may
+    /// no longer see.
+    public var unavailable: Bool
+    public init(channelID: Snowflake, ringing: [Snowflake] = [], unavailable: Bool = false) {
+        self.channelID = channelID; self.ringing = ringing; self.unavailable = unavailable
+    }
+    /// Whether this account is one of the users being rung.
+    public func isRinging(_ user: Snowflake) -> Bool { ringing.contains(user) }
+}
+
 /// A bounded incoming-message notification from the core.
 public struct IncomingNotification: Hashable, Sendable {
     public var channel: Snowflake

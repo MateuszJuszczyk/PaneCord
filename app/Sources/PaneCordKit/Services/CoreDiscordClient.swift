@@ -356,6 +356,11 @@ public actor CoreDiscordClient: DiscordClientService {
                       expiresAt: value.expiresAt.flatMap(Self.isoDate))
     }
     public func privateChannels() async throws -> [PrivateChannel] { Self.privateChannels(client.projectedPrivateChannels()) }
+    public func dmCalls() async -> [DiscordCall] { client.dmCalls().map(Self.call) }
+    public func dmCall(channel: Snowflake) async -> DiscordCall? { client.dmCall(channel: channel).map(Self.call) }
+    nonisolated static func call(_ view: CallView) -> DiscordCall {
+        DiscordCall(channelID: view.channelId, ringing: view.ringing, unavailable: view.unavailable)
+    }
     nonisolated static func notificationSettings(_ value: ChannelNotificationSettingsView) -> ChannelNotificationSettings {
         ChannelNotificationSettings(known: value.known, messageNotifications: value.messageNotifications, muted: value.muted,
                                     muteWindow: value.muteConfig.map { ChannelMuteWindow(selectedTimeWindow: $0.selectedTimeWindow, endTime: $0.endTime.flatMap(Self.isoDate)) },
