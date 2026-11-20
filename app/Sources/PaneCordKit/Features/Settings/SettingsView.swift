@@ -10,6 +10,7 @@ public struct SettingsView: View {
             Tab(LocalizedString.string("settings.tab.appearance"), systemImage: "paintpalette") { AppearancePane() }
             Tab(LocalizedString.string("settings.tab.notifications"), systemImage: "bell") { NotificationsPane() }
             Tab(LocalizedString.string("settings.tab.voiceVideo"), systemImage: "waveform") { VoiceVideoPane() }
+            Tab(LocalizedString.string("settings.tab.language"), systemImage: "globe") { LanguagePane() }
             Tab(LocalizedString.string("settings.tab.about"), systemImage: "info.circle") { AboutPane() }
         }
         .frame(width: 560)

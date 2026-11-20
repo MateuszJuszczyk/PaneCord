@@ -21,6 +21,9 @@ struct PaneCordApp: App {
         return enabled ? AppModel(service: MockDiscordClient(), persistsAppearance: false) : nil
     }()
     private var activeModel: AppModel? { mockModel ?? session.model }
+    /// The interface language. Every string is resolved while a body is evaluated, so a
+    /// switch has to rebuild the tree rather than wait for the next redraw.
+    @State private var localization = LocalizationStore.shared
     var body: some Scene {
         WindowGroup("PaneCord") {
             Group {
@@ -61,6 +64,7 @@ struct PaneCordApp: App {
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
                 if mockModel == nil { session.stop() }
             }
+            .id(localization.language)
         }
         .defaultSize(width: 1320, height: 820)
         .windowToolbarStyle(.unified)
@@ -79,8 +83,11 @@ struct PaneCordApp: App {
             }
         }
         Settings {
-            if let model = activeModel { SettingsView().environment(model) }
-            else { Text("Zaloguj się, aby otworzyć ustawienia.").padding(32) }
+            if let model = activeModel {
+                SettingsView().environment(model).id(localization.language)
+            } else {
+                Text("Zaloguj się, aby otworzyć ustawienia.").padding(32)
+            }
         }
     }
 }

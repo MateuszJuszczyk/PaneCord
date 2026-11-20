@@ -1,0 +1,90 @@
+import Foundation
+import Testing
+@testable import PaneCordKit
+
+/// The interface language is a local preference, so it is checked against a scratch
+/// defaults domain rather than the one the app runs on.
+@MainActor
+@Suite("Interface language")
+struct LocalizationStoreTests {
+    /// A defaults domain of its own, so a test cannot leave a language behind for the next
+    /// one or for the app.
+    private func scratch() -> UserDefaults {
+        let name = "PaneCordTests.language.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defaults.removePersistentDomain(forName: name)
+        return defaults
+    }
+
+    @Test func aFreshInstallFollowsTheSystem() {
+        let store = LocalizationStore(defaults: scratch())
+        #expect(store.language == nil)
+    }
+
+    @Test func aChosenLanguageIsStoredAndReadBack() {
+        let defaults = scratch()
+        let store = LocalizationStore(defaults: defaults)
+        store.setLanguage("pl", defaults: defaults)
+        #expect(store.language == "pl")
+        #expect(defaults.string(forKey: LocalizedString.languageDefaultsKey) == "pl")
+        // A relaunch reads the same choice.
+        #expect(LocalizationStore(defaults: defaults).language == "pl")
+    }
+
+    @Test func followingTheSystemAgainClearsTheStoredChoice() {
+        let defaults = scratch()
+        let store = LocalizationStore(defaults: defaults)
+        store.setLanguage("de", defaults: defaults)
+        store.setLanguage(nil, defaults: defaults)
+        #expect(store.language == nil)
+        #expect(defaults.string(forKey: LocalizedString.languageDefaultsKey) == nil)
+    }
+
+    @Test func anUnsupportedLanguageIsIgnoredRatherThanStored() {
+        let defaults = scratch()
+        let store = LocalizationStore(defaults: defaults)
+        store.setLanguage("fr", defaults: defaults)
+        #expect(store.language == nil)
+        #expect(defaults.string(forKey: LocalizedString.languageDefaultsKey) == nil)
+    }
+
+    @Test func aStoredLanguageTheAppNoLongerShipsIsDropped() {
+        let defaults = scratch()
+        defaults.set("fr", forKey: LocalizedString.languageDefaultsKey)
+        #expect(LocalizationStore(defaults: defaults).language == nil)
+    }
+
+    @Test func everyShippedLanguageHasACatalogAndADistinctName() {
+        #expect(LocalizationStore.supported.map(\.code) == ["en", "pl", "de"])
+        #expect(Set(LocalizationStore.supported.map(\.name)).count == 3)
+        for language in LocalizationStore.supported {
+            #expect(LocalizedString.bundle.path(forResource: language.code, ofType: "lproj") != nil,
+                    "\(language.code) has no catalog")
+            #expect(LocalizationStore.isSupported(language.code))
+            #expect(LocalizationStore.name(of: language.code) == language.name)
+        }
+        #expect(!LocalizationStore.isSupported("fr"))
+        #expect(LocalizationStore.name(of: "fr") == "fr")
+    }
+
+    @Test func aKeyResolvesInTheLanguageAskedFor() {
+        // The same key, three catalogs, three different strings.
+        let english = LocalizedString.string("settings.tab.language", language: "en")
+        let polish = LocalizedString.string("settings.tab.language", language: "pl")
+        let german = LocalizedString.string("settings.tab.language", language: "de")
+        #expect(english == "Language")
+        #expect(polish == "Język")
+        #expect(german == "Sprache")
+        #expect(Set([english, polish, german]).count == 3)
+    }
+
+    @Test func anUnknownKeyComesBackAsItself() {
+        #expect(LocalizedString.string("no.such.key", language: "pl") == "no.such.key")
+    }
+
+    @Test func aLanguageWithNoCatalogFallsBackToTheSource() {
+        // "fr" ships nothing, so the English source catalog answers.
+        #expect(LocalizedString.string("settings.tab.language", language: "fr")
+                == LocalizedString.string("settings.tab.language", language: "en"))
+    }
+}

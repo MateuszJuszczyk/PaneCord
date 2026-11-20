@@ -11,6 +11,11 @@
 "settings.tab.appearance" = "Darstellung";
 "settings.tab.notifications" = "Benachrichtigungen";
 "settings.tab.voiceVideo" = "Sprache & Video";
+"settings.tab.language" = "Sprache";
+"settings.language.section" = "Sprache der Oberfläche";
+"settings.language.picker" = "Sprache";
+"settings.language.system" = "Systemstandard";
+"settings.language.note" = "Dies ändert nur die Oberfläche der App. Die Sprache, die Discord für seine Meldungen verwendet, wird in Mein Konto eingestellt.";
 "settings.tab.about" = "Über";
 
 /* Notifications pane */
