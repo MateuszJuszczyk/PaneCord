@@ -656,6 +656,20 @@ pub struct LegacyProfileEffect {
     #[serde(default)]
     pub expires_at: Option<u64>,
 }
+/// One channel that follows an announcement channel, as `GET /channels/{id}/followers` returns
+/// it. The response is a list of webhooks, so the webhook id is what undoes the follow.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize)]
+pub struct ChannelFollower {
+    /// The webhook that republishes into the follower channel.
+    pub id: pc_model::Snowflake,
+    /// The channel the announcement is republished into.
+    #[serde(default)]
+    pub channel_id: Option<pc_model::Snowflake>,
+    #[serde(default)]
+    pub guild_id: Option<pc_model::Snowflake>,
+    #[serde(default)]
+    pub name: Option<String>,
+}
 /// One catalog product, as `GET /collectibles-products/{sku}` returns it. Items are kept as raw
 /// values because a product bundles several variants and only one of them is the effect.
 #[derive(Debug, Clone, Default, serde::Deserialize)]
@@ -3989,6 +4003,27 @@ impl HttpClient {
             "POST",
             format!("/channels/{channel}/followers"),
             Some(body.to_string().into_bytes()),
+        )
+        .await
+    }
+
+    /// Every channel that follows this announcement channel. Each entry names the webhook that
+    /// republishes into it, so the follow can be undone.
+    pub async fn channel_followers(&self, channel: u64) -> Result<Vec<ChannelFollower>, Error> {
+        validate_id(channel)?;
+        self.request("GET", format!("/channels/{channel}/followers"), None)
+            .await
+    }
+
+    /// Stop one channel from following this announcement channel. `webhook` is the follower's
+    /// webhook id, as `channel_followers` reports it.
+    pub async fn unfollow_channel(&self, channel: u64, webhook: u64) -> Result<(), Error> {
+        validate_id(channel)?;
+        validate_id(webhook)?;
+        self.request(
+            "DELETE",
+            format!("/channels/{channel}/followers/{webhook}"),
+            None,
         )
         .await
     }
@@ -9887,6 +9922,63 @@ mod protection_tests {
         }
     }
 
+    #[tokio::test]
+    async fn followers_are_listed_and_a_follow_can_be_undone() {
+        // A zero id never reaches the transport.
+        let (bare, bare_fake) = client(vec![]);
+        assert!(matches!(
+            bare.channel_followers(0).await.unwrap_err(),
+            Error::InvalidId
+        ));
+        assert!(matches!(
+            bare.unfollow_channel(10, 0).await.unwrap_err(),
+            Error::InvalidId
+        ));
+        assert!(matches!(
+            bare.unfollow_channel(0, 40).await.unwrap_err(),
+            Error::InvalidId
+        ));
+        assert!(bare_fake.requests.lock().unwrap().is_empty());
+        let (client, fake) = client(vec![
+            response(
+                200,
+                json!([
+                    {"id": "40", "channel_id": "11", "guild_id": "5", "name": "news"},
+                    {"id": "41", "channel_id": "12", "guild_id": "5"},
+                    {"id": "42"}
+                ]),
+                &[],
+            ),
+            response(204, json!(null), &[]),
+        ]);
+        let followers = client.channel_followers(10).await.unwrap();
+        assert_eq!(followers.len(), 3);
+        assert_eq!(followers[0].id.0, 40);
+        assert_eq!(followers[0].channel_id.map(|id| id.0), Some(11));
+        assert_eq!(followers[0].guild_id.map(|id| id.0), Some(5));
+        assert_eq!(followers[0].name.as_deref(), Some("news"));
+        // A follower that omits its target channel is still a follower, so it can be undone.
+        assert_eq!(followers[1].channel_id.map(|id| id.0), Some(12));
+        assert_eq!(followers[1].name, None);
+        assert_eq!(followers[2].channel_id, None);
+        client.unfollow_channel(10, 40).await.unwrap();
+        {
+            let requests = fake.requests.lock().unwrap();
+            assert_eq!(requests.len(), 2);
+            assert_eq!(requests[0].1.method, "GET");
+            assert_eq!(
+                requests[0].1.url,
+                "https://discord.com/api/v9/channels/10/followers"
+            );
+            assert!(requests[0].1.body.is_none());
+            assert_eq!(requests[1].1.method, "DELETE");
+            assert_eq!(
+                requests[1].1.url,
+                "https://discord.com/api/v9/channels/10/followers/40"
+            );
+            assert!(requests[1].1.body.is_none());
+        }
+    }
     #[tokio::test]
     async fn crosspost_and_follow_use_expected_routes() {
         let message = json!({"id":"30","channel_id":"10","author":{"id":"2"},"timestamp":"2026-01-01T00:00:00Z","content":"news","flags":1});

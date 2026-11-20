@@ -1627,3 +1627,18 @@
 "signIn.failure.network" = "Discord war nicht erreichbar. Prüfe die Verbindung und versuche es erneut.";
 "signIn.failure.rejected" = "Discord hat die Anmeldung mit HTTP %lld beantwortet.";
 "signIn.failure.protocol" = "Discord hat eine Anmeldeantwort geschickt, die diese App nicht versteht.";
+
+// MARK: Announcement followers
+"announcement.follow.title" = "#%@ folgen";
+"announcement.follow.cancel" = "Abbrechen";
+"announcement.follow.detail" = "Veröffentlichte Nachrichten werden in den gewählten Kanal gepostet.";
+"announcement.follow.noTargetsTitle" = "Keine Textkanäle";
+"announcement.follow.noTargetsDetail" = "Dieser Server hat keinen anderen Textkanal zum Folgen.";
+"announcement.follow.targetLabel" = "Posten in";
+"announcement.follow.chooseTarget" = "Kanal wählen";
+"announcement.follow.confirm" = "Folgen";
+"announcement.follow.failed" = "Diesem Kanal konnte nicht gefolgt werden. Versuche es erneut.";
+"announcement.followers.section" = "Gefolgt von";
+"announcement.followers.empty" = "Noch kein Kanal folgt diesem.";
+"announcement.followers.remove" = "Entfernen";
+"announcement.followers.removeFor" = "Nicht mehr von %@ folgen";

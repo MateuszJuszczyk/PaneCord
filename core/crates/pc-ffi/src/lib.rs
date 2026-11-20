@@ -2513,6 +2513,39 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// Every channel that follows this announcement channel.
+    pub async fn channel_followers(
+        &self,
+        channel: u64,
+    ) -> Result<Vec<ChannelFollowerView>, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.channel_followers(channel)
+                .await
+                .map(|followers| {
+                    followers
+                        .into_iter()
+                        .map(project_channel_follower)
+                        .collect()
+                })
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Stop one channel from following this announcement channel.
+    pub async fn unfollow_channel(&self, channel: u64, webhook: u64) -> Result<(), CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.unfollow_channel(channel, webhook)
+                .await
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     /// Resolve an invite without joining.
     pub async fn invite_preview(&self, code: String) -> Result<InvitePreview, CoreError> {
         let rest = self.rest_client()?;
@@ -6130,6 +6163,26 @@ pub(crate) fn project_followed_channel(value: pc_model::FollowedChannel) -> Foll
     FollowedChannelView {
         channel_id: value.channel_id.0,
         webhook_id: value.webhook_id.0,
+    }
+}
+/// One channel that follows an announcement channel. The webhook id is what undoes the follow.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ChannelFollowerView {
+    /// The webhook that republishes into the follower channel.
+    pub webhook_id: u64,
+    /// The channel the announcement is republished into, or 0 when the payload omits it.
+    pub channel_id: u64,
+    /// The guild the follower channel belongs to, or 0 when the payload omits it.
+    pub guild_id: u64,
+    /// The webhook name, or nil when the payload omits it.
+    pub name: Option<String>,
+}
+pub(crate) fn project_channel_follower(value: pc_http::ChannelFollower) -> ChannelFollowerView {
+    ChannelFollowerView {
+        webhook_id: value.id.0,
+        channel_id: value.channel_id.map_or(0, |id| id.0),
+        guild_id: value.guild_id.map_or(0, |id| id.0),
+        name: value.name,
     }
 }
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -10934,7 +10987,12 @@ mod tests {
     #[async_trait::async_trait]
     impl HttpTransport for AnnouncementHttp {
         async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
-            let body = if request.url.ends_with("/followers") {
+            let body = if request.method == "DELETE" {
+                String::new()
+            } else if request.method == "GET" && request.url.ends_with("/followers") {
+                r#"[{"id":"40","channel_id":"11","guild_id":"5","name":"news"},{"id":"41"}]"#
+                    .to_string()
+            } else if request.url.ends_with("/followers") {
                 r#"{"channel_id":"10","webhook_id":"40"}"#.to_string()
             } else {
                 r#"{"id":"30","channel_id":"10","author":{"id":"2","username":"news"},"content":"news","timestamp":"2026-01-01T00:00:00Z","flags":1}"#.to_string()
@@ -10964,6 +11022,56 @@ mod tests {
             "fixture-token".into(),
         )));
         (client, http)
+    }
+    #[tokio::test]
+    async fn followers_are_listed_and_a_follow_can_be_undone() {
+        let (client, http) = announcement_client();
+        let followers = client.channel_followers(10).await.unwrap();
+        assert_eq!(followers.len(), 2);
+        assert_eq!(
+            followers[0],
+            ChannelFollowerView {
+                webhook_id: 40,
+                channel_id: 11,
+                guild_id: 5,
+                name: Some("news".into())
+            }
+        );
+        // A follower that omits its target channel and guild reports 0 rather than a guess.
+        assert_eq!(
+            followers[1],
+            ChannelFollowerView {
+                webhook_id: 41,
+                channel_id: 0,
+                guild_id: 0,
+                name: None
+            }
+        );
+        client.unfollow_channel(10, 40).await.unwrap();
+        {
+            let requests = http.requests.lock().unwrap();
+            assert_eq!(requests.len(), 2);
+            assert_eq!(requests[0].method, "GET");
+            assert_eq!(
+                requests[0].url,
+                "https://discord.com/api/v9/channels/10/followers"
+            );
+            assert!(requests[0].body.is_none());
+            assert_eq!(requests[1].method, "DELETE");
+            assert_eq!(
+                requests[1].url,
+                "https://discord.com/api/v9/channels/10/followers/40"
+            );
+            assert!(requests[1].body.is_none());
+        }
+        assert!(matches!(
+            client.channel_followers(0).await,
+            Err(CoreError::InvalidState { .. })
+        ));
+        assert!(matches!(
+            client.unfollow_channel(10, 0).await,
+            Err(CoreError::InvalidState { .. })
+        ));
     }
     #[tokio::test]
     async fn crosspost_and_follow_use_expected_routes_and_project_views() {

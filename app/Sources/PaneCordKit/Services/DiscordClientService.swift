@@ -101,6 +101,10 @@ public protocol DiscordClientService: Sendable {
     func crosspostMessage(channel: Snowflake, message: Snowflake) async throws -> Message
     /// Follow one announcement channel into a target channel.
     func followAnnouncementChannel(channel: Snowflake, webhookChannel: Snowflake) async throws -> FollowedChannel
+    /// Every channel that follows this announcement channel.
+    func channelFollowers(channel: Snowflake) async throws -> [ChannelFollower]
+    /// Stop one channel from following this announcement channel.
+    func unfollowChannel(channel: Snowflake, webhook: Snowflake) async throws
     func userProfile(user: Snowflake, guild: Snowflake?) async throws -> UserProfile
     /// The catalog artwork for one profile effect, or nil when the catalog has no usable effect.
     func profileEffect(sku: Snowflake) async throws -> ProfileEffect?
@@ -589,6 +593,8 @@ public extension DiscordClientService {
     func forwardMessage(_ message: Message, to channel: Snowflake) async throws -> Message { throw MessageSearchError.notImplemented }
     func crosspostMessage(channel: Snowflake, message: Snowflake) async throws -> Message { throw MessageSearchError.notImplemented }
     func followAnnouncementChannel(channel: Snowflake, webhookChannel: Snowflake) async throws -> FollowedChannel { throw MessageSearchError.notImplemented }
+    func channelFollowers(channel: Snowflake) async throws -> [ChannelFollower] { [] }
+    func unfollowChannel(channel: Snowflake, webhook: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func userProfile(user: Snowflake, guild: Snowflake?) async throws -> UserProfile { throw MessageSearchError.notImplemented }
     func profileEffect(sku: Snowflake) async throws -> ProfileEffect? { nil }
     func profileFrame(sku: Snowflake) async throws -> ProfileFrame? { nil }

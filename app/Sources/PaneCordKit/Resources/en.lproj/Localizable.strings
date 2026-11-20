@@ -1627,3 +1627,18 @@
 "signIn.failure.network" = "Could not reach Discord. Check your connection and try again.";
 "signIn.failure.rejected" = "Discord answered sign-in with HTTP %lld.";
 "signIn.failure.protocol" = "Discord sent a sign-in response this app does not understand.";
+
+// MARK: Announcement followers
+"announcement.follow.title" = "Follow #%@";
+"announcement.follow.cancel" = "Cancel";
+"announcement.follow.detail" = "Published messages are posted into the channel you pick.";
+"announcement.follow.noTargetsTitle" = "No text channels";
+"announcement.follow.noTargetsDetail" = "This server has no other text channel to follow into.";
+"announcement.follow.targetLabel" = "Post into";
+"announcement.follow.chooseTarget" = "Choose a channel";
+"announcement.follow.confirm" = "Follow";
+"announcement.follow.failed" = "Could not follow this channel. Try again.";
+"announcement.followers.section" = "Followed by";
+"announcement.followers.empty" = "No channel follows this one yet.";
+"announcement.followers.remove" = "Remove";
+"announcement.followers.removeFor" = "Stop following from %@";

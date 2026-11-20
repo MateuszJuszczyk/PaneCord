@@ -45,6 +45,8 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     private var pinnedIDs: [Snowflake: Set<Snowflake>] = [:]
     /// Announcement channels followed into a target channel, keyed by source channel.
     private var followedChannels: [Snowflake: FollowedChannel] = [:]
+    /// The channels following each announcement channel, keyed by the announcement channel.
+    private var followers: [Snowflake: [ChannelFollower]] = [:]
     private var sendSequence: UInt64 = 0
     private var friendOverrides: [Snowflake: UInt64] = [:]
     /// Private notes the account keeps about other users, layered over the seeded set.
@@ -864,10 +866,33 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         let followed = FollowedChannel(channelID: channel,
                                        webhookID: SnowflakeCodec.make(date: now, sequence: 900_000 + UInt64(followedChannels.count)))
         followedChannels[channel] = followed
+        followers[channel, default: []].append(
+            ChannelFollower(webhookID: followed.webhookID, channelID: webhookChannel))
         return followed
     }
     /// The follow the mock recorded for one announcement channel, if any.
     func mockFollowedChannel(_ channel: Snowflake) -> FollowedChannel? { followedChannels[channel] }
+    /// Every channel following one announcement channel, in the order they were followed.
+    public func channelFollowers(channel: Snowflake) async throws -> [ChannelFollower] {
+        try await delay()
+        guard channel != 0 else { throw DiscordServiceError.unknownChannel }
+        return followers[channel] ?? []
+    }
+    /// Stop one channel from following. The webhook must be one this mock handed out.
+    public func unfollowChannel(channel: Snowflake, webhook: Snowflake) async throws {
+        try await delay()
+        guard channel != 0, webhook != 0 else { throw DiscordServiceError.unknownChannel }
+        guard var list = followers[channel], list.contains(where: { $0.webhookID == webhook }) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        list.removeAll { $0.webhookID == webhook }
+        followers[channel] = list
+        if followedChannels[channel]?.webhookID == webhook { followedChannels[channel] = nil }
+    }
+    /// Seeds one follower of an announcement channel, as if another channel had followed it.
+    func seedFollower(_ follower: ChannelFollower, of channel: Snowflake) {
+        followers[channel, default: []].append(follower)
+    }
     public func userProfile(user: Snowflake, guild: Snowflake?) async throws -> UserProfile {
         try await delay()
         let known = ([world.me] + world.users + world.dms.flatMap(\.recipients)).first { $0.id == user }

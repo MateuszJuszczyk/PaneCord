@@ -1624,3 +1624,18 @@
 "signIn.failure.network" = "Nie udało się połączyć z Discordem. Sprawdź połączenie i spróbuj ponownie.";
 "signIn.failure.rejected" = "Discord odpowiedział na logowanie kodem HTTP %lld.";
 "signIn.failure.protocol" = "Discord przysłał odpowiedź logowania, której ta aplikacja nie rozumie.";
+
+// MARK: Announcement followers
+"announcement.follow.title" = "Obserwuj #%@";
+"announcement.follow.cancel" = "Anuluj";
+"announcement.follow.detail" = "Opublikowane wiadomości trafiają do wybranego kanału.";
+"announcement.follow.noTargetsTitle" = "Brak kanałów tekstowych";
+"announcement.follow.noTargetsDetail" = "Ten serwer nie ma innego kanału tekstowego, do którego można obserwować.";
+"announcement.follow.targetLabel" = "Publikuj do";
+"announcement.follow.chooseTarget" = "Wybierz kanał";
+"announcement.follow.confirm" = "Obserwuj";
+"announcement.follow.failed" = "Nie udało się obserwować tego kanału. Spróbuj ponownie.";
+"announcement.followers.section" = "Obserwowany przez";
+"announcement.followers.empty" = "Żaden kanał jeszcze tego nie obserwuje.";
+"announcement.followers.remove" = "Usuń";
+"announcement.followers.removeFor" = "Przestań obserwować z %@";

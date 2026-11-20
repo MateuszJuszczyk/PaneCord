@@ -112,6 +112,14 @@ public final class AppModel {
     public private(set) var pinError: String?
     /// Announcement channels followed into a target channel, keyed by source channel.
     public private(set) var followedChannels: [Snowflake: FollowedChannel] = [:]
+    /// The channels following each announcement channel, filled on demand.
+    public private(set) var channelFollowers: [Snowflake: [ChannelFollower]] = [:]
+    /// The last follower-list failure, cleared by the next success.
+    public private(set) var channelFollowersError: String?
+    /// True while a follower list is in flight, so the sheet cannot ask twice.
+    public private(set) var isLoadingChannelFollowers = false
+    /// The webhook ids whose unfollow is in flight, so a row cannot be removed twice.
+    public private(set) var unfollowingWebhooks: Set<Snowflake> = []
     /// The last crosspost or follow failure, cleared by the next success.
     public private(set) var announcementError: String?
     /// AutoModeration rules per guild, as last read or confirmed by a mutation.
@@ -2522,6 +2530,10 @@ public final class AppModel {
         pinnedMessageIDs = [:]
         pinError = nil
         followedChannels = [:]
+        channelFollowers = [:]
+        channelFollowersError = nil
+        isLoadingChannelFollowers = false
+        unfollowingWebhooks = []
         profileEffectsBySKU = [:]
         profileFramesBySKU = [:]
         announcementError = nil
@@ -3129,6 +3141,38 @@ public final class AppModel {
             return true
         } catch {
             announcementError = ServiceErrorMessage.text(error)
+            return false
+        }
+    }
+
+    /// Every channel that follows this announcement channel. A failure keeps the previous list
+    /// rather than blanking it, so a transient error does not look like "nobody follows this".
+    public func loadChannelFollowers(_ channel: Snowflake) async {
+        guard channel != 0, !isLoadingChannelFollowers else { return }
+        isLoadingChannelFollowers = true
+        channelFollowersError = nil
+        do {
+            channelFollowers[channel] = try await service.channelFollowers(channel: channel)
+        } catch {
+            channelFollowersError = ServiceErrorMessage.text(error)
+        }
+        isLoadingChannelFollowers = false
+    }
+
+    /// Stop one channel from following this announcement channel. The row is removed only after
+    /// the server accepts, so a refused unfollow leaves the list truthful.
+    @discardableResult
+    public func unfollowChannel(_ channel: Snowflake, webhook: Snowflake) async -> Bool {
+        guard channel != 0, webhook != 0, !unfollowingWebhooks.contains(webhook) else { return false }
+        unfollowingWebhooks.insert(webhook)
+        defer { unfollowingWebhooks.remove(webhook) }
+        do {
+            try await service.unfollowChannel(channel: channel, webhook: webhook)
+            channelFollowers[channel]?.removeAll { $0.webhookID == webhook }
+            channelFollowersError = nil
+            return true
+        } catch {
+            channelFollowersError = ServiceErrorMessage.text(error)
             return false
         }
     }

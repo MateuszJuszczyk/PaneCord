@@ -591,6 +591,25 @@ public struct FollowedChannel: Identifiable, Hashable, Sendable {
     }
 }
 
+/// One channel that follows an announcement channel. The webhook id is what undoes the follow.
+public struct ChannelFollower: Identifiable, Hashable, Sendable {
+    public var id: Snowflake { webhookID }
+    /// The webhook that republishes into the follower channel.
+    public var webhookID: Snowflake
+    /// The channel the announcement is republished into, or nil when the payload omits it.
+    public var channelID: Snowflake?
+    /// The guild the follower channel belongs to, or nil when the payload omits it.
+    public var guildID: Snowflake?
+    /// The webhook name, or nil when the payload omits it.
+    public var name: String?
+
+    public init(webhookID: Snowflake, channelID: Snowflake? = nil, guildID: Snowflake? = nil,
+                name: String? = nil) {
+        self.webhookID = webhookID; self.channelID = channelID
+        self.guildID = guildID; self.name = name
+    }
+}
+
 /// DM or group DM.
 public struct PrivateChannel: Identifiable, Hashable, Sendable {
     public let id: Snowflake

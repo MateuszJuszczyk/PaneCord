@@ -831,6 +831,22 @@ extension CoreDiscordClient {
         guard !layers.isEmpty else { return nil }
         return ProfileEffect(sku: value.sku, layers: layers)
     }
+    public func channelFollowers(channel: Snowflake) async throws -> [ChannelFollower] {
+        guard channel != 0 else { return [] }
+        return try await client.channelFollowers(channel: channel).map(Self.channelFollower)
+    }
+    /// A follower that omits its target channel is still a follower, so it is kept: the webhook
+    /// id alone is enough to undo the follow.
+    nonisolated static func channelFollower(_ value: ChannelFollowerView) -> ChannelFollower {
+        ChannelFollower(webhookID: value.webhookId,
+                        channelID: value.channelId == 0 ? nil : value.channelId,
+                        guildID: value.guildId == 0 ? nil : value.guildId,
+                        name: value.name)
+    }
+    public func unfollowChannel(channel: Snowflake, webhook: Snowflake) async throws {
+        guard channel != 0, webhook != 0 else { throw DiscordServiceError.unknownChannel }
+        try await client.unfollowChannel(channel: channel, webhook: webhook)
+    }
     public func profileFrame(sku: Snowflake) async throws -> ProfileFrame? {
         guard sku != 0 else { return nil }
         return Self.profileFrame(try await client.profileFrame(sku: sku))
