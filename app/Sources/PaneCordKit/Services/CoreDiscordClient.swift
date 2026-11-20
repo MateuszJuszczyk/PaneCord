@@ -1117,6 +1117,16 @@ extension CoreDiscordClient {
         return Self.voiceParticipants(client.voiceStates(guild: guild, channel: channel),
                                       streams: client.channelStreams(channel: channel))
     }
+    public func sendVoiceChannelEffect(channel: Snowflake, emojiID: Snowflake?, emojiName: String?, animationID: UInt32) async throws {
+        try await client.sendVoiceChannelEffect(channel: channel, emojiId: emojiID,
+                                                emojiName: emojiName, animationId: animationID)
+    }
+    nonisolated static func voiceChannelEffect(_ view: VoiceChannelEffectView) -> VoiceChannelEffect {
+        VoiceChannelEffect(channelID: view.channel, userID: view.user,
+                           emojiID: view.emojiId, emojiName: view.emojiName,
+                           animationType: view.animationType, animationID: view.animationId,
+                           soundID: view.soundId, soundVolume: view.soundVolume)
+    }
     public func threadRoster(thread: Snowflake) async -> ThreadRoster? {
         guard thread != 0, let view = client.threadRoster(thread: thread) else { return nil }
         return ThreadRoster(threadID: view.threadId,

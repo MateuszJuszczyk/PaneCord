@@ -1721,6 +1721,8 @@
 "sidebar.dm.callIncoming" = "Połączenie przychodzące";
 "sidebar.dm.callActive" = "Połączenie w toku";
 "sidebar.dm.callUnavailable" = "Połączenie niedostępne";
+"voice.effect.send" = "Wyślij wybuch emoji";
+"voice.effect.sentBy" = "%@ wysłał %@";
 "call.answer" = "Odbierz";
 "call.decline" = "Odrzuć";
 "call.incomingFrom" = "Połączenie przychodzące od %@";

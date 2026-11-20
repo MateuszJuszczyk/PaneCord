@@ -344,6 +344,20 @@ pub struct NotificationView {
     pub is_dm: bool,
 }
 
+/// One emoji burst somebody sent into a voice channel. A burst is drawn once and never
+/// stored, so this record only ever travels inside a change.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct VoiceChannelEffectView {
+    pub channel: u64,
+    pub user: u64,
+    pub emoji_id: Option<u64>,
+    pub emoji_name: Option<String>,
+    pub animation_type: u8,
+    pub animation_id: u32,
+    pub sound_id: Option<u64>,
+    pub sound_volume: Option<f64>,
+}
+
 #[derive(Clone, Debug, PartialEq, uniffi::Enum)]
 pub enum Change {
     Reset,
@@ -382,6 +396,11 @@ pub enum Change {
     /// A direct-message call started, changed or ended. A private call has no guild, so
     /// nothing else in the batch would tell a listener to re-read it.
     CallsChanged,
+    /// Somebody sent an emoji burst into a voice channel. The burst is drawn once, so the
+    /// change carries it rather than pointing at stored state.
+    VoiceChannelEffect {
+        effect: VoiceChannelEffectView,
+    },
     Badges {
         entries: Vec<Badge>,
     },
@@ -1473,6 +1492,10 @@ impl PaneClient {
                             {
                                 hub.push(pc_store::Change::Notification { event });
                             }
+                            // A burst is drawn once and never stored, so it rides the change.
+                            if let Some(effect) = voice_channel_effect(kind, &payload.d) {
+                                hub.push(pc_store::Change::VoiceChannelEffect { effect });
+                            }
                             let changed_guild = channel_change_guild(&account, kind, &payload.d);
                             let narrow = account_delta(&account, kind, &payload.d);
                             let applied = account.apply_dispatch(kind, payload.d.clone()).is_ok();
@@ -1552,7 +1575,7 @@ impl PaneClient {
                                     .d
                                     .get("guild_id")
                                     .is_none_or(serde_json::Value::is_null))
-                                || !matches!(kind, "MESSAGE_CREATE" | "MESSAGE_UPDATE" | "MESSAGE_DELETE" | "MESSAGE_DELETE_BULK" | "MESSAGE_REACTION_ADD" | "MESSAGE_REACTION_REMOVE" | "MESSAGE_REACTION_REMOVE_ALL" | "MESSAGE_REACTION_REMOVE_EMOJI" | "TYPING_START"))
+                                || !matches!(kind, "MESSAGE_CREATE" | "MESSAGE_UPDATE" | "MESSAGE_DELETE" | "MESSAGE_DELETE_BULK" | "MESSAGE_REACTION_ADD" | "MESSAGE_REACTION_REMOVE" | "MESSAGE_REACTION_REMOVE_ALL" | "MESSAGE_REACTION_REMOVE_EMOJI" | "TYPING_START" | "VOICE_CHANNEL_EFFECT_SEND"))
                             {
                                 hub.push(pc_store::Change::AccountInvalidated);
                             }
@@ -3188,6 +3211,31 @@ impl PaneClient {
         let changes = self.hub.clone();
         rt().spawn(async move {
             rest.set_voice_channel_status(channel, status.as_deref())
+                .await
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Send one emoji burst into a voice channel. `emoji_id` names a custom emoji and
+    /// `emoji_name` a unicode one; exactly one of them is required.
+    pub async fn send_voice_channel_effect(
+        &self,
+        channel: u64,
+        emoji_id: Option<u64>,
+        emoji_name: Option<String>,
+        animation_id: u32,
+    ) -> Result<(), CoreError> {
+        let effect = pc_http::VoiceChannelEffect {
+            emoji_id,
+            emoji_name,
+            animation_type: pc_http::VOICE_EFFECT_BASIC,
+            animation_id,
+        };
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.send_voice_channel_effect(channel, &effect)
                 .await
                 .map_err(|error| rest_error(error, &changes))
         })
@@ -7235,6 +7283,52 @@ fn notification_event(
     })
 }
 
+fn voice_channel_effect(
+    kind: &str,
+    data: &serde_json::Value,
+) -> Option<pc_store::VoiceChannelEffect> {
+    if kind != "VOICE_CHANNEL_EFFECT_SEND" {
+        return None;
+    }
+    fn id(value: &serde_json::Value, key: &str) -> Option<u64> {
+        value.get(key)?.as_str()?.parse().ok()
+    }
+    let channel = id(data, "channel_id")?;
+    let user = id(data, "user_id")?;
+    // The emoji is a nested object; a burst without one names nothing to draw.
+    let emoji = data.get("emoji")?;
+    let emoji_id = id(emoji, "id");
+    let emoji_name: Option<String> = emoji
+        .get("name")
+        .and_then(serde_json::Value::as_str)
+        .filter(|name| !name.is_empty())
+        .map(|name| name.chars().filter(|c| !c.is_control()).take(64).collect());
+    if emoji_id.is_none() && emoji_name.is_none() {
+        return None;
+    }
+    Some(pc_store::VoiceChannelEffect {
+        channel,
+        user,
+        emoji_id,
+        emoji_name,
+        animation_type: data
+            .get("animation_type")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(1)
+            .min(1) as u8,
+        animation_id: data
+            .get("animation_id")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0)
+            .min(u32::MAX as u64) as u32,
+        sound_id: id(data, "sound_id"),
+        sound_volume: data
+            .get("sound_volume")
+            .and_then(serde_json::Value::as_f64)
+            .filter(|volume| volume.is_finite()),
+    })
+}
+
 fn typing_state_change(
     kind: &str,
     data: &serde_json::Value,
@@ -9044,6 +9138,48 @@ mod tests {
         own["author"]["id"] = serde_json::json!("1");
         assert!(notification_event("MESSAGE_CREATE", &own, Some(1), false).is_none());
         assert!(notification_event("MESSAGE_UPDATE", &base, Some(1), false).is_none());
+    }
+
+    #[test]
+    fn a_voice_channel_effect_names_one_emoji_and_its_animation() {
+        let unicode = serde_json::json!({
+            "channel_id":"20","user_id":"2","guild_id":"30",
+            "emoji":{"id":null,"name":"🎉","animated":false},
+            "animation_type":1,"animation_id":3
+        });
+        let effect = voice_channel_effect("VOICE_CHANNEL_EFFECT_SEND", &unicode).unwrap();
+        assert_eq!((effect.channel, effect.user), (20, 2));
+        assert_eq!(effect.emoji_id, None);
+        assert_eq!(effect.emoji_name.as_deref(), Some("🎉"));
+        assert_eq!((effect.animation_type, effect.animation_id), (1, 3));
+        assert_eq!(effect.sound_id, None);
+        assert_eq!(effect.sound_volume, None);
+
+        // A custom emoji carries its id and no name, and the burst may ride a sound.
+        let custom = serde_json::json!({
+            "channel_id":"20","user_id":"2",
+            "emoji":{"id":"9","name":"party","animated":true},
+            "animation_type":0,"animation_id":0,
+            "sound_id":"7","sound_volume":0.5
+        });
+        let effect = voice_channel_effect("VOICE_CHANNEL_EFFECT_SEND", &custom).unwrap();
+        assert_eq!(effect.emoji_id, Some(9));
+        assert_eq!(effect.emoji_name.as_deref(), Some("party"));
+        assert_eq!(effect.animation_type, 0);
+        assert_eq!(effect.sound_id, Some(7));
+        assert_eq!(effect.sound_volume, Some(0.5));
+
+        // A burst with no emoji names nothing to draw, and another event is not a burst.
+        let empty =
+            serde_json::json!({"channel_id":"20","user_id":"2","emoji":{"id":null,"name":""}});
+        assert!(voice_channel_effect("VOICE_CHANNEL_EFFECT_SEND", &empty).is_none());
+        let nameless = serde_json::json!({"channel_id":"20","user_id":"2"});
+        assert!(voice_channel_effect("VOICE_CHANNEL_EFFECT_SEND", &nameless).is_none());
+        assert!(voice_channel_effect("TYPING_START", &unicode).is_none());
+        // A missing animation falls back to the basic style rather than refusing the burst.
+        let bare = serde_json::json!({"channel_id":"20","user_id":"2","emoji":{"name":"🎉"}});
+        let effect = voice_channel_effect("VOICE_CHANNEL_EFFECT_SEND", &bare).unwrap();
+        assert_eq!((effect.animation_type, effect.animation_id), (1, 0));
     }
 
     #[test]
@@ -13801,6 +13937,54 @@ mod tests {
             "https://discord.com/api/v9/channels/5/call/stop-ringing"
         );
     }
+    #[tokio::test]
+    async fn a_voice_channel_effect_reaches_the_route() {
+        let http = Arc::new(RingHttp {
+            requests: std::sync::Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        client
+            .send_voice_channel_effect(5, None, Some("🎉".into()), 2)
+            .await
+            .unwrap();
+        client
+            .send_voice_channel_effect(5, Some(9), None, 0)
+            .await
+            .unwrap();
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        for (index, body) in [
+            serde_json::json!({"emoji_name":"🎉","animation_type":1,"animation_id":2}),
+            serde_json::json!({"emoji_id":"9","animation_type":1,"animation_id":0}),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(requests[index].method, "POST");
+            assert_eq!(
+                requests[index].url,
+                "https://discord.com/api/v9/channels/5/voice-channel-effects"
+            );
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(
+                    requests[index].body.as_deref().unwrap()
+                )
+                .unwrap(),
+                body
+            );
+        }
+    }
     struct BadgeSettingsHttp {
         requests: std::sync::Mutex<Vec<HttpRequest>>,
     }
@@ -15380,6 +15564,18 @@ fn convert_change(v: pc_store::Change, p: &Projector<'_>) -> Change {
             },
         },
         pc_store::Change::GuildEmojisChanged { guild } => Change::GuildEmojisChanged { guild },
+        pc_store::Change::VoiceChannelEffect { effect } => Change::VoiceChannelEffect {
+            effect: VoiceChannelEffectView {
+                channel: effect.channel,
+                user: effect.user,
+                emoji_id: effect.emoji_id,
+                emoji_name: effect.emoji_name,
+                animation_type: effect.animation_type,
+                animation_id: effect.animation_id,
+                sound_id: effect.sound_id,
+                sound_volume: effect.sound_volume,
+            },
+        },
         pc_store::Change::ScheduledEventsChanged { guild } => {
             Change::ScheduledEventsChanged { guild }
         }

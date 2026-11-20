@@ -86,6 +86,8 @@ pub enum Error {
     InvalidChannelSettings,
     #[error("invalid voice channel status")]
     InvalidVoiceStatus,
+    #[error("invalid voice channel effect")]
+    InvalidVoiceChannelEffect,
     #[error("invalid guild settings")]
     InvalidGuildSettings,
     #[error("invalid server folder layout")]
@@ -1707,6 +1709,76 @@ fn command_index_entries(
 
 /// Longest voice channel status Discord accepts, in characters.
 pub const MAX_VOICE_STATUS: usize = 500;
+
+/// Longest emoji name a voice channel effect may carry, in characters. Discord's own names
+/// are far shorter; the bound only stops a broken caller from sending a whole message.
+pub const MAX_VOICE_EFFECT_EMOJI: usize = 64;
+
+/// The two burst styles Discord accepts. `Premium` is the wider animation, which only an
+/// account with the entitlement can send; the client does not decide that, Discord does.
+pub const VOICE_EFFECT_PREMIUM: u8 = 0;
+pub const VOICE_EFFECT_BASIC: u8 = 1;
+
+/// One emoji burst in a voice channel. Exactly one of `emoji_id` and `emoji_name` is set:
+/// a custom emoji has an id, a unicode one has only its name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VoiceChannelEffect {
+    pub emoji_id: Option<u64>,
+    pub emoji_name: Option<String>,
+    pub animation_type: u8,
+    pub animation_id: u32,
+}
+
+impl VoiceChannelEffect {
+    /// A unicode emoji burst, which is the only kind this client sends.
+    pub fn unicode(emoji: &str, animation_id: u32) -> Self {
+        Self {
+            emoji_id: None,
+            emoji_name: Some(emoji.to_string()),
+            animation_type: VOICE_EFFECT_BASIC,
+            animation_id,
+        }
+    }
+
+    /// A custom emoji burst, which needs the guild's emoji id.
+    pub fn custom(emoji_id: u64, animation_id: u32) -> Self {
+        Self {
+            emoji_id: Some(emoji_id),
+            emoji_name: None,
+            animation_type: VOICE_EFFECT_BASIC,
+            animation_id,
+        }
+    }
+
+    fn validate(&self) -> Result<(), Error> {
+        match (&self.emoji_id, &self.emoji_name) {
+            (Some(id), None) if *id != 0 => {}
+            (None, Some(name))
+                if !name.is_empty()
+                    && name.chars().count() <= MAX_VOICE_EFFECT_EMOJI
+                    && !name.chars().any(char::is_control) => {}
+            _ => return Err(Error::InvalidVoiceChannelEffect),
+        }
+        if self.animation_type > VOICE_EFFECT_BASIC {
+            return Err(Error::InvalidVoiceChannelEffect);
+        }
+        Ok(())
+    }
+
+    fn body(&self) -> serde_json::Value {
+        let mut body = serde_json::json!({
+            "animation_type": self.animation_type,
+            "animation_id": self.animation_id,
+        });
+        if let Some(id) = self.emoji_id {
+            body["emoji_id"] = serde_json::json!(id.to_string());
+        }
+        if let Some(name) = &self.emoji_name {
+            body["emoji_name"] = serde_json::json!(name);
+        }
+        body
+    }
+}
 
 fn validate_id(id: u64) -> Result<(), Error> {
     if id == 0 {
@@ -4756,6 +4828,26 @@ impl HttpClient {
             .request(
                 "PUT",
                 format!("/channels/{channel}/voice-status"),
+                Some(body.to_string().into_bytes()),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Send one emoji burst into a voice channel. The route answers with no body, so a
+    /// refusal is the only thing worth reporting.
+    pub async fn send_voice_channel_effect(
+        &self,
+        channel: u64,
+        effect: &VoiceChannelEffect,
+    ) -> Result<(), Error> {
+        validate_id(channel)?;
+        effect.validate()?;
+        let body = effect.body();
+        let _: serde_json::Value = self
+            .request(
+                "POST",
+                format!("/channels/{channel}/voice-channel-effects"),
                 Some(body.to_string().into_bytes()),
             )
             .await?;
@@ -11307,6 +11399,118 @@ mod protection_tests {
         ));
         // Nothing reached the transport for the three refusals.
         assert_eq!(fake.requests.lock().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_voice_channel_effect_posts_one_emoji_and_its_animation() {
+        let (client, fake) = client(vec![
+            response(204, json!(null), &[]),
+            response(204, json!(null), &[]),
+        ]);
+        client
+            .send_voice_channel_effect(5, &VoiceChannelEffect::unicode("🎉", 2))
+            .await
+            .unwrap();
+        client
+            .send_voice_channel_effect(5, &VoiceChannelEffect::custom(9, 0))
+            .await
+            .unwrap();
+        {
+            let requests = fake.requests.lock().unwrap();
+            for (index, body) in [
+                // A unicode emoji carries only its name; a custom one only its id.
+                json!({"emoji_name":"🎉","animation_type":1,"animation_id":2}),
+                json!({"emoji_id":"9","animation_type":1,"animation_id":0}),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                assert_eq!(requests[index].1.method, "POST");
+                assert_eq!(
+                    requests[index].1.url,
+                    "https://discord.com/api/v9/channels/5/voice-channel-effects"
+                );
+                assert_eq!(
+                    serde_json::from_slice::<serde_json::Value>(
+                        requests[index].1.body.as_ref().unwrap()
+                    )
+                    .unwrap(),
+                    body
+                );
+            }
+        }
+        assert_eq!(fake.requests.lock().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_voice_channel_effect_rejects_bad_input_before_transport() {
+        let (client, fake) = client(vec![response(204, json!(null), &[])]);
+        // The emoji ceiling is characters, not bytes, so a multi-byte name at the limit passes.
+        let at_limit = "ą".repeat(MAX_VOICE_EFFECT_EMOJI);
+        client
+            .send_voice_channel_effect(5, &VoiceChannelEffect::unicode(&at_limit, 0))
+            .await
+            .unwrap();
+        assert_eq!(fake.requests.lock().unwrap().len(), 1);
+
+        assert!(matches!(
+            client
+                .send_voice_channel_effect(0, &VoiceChannelEffect::unicode("🎉", 0))
+                .await,
+            Err(Error::InvalidId)
+        ));
+        // An effect names exactly one emoji: both or neither is refused.
+        let both = VoiceChannelEffect {
+            emoji_id: Some(9),
+            emoji_name: Some("🎉".into()),
+            animation_type: VOICE_EFFECT_BASIC,
+            animation_id: 0,
+        };
+        assert!(matches!(
+            client.send_voice_channel_effect(5, &both).await,
+            Err(Error::InvalidVoiceChannelEffect)
+        ));
+        let neither = VoiceChannelEffect {
+            emoji_id: None,
+            emoji_name: None,
+            animation_type: VOICE_EFFECT_BASIC,
+            animation_id: 0,
+        };
+        assert!(matches!(
+            client.send_voice_channel_effect(5, &neither).await,
+            Err(Error::InvalidVoiceChannelEffect)
+        ));
+        assert!(matches!(
+            client
+                .send_voice_channel_effect(5, &VoiceChannelEffect::unicode("", 0))
+                .await,
+            Err(Error::InvalidVoiceChannelEffect)
+        ));
+        assert!(matches!(
+            client
+                .send_voice_channel_effect(5, &VoiceChannelEffect::unicode("bell\u{7}", 0))
+                .await,
+            Err(Error::InvalidVoiceChannelEffect)
+        ));
+        assert!(matches!(
+            client
+                .send_voice_channel_effect(5, &VoiceChannelEffect::custom(0, 0))
+                .await,
+            Err(Error::InvalidVoiceChannelEffect)
+        ));
+        // Only the two known burst styles are accepted.
+        let unknown = VoiceChannelEffect {
+            emoji_id: None,
+            emoji_name: Some("🎉".into()),
+            animation_type: 2,
+            animation_id: 0,
+        };
+        assert!(matches!(
+            client.send_voice_channel_effect(5, &unknown).await,
+            Err(Error::InvalidVoiceChannelEffect)
+        ));
+        // Nothing reached the transport for the seven refusals.
+        assert_eq!(fake.requests.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]

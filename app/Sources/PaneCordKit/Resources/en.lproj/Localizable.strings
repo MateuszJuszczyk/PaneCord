@@ -1724,6 +1724,8 @@
 "sidebar.dm.callIncoming" = "Incoming call";
 "sidebar.dm.callActive" = "Call in progress";
 "sidebar.dm.callUnavailable" = "Call unavailable";
+"voice.effect.send" = "Send an emoji burst";
+"voice.effect.sentBy" = "%@ sent %@";
 "call.answer" = "Answer";
 "call.decline" = "Decline";
 "call.incomingFrom" = "Incoming call from %@";

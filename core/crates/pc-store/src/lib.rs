@@ -56,6 +56,23 @@ pub struct Notification {
     pub is_dm: bool,
 }
 
+/// One emoji burst somebody sent into a voice channel. The event is the whole message: a
+/// burst is drawn once and forgotten, so nothing is stored on the account.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VoiceChannelEffect {
+    pub channel: u64,
+    pub user: u64,
+    /// A custom emoji's id, or nil for a unicode one.
+    pub emoji_id: Option<u64>,
+    /// A unicode emoji's name, or nil for a custom one.
+    pub emoji_name: Option<String>,
+    pub animation_type: u8,
+    pub animation_id: u32,
+    /// The soundboard sound the burst carried, if any.
+    pub sound_id: Option<u64>,
+    pub sound_volume: Option<f64>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Change {
     Reset,
@@ -94,6 +111,11 @@ pub enum Change {
     /// A direct-message call started, changed or ended. A private call has no guild, so
     /// nothing else in the batch would tell a listener to re-read it.
     CallsChanged,
+    /// Somebody sent an emoji burst into a voice channel. The burst is drawn once, so the
+    /// change carries it rather than pointing at stored state.
+    VoiceChannelEffect {
+        effect: VoiceChannelEffect,
+    },
     Badges {
         entries: Vec<Badge>,
     },
@@ -230,6 +252,8 @@ impl ChangeHub {
                     s.pending.push(change);
                 }
             }
+            // A burst is drawn once, so two bursts are two changes and never merge.
+            Change::VoiceChannelEffect { .. } => s.pending.push(change),
             Change::ChannelListInvalidated { .. }
             | Change::ChannelsChanged { .. }
             | Change::MembersChanged { .. }

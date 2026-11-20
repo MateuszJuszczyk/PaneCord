@@ -34,6 +34,8 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     private var badgeSettings = BadgeSettings()
     /// Every ring this session started, as `(channel, recipient)`. Nil recipient rings all.
     public private(set) var rings: [(channel: Snowflake, recipient: Snowflake?)] = []
+    /// Every emoji burst this session sent, so a test can assert what was asked for.
+    public private(set) var sentVoiceEffects: [(channel: Snowflake, emojiID: Snowflake?, emojiName: String?, animationID: UInt32)] = []
     /// The upload path each send with files took, in order.
     public private(set) var uploadPaths: [MessageUploadPath] = []
     /// The content of every message sent with the silent flag, in send order.
@@ -1416,6 +1418,14 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
             throw DiscordServiceError.unknownChannel
         }
         return occupancy(channel)
+    }
+    public func sendVoiceChannelEffect(channel: Snowflake, emojiID: Snowflake?, emojiName: String?, animationID: UInt32) async throws {
+        try await delay()
+        guard channel != 0, (emojiID != nil) != (emojiName != nil) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        sentVoiceEffects.append((channel: channel, emojiID: emojiID, emojiName: emojiName,
+                                 animationID: animationID))
     }
     public func threadRoster(thread: Snowflake) async -> ThreadRoster? {
         try? await delay()

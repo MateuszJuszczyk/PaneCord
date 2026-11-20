@@ -171,6 +171,9 @@ public protocol DiscordClientService: Sendable {
     func moveMemberVoice(guild: Snowflake, user: Snowflake, channel: Snowflake?) async throws -> Member
     /// Members currently connected to one guild voice channel.
     func voiceParticipants(guild: Snowflake, channel: Snowflake) async throws -> [VoiceParticipant]
+    /// Send one emoji burst into a voice channel. Exactly one of `emojiID` and `emojiName`
+    /// is required: a custom emoji has an id, a unicode one only its name.
+    func sendVoiceChannelEffect(channel: Snowflake, emojiID: Snowflake?, emojiName: String?, animationID: UInt32) async throws
     /// Who is in one thread, or nil when the gateway has not named its roster. Only the
     /// roster event carries other members; the channel object names the account alone.
     func threadRoster(thread: Snowflake) async -> ThreadRoster?
@@ -444,6 +447,7 @@ public extension DiscordClientService {
     func setMemberVoiceState(guild: Snowflake, user: Snowflake, mute: Bool?, deaf: Bool?) async throws -> Member { throw MessageSearchError.notImplemented }
     func moveMemberVoice(guild: Snowflake, user: Snowflake, channel: Snowflake?) async throws -> Member { throw MessageSearchError.notImplemented }
     func voiceParticipants(guild: Snowflake, channel: Snowflake) async throws -> [VoiceParticipant] { throw MessageSearchError.notImplemented }
+    func sendVoiceChannelEffect(channel: Snowflake, emojiID: Snowflake?, emojiName: String?, animationID: UInt32) async throws { throw MessageSearchError.notImplemented }
     func threadRoster(thread: Snowflake) async -> ThreadRoster? { nil }
     func stageInstance(channel: Snowflake) async throws -> StageInstance? { throw MessageSearchError.notImplemented }
     func startStage(channel: Snowflake, topic: String, privacyLevel: UInt8?, sendStartNotification: Bool?) async throws -> StageInstance { throw MessageSearchError.notImplemented }

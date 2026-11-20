@@ -337,6 +337,8 @@ public final class AppSession {
                 privateChanged = true
             case .callsChanged:
                 Task { await model.refreshDMCalls() }
+            case .voiceChannelEffect(let effect):
+                model.receiveVoiceChannelEffect(CoreDiscordClient.voiceChannelEffect(effect))
             case .channelsChanged(let guild):
                 Task { await model.refreshProjectedChannels(guild: guild) }
             case .membersChanged(let guild, let complete):

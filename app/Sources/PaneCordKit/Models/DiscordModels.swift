@@ -874,6 +874,43 @@ public struct DiscordCall: Identifiable, Hashable, Sendable {
     public func isRinging(_ user: Snowflake) -> Bool { ringing.contains(user) }
 }
 
+/// One emoji burst somebody sent into a voice channel. A burst is drawn once and never
+/// stored, so this value only ever arrives from the gateway.
+public struct VoiceChannelEffect: Identifiable, Hashable, Sendable {
+    /// A burst has no id of its own, so the channel and a local counter identify it.
+    public let id: UUID
+    public var channelID: Snowflake
+    public var userID: Snowflake
+    /// A custom emoji's id, or nil for a unicode one.
+    public var emojiID: Snowflake?
+    /// A unicode emoji's name, or nil for a custom one.
+    public var emojiName: String?
+    public var animationType: UInt8
+    public var animationID: UInt32
+    /// The soundboard sound the burst carried, if any.
+    public var soundID: Snowflake?
+    public var soundVolume: Double?
+
+    public init(id: UUID = UUID(), channelID: Snowflake, userID: Snowflake,
+                emojiID: Snowflake? = nil, emojiName: String? = nil,
+                animationType: UInt8 = 1, animationID: UInt32 = 0,
+                soundID: Snowflake? = nil, soundVolume: Double? = nil) {
+        self.id = id
+        self.channelID = channelID
+        self.userID = userID
+        self.emojiID = emojiID
+        self.emojiName = emojiName
+        self.animationType = animationType
+        self.animationID = animationID
+        self.soundID = soundID
+        self.soundVolume = soundVolume
+    }
+
+    /// What to draw: a custom emoji renders from its id, a unicode one is already text.
+    public var display: String { emojiName ?? "" }
+    public var isCustom: Bool { emojiID != nil }
+}
+
 /// A bounded incoming-message notification from the core.
 public struct IncomingNotification: Hashable, Sendable {
     public var channel: Snowflake

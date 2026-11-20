@@ -100,6 +100,11 @@ public final class AppModel {
     public private(set) var privateChannels: [PrivateChannel] = []
     /// Live direct-message calls, ordered by channel id.
     public private(set) var dmCalls: [DiscordCall] = []
+    /// The newest emoji burst per voice channel. A burst is drawn once, so only the latest
+    /// one is kept and the view keys its animation on the burst's own id.
+    public private(set) var voiceChannelEffects: [Snowflake: VoiceChannelEffect] = [:]
+    /// Why the last emoji burst could not be sent, or nil.
+    public private(set) var voiceEffectError: String?
     public private(set) var channelsByGuild: [Snowflake: [Channel]] = [:]
     /// Every voice region Discord offers, as last read.
     public private(set) var voiceRegions: [VoiceRegion] = []
@@ -4217,6 +4222,28 @@ public final class AppModel {
         guard channel != 0 else { return }
         let name = privateChannels.first { $0.id == channel }?.displayName ?? ""
         voice.join(guild: 0, channel: channel, name: name)
+    }
+
+    /// Record an emoji burst somebody sent into a voice channel. Only the newest burst per
+    /// channel is kept, because a burst is drawn once and then forgotten.
+    public func receiveVoiceChannelEffect(_ effect: VoiceChannelEffect) {
+        guard effect.channelID != 0 else { return }
+        voiceChannelEffects[effect.channelID] = effect
+    }
+
+    /// Send one emoji burst into the voice channel this account sits in. A unicode emoji
+    /// carries its name; a custom one carries its id.
+    public func sendVoiceChannelEffect(_ emoji: String, emojiID: Snowflake? = nil,
+                                       animationID: UInt32 = 0) async {
+        guard let channel = voice.channel, channel != 0 else { return }
+        do {
+            try await service.sendVoiceChannelEffect(channel: channel, emojiID: emojiID,
+                                                     emojiName: emojiID == nil ? emoji : nil,
+                                                     animationID: animationID)
+            voiceEffectError = nil
+        } catch {
+            voiceEffectError = ServiceErrorMessage.text(error)
+        }
     }
 
     /// The account's own badge display settings. A failure leaves the previous settings in

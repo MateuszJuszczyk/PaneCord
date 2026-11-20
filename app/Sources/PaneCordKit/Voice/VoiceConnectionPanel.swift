@@ -75,6 +75,18 @@ struct VoiceConnectionPanel: View {
                     if let channel = voice.channel, let guild = model.guild(owningChannel: channel) {
                         SoundboardPicker(guild: guild, channel: channel)
                     }
+                    if let channel = voice.channel {
+                        HStack(spacing: 8) {
+                            VoiceEffectPicker()
+                            if let error = model.voiceEffectError {
+                                Text(error).font(.system(size: 11)).foregroundStyle(.red)
+                                    .lineLimit(1)
+                            }
+                        }
+                        .overlay(alignment: .topTrailing) {
+                            VoiceEffectOverlay(channel: channel)
+                        }
+                    }
                     VStack(alignment: .leading, spacing: 6) {
                         CameraSection(camera: camera, voice: voice)
                         ScreenSection(screen: screen, voice: voice)

@@ -1724,6 +1724,8 @@
 "sidebar.dm.callIncoming" = "Eingehender Anruf";
 "sidebar.dm.callActive" = "Anruf läuft";
 "sidebar.dm.callUnavailable" = "Anruf nicht verfügbar";
+"voice.effect.send" = "Emoji-Explosion senden";
+"voice.effect.sentBy" = "%@ hat %@ gesendet";
 "call.answer" = "Annehmen";
 "call.decline" = "Ablehnen";
 "call.incomingFrom" = "Eingehender Anruf von %@";
