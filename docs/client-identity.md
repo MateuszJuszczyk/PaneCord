@@ -36,15 +36,28 @@ under the same launch instead of looking like a new start.
 - **`X-Installation-ID`.** Discord issues this per device and PaneCord never receives one,
   so sending it would mean inventing a value. The field is left out until something
   actually stores an issued id.
-- **`X-Context-Properties`.** The web client marks where a message create started
-  (`chat_input`, `forwarding`). PaneCord's message create does not distinguish the two yet,
-  so the header would be a guess.
 - **Another client's name.** `browser` and `device` are `PaneCord`, and the user agent is
   PaneCord's own. Nothing here claims to be the official desktop client, and no Electron or
   Chromium version is advertised.
 - **`os_version`, `client_build_number`, `native_build_number`.** Reading the OS version
   means spawning `sw_vers` or parsing a platform API, and a build number would have to be
   made up. Neither is required by the Gateway, so neither is sent.
+
+## The message context
+
+`MessageContext` is the second thing a request can say about itself, and only a message
+create has one. Discord's web client sends `X-Context-Properties`, standard base64 of
+`{"location":"…"}`, to record where the create started:
+
+| Call | `location` |
+|---|---|
+| `send_message` | `chat_input` |
+| `send_message_with_attachments` | `chat_input` |
+| `forward_message` | `forwarding` |
+
+Every other request carries no such header. The value is threaded through the request chain
+as an `Option<MessageContext>` that only `request_with_context` fills, so a route added later
+cannot pick one up by accident.
 
 ## Where it is wired
 

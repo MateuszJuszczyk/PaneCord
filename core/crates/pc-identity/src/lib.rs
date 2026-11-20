@@ -100,6 +100,38 @@ pub fn launch_id() -> &'static str {
     &ID
 }
 
+/// Where in the interface a message create started.
+///
+/// Discord's web client sends this as `X-Context-Properties`, standard base64 of
+/// `{"location":"…"}`. Unofficial: the header is not in the documented API, and how the
+/// service uses it is unknown. PaneCord sends it because a message created from the composer
+/// and one created by forwarding are different actions, and the header is the only place the
+/// request says which.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MessageContext {
+    /// Typed into a channel's composer.
+    ChatInput,
+    /// Forwarded from another message.
+    Forwarding,
+}
+
+impl MessageContext {
+    /// The `location` value Discord's client uses.
+    pub fn location(self) -> &'static str {
+        match self {
+            Self::ChatInput => "chat_input",
+            Self::Forwarding => "forwarding",
+        }
+    }
+
+    /// The `X-Context-Properties` header value.
+    pub fn header(self) -> String {
+        use base64::Engine;
+        base64::engine::general_purpose::STANDARD
+            .encode(format!("{{\"location\":\"{}\"}}", self.location()))
+    }
+}
+
 /// What PaneCord tells Discord about itself.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Identity {
@@ -290,5 +322,29 @@ mod tests {
         let second = Identity::new();
         assert_eq!(first.launch_id, second.launch_id);
         assert_eq!(first, second);
+    }
+
+    #[test]
+    fn a_message_context_is_base64_of_its_location() {
+        use base64::Engine;
+        for (context, location) in [
+            (MessageContext::ChatInput, "chat_input"),
+            (MessageContext::Forwarding, "forwarding"),
+        ] {
+            assert_eq!(context.location(), location);
+            let decoded = base64::engine::general_purpose::STANDARD
+                .decode(context.header())
+                .expect("not base64");
+            let parsed: serde_json::Value = serde_json::from_slice(&decoded).expect("not json");
+            assert_eq!(parsed, serde_json::json!({ "location": location }));
+        }
+    }
+
+    #[test]
+    fn the_two_contexts_are_distinct() {
+        assert_ne!(
+            MessageContext::ChatInput.header(),
+            MessageContext::Forwarding.header()
+        );
     }
 }

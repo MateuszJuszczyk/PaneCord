@@ -3991,10 +3991,11 @@ impl HttpClient {
             body["message_reference"] = serde_json::json!({"message_id":id.to_string()});
         }
         apply_silent(&mut body, silent);
-        self.request(
+        self.request_with_context(
             "POST",
             format!("/channels/{channel}/messages"),
             Some(body.to_string().into_bytes()),
+            pc_identity::MessageContext::ChatInput,
         )
         .await
     }
@@ -4012,11 +4013,13 @@ impl HttpClient {
             return Err(Error::Cancelled);
         }
         let (content_type, body) = multipart_body(content, nonce, reply_to, &files, silent)?;
-        self.request_with_content_type(
+        self.request_with_retry_policy(
             "POST",
             format!("/channels/{channel}/messages"),
             Some(body),
             &content_type,
+            true,
+            Some(pc_identity::MessageContext::ChatInput),
         )
         .await
     }
@@ -4265,10 +4268,11 @@ impl HttpClient {
             "flags": 0,
             "message_reference": reference,
         });
-        self.request(
+        self.request_with_context(
             "POST",
             format!("/channels/{target_channel}/messages"),
             Some(body.to_string().into_bytes()),
+            pc_identity::MessageContext::Forwarding,
         )
         .await
     }
@@ -6642,7 +6646,19 @@ impl HttpClient {
         body: Option<Vec<u8>>,
         content_type: &str,
     ) -> Result<T, Error> {
-        self.request_with_retry_policy(method, path, body, content_type, true)
+        self.request_with_retry_policy(method, path, body, content_type, true, None)
+            .await
+    }
+    /// A request that says where in the interface it started. Only a message create has a
+    /// context, so every other request passes `None`.
+    async fn request_with_context<T: DeserializeOwned>(
+        &self,
+        method: &str,
+        path: String,
+        body: Option<Vec<u8>>,
+        context: pc_identity::MessageContext,
+    ) -> Result<T, Error> {
+        self.request_with_retry_policy(method, path, body, "application/json", true, Some(context))
             .await
     }
     async fn request_once<T: DeserializeOwned>(
@@ -6651,7 +6667,7 @@ impl HttpClient {
         path: String,
         body: Option<Vec<u8>>,
     ) -> Result<T, Error> {
-        self.request_with_retry_policy(method, path, body, "application/json", false)
+        self.request_with_retry_policy(method, path, body, "application/json", false, None)
             .await
     }
     async fn request_with_retry_policy<T: DeserializeOwned>(
@@ -6661,6 +6677,7 @@ impl HttpClient {
         body: Option<Vec<u8>>,
         content_type: &str,
         retry_rate_limit: bool,
+        context: Option<pc_identity::MessageContext>,
     ) -> Result<T, Error> {
         let mut cancelled = self.cancelled.subscribe();
         if *cancelled.borrow() {
@@ -6669,7 +6686,7 @@ impl HttpClient {
         tokio::select! {
             biased;
             _ = cancelled.wait_for(|cancelled| *cancelled) => Err(Error::Cancelled),
-            result = self.request_active(method,path,body,content_type,retry_rate_limit) => result,
+            result = self.request_active(method,path,body,content_type,retry_rate_limit,context) => result,
         }
     }
     async fn request_active<T: DeserializeOwned>(
@@ -6679,6 +6696,7 @@ impl HttpClient {
         body: Option<Vec<u8>>,
         content_type: &str,
         retry_rate_limit: bool,
+        context: Option<pc_identity::MessageContext>,
     ) -> Result<T, Error> {
         let route = route_key(method, &path);
         let major = major_resource(&path);
@@ -6728,7 +6746,13 @@ impl HttpClient {
                         name: "X-Super-Properties".into(),
                         value: self.identity.super_properties(),
                     },
-                ],
+                ]
+                .into_iter()
+                .chain(context.map(|context| HttpHeader {
+                    name: "X-Context-Properties".into(),
+                    value: context.header(),
+                }))
+                .collect(),
                 body: body.clone(),
                 timeout_ms: Some(30_000),
             };
@@ -17039,5 +17063,71 @@ mod protection_tests {
             .collect();
         assert!(names.contains(&"X-Super-Properties"), "{names:?}");
         assert!(names.contains(&"User-Agent"), "{names:?}");
+    }
+
+    fn context_header(request: &HttpRequest) -> Option<String> {
+        request
+            .headers
+            .iter()
+            .find(|header| header.name == "X-Context-Properties")
+            .map(|header| header.value.clone())
+    }
+
+    fn decoded_location(header: &str) -> serde_json::Value {
+        use base64::Engine;
+        let decoded = base64::engine::general_purpose::STANDARD
+            .decode(header)
+            .expect("not base64");
+        serde_json::from_slice(&decoded).expect("not json")
+    }
+
+    #[tokio::test]
+    async fn a_composed_message_says_it_came_from_the_composer() {
+        let (client, fake) = client(vec![response(
+            200,
+            serde_json::json!({"id":"1","channel_id":"2","author":{"id":"3"},"timestamp":"2024-01-01T00:00:00+00:00","content":"hi"}),
+            &[],
+        )]);
+        client
+            .send_message(2, "hi".into(), "n".into(), None, false)
+            .await
+            .unwrap();
+        let requests = fake.requests.lock().unwrap();
+        let header = context_header(&requests[0].1).expect("no context header");
+        assert_eq!(
+            decoded_location(&header),
+            serde_json::json!({"location":"chat_input"})
+        );
+    }
+
+    #[tokio::test]
+    async fn a_forwarded_message_says_it_was_forwarded() {
+        let (client, fake) = client(vec![response(
+            200,
+            serde_json::json!({"id":"1","channel_id":"2","author":{"id":"3"},"timestamp":"2024-01-01T00:00:00+00:00","content":""}),
+            &[],
+        )]);
+        client
+            .forward_message(2, 10, 20, None, "n".into())
+            .await
+            .unwrap();
+        let requests = fake.requests.lock().unwrap();
+        let header = context_header(&requests[0].1).expect("no context header");
+        assert_eq!(
+            decoded_location(&header),
+            serde_json::json!({"location":"forwarding"})
+        );
+    }
+
+    #[tokio::test]
+    async fn a_request_that_creates_no_message_carries_no_context() {
+        let (client, fake) = client(vec![response(
+            200,
+            serde_json::json!({"id":"1","username":"me"}),
+            &[],
+        )]);
+        client.current_user().await.unwrap();
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(context_header(&requests[0].1), None);
     }
 }
