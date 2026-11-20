@@ -764,6 +764,14 @@ public final class AppModel {
         }
     }
 
+    /// Bumped when the gateway reports that a guild's emoji or stickers changed. A picker
+    /// that cached the old list compares against this and reloads instead of showing it.
+    public private(set) var emojiRevisions: [Snowflake: Int] = [:]
+
+    public func invalidateEmoji(guild: Snowflake) {
+        emojiRevisions[guild, default: 0] += 1
+    }
+
     public func refreshAccount() async {
         accountRefreshGeneration += 1
         let generation = accountRefreshGeneration

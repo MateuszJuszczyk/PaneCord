@@ -83,6 +83,10 @@ pub enum Change {
         guild: u64,
         complete: bool,
     },
+    /// A guild's emoji or stickers changed, so a picker that cached the old list is stale.
+    GuildEmojisChanged {
+        guild: u64,
+    },
     Badges {
         entries: Vec<Badge>,
     },
@@ -221,7 +225,8 @@ impl ChangeHub {
             }
             Change::ChannelListInvalidated { .. }
             | Change::ChannelsChanged { .. }
-            | Change::MembersChanged { .. } => {
+            | Change::MembersChanged { .. }
+            | Change::GuildEmojisChanged { .. } => {
                 if !s.pending.contains(&change) {
                     s.pending.push(change);
                 }
@@ -690,6 +695,21 @@ mod navigation_tests {
         let reset = hub.next().await.unwrap();
         assert_eq!(reset.epoch, 1);
         assert_eq!(reset.changes, vec![Change::Reset]);
+    }
+
+    #[tokio::test]
+    async fn an_emoji_change_is_pushed_once_per_guild() {
+        let hub = ChangeHub::default();
+        hub.push(Change::GuildEmojisChanged { guild: 1 });
+        hub.push(Change::GuildEmojisChanged { guild: 1 });
+        hub.push(Change::GuildEmojisChanged { guild: 2 });
+        assert_eq!(
+            hub.next().await.unwrap().changes,
+            vec![
+                Change::GuildEmojisChanged { guild: 1 },
+                Change::GuildEmojisChanged { guild: 2 },
+            ]
+        );
     }
 
     #[test]

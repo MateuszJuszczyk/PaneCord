@@ -779,7 +779,9 @@ struct Composer: View {
         let token = ComposerAutocomplete.token(in: activeText, caret: caret)
         // Emoji names come from the guild, so load them only when a `:` token appears.
         if token?.kind == .emoji {
-            emojiAutocomplete.load(guild: model.selectedChannel?.guildID, service: model.service)
+            let guild = model.selectedChannel?.guildID
+            emojiAutocomplete.load(guild: guild, service: model.service,
+                                   revision: guild.map { model.emojiRevisions[$0] ?? 0 } ?? 0)
         }
         autocomplete.update(text: activeText, caret: caret,
                             members: model.currentMembers, channels: model.mentionableChannels,

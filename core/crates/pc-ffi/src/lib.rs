@@ -370,6 +370,10 @@ pub enum Change {
         guild: u64,
         complete: bool,
     },
+    /// A guild's emoji or stickers changed, so a picker that cached the old list is stale.
+    GuildEmojisChanged {
+        guild: u64,
+    },
     Badges {
         entries: Vec<Badge>,
     },
@@ -1399,6 +1403,15 @@ impl PaneClient {
                                 }
                                 for change in narrow { hub.push(change); }
                             }
+                            if matches!(kind, "GUILD_EMOJIS_UPDATE" | "GUILD_STICKERS_UPDATE")
+                                && let Some(guild) = payload
+                                    .d
+                                    .get("guild_id")
+                                    .and_then(serde_json::Value::as_str)
+                                    .and_then(|id| id.parse::<u64>().ok())
+                            {
+                                hub.push(pc_store::Change::GuildEmojisChanged { guild });
+                            }
                             if kind == "GUILD_MEMBERS_CHUNK"
                                 && let Some(guild) = payload
                                     .d
@@ -1430,6 +1443,8 @@ impl PaneClient {
                                     | "GUILD_CREATE"
                                     | "GUILD_UPDATE"
                                     | "GUILD_DELETE"
+                                    | "GUILD_EMOJIS_UPDATE"
+                                    | "GUILD_STICKERS_UPDATE"
                             ) || (kind == "MESSAGE_CREATE"
                                 && payload
                                     .d
@@ -14707,6 +14722,7 @@ fn convert_change(v: pc_store::Change, p: &Projector<'_>) -> Change {
                 is_dm: event.is_dm,
             },
         },
+        pc_store::Change::GuildEmojisChanged { guild } => Change::GuildEmojisChanged { guild },
         pc_store::Change::TokenRefreshed { token } => Change::TokenRefreshed { token },
         pc_store::Change::SessionInvalid { reason } => Change::SessionInvalid { reason },
         pc_store::Change::AuthInvalid => Change::AuthInvalid,

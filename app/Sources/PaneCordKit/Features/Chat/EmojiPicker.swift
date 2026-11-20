@@ -31,6 +31,13 @@ enum EmojiPickerFilter {
     }
 }
 
+/// What a picker load depends on: the guild, and the revision of its emoji list. A gateway
+/// change bumps the revision, which restarts the load even though the guild is unchanged.
+struct EmojiPickerKey: Equatable, Hashable {
+    var guild: Snowflake?
+    var revision: Int
+}
+
 /// One guild's picker contents.
 struct EmojiPickerContents: Equatable, Sendable {
     var emojis: [CustomEmoji] = []
@@ -47,8 +54,16 @@ final class EmojiPickerModel {
     private(set) var error: String?
     private(set) var guild: Snowflake?
     @ObservationIgnored private var task: Task<Void, Never>?
-    @ObservationIgnored private var cache: [Snowflake: EmojiPickerContents] = [:]
+    @ObservationIgnored private var cache: [Snowflake: Cached] = [:]
     @ObservationIgnored private var order: [Snowflake] = []
+    @ObservationIgnored private var revision = 0
+
+    /// One guild's list, and the revision it was loaded at. A gateway change bumps the
+    /// revision, so a cached list from an older one is not served.
+    private struct Cached {
+        var contents: EmojiPickerContents
+        var revision: Int
+    }
     @ObservationIgnored private let limit: Int
     @ObservationIgnored private let fetch: (Snowflake, any DiscordClientService) async throws -> EmojiPickerContents
 
@@ -69,7 +84,7 @@ final class EmojiPickerModel {
         return EmojiPickerContents(emojis: emojiList, stickers: stickerList)
     }
 
-    func load(guild: Snowflake?, service: any DiscordClientService) {
+    func load(guild: Snowflake?, service: any DiscordClientService, revision: Int = 0) {
         guard let guild else {
             task?.cancel()
             task = nil
@@ -79,14 +94,18 @@ final class EmojiPickerModel {
             error = nil
             return
         }
+        // A gateway change bumps the revision, so the list already shown is stale even
+        // though the guild did not change.
+        let stale = self.revision != revision
         // A failed load leaves the contents empty, so the next call retries instead of
         // treating the guild as already loaded.
-        if self.guild == guild, isLoading || !isEmpty { return }
+        if self.guild == guild, !stale, isLoading || !isEmpty { return }
         task?.cancel()
         self.guild = guild
+        self.revision = revision
         error = nil
-        if let hit = cache[guild] {
-            contents = hit
+        if let hit = cache[guild], hit.revision == revision {
+            contents = hit.contents
             isLoading = false
             return
         }
@@ -98,7 +117,7 @@ final class EmojiPickerModel {
                 guard let self, !Task.isCancelled, self.guild == guild else { return }
                 self.contents = loaded
                 self.isLoading = false
-                self.store(guild: guild, contents: loaded)
+                self.store(guild: guild, contents: loaded, revision: revision)
             } catch {
                 guard let self, !Task.isCancelled, self.guild == guild else { return }
                 self.isLoading = false
@@ -112,8 +131,8 @@ final class EmojiPickerModel {
         task = nil
     }
 
-    private func store(guild: Snowflake, contents: EmojiPickerContents) {
-        cache[guild] = contents
+    private func store(guild: Snowflake, contents: EmojiPickerContents, revision: Int) {
+        cache[guild] = Cached(contents: contents, revision: revision)
         order.removeAll { $0 == guild }
         order.append(guild)
         while order.count > limit {
@@ -225,7 +244,11 @@ struct EmojiPickerView: View {
         }
         .padding(12)
         .frame(width: 320, height: 360)
-        .task(id: guild) { picker.load(guild: guild, service: model.service) }
+        .task(id: EmojiPickerKey(guild: guild, revision: guild.map { model.emojiRevisions[$0] ?? 0 } ?? 0)) {
+            picker.load(guild: guild,
+                        service: model.service,
+                        revision: guild.map { model.emojiRevisions[$0] ?? 0 } ?? 0)
+        }
         .task { packModel.load(service: model.service) }
         .onDisappear {
             picker.cancel()

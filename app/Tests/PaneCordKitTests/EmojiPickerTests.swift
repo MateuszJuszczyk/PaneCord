@@ -86,6 +86,47 @@ private actor Gate {
         #expect(model.emojis.map(\.id) == [5])
     }
 
+    @Test func aBumpedRevisionReloadsInsteadOfServingTheCache() async throws {
+        let loads = Counter()
+        let model = EmojiPickerModel(fetch: { guild, _ in
+            _ = await loads.next()
+            return self.contents(guild)
+        })
+        let service = MockDiscordClient()
+        model.load(guild: 5, service: service, revision: 0)
+        try await waitUntil { !model.isLoading }
+        #expect(await loads.count == 1)
+        // The same guild at the same revision is served from the cache.
+        model.load(guild: 5, service: service, revision: 0)
+        #expect(!model.isLoading)
+        #expect(await loads.count == 1)
+        // A gateway change bumps the revision, so the cached list is not served.
+        model.load(guild: 5, service: service, revision: 1)
+        #expect(model.isLoading, "a bumped revision reloads")
+        try await waitUntil { !model.isLoading }
+        #expect(await loads.count == 2)
+        #expect(model.emojis.map(\.id) == [5])
+    }
+
+    @Test func aRevisionForAnotherGuildDoesNotReloadThisOne() async throws {
+        let loads = Counter()
+        let model = EmojiPickerModel(fetch: { guild, _ in
+            _ = await loads.next()
+            return self.contents(guild)
+        })
+        let service = MockDiscordClient()
+        model.load(guild: 5, service: service, revision: 0)
+        try await waitUntil { !model.isLoading }
+        model.load(guild: 6, service: service, revision: 3)
+        try await waitUntil { !model.isLoading }
+        #expect(model.emojis.map(\.id) == [6])
+        // Guild 5 is still cached at revision 0, so switching back is immediate.
+        model.load(guild: 5, service: service, revision: 0)
+        #expect(!model.isLoading)
+        #expect(model.emojis.map(\.id) == [5])
+        #expect(await loads.count == 2)
+    }
+
     @Test func switchingGuildDropsTheLateResult() async throws {
         let gate = Gate()
         let model = EmojiPickerModel(fetch: { guild, _ in
@@ -150,6 +191,7 @@ private actor Counter {
         value += 1
         return value
     }
+    var count: Int { value }
 }
 
 @MainActor @Suite struct StickerSendTests {
