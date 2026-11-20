@@ -103,6 +103,9 @@ public final class AppModel {
     /// The last voice-settings read or write failure, cleared by the next success.
     public private(set) var voiceSettingsError: String?
     public private(set) var isSavingVoiceSettings = false
+    /// The account's frequently used emoji, or nil before the first read. The picker shows a
+    /// leading category from it, so a failure leaves the category out rather than empty.
+    public private(set) var emojiFrecency: EmojiFrecency?
     /// The folder editor sheet, or nil when it is closed.
     public var folderEditor: GuildFolderEditorRequest?
     public private(set) var privateChannels: [PrivateChannel] = []
@@ -1133,6 +1136,21 @@ public final class AppModel {
             voiceSettingsError = ServiceErrorMessage.text(error)
             voiceSettings = previous
         }
+    }
+
+    /// Reads the account's emoji rankings. A failure leaves the last known ranking in place
+    /// and is not surfaced: the picker simply shows no frequently-used category.
+    public func loadEmojiFrecency() async {
+        guard let ranking = try? await service.emojiFrecency() else { return }
+        emojiFrecency = ranking
+    }
+
+    /// Records one use of `key` and folds the confirmed ranking back in. A failure is
+    /// ignored, because a ranking that did not save must not interrupt sending a message.
+    public func recordEmojiUse(_ key: String, reaction: Bool) async {
+        guard let ranking = try? await service.recordEmojiUse(key: key, reaction: reaction)
+        else { return }
+        emojiFrecency = ranking
     }
 
     /// Create a folder holding `guilds`, named and coloured as given.

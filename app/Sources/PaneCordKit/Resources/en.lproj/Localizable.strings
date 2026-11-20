@@ -13,6 +13,9 @@
 "settings.tab.voiceVideo" = "Voice & Video";
 "settings.tab.language" = "Language";
 "app.menu.account" = "Account";
+"chat.emoji.frequent" = "Frequently used";
+"chat.emoji.frequentEmpty" = "Nothing used yet";
+"chat.emoji.frequentEmptyHint" = "Emoji you use will appear here.";
 "app.menu.signOut" = "Sign Out";
 "app.menu.go" = "Go";
 "app.menu.quickSwitcher" = "Quick Switcher…";

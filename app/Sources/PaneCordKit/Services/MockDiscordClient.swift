@@ -77,6 +77,10 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     private var voice: VoiceSettings?
     /// Every voice shape this session saved, in order, so a test can see what was written.
     public private(set) var savedVoiceSettings: [VoiceSettings] = []
+    /// The emoji rankings written in this session. Nil means the seeded default.
+    private var frecency: EmojiFrecency?
+    /// Every ranking shape this session saved, in order, so a test can see what was written.
+    public private(set) var savedEmojiFrecency: [EmojiFrecency] = []
     /// The account's connected accounts, seeded so the settings pane has rows to show.
     private var connections: [AccountConnection] = [
         AccountConnection(id: "octocat", name: "octocat", kind: "github",
@@ -652,6 +656,28 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     /// Five minutes, the value Discord's own client starts from.
     private var seededVoiceSettings: VoiceSettings {
         VoiceSettings(idleTimeout: 300, version: 1)
+    }
+    public func emojiFrecency() async throws -> EmojiFrecency {
+        try await delay()
+        return frecency ?? seededEmojiFrecency
+    }
+    public func recordEmojiUse(key: String, reaction: Bool) async throws -> EmojiFrecency {
+        try await delay()
+        guard !key.isEmpty, key.count <= 64 else { throw DiscordServiceError.unknownChannel }
+        let current = frecency ?? seededEmojiFrecency
+        var next = current
+        // A key already ranked moves to the front rather than appearing twice.
+        next.messages.removeAll { $0 == key }
+        next.reactions.removeAll { $0 == key }
+        if reaction { next.reactions.insert(key, at: 0) } else { next.messages.insert(key, at: 0) }
+        next.version = current.version + 1
+        frecency = next
+        savedEmojiFrecency.append(next)
+        return next
+    }
+    /// Two message keys and one reaction key, so the picker has a category to draw.
+    private var seededEmojiFrecency: EmojiFrecency {
+        EmojiFrecency(messages: ["joy", "wave"], reactions: ["tada"], version: 1)
     }
     /// One standalone entry per guild, in the seeded rail order.
     private var seededFolderLayout: GuildFolderLayout {

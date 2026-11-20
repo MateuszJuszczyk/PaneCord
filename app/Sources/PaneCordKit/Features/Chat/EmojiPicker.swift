@@ -197,9 +197,11 @@ struct EmojiPickerView: View {
 
     enum Tab: Hashable { case emoji, stickers }
 
-    /// What the Emoji tab lists: the guild's custom emoji or one unicode category.
+    /// What the Emoji tab lists: the guild's custom emoji, the account's frequently used
+    /// emoji, or one unicode category.
     enum Scope: Hashable {
         case server
+        case frequent
         case unicode(UnicodeEmoji.Category)
 
         var category: UnicodeEmoji.Category? {
@@ -212,6 +214,32 @@ struct EmojiPickerView: View {
     private var isSearching: Bool { !trimmedQuery.isEmpty }
     private var serverEmojis: [CustomEmoji] { EmojiPickerFilter.emojis(picker.emojis, query: query) }
     private var stickers: [Sticker] { EmojiPickerFilter.stickers(picker.stickers, query: query) }
+    /// The account's ranking resolved to cells. A key is a custom emoji id or a unicode
+    /// shortcode, and a key this build cannot draw is skipped rather than shown blank.
+    private var frequentEmojis: [FrequentEmoji] {
+        guard let ranking = model.emojiFrecency else { return [] }
+        return ranking.displayKeys.compactMap { key in
+            if let id = Snowflake(key), let emoji = picker.emojis.first(where: { $0.id == id }) {
+                return .custom(emoji)
+            }
+            guard let entry = UnicodeEmoji.entry(named: key) else { return nil }
+            return .unicode(entry)
+        }
+    }
+
+    /// One cell in the frequently-used category.
+    enum FrequentEmoji: Identifiable {
+        case custom(CustomEmoji)
+        case unicode(UnicodeEmoji.Entry)
+
+        var id: String {
+            switch self {
+            case .custom(let emoji): "custom-\(emoji.id)"
+            case .unicode(let entry): "unicode-\(entry.name)"
+            }
+        }
+    }
+
     /// A search spans every category; otherwise the strip's selection decides.
     private var unicodeEmojis: [UnicodeEmoji.Entry] {
         if isSearching { return UnicodeEmoji.search(trimmedQuery) }
@@ -250,6 +278,7 @@ struct EmojiPickerView: View {
                         revision: guild.map { model.emojiRevisions[$0] ?? 0 } ?? 0)
         }
         .task { packModel.load(service: model.service) }
+        .task { await model.loadEmojiFrecency() }
         .onDisappear {
             picker.cancel()
             packModel.cancel()
@@ -277,6 +306,11 @@ struct EmojiPickerView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 2) {
                 categoryButton(.server, title: "Server", systemImage: "person.2")
+                if !frequentEmojis.isEmpty {
+                    categoryButton(.frequent,
+                                   title: LocalizedString.string("chat.emoji.frequent"),
+                                   systemImage: "clock")
+                }
                 ForEach(UnicodeEmoji.Category.allCases) { category in
                     categoryButton(.unicode(category), title: category.title, systemImage: category.systemImage)
                 }
@@ -313,6 +347,23 @@ struct EmojiPickerView: View {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 34), spacing: 4)], spacing: 4) {
                         ForEach(serverEmojis, id: \.id) { emoji in customEmojiButton(emoji) }
                         ForEach(unicodeEmojis) { entry in unicodeEmojiButton(entry) }
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+        } else if scope == .frequent {
+            if frequentEmojis.isEmpty {
+                placeholder(LocalizedString.string("chat.emoji.frequentEmpty"),
+                            LocalizedString.string("chat.emoji.frequentEmptyHint"))
+            } else {
+                ScrollView {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 34), spacing: 4)], spacing: 4) {
+                        ForEach(frequentEmojis) { item in
+                            switch item {
+                            case .custom(let emoji): customEmojiButton(emoji)
+                            case .unicode(let entry): unicodeEmojiButton(entry)
+                            }
+                        }
                     }
                     .padding(.vertical, 2)
                 }
@@ -398,7 +449,10 @@ struct EmojiPickerView: View {
     }
 
     private func customEmojiButton(_ emoji: CustomEmoji) -> some View {
-        Button { onEmoji(emoji) } label: { EmojiCell(emoji: emoji) }
+        Button {
+            onEmoji(emoji)
+            Task { await model.recordEmojiUse(emoji.id.description, reaction: false) }
+        } label: { EmojiCell(emoji: emoji) }
             .buttonStyle(.plain)
             .disabled(!emoji.available)
             .help(emoji.available ? ":\(emoji.name):" : ":\(emoji.name): is unavailable")
@@ -406,7 +460,10 @@ struct EmojiPickerView: View {
     }
 
     private func unicodeEmojiButton(_ entry: UnicodeEmoji.Entry) -> some View {
-        Button { onUnicodeEmoji(entry.character) } label: { UnicodeEmojiCell(character: entry.character) }
+        Button {
+            onUnicodeEmoji(entry.character)
+            Task { await model.recordEmojiUse(entry.name, reaction: false) }
+        } label: { UnicodeEmojiCell(character: entry.character) }
             .buttonStyle(.plain)
             .help(":\(entry.name):")
             .accessibilityLabel("Emoji \(entry.name)")

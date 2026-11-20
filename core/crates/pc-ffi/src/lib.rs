@@ -19,6 +19,7 @@ mod messages;
 mod voice;
 mod voice_regions;
 pub use voice::{VoicePcmFrame, VoiceSnapshot, VoiceVideoState};
+mod emoji_frecency;
 mod forum_actions;
 mod guild_folders;
 mod guild_notifications;

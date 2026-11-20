@@ -331,6 +331,15 @@ public actor CoreDiscordClient: DiscordClientService {
     public func saveVoiceIdleTimeout(base: UInt32?, seconds: UInt32) async throws -> VoiceSettings {
         Self.voiceSettings(try await client.saveVoiceIdleTimeout(base: base, seconds: seconds))
     }
+    public func emojiFrecency() async throws -> EmojiFrecency {
+        Self.emojiFrecency(try await client.emojiFrecency())
+    }
+    public func recordEmojiUse(key: String, reaction: Bool) async throws -> EmojiFrecency {
+        Self.emojiFrecency(try await client.recordEmojiUse(key: key, reaction: reaction))
+    }
+    nonisolated static func emojiFrecency(_ value: EmojiFrecencyView) -> EmojiFrecency {
+        EmojiFrecency(messages: value.messages, reactions: value.reactions, version: value.version)
+    }
     nonisolated static func voiceSettings(_ value: VoiceSettingsView) -> VoiceSettings {
         VoiceSettings(idleTimeout: value.idleTimeout, version: value.version)
     }

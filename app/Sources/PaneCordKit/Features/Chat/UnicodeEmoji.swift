@@ -757,6 +757,13 @@ enum UnicodeEmoji {
         catalogue.first { $0.category == category }?.entries ?? []
     }
 
+    /// The entry with this shortcode, or nil when the catalogue does not carry it. The
+    /// account's frecency keys are shortcodes, so a key this build does not know is skipped
+    /// rather than drawn as a blank cell.
+    static func entry(named name: String) -> Entry? {
+        allEntries.first { $0.name == name }
+    }
+
     /// Entries whose shortcode or keywords contain `query`, in catalogue order. An empty query
     /// returns the whole catalogue.
     static func search(_ query: String) -> [Entry] {

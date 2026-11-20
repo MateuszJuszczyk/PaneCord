@@ -1,5 +1,6 @@
 //! Authenticated Discord REST client over an injected transport.
 pub mod connections;
+pub mod emoji_frecency;
 pub mod guild_folders;
 pub mod guild_notifications;
 pub mod guild_preview;
@@ -109,6 +110,12 @@ pub enum Error {
     VoiceSettingsChanged,
     #[error("voice settings are unavailable or unsupported")]
     UnsupportedVoiceSettings,
+    #[error("invalid emoji frecency entry")]
+    InvalidEmojiFrecency,
+    #[error("emoji frecency changed elsewhere; refresh and try again")]
+    EmojiFrecencyChanged,
+    #[error("emoji frecency settings are unavailable or unsupported")]
+    UnsupportedEmojiFrecency,
     #[error("bulk delete needs between 2 and 100 distinct message ids")]
     InvalidBulkDelete,
     #[error("invalid nonce")]

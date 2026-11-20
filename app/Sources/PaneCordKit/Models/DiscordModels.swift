@@ -614,6 +614,33 @@ public struct ThreadRoster: Equatable, Sendable {
     public var isEmpty: Bool { members.isEmpty }
 }
 
+/// The account's frequently used emoji, as the settings blob stores it.
+///
+/// Discord keeps the message and reaction rankings apart, so an emoji used as a reaction
+/// does not climb the message ranking. A key is a custom emoji id or a unicode emoji's
+/// Discord name.
+public struct EmojiFrecency: Equatable, Sendable {
+    /// Keys used in messages, most used first.
+    public var messages: [String]
+    /// Keys used as reactions, most used first.
+    public var reactions: [String]
+    /// Discord's data version for the entire settings blob, not a ranking version.
+    public var version: UInt64
+    /// How many keys the picker shows. Discord ranks more than it displays.
+    public static let displayLimit = 24
+    public init(messages: [String] = [], reactions: [String] = [], version: UInt64 = 0) {
+        self.messages = messages
+        self.reactions = reactions
+        self.version = version
+    }
+    /// The keys the picker shows, messages first and reactions after, without repeats.
+    public var displayKeys: [String] {
+        var seen = Set<String>()
+        return (messages + reactions).filter { seen.insert($0).inserted }
+            .prefix(Self.displayLimit).map { $0 }
+    }
+}
+
 /// The account's voice idle timeout, as the settings blob stores it.
 ///
 /// The legacy settings event Discord no longer sends does not carry it, so it is read and

@@ -48,6 +48,12 @@ public protocol DiscordClientService: Sendable {
     /// Replace the voice idle timeout, keeping every other account setting. `base` is the
     /// timeout the caller read; the save is refused when it moved since.
     func saveVoiceIdleTimeout(base: UInt32?, seconds: UInt32) async throws -> VoiceSettings
+    /// The account's frequently used emoji, read from the settings blob rather than from the
+    /// gateway, so a ranking built on another device is visible without a reconnect.
+    func emojiFrecency() async throws -> EmojiFrecency
+    /// Record one use of `key`, as a message emoji or as a reaction, and return the rankings
+    /// Discord confirmed.
+    func recordEmojiUse(key: String, reaction: Bool) async throws -> EmojiFrecency
     /// Create one invite for a channel. `maxAge` is in seconds and `maxUses` is a count;
     /// zero means never expires and unlimited respectively.
     func createChannelInvite(channel: Snowflake, maxAge: Int, maxUses: Int, temporary: Bool, unique: Bool) async throws -> ChannelInvite
@@ -659,6 +665,8 @@ public extension DiscordClientService {
     func savePrivacySettings(base: PrivacySettings, filterRequests: Bool?, unfilteredGuilds: [Snowflake]) async throws -> PrivacySettings { throw MessageSearchError.notImplemented }
     func voiceSettings() async throws -> VoiceSettings { throw MessageSearchError.notImplemented }
     func saveVoiceIdleTimeout(base: UInt32?, seconds: UInt32) async throws -> VoiceSettings { throw MessageSearchError.notImplemented }
+    func emojiFrecency() async throws -> EmojiFrecency { throw MessageSearchError.notImplemented }
+    func recordEmojiUse(key: String, reaction: Bool) async throws -> EmojiFrecency { throw MessageSearchError.notImplemented }
     func createChannelInvite(channel: Snowflake, maxAge: Int, maxUses: Int, temporary: Bool, unique: Bool) async throws -> ChannelInvite { throw MessageSearchError.notImplemented }
     func channelInvites(channel: Snowflake) async throws -> [ChannelInvite] { throw MessageSearchError.notImplemented }
     func guildInvites(guild: Snowflake) async throws -> [ChannelInvite] { throw MessageSearchError.notImplemented }
