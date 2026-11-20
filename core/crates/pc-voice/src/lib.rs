@@ -5,6 +5,7 @@ pub mod aead;
 pub mod control;
 pub mod driver;
 pub mod media;
+pub mod nack;
 pub mod owner;
 pub mod packet;
 pub mod rtcp;
