@@ -118,6 +118,7 @@ private struct SeededNoteService: DiscordClientService {
                                                                 friendSourceFlags: nil,
                                                                 defaultGuildsRestricted: nil,
                                                                 restrictedGuilds: [],
+                                                                filterRequests: nil, unfilteredGuilds: [],
                                                                 allowAccessibilityDetection: nil,
                                                                 detectPlatformAccounts: nil,
                                                                 passwordless: nil,

@@ -70,7 +70,8 @@ private let everyPreference = UserSettings(theme: "light", locale: "en-GB", mess
                                            activityJoiningRestricted: false, viewNsfwGuilds: true,
                                            viewNsfwCommands: false, developerMode: true,
                                            disableGamesTab: false, enableTtsCommand: true,
-                                           streamNotificationsEnabled: false, showCurrentGame: true)
+                                           streamNotificationsEnabled: false, showCurrentGame: true,
+                                           filterRequests: nil, unfilteredGuilds: [])
 
 private let everyPreferencePatch = AccountSettingsPatch(theme: "light", locale: "en-GB",
                                                         messageDisplayCompact: true,
@@ -103,6 +104,7 @@ private let everyPreferenceView = UserSettingsView(theme: "light", locale: "en-G
                                                                                             mutualFriends: true),
                                                    defaultGuildsRestricted: true,
                                                    restrictedGuilds: [5, 7],
+                                                   filterRequests: nil, unfilteredGuilds: [],
                                                    allowAccessibilityDetection: false,
                                                    detectPlatformAccounts: true,
                                                    passwordless: false, contactSyncEnabled: true,
@@ -122,6 +124,7 @@ private let unreportedPreferenceView = UserSettingsView(theme: nil, locale: nil,
                                                         friendSourceFlags: nil,
                                                         defaultGuildsRestricted: nil,
                                                         restrictedGuilds: [],
+                                                        filterRequests: nil, unfilteredGuilds: [],
                                                         allowAccessibilityDetection: nil,
                                                         detectPlatformAccounts: nil,
                                                         passwordless: nil, contactSyncEnabled: nil,

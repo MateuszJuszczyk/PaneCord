@@ -9,6 +9,7 @@ private func noSettings() -> UserSettingsView {
                      renderEmbeds: nil, gifAutoPlay: nil, animateEmoji: nil,
                      explicitContentFilter: nil, friendSourceFlags: nil,
                      defaultGuildsRestricted: nil, restrictedGuilds: [],
+                     filterRequests: nil, unfilteredGuilds: [],
                      allowAccessibilityDetection: nil, detectPlatformAccounts: nil,
                      passwordless: nil, contactSyncEnabled: nil,
                      activityJoiningRestricted: nil, viewNsfwGuilds: nil, viewNsfwCommands: nil,

@@ -2061,7 +2061,9 @@ extension CoreDiscordClient {
                             disableGamesTab: settings.disableGamesTab,
                             enableTtsCommand: settings.enableTtsCommand,
                             streamNotificationsEnabled: settings.streamNotificationsEnabled,
-                            showCurrentGame: settings.showCurrentGame)
+                            showCurrentGame: settings.showCurrentGame,
+                            filterRequests: settings.filterRequests,
+                            unfilteredGuilds: settings.unfilteredGuilds)
     }
     /// Guild commands come first, so a guild command wins over a global command with the
     /// same id. The result is sorted by name so the composer shows a stable order.

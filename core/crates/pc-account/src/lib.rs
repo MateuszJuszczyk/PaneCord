@@ -444,6 +444,10 @@ pub struct UserSettings {
     pub default_guilds_restricted: Option<bool>,
     /// The guilds whose members cannot DM the account.
     pub restricted_guilds: Option<Vec<u64>>,
+    /// True when message requests from strangers are filtered.
+    pub filter_requests: Option<bool>,
+    /// The guilds whose message requests are not filtered.
+    pub unfiltered_guilds: Option<Vec<u64>>,
     pub allow_accessibility_detection: Option<bool>,
     pub detect_platform_accounts: Option<bool>,
     pub passwordless: Option<bool>,
@@ -555,6 +559,17 @@ fn user_settings(s: &mut AccountSnapshot, v: &Value) {
     }
     if let Some(list) = v.get("restricted_guilds").and_then(Value::as_array) {
         settings.restricted_guilds = Some(
+            list.iter()
+                .filter_map(|id| id.as_str().and_then(|id| id.parse::<u64>().ok()))
+                .filter(|id| *id != 0)
+                .collect(),
+        );
+    }
+    if let Some(b) = v.get("filter_requests").and_then(Value::as_bool) {
+        settings.filter_requests = Some(b);
+    }
+    if let Some(list) = v.get("unfiltered_guilds").and_then(Value::as_array) {
+        settings.unfiltered_guilds = Some(
             list.iter()
                 .filter_map(|id| id.as_str().and_then(|id| id.parse::<u64>().ok()))
                 .filter(|id| *id != 0)
@@ -1051,6 +1066,48 @@ struct Settings {
     status: Option<StatusSettings>,
     #[prost(message, optional, tag = "14")]
     folders: Option<Folders>,
+    /// Text settings, which carry the explicit-content filter level.
+    #[prost(message, optional, tag = "6")]
+    text: Option<TextSettings>,
+    /// Privacy settings: who may DM this account and who may send a friend request.
+    #[prost(message, optional, tag = "8")]
+    privacy: Option<PrivacySettings>,
+}
+#[derive(Clone, PartialEq, Message)]
+struct TextSettings {
+    #[prost(uint32, optional, tag = "27")]
+    spam_filter: Option<u32>,
+}
+#[derive(Clone, PartialEq, Message)]
+struct PrivacySettings {
+    /// Guilds where DMs are off. Discord writes this packed, but accepts both encodings.
+    #[prost(fixed64, repeated, tag = "3")]
+    restricted_guilds: Vec<u64>,
+    /// Guilds where message requests are unfiltered.
+    #[prost(fixed64, repeated, tag = "16")]
+    unfiltered_guilds: Vec<u64>,
+    /// Inverted: true means DMs from server members are off.
+    #[prost(bool, optional, tag = "4")]
+    restricted_dms: Option<bool>,
+    #[prost(message, optional, tag = "11")]
+    friend_source_flags: Option<UInt32Value>,
+    /// Inverted: true means requests from strangers are filtered.
+    #[prost(message, optional, tag = "17")]
+    filtered_requests: Option<UInt32Value>,
+    #[prost(message, optional, tag = "26")]
+    game_friend_dms: Option<UInt32Value>,
+    #[prost(uint32, optional, tag = "28")]
+    game_dms: Option<u32>,
+    /// A newer spelling of tag 4 that wins when both are present.
+    #[prost(message, optional, tag = "27")]
+    restricted_dms_v2: Option<UInt32Value>,
+    #[prost(message, optional, tag = "33")]
+    personalized_requests: Option<UInt32Value>,
+}
+#[derive(Clone, PartialEq, Message)]
+struct UInt32Value {
+    #[prost(uint32, tag = "1")]
+    value: u32,
 }
 #[derive(Clone, PartialEq, Message)]
 struct StatusSettings {
@@ -1989,8 +2046,61 @@ fn settings(s: &mut AccountSnapshot, v: &Value) -> Result<(), String> {
                 })
                 .collect();
         }
+        privacy_settings(s, decoded.text.as_ref(), decoded.privacy.as_ref());
     }
     Ok(())
+}
+/// Privacy preferences live in the settings-proto payload, not in the legacy
+/// `USER_SETTINGS_UPDATE` event, which Discord no longer sends. The proto carries the same
+/// facts under different names, so they are folded into the one `UserSettings` the client
+/// already reads rather than a second parallel shape.
+///
+/// The proto inverts two of them: `restricted_dms` and `filtered_requests` are true when the
+/// feature is off. Tag 27 is a newer spelling of tag 4 and wins when both are present.
+fn privacy_settings(
+    s: &mut AccountSnapshot,
+    text: Option<&TextSettings>,
+    privacy: Option<&PrivacySettings>,
+) {
+    let Some(privacy) = privacy else { return };
+    let settings = &mut s.user_settings;
+    let restricted = privacy
+        .restricted_dms_v2
+        .as_ref()
+        .map(|v| v.value != 0)
+        .or(privacy.restricted_dms);
+    if let Some(restricted) = restricted {
+        settings.default_guilds_restricted = Some(restricted);
+    }
+    if let Some(flags) = privacy.friend_source_flags.as_ref() {
+        // Bit 1 everyone, bit 2 mutual friends, bit 4 guild members. Bit 8 means nobody and
+        // is not a source, so it is not projected.
+        settings.friend_source_flags = Some(FriendSourceFlags {
+            all: flags.value & 1 != 0,
+            mutual_friends: flags.value & 2 != 0,
+            mutual_guilds: flags.value & 4 != 0,
+        });
+    }
+    if let Some(filtered) = privacy.filtered_requests.as_ref() {
+        settings.filter_requests = Some(filtered.value != 0);
+    }
+    // Both lists are sorted and deduplicated by Discord, but a payload is not trusted to be.
+    for (ids, slot) in [
+        (&privacy.restricted_guilds, &mut settings.restricted_guilds),
+        (&privacy.unfiltered_guilds, &mut settings.unfiltered_guilds),
+    ] {
+        let mut ids: Vec<u64> = ids.iter().copied().filter(|id| *id != 0).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        *slot = Some(ids);
+    }
+    // The explicit-content filter is a different enum from the legacy one, so it is only
+    // projected when the payload names a level the legacy field can express.
+    if let Some(level) = text.and_then(|t| t.spam_filter)
+        && level <= 2
+    {
+        settings.explicit_content_filter = Some(level as u8);
+    }
 }
 /// Custom status is stored as a kind-4 activity: `state` holds the text and
 /// `name` holds the emoji name. Kind 4 never uses `name` for anything else, so
@@ -2864,6 +2974,8 @@ mod tests {
     fn proto_folders() {
         let p = Settings {
             status: None,
+            text: None,
+            privacy: None,
             folders: Some(Folders {
                 positions: vec![42],
                 folders: vec![Folder {
@@ -5554,5 +5666,121 @@ mod voice_start_time_tests {
         )
         .unwrap();
         assert_eq!(start_of(&s, "c"), None);
+    }
+}
+
+#[cfg(test)]
+mod privacy_settings_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn apply(settings: Settings) -> AccountSnapshot {
+        let s = AccountState::default();
+        s.apply_ready(json!({"user":{"id":"1"},"user_settings_proto":STANDARD.encode(settings.encode_to_vec())}))
+            .unwrap();
+        s.snapshot()
+    }
+
+    fn privacy(p: PrivacySettings) -> Settings {
+        Settings {
+            status: None,
+            folders: None,
+            text: None,
+            privacy: Some(p),
+        }
+    }
+
+    fn empty_privacy() -> PrivacySettings {
+        PrivacySettings {
+            restricted_guilds: vec![],
+            unfiltered_guilds: vec![],
+            restricted_dms: None,
+            friend_source_flags: None,
+            filtered_requests: None,
+            game_friend_dms: None,
+            game_dms: None,
+            restricted_dms_v2: None,
+            personalized_requests: None,
+        }
+    }
+
+    #[test]
+    fn the_privacy_subtree_fills_the_settings_the_client_already_reads() {
+        let snapshot = apply(privacy(PrivacySettings {
+            restricted_guilds: vec![7, 5, 5],
+            unfiltered_guilds: vec![9],
+            restricted_dms: Some(true),
+            friend_source_flags: Some(UInt32Value { value: 6 }),
+            filtered_requests: Some(UInt32Value { value: 1 }),
+            ..empty_privacy()
+        }));
+        let settings = &snapshot.user_settings;
+        // Sorted and deduplicated, because a payload is not trusted to be.
+        assert_eq!(settings.restricted_guilds, Some(vec![5, 7]));
+        assert_eq!(settings.unfiltered_guilds, Some(vec![9]));
+        assert_eq!(settings.default_guilds_restricted, Some(true));
+        assert_eq!(settings.filter_requests, Some(true));
+        let flags = settings.friend_source_flags.unwrap();
+        assert!(!flags.all);
+        assert!(flags.mutual_friends);
+        assert!(flags.mutual_guilds);
+    }
+
+    #[test]
+    fn the_newer_restricted_flag_wins_over_the_older_one() {
+        let snapshot = apply(privacy(PrivacySettings {
+            restricted_dms: Some(false),
+            restricted_dms_v2: Some(UInt32Value { value: 1 }),
+            ..empty_privacy()
+        }));
+        assert_eq!(snapshot.user_settings.default_guilds_restricted, Some(true));
+        // With only the older flag, it is the answer.
+        let snapshot = apply(privacy(PrivacySettings {
+            restricted_dms: Some(true),
+            ..empty_privacy()
+        }));
+        assert_eq!(snapshot.user_settings.default_guilds_restricted, Some(true));
+    }
+
+    #[test]
+    fn a_payload_without_the_privacy_subtree_leaves_the_settings_alone() {
+        let snapshot = apply(Settings {
+            status: None,
+            folders: None,
+            text: None,
+            privacy: None,
+        });
+        assert_eq!(snapshot.user_settings.restricted_guilds, None);
+        assert_eq!(snapshot.user_settings.filter_requests, None);
+        assert_eq!(snapshot.user_settings.default_guilds_restricted, None);
+    }
+
+    #[test]
+    fn a_zero_guild_id_is_dropped_rather_than_stored() {
+        let snapshot = apply(privacy(PrivacySettings {
+            restricted_guilds: vec![0, 4],
+            ..empty_privacy()
+        }));
+        assert_eq!(snapshot.user_settings.restricted_guilds, Some(vec![4]));
+    }
+
+    #[test]
+    fn the_spam_filter_only_projects_levels_the_legacy_field_can_express() {
+        let with = |level: u32| {
+            apply(Settings {
+                status: None,
+                folders: None,
+                text: Some(TextSettings {
+                    spam_filter: Some(level),
+                }),
+                privacy: Some(empty_privacy()),
+            })
+            .user_settings
+            .explicit_content_filter
+        };
+        assert_eq!(with(0), Some(0));
+        assert_eq!(with(2), Some(2));
+        // Level 3 has no legacy equivalent, so it is not projected rather than mislabelled.
+        assert_eq!(with(3), None);
     }
 }

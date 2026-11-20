@@ -112,6 +112,12 @@
 "settings.privacy.defaultGuildsRestricted" = "Blokuj wiadomości od osób z nowych serwerów";
 "settings.privacy.restrictedEmpty" = "Dołącz do serwera, aby zablokować jego osoby.";
 "settings.privacy.restrictedCount" = "Zablokowane serwery: %1$lld z %2$lld";
+"settings.privacy.requestsSection" = "Prośby o wiadomość";
+"settings.privacy.filterRequests" = "Filtruj prośby od nieznajomych";
+"settings.privacy.unfilteredGuilds" = "Serwery, których prośby nie są filtrowane";
+"settings.privacy.requestsNote" = "Te dwie wartości pochodzą z payloadu ustawień Discorda i są pokazywane tak, jak przyszły; ich zmiana wymaga ścieżki zapisu, której ten panel jeszcze nie ma.";
+"settings.common.on" = "Wł.";
+"settings.common.off" = "Wył.";
 "settings.privacy.contentSection" = "Treści";
 "settings.privacy.viewNsfwGuilds" = "Pokazuj serwery z ograniczeniem wieku";
 "settings.privacy.viewNsfwCommands" = "Pokazuj komendy z ograniczeniem wieku";

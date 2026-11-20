@@ -128,6 +128,12 @@
 "settings.privacy.defaultGuildsRestricted" = "Direktnachrichten von Mitgliedern neuer Server blockieren";
 "settings.privacy.restrictedEmpty" = "Tritt einem Server bei, um seine Mitglieder zu blockieren.";
 "settings.privacy.restrictedCount" = "%1$lld von %2$lld Servern blockiert";
+"settings.privacy.requestsSection" = "Nachrichtenanfragen";
+"settings.privacy.filterRequests" = "Anfragen von Unbekannten filtern";
+"settings.privacy.unfilteredGuilds" = "Server, deren Anfragen nicht gefiltert werden";
+"settings.privacy.requestsNote" = "Diese beiden Werte stammen aus Discords Einstellungs-Payload und werden so angezeigt, wie sie ankommen; zum Ändern fehlt diesem Bereich noch ein Schreibpfad.";
+"settings.common.on" = "An";
+"settings.common.off" = "Aus";
 "settings.privacy.contentSection" = "Inhalte";
 "settings.privacy.viewNsfwGuilds" = "Altersbeschränkte Server anzeigen";
 "settings.privacy.viewNsfwCommands" = "Altersbeschränkte Befehle anzeigen";

@@ -92,6 +92,14 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     private var customStatusOverride: String?
     private var profileOverride: ProfileOverride?
     private var accountSettings = AccountSettingsPatch()
+    /// The read-only privacy values the mock reports, standing in for the settings-proto
+    /// payload Discord sends instead of the legacy settings event.
+    private var privacyFilterRequests: Bool?
+    private var privacyUnfilteredGuilds: [Snowflake] = []
+    func mockSetPrivacyRequests(filtered: Bool?, unfiltered: [Snowflake]) {
+        privacyFilterRequests = filtered
+        privacyUnfilteredGuilds = unfiltered
+    }
     /// Server settings written through the mock, keyed by guild.
     private var guildSettingsOverrides: [Snowflake: GuildSettings] = [:]
     /// Vanity codes claimed through the mock, keyed by guild.
@@ -243,7 +251,9 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
                      disableGamesTab: accountSettings.disableGamesTab,
                      enableTtsCommand: accountSettings.enableTtsCommand,
                      streamNotificationsEnabled: accountSettings.streamNotificationsEnabled,
-                     showCurrentGame: accountSettings.showCurrentGame)
+                     showCurrentGame: accountSettings.showCurrentGame,
+                     filterRequests: privacyFilterRequests,
+                     unfilteredGuilds: privacyUnfilteredGuilds)
     }
     public func guilds() async throws -> [GuildNode] { try await delay(); return world.nodes + createdGuilds.map(GuildNode.guild) }
 

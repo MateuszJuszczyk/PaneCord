@@ -165,6 +165,10 @@ public struct UserSettings: Equatable, Sendable {
     /// Empty when the core has not reported the list, which reads the same as no
     /// restricted guilds.
     public var restrictedGuilds: [Snowflake]
+    /// True when message requests from strangers are filtered.
+    public var filterRequests: Bool?
+    /// The guilds whose message requests are not filtered.
+    public var unfilteredGuilds: [Snowflake]
     public var allowAccessibilityDetection: Bool?
     public var detectPlatformAccounts: Bool?
     public var passwordless: Bool?
@@ -188,7 +192,8 @@ public struct UserSettings: Equatable, Sendable {
                 activityJoiningRestricted: Bool? = nil, viewNsfwGuilds: Bool? = nil,
                 viewNsfwCommands: Bool? = nil, developerMode: Bool? = nil,
                 disableGamesTab: Bool? = nil, enableTtsCommand: Bool? = nil,
-                streamNotificationsEnabled: Bool? = nil, showCurrentGame: Bool? = nil) {
+                streamNotificationsEnabled: Bool? = nil, showCurrentGame: Bool? = nil,
+                filterRequests: Bool? = nil, unfilteredGuilds: [Snowflake] = []) {
         self.theme = theme; self.locale = locale
         self.messageDisplayCompact = messageDisplayCompact
         self.inlineAttachmentMedia = inlineAttachmentMedia
@@ -199,6 +204,8 @@ public struct UserSettings: Equatable, Sendable {
         self.friendSourceFlags = friendSourceFlags
         self.defaultGuildsRestricted = defaultGuildsRestricted
         self.restrictedGuilds = restrictedGuilds
+        self.filterRequests = filterRequests
+        self.unfilteredGuilds = unfilteredGuilds
         self.allowAccessibilityDetection = allowAccessibilityDetection
         self.detectPlatformAccounts = detectPlatformAccounts
         self.passwordless = passwordless

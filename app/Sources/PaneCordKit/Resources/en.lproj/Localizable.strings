@@ -128,6 +128,12 @@
 "settings.privacy.defaultGuildsRestricted" = "Block direct messages from members of new servers";
 "settings.privacy.restrictedEmpty" = "Join a server to block its members.";
 "settings.privacy.restrictedCount" = "%1$lld of %2$lld servers blocked";
+"settings.privacy.requestsSection" = "Message requests";
+"settings.privacy.filterRequests" = "Filter requests from strangers";
+"settings.privacy.unfilteredGuilds" = "Guilds whose requests are not filtered";
+"settings.privacy.requestsNote" = "These two come from Discord's settings payload and are shown as received; changing them needs a write path this pane does not have yet.";
+"settings.common.on" = "On";
+"settings.common.off" = "Off";
 "settings.privacy.contentSection" = "Content";
 "settings.privacy.viewNsfwGuilds" = "Show age-restricted servers";
 "settings.privacy.viewNsfwCommands" = "Show age-restricted commands";

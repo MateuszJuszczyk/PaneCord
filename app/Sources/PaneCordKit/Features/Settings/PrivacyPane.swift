@@ -33,6 +33,10 @@ struct PrivacyPane: View {
     @State private var dmMutualFriends = false
     @State private var defaultGuildsRestricted = false
     @State private var restrictedGuilds: [Snowflake] = []
+    /// Read-only: the write path for these two lives in the settings-proto payload, which
+    /// this pane does not patch yet.
+    @State private var filterRequests: Bool?
+    @State private var unfilteredGuilds: [Snowflake] = []
     @State private var allowAccessibilityDetection = true
     @State private var detectPlatformAccounts = true
     @State private var passwordless = false
@@ -95,6 +99,20 @@ struct PrivacyPane: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
+            Section(LocalizedString.string("settings.privacy.requestsSection")) {
+                if let filterRequests {
+                    LabeledContent(LocalizedString.string("settings.privacy.filterRequests"),
+                                   value: filterRequests
+                                       ? LocalizedString.string("settings.common.on")
+                                       : LocalizedString.string("settings.common.off"))
+                }
+                if !unfilteredGuilds.isEmpty {
+                    LabeledContent(LocalizedString.string("settings.privacy.unfilteredGuilds"),
+                                   value: "\(unfilteredGuilds.count)")
+                }
+                Text(LocalizedString.string("settings.privacy.requestsNote"))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Section(LocalizedString.string("settings.privacy.contentSection")) {
                 Toggle(LocalizedString.string("settings.privacy.viewNsfwGuilds"), isOn: $viewNsfwGuilds)
                 Toggle(LocalizedString.string("settings.privacy.viewNsfwCommands"), isOn: $viewNsfwCommands)
@@ -144,6 +162,8 @@ struct PrivacyPane: View {
         }
         if let value = settings.defaultGuildsRestricted { defaultGuildsRestricted = value }
         restrictedGuilds = settings.restrictedGuilds
+        filterRequests = settings.filterRequests
+        unfilteredGuilds = settings.unfilteredGuilds
         if let value = settings.allowAccessibilityDetection { allowAccessibilityDetection = value }
         if let value = settings.detectPlatformAccounts { detectPlatformAccounts = value }
         if let value = settings.passwordless { passwordless = value }
