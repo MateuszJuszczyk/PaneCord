@@ -74,14 +74,6 @@ public struct NotificationDelivery {
 enum GuildNotificationPoster {
     static func post(_ event: IncomingNotification) {
         guard Bundle.main.bundleIdentifier != nil else { return }
-        let content = UNMutableNotificationContent()
-        content.title = event.authorName
-        content.body = event.content.isEmpty ? "Sent an attachment" : SpoilerParser.preview(event.content, mayBeTruncated: true)
-        content.threadIdentifier = String(event.channel)
-        content.categoryIdentifier = NotificationAction.category
-        content.userInfo = NotificationAction.userInfo(guild: event.guild, channel: event.channel, message: event.message)
-        let request = UNNotificationRequest(identifier: "\(event.channel)-\(event.message)",
-                                            content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(request)
+        UNUserNotificationCenter.current().add(NotificationService.request(for: event))
     }
 }

@@ -3,7 +3,7 @@ import Testing
 @testable import PaneCordKit
 
 @MainActor @Suite struct AuditLogTests {
-    private func guild(_ model: AppModel) -> Snowflake? {
+    private func firstGuildID(_ model: AppModel) -> Snowflake? {
         for node in model.guildNodes {
             if case .guild(let value) = node { return value.id }
         }
@@ -13,7 +13,7 @@ import Testing
     @Test func mockPageIsBoundedAndProjectsActors() async throws {
         let model = AppModel(service: MockDiscordClient(), persistsAppearance: false)
         await model.bootstrap()
-        let guild = try #require(guild(model))
+        let guild = try #require(firstGuildID(model))
         let page = try await model.service.guildAuditLog(guild: guild, limit: 100, before: nil)
         #expect(!page.entries.isEmpty)
         #expect(page.entries.count <= 100)
@@ -26,7 +26,7 @@ import Testing
     @Test func limitIsHonoured() async throws {
         let model = AppModel(service: MockDiscordClient(), persistsAppearance: false)
         await model.bootstrap()
-        let guild = try #require(guild(model))
+        let guild = try #require(firstGuildID(model))
         let page = try await model.service.guildAuditLog(guild: guild, limit: 3, before: nil)
         #expect(page.entries.count == 3)
     }
@@ -34,7 +34,7 @@ import Testing
     @Test func beforeCursorPagesBackwards() async throws {
         let model = AppModel(service: MockDiscordClient(), persistsAppearance: false)
         await model.bootstrap()
-        let guild = try #require(guild(model))
+        let guild = try #require(firstGuildID(model))
         let first = try await model.service.guildAuditLog(guild: guild, limit: 5, before: nil)
         let last = try #require(first.entries.last?.id)
         let second = try await model.service.guildAuditLog(guild: guild, limit: 5, before: last)
