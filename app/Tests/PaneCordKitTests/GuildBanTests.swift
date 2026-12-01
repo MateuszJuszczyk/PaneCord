@@ -3,7 +3,7 @@ import Testing
 @testable import PaneCordKit
 
 @MainActor @Suite struct GuildBanTests {
-    private func guild(_ model: AppModel) -> Snowflake? {
+    private func firstGuildID(_ model: AppModel) -> Snowflake? {
         for node in model.guildNodes {
             if case .guild(let value) = node { return value.id }
         }
@@ -13,7 +13,7 @@ import Testing
     @Test func mockBanListIsBoundedAndCarriesReasons() async throws {
         let model = AppModel(service: MockDiscordClient(), persistsAppearance: false)
         await model.bootstrap()
-        let guild = try #require(guild(model))
+        let guild = try #require(firstGuildID(model))
         let page = try await model.service.guildBans(guild: guild, limit: 100, before: nil)
         #expect(!page.isEmpty)
         #expect(page.count <= 100)
@@ -24,7 +24,7 @@ import Testing
     @Test func limitIsHonoured() async throws {
         let model = AppModel(service: MockDiscordClient(), persistsAppearance: false)
         await model.bootstrap()
-        let guild = try #require(guild(model))
+        let guild = try #require(firstGuildID(model))
         let page = try await model.service.guildBans(guild: guild, limit: 1, before: nil)
         #expect(page.count == 1)
     }
@@ -40,7 +40,7 @@ import Testing
     @Test func unbanReportsSuccessAndRejectsZeroIDs() async throws {
         let model = AppModel(service: MockDiscordClient(), persistsAppearance: false)
         await model.bootstrap()
-        let guild = try #require(guild(model))
+        let guild = try #require(firstGuildID(model))
         #expect(await model.unbanMember(guild: guild, user: 42))
         #expect(model.memberLoadError == nil)
         #expect(await model.unbanMember(guild: guild, user: 0) == false)

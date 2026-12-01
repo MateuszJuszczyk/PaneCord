@@ -3,7 +3,7 @@ import Testing
 @testable import PaneCordKit
 
 @MainActor @Suite struct MessageModerationTests {
-    private func guild(_ model: AppModel) -> Snowflake? {
+    private func firstGuildID(_ model: AppModel) -> Snowflake? {
         for node in model.guildNodes {
             if case .guild(let value) = node { return value.id }
         }
@@ -13,7 +13,7 @@ import Testing
     @Test func mockGrantsModerationOnMessageableChannelsOnly() async throws {
         let model = AppModel(service: MockDiscordClient(), persistsAppearance: false)
         await model.bootstrap()
-        let guild = try #require(guild(model))
+        let guild = try #require(firstGuildID(model))
         let channels = model.channelsByGuild[guild] ?? []
         let text = try #require(channels.first { $0.kind == .text })
         let voice = try #require(channels.first { $0.kind == .voice })
@@ -25,7 +25,7 @@ import Testing
     @Test func moderationIsNotGrantedOutsideAGuildScope() async throws {
         let model = AppModel(service: MockDiscordClient(), persistsAppearance: false)
         await model.bootstrap()
-        let guild = try #require(guild(model))
+        let guild = try #require(firstGuildID(model))
         let text = try #require((model.channelsByGuild[guild] ?? []).first { $0.kind == .text })
         await model.select(scope: .home)
         #expect(model.canModerateMessages(in: text.id) == false)
@@ -40,7 +40,7 @@ import Testing
     @Test func moderateDeleteRemovesAnotherMembersMessage() async throws {
         let model = AppModel(service: MockDiscordClient(messagesPerChannel: 6), persistsAppearance: false)
         await model.bootstrap()
-        let guild = try #require(guild(model))
+        let guild = try #require(firstGuildID(model))
         let text = try #require((model.channelsByGuild[guild] ?? []).first { $0.kind == .text })
         await model.select(scope: .guild(guild))
         await model.select(channel: text.id)
@@ -54,7 +54,7 @@ import Testing
     @Test func moderateDeleteRefusesUnknownAndLocalMessages() async throws {
         let model = AppModel(service: MockDiscordClient(messagesPerChannel: 4), persistsAppearance: false)
         await model.bootstrap()
-        let guild = try #require(guild(model))
+        let guild = try #require(firstGuildID(model))
         let text = try #require((model.channelsByGuild[guild] ?? []).first { $0.kind == .text })
         await model.select(scope: .guild(guild))
         await model.select(channel: text.id)

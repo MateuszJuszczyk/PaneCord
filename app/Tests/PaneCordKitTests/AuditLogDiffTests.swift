@@ -4,7 +4,7 @@ import PaneCordCore
 @testable import PaneCordKit
 
 @MainActor @Suite struct AuditLogDiffTests {
-    private func guild(_ model: AppModel) -> Snowflake? {
+    private func firstGuildID(_ model: AppModel) -> Snowflake? {
         for node in model.guildNodes {
             if case .guild(let value) = node { return value.id }
         }
@@ -14,7 +14,7 @@ import PaneCordCore
     @Test func mockSeedsEveryKindOfChange() async throws {
         let model = AppModel(service: MockDiscordClient(), persistsAppearance: false)
         await model.bootstrap()
-        let guild = try #require(guild(model))
+        let guild = try #require(firstGuildID(model))
         let page = try await model.service.guildAuditLog(guild: guild, limit: 100, before: nil)
         let changes = page.entries.flatMap(\.changes)
         #expect(changes.contains { $0.key == "color" && $0.oldValue == "0" && $0.newValue == "3447003" })
@@ -82,7 +82,7 @@ import PaneCordCore
     @Test func mockPageCarriesAnEntryWithoutChanges() async throws {
         let model = AppModel(service: MockDiscordClient(), persistsAppearance: false)
         await model.bootstrap()
-        let guild = try #require(guild(model))
+        let guild = try #require(firstGuildID(model))
         let page = try await model.service.guildAuditLog(guild: guild, limit: 100, before: nil)
         #expect(page.entries.contains { $0.changes.isEmpty && $0.options == nil })
     }
