@@ -119,23 +119,26 @@ public final class NotificationService: NSObject, UNUserNotificationCenterDelega
         let enabled = UserDefaults.standard.object(forKey: "PaneCordDesktopNotifications") as? Bool ?? true
         guard Self.shouldDeliver(event, selectedChannel: selectedChannel,
                                  enabled: enabled, appActive: NSApp.isActive) else { return }
+        UNUserNotificationCenter.current().add(Self.request(for: event))
+    }
+
+    static func request(for event: IncomingNotification) -> UNNotificationRequest {
         let content = UNMutableNotificationContent()
         content.title = event.authorName
         content.body = event.content.isEmpty ? "Sent an attachment" : SpoilerParser.preview(event.content, mayBeTruncated: true)
-        content.sound = .default
+        // NotificationDelivery plays the configured sound when the gate allows it.
         content.threadIdentifier = String(event.channel)
         content.categoryIdentifier = NotificationAction.category
         content.userInfo = NotificationAction.userInfo(guild: event.guild, channel: event.channel, message: event.message)
-        let request = UNNotificationRequest(identifier: "\(event.channel)-\(event.message)",
-                                            content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(request)
+        return UNNotificationRequest(identifier: "\(event.channel)-\(event.message)",
+                                     content: content, trigger: nil)
     }
 
     nonisolated public func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
-        [.banner, .sound]
+        [.banner]
     }
 
     nonisolated public func userNotificationCenter(
