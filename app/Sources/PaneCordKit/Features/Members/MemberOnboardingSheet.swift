@@ -24,30 +24,41 @@ struct MemberOnboardingSheet: View {
             if loading {
                 ProgressView(LocalizedString.string("members.onboarding.loading"))
                     .frame(maxWidth: .infinity, alignment: .center)
-            } else if let form, form.enabled, !form.prompts.isEmpty {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        ForEach(form.prompts.filter(\.inOnboarding), id: \.self) { prompt in
-                            promptSection(prompt)
+            } else if let form, form.enabled {
+                let prompts = form.prompts.filter(\.inOnboarding)
+                if prompts.isEmpty {
+                    emptyState
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 14) {
+                            ForEach(prompts, id: \.self) { prompt in
+                                promptSection(prompt)
+                            }
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(height: 320)
                 }
-                .frame(height: 320)
                 Divider()
                 channelBrowser(form)
-                Divider()
-                footer(form)
+                if !prompts.isEmpty {
+                    Divider()
+                    footer(form)
+                }
             } else {
-                Text(LocalizedString.string("members.onboarding.member.empty"))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                emptyState
             }
         }
         .padding(16)
         .frame(width: 460)
         .task { await load() }
+    }
+
+    private var emptyState: some View {
+        Text(LocalizedString.string("members.onboarding.member.empty"))
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func promptSection(_ prompt: OnboardingPrompt) -> some View {
@@ -99,12 +110,14 @@ struct MemberOnboardingSheet: View {
         return picked ? "checkmark.square.fill" : "square"
     }
 
-    /// The channels the current picks unlock, grouped the way the sidebar groups them. It reads
-    /// the form live, so ticking an option adds its channels before the member submits.
+    /// Preview default channels and channels matching the current picks that the member can see.
     private func channelBrowser(_ form: GuildOnboarding) -> some View {
-        let browser = OnboardingChannelBrowser.build(form: form,
-                                                     selections: selections,
-                                                     channels: model.channelsByGuild[guild] ?? [])
+        let browser = OnboardingChannelBrowser.build(
+            form: form,
+            selections: selections,
+            channels: model.channelsByGuild[guild] ?? [],
+            ageRestriction: model.ageRestriction
+        )
         return DisclosureGroup {
             if browser.isEmpty {
                 Text(LocalizedString.string("members.onboarding.browse.empty"))
@@ -121,10 +134,10 @@ struct MemberOnboardingSheet: View {
                                     .foregroundStyle(.secondary)
                                 ForEach(section.channels) { channel in
                                     HStack(spacing: 6) {
-                                        Image(systemName: channel.kind == .voice || channel.kind == .stage
-                                              ? "speaker.wave.2" : "number")
+                                        Image(systemName: channel.kind.symbol)
                                             .font(.caption)
                                             .foregroundStyle(.secondary)
+                                            .accessibilityHidden(true)
                                         Text(channel.name).font(.callout)
                                         Spacer(minLength: 0)
                                     }

@@ -101,6 +101,19 @@ private actor BulkReadFixture: DiscordClientService {
                 "a failed request does not clear the badge")
     }
 
+    @Test func aPartialFailureRefreshesTheSubmittedChannels() async {
+        let service = BulkReadFixture()
+        let model = await model(service)
+        // The projection has acknowledged channel 2's latest (20), while channel 4
+        // still has a newer message (40) when the bulk operation reports failure.
+        await service.setMarker(20)
+        await service.fail(true)
+        await model.markScopeRead()
+        #expect(model.scopeReadAction == .failed)
+        #expect(model.privateChannels.first { $0.id == 2 }?.hasUnread == false)
+        #expect(model.privateChannels.first { $0.id == 4 }?.hasUnread == true)
+    }
+
     @Test func theActionStaysAvailableWhileSomethingIsUnread() async {
         let service = BulkReadFixture()
         let model = await model(service)

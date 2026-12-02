@@ -45,10 +45,11 @@ and spoken. `@silent` is stripped first, then `/tts`.
 ## Reading incoming messages
 
 A message is read when all of these hold: the account allows the command, the
-message carries `tts`, it has been delivered, its author is not the signed-in
-account, its body has something a voice can say, and it has not been read
-already. The last rule is what stops an edit or a re-delivery from speaking
-twice; `AppModel.spokenMessages` remembers the ids for the session.
+message belongs to the selected channel, any age interstitial has been
+acknowledged, the message carries `tts`, it has been delivered, its author is
+not the signed-in account, its body has something a voice can say, and it has
+not been read already. `AppModel.spokenMessages` remembers IDs for the session
+so edits and repeated deliveries stay silent. Ending the session stops playback.
 
 `SpokenMessage.text(for:)` cleans the body before it reaches the voice:
 

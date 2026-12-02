@@ -66,3 +66,5 @@ an empty id.
   empty, so a submit always carries an explicit choice.
 - A select whose `max_values` is above one but whose `min_values` is zero still requires a
   confirm press, even when nothing is picked.
+
+In Components v2, buttons and selects use the same interaction sender at their position in the component tree, including buttons attached to sections. The containing spoiler must be revealed before a control is available. The interaction addresses the application specified by an application-owned webhook. The account’s known channel supplies the guild for history messages that omit it. [Discord message object](https://docs.discord.com/developers/resources/message#message-object)

@@ -77,9 +77,9 @@ import Testing
 }
 
 @Suite @MainActor struct SpokenMessageModelTests {
-    private func message(_ id: Snowflake, content: String = "hello", tts: Bool = true,
+    private func message(_ id: Snowflake, channel: Snowflake, content: String = "hello", tts: Bool = true,
                          author: Snowflake = 2) -> Message {
-        var value = Message(id: id, channelID: 9,
+        var value = Message(id: id, channelID: channel,
                             author: User(id: author, username: "synthetic", displayName: "Synthetic", avatarHue: 0),
                             content: content, timestamp: Date(timeIntervalSince1970: 1_700_000_000))
         value.tts = tts
@@ -87,7 +87,8 @@ import Testing
     }
 
     private func model() -> (AppModel, Recorder) {
-        let model = AppModel(service: MockDiscordClient(), persistsAppearance: false)
+        let model = AppModel(service: MockDiscordClient(messagesPerChannel: 1), persistsAppearance: false,
+                             persistsDrafts: false)
         let recorder = Recorder()
         model.speech = SpeechDelivery(speak: { recorder.spoken.append($0) }, stop: {})
         return (model, recorder)
@@ -97,39 +98,60 @@ import Testing
         var spoken: [String] = []
     }
 
-    @Test func theModelReadsASpokenMessageOnce() {
+    @Test func theModelReadsASpokenMessageOnce() async throws {
         let (model, recorder) = model()
-        #expect(model.announceSpoken(message(1)))
+        await model.bootstrap()
+        let channel = try #require(model.selectedChannelID)
+        #expect(model.announceSpoken(message(1, channel: channel)))
         #expect(recorder.spoken == ["hello"])
         // A re-delivery or an edit must not speak again.
-        #expect(!model.announceSpoken(message(1)))
+        #expect(!model.announceSpoken(message(1, channel: channel)))
         #expect(recorder.spoken == ["hello"])
     }
 
-    @Test func theModelSkipsAnOrdinaryMessage() {
+    @Test func theModelSkipsAnOrdinaryMessage() async throws {
         let (model, recorder) = model()
-        #expect(!model.announceSpoken(message(1, tts: false)))
+        await model.bootstrap()
+        let channel = try #require(model.selectedChannelID)
+        #expect(!model.announceSpoken(message(1, channel: channel, tts: false)))
         #expect(recorder.spoken.isEmpty)
     }
 
-    @Test func theModelHonoursTheAccountSwitch() async {
+    @Test func theModelHonoursTheAccountSwitch() async throws {
         let (model, recorder) = model()
         await model.bootstrap()
+        let channel = try #require(model.selectedChannelID)
         await model.setUserSettings(AccountSettingsPatch(enableTtsCommand: false))
-        #expect(!model.announceSpoken(message(1)))
+        #expect(!model.announceSpoken(message(1, channel: channel)))
         #expect(recorder.spoken.isEmpty)
 
         await model.setUserSettings(AccountSettingsPatch(enableTtsCommand: true))
-        #expect(model.announceSpoken(message(2)))
+        #expect(model.announceSpoken(message(2, channel: channel)))
         #expect(recorder.spoken == ["hello"])
     }
 
-    @Test func theModelNeverReadsYourOwnMessage() async {
+    @Test func theModelNeverReadsYourOwnMessage() async throws {
         let (model, recorder) = model()
         await model.bootstrap()
-        let me = try? #require(model.currentUser?.id)
-        guard let me else { return }
-        #expect(!model.announceSpoken(message(1, author: me)))
+        let me = try #require(model.currentUser?.id)
+        let channel = try #require(model.selectedChannelID)
+        #expect(!model.announceSpoken(message(1, channel: channel, author: me)))
         #expect(recorder.spoken.isEmpty)
+    }
+
+    @Test func theModelSpeaksOnlyInTheSelectedChannelAfterAgeConfirmation() async throws {
+        let (model, recorder) = model()
+        await model.bootstrap()
+        let channel = try #require(model.selectedChannel)
+        await model.setUserSettings(AccountSettingsPatch(viewNsfwGuilds: false))
+        #expect(await model.editChannel(channel, name: nil, topic: nil, clearTopic: false,
+                                        slowmode: nil, nsfw: true))
+        #expect(!model.announceSpoken(message(1, channel: channel.id)))
+        #expect(recorder.spoken.isEmpty)
+
+        model.acknowledgeAgeRestriction(channel.id)
+        #expect(!model.announceSpoken(message(1, channel: channel.id + 1)))
+        #expect(model.announceSpoken(message(1, channel: channel.id)))
+        #expect(recorder.spoken == ["hello"])
     }
 }

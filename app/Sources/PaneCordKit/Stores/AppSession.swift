@@ -23,6 +23,7 @@ public enum SignInMethod: Equatable, Sendable {
 public final class AppSession {
     public private(set) var model: AppModel?
     public private(set) var qrCode: NSImage?
+    public private(set) var approvalUsername: String?
     public private(set) var status = LocalizedString.string("session.status.connecting")
     public private(set) var error: String?
     public private(set) var isBusy = false
@@ -98,14 +99,17 @@ public final class AppSession {
                 guard let self, self.attempt == generation, !Task.isCancelled else { return }
                 switch event {
                 case .qrCode(let url):
+                    self.approvalUsername = nil
                     self.qrCode = Self.qrImage(url)
                     self.status = LocalizedString.string("session.status.scanQR")
                     if self.qrCode == nil { self.fail(LocalizedString.string("session.status.qrFailed")) }
                 case .pendingApproval(let username):
                     self.qrCode = nil
+                    self.approvalUsername = username
                     self.status = LocalizedString.string("session.status.approveAs", username)
                 case .completed(let token):
                     self.qrCode = nil
+                    self.approvalUsername = nil
                     self.qrLogin = nil
                     await self.connect(token: token, generation: generation)
                     return
@@ -223,6 +227,10 @@ public final class AppSession {
         EmojiStore.shared.clear()
         MediaViewer.shared.dismiss()
         model?.voice.stop()
+        model?.speech.stop()
+        model?.localGames?.configure(account: nil, allowed: false)
+        model?.localGames = nil
+        model?.gifFavorites.reset(account: nil)
         model?.resetFriends()
         model?.stopAutoRead()
         model?.clearTyping()
@@ -242,6 +250,7 @@ public final class AppSession {
         }
         client = nil
         qrCode = nil
+        approvalUsername = nil
         error = nil
         sessionWarning = nil
         isBusy = true
@@ -322,6 +331,8 @@ public final class AppSession {
         for change in batch.changes {
             switch change {
             case .connection(let state):
+                // Connection changes can coalesce to just "connected" after a resume.
+                model.gifFavorites.reset(account: model.currentUser?.id)
                 switch state {
                 case .connected: connectionStatus = nil
                 case .connecting, .resuming, .reconnecting: connectionStatus = LocalizedString.string("session.connection.reconnecting")
@@ -341,6 +352,13 @@ public final class AppSession {
                 model.receiveVoiceChannelEffect(CoreDiscordClient.voiceChannelEffect(effect))
             case .channelsChanged(let guild):
                 Task { await model.refreshProjectedChannels(guild: guild) }
+            case .forumPostActivity(let activity):
+                model.receiveForumActivity(ForumActivity(
+                    guildID: activity.guild, forumID: activity.forum, threadID: activity.thread,
+                    latestMessageID: activity.latestMessage, replyCount: activity.replyCount,
+                    pinned: activity.pinned, archived: activity.archived, removed: activity.removed,
+                    mayInsert: activity.mayInsert, needsRefresh: activity.needsRefresh
+                ))
             case .membersChanged(let guild, let complete):
                 Task { await model.handleMembersChanged(guild: guild, complete: complete) }
             case .guildEmojisChanged(let guild):
@@ -354,7 +372,7 @@ public final class AppSession {
                 model.handleNotification(IncomingNotification(
                     channel: event.channel, message: event.message, guild: event.guild,
                     authorID: event.author, authorName: event.authorName, content: event.content,
-                    mentionsMe: event.mentionsMe, isDM: event.isDm))
+                    mentionsMe: event.mentionsMe, isDM: event.isDm, desktopEligible: event.desktopEligible))
             case .messages(let channel, let ops):
                 guard channel == model.selectedChannelID else { continue }
                 var spoken: [Message] = []
@@ -378,6 +396,7 @@ public final class AppSession {
                 fail(LocalizedString.string("session.connection.revoked"))
                 return
             case .sessionInvalid:
+                model.gifFavorites.reset(account: model.currentUser?.id)
                 connectionStatus = LocalizedString.string("session.connection.startFailed")
             default: break
             }
@@ -425,6 +444,7 @@ public final class AppSession {
         error = message
         isBusy = false
         qrCode = nil
+        approvalUsername = nil
         status = LocalizedString.string("session.status.failed")
     }
     private func startMedia(core: PaneClient) {
@@ -438,6 +458,12 @@ public final class AppSession {
     }
     private func install(core: PaneClient, generation: UUID, offline: Bool) {
         let model = AppModel(service: CoreDiscordClient(client: core))
+        model.localGames = LocalGameActivity(observe: { changed in
+            let games = RunningGames(loadCatalog: { try await core.macGameCatalog() }, changed: changed)
+            return { games.stop() }
+        }) { account, name in
+            try core.setDetectedGame(account: account, name: name)
+        }
         model.isMemberListVisible = false
         model.restoredSelection = lastSelection
         model.selectionDidChange = { [weak self] selection in self?.remember(selection) }

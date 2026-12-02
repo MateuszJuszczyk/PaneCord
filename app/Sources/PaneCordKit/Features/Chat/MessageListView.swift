@@ -56,6 +56,7 @@ final class AnchoredScrollView: NSScrollView {
 /// window's key view loop, and turns the navigation keys into selection moves.
 final class MessageTable: NSTableView {
     var onNavigate: ((MessageListKeyboard.Key) -> Void)?
+    var onDeleteSelection: (() -> Void)?
     var onFocusChange: ((Bool) -> Void)?
     /// True when Tab moves backwards out of the list.
     var onLeave: ((Bool) -> Void)?
@@ -80,6 +81,8 @@ final class MessageTable: NSTableView {
             return super.keyDown(with: event)
         }
         switch special {
+        case .backspace, .delete, .deleteForward:
+            if !event.isARepeat, !modifiers.contains(.shift) { onDeleteSelection?() }
         case .tab: onLeave?(false)
         case .backTab: onLeave?(true)
         case .upArrow: onNavigate?(.up)
@@ -166,6 +169,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         tableView.dataSource = self
         tableView.delegate = self
         tableView.onNavigate = { [weak self] key in self?.navigate(key) }
+        tableView.onDeleteSelection = { [weak self] in self?.requestSelectedDeletion() }
         tableView.onFocusChange = { [weak self] focused in self?.setKeyboardFocus(focused) }
         tableView.onLeave = { [weak self] backwards in self?.leaveList(backwards: backwards) }
 
@@ -396,6 +400,15 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     /// Rows the viewport shows; a page move is one viewport.
     private var pageSize: Int {
         max(1, tableView.rows(in: clip.bounds).length)
+    }
+
+    private func requestSelectedDeletion() {
+        let row = tableView.selectedRow
+        guard hasKeyboardFocus, items.indices.contains(row), let me = rowContext?.meID,
+              let message = items[row].message, message.channelID == channelID,
+              (message.author.id == me && message.delivery == .failed) ||
+                (message.delivery == .sent && (message.author.id == me || actions.canModerate(message))) else { return }
+        actions.delete(message)
     }
 
     private func navigate(_ key: MessageListKeyboard.Key) {

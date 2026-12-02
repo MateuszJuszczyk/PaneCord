@@ -1,3 +1,5 @@
+import AppKit
+import SwiftUI
 import Testing
 @testable import PaneCordKit
 
@@ -35,6 +37,15 @@ import Testing
         #expect(display.showsInlineMedia)
         #expect(!display.playsGIFs)
         #expect(display.animatesEmoji)
+    }
+
+    @MainActor @Test func disablingInlineMediaKeepsTheFileCard() {
+        let photo = Attachment(id: 1, filename: "image.png", width: 800, height: 600, placeholderHue: 0)
+        let clip = Attachment(id: 2, filename: "clip.mp4", width: 640, height: 360, placeholderHue: 0)
+        let view = AttachmentsView(attachments: [photo, clip], showsInlineMedia: false)
+        let size = NSHostingView(rootView: view).fittingSize
+        let expectedHeight: CGFloat = 2 * 56 + 6
+        #expect(abs(size.height - expectedHeight) < 1)
     }
 
     @Test func explicitTrueIsNotOverriddenByTheDefault() {

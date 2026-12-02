@@ -50,18 +50,19 @@ public struct PasswordSignInView: View {
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 380).fixedSize(horizontal: false, vertical: true)
                 .padding(.bottom, 28)
+            if let error {
+                LoginFailureBanner(error: error)
+                    .padding(.bottom, 16)
+            }
             if let prompt {
                 codeStep(prompt)
             } else {
                 passwordStep
             }
-            Text(status).font(.headline).multilineTextAlignment(.center)
-                .accessibilityAddTraits(.updatesFrequently)
-                .padding(.top, 20)
-            if let error {
-                Text(error).foregroundStyle(.primary).font(.callout)
-                    .multilineTextAlignment(.center).textSelection(.enabled)
-                    .frame(maxWidth: 380).padding(.top, 12)
+            if error == nil {
+                Text(status).font(.headline).multilineTextAlignment(.center)
+                    .accessibilityAddTraits(.updatesFrequently)
+                    .padding(.top, 20)
             }
             Button(LocalizedString.string("signIn.useQr"), action: onUseQr)
                 .buttonStyle(.link)

@@ -12,6 +12,7 @@ use tokio::{
 };
 
 const MAX_PAYLOAD: usize = 64 * 1024 * 1024;
+const MAX_RESUME_ATTEMPTS: u8 = 3;
 const GATEWAY: &str = "wss://gateway.discord.gg/?v=9&encoding=json&compress=zstd-stream";
 
 #[derive(Debug, thiserror::Error)]
@@ -54,6 +55,7 @@ struct Resume {
     id: Option<String>,
     url: Option<String>,
     seq: Option<u64>,
+    attempts_without_ready: u8,
 }
 
 /// An explicit voice-state update. A guild call names its guild; a direct-message
@@ -67,6 +69,40 @@ pub struct VoiceCommand {
     pub self_mute: bool,
     pub self_deaf: bool,
     pub self_stream: bool,
+    /// Included when the caller has negotiated a camera sender or is clearing one.
+    pub self_video: Option<bool>,
+    /// An ordered Discord stream action carried by the same gateway writer.
+    pub stream: Option<StreamCommand>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StreamTarget {
+    pub guild: Option<NonZeroU64>,
+    pub channel: NonZeroU64,
+    pub owner: NonZeroU64,
+}
+impl StreamTarget {
+    pub fn key(self) -> String {
+        match self.guild {
+            Some(guild) => format!("guild:{guild}:{}:{}", self.channel, self.owner),
+            None => format!("call:{}:{}", self.channel, self.owner),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StreamCommand {
+    Start(StreamTarget),
+    Watch(StreamTarget),
+    Stop(StreamTarget),
+}
+impl From<StreamCommand> for VoiceCommand {
+    fn from(stream: StreamCommand) -> Self {
+        Self {
+            stream: Some(stream),
+            ..Self::default()
+        }
+    }
 }
 
 /// Creates a one-slot, latest-command-wins input. No command is sent on creation.
@@ -77,22 +113,36 @@ pub fn voice_commands() -> (
     watch::channel(None)
 }
 
-async fn send_voice_command(sender: &GatewaySender, command: VoiceCommand) -> Result<(), Error> {
-    timeout(
-        Duration::from_secs(5),
-        send(
-            sender,
-            json!({"op":4,"d":{
+fn voice_payload(command: VoiceCommand) -> Value {
+    match command.stream {
+        Some(StreamCommand::Start(target)) => json!({"op":18,"d":{
+            "type":if target.guild.is_some() {"guild"} else {"call"},
+            "guild_id":target.guild.map(|id| id.to_string()),
+            "channel_id":target.channel.to_string(),
+            "preferred_region": null
+        }}),
+        Some(StreamCommand::Watch(target)) => json!({"op":20,"d":{"stream_key":target.key()}}),
+        Some(StreamCommand::Stop(target)) => json!({"op":19,"d":{"stream_key":target.key()}}),
+        None => {
+            let mut payload = json!({"op":4,"d":{
                 "guild_id":command.guild_id.map(|id| id.to_string()),
                 "channel_id":command.channel_id.map(|id| id.to_string()),
                 "self_mute":command.self_mute,
                 "self_deaf":command.self_deaf,
                 "self_stream":command.self_stream
-            }}),
-        ),
-    )
-    .await
-    .map_err(|_| Error::Reconnect)?
+            }});
+            if let Some(video) = command.self_video {
+                payload["d"]["self_video"] = video.into();
+            }
+            payload
+        }
+    }
+}
+
+async fn send_voice_command(sender: &GatewaySender, command: VoiceCommand) -> Result<(), Error> {
+    timeout(Duration::from_secs(5), send(sender, voice_payload(command)))
+        .await
+        .map_err(|_| Error::Reconnect)?
 }
 
 /// One explicit presence update. `status` is validated by the caller.
@@ -336,14 +386,12 @@ async fn run_with_command_input(
         probe: watch::channel(None).0,
     };
     loop {
-        emit(
-            &output,
-            Event::Connecting {
-                resuming: resume.id.is_some(),
-            },
-            &mut stop,
-        )
-        .await?;
+        let resuming = resume.id.is_some();
+        emit(&output, Event::Connecting { resuming }, &mut stop).await?;
+        if resuming {
+            // Connecting to a stale resume URL can fail before HELLO.
+            resume.attempts_without_ready += 1;
+        }
         let connected_at = tokio::time::Instant::now();
         let mut connection_stop = stop.clone();
         subscription.probe.send_replace(None);
@@ -360,7 +408,9 @@ async fn run_with_command_input(
             Err(Error::Cancelled) => return Ok(()),
             _ => {}
         }
-        if matches!(result, Err(Error::SessionExpired)) {
+        if matches!(result, Err(Error::SessionExpired))
+            || resume.attempts_without_ready >= MAX_RESUME_ATTEMPTS
+        {
             resume = Resume::default();
         }
         commands.discard();
@@ -532,28 +582,27 @@ async fn connection(
                 let seq = payload.s.ok_or(Error::Protocol)?;
                 resume.seq = Some(seq);
                 state.lock().unwrap().seq = Some(seq);
-                match payload.t.as_deref() {
-                    Some("READY") => {
-                        resume.url = payload
+                if payload.t.as_deref() == Some("READY") {
+                    resume.url = payload
+                        .d
+                        .get("resume_gateway_url")
+                        .and_then(Value::as_str)
+                        .map(resume_url)
+                        .transpose()?;
+                    resume.id = Some(
+                        payload
                             .d
-                            .get("resume_gateway_url")
+                            .get("session_id")
                             .and_then(Value::as_str)
-                            .map(resume_url)
-                            .transpose()?;
-                        resume.id = Some(
-                            payload
-                                .d
-                                .get("session_id")
-                                .and_then(Value::as_str)
-                                .ok_or(Error::Protocol)?
-                                .to_owned(),
-                        );
-                        emit(output, Event::Ready, stop).await?;
-                    }
-                    Some("RESUMED") => emit(output, Event::Ready, stop).await?,
-                    _ => {}
+                            .ok_or(Error::Protocol)?
+                            .to_owned(),
+                    );
                 }
                 let became_ready = matches!(payload.t.as_deref(), Some("READY" | "RESUMED"));
+                if became_ready {
+                    resume.attempts_without_ready = 0;
+                    emit(output, Event::Ready, stop).await?;
+                }
                 emit(output, Event::Dispatch(payload), stop).await?;
                 if became_ready {
                     let (ack, wait) = tokio::sync::oneshot::channel();
@@ -1103,13 +1152,36 @@ mod tests {
         ));
         input(&tx, json!({"op":10,"d":{"heartbeat_interval":300000}})).await;
         while sent.recv().await.unwrap()["op"] != 2 {}
+        let guild_stream = StreamTarget {
+            guild: NonZeroU64::new(1),
+            channel: NonZeroU64::new(2).unwrap(),
+            owner: NonZeroU64::new(5).unwrap(),
+        };
+        let call_stream = StreamTarget {
+            guild: None,
+            channel: NonZeroU64::new(4).unwrap(),
+            owner: NonZeroU64::new(6).unwrap(),
+        };
         commands
-            .try_send(vec![voice(1, Some(2), false, false)])
+            .try_send(vec![
+                VoiceCommand {
+                    self_video: Some(true),
+                    ..voice(1, Some(2), false, false)
+                },
+                StreamCommand::Start(guild_stream).into(),
+            ])
             .unwrap();
         commands
             .try_send(vec![
-                voice(1, None, false, false),
-                voice(3, Some(4), false, false),
+                StreamCommand::Watch(guild_stream).into(),
+                StreamCommand::Stop(guild_stream).into(),
+                VoiceCommand {
+                    self_video: Some(false),
+                    ..voice(1, None, false, false)
+                },
+                direct(4, false, false),
+                StreamCommand::Start(call_stream).into(),
+                StreamCommand::Watch(call_stream).into(),
             ])
             .unwrap();
         input(
@@ -1123,16 +1195,29 @@ mod tests {
                 break;
             }
         }
-        for (guild, channel) in [("1", Some("2")), ("1", None), ("3", Some("4"))] {
+        for expected in [
+            json!({"op":4,"d":{"guild_id":"1","channel_id":"2","self_mute":false,"self_deaf":false,"self_stream":false,"self_video":true}}),
+            json!({"op":18,"d":{"type":"guild","guild_id":"1","channel_id":"2","preferred_region":null}}),
+            json!({"op":20,"d":{"stream_key":"guild:1:2:5"}}),
+            json!({"op":19,"d":{"stream_key":"guild:1:2:5"}}),
+            json!({"op":4,"d":{"guild_id":"1","channel_id":null,"self_mute":false,"self_deaf":false,"self_stream":false,"self_video":false}}),
+            json!({"op":4,"d":{"guild_id":null,"channel_id":"4","self_mute":false,"self_deaf":false,"self_stream":false}}),
+            json!({"op":18,"d":{"type":"call","guild_id":null,"channel_id":"4","preferred_region":null}}),
+            json!({"op":20,"d":{"stream_key":"call:4:6"}}),
+        ] {
             let frame = sent.recv().await.unwrap();
-            assert_eq!(frame["op"], 4);
-            assert_eq!(frame["d"]["guild_id"], guild);
-            assert_eq!(frame["d"]["channel_id"].as_str(), channel);
+            assert_eq!(frame, expected);
         }
         input(&tx, json!({"op":7})).await;
         while !matches!(received.recv().await, Some(Event::Disconnected)) {}
         commands
-            .try_send(vec![voice(3, None, false, false)])
+            .try_send(vec![
+                StreamCommand::Stop(call_stream).into(),
+                VoiceCommand {
+                    self_video: Some(false),
+                    ..VoiceCommand::default()
+                },
+            ])
             .unwrap();
         while !matches!(
             received.recv().await,
@@ -1148,7 +1233,7 @@ mod tests {
             }
         }
         input(&tx, json!({"op":1})).await;
-        while sent.recv().await.unwrap()["op"] != 1 {}
+        assert_eq!(sent.recv().await.unwrap()["op"], 1);
         assert!(sent.try_recv().is_err());
         stop.send(true).unwrap();
         task.await.unwrap().unwrap();
@@ -1399,6 +1484,108 @@ mod tests {
         assert!(conn.closes.lock().unwrap().iter().all(|code| *code == 4000));
         drop(stop);
     }
+
+    #[tokio::test(start_paused = true)]
+    async fn resume_failure_budget_falls_back_to_original_gateway_and_resets() {
+        struct RoutedConnector(Arc<Fake>, mpsc::UnboundedSender<String>);
+
+        #[async_trait::async_trait]
+        impl WsConnector for RoutedConnector {
+            async fn connect(
+                &self,
+                url: &str,
+                _: &[HttpHeader],
+                _: u32,
+            ) -> Result<Arc<dyn WsConn>, TransportError> {
+                self.1.send(url.to_owned()).unwrap();
+                Ok(self.0.clone())
+            }
+        }
+
+        async fn authenticate(tx: &Input, sent: &mut mpsc::Receiver<Value>) -> Value {
+            input(tx, json!({"op":10,"d":{"heartbeat_interval":300000}})).await;
+            loop {
+                let payload = sent.recv().await.unwrap();
+                if payload["op"] != 1 {
+                    return payload;
+                }
+            }
+        }
+
+        async fn accept_projection(received: &mut mpsc::Receiver<Event>) {
+            loop {
+                if let Event::ProjectionReady(ack) = received.recv().await.unwrap() {
+                    ack.send(()).unwrap();
+                    return;
+                }
+            }
+        }
+
+        let resume_address = "wss://resume.discord.gg/";
+        let resume_route = resume_url(resume_address).unwrap();
+        for resumed_between_failures in [false, true] {
+            let (conn, tx, mut sent) = fake();
+            let (routes, mut routed) = mpsc::unbounded_channel();
+            let (events, mut received) = mpsc::channel(32);
+            let (stop, receiver) = watch::channel(false);
+            let (_selection, selection_rx) = watch::channel(None);
+            let task = tokio::spawn(run(
+                Arc::new(RoutedConnector(conn, routes)),
+                "fixture".into(),
+                json!({}),
+                events,
+                receiver,
+                selection_rx,
+            ));
+
+            assert_eq!(routed.recv().await.unwrap(), GATEWAY);
+            assert_eq!(authenticate(&tx, &mut sent).await["op"], 2);
+            input(
+                &tx,
+                json!({"op":0,"t":"READY","s":41,"d":{
+                    "session_id":"fixture-session","resume_gateway_url":resume_address
+                }}),
+            )
+            .await;
+            accept_projection(&mut received).await;
+            input(&tx, json!({"op":7})).await;
+
+            if resumed_between_failures {
+                for _ in 0..2 {
+                    assert_eq!(routed.recv().await.unwrap(), resume_route);
+                    assert_eq!(authenticate(&tx, &mut sent).await["op"], 6);
+                    input(&tx, json!({"op":7})).await;
+                }
+                assert_eq!(routed.recv().await.unwrap(), resume_route);
+                assert_eq!(authenticate(&tx, &mut sent).await["op"], 6);
+                input(&tx, json!({"op":0,"t":"RESUMED","s":42,"d":{}})).await;
+                accept_projection(&mut received).await;
+                input(&tx, json!({"op":7})).await;
+            }
+
+            // A close before HELLO still spends an attempt on the resume route.
+            assert_eq!(routed.recv().await.unwrap(), resume_route);
+            tx.send(Err(TransportError::Closed {
+                code: 4000,
+                reason: "fixture connection ended".into(),
+            }))
+            .await
+            .unwrap();
+            for _ in 0..2 {
+                assert_eq!(routed.recv().await.unwrap(), resume_route);
+                let payload = authenticate(&tx, &mut sent).await;
+                assert_eq!(payload["op"], 6);
+                let expected_seq = if resumed_between_failures { 42 } else { 41 };
+                assert_eq!(payload["d"]["seq"], expected_seq);
+                input(&tx, json!({"op":7})).await;
+            }
+            assert_eq!(routed.recv().await.unwrap(), GATEWAY);
+            assert_eq!(authenticate(&tx, &mut sent).await["op"], 2);
+            stop.send(true).unwrap();
+            task.await.unwrap().unwrap();
+        }
+    }
+
     #[tokio::test]
     async fn member_subscription_tracks_selection_and_replays_after_resume() {
         let (conn, tx, mut sent) = fake();

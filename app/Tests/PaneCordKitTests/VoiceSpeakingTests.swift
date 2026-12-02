@@ -6,10 +6,14 @@ import PaneCordCore
 /// A voice service whose roster grows on every read, so a test can watch the refresh timer.
 private actor GrowingRosterVoiceService: VoiceClientService {
     private var reads = 0
+    private var waitsForConnection = false
+    func delayConnection() { waitsForConnection = true }
+    func completeConnection() { state.phase = "connected" }
     private var state = VoiceSessionState(generation: 1, guild: nil, channel: nil, phase: "idle", muted: false, deafened: false)
 
     func joinVoice(guild: UInt64, channel: UInt64) async throws {
-        state.guild = guild; state.channel = channel; state.phase = "connected"
+        state.guild = guild; state.channel = channel
+        state.phase = waitsForConnection ? "connecting" : "connected"
     }
     func leaveVoice() async { state.channel = nil; state.phase = "idle" }
     func setVoiceControls(muted: Bool, deafened: Bool) async throws {}
@@ -103,6 +107,23 @@ private actor GrowingRosterVoiceService: VoiceClientService {
         let soundboard = try await mock.voiceParticipants(guild: target.guild, channel: target.channel)
         #expect(soundboard.first { $0.user == speaker.user }?.speakingSoundboard == true)
         #expect(soundboard.first { $0.user == speaker.user }?.speaking == false)
+    }
+
+    @Test func outgoingCallSignalsOnlyAfterTheMediaConnectionIsReady() async throws {
+        let service = GrowingRosterVoiceService()
+        await service.delayConnection()
+        let controller = VoiceController(service: service, permission: { true }, makeAudio: { _ in SilentAudio() })
+        defer { controller.stop() }
+        var events = 0
+        controller.join(guild: 0, channel: 22, name: "DM") { events += 1 }
+        for _ in 0..<120 where controller.phase != "connecting" { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(controller.phase == "connecting")
+        #expect(events == 0)
+        await service.completeConnection()
+        for _ in 0..<120 where events == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(events == 1)
+        try await Task.sleep(for: .milliseconds(230))
+        #expect(events == 1)
     }
 
     @Test func stopCancelsTheRefreshTimer() async throws {

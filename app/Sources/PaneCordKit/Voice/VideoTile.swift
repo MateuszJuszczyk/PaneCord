@@ -15,9 +15,10 @@ struct VideoTileFrame: Identifiable {
 struct VideoTile: View {
     let name: String
     let buffer: CVPixelBuffer
+    var fitsContent = false
 
     var body: some View {
-        VideoTileImage(buffer: buffer)
+        VideoTileImage(buffer: buffer, fitsContent: fitsContent)
             .overlay(alignment: .bottomLeading) { label }
             .accessibilityElement()
             .accessibilityLabel(name)
@@ -38,15 +39,16 @@ struct VideoTile: View {
 /// layer's contents can be the buffer itself with no conversion.
 private struct VideoTileImage: NSViewRepresentable {
     let buffer: CVPixelBuffer
+    let fitsContent: Bool
 
     func makeNSView(context: Context) -> VideoTileImageView {
         let view = VideoTileImageView(frame: .zero)
-        view.show(buffer)
+        view.show(buffer, fitsContent: fitsContent)
         return view
     }
 
     func updateNSView(_ view: VideoTileImageView, context: Context) {
-        view.show(buffer)
+        view.show(buffer, fitsContent: fitsContent)
     }
 }
 
@@ -68,7 +70,8 @@ final class VideoTileImageView: NSView {
 
     override func makeBackingLayer() -> CALayer { canvas }
 
-    func show(_ buffer: CVPixelBuffer) {
+    func show(_ buffer: CVPixelBuffer, fitsContent: Bool = false) {
+        canvas.contentsGravity = fitsContent ? .resizeAspect : .resizeAspectFill
         canvas.contents = buffer
     }
 }

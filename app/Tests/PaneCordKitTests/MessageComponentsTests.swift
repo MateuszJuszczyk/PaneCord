@@ -22,6 +22,14 @@ private func components(_ raw: String) -> MessageComponents {
         }
     }
 
+    @Test func webhookControlsUseTheAppNamedByTheMessage() {
+        var message = botMessage
+        message.interactionApplicationID = 72
+        #expect(ComponentInteraction(message: message, customID: "next")?.applicationID == 72)
+        message.interactionApplicationID = nil
+        #expect(ComponentInteraction(message: message, customID: "next") == nil)
+    }
+
     @Test func aButtonCarriesItsLabelEmojiAndDisabledState() {
         let raw = #"[{"type":1,"components":[{"type":2,"style":3,"label":"Vote","custom_id":"vote","disabled":true,"emoji":{"name":"✅"}}]}]"#
         let button = components(raw).rows.first?.buttons.first
@@ -360,6 +368,20 @@ private actor RecordingComponentService: DiscordClientService {
         #expect(select?.maxValues == 2)
         #expect(select?.options.map(\.value) == ["1", "2"])
         #expect(select?.options.first?.description == "first")
+    }
+
+    @Test func sectionAccessoriesAndNestedSelectsUseTheProjectedControl() throws {
+        let accessory = node(2, parent: 4, style: 1, label: "Details", customID: "details", accessory: true)
+        #expect(MessageComponents.control(accessory)?.customID == "details")
+        let select = node(3, parent: 5, customID: "choice", options: [MessageSelectOption(label: "One", value: "1")])
+        guard case .select(let value) = MessageComponents.control(select) else {
+            Issue.record("Expected a nested select")
+            return
+        }
+        #expect(value.options.map(\.value) == ["1"])
+        let mixed = node(2, parent: 4, style: 1, label: "Malformed", customID: "other",
+                         url: URL(string: "https://example.com"), accessory: true)
+        #expect(MessageComponents.control(mixed) == nil)
     }
 
     @Test func aNodeOutsideARowIsIgnored() {

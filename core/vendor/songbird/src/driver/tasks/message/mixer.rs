@@ -11,15 +11,17 @@ use crate::{
 use flume::Sender;
 use std::{
     net::UdpSocket,
-    sync::{atomic::AtomicU16, Arc, RwLock},
+    sync::{atomic::AtomicU16, Arc, Mutex, RwLock},
 };
 use symphonia_core::{errors::Error as SymphoniaError, formats::SeekedTo};
 
 pub struct MixerConnection {
     pub cipher: Cipher,
-    pub crypto_state: CryptoState,
+    pub crypto_state: Arc<Mutex<CryptoState>>,
     pub dave_session: Arc<RwLock<Option<davey::DaveSession>>>,
     pub dave_protocol_version: Arc<AtomicU16>,
+    #[cfg(feature = "panecord-require-dave")]
+    pub screen_publisher: Option<Arc<crate::driver::camera::CameraMedia>>,
     #[cfg(feature = "receive")]
     pub udp_rx: Sender<UdpRxMessage>,
     pub udp_tx: UdpSocket,

@@ -374,6 +374,8 @@ pub struct PrivateChannel {
     pub id: String,
     pub name: Option<String>,
     pub kind: Option<u64>,
+    pub icon: Option<String>,
+    pub is_message_request: bool,
     pub recipient_ids: Vec<String>,
     pub last_message_id: Option<String>,
 }
@@ -438,6 +440,21 @@ pub struct GuildNotificationSettings {
     pub mobile_push: Option<bool>,
     pub channel_overrides: BTreeMap<String, ChannelNotificationSettings>,
 }
+/// Borrowed inputs for one incoming guild message, from the same gateway projection.
+pub struct GuildNotificationContext<'a> {
+    pub guild: Option<&'a GuildNotificationSettings>,
+    pub channel: Option<&'a ChannelNotificationSettings>,
+    pub category: Option<&'a ChannelNotificationSettings>,
+    pub own_roles: Option<&'a [String]>,
+}
+impl GuildNotificationContext<'_> {
+    pub fn mentions_recipient_role(&self, mut mentioned: impl Iterator<Item = u64>) -> bool {
+        self.own_roles.is_some_and(|roles| {
+            mentioned.any(|id| roles.iter().any(|role| role.parse::<u64>() == Ok(id)))
+        })
+    }
+}
+
 /// The account preferences the client can change. A field stays `None` until the
 /// gateway reports it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -612,9 +629,7 @@ fn mute_config(v: &Value) -> Option<ChannelMuteConfig> {
 }
 fn channel_notification_fields(entry: &mut ChannelNotificationSettings, v: &Value) {
     notification_fields(&mut entry.message_notifications, &mut entry.muted, v);
-    if let Some(config) = v.get("mute_config").and_then(mute_config) {
-        entry.mute_config = Some(config);
-    }
+    optional(&mut entry.mute_config, v, "mute_config", mute_config);
     if let Some(b) = v.get("suppress_everyone").and_then(Value::as_bool) {
         entry.suppress_everyone = Some(b);
     }
@@ -628,9 +643,7 @@ fn guild_notification(s: &mut AccountSnapshot, v: &Value) {
     };
     let g = s.guild_notifications.entry(id).or_default();
     notification_fields(&mut g.message_notifications, &mut g.muted, v);
-    if let Some(config) = v.get("mute_config").and_then(mute_config) {
-        g.mute_config = Some(config);
-    }
+    optional(&mut g.mute_config, v, "mute_config", mute_config);
     if let Some(b) = v.get("suppress_everyone").and_then(Value::as_bool) {
         g.suppress_everyone = Some(b);
     }
@@ -729,8 +742,8 @@ pub struct Stream {
     pub guild_id: Option<String>,
     pub channel_id: Option<String>,
     pub user_id: Option<String>,
-    /// How many people are watching, as `STREAM_UPDATE` last reported. Absent means Discord
-    /// has not said, which is not the same as nobody watching.
+    /// How many people are watching, as last reported by a stream dispatch.
+    /// Absent means the viewer count is unknown.
     pub viewer_count: Option<u64>,
     /// True while the sharer paused the stream. Absent means Discord has not said.
     pub paused: Option<bool>,
@@ -966,6 +979,13 @@ fn application_id(s: &mut AccountSnapshot, v: &Value, key: &str) {
     s.application_ids.insert(id);
 }
 
+/// Account preferences used for outbound presence, independent of other sessions' activities.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OwnPresence {
+    pub status: Option<String>,
+    pub custom: Option<Activity>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct AccountSnapshot {
     pub read_states: BTreeMap<String, ChannelReadState>,
@@ -993,6 +1013,7 @@ pub struct AccountSnapshot {
     pub application_ids: BTreeSet<String>,
     /// Account preferences as last reported by the gateway.
     pub user_settings: UserSettings,
+    pub own_presence: OwnPresence,
     /// Private notes the account keeps about other users, keyed by user id.
     pub notes: BTreeMap<String, String>,
     /// Who is in each thread, keyed by thread id. `THREAD_MEMBER_LIST_UPDATE` is the only
@@ -1135,6 +1156,8 @@ struct UInt32Value {
 }
 #[derive(Clone, PartialEq, Message)]
 struct StatusSettings {
+    #[prost(message, optional, tag = "3")]
+    show_current_game: Option<bool>,
     #[prost(message, optional, tag = "2")]
     custom: Option<CustomStatus>,
     #[prost(message, optional, tag = "1")]
@@ -1142,6 +1165,10 @@ struct StatusSettings {
 }
 #[derive(Clone, PartialEq, Message)]
 struct CustomStatus {
+    #[prost(fixed64, tag = "2")]
+    emoji_id: u64,
+    #[prost(string, tag = "3")]
+    emoji_name: String,
     #[prost(string, tag = "1")]
     text: String,
 }
@@ -1273,17 +1300,17 @@ fn user(s: &mut AccountSnapshot, v: &Value) {
     if let Some(x) = v.get("bot") {
         u.bot = x.as_bool();
     }
-    // A decoration that cannot be turned into a URL is dropped, not kept as a broken value.
-    if let Some(decoration) = v.get("avatar_decoration_data").and_then(avatar_decoration) {
-        u.avatar_decoration = Some(decoration);
-    }
-    // The same for a nameplate: unusable artwork is dropped rather than kept as a broken value.
-    if let Some(nameplate) = v.get("collectibles").and_then(nameplate) {
-        u.nameplate = Some(nameplate);
-    }
-    // A style with no usable colour is dropped, so the name keeps its role colour.
-    if let Some(style) = v.get("display_name_styles").and_then(name_style) {
-        u.name_style = Some(style);
+    optional(
+        &mut u.avatar_decoration,
+        v,
+        "avatar_decoration_data",
+        avatar_decoration,
+    );
+    optional(&mut u.name_style, v, "display_name_styles", name_style);
+    match v.get("collectibles") {
+        Some(Value::Null) => u.nameplate = None,
+        Some(collectibles) => optional(&mut u.nameplate, collectibles, "nameplate", nameplate),
+        None => {}
     }
 }
 /// Reads one `display_name_styles` object. A style without a usable colour yields `None`, so a
@@ -1306,7 +1333,6 @@ fn name_style(v: &Value) -> Option<NameStyle> {
 /// Reads one `collectibles.nameplate` object. A missing or unusable asset yields `None`, so a
 /// partial payload never clears a nameplate that is already known.
 fn nameplate(v: &Value) -> Option<Nameplate> {
-    let v = v.get("nameplate")?;
     let nameplate = Nameplate {
         asset: field(v, "asset")?,
         sku: field(v, "sku_id").unwrap_or_default(),
@@ -1824,15 +1850,37 @@ fn stream_lifecycle(s: &mut AccountSnapshot, v: &Value, started: bool) {
         s.streams.remove(&key);
         return;
     }
+    let mut parts = key.split(':');
+    let parsed = (|| {
+        let guild = match parts.next()? {
+            "guild" => Some(parts.next()?),
+            "call" => None,
+            _ => return None,
+        };
+        let channel = parts.next()?;
+        let user = parts.next()?;
+        let usable = |value: &str| value.parse::<u64>().is_ok_and(|id| id != 0);
+        (parts.next().is_none() && guild.is_none_or(usable) && usable(channel) && usable(user))
+            .then_some((guild, channel, user))
+    })();
+    let (guild, channel, user) = parsed
+        .map(|(guild, channel, user)| (guild, Some(channel), Some(user)))
+        .unwrap_or_default();
     let entry = s.streams.entry(key.clone()).or_insert_with(|| Stream {
-        stream_key: key,
+        stream_key: key.clone(),
         ..Default::default()
     });
-    optional(&mut entry.guild_id, v, "guild_id", string);
-    optional(&mut entry.channel_id, v, "channel_id", string);
-    optional(&mut entry.user_id, v, "user_id", string);
-    optional(&mut entry.viewer_count, v, "viewer_count", Value::as_u64);
-    optional(&mut entry.paused, v, "paused", Value::as_bool);
+    for (slot, field, fallback) in [
+        (&mut entry.guild_id, "guild_id", guild),
+        (&mut entry.channel_id, "channel_id", channel),
+        (&mut entry.user_id, "user_id", user),
+    ] {
+        optional(slot, v, field, string);
+        if slot.is_none() {
+            *slot = fallback.map(str::to_owned);
+        }
+    }
+    stream_metadata(entry, v);
 }
 
 /// A live stream's viewer count or pause state changed. The create carries the identity, so
@@ -1844,7 +1892,15 @@ fn stream_update(s: &mut AccountSnapshot, v: &Value) {
     let Some(entry) = s.streams.get_mut(&key) else {
         return;
     };
-    optional(&mut entry.viewer_count, v, "viewer_count", Value::as_u64);
+    stream_metadata(entry, v);
+}
+
+fn stream_metadata(entry: &mut Stream, v: &Value) {
+    match v.get("viewer_ids") {
+        Some(Value::Array(viewers)) => entry.viewer_count = Some(viewers.len() as u64),
+        Some(Value::Null) => entry.viewer_count = Some(0),
+        _ => optional(&mut entry.viewer_count, v, "viewer_count", Value::as_u64),
+    }
     optional(&mut entry.paused, v, "paused", Value::as_bool);
 }
 
@@ -2061,6 +2117,22 @@ fn channel(s: &mut AccountSnapshot, v: &Value) {
     if let Some(k) = v.get("type").and_then(Value::as_u64) {
         c.kind = Some(k);
     }
+    if c.kind == Some(3) {
+        match v.get("icon") {
+            Some(Value::String(hash)) => c.icon = Some(hash.clone()),
+            Some(Value::Null) => c.icon = None,
+            _ => {}
+        }
+    } else {
+        c.icon = None;
+    }
+    if c.kind == Some(1) {
+        if let Some(pending) = v.get("is_message_request").and_then(Value::as_bool) {
+            c.is_message_request = pending;
+        }
+    } else {
+        c.is_message_request = false;
+    }
     if let Some(rs) = v.get("recipients").and_then(Value::as_array) {
         c.recipient_ids = rs
             .iter()
@@ -2087,18 +2159,18 @@ fn sort(s: &mut AccountSnapshot) {
         key(b).cmp(&key(a)).then_with(|| a.id.cmp(&b.id))
     });
 }
-fn own_sessions(s: &mut AccountSnapshot, v: &Value) {
-    let Some(sessions) = v.as_array() else {
-        return;
-    };
-    let Some(session) = sessions
+fn aggregate_session(v: &Value) -> Option<&Value> {
+    let sessions = v.as_array()?;
+    sessions
         .iter()
-        .find(|v| v.get("session_id").and_then(Value::as_str) == Some("all"))
+        .find(|v| v["session_id"] == "all")
         .or_else(|| sessions.first())
-    else {
-        return;
-    };
-    if let Some(id) = s.current_user_id.clone() {
+}
+
+fn own_sessions(s: &mut AccountSnapshot, v: &Value) {
+    if let Some(session) = aggregate_session(v)
+        && let Some(id) = s.current_user_id.clone()
+    {
         let mut presence = session.clone();
         presence["user_id"] = Value::String(id);
         presence_fn(s, &presence);
@@ -2107,7 +2179,7 @@ fn own_sessions(s: &mut AccountSnapshot, v: &Value) {
 fn presence_fn(s: &mut AccountSnapshot, v: &Value) {
     presence(s, v);
 }
-fn settings(s: &mut AccountSnapshot, v: &Value) -> Result<(), String> {
+fn settings(s: &mut AccountSnapshot, v: &Value, full: bool) -> Result<(), String> {
     let p = if v.is_string() {
         v.as_str()
     } else {
@@ -2118,6 +2190,11 @@ fn settings(s: &mut AccountSnapshot, v: &Value) -> Result<(), String> {
     if let Some(p) = p {
         let bytes = STANDARD.decode(p).map_err(|e| e.to_string())?;
         let decoded = Settings::decode(bytes.as_slice()).map_err(|e| e.to_string())?;
+        // Discord defaults an omitted sharing flag to true in a full settings snapshot.
+        // Partial dispatches can omit the entire status section.
+        if full && !bytes.is_empty() {
+            s.user_settings.show_current_game.get_or_insert(true);
+        }
         s.settings_payloads.push(bytes);
         if s.settings_payloads.len() > 32 {
             s.settings_payloads.remove(0);
@@ -2129,21 +2206,20 @@ fn settings(s: &mut AccountSnapshot, v: &Value) -> Result<(), String> {
                 id,
                 ..Default::default()
             });
+            if let Some(show) = settings.show_current_game {
+                s.user_settings.show_current_game = Some(show);
+            }
             if let Some(status) = settings.status {
+                s.own_presence.status = Some(status.value.clone());
                 user.status = Some(status.value);
             }
             if let Some(custom) = settings.custom {
-                user.activities.retain(|a| a.kind != Some(4));
-                if !custom.text.is_empty() {
-                    user.activities.insert(
-                        0,
-                        Activity {
-                            kind: Some(4),
-                            state: Some(custom.text),
-                            ..Default::default()
-                        },
-                    );
-                }
+                let value = serde_json::json!({"custom_status": {
+                    "text": custom.text, "emoji_name": custom.emoji_name,
+                    "emoji_id": (custom.emoji_id != 0).then(|| custom.emoji_id.to_string())
+                }});
+                custom_status(user, &value);
+                s.own_presence.custom = user.activities.iter().find(|a| a.kind == Some(4)).cloned();
             }
         }
         if let Some(f) = decoded.folders {
@@ -2246,6 +2322,11 @@ fn custom_status(user: &mut User, v: &Value) {
             0,
             Activity {
                 kind: Some(4),
+                emoji: emoji.as_ref().map(|name| ActivityEmoji {
+                    name: name.clone(),
+                    id: custom.get("emoji_id").and_then(string),
+                    animated: None,
+                }),
                 name: emoji,
                 state: text,
                 ..Default::default()
@@ -2264,7 +2345,13 @@ fn legacy(s: &mut AccountSnapshot, v: &Value) {
             ..Default::default()
         });
         assign(&mut user.status, v, "status");
+        assign(&mut s.own_presence.status, v, "status");
         custom_status(user, v);
+        if v.get("custom_status")
+            .is_some_and(|v| v.is_object() || v.is_null())
+        {
+            s.own_presence.custom = user.activities.iter().find(|a| a.kind == Some(4)).cloned();
+        }
     }
     if let Some(a) = v.get("guild_folders").and_then(Value::as_array) {
         s.guild_folders = a
@@ -2421,11 +2508,21 @@ impl AccountState {
                 guild_notification(&mut s, entry);
             }
         }
+        // A session supplies the initial status when the account has no explicit preference.
+        // Never feed later aggregate session echoes back into our own gateway commands.
+        if let Some(session) = v.get("sessions").and_then(aggregate_session) {
+            s.own_presence.status = field(session, "status");
+            s.own_presence.custom = session
+                .get("activities")
+                .and_then(Value::as_array)
+                .and_then(|list| list.iter().find(|a| a["type"] == 4))
+                .map(activity);
+        }
         if let Some(x) = v.get("user_settings") {
             legacy(&mut s, x);
         }
         if let Some(x) = v.get("user_settings_proto") {
-            let _ = settings(&mut s, x);
+            let _ = settings(&mut s, x, true);
         }
         if let Some(sessions) = v.get("sessions") {
             own_sessions(&mut s, sessions);
@@ -2608,7 +2705,11 @@ impl AccountState {
                 if let Some(x) = v.get("settings")
                     && x.get("type").and_then(Value::as_u64).unwrap_or(1) == 1
                 {
-                    settings(&mut s, x)?;
+                    settings(
+                        &mut s,
+                        x,
+                        v.get("partial").and_then(Value::as_bool) == Some(false),
+                    )?;
                 }
             }
             "THREAD_LIST_SYNC" => thread_list_sync(&mut s, &v),
@@ -2624,11 +2725,12 @@ impl AccountState {
             "CALL_CREATE" | "CALL_UPDATE" => call_lifecycle(&mut s, &v, false),
             "CALL_DELETE" => call_lifecycle(&mut s, &v, true),
             "CHANNEL_CREATE" | "CHANNEL_UPDATE" | "THREAD_CREATE" | "THREAD_UPDATE" => {
+                let id = field(&v, "id");
                 let guild = field(&v, "guild_id").or_else(|| {
-                    let id = field(&v, "id")?;
+                    let id = id.as_deref()?;
                     s.guild_channels
                         .iter()
-                        .find(|(_, channels)| channels.contains_key(&id))
+                        .find(|(_, channels)| channels.contains_key(id))
                         .map(|(guild, _)| guild.clone())
                 });
                 if let Some(guild) = guild {
@@ -2637,7 +2739,7 @@ impl AccountState {
                     && (s
                         .private_channels
                         .iter()
-                        .any(|c| Some(c.id.as_str()) == v.get("id").and_then(Value::as_str))
+                        .any(|c| Some(c.id.as_str()) == id.as_deref())
                         || matches!(v.get("type").and_then(Value::as_u64), Some(1 | 3)))
                 {
                     channel(&mut s, &v);
@@ -2696,6 +2798,36 @@ impl AccountState {
         }
         result
     }
+    /// Reads settings, the channel's category and the recipient's roles under one lock.
+    pub fn with_guild_notifications<T>(
+        &self,
+        guild: &str,
+        channel: &str,
+        recipient: Option<&str>,
+        project: impl FnOnce(GuildNotificationContext<'_>) -> T,
+    ) -> T {
+        let account = self.inner.read().expect("account lock poisoned");
+        let settings = account.guild_notifications.get(guild);
+        let available = account.guilds.get(guild).is_some_and(|g| !g.unavailable);
+        let category = settings.filter(|_| available).and_then(|settings| {
+            let channels = account.guild_channels.get(guild)?;
+            let child = channels.get(channel)?;
+            let parent = channels.get(child.parent_id.as_deref()?)?;
+            if parent.kind != Some(4) || !matches!(child.kind, Some(0 | 2 | 5 | 13..=16)) {
+                return None;
+            }
+            settings.channel_overrides.get(&parent.id)
+        });
+        let own_roles = recipient
+            .filter(|_| available)
+            .and_then(|user| account.members.get(guild)?.get(user)?.role_ids.as_deref());
+        project(GuildNotificationContext {
+            guild: settings,
+            channel: settings.and_then(|s| s.channel_overrides.get(channel)),
+            category,
+            own_roles,
+        })
+    }
     /// Reads one channel's projected state without cloning the account snapshot.
     pub fn channel_read_state(&self, channel_id: &str) -> Option<ChannelReadState> {
         self.inner.read().ok()?.read_states.get(channel_id).cloned()
@@ -2703,6 +2835,16 @@ impl AccountState {
     /// Reads only one guild's channel projection without cloning the account snapshot.
     pub fn guild_channels(&self, guild_id: &str) -> Option<Vec<GuildChannel>> {
         self.inner.read().ok()?.guild_channels(guild_id)
+    }
+    /// Reads one guild channel without copying the rest of the guild's projection.
+    pub fn guild_channel(&self, guild_id: &str, channel_id: &str) -> Option<GuildChannel> {
+        self.inner
+            .read()
+            .ok()?
+            .guild_channels
+            .get(guild_id)?
+            .get(channel_id)
+            .cloned()
     }
     /// Participants of one voice channel, ordered by user id.
     pub fn voice_states(&self, channel_id: &str) -> Vec<VoiceState> {
@@ -2762,6 +2904,15 @@ impl AccountState {
             .iter()
             .find(|(_, channels)| channels.contains_key(channel_id))
             .map(|(guild, _)| guild.clone())
+    }
+    /// Read only this session's presence inputs when composing an outbound gateway command.
+    pub fn presence_preferences(&self) -> (Option<String>, OwnPresence, bool) {
+        let s = self.inner.read().expect("account lock poisoned");
+        (
+            s.current_user_id.clone(),
+            s.own_presence.clone(),
+            s.user_settings.show_current_game == Some(true),
+        )
     }
     pub fn user(&self, id: &str) -> Option<User> {
         self.inner.read().ok()?.users.get(id).cloned()
@@ -2836,6 +2987,26 @@ impl AccountState {
             .private_channels
             .iter()
             .any(|c| c.id == id)
+    }
+    pub fn private_channel(&self, id: &str) -> Option<PrivateChannel> {
+        self.inner
+            .read()
+            .ok()?
+            .private_channels
+            .iter()
+            .find(|channel| channel.id == id)
+            .cloned()
+    }
+    /// Applies successful consent to a pending DM already in the current projection.
+    pub fn clear_message_request(&self, id: &str) -> bool {
+        let mut state = self.inner.write().expect("account lock poisoned");
+        let Some(channel) = state.private_channels.iter_mut().find(|channel| {
+            channel.id == id && channel.kind == Some(1) && channel.is_message_request
+        }) else {
+            return false;
+        };
+        channel.is_message_request = false;
+        true
     }
     pub fn snapshot(&self) -> AccountSnapshot {
         self.inner.read().expect("account lock poisoned").clone()
@@ -3042,10 +3213,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             state.snapshot().guild_notifications["1"].channel_overrides["2"].mute_config,
-            Some(ChannelMuteConfig {
-                selected_time_window: 0,
-                end_time: None,
-            })
+            None
         );
     }
     #[test]
@@ -3097,6 +3265,15 @@ mod tests {
         );
         // A guild-level update never touches the channel overrides.
         assert!(guild.channel_overrides.is_empty());
+        state
+            .apply_dispatch(
+                "USER_GUILD_SETTINGS_UPDATE",
+                json!({
+                    "guild_id":"1", "mute_config":null
+                }),
+            )
+            .unwrap();
+        assert_eq!(state.snapshot().guild_notifications["1"].mute_config, None);
     }
     #[test]
     fn legacy_folders_keep_order() {
@@ -3513,6 +3690,71 @@ mod fidelity_tests {
         let style = user.name_style.as_ref().unwrap();
         assert_eq!(style.font, 3);
         assert_eq!(style.colors, [0xff0000, 0x00ff00]);
+    }
+    #[test]
+    fn recipient_cosmetics_follow_explicit_gateway_removals() {
+        let state = AccountState::default();
+        let equipped = json!({
+            "id":"2", "username":"recipient",
+            "avatar_decoration_data":{"asset":"a_0123456789abcdef","sku_id":"7"},
+            "collectibles":{"nameplate":{"asset":"nameplates/v1/bonsai/","sku_id":"12"}},
+            "display_name_styles":{"font_id":3,"effect_id":2,"colors":[16711680,65280]}
+        });
+        state
+            .apply_ready(json!({"user":{"id":"1"}, "private_channels":[
+                {"id":"10", "type":1, "recipients":[equipped]}
+            ]}))
+            .unwrap();
+        let recipient = || state.private_channel_snapshot().user("2").unwrap().clone();
+        let known = recipient();
+        assert!(known.avatar_decoration.is_some());
+        assert!(known.nameplate.is_some());
+        assert!(known.name_style.is_some());
+
+        for user in [
+            json!({"id":"2"}),
+            json!({"id":"2", "collectibles":{"profile_effect":{"id":"8"}}}),
+            json!({"id":"2", "collectibles":"unexpected"}),
+            json!({"id":"2", "avatar_decoration_data":{"sku_id":"7"},
+                   "collectibles":{"nameplate":{"sku_id":"12"}},
+                   "display_name_styles":{"effect_id":2}}),
+        ] {
+            state
+                .apply_dispatch("PRESENCE_UPDATE", json!({"user":user,"status":"online"}))
+                .unwrap();
+            let current = recipient();
+            assert_eq!(current.avatar_decoration, known.avatar_decoration);
+            assert_eq!(current.nameplate, known.nameplate);
+            assert_eq!(current.name_style, known.name_style);
+        }
+
+        for (update, expected) in [
+            (
+                json!({"id":"2","avatar_decoration_data":null}),
+                [false, true, true],
+            ),
+            (
+                json!({"id":"2","collectibles":{"nameplate":null}}),
+                [false, false, true],
+            ),
+            (
+                json!({"id":"2","display_name_styles":null}),
+                [false, false, false],
+            ),
+            (equipped, [true, true, true]),
+            (json!({"id":"2","collectibles":null}), [true, false, true]),
+        ] {
+            state.apply_dispatch("USER_UPDATE", update).unwrap();
+            let current = recipient();
+            assert_eq!(
+                [
+                    current.avatar_decoration.is_some(),
+                    current.nameplate.is_some(),
+                    current.name_style.is_some(),
+                ],
+                expected
+            );
+        }
     }
     #[test]
     fn every_known_name_effect_has_its_own_id() {
@@ -4383,6 +4625,79 @@ mod channel_projection_tests {
     }
 
     #[test]
+    fn private_channel_metadata_merges_sparse_request_and_group_icon_updates() {
+        let state = AccountState::default();
+        state.apply_ready(json!({"user": {"id": "1"}, "private_channels": [
+            {"id":"11", "type":1, "is_message_request":true, "is_spam":true, "flags":32, "icon":"not_a_group"},
+            {"id":"12", "type":1},
+            {"id":"13", "type":3, "is_message_request":true, "icon":"group_first"},
+        ]})).unwrap();
+        assert!(state.private_channel("11").unwrap().is_message_request);
+        assert!(state.private_channel("11").unwrap().icon.is_none());
+        assert!(!state.private_channel("12").unwrap().is_message_request);
+        assert!(!state.private_channel("13").unwrap().is_message_request);
+        assert_eq!(
+            state.private_channel("13").unwrap().icon.as_deref(),
+            Some("group_first")
+        );
+
+        state
+            .apply_dispatch("CHANNEL_UPDATE", json!({"id":11, "name":"sparse"}))
+            .unwrap();
+        state
+            .apply_dispatch(
+                "CHANNEL_UPDATE",
+                json!({"id":"11", "is_message_request":null}),
+            )
+            .unwrap();
+        assert!(state.private_channel("11").unwrap().is_message_request);
+        state
+            .apply_dispatch(
+                "CHANNEL_UPDATE",
+                json!({"id":"11", "is_message_request":false}),
+            )
+            .unwrap();
+        assert!(!state.private_channel("11").unwrap().is_message_request);
+        state
+            .apply_dispatch(
+                "CHANNEL_UPDATE",
+                json!({"id":"12", "is_message_request":true}),
+            )
+            .unwrap();
+        assert!(state.clear_message_request("12"));
+        assert!(!state.clear_message_request("12"));
+        assert!(!state.clear_message_request("13"));
+
+        state
+            .apply_dispatch("CHANNEL_UPDATE", json!({"id":"13", "name":"renamed"}))
+            .unwrap();
+        assert_eq!(
+            state.private_channel("13").unwrap().icon.as_deref(),
+            Some("group_first")
+        );
+        state
+            .apply_dispatch(
+                "CHANNEL_UPDATE",
+                json!({"id":"13", "icon":"group_second", "is_message_request":true}),
+            )
+            .unwrap();
+        assert_eq!(
+            state.private_channel("13").unwrap().icon.as_deref(),
+            Some("group_second")
+        );
+        assert!(!state.private_channel("13").unwrap().is_message_request);
+        state
+            .apply_dispatch("CHANNEL_UPDATE", json!({"id":"13", "icon":null}))
+            .unwrap();
+        assert!(state.private_channel("13").unwrap().icon.is_none());
+        state
+            .apply_dispatch("CHANNEL_DELETE", json!({"id":"12"}))
+            .unwrap();
+        assert!(!state.clear_message_request("12"));
+        assert!(state.private_channel("12").is_none());
+    }
+
+    #[test]
     fn a_thread_list_sync_upserts_every_listed_thread() {
         let s = AccountState::default();
         s.apply_ready(json!({"guilds":[{"id":"g","channels":[{"id":"parent","type":0}]}]}))
@@ -4739,6 +5054,61 @@ mod channel_projection_tests {
         s.apply_dispatch("STREAM_DELETE", json!({"stream_key":"guild:g:c:7"}))
             .unwrap();
         assert!(s.channel_streams("c").is_empty());
+    }
+
+    #[test]
+    fn stream_keys_supply_identity_for_each_channel_and_owner() {
+        let s = AccountState::default();
+        s.apply_ready(json!({"user":{"id":"1"}})).unwrap();
+        let guild_key = "guild:10:20:30";
+        let call_key = "call:21:30";
+        s.apply_dispatch(
+            "STREAM_CREATE",
+            json!({"stream_key":guild_key,"rtc_server_id":"40"}),
+        )
+        .unwrap();
+        s.apply_dispatch(
+            "STREAM_CREATE",
+            json!({"stream_key":call_key,"guild_id":null,"channel_id":null,"user_id":null}),
+        )
+        .unwrap();
+        let guild_streams = s.channel_streams("20");
+        assert_eq!(guild_streams.len(), 1);
+        assert_eq!(guild_streams[0].stream_key, guild_key);
+        assert_eq!(guild_streams[0].guild_id.as_deref(), Some("10"));
+        assert_eq!(guild_streams[0].user_id.as_deref(), Some("30"));
+        let call_streams = s.channel_streams("21");
+        assert_eq!(call_streams.len(), 1);
+        assert_eq!(call_streams[0].stream_key, call_key);
+        assert_eq!(call_streams[0].guild_id, None);
+        assert_eq!(call_streams[0].user_id.as_deref(), Some("30"));
+        s.apply_dispatch("STREAM_DELETE", json!({"stream_key":call_key}))
+            .unwrap();
+        assert!(s.channel_streams("21").is_empty());
+        assert_eq!(s.channel_streams("20"), guild_streams);
+    }
+
+    #[test]
+    fn stream_viewer_ids_update_the_count_and_preserve_omitted_flags() {
+        let s = AccountState::default();
+        s.apply_ready(json!({"user":{"id":"1"}})).unwrap();
+        let key = "call:21:30";
+        s.apply_dispatch(
+            "STREAM_CREATE",
+            json!({"stream_key":key,"viewer_ids":["31","32"],"paused":true}),
+        )
+        .unwrap();
+        assert_eq!(s.stream(key).unwrap().viewer_count, Some(2));
+        s.apply_dispatch("STREAM_UPDATE", json!({"stream_key":key,"viewer_ids":[]}))
+            .unwrap();
+        let stream = s.stream(key).unwrap();
+        assert_eq!(stream.viewer_count, Some(0));
+        assert_eq!(stream.paused, Some(true));
+        s.apply_dispatch("STREAM_UPDATE", json!({"stream_key":key,"paused":false}))
+            .unwrap();
+        let stream = s.stream(key).unwrap();
+        assert_eq!(stream.viewer_count, Some(0));
+        assert_eq!(stream.paused, Some(false));
     }
 
     #[test]

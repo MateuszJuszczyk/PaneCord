@@ -390,7 +390,7 @@ final class MediaPipeline: @unchecked Sendable {
         return NSImage(cgImage: decoded.first, size: decoded.pixelSize)
     }
 
-    private func decode(_ data: Data, maxPixel: Int, animated: Bool) async -> DecodedImage? {
+    func decode(_ data: Data, maxPixel: Int, animated: Bool) async -> DecodedImage? {
         await withCheckedContinuation { continuation in
             decodeQueue.addOperation { continuation.resume(returning: Self.decode(data, maxPixel: maxPixel, animated: animated)) }
         }
@@ -508,7 +508,8 @@ final class MediaPipeline: @unchecked Sendable {
     }
 
     /// Raw bytes for "Save…", bounded.
-    func originalData(for url: URL) async -> Data? { await data(for: url, limit: 100 << 20) }
+    static let originalByteLimit = 100 << 20
+    func originalData(for url: URL) async -> Data? { await data(for: url, limit: Self.originalByteLimit) }
 
     private func data(for url: URL, limit: Int, expectedOwner: UUID? = nil) async -> Data? {
         if url.scheme == Self.mockScheme { return Self.mockSchemeEnabled ? MockMedia.data(for: url) : nil }

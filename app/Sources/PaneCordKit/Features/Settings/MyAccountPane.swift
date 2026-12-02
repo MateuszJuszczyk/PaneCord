@@ -1,3 +1,4 @@
+import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -26,16 +27,20 @@ enum AccountProfileValidation {
 /// Discord's cap for an avatar image is 8 MB.
 enum AvatarUpload {
     static let maxBytes = 8 * 1024 * 1024
+    /// Matches the Rust group icon validator, including the MIME header and Base64 padding.
+    private static let maxGroupIconURIBytes = 256 * 1024
 
     enum Failure: Error, Equatable {
         case unsupportedType
         case tooLarge
+        case groupIconTooLarge
         case unreadable
 
         var message: String {
             switch self {
             case .unsupportedType: LocalizedString.string("settings.account.avatarUnsupportedType")
             case .tooLarge: LocalizedString.string("settings.account.avatarTooLarge")
+            case .groupIconTooLarge: LocalizedString.string("chat.header.groupIconTooLarge")
             case .unreadable: LocalizedString.string("settings.account.avatarUnreadable")
             }
         }
@@ -51,6 +56,49 @@ enum AvatarUpload {
         guard let bytes = try? Data(contentsOf: url) else { throw Failure.unreadable }
         return "data:\(mime);base64,\(bytes.base64EncodedString())"
     }
+
+    static func groupIconDataURI(for url: URL) throws -> String {
+        guard let mime = EmojiUpload.mimeType(url.pathExtension), let type = UTType(mimeType: mime) else {
+            throw Failure.unsupportedType
+        }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize else { throw Failure.unreadable }
+        guard size <= maxBytes else { throw Failure.groupIconTooLarge }
+        guard let bytes = try? Data(contentsOf: url, options: .mappedIfSafe),
+              let source = CGImageSourceCreateWithData(bytes as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let detected = CGImageSourceGetType(source), CGImageSourceGetCount(source) > 0 else {
+            throw Failure.unreadable
+        }
+        guard bytes.count <= maxBytes else { throw Failure.groupIconTooLarge }
+        guard detected as String == type.identifier else { throw Failure.unsupportedType }
+
+        let prefix = "data:\(mime);base64,"
+        let maxPayloadBytes = (maxGroupIconURIBytes - prefix.utf8.count) / 4 * 3
+        if bytes.count <= maxPayloadBytes { return prefix + bytes.base64EncodedString() }
+
+        // Resampling a multi-frame asset here would strip its animation.
+        guard type != .gif, CGImageSourceGetCount(source) == 1 else { throw Failure.groupIconTooLarge }
+        let compression = type == .jpeg ? [kCGImageDestinationLossyCompressionQuality: 0.88] as CFDictionary : nil
+        for side in [256, 192, 128] {
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: side,
+            ]
+            guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+                throw Failure.unreadable
+            }
+            let output = NSMutableData()
+            guard let destination = CGImageDestinationCreateWithData(output, type.identifier as CFString, 1, nil) else {
+                throw Failure.unreadable
+            }
+            CGImageDestinationAddImage(destination, thumbnail, compression)
+            guard CGImageDestinationFinalize(destination) else { throw Failure.unreadable }
+            if output.length <= maxPayloadBytes { return prefix + (output as Data).base64EncodedString() }
+        }
+        throw Failure.groupIconTooLarge
+    }
 }
 
 /// Profile and account preferences for the signed-in user.
@@ -64,6 +112,7 @@ struct MyAccountPane: View {
     @State private var avatarError: String?
     @State private var importingAvatar = false
     @State private var savingProfile = false
+    @State private var profileEditorScope: AccountProfileScope?
     @State private var savingSettings = false
     @State private var loaded = false
     @State private var theme = "dark"
@@ -75,20 +124,30 @@ struct MyAccountPane: View {
     @State private var animateEmoji = true
     @State private var savingPreferences = false
     @State private var preferencesLoaded = false
-    @State private var badges: [UserBadge] = []
 
     var body: some View {
         Form {
             Section(LocalizedString.string("settings.account.profileSection")) {
                 HStack(spacing: 12) {
                     AvatarView(user: previewUser, size: 56)
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(previewUser.displayName).font(.headline).lineLimit(1)
+                        Text("@\(previewUser.username)")
+                            .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    Menu {
                         Button(LocalizedString.string("settings.account.changeAvatar")) { importingAvatar = true }
-                        Button(LocalizedString.string("settings.account.removeAvatar")) {
+                        Button(LocalizedString.string("settings.account.removeAvatar"), role: .destructive) {
                             Task { await model.updateProfile(username: nil, globalName: nil, avatar: nil, clearAvatar: true) }
                         }
                         .disabled(model.currentUser?.avatarURL == nil)
+                    } label: {
+                        Label(LocalizedString.string("settings.account.avatarActions"), systemImage: "camera")
+                            .labelStyle(.iconOnly)
                     }
+                    .fixedSize()
+                    .accessibilityLabel(LocalizedString.string("settings.account.avatarActions"))
                 }
                 TextField(LocalizedString.string("settings.account.usernameField"), text: $username)
                 if let error = AccountProfileValidation.usernameError(username) {
@@ -101,8 +160,18 @@ struct MyAccountPane: View {
                 if let avatarError {
                     Text(avatarError).font(.caption).foregroundStyle(.secondary)
                 }
-                Button(savingProfile ? LocalizedString.string("settings.common.saving") : LocalizedString.string("settings.common.save")) { Task { await saveProfile() } }
+                HStack {
+                    Button(LocalizedString.string("settings.accountPersonalization.edit")) {
+                        profileEditorScope = model.accountProfileScope
+                    }
+                    .disabled(model.accountProfileScope == nil)
+                    Spacer()
+                    Button(savingProfile ? LocalizedString.string("settings.common.saving") : LocalizedString.string("settings.common.save")) {
+                        Task { await saveProfile() }
+                    }
+                    .buttonStyle(.borderedProminent)
                     .disabled(!canSaveProfile)
+                }
             }
             Section(LocalizedString.string("settings.account.statusSection")) {
                 Picker(LocalizedString.string("settings.account.statusField"), selection: $status) {
@@ -156,13 +225,14 @@ struct MyAccountPane: View {
                 .disabled(model.isLoadingConnections)
             }
             Section(LocalizedString.string("settings.account.badgesSection")) {
-                if badges.isEmpty {
+                if let badges = model.editableBadges, !badges.isEmpty {
+                    ForEach(badges) { badge in badgeRow(badge) }
+                        .disabled(model.isSavingBadgeSettings)
+                } else if model.editableBadges != nil {
                     Text(LocalizedString.string("settings.account.badgesEmpty"))
                         .font(.caption).foregroundStyle(.secondary)
-                } else {
-                    ForEach(badges) { badge in
-                        badgeRow(badge)
-                    }
+                } else if model.badgeSettingsError == nil {
+                    ProgressView().controlSize(.small)
                 }
                 Text(LocalizedString.string("settings.account.badgesFixed"))
                     .font(.caption).foregroundStyle(.secondary)
@@ -178,6 +248,10 @@ struct MyAccountPane: View {
         }
         .formStyle(.grouped)
         .frame(height: 470)
+        .sheet(item: $profileEditorScope) { scope in
+            AccountProfileEditor(scope: scope)
+        }
+        .onChange(of: model.accountProfileScope) { _, _ in profileEditorScope = nil }
         .fileImporter(isPresented: $importingAvatar, allowedContentTypes: [.png, .jpeg, .gif]) { result in
             switch result {
             case .success(let url):
@@ -195,11 +269,11 @@ struct MyAccountPane: View {
         .task(id: model.currentUser?.id) { load() }
         .task(id: model.userSettings) { loadPreferences() }
         .task { await model.loadConnections() }
-        .task(id: model.currentUser?.id) { await loadBadges() }
+        .task(id: model.currentUser?.id) { await model.loadBadgeSettings() }
     }
 
     /// One badge in the display settings: its name and rarity, a hide toggle, and the two
-    /// reorder buttons. Staff and Nitro tenure are fixed, so their controls are disabled.
+    /// reorder buttons. Staff stays pinned. Both staff and Nitro tenure stay visible.
     private func badgeRow(_ badge: UserBadge) -> some View {
         let fixed = BadgeSettings.isFixed(badge.badgeID)
         let hidden = model.badgeSettings.isHidden(badge.badgeID)
@@ -218,7 +292,7 @@ struct MyAccountPane: View {
                 Image(systemName: "chevron.up")
             }
             .buttonStyle(.borderless)
-            .disabled(fixed || hidden || (position ?? 0) == 0)
+            .disabled(badge.id == 22 || hidden || (position ?? 0) == 0)
             .accessibilityLabel(LocalizedString.string("settings.account.badgeMoveUp", badge.title))
             Button {
                 Task { await model.moveBadge(badge.badgeID, to: (position ?? 0) + 1) }
@@ -226,7 +300,7 @@ struct MyAccountPane: View {
                 Image(systemName: "chevron.down")
             }
             .buttonStyle(.borderless)
-            .disabled(fixed || hidden || position == nil
+            .disabled(badge.id == 22 || hidden || position == nil
                       || position == model.badgeSettings.order.count - 1)
             .accessibilityLabel(LocalizedString.string("settings.account.badgeMoveDown", badge.title))
             Toggle(LocalizedString.string("settings.account.badgeShow", badge.title), isOn: Binding(
@@ -235,14 +309,6 @@ struct MyAccountPane: View {
                 .labelsHidden()
                 .disabled(fixed || model.isSavingBadgeSettings)
         }
-    }
-
-    /// The account's own catalog and its display settings, loaded together so the rows can
-    /// show the stored order on first render.
-    private func loadBadges() async {
-        async let catalog = model.loadUserBadges(nil)
-        await model.loadBadgeSettings()
-        badges = await catalog
     }
 
     /// One connected account: the service's symbol and name, the account name, the flags
@@ -308,8 +374,8 @@ struct MyAccountPane: View {
         guard !loaded, let user = model.currentUser else { return }
         username = user.username
         displayName = user.displayName
-        status = AccountStatus(rawValue: user.status.rawValue) ?? .online
-        customStatusText = user.activities.first ?? ""
+        status = user.status == .offline ? .invisible : AccountStatus(rawValue: user.status.rawValue) ?? .online
+        customStatusText = user.customStatusText ?? ""
         loaded = true
     }
 

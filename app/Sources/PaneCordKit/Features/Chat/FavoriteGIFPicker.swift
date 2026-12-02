@@ -1,0 +1,338 @@
+import SwiftUI
+
+struct MessageGIFFavoriteButton: View {
+    let favorite: FavoriteGIF
+    let account: Snowflake
+    let store: AccountGIFFavoriteStore?
+    @AppStorage private var library: FavoriteGIFLibrary
+
+    init(_ favorite: FavoriteGIF, account: Snowflake, store: AccountGIFFavoriteStore?) {
+        self.favorite = favorite
+        self.account = account
+        self.store = store
+        _library = AppStorage(wrappedValue: FavoriteGIFLibrary(), FavoriteGIFLibrary.storageKey(for: account))
+    }
+
+    var body: some View {
+        if let store, store.account == account {
+            let saved = store.collection?.favorites.contains { $0.id == favorite.id } == true
+            let generation = store.generation
+            if favorite.source != nil || saved {
+                Button(LocalizedString.string(saved ? "chat.favoriteGIF.discordRemove" : "chat.favoriteGIF.discordStar", favorite.name),
+                       systemImage: saved ? "star.slash" : "star") {
+                    Task { await store.set(favorite, saved: !saved, account: account, generation: generation) }
+                }
+                .disabled(store.busy || store.status == .failed)
+            }
+        }
+        let local = library.favorites.contains { $0.id == favorite.id }
+        let localGeneration = store?.generation
+        Button(LocalizedString.string(local ? "chat.favoriteGIF.localRemove" : "chat.favoriteGIF.localStar", favorite.name),
+               systemImage: "internaldrive") {
+            if let store, store.account != account || store.generation != localGeneration { return }
+            if local { library.remove(favorite) } else { _ = library.save(favorite) }
+        }
+        .disabled(!local && library.favorites.count >= FavoriteGIFLibrary.limit)
+    }
+}
+
+struct FavoriteGIFPicker: View {
+    private enum Tab: Hashable { case search, favorites, local }
+    private struct SearchRequest: Hashable {
+        let id = UUID()
+        let query: String
+    }
+    private struct SearchMatch: Identifiable {
+        let favorite: FavoriteGIF
+        let previewURL: URL?
+        var id: String { favorite.id }
+    }
+    private enum SearchState {
+        case idle, loading, results([SearchMatch]), failed
+    }
+
+    let account: Snowflake
+    let store: AccountGIFFavoriteStore
+    @AppStorage private var library: FavoriteGIFLibrary
+    @State private var tab = Tab.search
+    @State private var favoriteQuery = ""
+    @State private var searchQuery = ""
+    @State private var searchRequest: SearchRequest? = SearchRequest(query: "")
+    @State private var searchState = SearchState.loading
+    @State private var isAdding = false
+    @State private var link = ""
+    @State private var name = ""
+    @State private var error: String?
+    @FocusState private var searchFocused: Bool
+    @FocusState private var linkFocused: Bool
+
+    var canSend: Bool
+    var search: (String?) async throws -> [GIFSearchResult]
+    var onSend: (FavoriteGIF) -> Void
+
+    init(account: Snowflake, store: AccountGIFFavoriteStore, canSend: Bool, search: @escaping (String?) async throws -> [GIFSearchResult],
+         onSend: @escaping (FavoriteGIF) -> Void) {
+        _library = AppStorage(wrappedValue: FavoriteGIFLibrary(), FavoriteGIFLibrary.storageKey(for: account))
+        self.account = account
+        self.store = store
+        self.canSend = canSend
+        self.search = search
+        self.onSend = onSend
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(LocalizedString.string("chat.favoriteGIF.pickerTitle")).font(.headline)
+                Spacer()
+                if tab == .favorites {
+                    Button { Task { await store.refresh(account: account) } } label: {
+                        Label(LocalizedString.string("chat.favoriteGIF.refresh"), systemImage: "arrow.clockwise")
+                    }.labelStyle(.iconOnly).disabled(store.busy)
+                }
+                if tab == .local && !isAdding {
+                    Button(LocalizedString.string("chat.favoriteGIF.add")) {
+                        isAdding = true
+                    }
+                    .controlSize(.small)
+                }
+            }
+            if isAdding {
+                addForm
+            } else {
+                Picker(LocalizedString.string("chat.favoriteGIF.pickerTitle"), selection: $tab) {
+                    Text(LocalizedString.string("common.search")).tag(Tab.search)
+                    Text(LocalizedString.string("chat.favoriteGIF.discord")).tag(Tab.favorites)
+                    Text(LocalizedString.string("chat.favoriteGIF.local")).tag(Tab.local)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                if store.status == .failed && tab != .local {
+                    Text(LocalizedString.string("chat.favoriteGIF.unavailable")).font(.caption).foregroundStyle(.secondary)
+                }
+                if tab == .search { searchPanel }
+                else if tab == .favorites && store.collection == nil {
+                    if store.busy { ProgressView().controlSize(.small) }
+                } else { favoritesPanel }
+                if let error { Text(error).font(.caption).foregroundStyle(.red) }
+            }
+        }
+        .padding(14)
+        .frame(width: 380)
+        .task(id: account) { await store.open(account: account) }
+        .task(id: searchRequest) {
+            guard let request = searchRequest, !Task.isCancelled else { return }
+            await loadSearch(request)
+        }
+        .onChange(of: searchQuery) {
+            if searchRequest?.query != trimmedSearchQuery {
+                searchRequest = trimmedSearchQuery.isEmpty ? SearchRequest(query: "") : nil
+                searchState = searchRequest == nil ? .idle : .loading
+            }
+        }
+        .onChange(of: tab) { error = nil }
+    }
+
+    private var trimmedSearchQuery: String { searchQuery.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var searchPanel: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                TextField(LocalizedString.string("chat.favoriteGIF.searchPlaceholder"), text: $searchQuery)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($searchFocused)
+                    .defaultFocus($searchFocused, true)
+                    .onSubmit(submitSearch)
+                Button(LocalizedString.string(trimmedSearchQuery.isEmpty ? "chat.favoriteGIF.trending" : "common.search"), action: submitSearch)
+            }
+            switch searchState {
+            case .idle: EmptyView()
+            case .loading:
+                ProgressView(LocalizedString.string("chat.favoriteGIF.searching")).controlSize(.small)
+            case .failed:
+                Text(LocalizedString.string("chat.favoriteGIF.searchFailed")).font(.callout).foregroundStyle(.secondary)
+            case .results(let results) where results.isEmpty:
+                Text(LocalizedString.string("chat.favoriteGIF.searchEmpty")).font(.callout).foregroundStyle(.secondary)
+            case .results(let results):
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 7) {
+                        ForEach(results) { match in
+                            let favorite = match.favorite
+                            HStack(spacing: 10) {
+                                sendButton(favorite, previewURL: match.previewURL, showsPreview: true)
+                                if store.status == .failed || (favorite.source == nil && !onDiscord(favorite)) {
+                                    localFavoriteMenu(favorite)
+                                } else {
+                                    favoriteButton(favorite, local: false)
+                                }
+                            }
+                        }
+                    }
+                }
+                .frame(maxHeight: 228)
+            }
+        }
+    }
+
+    @ViewBuilder private var favoritesPanel: some View {
+        let favorites = tab == .local ? library.favorites : (store.collection?.favorites ?? [])
+        if favorites.isEmpty {
+            Text(LocalizedString.string(tab == .local ? "chat.favoriteGIF.empty" : "chat.favoriteGIF.discordEmpty"))
+                .font(.callout).foregroundStyle(.secondary)
+        } else {
+            TextField(LocalizedString.string("chat.favoriteGIF.filter"), text: $favoriteQuery)
+                .textFieldStyle(.roundedBorder)
+            let query = favoriteQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+            let matches = favorites.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) || $0.link.localizedCaseInsensitiveContains(query) }
+            if matches.isEmpty {
+                Text(LocalizedString.string("chat.favoriteGIF.noMatches"))
+                    .font(.callout).foregroundStyle(.secondary)
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 7) {
+                        ForEach(matches) { favorite in
+                            HStack(spacing: 10) {
+                                sendButton(favorite, previewURL: favorite.source, showsPreview: tab == .favorites)
+                                favoriteButton(favorite, local: tab == .local)
+                            }
+                        }
+                    }
+                }
+                .frame(maxHeight: 228)
+            }
+        }
+    }
+
+    private var addForm: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            TextField(LocalizedString.string("chat.favoriteGIF.link"), text: $link)
+                .textFieldStyle(.roundedBorder)
+                .focused($linkFocused)
+                .defaultFocus($linkFocused, true)
+            TextField(LocalizedString.string("chat.favoriteGIF.name"), text: $name)
+                .textFieldStyle(.roundedBorder)
+            if let error {
+                Text(error).font(.caption).foregroundStyle(.red)
+            }
+            HStack {
+                Spacer()
+                Button(LocalizedString.string("chat.common.cancel"), action: closeForm)
+                Button(LocalizedString.string("chat.favoriteGIF.save"), action: save)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+    }
+
+    private func sendButton(_ favorite: FavoriteGIF, previewURL: URL? = nil, showsPreview: Bool = false) -> some View {
+        let sendLabel = LocalizedString.string("chat.favoriteGIF.send", favorite.name)
+        return Button { onSend(favorite) } label: {
+            HStack {
+                if showsPreview { GIFSearchPreview(url: previewURL) }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(favorite.name).font(.callout.weight(.medium)).lineLimit(1)
+                    Text(favorite.host).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "paperplane").foregroundStyle(.secondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!canSend)
+        .help(sendLabel)
+        .accessibilityLabel(sendLabel)
+    }
+
+    private func onDiscord(_ favorite: FavoriteGIF) -> Bool {
+        store.collection?.favorites.contains { $0.id == favorite.id } == true
+    }
+
+    private func localFavoriteMenu(_ favorite: FavoriteGIF) -> some View {
+        let saved = library.favorites.contains { $0.id == favorite.id }
+        let label = LocalizedString.string(saved ? "chat.favoriteGIF.localRemove" : "chat.favoriteGIF.localStar", favorite.name)
+        return Menu {
+            Button(label) {
+                guard store.account == account else { return }
+                if saved { library.remove(favorite) }
+                else if !library.save(favorite) { error = LocalizedString.string("chat.favoriteGIF.full") }
+            }
+        } label: { Label(label, systemImage: saved ? "star.fill" : "star") }
+        .labelStyle(.iconOnly)
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help(label)
+    }
+
+    private func favoriteButton(_ favorite: FavoriteGIF, local: Bool) -> some View {
+        let saved = local ? library.favorites.contains { $0.id == favorite.id } : onDiscord(favorite)
+        let key = local ? (saved ? "chat.favoriteGIF.localRemove" : "chat.favoriteGIF.localStar")
+                        : (saved ? "chat.favoriteGIF.discordRemove" : "chat.favoriteGIF.discordStar")
+        let label = LocalizedString.string(key, favorite.name)
+        let generation = store.generation
+        return Button {
+            guard store.account == account, store.generation == generation else { return }
+            error = nil
+            if local {
+                if saved { library.remove(favorite) }
+                else if !library.save(favorite) { error = LocalizedString.string("chat.favoriteGIF.full") }
+            } else {
+                Task { await store.set(favorite, saved: !saved, account: account, generation: generation) }
+            }
+        } label: {
+            Image(systemName: saved ? "star.fill" : "star").foregroundStyle(saved ? .yellow : .secondary)
+        }
+        .buttonStyle(.borderless)
+        .disabled(!local && (store.busy || store.status == .failed))
+        .help(label)
+        .accessibilityLabel(label)
+    }
+
+    private func submitSearch() {
+        let query = trimmedSearchQuery
+        if case .loading = searchState, searchRequest?.query == query { return }
+        error = nil
+        searchState = .loading
+        searchRequest = SearchRequest(query: query)
+    }
+
+    private func loadSearch(_ request: SearchRequest) async {
+        do {
+            let results = try await search(request.query.isEmpty ? nil : request.query)
+            guard !Task.isCancelled, searchRequest == request, trimmedSearchQuery == request.query else { return }
+            var seen = Set<String>()
+            searchState = .results(results.compactMap { result in
+                guard var favorite = FavoriteGIF(link: result.url.absoluteString, name: result.title),
+                      seen.insert(favorite.id).inserted else { return nil }
+                favorite.source = result.source ?? favorite.source
+                favorite.width = result.width
+                favorite.height = result.height
+                return SearchMatch(favorite: favorite, previewURL: result.previewURL)
+            })
+        } catch {
+            guard !Task.isCancelled, searchRequest == request, trimmedSearchQuery == request.query else { return }
+            searchState = .failed
+        }
+    }
+
+    private func save() {
+        guard store.account == account else { return }
+        guard let favorite = FavoriteGIF(link: link, name: name) else {
+            error = LocalizedString.string("chat.favoriteGIF.invalidLink")
+            return
+        }
+        guard library.save(favorite) else {
+            error = LocalizedString.string("chat.favoriteGIF.full")
+            return
+        }
+        favoriteQuery = ""
+        closeForm()
+    }
+
+    private func closeForm() {
+        isAdding = false
+        link = ""
+        name = ""
+        error = nil
+    }
+}

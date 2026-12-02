@@ -122,13 +122,22 @@ to grow past the cap rather than silently dropping an entry.
 - The pane sends every field on every save, so a preference the core never reported is
   written with the pane's default rather than left alone.
 
-## Message requests, which live in the settings blob
+## Message requests
+
+The private-channel projection uses Discord's `is_message_request` flag. A one-to-one
+DM with no friendship can still send messages. For a flagged request, accepting records
+consent on that channel and leaves the friends list alone.
+
+The acceptance route matches [Serein's client implementation](https://github.com/ViceVerse-cz/Serein/blob/912dba1f92786338b195879ea7185eefcd020d3e/crates/discord-api/src/user_actions.rs#L295-L308)
+and is covered by local HTTP and gateway fixtures. Live interoperability remains unverified.
+
+### Request settings
 
 `filter_requests` and `unfiltered_guilds` are not in the legacy event at all. Discord moved
 them into the `settings-proto/1` payload, so they are read and written there instead of
 through `PATCH /users/@me/settings`.
 
-### Reading
+#### Reading
 
 `GET /users/@me/settings-proto/1` returns `{ "settings": "<base64>", "out_of_date": bool }`.
 The base64 value is a protobuf message. Two fields matter:
@@ -149,7 +158,7 @@ Inside the privacy subtree:
 is sorted, deduplicated and stripped of zero ids on read, because the payload is not trusted
 to have written it that way.
 
-### Writing
+#### Writing
 
 A save never rebuilds the blob. It re-reads it, splices only tags 16 and 17 into the privacy
 subtree, and carries every other field through as raw bytes — the status, the folders, the

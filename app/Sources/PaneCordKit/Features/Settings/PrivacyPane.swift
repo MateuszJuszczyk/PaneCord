@@ -48,7 +48,7 @@ struct PrivacyPane: View {
     @State private var disableGamesTab = false
     @State private var enableTtsCommand = true
     @State private var streamNotificationsEnabled = true
-    @State private var showCurrentGame = true
+    @State private var editedShowCurrentGame: Bool?
     @State private var saving = false
     @State private var loaded = false
 
@@ -142,7 +142,21 @@ struct PrivacyPane: View {
                 Toggle(LocalizedString.string("settings.privacy.enableTtsCommand"), isOn: $enableTtsCommand)
                 Toggle(LocalizedString.string("settings.privacy.streamNotifications"),
                        isOn: $streamNotificationsEnabled)
-                Toggle(LocalizedString.string("settings.privacy.showCurrentGame"), isOn: $showCurrentGame)
+                Toggle(LocalizedString.string("settings.privacy.showCurrentGame"), isOn: Binding(
+                    get: { editedShowCurrentGame ?? model.userSettings?.showCurrentGame ?? true },
+                    set: { editedShowCurrentGame = $0 }))
+            }
+            if let games = model.localGames {
+                Section {
+                    Toggle(LocalizedString.string("settings.privacy.localGameDetection"),
+                           isOn: Binding(get: { games.enabled }, set: games.setEnabled))
+                        .disabled(model.currentUser == nil)
+                    Text(LocalizedString.string("settings.privacy.localGameNote"))
+                        .font(.caption).foregroundStyle(.secondary)
+                    if let error = games.error {
+                        Text(error).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
             }
             Section {
                 Button(saving ? LocalizedString.string("settings.common.saving")
@@ -207,11 +221,11 @@ struct PrivacyPane: View {
         if let value = settings.disableGamesTab { disableGamesTab = value }
         if let value = settings.enableTtsCommand { enableTtsCommand = value }
         if let value = settings.streamNotificationsEnabled { streamNotificationsEnabled = value }
-        if let value = settings.showCurrentGame { showCurrentGame = value }
         loaded = true
     }
 
     private func save() async {
+        let sharingEdit = editedShowCurrentGame
         saving = true
         defer { saving = false }
         await model.setUserSettings(AccountSettingsPatch(
@@ -231,6 +245,7 @@ struct PrivacyPane: View {
             disableGamesTab: disableGamesTab,
             enableTtsCommand: enableTtsCommand,
             streamNotificationsEnabled: streamNotificationsEnabled,
-            showCurrentGame: showCurrentGame))
+            showCurrentGame: sharingEdit))
+        if model.accountSettingsError == nil, editedShowCurrentGame == sharingEdit { editedShowCurrentGame = nil }
     }
 }

@@ -10,7 +10,12 @@ struct MessageMarkupTests {
         #expect(text.contains("<@1> <:wave:9> https://example.com"))
         #expect(text.contains("<@1>"))
         #expect(text.contains("@unknown-user"))
-        #expect(!result.parts[0].runs.contains { $0.link != nil })
+        let links = result.parts[0].runs.compactMap { run in
+            run.link.map { (String(result.parts[0][run.range].characters), result.mentionedUser(at: $0)) }
+        }
+        #expect(links.count == 1)
+        #expect(links.first?.0.trimmingCharacters(in: .whitespaces) == "@unknown-user")
+        #expect(links.first?.1 == 1)
     }
 
     @Test func listsAndHeadingsAreRendered() {

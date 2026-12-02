@@ -13,6 +13,22 @@ public enum SidebarScope: Hashable, Sendable {
 public final class AppModel {
     public let service: any DiscordClientService
     @ObservationIgnored private let readStates = ReadStateStore()
+    @ObservationIgnored private weak var activeForum: ForumModel?
+
+    func attachForum(_ forum: ForumModel) {
+        guard selectedChannelID == forum.parent.id, scope == .guild(forum.parent.guildID) else { return }
+        activeForum = forum
+    }
+
+    func detachForum(_ forum: ForumModel) {
+        if activeForum === forum { activeForum = nil }
+        forum.cancel()
+    }
+
+    func receiveForumActivity(_ activity: ForumActivity) {
+        guard scope == .guild(activity.guildID), selectedChannelID == activity.forumID else { return }
+        activeForum?.receiveActivity(activity)
+    }
     /// Channels in the current scope that are unread and have a message to acknowledge.
     /// A channel with no known latest message cannot be acknowledged, so it is left out.
     public var scopeReadTargets: [(channel: Snowflake, message: Snowflake)] {
@@ -32,10 +48,11 @@ public final class AppModel {
     /// Without read states the badge is local, so the action is always offered. With them it
     /// needs something unread to send.
     public var canMarkScopeRead: Bool {
-        !service.supportsReadStates || !scopeReadTargets.isEmpty
+        scopeReadAction != .pending && (!service.supportsReadStates || !scopeReadTargets.isEmpty)
     }
     /// Feedback for the scope-wide action, separate from the single-channel one.
     public private(set) var scopeReadAction: ChannelReadAction = .idle
+    @ObservationIgnored private var scopeReadRequest: UUID?
     public enum ChannelReadAction: Equatable { case idle, pending, accepted, failed }
     public private(set) var channelReadAction: ChannelReadAction = .idle
     public var canMarkSelectedChannelRead: Bool {
@@ -82,7 +99,12 @@ public final class AppModel {
     /// The invite code the join sheet starts with, when a link supplied one.
     public private(set) var pendingInviteCode: String?
     public private(set) var isBootstrapping = false
-    public private(set) var currentUser: User?
+    public private(set) var currentUser: User? {
+        didSet {
+            if currentUser?.id != oldValue?.id { gifFavorites.reset(account: currentUser?.id) }
+        }
+    }
+    let gifFavorites: AccountGIFFavoriteStore
     public private(set) var guildNodes: [GuildNode] = []
     /// The rail layout as Discord stores it, or nil before the first read. When it is
     /// present it is the rail's source of truth; the account projection is the fallback
@@ -132,7 +154,10 @@ public final class AppModel {
     /// The last profile or account-settings failure, cleared by the next success.
     public private(set) var accountSettingsError: String?
     /// The account preferences the core projects, or nil before the first read.
-    public private(set) var userSettings: UserSettings?
+    var localGames: LocalGameActivity?
+    public private(set) var userSettings: UserSettings? {
+        didSet { localGames?.configure(account: currentUser?.id, allowed: userSettings?.showCurrentGame == true) }
+    }
     /// Age-restricted channels the reader has opened past the interstitial this session.
     public private(set) var acknowledgedNSFWChannels: Set<Snowflake> = []
     /// Which incoming messages have already been read aloud, so an edit is not repeated.
@@ -316,6 +341,8 @@ public final class AppModel {
     private var profileFramesBySKU: [Snowflake: ProfileFrame?] = [:]
     /// The account's own badge display settings, loaded on demand.
     public private(set) var badgeSettings = BadgeSettings()
+    public private(set) var editableBadges: [UserBadge]?
+    private var badgeReadGeneration = 0
     /// The last badge-settings failure, cleared by the next success.
     public private(set) var badgeSettingsError: String?
     /// True while a badge-settings write is in flight, so the sheet cannot post twice.
@@ -338,12 +365,22 @@ public final class AppModel {
     /// True while a modal submit is in flight, so the sheet cannot post twice.
     public private(set) var isSubmittingModal = false
     /// The applications the client can launch as an embedded activity, loaded once.
-    public private(set) var detectableApplications: [DetectableApplication] = []
+    @ObservationIgnored private var activityShelfGuild: Snowflake?
+    @ObservationIgnored private var activityShelfRequest: UUID?
+    @ObservationIgnored private var activityShelfLoaded = false
+    public private(set) var embeddedApplications: [EmbeddedApplication] = []
     /// The last activity failure, cleared by the next success.
     public private(set) var activityError: String?
     /// True while the activity list is being fetched.
     public private(set) var isLoadingActivities = false
-    public var scope: SidebarScope = .home
+    public var scope: SidebarScope = .home {
+        didSet {
+            if oldValue != scope {
+                scopeReadAction = .idle
+                scopeReadRequest = nil
+            }
+        }
+    }
     public private(set) var selectedChannelID: Snowflake?
     public private(set) var navigationIntent = UUID()
     @discardableResult func beginNavigationIntent() -> UUID {
@@ -608,8 +645,7 @@ public final class AppModel {
 
     // MARK: Message requests
 
-    /// One-to-one DMs the account has accepted: friends, blocked users, outgoing
-    /// requests and every group DM.
+    /// Conversations outside the server's pending message request list.
     public var acceptedPrivateChannels: [PrivateChannel] {
         privateChannels.filter { !MessageRequest.isRequest($0, relationship: relationship(of: $0)) }
     }
@@ -632,6 +668,10 @@ public final class AppModel {
     /// spoke, so a caller can tell a skipped message from a spoken one.
     @discardableResult
     public func announceSpoken(_ message: Message) -> Bool {
+        guard message.channelID == selectedChannelID else { return false }
+        if case .guild = scope {
+            guard let channel = selectedChannel, !needsAgeConfirmation(channel) else { return false }
+        }
         let enabled = userSettings?.enableTtsCommand ?? true
         guard spokenMessages.shouldSpeak(message, me: currentUser?.id, enabled: enabled) else { return false }
         guard let text = SpokenMessage.text(for: message) else { return false }
@@ -661,8 +701,7 @@ public final class AppModel {
         return relationshipsByUser[channel.recipients[0].id]
     }
 
-    /// Reads the relationship kinds the sidebar needs to tell a request from an
-    /// accepted conversation.
+    /// Reads the current block state so blocked senders are dropped from the request list.
     public func refreshRelationships() async {
         let generation = resetGeneration
         let entries = await service.relationships()
@@ -684,17 +723,27 @@ public final class AppModel {
         requestPreviews = previews
     }
 
-    /// Accepts one message request through the relationship path, which moves the
-    /// conversation into the ordinary list.
+    /// Opens a server-marked request for replies without changing the relationship.
     @discardableResult
     public func acceptMessageRequest(_ channel: Snowflake) async -> Bool {
-        guard let request = privateChannels.first(where: { $0.id == channel }),
-              let recipient = request.recipients.first, request.recipients.count == 1 else {
+        guard isMessageRequest(channel) else {
             requestError = "This conversation is no longer a message request."
             return false
         }
-        let kind = relationshipsByUser[recipient.id]?.kind.flatMap(RelationshipKind.init(rawValue:))
-        return await resolveMessageRequest(request, user: recipient.id, action: kind == .incomingRequest ? .accept : .add)
+        let epoch = resetGeneration
+        do {
+            try await service.acceptMessageRequest(channel: channel)
+            guard resetGeneration == epoch else { return false }
+            if let index = privateChannels.firstIndex(where: { $0.id == channel }) {
+                privateChannels[index].isMessageRequest = false
+            }
+            requestError = nil
+            return true
+        } catch {
+            guard resetGeneration == epoch else { return false }
+            requestError = ServiceErrorMessage.text(error)
+            return false
+        }
     }
 
     /// Blocks the sender of one message request, which also moves the conversation
@@ -706,17 +755,17 @@ public final class AppModel {
             requestError = "This conversation is no longer a message request."
             return false
         }
-        return await resolveMessageRequest(request, user: recipient.id, action: .block)
+        return await blockMessageRequest(request, user: recipient.id)
     }
 
-    private func resolveMessageRequest(_ request: PrivateChannel, user: Snowflake, action: FriendAction) async -> Bool {
+    private func blockMessageRequest(_ request: PrivateChannel, user: Snowflake) async -> Bool {
         guard MessageRequest.isRequest(request, relationship: relationshipsByUser[user]) else {
             requestError = "This conversation is no longer a message request."
             return false
         }
         let epoch = resetGeneration
         do {
-            try await service.relationshipAction(action, user: user)
+            try await service.relationshipAction(.block, user: user)
             guard resetGeneration == epoch else { return false }
             await refreshRelationships()
             guard resetGeneration == epoch else { return false }
@@ -735,6 +784,7 @@ public final class AppModel {
 
     public init(service: any DiscordClientService = MockDiscordClient(), persistsAppearance: Bool = true, persistsDrafts: Bool = true, typingLifetime: Duration = .seconds(9)) {
         self.service = service
+        self.gifFavorites = AccountGIFFavoriteStore(service: service as? any AccountGIFFavoritesService)
         self.voice = VoiceController(service: service as? any VoiceClientService)
         self.typingState = TypingStateStore(lifetime: typingLifetime)
         self.search = MessageSearchModel(service: service)
@@ -2745,16 +2795,28 @@ public final class AppModel {
         }
     }
 
-    /// Reads the applications the client can launch as an activity. The list is the same
-    /// for every channel, so a second call is skipped once it has loaded.
-    public func loadDetectableApplications(force: Bool = false) async {
-        guard force || detectableApplications.isEmpty else { return }
+    /// The activity shelf can differ between a guild and the global catalog.
+    public func loadEmbeddedApplications(guild: Snowflake? = nil, force: Bool = false) async {
+        if guild != activityShelfGuild {
+            activityShelfGuild = guild
+            activityShelfLoaded = false
+            embeddedApplications = []
+            activityError = nil
+        } else if !force && (activityShelfLoaded || isLoadingActivities) { return }
+        let request = UUID()
+        activityShelfRequest = request
         isLoadingActivities = true
-        defer { isLoadingActivities = false }
+        defer {
+            if activityShelfRequest == request { isLoadingActivities = false }
+        }
         do {
-            detectableApplications = try await service.detectableApplications()
+            let applications = try await service.embeddedApplications(guild: guild)
+            guard activityShelfRequest == request else { return }
+            embeddedApplications = applications
+            activityShelfLoaded = true
             activityError = nil
         } catch {
+            guard activityShelfRequest == request else { return }
             activityError = ServiceErrorMessage.text(error)
         }
     }
@@ -2773,12 +2835,16 @@ public final class AppModel {
             activityError = rejection
             return nil
         }
+        let generation = resetGeneration
+        let shelf = activityShelfGuild
         do {
             let invite = try await service.createActivityInvite(channel: channel, application: application,
                                                                 maxAge: maxAge, maxUses: maxUses)
+            guard resetGeneration == generation, activityShelfGuild == shelf, !Task.isCancelled else { return nil }
             activityError = nil
             return invite
         } catch {
+            guard resetGeneration == generation, activityShelfGuild == shelf, !Task.isCancelled else { return nil }
             activityError = ServiceErrorMessage.text(error)
             return nil
         }
@@ -2791,14 +2857,17 @@ public final class AppModel {
             commandError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
             return nil
         }
+        let epoch = resetGeneration, selection = selectionGeneration
         do {
             let body = try await service.invokeApplicationCommand(command, guild: guild, channel: channel,
                                                                   options: options)
+            guard epoch == resetGeneration, selection == selectionGeneration else { return nil }
             commandError = nil
             applyInteractionResponse(body, application: command.applicationID ?? 0, channel: channel,
                                      guild: guild)
             return body
         } catch {
+            guard epoch == resetGeneration, selection == selectionGeneration else { return nil }
             commandError = ServiceErrorMessage.text(error)
             return nil
         }
@@ -2826,12 +2895,17 @@ public final class AppModel {
             commandError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
             return
         }
+        let epoch = resetGeneration, selection = selectionGeneration
+        var interaction = interaction
+        if interaction.guild == nil { interaction.guild = guild(owningChannel: interaction.channel) }
         do {
             let body = try await service.sendComponentInteraction(interaction)
+            guard epoch == resetGeneration, selection == selectionGeneration else { return }
             commandError = nil
             applyInteractionResponse(body, application: interaction.applicationID,
                                      channel: interaction.channel, guild: interaction.guild)
         } catch {
+            guard epoch == resetGeneration, selection == selectionGeneration else { return }
             commandError = ServiceErrorMessage.text(error)
         }
     }
@@ -2848,11 +2922,13 @@ public final class AppModel {
         defer { isSubmittingModal = false }
         do {
             let body = try await service.submitModal(form, values: form.submission(values))
+            guard modalForm == form else { return }
             commandError = nil
             modalForm = nil
             applyInteractionResponse(body, application: form.applicationID, channel: form.channel,
                                      guild: form.guild)
         } catch {
+            guard modalForm == form else { return }
             commandError = ServiceErrorMessage.text(error)
         }
     }
@@ -2920,6 +2996,16 @@ public final class AppModel {
     public func discardUploadPayloads() { for timeline in timelines.values { timeline.discardUploadPayloads() } }
 
     public func handleSessionReset() {
+        activeForum?.cancel()
+        activeForum = nil
+        activityShelfRequest = nil
+        activityShelfLoaded = false
+        activityShelfGuild = nil
+        isLoadingActivities = false
+        embeddedApplications = []
+        activityError = nil
+        scopeReadRequest = nil
+        scopeReadAction = .idle
         voice.stop()
         resetFriends()
         memberSyncRequests.removeAll()
@@ -2927,14 +3013,24 @@ public final class AppModel {
         stopAutoRead()
         readStates.reset()
         resetGeneration += 1
+        ringingChannels.removeAll()
+        ringError = nil
+        dmCalls = []
         accountRefreshGeneration += 1
         searchNavigationGeneration += 1
         currentUser = nil
+        userSettings = nil
         guildNodes = []
         privateChannels = []
         relationshipsByUser = [:]
         requestPreviews = [:]
         requestError = nil
+        badgesByUser.removeAll()
+        editableBadges = nil
+        badgeSettings = BadgeSettings()
+        badgeSettingsError = nil
+        isSavingBadgeSettings = false
+        badgeReadGeneration &+= 1
         notesByUser = [:]
         noteError = nil
         widgetSettingsByGuild = [:]
@@ -3178,7 +3274,8 @@ public final class AppModel {
         guard loadHistory else { return }
         if timeline.isLoaded && service.loadsChannelsOnDemand { await timeline.refreshLatest() }
         else { await timeline.loadInitial() }
-        inbox.backfill(timeline.messages, channel: id, guild: selectedChannel?.guildID)
+        guard selectionGeneration == generation, case .guild(let guild) = scope else { return }
+        inbox.backfill(timeline.messages, channel: id, guild: guild)
     }
 
     enum ThreadCreationStatus: Equatable { case pending, created(Channel), failed(String) }
@@ -3995,7 +4092,7 @@ public final class AppModel {
         guard channel.kind == .voice || channel.kind == .stage else { return false }
         do {
             let updated = try await service.setChannelRegion(channel.id, region: region)
-            applyChannelEdit(updated)
+            applyChannelEdit(updated, includesAgeRestriction: false)
             voiceRegionError = nil
             return true
         } catch {
@@ -4048,13 +4145,13 @@ public final class AppModel {
 
     /// Apply the fields an edit can change from the PATCH response, so the composer and
     /// sidebar see the new slowmode before the gateway echo arrives. Unread state is kept.
-    private func applyChannelEdit(_ updated: Channel) {
+    private func applyChannelEdit(_ updated: Channel, includesAgeRestriction: Bool = true) {
         let guild = updated.guildID
         func merge(_ list: inout [Channel]) {
             guard let index = list.firstIndex(where: { $0.id == updated.id }) else { return }
             list[index].name = updated.name
             list[index].topic = updated.topic
-            list[index].isNSFW = updated.isNSFW
+            if includesAgeRestriction { list[index].isNSFW = updated.isNSFW }
             list[index].slowmode = updated.slowmode
             list[index].rtcRegion = updated.rtcRegion
         }
@@ -4113,13 +4210,24 @@ public final class AppModel {
     }
 
     @discardableResult
-    public func editGroupDM(_ channel: Snowflake, name: String?, clearName: Bool = false) async -> Bool {
+    public func editGroupDM(_ channel: Snowflake, name: String? = nil, clearName: Bool = false,
+                            icon: String? = nil, clearIcon: Bool = false) async -> Bool {
+        guard privateChannels.contains(where: { $0.id == channel && $0.isGroup }) else { return false }
+        let epoch = resetGeneration
         do {
-            let updated = try await service.editGroupDM(channel: channel, name: name, clearName: clearName, icon: nil, clearIcon: false)
+            let updated = try await service.editGroupDM(channel: channel, name: name, clearName: clearName,
+                                                        icon: icon, clearIcon: clearIcon)
+            guard resetGeneration == epoch else { return false }
+            guard updated.id == channel, updated.isGroup else { throw DiscordServiceError.unknownChannel }
+            if (icon != nil && updated.iconURL == nil) || (clearIcon && updated.iconURL != nil) {
+                loadError = LocalizedString.string("chat.header.groupIconFailed")
+                return false
+            }
             foldPrivateChannel(updated)
             await refreshAccount()
-            return true
+            return resetGeneration == epoch
         } catch {
+            guard resetGeneration == epoch else { return false }
             loadError = ServiceErrorMessage.text(error)
             return false
         }
@@ -4251,10 +4359,15 @@ public final class AppModel {
     /// The badge catalog of one user, or of the signed-in account when `user` is nil. Cached
     /// per user so reopening a profile does not refetch.
     public func loadUserBadges(_ user: Snowflake?) async -> [UserBadge] {
-        let key = user ?? 0
+        guard user != 0 else { return [] }
+        let target = user == currentUser?.id ? nil : user
+        let key = target ?? 0
         if let cached = badgesByUser[key] { return cached }
+        let session = resetGeneration
+        let revision = badgeReadGeneration
         do {
-            let badges = try await service.userBadges(user: user)
+            let badges = try await service.userBadges(user: target)
+            guard session == resetGeneration, key != 0 || revision == badgeReadGeneration else { return [] }
             badgesByUser[key] = badges
             return badges
         } catch {
@@ -4294,11 +4407,14 @@ public final class AppModel {
     /// conversation; nil rings everyone in it.
     public func ringCall(_ channel: Snowflake, recipient: Snowflake? = nil) async {
         guard channel != 0 else { return }
+        let generation = resetGeneration
         do {
             try await service.ringCall(channel: channel, recipient: recipient)
+            guard generation == resetGeneration else { return }
             ringingChannels.insert(channel)
             ringError = nil
         } catch {
+            guard generation == resetGeneration else { return }
             ringError = ServiceErrorMessage.text(error)
         }
     }
@@ -4308,10 +4424,13 @@ public final class AppModel {
     public func stopRinging(_ channel: Snowflake) async {
         guard channel != 0 else { return }
         ringingChannels.remove(channel)
+        let generation = resetGeneration
         do {
             try await service.stopRinging(channel: channel)
+            guard generation == resetGeneration else { return }
             ringError = nil
         } catch {
+            guard generation == resetGeneration else { return }
             ringError = ServiceErrorMessage.text(error)
         }
     }
@@ -4347,6 +4466,31 @@ public final class AppModel {
         await stopRinging(channel)
     }
 
+    /// Join the private voice leg before ringing recipients of the call.
+    func startPrivateCall(_ channel: PrivateChannel) {
+        guard channel.id != 0, !isMessageRequest(channel.id), voice.channel != channel.id else { return }
+        if dmCall(channel: channel.id)?.unavailable == true { return }
+        let shouldRing = dmCall(channel: channel.id) == nil
+        let session = resetGeneration
+        ringError = nil
+        voice.join(guild: 0, channel: channel.id, name: channel.displayName) { [weak self] in
+            guard shouldRing else { return }
+            Task {
+                guard let self, self.resetGeneration == session, self.voice.channel == channel.id else { return }
+                await self.ringCall(channel.id, recipient: channel.isGroup ? nil : channel.recipients.first?.id)
+                if self.resetGeneration == session && self.voice.channel != channel.id && self.isRinging(channel.id) {
+                    await self.stopRinging(channel.id)
+                }
+            }
+        }
+    }
+
+    func leavePrivateCall(_ channel: Snowflake) {
+        guard voice.channel == channel else { return }
+        voice.stop()
+        if isRinging(channel) { Task { await stopRinging(channel) } }
+    }
+
     /// Join a call that is already running. A private call has no guild, which the core
     /// reads as a direct-message leg.
     public func joinCall(_ channel: Snowflake) {
@@ -4377,36 +4521,52 @@ public final class AppModel {
         }
     }
 
-    /// The account's own badge display settings. A failure leaves the previous settings in
-    /// place, so a reopened sheet still shows what it had.
+    /// Reconstruct display settings from the server-ordered owned catalog. Opening
+    /// the editor is read-only. Staff is pinned and omitted from settings writes.
     public func loadBadgeSettings() async {
+        guard currentUser != nil, !isSavingBadgeSettings else { return }
+        badgeReadGeneration &+= 1
+        let generation = badgeReadGeneration
+        editableBadges = nil
+        badgeSettingsError = nil
         do {
-            badgeSettings = try await service.saveBadgeSettings(badgeSettings)
-            badgeSettingsError = nil
+            let owned = try await service.editableBadges()
+            guard generation == badgeReadGeneration, !Task.isCancelled else { return }
+            badgeSettings = BadgeSettings(order: owned.filter { !$0.hidden && $0.id != 22 }.map(\.id),
+                                         hidden: owned.filter(\.hidden).map(\.id))
+            editableBadges = owned
         } catch {
+            guard generation == badgeReadGeneration, !Task.isCancelled else { return }
             badgeSettingsError = ServiceErrorMessage.text(error)
-        }
-        // An account that never reordered has no stored order, so seed it from the catalog.
-        // Without this the reorder buttons would have nothing to move.
-        if badgeSettings.order.isEmpty {
-            let owned = await loadUserBadges(nil).filter(\.owned).map(\.badgeID)
-            badgeSettings.order = badgeSettings.displayOrder(owned: owned)
         }
     }
 
-    /// Write the account's own badge display settings. The local copy is only replaced once
-    /// the write succeeds, so a rejected edit does not leave the sheet out of sync.
     @discardableResult
     public func saveBadgeSettings(_ settings: BadgeSettings) async -> Bool {
-        guard !isSavingBadgeSettings else { return false }
+        guard !isSavingBadgeSettings, let owned = editableBadges else { return false }
+        let ids = settings.order + settings.hidden
+        guard ids.count == Set(ids).count, Set(ids) == Set(owned.map(\.id).filter { $0 != 22 }),
+              !settings.hidden.contains(where: BadgeSettings.isFixed) else { return false }
+        if settings == badgeSettings { return true }
+        let session = resetGeneration
         isSavingBadgeSettings = true
-        defer { isSavingBadgeSettings = false }
+        defer { if session == resetGeneration { isSavingBadgeSettings = false } }
         do {
-            badgeSettings = try await service.saveBadgeSettings(settings)
+            let saved = try await service.saveBadgeSettings(settings)
+            guard session == resetGeneration else { return false }
+            badgeSettings = saved
             badgeSettingsError = nil
+            badgeReadGeneration &+= 1
             badgesByUser[0] = nil
+            let byID = Dictionary(uniqueKeysWithValues: owned.map { ($0.id, $0) })
+            editableBadges = ([22] + saved.order + saved.hidden).compactMap { id in
+                guard var badge = byID[id] else { return nil }
+                badge.hidden = saved.isHidden(id)
+                return badge
+            }
             return true
         } catch {
+            guard session == resetGeneration else { return false }
             badgeSettingsError = ServiceErrorMessage.text(error)
             return false
         }
@@ -4480,11 +4640,33 @@ public final class AppModel {
         guard user != 0 else { return nil }
         var guild: Snowflake?
         if case .guild(let id) = scope { guild = id }
-        do { return try await service.userProfile(user: user, guild: guild) }
-        catch {
+        do {
+            var profile = try await service.userProfile(user: user, guild: guild)
+            let guildNames = Dictionary(allGuilds.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+            for index in profile.mutualGuilds.indices {
+                let mutual = profile.mutualGuilds[index]
+                if mutual.name?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false {
+                    profile.mutualGuilds[index].name = guildNames[mutual.id]
+                }
+            }
+            return profile
+        } catch {
             loadError = ServiceErrorMessage.text(error)
             return nil
         }
+    }
+
+    var accountProfileScope: AccountProfileScope? {
+        currentUser.map { AccountProfileScope(userID: $0.id, generation: resetGeneration) }
+    }
+
+    func accountProfile(scope: AccountProfileScope, patch: AccountProfilePatch? = nil) async throws -> AccountProfileDetails {
+        guard accountProfileScope == scope else { throw CancellationError() }
+        try Task.checkCancellation()
+        let profile = try await service.accountProfile(user: scope.userID, patch: patch)
+        guard accountProfileScope == scope else { throw CancellationError() }
+        try Task.checkCancellation()
+        return profile
     }
 
     /// Update the authenticated user's presence. The gateway keeps the latest value
@@ -4494,6 +4676,7 @@ public final class AppModel {
             try await service.setPresence(status: status, customStatus: customStatus)
             guard var user = currentUser else { return }
             user.status = status
+            user.customStatusText = customStatus
             if let customStatus {
                 user.activities = customStatus.isEmpty ? [] : [customStatus]
             } else {
@@ -4594,9 +4777,7 @@ public final class AppModel {
         }
     }
 
-    /// Called for every core notification candidate. The privacy gates decide whether the
-    /// candidate is delivered and whether it plays a sound; foreground suppression and the
-    /// local enable switch are still applied by `NotificationService`.
+    /// Records inbox entries independently of server settings and the local desktop switches.
     public func handleNotification(_ event: IncomingNotification) {
         inbox.record(event)
         NotificationDelivery.live.deliver(
@@ -4784,29 +4965,33 @@ public final class AppModel {
         return 100 - text.count
     }
 
-    /// Clears local unread/mention markers for the current server or all DMs (sidebar menu).
-    /// TODO(read states): send acks once the core tracks read states.
-    /// Marks every unread channel in the current scope read. With read states the request
-    /// goes to Discord, so the badge does not come back on the next refresh; without them it
-    /// only clears the local badge.
-    public func markScopeRead() async {
+    /// Marks unread channels in the selected server or DM list through the bulk ACK route.
+    public func markScopeRead(in expectedScope: SidebarScope? = nil) async {
+        if let expectedScope, expectedScope != scope { return }
         guard canMarkScopeRead else { return }
         let targets = scopeReadTargets
         guard service.supportsReadStates, !targets.isEmpty else {
             clearScopeUnread()
             return
         }
+        let request = UUID()
+        let session = resetGeneration
+        scopeReadRequest = request
         scopeReadAction = .pending
+        let result: ChannelReadAction
         do {
-            _ = try await service.acknowledgeBulk(targets)
+            let count = try await service.acknowledgeBulk(targets)
+            result = count == targets.count ? .accepted : .failed
         } catch {
-            scopeReadAction = .failed
-            return
+            result = .failed
         }
-        scopeReadAction = .accepted
-        // Clear first so the badge drops immediately, then let the refresh confirm it.
-        clearScopeUnread()
+        // A later chunk may fail after earlier ACKs succeeded. Refresh only the
+        // original channels, including after navigation within the same account.
+        guard resetGeneration == session else { return }
         await refreshReadStates(ids: Set(targets.map(\.channel)))
+        guard scopeReadRequest == request else { return }
+        scopeReadRequest = nil
+        scopeReadAction = result
     }
 
     private func clearScopeUnread() {

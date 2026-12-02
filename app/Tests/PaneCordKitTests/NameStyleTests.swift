@@ -91,7 +91,7 @@ import Testing
 @Suite struct MessageAuthorNameStyleTests {
     private func message(_ style: NameStyleView?) -> Message {
         CoreDiscordClient.message(MessageView(
-            pollJson: nil, id: 999, channelId: 9, guildId: nil,
+            pollJson: nil, id: 999, channelId: 9, guildId: nil, interactionApplicationId: nil,
             author: MessageAuthor(id: 1, username: "ali", displayName: "Ali", avatarUrl: nil,
                                   bot: false, nameStyle: style, nameplate: nil),
             content: "hi", timestampMs: 1000, editedMs: nil, nonce: nil,

@@ -27,6 +27,11 @@ private actor AcknowledgementFixture: DiscordClientService {
         if held { held = false; waiting = true; await withCheckedContinuation { continuation = $0; ackEntered?.resume(); ackEntered = nil } }
         if shouldFail { throw DiscordServiceError.unknownChannel }
     }
+    func acknowledgeBulk(_ states: [(channel: Snowflake, message: Snowflake)]) async throws -> Int {
+        guard let first = states.first else { return 0 }
+        try await acknowledge(channel: first.channel, message: first.message)
+        return states.count
+    }
     func readStates(ids: [Snowflake]) async throws -> [ChannelReadState] {
         let captured = marker
         if holdRead { holdRead = false; await withCheckedContinuation { readContinuation = $0; readEntered?.resume(); readEntered = nil } }
@@ -91,6 +96,25 @@ private actor AcknowledgementFixture: DiscordClientService {
     await service.release()
     await resetPending.value
     #expect(model.channelReadAction == .idle)
+}
+
+@Test @MainActor func bulkReadCannotRepeatOrPublishFeedbackInANewScope() async {
+    let service = AcknowledgementFixture()
+    let model = AppModel(service: service, persistsAppearance: false)
+    await model.bootstrap()
+    await model.select(scope: .home)
+    await service.hold()
+    let pending = Task { await model.markScopeRead() }
+    await service.waitForAck()
+    #expect(!model.canMarkScopeRead)
+    await model.markScopeRead()
+    #expect(await service.calls.count == 1)
+    await model.select(scope: .guild(7))
+    await model.select(scope: .home)
+    await service.release()
+    await pending.value
+    #expect(model.scopeReadAction == .idle)
+    #expect(model.privateChannels.first?.hasUnread == true)
 }
 
 @Test @MainActor func explicitReadActionCannotOverwriteNewerReadProjection() async {

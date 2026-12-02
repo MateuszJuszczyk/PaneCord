@@ -86,4 +86,48 @@ enum SignInFailureMessage {
         case .Cancelled: return LocalizedString.string("error.cancelled")
         }
     }
+
+    /// AppSession also receives older QR strings and unexpected framework errors. Only known
+    /// messages and validated numeric codes can be displayed or copied by the sign-in views.
+    static func safeText(_ message: String) -> String {
+        switch message {
+        case "Kod QR wygasł. Wygeneruj nowy kod.": return LocalizedString.string("login.failure.qrExpired")
+        case "Logowanie zostało anulowane.": return text(.Cancelled)
+        case "Discord wymaga dodatkowej weryfikacji. Otwórz oficjalną aplikację, a potem spróbuj ponownie.":
+            return LocalizedString.string("login.failure.qrVerification")
+        case "Nie udało się połączyć z Discordem. Spróbuj ponownie.": return text(.Network)
+        default: break
+        }
+
+        let failures: [LoginFailure] = [
+            .InvalidLogin, .NewLocation, .PasswordReset, .InvalidCode, .TicketExpired, .UnsupportedMfa,
+            .RequiredAction, .CaptchaRequired, .Restricted, .Blocked, .Network, .UnexpectedResponse, .Cancelled,
+        ]
+        if let known = failures.lazy.map(text).first(where: { $0 == message }) { return known }
+
+        let sessionKeys = ["session.status.qrFailed", "session.load.gateway", "session.load.authInvalid", "session.load.generic"]
+        if let known = sessionKeys.lazy.map({ LocalizedString.string($0) }).first(where: { $0 == message }) { return known }
+
+        for key in ["signIn.failure.rateLimited", "session.load.rateLimited"] {
+            if let seconds = number(in: message, matching: LocalizedString.string(key), range: 1...Int64(UInt32.max)) {
+                return LocalizedString.string(key, seconds)
+            }
+        }
+        if let status = number(in: message, matching: LocalizedString.string("signIn.failure.rejected"), range: 100...599) {
+            return text(.Rejected(status: UInt16(status)))
+        }
+        if let status = number(in: message, matching: "Nie udało się uzyskać dostępu do pęku kluczy (%lld).",
+                               range: Int64(Int32.min)...Int64(Int32.max)) {
+            return LocalizedString.string("login.failure.keychain", status)
+        }
+        return LocalizedString.string("login.failure.generic")
+    }
+
+    private static func number(in message: String, matching template: String, range: ClosedRange<Int64>) -> Int64? {
+        let parts = template.components(separatedBy: "%lld")
+        guard parts.count == 2, message.hasPrefix(parts[0]), message.hasSuffix(parts[1]),
+              let value = Int64(message.dropFirst(parts[0].count).dropLast(parts[1].count)),
+              range.contains(value), message == parts[0] + String(value) + parts[1] else { return nil }
+        return value
+    }
 }

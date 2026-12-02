@@ -102,12 +102,22 @@ extension ChannelKind {
 public struct WindowBackground: View {
     public var style: BackgroundStyle
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.communityThemePalette) private var palette
     public init(style: BackgroundStyle) { self.style = style }
     public var body: some View {
-        switch style {
-        case .system: BehindWindowMaterial(material: BehindWindowMaterial.window(for: scheme)).ignoresSafeArea()
-        case .opaque: Color(nsColor: .windowBackgroundColor).ignoresSafeArea()
+        ZStack {
+            switch style {
+            case .system: BehindWindowMaterial(material: BehindWindowMaterial.window(for: scheme))
+            case .opaque: Color(nsColor: .windowBackgroundColor)
+            }
+            if let base = palette?.windowColor(for: scheme, background: style, reduceTransparency: reduceTransparency) {
+                base
+                    .accessibilityHidden(true)
+                    .allowsHitTesting(false)
+            }
         }
+        .ignoresSafeArea()
     }
 }
 
@@ -142,6 +152,7 @@ struct AvatarView: View {
     /// Optional solid ring behind the status dot. `.clear` (the norm on translucent
     /// surfaces) cuts the ring out of the avatar instead, so the background shows through.
     var statusRing: Color = .clear
+    var animatesDecoration = true
 
     private var showsDot: Bool { showsStatus && user.status != .unknown }
     private var dotSize: CGFloat { max(9, size * 0.3) }
@@ -160,14 +171,20 @@ struct AvatarView: View {
         avatar
             .overlay {
                 if let decoration {
-                    // The preset is a transparent PNG sized to the ring, so it needs no mask.
-                    MediaImage(url: decoration.url, size: size * Self.decorationScale, initials: "")
-                        .frame(width: size * Self.decorationScale, height: size * Self.decorationScale)
+                    AvatarDecorationArtwork(decoration: decoration, size: size * Self.decorationScale,
+                                            animates: animatesDecoration)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
             }
+            .overlay(alignment: .bottomTrailing) {
+                if showsDot {
+                    StatusDot(status: user.status, size: dotSize, ring: statusRing)
+                        .offset(x: dotOffset, y: dotOffset)
+                }
+            }
             .frame(width: size, height: size)
+            .accessibilityLabel(user.displayName)
     }
 
     private var avatar: some View {
@@ -186,13 +203,28 @@ struct AvatarView: View {
                 }
                 .compositingGroup()
             }
-            .overlay(alignment: .bottomTrailing) {
-                if showsDot {
-                    StatusDot(status: user.status, size: dotSize, ring: statusRing)
-                        .offset(x: dotOffset, y: dotOffset)
-                }
-            }
-            .accessibilityLabel(user.displayName)
+    }
+}
+
+private struct AvatarDecorationArtwork: View {
+    let decoration: AvatarDecoration
+    let size: CGFloat
+    let animates: Bool
+    @Environment(\.displayScale) private var scale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(AppModel.self) private var model: AppModel?
+
+    var body: some View {
+        let playsAnimation = decoration.isAnimated && animates && !reduceMotion
+            && model?.userSettings?.gifAutoPlay != false
+        // The CDN's PNG endpoint serves the animation without converting it in passthrough mode.
+        let url = playsAnimation
+            ? decoration.url.appending(queryItems: [URLQueryItem(name: "passthrough", value: "true")])
+            : decoration.url
+        RemoteImage(request: MediaRequest(url: url, maxPixel: min(512, max(16, Int(size * scale))),
+                                          animated: playsAnimation),
+                    fill: false, placeholder: .clear)
+            .frame(width: size, height: size)
     }
 }
 
@@ -207,6 +239,16 @@ extension NameStyle {
         guard !paintsGradient, let first = colors.first else { return nil }
         return Color(rgb: first)
     }
+
+    /// Native font designs retain the face of the effect across the app's text sizes.
+    var fontDesign: Font.Design? {
+        switch font {
+        case 1, 3, 4, 6, 13, 16: .rounded
+        case 2, 5, 9, 10, 12, 15: .serif
+        case 8, 14: .monospaced
+        default: nil
+        }
+    }
 }
 
 /// A display name painted with the user's Nitro style, falling back to the role colour. The
@@ -217,11 +259,29 @@ struct StyledName: View {
     var fallback: Color = .primary
 
     var body: some View {
-        if let style, let colors = style.gradientColors {
-            Text(text).foregroundStyle(
-                LinearGradient(colors: colors, startPoint: .leading, endPoint: .trailing))
-        } else {
-            Text(text).foregroundStyle(style?.solidColor ?? fallback)
+        let label = Text(text).fontDesign(style?.fontDesign)
+        let shadow = effectShadow
+        label.foregroundStyle(foreground)
+            .shadow(color: shadow.color, radius: shadow.radius, x: shadow.x, y: shadow.y)
+    }
+
+    private var foreground: AnyShapeStyle {
+        if let colors = style?.gradientColors {
+            return AnyShapeStyle(LinearGradient(colors: colors, startPoint: .leading, endPoint: .trailing))
+        }
+        return AnyShapeStyle(style?.solidColor ?? fallback)
+    }
+
+    private var effectShadow: (color: Color, radius: CGFloat, x: CGFloat, y: CGFloat) {
+        guard let style, let first = style.colors.first else { return (.clear, 0, 0, 0) }
+        let color = Color(rgb: first)
+        switch style.effect {
+        case .neon: return (color.opacity(0.65), 2.5, 0, 0)
+        case .glow: return (color.opacity(0.4), 1.5, 0, 0)
+        case .toon: return (.black.opacity(0.7), 0.6, 0, 1)
+        case .pop: return (Color(rgb: style.colors.dropFirst().first ?? 0).opacity(0.8), 0.3, 1, 1)
+        case .gummy: return (.black.opacity(0.5), 0.5, 0, 1)
+        case .solid, .gradient, .prism: return (.clear, 0, 0, 0)
         }
     }
 }
@@ -282,7 +342,14 @@ struct ProfileEffectBackdrop: View {
 struct NameplateBackdrop: View {
     var nameplate: Nameplate
     var cornerRadius: CGFloat = 6
+    var isHovered = false
+    var animates = true
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.displayScale) private var scale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(AppModel.self) private var model: AppModel?
+    @State private var animation: DecodedImage?
+    @State private var animationKey: String?
 
     /// Discord paints the artwork right-aligned at row height with this width-to-height ratio.
     static let aspect: CGFloat = 16.0 / 3.0
@@ -296,21 +363,39 @@ struct NameplateBackdrop: View {
     var body: some View {
         GeometryReader { proxy in
             let height = proxy.size.height
-            HStack(spacing: 0) {
-                Spacer(minLength: 0)
-                RemoteImage(
-                    request: MediaRequest(
-                        url: nameplate.url,
-                        maxPixel: min(1024, max(64, Int(height * Self.aspect * mediaScale))),
-                        animated: false),
-                    fill: true, placeholder: .clear)
-                    .frame(width: height * Self.aspect, height: height)
-            }
-            .background {
+            let width = height * Self.aspect
+            let pixels = min(1024, max(64, Int(width * scale)))
+            let still = MediaRequest(url: nameplate.url, maxPixel: pixels, animated: false)
+            let moving = isHovered && animates && !reduceMotion && model?.userSettings?.gifAutoPlay != false
+                ? nameplate.animatedURL.map { MediaRequest(url: $0, maxPixel: pixels, animated: true) }
+                : nil
+            let frame = moving.flatMap { MediaPipeline.shared.cached($0) }
+                ?? (animationKey == moving?.key ? animation : nil)
+            ZStack(alignment: .trailing) {
                 if let tint {
                     LinearGradient(
                         colors: [tint.opacity(0), tint.opacity(0.3)],
                         startPoint: .leading, endPoint: .trailing)
+                        .frame(width: proxy.size.width, height: height)
+                }
+                Group {
+                    if let frame, frame.isAnimated {
+                        MediaLayer(image: frame, fill: false)
+                    } else {
+                        RemoteImage(request: still, fill: false, placeholder: .clear)
+                    }
+                }
+                .frame(width: width, height: height)
+            }
+            .frame(width: proxy.size.width, height: height, alignment: .trailing)
+            .task(id: moving?.key) {
+                animation = nil
+                animationKey = nil
+                if let moving, MediaPipeline.shared.cached(moving) == nil {
+                    let result = await MediaPipeline.shared.image(moving)
+                    guard !Task.isCancelled else { return }
+                    animation = result
+                    animationKey = moving.key
                 }
             }
         }

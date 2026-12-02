@@ -52,9 +52,11 @@ private func accountUser(_ views: [ActivityView], activities: [String] = []) -> 
 @Test func customStatusIsNotAPresence() {
     let status = activityView(kind: 4, name: nil, state: "heads down")
     let playing = activityView(kind: 0, name: "PaneCord")
-    let user = CoreDiscordClient.user(accountUser([status, playing], activities: ["heads down", "Playing PaneCord"]))
+    let user = CoreDiscordClient.user(accountUser([playing, status], activities: ["Playing PaneCord", "heads down"]))
     #expect(user.richActivities.map(\.name) == ["PaneCord"])
-    #expect(user.activities == ["heads down", "Playing PaneCord"])
+    #expect(user.activities == ["Playing PaneCord", "heads down"])
+    #expect(user.customStatusText == "heads down")
+    #expect(CoreDiscordClient.user(accountUser([playing], activities: ["Playing PaneCord"])).customStatusText == nil)
 }
 
 @Test func activityWithoutExtrasProjectsEmptyOptionals() throws {

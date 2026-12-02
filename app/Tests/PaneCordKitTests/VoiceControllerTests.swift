@@ -97,3 +97,32 @@ private actor VoicePermissionGate {
         #expect(!controller.isActive)
     }
 }
+
+@Suite @MainActor struct VoiceMicrophoneTestTests {
+    @Test func stoppingWhilePermissionIsPendingKeepsTheTestIdle() async throws {
+        let permission = VoicePermissionGate()
+        let test = VoiceMicrophoneTest(requestPermission: { await permission.request() })
+        test.start(inputUID: "missing-test-device", canCapture: { true })
+        for _ in 0..<100 {
+            if await permission.waiting() { break }
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        #expect(await permission.waiting())
+        test.stop()
+        await permission.allow()
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(test.state == .idle)
+        #expect(test.level == 0)
+    }
+
+    @Test func inputLevelUsesGainAndClearsBetweenSamples() {
+        let meter = MicrophoneTestMeter()
+        let samples = [Int16(16_384), -16_384]
+        meter.accept(samples)
+        let original = meter.read(gain: 1)
+        #expect(original > 0)
+        #expect(meter.read(gain: 1) == 0)
+        meter.accept(samples)
+        #expect(meter.read(gain: 0.25) < original)
+    }
+}

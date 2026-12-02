@@ -37,9 +37,19 @@ pub enum WsFrame {
     Text(String),
     Binary(Vec<u8>),
 }
+/// Cumulative body bytes written for one physical HTTP request.
+pub type BodyProgress = Arc<dyn Fn(u64) + Send + Sync>;
+
 #[async_trait::async_trait]
 pub trait Http: Send + Sync {
     async fn send(&self, req: HttpRequest) -> Result<HttpResponse, TransportError>;
+    async fn send_upload(
+        &self,
+        req: HttpRequest,
+        _progress: BodyProgress,
+    ) -> Result<HttpResponse, TransportError> {
+        self.send(req).await
+    }
 }
 #[async_trait::async_trait]
 pub trait WsConnector: Send + Sync {

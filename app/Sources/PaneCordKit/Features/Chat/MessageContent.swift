@@ -31,7 +31,16 @@ private struct SpoilerContextKey: EnvironmentKey {
     static var defaultValue: SpoilerContext? { nil }
 }
 
+private struct OpenMentionProfileKey: EnvironmentKey {
+    static var defaultValue: (@MainActor (Snowflake) -> Void)? { nil }
+}
+
 extension EnvironmentValues {
+    var openMentionProfile: (@MainActor (Snowflake) -> Void)? {
+        get { self[OpenMentionProfileKey.self] }
+        set { self[OpenMentionProfileKey.self] = newValue }
+    }
+
     var spoilerContext: SpoilerContext? {
         get { self[SpoilerContextKey.self] }
         set { self[SpoilerContextKey.self] = newValue }
@@ -64,6 +73,15 @@ struct RichTextSegment: Hashable {
 }
 
 extension RichText {
+    static let mentionScheme = "panecord-mention"
+
+    /// Only destinations emitted for visible mention pills reach the profile action.
+    func mentionedUser(at url: URL) -> Snowflake? {
+        guard url.scheme == Self.mentionScheme, url.host == "user",
+              let id = Snowflake(url.lastPathComponent), id > 0, linkLabels[url] != nil else { return nil }
+        return id
+    }
+
     static func revealURL(_ index: Int) -> URL { URL(string: "panecord-spoiler://reveal/\(index)")! }
 
     func presentation(revealed: Set<Int>) -> RichText {
@@ -431,7 +449,13 @@ enum MessageContentRenderer {
                 attributed[lower..<upper].link = url
             }
         }
-        for run in attributed.runs where run.link != nil { attributed[run.range].foregroundColor = accent.color }
+        for run in attributed.runs where run.link != nil {
+            if run.link?.scheme?.lowercased() == RichText.mentionScheme {
+                attributed[run.range].link = nil
+            } else {
+                attributed[run.range].foregroundColor = accent.color
+            }
+        }
         for (index, substitution) in substitutions.enumerated() {
             guard let range = attributed.range(of: sentinel(index)) else { continue }
             switch substitution {
@@ -498,6 +522,9 @@ enum MessageContentRenderer {
         }
         var result = AttributedString("\u{2009}\(text)\u{2009}")
         result.foregroundColor = color
+        if case .user(let id) = token, id > 0 {
+            result.link = URL(string: "\(RichText.mentionScheme)://user/\(id)")
+        }
         result.backgroundColor = color.opacity(0.16)
         result.font = .system(size: bodySize, weight: .medium)
         return result
@@ -700,6 +727,7 @@ final class EmojiStore {
 
 /// `RichText` as one SwiftUI `Text`, with custom emoji inline as images.
 struct RichTextView: View {
+    @Environment(\.openMentionProfile) private var openMentionProfile
     @Environment(\.spoilerContext) private var spoilerContext
     @State private var localRevealed: Set<Int> = []
 
@@ -734,6 +762,10 @@ struct RichTextView: View {
                    self.text.segments[index].concealed {
                     if let context = spoilerContext { context.state.reveal(context.key(self.text, segment: index)) }
                     else { localRevealed.insert(index) }
+                    return .handled
+                }
+                if let id = text.mentionedUser(at: url) {
+                    openMentionProfile?(id)
                     return .handled
                 }
                 ExternalURLRouter.shared.open(url, labels: text.linkLabels[url] ?? [])

@@ -9,14 +9,39 @@ private enum ScreenSendFailure: Error {
     case transport
 }
 
+private struct ScreenAudioSubmission: Sendable, Equatable {
+    let serial: UInt64
+    let epoch: UInt64
+    let sample: Int16
+}
+
 /// A voice service that records what the screen path handed it.
 private actor ScreenSendService: VoiceClientService {
     var state = VoiceSessionState(generation: 7, guild: nil, channel: nil, phase: "idle",
-                                  muted: false, deafened: false)
+                                  muted: false, deafened: false, canShareScreen: true)
     var frames: [Data] = []
     var selfStreamCalls: [Bool] = []
+    var audioSubmissions: [ScreenAudioSubmission] = []
     private var failSelfStream = false
     private var failFrames = false
+    private var packetCount: UInt32 = 1
+    private var nextWatchSerial: UInt64 = 0
+    private var nextPublishSerial: UInt64 = 0
+    private var requiresPublishStopAcknowledgement = false
+    private var holdNextScreenRead = false
+    private var heldScreenRead: CheckedContinuation<[Int16], Never>?
+    private var screenPCM: [Int16] = []
+    var hasHeldScreenRead: Bool { heldScreenRead != nil }
+    private var holdNextWatchStop = false
+    private var heldWatchStop: CheckedContinuation<Void, Never>?
+    var hasHeldWatchStop: Bool { heldWatchStop != nil }
+    private var holdNextVoiceState = false
+    private var heldVoiceState: CheckedContinuation<Void, Never>?
+    var hasHeldVoiceState: Bool { heldVoiceState != nil }
+    func setPacketCount(_ count: UInt32) { packetCount = count }
+    func setReady(_ ready: Bool) { state.canShareScreen = ready }
+    func deferPublishStopAcknowledgement() { requiresPublishStopAcknowledgement = true }
+    func acknowledgePublishStop() { state.screenPublishClosing = false }
 
     func setFailSelfStream(_ value: Bool) { failSelfStream = value }
     func setFailFrames(_ value: Bool) { failFrames = value }
@@ -34,28 +59,98 @@ private actor ScreenSendService: VoiceClientService {
         state.muted = muted
         state.deafened = deafened
     }
-    func voiceState() async -> VoiceSessionState { state }
+    func voiceState() async -> VoiceSessionState {
+        let snapshot = state
+        if holdNextVoiceState {
+            holdNextVoiceState = false
+            await withCheckedContinuation { heldVoiceState = $0 }
+        }
+        return snapshot
+    }
+    func holdVoiceStateRead() { holdNextVoiceState = true }
+    func releaseVoiceStateRead() {
+        heldVoiceState?.resume()
+        heldVoiceState = nil
+    }
     func submitVoicePCM(generation: UInt64, samples: [Int16]) async throws {}
     func receiveVoicePCM(generation: UInt64) async -> [VoiceUserAudioFrame] { [] }
-    func submitVideoFrame(generation: UInt64, frame: Data) async throws -> UInt32 {
+    func submitScreenFrame(generation: UInt64, frame: Data) async throws -> UInt32 {
         if failFrames { throw ScreenSendFailure.transport }
         frames.append(frame)
-        return 1
+        return packetCount
     }
-    func setSelfStream(selfStream: Bool) async throws {
+    func setPublishAudioEpoch(_ epoch: UInt64?) { state.screenPublishAudioEpoch = epoch }
+    func submitScreenPCM(generation: UInt64, publishSerial: UInt64, audioEpoch: UInt64, samples: [Int16]) async throws {
+        guard generation == state.generation, publishSerial == state.screenPublishSerial,
+              audioEpoch == state.screenPublishAudioEpoch, samples.count == VoiceFrameAssembler.samplesPerFrame,
+              let sample = samples.first else { throw ScreenSendFailure.transport }
+        audioSubmissions.append(ScreenAudioSubmission(serial: publishSerial, epoch: audioEpoch, sample: sample))
+    }
+    func startScreenSession(generation: UInt64, watching: UInt64?) async throws {
         if failSelfStream { throw ScreenSendFailure.transport }
-        selfStreamCalls.append(selfStream)
+        if let watching {
+            nextWatchSerial += 1
+            state.watchingScreen = watching
+            state.screenWatchSerial = nextWatchSerial
+            return
+        }
+        guard !state.screenPublishClosing else { throw ScreenSendFailure.transport }
+        nextPublishSerial += 1
+        state.screenPublishSerial = nextPublishSerial
+        state.sharingScreen = true
+        selfStreamCalls.append(true)
+    }
+    func stopScreenSession(generation: UInt64, watching: Bool) async {
+        if watching {
+            if holdNextWatchStop {
+                holdNextWatchStop = false
+                await withCheckedContinuation { heldWatchStop = $0 }
+            }
+            state.watchingScreen = nil
+            state.screenWatchSerial = nil
+            screenPCM = []
+            return
+        }
+        state.sharingScreen = false
+        state.screenPublishSerial = nil
+        state.screenPublishAudioEpoch = nil
+        state.screenPublishClosing = requiresPublishStopAcknowledgement
+        selfStreamCalls.append(false)
+    }
+    func setScreenPCM(_ samples: [Int16]) { screenPCM = samples }
+    func holdWatchStop() { holdNextWatchStop = true }
+    func releaseWatchStop() {
+        heldWatchStop?.resume()
+        heldWatchStop = nil
+    }
+    func holdScreenRead() { holdNextScreenRead = true }
+    func releaseScreenRead(_ samples: [Int16]) {
+        heldScreenRead?.resume(returning: samples)
+        heldScreenRead = nil
+    }
+    func receiveScreenPCM(generation: UInt64, watchSerial: UInt64) async -> [Int16] {
+        guard generation == state.generation, watchSerial == state.screenWatchSerial, !state.deafened else { return [] }
+        if holdNextScreenRead {
+            holdNextScreenRead = false
+            return await withCheckedContinuation { heldScreenRead = $0 }
+        }
+        defer { screenPCM = [] }
+        return screenPCM
     }
 }
 
 @MainActor private final class ScreenSendAudio: VoiceAudioDevice {
     var starts = 0
     var stops = 0
+    var callSamples: [Int16] = []
+    var screenSamples: [Int16] = []
     var deviceError: String?
     func start() throws { starts += 1 }
     func stop() { stops += 1 }
-    func clearPlayback() {}
-    func enqueuePlayback(_ samples: [Int16]) {}
+    func clearPlayback() { callSamples = []; clearScreenPlayback() }
+    func enqueuePlayback(_ samples: [Int16]) { callSamples += samples }
+    func clearScreenPlayback() { screenSamples = [] }
+    func enqueueScreenPlayback(_ samples: [Int16]) { screenSamples += samples }
     func apply(_ settings: VoiceDeviceSettings) -> String? { deviceError }
     func setCaptureGate(_ gate: PushToTalkGate) {}
 }
@@ -65,6 +160,7 @@ private actor ScreenSendService: VoiceClientService {
     var isRunning = false
     var captureSize: (width: Int, height: Int)?
     var onFrame: (@Sendable (CVPixelBuffer, CMTime) -> Void)?
+    var audioOutput: ScreenAudioOutput?
     private(set) var starts = 0
     private(set) var stops = 0
     /// Whether a start leaves the stream running, so a refused stream can be exercised.
@@ -151,7 +247,9 @@ private final class FakeScreenEncoder: VideoFrameEncoding, @unchecked Sendable {
                                          makeEncoder: { handler in
                                              encoder.attach(handler)
                                              return encoder
-                                         })
+                                         },
+                                         makeDeviceObserver: { _ in VideoTestDeviceObserver() },
+                                         defaults: UserDefaults(suiteName: UUID().uuidString)!)
         controller.join(guild: 1, channel: 2, name: "General")
         for _ in 0..<200 {
             if audio.starts == 1 { break }
@@ -161,12 +259,93 @@ private final class FakeScreenEncoder: VideoFrameEncoding, @unchecked Sendable {
         return controller
     }
 
+    @Test func reopeningTheSameStreamDropsALateReadAndPreservesCallAudio() async throws {
+        let service = ScreenSendService(), audio = ScreenSendAudio()
+        let controller = try await connected(service: service, audio: audio, encoder: FakeScreenEncoder())
+        defer { controller.stop() }
+        audio.enqueuePlayback([11, 12])
+        await service.holdScreenRead()
+        await controller.watchScreen(3)
+        for _ in 0..<200 {
+            if await service.hasHeldScreenRead { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(await service.hasHeldScreenRead)
+
+        await service.holdWatchStop()
+        controller.stopWatchingScreen()
+        #expect(audio.callSamples == [11, 12])
+
+        let cancelled = Task { await controller.watchScreen(3) }
+        for _ in 0..<200 {
+            if controller.watchingScreen == 3 { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(controller.watchingScreen == 3)
+        controller.stopWatchingScreen()
+        let reopened = Task { await controller.watchScreen(3) }
+        for _ in 0..<200 {
+            if controller.watchingScreen == 3, await service.hasHeldWatchStop { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(controller.watchingScreen == 3)
+        #expect(await service.hasHeldWatchStop)
+        #expect(await service.state.screenWatchSerial == 1)
+        await service.releaseWatchStop()
+        await cancelled.value
+        await reopened.value
+        #expect(await service.state.screenWatchSerial == 2)
+        let fresh = Array(repeating: Int16(21), count: VoiceFrameAssembler.samplesPerFrame)
+        await service.setScreenPCM(fresh)
+        for _ in 0..<200 {
+            if audio.screenSamples == fresh { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        await service.releaseScreenRead(Array(repeating: 31, count: VoiceFrameAssembler.samplesPerFrame))
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(audio.screenSamples == fresh)
+        #expect(audio.callSamples == [11, 12])
+
+        controller.setControls(muted: false, deafened: true)
+        for _ in 0..<200 {
+            if controller.deafened { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(controller.deafened)
+        #expect(audio.screenSamples.isEmpty)
+        #expect(audio.callSamples.isEmpty)
+
+        await service.holdVoiceStateRead()
+        for _ in 0..<200 {
+            if await service.hasHeldVoiceState { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(await service.hasHeldVoiceState)
+        controller.setControls(muted: false, deafened: false)
+        for _ in 0..<200 {
+            if !controller.deafened { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(!controller.deafened)
+        await service.releaseVoiceStateRead()
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(!controller.deafened)
+        let resumed = Array(repeating: Int16(41), count: VoiceFrameAssembler.samplesPerFrame)
+        await service.setScreenPCM(resumed)
+        for _ in 0..<200 {
+            if audio.screenSamples == resumed { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(audio.screenSamples == resumed)
+    }
+
     @Test func aCapturedScreenFrameReachesTheServiceOnce() async throws {
         let service = ScreenSendService(), audio = ScreenSendAudio(), screen = FakeScreen()
         let encoder = FakeScreenEncoder()
         let controller = try await connected(service: service, audio: audio, encoder: encoder)
         await controller.setScreenEnabled(true, screen: screen)
         #expect(screen.isRunning)
+        #expect(screen.audioOutput == nil)
         #expect(encoder.isRunning)
         // The stream is asked for the encoder's size, so a frame is never scaled before encoding.
         #expect(screen.captureSize?.width == VoiceController.screenConfiguration.width)
@@ -180,6 +359,76 @@ private final class FakeScreenEncoder: VideoFrameEncoding, @unchecked Sendable {
         #expect(await service.frames.count == 1)
         #expect(encoder.encodedTimestamps.count == 1)
         controller.stop()
+    }
+
+    @Test func screenPublishingAudioRequiresConsentAndAFreshRoute() async throws {
+        let service = ScreenSendService(), audio = ScreenSendAudio(), screen = FakeScreen()
+        let controller = try await connected(service: service, audio: audio, encoder: FakeScreenEncoder())
+        defer { controller.stop() }
+        let frame = { (value: Int16) in Array(repeating: value, count: VoiceFrameAssembler.samplesPerFrame) }
+        await service.holdVoiceStateRead()
+        for _ in 0..<200 {
+            if await service.hasHeldVoiceState { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(await service.hasHeldVoiceState)
+        await controller.setScreenEnabled(true, screen: screen, includeAudio: true)
+        let first = try #require(screen.audioOutput)
+        await service.releaseVoiceStateRead()
+        func deliver(_ output: ScreenAudioOutput, value: Int16) {
+            if let route = output.route() { output.receive(route, frame(value)) }
+        }
+        deliver(first, value: 7)
+        #expect(await service.audioSubmissions.isEmpty)
+
+        await service.setPublishAudioEpoch(9)
+        for _ in 0..<200 {
+            if await service.audioSubmissions.contains(.init(serial: 1, epoch: 9, sample: 8)) { break }
+            deliver(first, value: 8)
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(await service.audioSubmissions.contains(.init(serial: 1, epoch: 9, sample: 8)))
+        let oldRoute = try #require(first.route())
+
+        await service.setPublishAudioEpoch(10)
+        for _ in 0..<200 {
+            if await service.audioSubmissions.contains(.init(serial: 1, epoch: 10, sample: 9)) { break }
+            deliver(first, value: 9)
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(await service.audioSubmissions.contains(.init(serial: 1, epoch: 10, sample: 9)))
+        first.receive(oldRoute, frame(7))
+
+        await service.deferPublishStopAcknowledgement()
+        controller.stopScreenShare()
+        #expect(screen.audioOutput == nil)
+        #expect(controller.isScreenShareClosing)
+        for _ in 0..<200 {
+            if await service.state.screenPublishClosing { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(await service.state.screenPublishClosing)
+        await controller.setScreenEnabled(true, screen: screen, includeAudio: true)
+        #expect(!controller.isSharingScreen)
+        #expect(await service.selfStreamCalls == [true, false])
+        await service.acknowledgePublishStop()
+        for _ in 0..<200 {
+            if controller.canStartScreenShare { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(controller.canStartScreenShare)
+        await controller.setScreenEnabled(true, screen: screen, includeAudio: true)
+        let reopened = try #require(screen.audioOutput)
+        await service.setPublishAudioEpoch(1)
+        for _ in 0..<200 {
+            if await service.audioSubmissions.contains(.init(serial: 2, epoch: 1, sample: 11)) { break }
+            first.receive(oldRoute, frame(10))
+            deliver(reopened, value: 11)
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let submissions = await service.audioSubmissions
+        #expect(submissions.contains(.init(serial: 2, epoch: 1, sample: 11)))
+        #expect(!submissions.contains { $0.sample == 7 || $0.sample == 10 })
     }
 
     @Test func aScreenFrameThatArrivesTooSoonIsDropped() async throws {
@@ -230,7 +479,9 @@ private final class FakeScreenEncoder: VideoFrameEncoding, @unchecked Sendable {
                                          makeEncoder: { handler in
                                              encoder.attach(handler)
                                              return encoder
-                                         })
+                                         },
+                                         makeDeviceObserver: { _ in VideoTestDeviceObserver() },
+                                         defaults: UserDefaults(suiteName: UUID().uuidString)!)
 
         await controller.setScreenEnabled(true, screen: screen)
         #expect(screen.starts == 0)
@@ -239,40 +490,67 @@ private final class FakeScreenEncoder: VideoFrameEncoding, @unchecked Sendable {
         #expect(controller.error == nil)
     }
 
-    @Test func theFlagIsSetOnStartAndClearedOnStop() async throws {
+    @Test func connectedCallRequiresItsOwnMediaTransport() async throws {
+        let service = ScreenSendService(), screen = FakeScreen()
+        await service.setReady(false)
+        let encoder = FakeScreenEncoder()
+        let controller = try await connected(service: service, audio: ScreenSendAudio(), encoder: encoder)
+        defer { controller.stop() }
+        await controller.setScreenEnabled(true, screen: screen)
+        #expect(screen.starts == 0)
+        #expect(!encoder.isRunning)
+        #expect(await service.selfStreamCalls == [true])
+
+        await service.setReady(true)
+        for _ in 0..<200 where !screen.isRunning {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(screen.isRunning)
+    }
+
+    @Test func broadcastStatusFollowsTheFirstDeliveredFrameAndClearsOnStop() async throws {
         let service = ScreenSendService(), audio = ScreenSendAudio(), screen = FakeScreen()
         let encoder = FakeScreenEncoder()
         let controller = try await connected(service: service, audio: audio, encoder: encoder)
-
+        defer { controller.stop() }
         await controller.setScreenEnabled(true, screen: screen)
-        #expect(await service.selfStreamCalls == [true])
+        #expect(!controller.hasScreenFrames)
+        await service.setPacketCount(0)
+        screen.deliver(at: .zero)
+        for _ in 0..<200 where await service.frames.isEmpty {
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        #expect(await service.frames.count == 1)
+        #expect(!controller.hasScreenFrames)
+        await service.setPacketCount(1)
+        screen.deliver(at: CMTime(value: 40, timescale: 600))
+        for _ in 0..<200 where !controller.hasScreenFrames {
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        #expect(controller.hasScreenFrames)
 
-        controller.stop()
+        controller.stopScreenShare()
         for _ in 0..<200 {
             if await service.selfStreamCalls.count == 2 { break }
             try await Task.sleep(for: .milliseconds(2))
         }
         #expect(await service.selfStreamCalls == [true, false])
+        #expect(!controller.hasScreenFrames)
     }
 
-    @Test func aFailedFlagCallStopsCaptureAndReportsOnce() async throws {
+    @Test func aFailedStartLeavesCaptureOffAndReportsTheScreenError() async throws {
         let service = ScreenSendService(), audio = ScreenSendAudio(), screen = FakeScreen()
         let encoder = FakeScreenEncoder()
         await service.setFailSelfStream(true)
         let controller = try await connected(service: service, audio: audio, encoder: encoder)
+        defer { controller.stop() }
 
         await controller.setScreenEnabled(true, screen: screen)
-        #expect(!screen.isRunning)
-        #expect(screen.stops == 1)
+        #expect(screen.starts == 0)
         #expect(!encoder.isRunning)
-        let message = try #require(controller.error)
-
-        // A frame delivered after the failure cannot add a second report.
-        screen.deliver(at: CMTime(value: 0, timescale: 600))
-        try await Task.sleep(for: .milliseconds(20))
-        #expect(controller.error == message)
+        #expect(controller.screenError != nil)
+        #expect(controller.isActive)
         #expect(await service.frames.isEmpty)
-        controller.stop()
     }
 
     @Test func aFailedSendStopsThePathAndReportsOnce() async throws {
@@ -284,16 +562,16 @@ private final class FakeScreenEncoder: VideoFrameEncoding, @unchecked Sendable {
 
         screen.deliver(at: CMTime(value: 0, timescale: 600))
         for _ in 0..<200 {
-            if controller.error != nil { break }
+            if controller.screenError != nil { break }
             try await Task.sleep(for: .milliseconds(2))
         }
-        let message = try #require(controller.error)
+        let message = try #require(controller.screenError)
         #expect(!screen.isRunning)
         #expect(!encoder.isRunning)
 
         screen.deliver(at: CMTime(value: 40, timescale: 600))
         try await Task.sleep(for: .milliseconds(20))
-        #expect(controller.error == message)
+        #expect(controller.screenError == message)
         controller.stop()
     }
 
@@ -310,6 +588,43 @@ private final class FakeScreenEncoder: VideoFrameEncoding, @unchecked Sendable {
         #expect(screen.stops == 1)
         #expect(!encoder.isRunning)
         #expect(encoder.stops == 1)
+    }
+
+    @Test func denyingScreenPermissionDoesNotOpenAGoLiveSession() async throws {
+        let service = ScreenSendService()
+        let controller = try await connected(service: service, audio: ScreenSendAudio(), encoder: FakeScreenEncoder())
+        defer { controller.stop() }
+        let screen = ScreenCapture(preflight: { false }, requestAccess: { false })
+        await controller.setScreenEnabled(true, screen: screen)
+        #expect(screen.state == .denied)
+        #expect(!controller.isSharingScreen)
+        #expect(await service.selfStreamCalls.isEmpty)
+    }
+
+    @Test func aQueuedLocalPreviewCannotTurnIntoAGoLiveShare() async throws {
+        let service = ScreenSendService(), screen = FakeScreen(), encoder = FakeScreenEncoder()
+        let controller = try await connected(service: service, audio: ScreenSendAudio(), encoder: encoder)
+        defer { controller.stop() }
+        controller.togglePreview(screen, for: .screen)
+        await controller.setScreenEnabled(true, screen: screen)
+        #expect(!controller.isSharingScreen)
+        #expect(await service.selfStreamCalls.isEmpty)
+        #expect(encoder.starts == 0)
+    }
+
+    @Test func losingTheChosenSourceStopsTheShareAndKeepsTheCall() async throws {
+        let service = ScreenSendService(), screen = FakeScreen()
+        let controller = try await connected(service: service, audio: ScreenSendAudio(), encoder: FakeScreenEncoder())
+        defer { controller.stop() }
+        await controller.setScreenEnabled(true, screen: screen)
+        #expect(controller.isSharingScreen)
+        screen.stop()
+        for _ in 0..<200 where controller.isSharingScreen {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(!controller.isSharingScreen)
+        #expect(controller.isActive)
+        #expect(controller.screenError != nil)
     }
 
     @Test func theMockRecordsTheStreamFlag() async throws {

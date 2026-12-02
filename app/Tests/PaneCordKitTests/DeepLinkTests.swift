@@ -260,3 +260,16 @@ private func link(_ text: String) -> DeepLink? {
         #expect(reported.last == ChannelSelection(guild: DeepLinkFixture.guild, channel: DeepLinkFixture.random))
     }
 }
+
+@Suite struct MessagePermalinkTests {
+    @Test func copiedLinksOpenTheExactMessage() throws {
+        let user = User(id: 1, username: "u", displayName: "U", avatarHue: 0)
+        var message = Message(id: 30, channelID: 20, author: user, content: "", timestamp: Date())
+        #expect(DeepLink.parse(try #require(message.permalink(in: .home))) == .directMessageChannel(channel: 20, message: 30))
+        #expect(DeepLink.parse(try #require(message.permalink(in: .guild(10)))) == .channel(guild: 10, channel: 20, message: 30))
+        message.guildID = 10
+        #expect(DeepLink.parse(try #require(message.permalink(in: .home))) == .channel(guild: 10, channel: 20, message: 30))
+        message.delivery = .failed
+        #expect(message.permalink(in: .home) == nil)
+    }
+}

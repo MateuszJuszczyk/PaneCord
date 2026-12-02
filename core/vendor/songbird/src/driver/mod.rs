@@ -11,6 +11,8 @@
 #[cfg(feature = "internals")]
 pub mod bench_internals;
 
+#[cfg(feature = "panecord-require-dave")]
+pub mod camera;
 pub(crate) mod connection;
 mod crypto;
 #[cfg(feature = "receive")]

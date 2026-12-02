@@ -12,8 +12,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 @main
 struct PaneCordApp: App {
+    @Environment(\.openWindow) private var openWindow
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var session = AppSession()
+    @State private var shortcuts = NavigationShortcuts()
     /// Demo/screenshot mode: `-PaneCordMock YES` or `PANECORD_MOCK=1` runs the UI on
     /// `MockDiscordClient` and never touches the Keychain session or the network.
     @State private var mockModel: AppModel? = {
@@ -25,17 +27,13 @@ struct PaneCordApp: App {
     /// switch has to rebuild the tree rather than wait for the next redraw.
     @State private var localization = LocalizationStore.shared
     var body: some Scene {
+        let menuShortcuts = shortcuts.menuShortcuts
         WindowGroup("PaneCord") {
             Group {
                 if let model = activeModel {
-                    RootView().environment(model)
+                    RootView(connectionStatus: session.connectionStatus ?? session.sessionWarning)
+                        .environment(model)
                         .onAppear { model.applyAppearanceMode() }
-                        .safeAreaInset(edge: .top, spacing: 0) {
-                            if let status = session.connectionStatus ?? session.sessionWarning {
-                                Text(status).font(.callout).frame(maxWidth: .infinity)
-                                    .padding(8).background(.bar)
-                            }
-                        }
                 } else if session.signInMethod == .password {
                     PasswordSignInView(
                         prompt: session.mfaPrompt,
@@ -49,8 +47,13 @@ struct PaneCordApp: App {
                         onUseQr: { session.signIn() }
                     )
                 } else {
-                    LoginView(qrCode: session.qrCode, status: session.status, error: session.error, isBusy: session.isBusy, onRetry: {
-                        session.retry()
+                    LoginView(qrCode: session.qrCode, status: session.status, error: session.error, isBusy: session.isBusy,
+                              approvalUsername: session.approvalUsername, onRetry: {
+                        if session.approvalUsername != nil {
+                            session.signIn()
+                        } else {
+                            session.retry()
+                        }
                     }, onUsePassword: {
                         session.usePasswordSignIn()
                     })
@@ -69,25 +72,38 @@ struct PaneCordApp: App {
         .defaultSize(width: 1320, height: 820)
         .windowToolbarStyle(.unified)
         .commands {
+            CommandGroup(after: .help) {
+                Button(NavigationCommand.showShortcuts.title) { openWindow(id: "keyboard-shortcuts") }
+                    .keyboardShortcut(menuShortcuts[.showShortcuts])
+            }
             CommandMenu(LocalizedString.string("app.menu.account")) {
                 Button(LocalizedString.string("app.menu.signOut")) { session.signOut() }
                     .disabled(session.model == nil || mockModel != nil)
             }
             CommandMenu(LocalizedString.string("app.menu.go")) {
-                Button(LocalizedString.string("app.menu.quickSwitcher")) { activeModel?.isQuickSwitcherPresented = true }
-                    .keyboardShortcut("k", modifiers: .command).disabled(activeModel == nil)
-                Button(LocalizedString.string("app.menu.searchMessages")) { activeModel?.search.requestFocus() }
-                    .keyboardShortcut("f", modifiers: .command).disabled(activeModel == nil)
-                Button(LocalizedString.string("app.menu.memberList")) { activeModel?.isMemberListVisible.toggle() }
-                    .keyboardShortcut("m", modifiers: [.command, .shift]).disabled(activeModel == nil)
+                Button(NavigationCommand.quickSwitcher.title) { activeModel?.isQuickSwitcherPresented = true }
+                    .keyboardShortcut(menuShortcuts[.quickSwitcher]).disabled(activeModel == nil)
+                Button(NavigationCommand.searchMessages.title) { activeModel?.search.requestFocus() }
+                    .keyboardShortcut(menuShortcuts[.searchMessages]).disabled(activeModel == nil)
+                Button(NavigationCommand.memberList.title) { activeModel?.isMemberListVisible.toggle() }
+                    .keyboardShortcut(menuShortcuts[.memberList]).disabled(activeModel == nil)
+                if let model = activeModel, case .guild(let guild) = model.scope {
+                    Divider()
+                    Button(NavigationCommand.markServerRead.title) {
+                        Task { await model.markScopeRead(in: .guild(guild)) }
+                    }
+                    .keyboardShortcut(menuShortcuts[.markServerRead])
+                    .disabled(!model.canMarkScopeRead || model.scopeReadTargets.isEmpty)
+                }
             }
         }
+        Window(LocalizedString.string("shortcuts.title"), id: "keyboard-shortcuts") {
+            KeyboardShortcutsView(shortcuts: shortcuts).id(localization.language)
+        }
+        .windowResizability(.contentSize)
+        .defaultLaunchBehavior(.suppressed)
         Settings {
-            if let model = activeModel {
-                SettingsView().environment(model).id(localization.language)
-            } else {
-                Text(LocalizedString.string("app.settings.signInRequired")).padding(32)
-            }
+            SettingsView(shortcuts: shortcuts).environment(activeModel).id(localization.language)
         }
     }
 }

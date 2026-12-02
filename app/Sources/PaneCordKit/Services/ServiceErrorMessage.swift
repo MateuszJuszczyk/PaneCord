@@ -3,6 +3,10 @@ import PaneCordCore
 
 enum ServiceErrorMessage {
     static func text(_ error: Error) -> String {
+        text(error, fallback: LocalizedString.string("error.generic"))
+    }
+
+    static func text(_ error: Error, fallback: @autoclosure () -> String) -> String {
         switch error {
         case CoreError.AuthInvalid: return LocalizedString.string("error.authInvalid")
         case CoreError.CaptchaRequired: return LocalizedString.string("error.captchaRequired")
@@ -16,7 +20,7 @@ enum ServiceErrorMessage {
         case CoreError.OpeningDmsTooFast(let milliseconds):
             let minutes = Int64(max(1, milliseconds / 60_000))
             return LocalizedString.string("error.openingDmsTooFast", minutes)
-        default: return LocalizedString.string("error.generic")
+        default: return fallback()
         }
     }
 }

@@ -24,9 +24,12 @@ import Testing
         #expect(!context.developerMode)
     }
 
-    @Test func theRowCarriesTheAccountChoice() {
-        let context = RowContext(density: .cozy, accent: .system, meID: nil, roleColors: [:], displayNames: [:],
-                                 developerMode: true)
-        #expect(context.developerMode)
+    @Test func togglingDeveloperModeChangesTheRowContextWithoutChangingItsLayoutKey() {
+        let standard = RowContext(density: .cozy, accent: .system, meID: nil, roleColors: [:], displayNames: [:])
+        var developer = standard
+        developer.developerMode = true
+
+        #expect(developer != standard)
+        #expect(developer.layoutKey == standard.layoutKey)
     }
 }

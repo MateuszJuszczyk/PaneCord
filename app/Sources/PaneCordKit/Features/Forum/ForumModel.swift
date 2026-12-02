@@ -2,30 +2,56 @@ import Foundation
 import Observation
 
 @MainActor @Observable final class ForumModel {
+    private struct PostRefresh {
+        let threadID: Snowflake
+        var mayInsert: Bool
+        var latestMessageID: Snowflake?
+    }
+
     let parent: Channel
     let list: ThreadListModel
     private let service: any DiscordClientService
     private var ticket = UUID()
     private var loadTicket = UUID()
+    @ObservationIgnored private var receivesActivity = false
+    @ObservationIgnored private var activityTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingRefreshes: [PostRefresh] = []
+    @ObservationIgnored private var currentRefresh: PostRefresh?
     private(set) var details: ForumDetails?
     private(set) var error: String?
     private(set) var loading = false
     private(set) var creating = false
     private(set) var created: Channel?
     private(set) var filter = ForumTagFilter()
-    /// The posts the tag filter lets through. `list.threads` stays the full page.
-    var visibleThreads: [Channel] { filter.apply(list.threads) }
+    /// Active posts are grouped by pin state, then ordered by recent activity.
+    /// Archive pages retain the server's order.
+    var visibleThreads: [Channel] {
+        let posts = filter.apply(list.threads)
+        guard list.kind == .active else { return posts }
+        let pinned = list.pinnedThreadIDs
+        return posts.sorted { first, second in
+            let firstPinned = pinned.contains(first.id)
+            let secondPinned = pinned.contains(second.id)
+            if firstPinned != secondPinned { return firstPinned }
+            let firstActivity = max(first.id, first.latestMessageID ?? first.id)
+            let secondActivity = max(second.id, second.latestMessageID ?? second.id)
+            return (firstActivity, first.id) > (secondActivity, second.id)
+        }
+    }
     var isFiltering: Bool { filter.isActive }
     func toggleTag(_ tag: Snowflake) { filter.toggle(tag) }
     func clearTags() { filter.clear() }
     init(parent: Channel, service: any DiscordClientService) {
         self.parent = parent; self.service = service
-        list = ThreadListModel(service: service, guild: parent.guildID, parent: parent.id)
+        list = ThreadListModel(service: service, guild: parent.guildID, parent: parent.id, usesForumPages: true)
     }
     func load(_ kind: ThreadListKind) async {
         let id = ticket, loadID = UUID()
         loadTicket = loadID
         loading = true; error = nil
+        cancelActivityReads()
+        receivesActivity = kind == .active
+        list.reset(kind)
         do {
             guard let forums = service as? any ForumClientService else { throw DiscordServiceError.unknownChannel }
             let d = try await forums.forumDetails(guild: parent.guildID, channel: parent.id)
@@ -34,12 +60,92 @@ import Observation
             guard d.channel == parent.id, d.guild == parent.guildID else { throw DiscordServiceError.unknownChannel }
             details = d
             filter.prune(available: d.tags)
-            await list.reload(kind)
+            await list.load()
         } catch {
             guard ticket == id, loadTicket == loadID else { return }
             if !Task.isCancelled { self.error = ServiceErrorMessage.text(error) }
         }
         if ticket == id, loadTicket == loadID { loading = false }
+    }
+
+    func receiveActivity(_ activity: ForumActivity) {
+        let threadID = activity.threadID
+        guard receivesActivity, list.kind == .active, activity.guildID == parent.guildID,
+              activity.forumID == parent.id, threadID != 0, threadID != parent.id else { return }
+
+        let advancesActivity = list.applyForumActivity(activity)
+        let reading = currentRefresh?.threadID == threadID ? currentRefresh : nil
+        if list.isHiddenForumPost(threadID) {
+            pendingRefreshes.removeAll { $0.threadID == threadID }
+            if reading != nil { currentRefresh = nil }
+            return
+        }
+        // Message creates have a unique ID, so a replay cannot move a card or repeat its read.
+        if activity.latestMessageID != nil, !advancesActivity, !activity.mayInsert,
+           activity.replyCount == nil, activity.pinned == nil, activity.archived == nil { return }
+
+        let pendingIndex = pendingRefreshes.firstIndex { $0.threadID == threadID }
+        let loaded = list.threads.contains { $0.id == threadID }
+        guard pendingIndex != nil || reading != nil || activity.mayInsert || (loaded && activity.needsRefresh),
+              let forums = service as? any ForumClientService else { return }
+        if reading != nil { currentRefresh = nil }
+
+        var request = pendingIndex.map { pendingRefreshes[$0] } ?? reading ??
+            PostRefresh(threadID: threadID, mayInsert: false, latestMessageID: nil)
+        request.mayInsert = request.mayInsert || activity.mayInsert
+        if advancesActivity, let latest = activity.latestMessageID {
+            request.latestMessageID = max(latest, request.latestMessageID ?? 0)
+        } else if activity.needsRefresh && activity.latestMessageID == nil {
+            // A deletion can make the latest message older than a preceding create.
+            request.latestMessageID = nil
+        }
+        if let pendingIndex {
+            pendingRefreshes[pendingIndex] = request
+        } else if pendingRefreshes.count < 64 {
+            pendingRefreshes.append(request)
+        } else if reading != nil {
+            pendingRefreshes[pendingRefreshes.count - 1] = request
+        }
+
+        guard activityTask == nil else { return }
+        activityTask = Task { [weak self, guild = parent.guildID, forum = parent.id] in
+            while self?.pendingRefreshes.isEmpty == false {
+                // Coalesce bursts and pace reads across distinct threads as well.
+                try? await Task.sleep(for: .milliseconds(200))
+                guard !Task.isCancelled else { return }
+                guard let request = self?.nextActivityRead() else { break }
+                let metadata = try? await forums.forumPost(guild: guild, parent: forum, thread: request.threadID)
+                guard !Task.isCancelled else { return }
+                self?.finishActivityRead(request, metadata: metadata)
+            }
+            self?.activityTask = nil
+        }
+    }
+
+    private func nextActivityRead() -> PostRefresh? {
+        guard !pendingRefreshes.isEmpty else { return nil }
+        let request = pendingRefreshes.removeFirst()
+        currentRefresh = request
+        return request
+    }
+
+    private func finishActivityRead(_ request: PostRefresh, metadata: ForumPostMetadata?) {
+        guard currentRefresh?.threadID == request.threadID else { return }
+        currentRefresh = nil
+        guard let metadata, metadata.channel.id == request.threadID else { return }
+        list.mergeForumPost(metadata, mayInsert: request.mayInsert, latestMessageID: request.latestMessageID)
+    }
+
+    private func cancelActivityReads() {
+        activityTask?.cancel()
+        activityTask = nil
+        pendingRefreshes.removeAll()
+        currentRefresh = nil
+    }
+
+    func loadMore(in kind: ThreadListKind) async {
+        guard !loading, !creating, list.kind == kind, list.canLoadMore else { return }
+        await list.load()
     }
     func create(title: String, content: String, tags: Set<UInt64>, files: [MessageUpload] = []) async {
         guard !creating, created == nil, let details,
@@ -56,7 +162,10 @@ import Observation
             guard ticket == id else { return }
             guard post.id != 0, post.parentID == parent.id, post.guildID == parent.guildID, post.threadKind == .public else { throw DiscordServiceError.unknownChannel }
             created = post
-            await list.reload(.active)
+            if list.kind == .active {
+                cancelActivityReads()
+                await list.reload(.active)
+            }
         } catch {
             guard ticket == id else { return }
             if !Task.isCancelled { self.error = ServiceErrorMessage.text(error) + " Check the post list before trying again; the request may have succeeded." }
@@ -80,7 +189,10 @@ import Observation
             guard updated.id == post.id, updated.appliedTags.sorted() == tags.sorted() else {
                 throw DiscordServiceError.unknownChannel
             }
-            list.replace(updated)
+            if var listed = list.threads.first(where: { $0.id == post.id }) {
+                listed.appliedTags = updated.appliedTags
+                list.replace(listed)
+            }
             return true
         } catch {
             guard ticket == id else { return false }
@@ -88,7 +200,12 @@ import Observation
             return false
         }
     }
-    func cancel() { ticket = UUID(); loading = false; creating = false; list.cancel() }
+    func cancel() {
+        ticket = UUID(); loading = false; creating = false
+        receivesActivity = false
+        cancelActivityReads()
+        list.cancel()
+    }
     /// Replaces the channel's whole tag set. Discord has no per-tag route, so a rename, a
     /// reorder, an addition and a deletion are all one call. Returns true when the service
     /// confirmed the change, so the sheet can close only on success.

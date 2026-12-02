@@ -12,11 +12,14 @@ private enum VideoSendFailure: Error {
 /// A voice service that records what the video path handed it.
 private actor VideoSendService: VoiceClientService {
     var state = VoiceSessionState(generation: 7, guild: nil, channel: nil, phase: "idle",
-                                  muted: false, deafened: false)
+                                  muted: false, deafened: false, canSendCamera: true)
     var frames: [Data] = []
     var selfVideoCalls: [Bool] = []
     private var failSelfVideo = false
     private var failFrames = false
+    private var packetCount: UInt32 = 1
+    func setPacketCount(_ count: UInt32) { packetCount = count }
+    func setReady(_ ready: Bool) { state.canSendCamera = ready }
 
     func setFailSelfVideo(_ value: Bool) { failSelfVideo = value }
     func setFailFrames(_ value: Bool) { failFrames = value }
@@ -40,9 +43,9 @@ private actor VideoSendService: VoiceClientService {
     func submitVideoFrame(generation: UInt64, frame: Data) async throws -> UInt32 {
         if failFrames { throw VideoSendFailure.transport }
         frames.append(frame)
-        return 1
+        return packetCount
     }
-    func setSelfVideo(guild: UInt64, selfVideo: Bool) async throws {
+    func setSelfVideo(generation: UInt64, selfVideo: Bool) async throws {
         if failSelfVideo { throw VideoSendFailure.transport }
         selfVideoCalls.append(selfVideo)
     }
@@ -142,7 +145,9 @@ private final class FakeVideoEncoder: VideoFrameEncoding, @unchecked Sendable {
                                          makeEncoder: { handler in
                                              encoder.attach(handler)
                                              return encoder
-                                         })
+                                         },
+                                         makeDeviceObserver: { _ in VideoTestDeviceObserver() },
+                                         defaults: UserDefaults(suiteName: UUID().uuidString)!)
         controller.join(guild: 1, channel: 2, name: "General")
         for _ in 0..<200 {
             if audio.starts == 1 { break }
@@ -197,7 +202,9 @@ private final class FakeVideoEncoder: VideoFrameEncoding, @unchecked Sendable {
                                          makeEncoder: { handler in
                                              encoder.attach(handler)
                                              return encoder
-                                         })
+                                         },
+                                         makeDeviceObserver: { _ in VideoTestDeviceObserver() },
+                                         defaults: UserDefaults(suiteName: UUID().uuidString)!)
 
         await controller.setCameraEnabled(true, camera: camera)
         #expect(camera.starts == 0)
@@ -206,12 +213,37 @@ private final class FakeVideoEncoder: VideoFrameEncoding, @unchecked Sendable {
         #expect(controller.error == nil)
     }
 
-    @Test func theFlagIsSetOnStartAndClearedOnStop() async throws {
+    @Test func connectedCallRequiresItsOwnMediaTransport() async throws {
+        let service = VideoSendService(), camera = FakeCamera()
+        await service.setReady(false)
+        let encoder = FakeVideoEncoder()
+        let controller = try await connected(service: service, audio: VideoSendAudio(), encoder: encoder)
+        defer { controller.stop() }
+        await controller.setCameraEnabled(true, camera: camera)
+        #expect(camera.starts == 0)
+        #expect(!encoder.isRunning)
+        #expect(await service.selfVideoCalls.isEmpty)
+    }
+
+    @Test func theFlagFollowsTheFirstDeliveredFrameAndClearsOnStop() async throws {
         let service = VideoSendService(), audio = VideoSendAudio(), camera = FakeCamera()
         let encoder = FakeVideoEncoder()
         let controller = try await connected(service: service, audio: audio, encoder: encoder)
 
         await controller.setCameraEnabled(true, camera: camera)
+        #expect(await service.selfVideoCalls.isEmpty)
+        await service.setPacketCount(0)
+        camera.deliver(at: .zero)
+        for _ in 0..<200 where await service.frames.isEmpty {
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        #expect(await service.frames.count == 1)
+        #expect(await service.selfVideoCalls.isEmpty)
+        await service.setPacketCount(1)
+        camera.deliver(at: CMTime(value: 40, timescale: 600))
+        for _ in 0..<200 where await service.selfVideoCalls.isEmpty {
+            try await Task.sleep(for: .milliseconds(2))
+        }
         #expect(await service.selfVideoCalls == [true])
 
         controller.stop()
@@ -229,6 +261,10 @@ private final class FakeVideoEncoder: VideoFrameEncoding, @unchecked Sendable {
         let controller = try await connected(service: service, audio: audio, encoder: encoder)
 
         await controller.setCameraEnabled(true, camera: camera)
+        camera.deliver(at: .zero)
+        for _ in 0..<200 where controller.error == nil {
+            try await Task.sleep(for: .milliseconds(2))
+        }
         #expect(!camera.isRunning)
         #expect(camera.stops == 1)
         #expect(!encoder.isRunning)
@@ -238,7 +274,7 @@ private final class FakeVideoEncoder: VideoFrameEncoding, @unchecked Sendable {
         camera.deliver(at: CMTime(value: 0, timescale: 600))
         try await Task.sleep(for: .milliseconds(20))
         #expect(controller.error == message)
-        #expect(await service.frames.isEmpty)
+        #expect(await service.frames.count == 1)
         controller.stop()
     }
 

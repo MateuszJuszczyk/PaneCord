@@ -23,6 +23,8 @@ pub struct VoiceTick {
 #[non_exhaustive]
 /// Voice packet and audio data for a single user, from a single tick.
 pub struct VoiceData {
+    /// Voice WebSocket identity associated with this source when its audio was received.
+    pub user_id: Option<crate::model::id::UserId>,
     /// RTP packet clocked out for this tick.
     ///
     /// If `None`, then the packet was lost, and [`Self::decoded_voice`] may include

@@ -364,6 +364,7 @@ public struct User: Identifiable, Hashable, Sendable {
     public var isBot: Bool
     public var avatarURL: URL?
     public var activities: [String]
+    public var customStatusText: String?
     /// The same activities as `activities`, with images, timers, party and buttons.
     /// Custom statuses are excluded: they stay in `activities`.
     public var richActivities: [RichActivity]
@@ -374,9 +375,10 @@ public struct User: Identifiable, Hashable, Sendable {
     /// The Nitro display name style this user has equipped, if any.
     public var nameStyle: NameStyle?
 
-    public init(id: Snowflake, username: String, displayName: String, avatarHue: Double, status: PresenceStatus = .online, isBot: Bool = false, avatarURL: URL? = nil, activities: [String] = [], richActivities: [RichActivity] = [], avatarDecoration: AvatarDecoration? = nil, nameplate: Nameplate? = nil, nameStyle: NameStyle? = nil) {
+    public init(id: Snowflake, username: String, displayName: String, avatarHue: Double, status: PresenceStatus = .online, isBot: Bool = false, avatarURL: URL? = nil, activities: [String] = [], customStatusText: String? = nil, richActivities: [RichActivity] = [], avatarDecoration: AvatarDecoration? = nil, nameplate: Nameplate? = nil, nameStyle: NameStyle? = nil) {
         self.id = id; self.username = username; self.displayName = displayName
         self.avatarHue = avatarHue; self.status = status; self.isBot = isBot; self.avatarURL = avatarURL; self.activities = activities
+        self.customStatusText = customStatusText
         self.richActivities = richActivities; self.avatarDecoration = avatarDecoration
         self.nameplate = nameplate; self.nameStyle = nameStyle
     }
@@ -836,6 +838,8 @@ public struct Channel: Identifiable, Hashable, Sendable {
     /// Per-user send cooldown in seconds. Zero means slowmode is off.
     public var slowmode: Int
     public var latestMessageID: Snowflake? = nil
+    /// Discord's reply count for a thread. Nil means the response did not supply it.
+    public var threadReplyCount: UInt32? = nil
     /// The forum tags applied to a post. Empty for every channel that is not a forum post.
     public var appliedTags: [Snowflake] = []
     /// The RTP region a voice or stage channel is pinned to. Nil means Discord picks the
@@ -895,10 +899,17 @@ public struct PrivateChannel: Identifiable, Hashable, Sendable {
     public var hasUnread: Bool
     public var mentionCount: Int
     public var latestMessageID: Snowflake? = nil
-    public init(id: Snowflake, recipients: [User], name: String? = nil, hasUnread: Bool = false, mentionCount: Int = 0) {
+    public var iconURL: URL?
+    public var isMessageRequest: Bool
+    private let hasGroupType: Bool
+    public init(id: Snowflake, recipients: [User], name: String? = nil, hasUnread: Bool = false, mentionCount: Int = 0,
+                isGroup: Bool = false, iconURL: URL? = nil, isMessageRequest: Bool = false) {
         self.id = id; self.recipients = recipients; self.name = name; self.hasUnread = hasUnread; self.mentionCount = mentionCount
+        self.hasGroupType = isGroup
+        self.iconURL = iconURL
+        self.isMessageRequest = isMessageRequest
     }
-    public var isGroup: Bool { recipients.count > 1 }
+    public var isGroup: Bool { hasGroupType || recipients.count > 1 }
     public var displayName: String { name ?? recipients.map(\.displayName).joined(separator: ", ") }
 }
 
@@ -966,11 +977,13 @@ public struct IncomingNotification: Hashable, Sendable {
     public var authorName: String
     public var content: String
     public var mentionsMe: Bool
+    public var desktopEligible: Bool
     public var isDM: Bool
     public init(channel: Snowflake, message: Snowflake, guild: Snowflake?, authorID: Snowflake,
-                authorName: String, content: String, mentionsMe: Bool, isDM: Bool) {
+                authorName: String, content: String, mentionsMe: Bool, isDM: Bool, desktopEligible: Bool = true) {
         self.channel = channel; self.message = message; self.guild = guild; self.authorID = authorID
         self.authorName = authorName; self.content = content; self.mentionsMe = mentionsMe; self.isDM = isDM
+        self.desktopEligible = desktopEligible
     }
 }
 
@@ -986,14 +999,14 @@ public struct GuildBan: Identifiable, Hashable, Sendable {
 
 /// How rare a badge is. Discord sends a number, so the cases carry the wire value.
 public enum BadgeRarity: UInt8, CaseIterable, Hashable, Sendable {
-    case common = 1, uncommon = 2, rare = 3, legendary = 4
+    case common = 1, rare = 2, epic = 3, mythic = 5
 
     public var title: String {
         switch self {
         case .common: LocalizedString.string("badges.rarity.common")
-        case .uncommon: LocalizedString.string("badges.rarity.uncommon")
+        case .epic: LocalizedString.string("badges.rarity.epic")
         case .rare: LocalizedString.string("badges.rarity.rare")
-        case .legendary: LocalizedString.string("badges.rarity.legendary")
+        case .mythic: LocalizedString.string("badges.rarity.mythic")
         }
     }
 }
@@ -1022,6 +1035,11 @@ public struct UserBadge: Identifiable, Hashable, Sendable {
         self.owned = owned; self.hidden = hidden; self.isEarnable = isEarnable
         self.iconURL = iconURL; self.rarity = rarity; self.currentTier = currentTier
         self.nextTier = nextTier; self.infoLabel = infoLabel
+    }
+
+    /// Discord profile headers show up to six visible, earned badges in catalog order.
+    static func profileBadges(_ catalog: [Self]) -> [Self] {
+        Array(catalog.lazy.filter { $0.owned && !$0.hidden }.prefix(6))
     }
 
     /// What a badge row reads: its name, then its tier, then its id as a last resort.
@@ -1054,7 +1072,9 @@ public struct BadgeSettings: Hashable, Sendable {
             order.removeAll { $0 == badge }
             if !hidden.contains(badge) { hidden.append(badge) }
         } else {
+            guard hidden.contains(badge) else { return }
             hidden.removeAll { $0 == badge }
+            order.append(badge)
         }
     }
 
@@ -1427,6 +1447,10 @@ public struct UserProfile: Hashable, Sendable {
     public var profileEffectSKU: Snowflake?
     /// The profile frame this user has equipped, or nil when they have none.
     public var profileFrameSKU: Snowflake?
+    var displayBio: String? {
+        [guildBio, bio].compactMap { $0 }.first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+
     public init(user: User, bio: String? = nil, pronouns: String? = nil, accentColor: UInt32? = nil,
                 bannerURL: URL? = nil, guildID: Snowflake? = nil, guildName: String? = nil, guildNick: String? = nil,
                 guildAvatarURL: URL? = nil, guildBio: String? = nil, guildRoleIDs: [Snowflake] = [],
@@ -2095,10 +2119,15 @@ public enum MessageFlags {
 }
 
 public struct Message: Identifiable, Hashable, Sendable {
+    func isEditable(by user: Snowflake?) -> Bool {
+        author.id == user && delivery == .sent && (kind == 0 || kind == 19) && !usesComponentsV2 && (flags & MessageFlags.voiceMessage) == 0
+    }
+
     public var poll: Poll? = nil
     public let id: Snowflake
     public var channelID: Snowflake
     public var author: User
+    public var interactionApplicationID: Snowflake?
     /// Raw Discord markdown; mentions use `<@id>`.
     public var content: String
     public var timestamp: Date
@@ -2115,6 +2144,7 @@ public struct Message: Identifiable, Hashable, Sendable {
     public var flags: UInt64
     /// Templated text for system messages; when set the row renders as a system line.
     public var systemText: String?
+    public var systemRecipient: MentionRef?
     /// The content is only the URL of its image/gifv embed.
     public var hideContent: Bool
     public var embeds: [Embed]
@@ -2134,6 +2164,7 @@ public struct Message: Identifiable, Hashable, Sendable {
                 kind: Int = 0, flags: UInt64 = 0, systemText: String? = nil, hideContent: Bool = false, embeds: [Embed] = [], stickers: [Sticker] = [], forward: ForwardedMessage? = nil,
                 mentionRefs: [MentionRef] = [], customEmoji: [CustomEmoji] = [], components: [MessageComponent] = [], pinned: Bool = false, guildID: Snowflake? = nil, tts: Bool = false) {
         self.id = id; self.channelID = channelID; self.author = author; self.content = content; self.timestamp = timestamp
+        self.interactionApplicationID = author.id
         self.editedAt = editedAt; self.reply = reply; self.reactions = reactions; self.attachments = attachments
         self.mentions = mentions; self.mentionsMe = mentionsMe; self.nonce = nonce; self.delivery = delivery
         self.kind = kind; self.flags = flags; self.systemText = systemText; self.hideContent = hideContent; self.embeds = embeds
@@ -2141,6 +2172,7 @@ public struct Message: Identifiable, Hashable, Sendable {
         self.pinned = pinned; self.guildID = guildID; self.tts = tts
     }
     public var pendingUploadNames: [String] = []
+    var uploadProgress: PendingUploadProgress?
     public var usesComponentsV2: Bool { flags & MessageFlags.componentsV2 != 0 }
     /// Discord sets the CROSSPOSTED flag once an announcement message is published.
     public var isCrossposted: Bool { flags & MessageFlags.crossposted != 0 }

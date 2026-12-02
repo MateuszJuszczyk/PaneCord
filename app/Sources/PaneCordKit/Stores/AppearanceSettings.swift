@@ -33,6 +33,7 @@ public struct AppearanceSettings: Equatable, Codable, Sendable {
     public var background: BackgroundStyle = .system
     public var accent: AccentChoice = .system
     public var density: Density = .cozy
+    var communityTheme: CommunityTheme?
     public init() {}
 
     public init(from decoder: Decoder) throws {
@@ -42,6 +43,7 @@ public struct AppearanceSettings: Equatable, Codable, Sendable {
         background = (try? c.decode(BackgroundStyle.self, forKey: .background)) ?? .system
         accent = (try? c.decode(AccentChoice.self, forKey: .accent)) ?? .system
         density = (try? c.decode(Density.self, forKey: .density)) ?? .cozy
+        communityTheme = try? c.decodeIfPresent(CommunityTheme.self, forKey: .communityTheme)
     }
 
     static let defaultsKey = "PaneCord.appearance"

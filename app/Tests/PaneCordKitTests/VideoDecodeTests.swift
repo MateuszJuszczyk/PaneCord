@@ -9,8 +9,22 @@ private actor VideoReceiveService: VoiceClientService {
     var state = VoiceSessionState(generation: 7, guild: nil, channel: nil, phase: "idle",
                                   muted: false, deafened: false)
     private var pending: [VoiceRemoteVideoFrame] = []
+    private var screenFrames: [VoiceRemoteVideoFrame] = []
 
     func queue(_ frames: [VoiceRemoteVideoFrame]) { pending += frames }
+    func queueScreen(_ frames: [VoiceRemoteVideoFrame]) { screenFrames += frames }
+
+    func startScreenSession(generation: UInt64, watching: UInt64?) async throws {
+        state.watchingScreen = watching
+    }
+    func stopScreenSession(generation: UInt64, watching: Bool) async {
+        if watching { state.watchingScreen = nil }
+    }
+    func receiveScreenFrames(generation: UInt64) async -> [VoiceRemoteVideoFrame] {
+        let frames = screenFrames
+        screenFrames.removeAll()
+        return frames
+    }
 
     func joinVoice(guild: UInt64, channel: UInt64) async throws {
         state.guild = guild
@@ -261,6 +275,29 @@ private final class FakeDecoderFactory: @unchecked Sendable {
         #expect(controller.videoDecodeFailures == 0)
         #expect(factory.decoders.allSatisfy { !$0.isRunning })
         #expect(factory.decoders.allSatisfy { $0.stopCount == 1 })
+    }
+
+    @Test func screenPlaybackUsesItsOwnDecoderAndIgnoresOtherStreams() async throws {
+        let service = VideoReceiveService(), factory = FakeDecoderFactory()
+        let controller = try await connected(service: service, audio: VideoDecodeAudio(), factory: factory)
+        defer { controller.stop() }
+        await service.queue([frame(user: 11, payload: 1)])
+        await controller.drainVideoFrames()
+        await controller.watchScreen(11)
+
+        var stale = frame(user: 11, payload: 2)
+        stale.generation = 6
+        await service.queueScreen([stale, frame(user: 12, payload: 3), frame(user: 11, payload: 4)])
+        for _ in 0..<120 where controller.screenTile == nil {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(controller.screenTile?.user == 11)
+        #expect(factory.decoders.map(\.decodedFrames) == [[Data([1])], [Data([4])]])
+
+        controller.stopWatchingScreen()
+        #expect(controller.screenTile == nil)
+        #expect(controller.videoTiles.first?.user == 11)
+        #expect(factory.decoders.map(\.stopCount) == [0, 1])
     }
 
     @Test func theDrainDoesNothingWithoutALiveCall() async throws {

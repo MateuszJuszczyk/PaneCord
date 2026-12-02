@@ -1,6 +1,9 @@
+mod screen;
 use crate::{CoreError, PaneClient, rt};
-use pc_voice::runtime::{ConnectionInfo, ReceivedUserPcm, VoiceRuntime};
+use pc_voice::runtime::{ConnectionInfo, ReceivedUserPcm, Status, VoiceRuntime};
+#[cfg(test)]
 use pc_voice::video::{SendError, VideoReceiver, VideoSender};
+pub use screen::VoiceScreenState;
 use std::collections::HashMap;
 use std::num::NonZeroU64;
 use std::sync::{Arc, Mutex};
@@ -18,9 +21,9 @@ pub struct VoiceSnapshot {
     /// until the call connects, and empty for an endpoint with no usable label.
     pub region: Option<String>,
     pub video: VoiceVideoState,
+    pub screen: VoiceScreenState,
 }
-/// Video signalling for the current call. `ready` means the video SSRC has been
-/// learned; it says nothing about media, which no transport carries yet.
+/// Video signalling for the current call. `ready` requires a connected DAVE video transport.
 #[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Record)]
 pub struct VoiceVideoState {
     pub ready: bool,
@@ -61,34 +64,41 @@ struct State {
     runtime: Option<VoiceRuntime>,
     /// SSRC to user, learned from the speaking opcode for the current call.
     users: HashMap<u32, u64>,
-    /// Video signalling for the current call. The live transport does not ask for
-    /// video, so nothing fills this in yet.
+    #[cfg(test)]
     video: Option<pc_voice::VideoState>,
-    /// Video send path for the current call. Nothing attaches one yet: the live
-    /// runtime owns no video socket or transport key.
+    #[cfg(test)]
     video_transport: Option<Arc<tokio::sync::Mutex<VideoTransport>>>,
-    /// Video receive path for the current call. Nothing attaches one yet: the
-    /// live runtime owns no video socket or transport key.
+    #[cfg(test)]
     video_receive: Option<VideoReceiver>,
     /// The region of the connected voice server, learned from the endpoint the
     /// gateway handed over. Cleared with the rest of the call.
     region: Option<String>,
     muted: bool,
     deafened: bool,
-    /// Whether the screen is being shared. It rides the same voice state update as
-    /// the mute flags, so a mute change has to carry the current value forward.
+    /// The legacy stream flag from set_self_stream, carried beside Go Live state.
     streaming: bool,
+    camera_announced: Option<bool>,
+    screen: screen::ScreenSessions,
     error: Option<String>,
     task: Option<tokio::task::JoinHandle<()>>,
+}
+impl State {
+    fn voice_ready(&self) -> bool {
+        self.runtime
+            .as_ref()
+            .is_some_and(|runtime| runtime.status() == Status::Connected)
+    }
 }
 /// The video send path for one call. The transport key is installed once and the
 /// same sender is reused for every frame, so the nonce counter advances instead
 /// of restarting.
+#[cfg(test)]
 struct VideoTransport {
     sender: pc_voice::aead::SenderOwner,
     generation: u64,
     stream: VideoSender,
 }
+#[cfg(test)]
 impl VideoTransport {
     async fn send(&mut self, frame: &[u8]) -> Result<usize, SendError> {
         let sender = self
@@ -127,29 +137,20 @@ fn learn_ssrc(s: &mut State, guild: Option<u64>, channel: u64, d: &serde_json::V
     };
     s.users.insert(ssrc, user);
 }
-/// Attach the user behind each SSRC. Frames for unknown SSRCs are dropped.
-fn map_user_frames(
-    generation: u64,
-    users: &HashMap<u32, u64>,
-    frames: Vec<ReceivedUserPcm>,
-) -> Vec<VoiceUserPcmFrame> {
+fn map_user_frames(generation: u64, frames: Vec<ReceivedUserPcm>) -> Vec<VoiceUserPcmFrame> {
     frames
         .into_iter()
-        .filter_map(|frame| {
-            let user_id = *users.get(&frame.ssrc)?;
-            Some(VoiceUserPcmFrame {
-                generation,
-                user_id,
-                samples: frame.samples,
-            })
+        .map(|frame| VoiceUserPcmFrame {
+            generation,
+            user_id: frame.user_id,
+            samples: frame.samples,
         })
         .collect()
 }
-/// Report the learned video signalling. An absent SSRC is not readiness, even
-/// when a sink-wants bitrate arrived first.
+#[cfg(test)]
 fn video_state(video: Option<pc_voice::VideoState>) -> VoiceVideoState {
     video.map_or_default(|v| VoiceVideoState {
-        ready: true,
+        ready: false,
         ssrc: Some(v.ssrc),
         sink_wants: v.sink_wants,
     })
@@ -168,12 +169,17 @@ impl VoiceCoordinator {
         s.server = None;
         s.connecting = false;
         s.users.clear();
-        s.video = None;
-        s.video_transport = None;
-        s.video_receive = None;
+        #[cfg(test)]
+        {
+            s.video = None;
+            s.video_transport = None;
+            s.video_receive = None;
+        }
         s.region = None;
         // A new call starts with no screen share, whatever the last one was doing.
         s.streaming = false;
+        s.camera_announced = None;
+        s.screen = screen::ScreenSessions::default();
         s.error = None;
     }
     pub(crate) fn reset(&self) {
@@ -185,9 +191,12 @@ impl VoiceCoordinator {
             Self::clear(&mut state);
         }
     }
+    #[cfg(test)]
     fn join(self: &Arc<Self>, guild: Option<u64>, channel: u64, user: u64) {
-        let mut s = self.state.lock().unwrap();
-        Self::clear(&mut s);
+        self.join_locked(&mut self.state.lock().unwrap(), guild, channel, user);
+    }
+    fn join_locked(self: &Arc<Self>, s: &mut State, guild: Option<u64>, channel: u64, user: u64) {
+        Self::clear(s);
         s.target = Some((guild, channel, user));
         let generation = s.generation;
         let owner = Arc::downgrade(self);
@@ -212,14 +221,37 @@ impl VoiceCoordinator {
         let Some((guild, channel, user)) = s.target else {
             return;
         };
-        if kind == "VOICE_STATE_UPDATE"
-            && id(d, "guild_id") == guild
-            && id(d, "user_id") == Some(user)
-            && id(d, "channel_id") != Some(channel)
-            && (s.session.is_some() || s.connecting || s.runtime.is_some())
+        if matches!(
+            kind,
+            "STREAM_CREATE" | "STREAM_SERVER_UPDATE" | "STREAM_DELETE"
+        ) {
+            self.screen_event(&mut s, kind, d, connect);
+            return;
+        }
+        let has_session = s.session.is_some() || s.connecting || s.runtime.is_some();
+        if kind == "CALL_DELETE"
+            && guild.is_none()
+            && id(d, "channel_id") == Some(channel)
+            && has_session
         {
             Self::clear(&mut s);
             return;
+        }
+        if kind == "VOICE_STATE_UPDATE"
+            && id(d, "guild_id") == guild
+            && id(d, "user_id") == Some(user)
+            && has_session
+        {
+            let new_session = d["session_id"].as_str().filter(|value| !value.is_empty());
+            let replaced_session = (s.connecting || s.runtime.is_some())
+                && s.session
+                    .as_ref()
+                    .zip(new_session)
+                    .is_some_and(|(active, new)| active.expose() != new);
+            if id(d, "channel_id") != Some(channel) || replaced_session {
+                Self::clear(&mut s);
+                return;
+            }
         }
         if kind == "SPEAKING" {
             learn_ssrc(&mut s, guild, channel, d);
@@ -231,6 +263,9 @@ impl VoiceCoordinator {
             && id(d, "channel_id") != Some(channel)
         {
             s.users.retain(|_, mapped| *mapped != other);
+            if s.screen.watching(other) {
+                self.stop_screen_locked(&mut s, false, None);
+            }
         }
         if s.connecting || s.runtime.is_some() || s.error.is_some() {
             return;
@@ -249,7 +284,10 @@ impl VoiceCoordinator {
                     s.session = Some(pc_voice::Secret::new(session));
                 }
             }
-            "VOICE_SERVER_UPDATE" if id(d, "guild_id") == guild => {
+            "VOICE_SERVER_UPDATE"
+                if id(d, "guild_id") == guild
+                    && (guild.is_some() || id(d, "channel_id") == Some(channel)) =>
+            {
                 if let (Some(endpoint), Some(token)) = (
                     d.get("endpoint")
                         .and_then(|v| v.as_str())
@@ -275,7 +313,7 @@ impl VoiceCoordinator {
             task.abort();
         }
         let generation = s.generation;
-        let owner = Arc::clone(self);
+        let coordinator = Arc::downgrade(self);
         s.task = Some(rt().spawn(async move {
             let result = tokio::time::timeout(
                 std::time::Duration::from_secs(20),
@@ -290,22 +328,52 @@ impl VoiceCoordinator {
                 }),
             )
             .await;
-            let mut s = owner.state.lock().unwrap();
-            if s.generation != generation {
-                if let Ok(Ok(mut runtime)) = result {
-                    runtime.shutdown();
+            let mut status = {
+                let Some(owner) = coordinator.upgrade() else {
+                    return;
+                };
+                let mut s = owner.state.lock().unwrap();
+                if s.generation != generation {
+                    return;
                 }
-                return;
+                s.connecting = false;
+                let Ok(Ok(mut runtime)) = result else {
+                    s.error = Some("Voice connection failed".into());
+                    return;
+                };
+                runtime.mute(s.muted || s.deafened);
+                let status = runtime.subscribe_status();
+                s.runtime = Some(runtime);
+                status
+            };
+            while !matches!(
+                *status.borrow_and_update(),
+                Status::Disconnected | Status::Failed
+            ) {
+                if status.changed().await.is_err() {
+                    return;
+                }
             }
-            s.connecting = false;
-            match result {
-                Ok(Ok(mut runtime)) => {
-                    runtime.mute(s.muted || s.deafened);
-                    s.runtime = Some(runtime);
-                }
-                _ => s.error = Some("Voice connection failed".into()),
+            let Some(owner) = coordinator.upgrade() else {
+                return;
+            };
+            let mut s = owner.state.lock().unwrap();
+            if s.generation == generation {
+                owner.stop_screen_locked(&mut s, true, None);
+                owner.stop_screen_locked(&mut s, false, None);
             }
         }));
+    }
+    pub(super) fn microphone_states(&self, guild: u64, channel: u64) -> HashMap<u64, bool> {
+        let state = self.state.lock().unwrap();
+        if let Some((active_guild, active_channel, _)) = state.target
+            && active_guild.unwrap_or(0) == guild
+            && active_channel == channel
+            && let Some(runtime) = &state.runtime
+        {
+            return runtime.microphone_states();
+        }
+        HashMap::new()
     }
     fn snapshot(&self) -> VoiceSnapshot {
         let s = self.state.lock().unwrap();
@@ -334,7 +402,24 @@ impl VoiceCoordinator {
             muted: s.muted,
             deafened: s.deafened,
             region: s.region.clone(),
-            video: video_state(s.video),
+            screen: s.screen.snapshot(s.error.is_none() && s.voice_ready()),
+            video: if let Some(runtime) = &s.runtime {
+                let (ssrc, ready) = runtime.camera_status();
+                VoiceVideoState {
+                    ready,
+                    ssrc,
+                    sink_wants: None,
+                }
+            } else {
+                #[cfg(test)]
+                {
+                    video_state(s.video)
+                }
+                #[cfg(not(test))]
+                {
+                    VoiceVideoState::default()
+                }
+            },
             error: s.error.clone().or_else(|| {
                 s.runtime.as_ref().and_then(|r| {
                     if matches!(
@@ -368,6 +453,7 @@ fn command(
         self_mute: muted,
         self_deaf: deafened,
         self_stream,
+        ..pc_gateway::VoiceCommand::default()
     }
 }
 /// Resolve the call a channel id names: the guild it belongs to, or `None` for a
@@ -417,11 +503,16 @@ impl PaneClient {
         {
             return Err(invalid("Gateway is not ready"));
         }
-        let state = self.voice.snapshot();
-        let mut batch = Vec::with_capacity(2);
+        let permit = session
+            .voice_commands
+            .try_reserve()
+            .map_err(|_| invalid("Voice command queue unavailable"))?;
+        let mut state = self.voice.state.lock().unwrap();
+        let mut batch: Vec<_> = state.screen.stops().collect();
         // A call is active when it names a channel; a direct-message call has no guild.
-        let previous = state.channel.map(|active| (state.guild, active));
-        if let Some((old_guild, _)) = previous.filter(|(old_guild, _)| *old_guild != guild) {
+        if let Some((old_guild, _, _)) =
+            state.target.filter(|(old_guild, _, _)| *old_guild != guild)
+        {
             batch.push(command(old_guild, None, state.muted, state.deafened, false));
         }
         // A call starts with no screen share, whatever the previous one was doing.
@@ -432,48 +523,44 @@ impl PaneClient {
             state.deafened,
             false,
         ));
-        let permit = session
-            .voice_commands
-            .try_reserve()
-            .map_err(|_| invalid("Voice command queue unavailable"))?;
-        self.voice.join(guild, channel, user);
+        self.voice.join_locked(&mut state, guild, channel, user);
         permit.send(batch);
         Ok(())
     }
     pub async fn leave_voice(&self) -> Result<(), CoreError> {
         let (sender, generation) = {
             let lifecycle = self.lifecycle.lock().unwrap();
+            let mut state = self.voice.state.lock().unwrap();
+            self.voice.stop_screen_locked(&mut state, true, None);
+            self.voice.stop_screen_locked(&mut state, false, None);
             (
                 lifecycle.session.as_ref().map(|s| s.voice_commands.clone()),
-                self.voice.snapshot().generation,
+                state.generation,
             )
         };
         let Some(sender) = sender else {
             self.voice.reset_if_generation(generation);
             return Ok(());
         };
-        let permit = sender
-            .reserve()
-            .await
-            .map_err(|_| invalid("Voice command queue unavailable"))?;
+        let permit = sender.reserve().await;
         let lifecycle = self.lifecycle.lock().unwrap();
-        let snapshot = self.voice.snapshot();
+        let mut state = self.voice.state.lock().unwrap();
         // A join may have replaced this call while queue capacity was awaited.
-        if snapshot.generation != generation {
+        if state.generation != generation {
             return Ok(());
         }
-        if let (Some(session), Some(_)) = (&lifecycle.session, snapshot.channel)
+        if let (Some(session), Some((guild, _, _))) = (&lifecycle.session, state.target)
             && session.voice_commands.same_channel(&sender)
         {
-            permit.send(vec![command(
-                snapshot.guild,
-                None,
-                snapshot.muted,
-                snapshot.deafened,
-                false,
-            )]);
+            let mut batch: Vec<_> = state.screen.stops().collect();
+            batch.push(command(guild, None, state.muted, state.deafened, false));
+            VoiceCoordinator::clear(&mut state);
+            permit
+                .map_err(|_| invalid("Voice command queue unavailable"))?
+                .send(batch);
+        } else {
+            VoiceCoordinator::clear(&mut state);
         }
-        self.voice.reset_if_generation(generation);
         Ok(())
     }
     pub fn set_voice_controls(&self, muted: bool, deafened: bool) -> Result<(), CoreError> {
@@ -486,13 +573,16 @@ impl PaneClient {
         if let Some((guild, channel, _)) = s.target {
             session
                 .voice_commands
-                .try_send(vec![command(
-                    guild,
-                    Some(channel),
-                    muted,
-                    deafened,
-                    s.streaming,
-                )])
+                .try_send(vec![pc_gateway::VoiceCommand {
+                    self_video: s.camera_announced,
+                    ..command(
+                        guild,
+                        Some(channel),
+                        muted,
+                        deafened,
+                        s.streaming || s.screen.advertised(),
+                    )
+                }])
                 .map_err(|_| invalid("Voice command queue unavailable"))?;
         }
         if s.deafened
@@ -500,6 +590,10 @@ impl PaneClient {
             && let Some(runtime) = &mut s.runtime
         {
             while runtime.try_receive_pcm().is_some() {}
+            while runtime.try_receive_pcm_per_user().is_some() {}
+        }
+        if s.deafened != deafened {
+            s.screen.set_pcm_enabled(!deafened);
         }
         s.muted = muted;
         s.deafened = deafened;
@@ -521,18 +615,123 @@ impl PaneClient {
         if let Some((guild, channel, _)) = s.target {
             session
                 .voice_commands
-                .try_send(vec![command(
-                    guild,
-                    Some(channel),
-                    s.muted,
-                    s.deafened,
-                    self_stream,
-                )])
+                .try_send(vec![pc_gateway::VoiceCommand {
+                    self_video: s.camera_announced,
+                    ..command(
+                        guild,
+                        Some(channel),
+                        s.muted,
+                        s.deafened,
+                        self_stream || s.screen.advertised(),
+                    )
+                }])
                 .map_err(|_| invalid("Voice command queue unavailable"))?;
         }
         s.streaming = self_stream;
         Ok(())
     }
+    pub fn start_voice_screen(
+        &self,
+        generation: u64,
+        watch_user: Option<u64>,
+    ) -> Result<(), CoreError> {
+        let lifecycle = self.lifecycle.lock().unwrap();
+        let session = lifecycle
+            .session
+            .as_ref()
+            .ok_or_else(|| invalid("Gateway is not running"))?;
+        if !self
+            .gateway_ready
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return Err(invalid("Gateway is not ready"));
+        }
+        self.voice.begin_screen(
+            generation,
+            watch_user,
+            &session.voice_commands,
+            &self.account,
+        )
+    }
+
+    pub fn stop_voice_screen(&self, generation: u64, watching: bool) -> Result<(), CoreError> {
+        let mut s = self.voice.state.lock().unwrap();
+        if generation != s.generation {
+            return Ok(());
+        }
+        self.voice.stop_screen_locked(&mut s, !watching, None);
+        Ok(())
+    }
+
+    pub fn submit_voice_screen_frame(
+        &self,
+        generation: u64,
+        frame: Vec<u8>,
+    ) -> Result<u32, CoreError> {
+        let mut s = self.voice.state.lock().unwrap();
+        if generation != s.generation || s.error.is_some() {
+            return Err(invalid("Voice session is inactive"));
+        }
+        if !s.voice_ready() {
+            return Ok(0);
+        }
+        s.screen.send(&frame)
+    }
+
+    pub fn receive_voice_screen_frames(&self, generation: u64) -> Vec<VoiceVideoFrame> {
+        let mut s = self.voice.state.lock().unwrap();
+        if generation != s.generation || !s.voice_ready() {
+            return Vec::new();
+        }
+        s.screen
+            .drain()
+            .into_iter()
+            .map(|frame| VoiceVideoFrame {
+                generation,
+                user_id: frame.user,
+                timestamp: frame.timestamp,
+                data: frame.data,
+            })
+            .collect()
+    }
+
+    /// Submit one 20 ms frame of 48 kHz interleaved stereo system audio.
+    pub fn submit_voice_screen_pcm(
+        &self,
+        generation: u64,
+        publish_serial: u64,
+        audio_epoch: u64,
+        samples: Vec<i16>,
+    ) -> Result<(), CoreError> {
+        if samples.len() != pc_voice::runtime::PCM_SAMPLES_PER_FRAME {
+            return Err(invalid("Expected 1920 interleaved PCM samples"));
+        }
+        let s = self
+            .voice
+            .state
+            .try_lock()
+            .map_err(|_| invalid("Voice session is busy"))?;
+        if generation != s.generation || s.error.is_some() {
+            return Err(invalid("Voice session is inactive"));
+        }
+        if !s.voice_ready() {
+            return Err(invalid("Voice session is not ready"));
+        }
+        s.screen.send_pcm(publish_serial, audio_epoch, &samples)
+    }
+
+    /// Poll the current stream owner's audio. Returns up to four 20 ms frames
+    /// of interleaved stereo PCM at 48 kHz, or an empty buffer if unavailable.
+    pub fn receive_voice_screen_pcm(&self, generation: u64, watch_serial: u64) -> Vec<i16> {
+        let Ok(mut s) = self.voice.state.try_lock() else {
+            return Vec::new();
+        };
+        if generation != s.generation || s.deafened || s.error.is_some() || !s.voice_ready() {
+            return Vec::new();
+        }
+        s.screen.receive_pcm(watch_serial)
+    }
+
     pub fn voice_snapshot(&self) -> VoiceSnapshot {
         self.voice.snapshot()
     }
@@ -550,31 +749,86 @@ impl PaneClient {
             .send_pcm(&samples)
             .map_err(|_| invalid("Voice audio queue unavailable"))
     }
-    /// Packetize, encrypt and send one encoded video frame. Returns the number of
-    /// packets sent. The live runtime attaches no video socket or transport key,
-    /// so this reports that the video transport is not ready until one is wired in.
+    /// Announce the camera on the voice WebSocket, scoped to this call generation.
+    pub fn set_voice_camera(&self, generation: u64, enabled: bool) -> Result<(), CoreError> {
+        let lifecycle = self.lifecycle.lock().unwrap();
+        let mut s = self.voice.state.lock().unwrap();
+        let target = s
+            .target
+            .filter(|_| generation == s.generation && s.error.is_none());
+        let Some((guild, channel, _)) = target else {
+            return if enabled {
+                Err(invalid("Voice session is inactive"))
+            } else {
+                Ok(())
+            };
+        };
+        let session = lifecycle
+            .session
+            .as_ref()
+            .ok_or_else(|| invalid("Gateway is not running"))?;
+        let permit = session.voice_commands.try_reserve();
+        if enabled && permit.is_err() {
+            return Err(invalid("Voice command queue unavailable"));
+        }
+        let announced = s
+            .runtime
+            .as_ref()
+            .is_some_and(|runtime| runtime.set_camera(enabled));
+        if enabled && !announced {
+            return Err(invalid("Camera signalling is not ready"));
+        }
+        s.camera_announced = Some(enabled);
+        if let Ok(permit) = permit {
+            permit.send(vec![pc_gateway::VoiceCommand {
+                self_video: s.camera_announced,
+                ..command(
+                    guild,
+                    Some(channel),
+                    s.muted,
+                    s.deafened,
+                    s.streaming || s.screen.advertised(),
+                )
+            }]);
+        }
+        Ok(())
+    }
+
+    /// Encrypt one H.264 access unit with DAVE and send its RTP packets.
     pub async fn submit_voice_video_frame(
         &self,
         generation: u64,
         frame: Vec<u8>,
     ) -> Result<u32, CoreError> {
-        let transport = {
-            let s = self.voice.state.lock().unwrap();
-            if generation != s.generation || s.target.is_none() {
+        #[cfg(test)]
+        let transport;
+        {
+            let mut s = self.voice.state.lock().unwrap();
+            if generation != s.generation || s.target.is_none() || s.error.is_some() {
                 return Err(invalid("Voice session is inactive"));
             }
-            let video = s
-                .video
-                .ok_or_else(|| invalid("Video signalling is not ready"))?;
-            if !video.is_sendable() {
-                return Err(invalid("Video signalling is not ready"));
+            if let Some(runtime) = &mut s.runtime {
+                return runtime
+                    .send_camera(&frame)
+                    .map_err(|error| invalid(&format!("Video frame was not sent: {error}")));
             }
-            s.video_transport
-                .clone()
-                .ok_or_else(|| invalid("Video transport is not ready"))?
-        };
-        let mut transport = transport.lock().await;
+            #[cfg(test)]
+            {
+                if !s.video.is_some_and(|video| video.is_sendable()) {
+                    return Err(invalid("Video signalling is not ready"));
+                }
+                transport = s
+                    .video_transport
+                    .clone()
+                    .ok_or_else(|| invalid("Video transport is not ready"))?;
+            }
+            #[cfg(not(test))]
+            return Err(invalid("Video transport is not ready"));
+        }
+        #[cfg(test)]
         transport
+            .lock()
+            .await
             .send(&frame)
             .await
             .map(|count| count as u32)
@@ -615,11 +869,7 @@ impl PaneClient {
         loop {
             {
                 let mut s = self.voice.state.lock().unwrap();
-                if generation != s.generation
-                    || s.target.is_none()
-                    || s.error.is_some()
-                    || s.deafened
-                {
+                if generation != s.generation || s.target.is_none() || s.error.is_some() {
                     return Vec::new();
                 }
                 if s.runtime.as_ref().is_some_and(|r| {
@@ -630,49 +880,50 @@ impl PaneClient {
                 }) {
                     return Vec::new();
                 }
+                let deafened = s.deafened;
                 let frames = s
                     .runtime
                     .as_mut()
                     .and_then(|r| r.try_receive_pcm_per_user());
                 if let Some(frames) = frames {
-                    let mapped = map_user_frames(generation, &s.users, frames);
-                    if !mapped.is_empty() {
-                        return mapped;
+                    if !deafened {
+                        return map_user_frames(generation, frames);
                     }
+                    continue;
                 }
             }
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
     }
-    /// Encoded video frames received since the last call, drained without
-    /// blocking. Empty when the call cannot deliver video, matching the
-    /// conditions under which `receive_voice_pcm_per_user` returns an empty
-    /// list, and empty while no video receiver is attached. Frames whose SSRC
-    /// has no known user are dropped, as on the audio path.
+    /// Drain DAVE-authenticated camera frames for the active call.
     pub fn receive_voice_video_frames(&self, generation: u64) -> Vec<VoiceVideoFrame> {
         let mut s = self.voice.state.lock().unwrap();
         if generation != s.generation || s.target.is_none() || s.error.is_some() {
             return Vec::new();
         }
-        if s.runtime.as_ref().is_some_and(|r| {
-            matches!(
-                r.status(),
-                pc_voice::runtime::Status::Disconnected | pc_voice::runtime::Status::Failed
-            )
-        }) {
-            return Vec::new();
+        if let Some(runtime) = &mut s.runtime {
+            return runtime
+                .drain_camera()
+                .into_iter()
+                .map(|frame| VoiceVideoFrame {
+                    generation,
+                    user_id: frame.user,
+                    timestamp: frame.timestamp,
+                    data: frame.data,
+                })
+                .collect();
         }
-        let frames = match s.video_receive.as_mut() {
-            Some(receiver) => receiver.drain(),
-            None => return Vec::new(),
-        };
-        frames
+        #[cfg(not(test))]
+        return Vec::new();
+        #[cfg(test)]
+        s.video_receive
+            .as_mut()
+            .map_or_else(Vec::new, VideoReceiver::drain)
             .into_iter()
             .filter_map(|frame| {
-                let user_id = *s.users.get(&frame.ssrc)?;
                 Some(VoiceVideoFrame {
                     generation,
-                    user_id,
+                    user_id: *s.users.get(&frame.ssrc)?,
                     timestamp: frame.timestamp,
                     data: frame.data,
                 })
@@ -686,7 +937,7 @@ mod tests {
     use super::*;
     use serde_json::json;
     /// A client with a running session, one guild voice channel and one direct message.
-    fn client_with_session() -> (
+    pub(super) fn client_with_session() -> (
         Arc<PaneClient>,
         tokio::sync::mpsc::Receiver<Vec<pc_gateway::VoiceCommand>>,
     ) {
@@ -728,7 +979,9 @@ mod tests {
             stop,
             task: rt().spawn(async {}),
             voice_commands,
-            presence_commands: pc_gateway::presence_commands().0,
+            presence_commands: crate::presence::SessionPresence::new(
+                pc_gateway::presence_commands().0,
+            ),
             member_requests: pc_gateway::member_requests().0,
         });
         (client, commands)
@@ -810,6 +1063,16 @@ mod tests {
             false,
         );
         assert!(c.state.lock().unwrap().session.is_some());
+        for channel in [json!("44"), json!(null)] {
+            c.dispatch_inner(
+                "VOICE_SERVER_UPDATE",
+                &json!({
+                    "channel_id": channel, "endpoint": "other.example", "token": "wrong"
+                }),
+                false,
+            );
+            assert!(c.state.lock().unwrap().server.is_none());
+        }
         c.dispatch_inner(
             "VOICE_SERVER_UPDATE",
             &json!({"guild_id":null,"channel_id":"2","endpoint":"invalid.example","token":"secret"}),
@@ -1111,21 +1374,14 @@ mod tests {
         c.reset();
     }
     #[test]
-    fn frames_for_unmapped_ssrcs_are_dropped() {
-        let mut users = HashMap::new();
-        users.insert(77, 30);
-        let frames = vec![
-            ReceivedUserPcm {
-                ssrc: 77,
-                samples: vec![1, 2],
-            },
-            ReceivedUserPcm {
-                ssrc: 78,
-                samples: vec![3, 4],
-            },
-        ];
+    fn frames_keep_the_identity_from_the_voice_connection() {
+        let frames = vec![ReceivedUserPcm {
+            user_id: 30,
+            ssrc: 77,
+            samples: vec![1, 2],
+        }];
         assert_eq!(
-            map_user_frames(9, &users, frames),
+            map_user_frames(9, frames),
             vec![VoiceUserPcmFrame {
                 generation: 9,
                 user_id: 30,
@@ -1134,7 +1390,7 @@ mod tests {
         );
     }
     #[test]
-    fn stale_generation_returns_no_per_user_frames() {
+    fn per_user_receive_survives_deafen_until_the_call_generation_ends() {
         rt().block_on(async {
             let client = PaneClient::new(
                 crate::ClientConfig {
@@ -1152,11 +1408,25 @@ mod tests {
                     .await
                     .is_empty()
             );
+            client.voice.state.lock().unwrap().deafened = true;
+            let receiving = client.receive_voice_pcm_per_user(generation);
+            tokio::pin!(receiving);
+            assert!(
+                tokio::time::timeout(std::time::Duration::from_millis(25), &mut receiving)
+                    .await
+                    .is_err()
+            );
             client.voice.reset();
+            assert!(
+                tokio::time::timeout(std::time::Duration::from_secs(1), receiving)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
         });
     }
     #[test]
-    fn video_state_reports_readiness_only_once_the_ssrc_is_known() {
+    fn video_assignment_alone_does_not_make_the_media_transport_ready() {
         assert_eq!(video_state(None), VoiceVideoState::default());
         assert_eq!(
             video_state(Some(pc_voice::VideoState {
@@ -1166,7 +1436,7 @@ mod tests {
                 sink_wants: Some(2500),
             })),
             VoiceVideoState {
-                ready: true,
+                ready: false,
                 ssrc: Some(77),
                 sink_wants: Some(2500),
             }
@@ -1274,6 +1544,8 @@ mod tests {
                     stream,
                 })));
             }
+            // The packetizer fixture has transport encryption only.
+            assert!(!client.voice_snapshot().video.ready);
             assert_eq!(
                 client
                     .submit_voice_video_frame(generation, vec![0x65; 40])

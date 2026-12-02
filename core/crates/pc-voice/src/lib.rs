@@ -2,6 +2,7 @@
 use std::fmt;
 
 pub mod aead;
+mod camera;
 pub mod control;
 pub mod driver;
 pub mod feedback;

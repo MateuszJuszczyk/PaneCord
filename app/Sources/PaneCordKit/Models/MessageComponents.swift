@@ -266,18 +266,18 @@ public struct MessageComponents: Equatable, Sendable {
 
     /// One control from a projected node, or nil for a node that is not a button or a
     /// select, or one that carries nothing to press.
-    private static func control(_ node: MessageComponent) -> MessageControl? {
+    static func control(_ node: MessageComponent) -> MessageControl? {
         switch node.kind {
         case 2:
             guard let style = MessageButton.Style(rawValue: node.style) else { return nil }
             let label = node.label ?? ""
             guard !label.isEmpty || node.emoji != nil else { return nil }
             if style == .link {
-                guard let url = node.url, url.scheme != nil else { return nil }
+                guard node.customID == nil, let url = node.url, url.scheme != nil else { return nil }
                 return .button(MessageButton(style: style, label: label, emoji: node.emoji,
                                              disabled: node.disabled, url: url))
             }
-            guard let customID = node.customID else { return nil }
+            guard node.url == nil, let customID = node.customID, !customID.isEmpty else { return nil }
             return .button(MessageButton(style: style, label: label, emoji: node.emoji,
                                          disabled: node.disabled, customID: customID))
         case 3, 5, 6, 7, 8:
@@ -328,7 +328,7 @@ public struct MessageSelectOptions: Equatable, Sendable {
 
 /// One press or pick on a message's component, as `POST /interactions` expects it.
 public struct ComponentInteraction: Equatable, Sendable {
-    /// The bot's application id, which is the id of the user that authored the message.
+    /// The Discord application that owns the interactive message.
     public var applicationID: Snowflake
     public var channel: Snowflake
     public var guild: Snowflake?
@@ -349,8 +349,8 @@ public struct ComponentInteraction: Equatable, Sendable {
 
     /// The interaction a press on `message` posts, or nil when the message cannot carry one.
     public init?(message: Message, customID: String, values: [String] = [], componentType: Int = 2) {
-        guard message.author.id != 0, message.channelID != 0, message.id != 0, !customID.isEmpty else { return nil }
-        self.init(applicationID: message.author.id, channel: message.channelID, guild: message.guildID,
+        guard let applicationID = message.interactionApplicationID, applicationID != 0, message.channelID != 0, message.id != 0, !customID.isEmpty else { return nil }
+        self.init(applicationID: applicationID, channel: message.channelID, guild: message.guildID,
                   message: message.id, customID: customID, values: values, componentType: componentType)
     }
 }

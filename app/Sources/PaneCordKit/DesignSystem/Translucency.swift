@@ -16,6 +16,16 @@ import SwiftUI
 enum SurfaceLevel {
     case sidebar, panel, content
 
+    func themeColor(in palette: ThemePalette?, scheme: ColorScheme) -> Color? {
+        let rgb: UInt32?
+        switch self {
+        case .sidebar: rgb = palette?.sidebar
+        case .panel: rgb = palette?.raised
+        case .content: rgb = palette?.chat
+        }
+        return ThemePalette.surface(rgb, for: scheme)
+    }
+
     func veilOpacity(reduceTransparency: Bool, contrast: ColorSchemeContrast, scheme: ColorScheme, background: BackgroundStyle = .system) -> Double {
         if reduceTransparency || background == .opaque { return 1 }
         let increased = contrast == .increased
@@ -27,19 +37,24 @@ enum SurfaceLevel {
     }
 }
 
-/// Neutral veil drawn over the window material for a column. Uses the system text
-/// background so it is white in light mode and near-black in dark mode, with no extra palette.
+/// A reading surface over the window material, with native system colors by default.
 struct SurfaceVeil: View {
     var level: SurfaceLevel
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.colorScheme) private var scheme
     @Environment(\.backgroundStylePreference) private var backgroundStyle
+    @Environment(\.communityThemePalette) private var palette
 
     var body: some View {
         let opacity = level.veilOpacity(reduceTransparency: reduceTransparency, contrast: contrast, scheme: scheme, background: backgroundStyle)
+        let themeColor = level.themeColor(in: palette, scheme: scheme)
+        // Give the palette a visible tint even in the sidebar while keeping the glass
+        // and the difference in translucency between the columns.
+        let fill = themeColor?.opacity(0.66 + 0.34 * opacity)
+            ?? Color(nsColor: level == .content ? .textBackgroundColor : .windowBackgroundColor).opacity(opacity)
         Rectangle()
-            .fill(Color(nsColor: level == .content ? .textBackgroundColor : .windowBackgroundColor).opacity(opacity))
+            .fill(fill)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }

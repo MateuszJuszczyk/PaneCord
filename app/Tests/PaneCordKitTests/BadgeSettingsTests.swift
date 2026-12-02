@@ -18,11 +18,11 @@ import Testing
         #expect(settings.isHidden(12))
     }
 
-    @Test func showingABadgeOnlyClearsTheHiddenSet() {
+    @Test func showingABadgeAppendsItToTheVisibleOrder() {
         var settings = BadgeSettings(order: [18], hidden: [12])
         settings.setHidden(12, false)
         #expect(settings.hidden.isEmpty)
-        #expect(settings.order == [18], "showing does not guess a position")
+        #expect(settings.order == [18, 12])
     }
 
     @Test func hidingTwiceDoesNotDuplicateTheEntry() {
@@ -84,7 +84,27 @@ import Testing
         #expect(saved)
         #expect(model.badgeSettings.hidden == [2])
         let catalog = await model.loadUserBadges(nil)
-        #expect(catalog.map(\.badgeID) == [1], "a hidden badge leaves the catalog")
+        #expect(catalog.first { $0.id == 2 }?.hidden == true)
+        #expect(UserBadge.profileBadges(catalog).map(\.id) == [1])
+    }
+
+    @Test func openingSettingsPreservesPreviouslyHiddenBadges() async throws {
+        let service = MockDiscordClient()
+        _ = try await service.saveBadgeSettings(BadgeSettings(order: [1], hidden: [2]))
+        await service.setFailBadgeSettings(true)
+        let model = await self.model(service)
+        await model.loadBadgeSettings()
+        #expect(model.badgeSettingsError == nil)
+        #expect(model.badgeSettings == BadgeSettings(order: [1], hidden: [2]))
+        #expect(model.editableBadges?.last?.hidden == true)
+        #expect(await model.loadUserBadges(0).isEmpty)
+    }
+
+    @Test func cardShowsFirstSixVisibleEarnedBadges() {
+        var catalog = (1...9).map { UserBadge(badgeID: UInt32($0), owned: true) }
+        catalog[0].hidden = true
+        catalog[1].owned = false
+        #expect(UserBadge.profileBadges(catalog).map(\.id) == [3, 4, 5, 6, 7, 8])
     }
 
     @Test func movingABadgeWritesTheNewOrder() async throws {

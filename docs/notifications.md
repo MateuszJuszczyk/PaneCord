@@ -1,10 +1,14 @@
 # Notifications
 
-A candidate notification is gated before anything is posted. `NotificationGate` is pure: it takes the account's presence, the five preferences and the kind of message, and returns a `NotificationDecision` with `delivers` and `playsSound`. A suppressed candidate never plays a sound.
+For each incoming message from another account, the core checks the guild and channel settings already held in its account cache. READY, gateway settings updates and confirmed settings writes feed that cache. The candidate carries one desktop eligibility flag to `AppSession`. Delivery makes no HTTP request.
 
-The kind is derived from the event, not from the caller: a direct message that also mentions the account counts as a direct message, a guild message that mentions the account counts as a mention, and everything else is a guild message. The kind's switch decides first, then Do Not Disturb suppresses everything the `notifyWhileDoNotDisturb` override does not re-enable.
+- **Message level.** PaneCord uses the channel's explicit level first. A missing or inherited level falls back to the channel's confirmed parent category, then to the guild. A category must be the channel's direct parent in the same guild. A thread's containing channel does not qualify as a category. If the effective level is unknown, the local switches decide. [Discord notification overrides](https://support.discord.com/hc/en-us/articles/218892547--Mobile-Notifications-Settings-101)
+- **Mute.** An active channel or category mute silences desktop candidates. An active guild mute permits only an unsuppressed broadcast mention (`@everyone` or `@here`), subject to the message level. A timed mute ends at its server deadline. [Discord notification settings](https://support.discord.com/hc/en-us/articles/215253258-Notifications-Settings-101) · [Discord category mutes](https://support.discord.com/hc/en-us/articles/115001580171-Channel-Categories-101)
+- **Mentions.** A role ping requires a match between the message's `mention_roles` and the account's known roles in that guild. Suppress Roles and Suppress Everyone silence their respective pings when enabled on the guild, category or channel. A direct mention or another unsuppressed ping in the same message still counts. The inbox records confirmed mentions independently of desktop eligibility. [Discord mention settings](https://support.discord.com/hc/en-us/articles/218892547--Mobile-Notifications-Settings-101)
 
-`NotificationDelivery` applies the gate in front of the session-owned notification center. It also suppresses the channel the user is reading while the app is active, so a banner that never appears stays silent too. The master desktop switch is applied on top of the gate, not instead of it.
+`AppModel.handleNotification` records guild mentions in the inbox before desktop delivery. `NotificationDelivery` checks the eligibility flag, then applies the local kind, presence, master and foreground switches. A direct message uses the local DM switch even when it also mentions the account. The sound switch controls the single Ping played by the app.
+
+Loaded server history uses the same recipient-role matching as live messages. It backfills personal mentions, broadcasts and matching role pings as read. For older messages the match reflects the roles available in the current account cache. DMs keep their own sidebar unread state.
 
 ## Preferences
 
@@ -18,7 +22,7 @@ The kind is derived from the event, not from the caller: a direct message that a
 
 ## Not covered
 
-- Nothing was verified against a live account, and no notification was ever delivered or heard: the gate, the counting and the label are covered by pure tests only.
+- Automated checks cover the settings projection, delivery decisions, sound requests and action routing. Native banners and audible playback have not been verified against a live account.
 - The dock badge was never seen on screen, because screen capture is unavailable in this environment.
 - The badge counts pings, not unread messages, so a guild with unread chatter and no mentions adds nothing to it.
 - A guild's contribution comes from the channels the client has loaded, so a guild whose channels were never fetched contributes nothing.

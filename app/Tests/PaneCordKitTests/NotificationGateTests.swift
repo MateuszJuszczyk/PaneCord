@@ -201,6 +201,18 @@ struct NotificationDeliveryWiringTests {
         #expect(recorder.postedGuild == [7])
     }
 
+    @Test func serverSuppressionStopsDesktopPostsAndSoundForLocallyEnabledCandidates() {
+        let recorder = Recorder()
+        let service = delivery(recorder)
+        let preferences = NotificationPreferences(notifyOnGuildMessage: true)
+        for mentionsMe in [false, true] {
+            var event = candidate(mentionsMe: mentionsMe)
+            event.desktopEligible = false
+            #expect(service.deliver(event, selectedChannel: nil, presence: .online, preferences: preferences) == .suppressed)
+        }
+        #expect(recorder.posted.isEmpty && recorder.postedGuild.isEmpty && recorder.sounds == 0)
+    }
+
     @Test func aSilentPreferencePostsWithoutPlayingASound() {
         let recorder = Recorder()
         delivery(recorder).deliver(

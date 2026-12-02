@@ -31,15 +31,25 @@ final class VoiceSampleQueue: @unchecked Sendable {
         }
     }
 
-    func read(left: UnsafeMutablePointer<Float>, right: UnsafeMutablePointer<Float>, frames: Int) {
+    func read(left: UnsafeMutablePointer<Float>, right: UnsafeMutablePointer<Float>,
+              frames: Int, addingToOutput: Bool = false) {
         lock.lock(); defer { lock.unlock() }
-        for frame in 0..<frames {
-            if count >= 2 {
-                left[frame] = Float(storage[head]) / 32768
-                right[frame] = Float(storage[(head + 1) % storage.count]) / 32768
-                head = (head + 2) % storage.count
-                count -= 2
+        let availableFrames = min(frames, count / 2)
+        for frame in 0..<availableFrames {
+            let leftSample = Float(storage[head]) / 32768
+            let rightSample = Float(storage[(head + 1) % storage.count]) / 32768
+            if addingToOutput {
+                left[frame] = min(1, max(-1, left[frame] + leftSample))
+                right[frame] = min(1, max(-1, right[frame] + rightSample))
             } else {
+                left[frame] = leftSample
+                right[frame] = rightSample
+            }
+            head = (head + 2) % storage.count
+            count -= 2
+        }
+        if !addingToOutput {
+            for frame in availableFrames..<frames {
                 left[frame] = 0
                 right[frame] = 0
             }
@@ -50,6 +60,21 @@ final class VoiceSampleQueue: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         head = 0
         count = 0
+    }
+}
+
+struct VoicePlayback: Sendable {
+    let call = VoiceSampleQueue(capacity: 48_000 * 2) // one second
+    let screen = VoiceSampleQueue(capacity: 9_600 * 2) // 200 ms
+
+    func read(left: UnsafeMutablePointer<Float>, right: UnsafeMutablePointer<Float>, frames: Int) {
+        call.read(left: left, right: right, frames: frames)
+        screen.read(left: left, right: right, frames: frames, addingToOutput: true)
+    }
+
+    func clear() {
+        call.clear()
+        screen.clear()
     }
 }
 
@@ -86,7 +111,7 @@ final class VoiceCaptureGate: @unchecked Sendable {
 /// The caller is responsible for microphone permission before starting the engine.
 public final class VoiceAudioEngine: @unchecked Sendable {
     private let engine = AVAudioEngine()
-    private let playback = VoiceSampleQueue(capacity: 48_000 * 2) // one second
+    private let playback = VoicePlayback()
     private let captureQueue = DispatchQueue(label: "PaneCord.voice.capture")
     private let stateLock = NSLock()
     private let captureGate = VoiceCaptureGate()
@@ -125,11 +150,20 @@ public final class VoiceAudioEngine: @unchecked Sendable {
     private func setDevice(_ uid: String?,
                            on unit: AudioUnit?,
                            defaultSelector: AudioObjectPropertySelector) throws {
+        guard let device = Self.deviceID(for: uid, defaultSelector: defaultSelector) else {
+            throw VoiceAudioError.deviceUnavailable
+        }
+        try setDevice(device, on: unit)
+    }
+
+    private static func deviceID(for uid: String?, defaultSelector: AudioObjectPropertySelector) -> AudioDeviceID? {
+        if let uid { return CoreAudioDevices.deviceID(forUID: uid) }
+        return CoreAudioDevices.defaultDeviceID(defaultSelector)
+    }
+
+    private func setDevice(_ id: AudioDeviceID, on unit: AudioUnit?) throws {
         guard let unit else { throw VoiceAudioError.deviceUnavailable }
-        let selected: AudioDeviceID?
-        if let uid { selected = CoreAudioDevices.deviceID(forUID: uid) }
-        else { selected = CoreAudioDevices.defaultDeviceID(defaultSelector) }
-        guard var device = selected else { throw VoiceAudioError.deviceUnavailable }
+        var device = id
         let status = AudioUnitSetProperty(unit,
                                           kAudioOutputUnitProperty_CurrentDevice,
                                           kAudioUnitScope_Global,
@@ -144,28 +178,44 @@ public final class VoiceAudioEngine: @unchecked Sendable {
 
     /// Call start and stop from the same control context.
     public func start() throws {
+        try start(captureDevice: nil)
+    }
+
+    /// Routes a local test before building its input tap, so its format matches the chosen device.
+    func startCapture(inputUID: String?) throws -> AudioDeviceID {
+        guard !engine.isRunning,
+              let device = Self.deviceID(for: inputUID, defaultSelector: kAudioHardwarePropertyDefaultInputDevice),
+              !CoreAudioDevices.streams(device, kAudioObjectPropertyScopeInput).isEmpty else {
+            throw VoiceAudioError.deviceUnavailable
+        }
+        try setDevice(device, on: engine.inputNode.audioUnit)
+        try start(captureDevice: device)
+        return device
+    }
+
+    func isCapturing(on device: AudioDeviceID) -> Bool {
+        engine.isRunning && currentInputDevice == device
+    }
+
+    private var currentInputDevice: AudioDeviceID? {
+        guard let unit = engine.inputNode.audioUnit else { return nil }
+        var current = AudioDeviceID(0)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        let status = AudioUnitGetProperty(unit, kAudioOutputUnitProperty_CurrentDevice,
+                                          kAudioUnitScope_Global, 0, &current, &size)
+        return status == noErr ? current : nil
+    }
+
+    private func start(captureDevice: AudioDeviceID?) throws {
         guard !engine.isRunning else { return }
-        captureGate.set(PushToTalkGate())
         let input = engine.inputNode
         let inputFormat = input.outputFormat(forBus: 0)
         guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0,
               let outputFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 48_000, channels: 2, interleaved: true),
-              let renderFormat = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2),
               let converter = AVAudioConverter(from: inputFormat, to: outputFormat) else {
             throw VoiceAudioError.unsupportedFormat
         }
-        let queue = playback
-        let node = AVAudioSourceNode(format: renderFormat) { _, _, frameCount, audioBufferList -> OSStatus in
-            let buffers = UnsafeMutableAudioBufferListPointer(audioBufferList)
-            guard buffers.count >= 2,
-                  let left = buffers[0].mData?.assumingMemoryBound(to: Float.self),
-                  let right = buffers[1].mData?.assumingMemoryBound(to: Float.self) else { return noErr }
-            queue.read(left: left, right: right, frames: Int(frameCount))
-            return noErr
-        }
-        source = node
-        engine.attach(node)
-        engine.connect(node, to: engine.mainMixerNode, format: renderFormat)
+        if captureDevice == nil { try attachPlayback() }
         stateLock.lock()
         generation += 1
         let currentGeneration = generation
@@ -178,12 +228,34 @@ public final class VoiceAudioEngine: @unchecked Sendable {
         }
         do {
             engine.prepare()
-            apply(VoiceDeviceSettings.load())
+            if let captureDevice {
+                guard currentInputDevice == captureDevice else { throw VoiceAudioError.deviceUnavailable }
+            } else {
+                apply(VoiceDeviceSettings.load())
+            }
             try engine.start()
         } catch {
             stop()
             throw error
         }
+    }
+
+    private func attachPlayback() throws {
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2) else {
+            throw VoiceAudioError.unsupportedFormat
+        }
+        let playback = self.playback
+        let node = AVAudioSourceNode(format: format) { _, _, frameCount, audioBufferList -> OSStatus in
+            let buffers = UnsafeMutableAudioBufferListPointer(audioBufferList)
+            guard buffers.count >= 2,
+                  let left = buffers[0].mData?.assumingMemoryBound(to: Float.self),
+                  let right = buffers[1].mData?.assumingMemoryBound(to: Float.self) else { return noErr }
+            playback.read(left: left, right: right, frames: Int(frameCount))
+            return noErr
+        }
+        source = node
+        engine.attach(node)
+        engine.connect(node, to: engine.mainMixerNode, format: format)
     }
 
     public func stop() {
@@ -193,13 +265,19 @@ public final class VoiceAudioEngine: @unchecked Sendable {
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         if let source { engine.detach(source); self.source = nil }
-        playback.clear()
+        clearPlayback()
     }
 
     public func clearPlayback() { playback.clear() }
 
     public func enqueuePlayback(_ samples: [Int16]) {
-        playback.append(samples)
+        playback.call.append(samples)
+    }
+
+    public func clearScreenPlayback() { playback.screen.clear() }
+
+    public func enqueueScreenPlayback(_ samples: [Int16]) {
+        playback.screen.append(samples)
     }
 
     private func accept(_ buffer: AVAudioPCMBuffer, generation: Int, processor: CaptureProcessor) {

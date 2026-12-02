@@ -77,6 +77,15 @@ public final class ChannelTimeline {
     public func discardUploadPayloads() {
         uploadGeneration &+= 1
         pendingUploads.removeAll()
+        var updated = messages
+        var changed = false
+        for index in updated.indices where updated[index].uploadProgress != nil {
+            updated[index].uploadProgress?.finish()
+            updated[index].uploadProgress = nil
+            updated[index].delivery = .failed
+            changed = true
+        }
+        if changed { commit(updated, change: .update) }
     }
 
     /// Context is a separate bounded window. Unrelated live arrivals cannot bridge its gap.
@@ -322,10 +331,13 @@ public final class ChannelTimeline {
         var pending = Message(id: localID, channelID: channelID, author: author, content: spoken, timestamp: now, reply: reply, nonce: nonce, delivery: .sending)
         pending.pendingUploadNames = files.map(\.filename)
         let draft = MessageDraft(content: spoken, nonce: nonce, replyTo: replyTo, files: files, silent: silent, tts: tts)
-        if let lease { pendingUploads[nonce] = RetainedUpload(draft: draft, lease: lease) }
+        if let lease {
+            pendingUploads[nonce] = RetainedUpload(draft: draft, lease: lease)
+            pending.uploadProgress = PendingUploadProgress(draft: draft)
+        }
         commit(messages + [pending], change: .append(fromMe: true))
         onEnqueued?()
-        return await deliver(draft, upload: pendingUploads[nonce])
+        return await deliver(draft, upload: pendingUploads[nonce], progress: pending.uploadProgress)
     }
 
     /// Sends one sticker. Stickers carry no content, so they bypass the draft and upload path.
@@ -359,8 +371,9 @@ public final class ChannelTimeline {
         lastError = nil
         var updated = messages
         updated[index].delivery = .sending
+        updated[index].uploadProgress = upload.map { PendingUploadProgress(draft: $0.draft) }
         commit(updated, change: .update)
-        return await deliver(upload?.draft ?? MessageDraft(content: updated[index].content, nonce: nonce, replyTo: updated[index].reply?.messageID), upload: upload)
+        return await deliver(upload?.draft ?? MessageDraft(content: updated[index].content, nonce: nonce, replyTo: updated[index].reply?.messageID), upload: upload, progress: updated[index].uploadProgress)
     }
 
     @discardableResult
@@ -641,13 +654,22 @@ public final class ChannelTimeline {
         }
         return true
     }
-    private func deliver(_ draft: MessageDraft, upload: RetainedUpload? = nil) async -> Bool {
+    private func deliver(_ draft: MessageDraft, upload: RetainedUpload?, progress: PendingUploadProgress?) async -> Bool {
         let uploadTicket = uploadGeneration
-        defer { withExtendedLifetime(upload) {} }
+        defer { progress?.finish(); withExtendedLifetime(upload) {} }
         beginSnapshot()
         defer { endSnapshot(); confirmedNonces.remove(draft.nonce) }
         do {
-            let sent = try await service.sendMessage(channel: channelID, draft: draft)
+            let sent: Message
+            if let progress {
+                let nonce = draft.nonce
+                sent = try await service.sendMessage(channel: channelID, draft: draft, progress: { [weak self, weak progress] part, attempt, sent, total in
+                    guard self?.pendingUploads[nonce] != nil else { return }
+                    progress?.update(part: part, attempt: attempt, sent: sent, total: total)
+                })
+            } else {
+                sent = try await service.sendMessage(channel: channelID, draft: draft)
+            }
             guard upload == nil || uploadTicket == uploadGeneration else { return false }
             if confirmedNonces.contains(draft.nonce) { return true }
             var updated = messages
@@ -670,7 +692,10 @@ public final class ChannelTimeline {
             guard upload == nil || uploadTicket == uploadGeneration else { return false }
             if confirmedNonces.contains(draft.nonce) { return true }
             var updated = messages
-            if let index = updated.firstIndex(where: { $0.nonce == draft.nonce && $0.delivery == .sending }) { updated[index].delivery = .failed }
+            if let index = updated.firstIndex(where: { $0.nonce == draft.nonce && $0.delivery == .sending }) {
+                updated[index].delivery = .failed
+                updated[index].uploadProgress = nil
+            }
             commit(updated, change: .update)
             lastError = ServiceErrorMessage.text(error)
             return false

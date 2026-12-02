@@ -37,6 +37,7 @@ private final class AccountConnection: WsConnection, @unchecked Sendable {
     private var pending: CheckedContinuation<WsFrame, any Error>?
     private var closed = false
     private var closeError: TransportError = .Cancelled
+    init(extraFrames: [String] = []) { frames.append(contentsOf: extraFrames) }
     func receive() async throws -> WsFrame {
         try await withCheckedThrowingContinuation { continuation in
             lock.withLock {
@@ -47,6 +48,17 @@ private final class AccountConnection: WsConnection, @unchecked Sendable {
         }
     }
     func send(frame: WsFrame) async throws {}
+    func deliver(_ frame: String) {
+        lock.withLock {
+            guard !closed else { return }
+            if let pending {
+                self.pending = nil
+                pending.resume(returning: .text(text: frame))
+            } else {
+                frames.append(frame)
+            }
+        }
+    }
     func revoke() {
         lock.withLock {
             closed = true; closeError = .Closed(code: 4004, reason: "fixture revocation")
@@ -187,6 +199,15 @@ private final class AlwaysFailingWs: WsTransport, @unchecked Sendable {
     session.signOut()
 }
 
+@MainActor @Test func desktopSuppressedMentionStillReachesInboxThroughSession() {
+    let session = AppSession(credentials: MemoryCredentials())
+    let model = AppModel(service: MockDiscordClient(), persistsAppearance: false)
+    let event = NotificationView(channel: 9, message: 42, guild: 2, author: 7, authorName: "Ada",
+                                 content: "Hi", mentionsMe: true, isDm: false, desktopEligible: false)
+    session.consume(ChangeBatch(epoch: 1, seq: 1, changes: [.notification(event: event)]), model: model)
+    #expect(model.inbox.entries.map(\.message) == [42])
+}
+
 @MainActor @Suite struct SessionResetTests {
     @Test func resetAndEpochChangeDiscardInactiveTimelinesAndRejectOldEpoch() {
         let session = AppSession(credentials: MemoryCredentials())
@@ -229,7 +250,7 @@ private final class AlwaysFailingWs: WsTransport, @unchecked Sendable {
     await model.select(channel: 9)
     let timeline = try #require(model.selectedTimeline)
     let revision = timeline.revision
-    let message = MessageView(pollJson: nil, id: 999, channelId: 9, guildId: nil,
+    let message = MessageView(pollJson: nil, id: 999, channelId: 9, guildId: nil, interactionApplicationId: nil,
         author: MessageAuthor(id: 1, username: "fixture", displayName: "Fixture", avatarUrl: nil, bot: false, nameStyle: nil, nameplate: nil),
         content: "synthetic", timestampMs: 1000, editedMs: nil, nonce: nil,
         kind: 0, flags: 0, systemText: nil, hideContent: false, mentionsEveryone: false, mentionsMe: false,
@@ -242,4 +263,311 @@ private final class AlwaysFailingWs: WsTransport, @unchecked Sendable {
     #expect(timeline.messages.contains { $0.id == 999 })
     session.consume(ChangeBatch(epoch: 0, seq: 2, changes: [.messages(channel: 9, ops: [.remove(id: 999)])]), model: model)
     #expect(timeline.revision == revision + 1)
+}
+
+/// Only the favorites subtree is replaced, just like settings-proto/2. All calls stay in process.
+private actor GIFFavoritesTransport: HttpTransport {
+    private(set) var methods: [String] = []
+    private var version: UInt8 = 7
+    private var subtree = Data()
+
+    func send(request: HttpRequest) async throws -> HttpResponse {
+        guard request.url.hasSuffix("/users/@me/settings-proto/2") else { return try await AccountHttp().send(request: request) }
+        methods.append(request.method)
+        if request.method == "PATCH" {
+            let body = try JSONSerialization.jsonObject(with: request.body ?? Data()) as? [String: Any]
+            guard body?["required_data_version"] as? Int == Int(version), let settings = body?["settings"] as? String,
+                  let bytes = Data(base64Encoded: settings), bytes.first == 18 else { throw URLError(.badServerResponse) }
+            version += 1
+            subtree = bytes
+        }
+        let wire = Data([10, 2, 24, version]) + subtree
+        let body = try JSONEncoder().encode(["settings": wire.base64EncodedString()])
+        return HttpResponse(status: 200, headers: [], body: body)
+    }
+}
+
+@MainActor @Test func accountGIFFavoritesRoundTripThroughTheSwiftBridge() async throws {
+    let http = GIFFavoritesTransport()
+    let core = PaneClient(config: ClientConfig(locale: "en", cacheDir: ""), http: http, ws: AccountWs())
+    let service = CoreDiscordClient(client: core)
+    try core.start(token: "fixture-session")
+    do {
+        let deadline = Date().addingTimeInterval(5)
+        while core.navigationSnapshot().userId == nil && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(core.navigationSnapshot().userId == 1)
+        let store = AccountGIFFavoriteStore(service: service)
+        store.reset(account: 1)
+        await store.open(account: 1)
+        #expect(store.collection?.version == 7)
+        let gif = try #require(FavoriteGIF(messageContent: "https://media.tenor.com/wave.gif"))
+        await store.set(gif, saved: true, account: 1, generation: store.generation)
+        #expect(store.collection?.version == 8)
+        #expect(store.collection?.favorites.first?.link == gif.link)
+        #expect(store.collection?.favorites.first?.source == gif.source)
+        await store.set(gif, saved: false, account: 1, generation: store.generation)
+        #expect(store.collection?.version == 9)
+        #expect(store.collection?.favorites == [])
+        await #expect(throws: CoreError.self) { try await service.accountGIFFavorites(account: 2, change: nil) }
+        #expect(await http.methods == ["GET", "GET", "PATCH", "GET", "PATCH"])
+    } catch {
+        await core.shutdown(logout: false)
+        throw error
+    }
+    await core.shutdown(logout: false)
+}
+
+private actor ActiveForumTransport: HttpTransport {
+    private(set) var offsets: [UInt32] = []
+    private(set) var postReads: [UInt64] = []
+
+    func send(request: HttpRequest) async throws -> HttpResponse {
+        guard let url = URLComponents(string: request.url) else { throw URLError(.badURL) }
+        let body: String
+        let status: UInt16
+        if url.path.hasSuffix("/channels/30/threads/search") {
+            let query = Dictionary(uniqueKeysWithValues: (url.queryItems ?? []).compactMap { item in
+                item.value.map { (item.name, $0) }
+            })
+            guard request.method == "GET", query["archived"] == "false", query["limit"] == "25",
+                  query["sort_by"] == "last_message_time", query["sort_order"] == "desc",
+                  let offset = query["offset"].flatMap(UInt32.init)
+            else { throw URLError(.badServerResponse) }
+            offsets.append(offset)
+            switch offset {
+            case 0:
+                status = 200
+                body = """
+                {"threads":[{"id":"80","type":11,"parent_id":"30","name":"First","message_count":6,"applied_tags":["7"]},
+                            {"id":"70","type":11,"parent_id":"30","name":"Second","flags":2,"applied_tags":["7"]}],
+                 "first_messages":[
+                    {"id":"70","channel_id":"70","guild_id":"2","author":{"id":"3","username":"poster"},
+                     "content":"Original post","timestamp":"2026-01-01T00:00:00Z"},
+                    {"id":"81","channel_id":"80","guild_id":"2","author":{"id":"3","username":"poster"},
+                     "content":"A reply","timestamp":"2026-01-01T00:00:00Z"}],
+                 "members":[{"id":"80","user_id":"1"}],"has_more":true}
+                """
+            case 2 where offsets.filter({ $0 == 2 }).count == 1:
+                status = 403
+                body = #"{"code":50013,"message":"Missing Permissions"}"#
+            case 2:
+                status = 200
+                body = """
+                {"threads":[{"id":"70","type":11,"parent_id":"30","name":"Second","flags":2,"applied_tags":["7"]},
+                            {"id":"60","type":11,"parent_id":"30","name":"Third","flags":2,"message_count":0,"applied_tags":["8"]}],
+                 "has_more":false}
+                """
+            default:
+                throw URLError(.badServerResponse)
+            }
+        } else if url.path.hasSuffix("/channels/80") {
+            guard request.method == "GET" else { throw URLError(.badServerResponse) }
+            postReads.append(80)
+            status = 200
+            body = """
+            {"id":"80","type":11,"guild_id":"2","parent_id":"30","name":"First","flags":0,
+             "last_message_id":"82","message_count":0,"applied_tags":["7"],"thread_metadata":{"archived":false}}
+            """
+        } else if url.path.hasSuffix("/channels/999") {
+            postReads.append(999)
+            throw URLError(.badServerResponse)
+        } else if url.path.hasSuffix("/channels/30") {
+            status = 200
+            body = """
+            {"id":"30","type":15,"guild_id":"2","name":"forum",
+             "available_tags":[{"id":"7","name":"Questions"},{"id":"8","name":"Answers"}]}
+            """
+        } else if url.path.hasSuffix("/guilds/2/threads/active") {
+            // A permission error from a later page must not fall through to the guild route.
+            Issue.record("Unexpected guild-wide fallback")
+            throw URLError(.badServerResponse)
+        } else {
+            return try await AccountHttp().send(request: request)
+        }
+        return HttpResponse(status: status, headers: [], body: Data(body.utf8))
+    }
+}
+
+@MainActor @Test func activeForumReconcilesGatewayActivityThroughAppSession() async throws {
+    let http = ActiveForumTransport()
+    let ws = AccountConnection(extraFrames: [
+        #"{"op":0,"s":2,"t":"GUILD_CREATE","d":{"id":"2","name":"Fixture Guild","channels":[{"id":"30","type":15,"name":"forum"}],"roles":[{"id":"2","name":"@everyone","permissions":"1024"}]}}"#
+    ])
+    let core = PaneClient(config: ClientConfig(locale: "en", cacheDir: ""), http: http, ws: AccountWs(connection: ws))
+    let service = CoreDiscordClient(client: core)
+    let model = AppModel(service: service, persistsAppearance: false)
+    let session = AppSession(credentials: MemoryCredentials())
+    try core.start(token: "fixture-session")
+    var sawForumGuild = false
+    let consumer = Task {
+        while let batch = await core.nextChanges() {
+            guard !Task.isCancelled else { return }
+            session.consume(batch, model: model)
+            if batch.changes.contains(where: { if case .channelsChanged(guild: 2) = $0 { return true }; return false }) {
+                sawForumGuild = true
+            }
+        }
+    }
+    func waitFor(_ condition: () async -> Bool) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while !(await condition()), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(await condition())
+    }
+    do {
+        try await waitFor { sawForumGuild }
+        model.scope = .guild(2)
+        await model.select(channel: 30, loadHistory: false)
+        let forum = ForumModel(parent: Channel(id: 30, guildID: 2, name: "forum", kind: .forum, position: 0),
+                               service: service)
+        model.attachForum(forum)
+        await forum.load(.active)
+        #expect(forum.visibleThreads.map(\.id) == [70, 80])
+        #expect(forum.visibleThreads.last?.threadReplyCount == 6)
+
+        ws.deliver(#"{"op":0,"s":3,"t":"MESSAGE_CREATE","d":{"id":"81","channel_id":"80","guild_id":"2","author":{"id":"7","username":"reply"},"timestamp":"2026-01-01T00:00:00Z","content":"Reply one"}}"#)
+        ws.deliver(#"{"op":0,"s":4,"t":"MESSAGE_CREATE","d":{"id":"82","channel_id":"80","guild_id":"2","author":{"id":"7","username":"reply"},"timestamp":"2026-01-01T00:00:01Z","content":"Reply two"}}"#)
+        ws.deliver(#"{"op":0,"s":5,"t":"MESSAGE_CREATE","d":{"id":"83","channel_id":"999","guild_id":"2","author":{"id":"7","username":"reply"},"timestamp":"2026-01-01T00:00:02Z","content":"Another channel"}}"#)
+        try await waitFor {
+            forum.visibleThreads.last?.latestMessageID == 82 && forum.visibleThreads.last?.threadReplyCount == 0
+        }
+        #expect(await http.postReads == [80])
+
+        ws.deliver(#"{"op":0,"s":6,"t":"THREAD_UPDATE","d":{"id":"80","guild_id":"2","parent_id":"30","type":11,"flags":2,"message_count":1,"thread_metadata":{"archived":false}}}"#)
+        try await waitFor { forum.visibleThreads.first?.threadReplyCount == 1 }
+        #expect(forum.visibleThreads.map(\.id) == [80, 70])
+        #expect(await http.postReads == [80])
+        ws.deliver(#"{"op":0,"s":7,"t":"THREAD_DELETE","d":{"id":"80","guild_id":"2","parent_id":"30","type":11}}"#)
+        try await waitFor { forum.visibleThreads.map(\.id) == [70] }
+        #expect(forum.list.starterMessages[70]?.content == "Original post")
+        #expect(forum.list.canLoadMore)
+        model.detachForum(forum)
+    } catch {
+        consumer.cancel()
+        await core.shutdown(logout: false)
+        throw error
+    }
+    consumer.cancel()
+    await core.shutdown(logout: false)
+    await consumer.value
+}
+
+@MainActor @Test func activeForumPagesThroughTheSwiftBridgeAndRetriesTheSameOffset() async throws {
+    let http = ActiveForumTransport()
+    let core = PaneClient(config: ClientConfig(locale: "en", cacheDir: ""), http: http, ws: AccountWs())
+    let service = CoreDiscordClient(client: core)
+    try core.start(token: "fixture-session")
+    do {
+        let deadline = Date().addingTimeInterval(5)
+        while core.navigationSnapshot().userId == nil && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(core.navigationSnapshot().userId == 1)
+        let parent = Channel(id: 30, guildID: 2, name: "forum", kind: .forum, position: 0)
+        let forum = ForumModel(parent: parent, service: service)
+        await forum.load(.active)
+        #expect(forum.visibleThreads.map(\.id) == [70, 80])
+        #expect(forum.visibleThreads.last?.threadReplyCount == 6)
+        #expect(forum.visibleThreads.last?.isThreadMember == true)
+        #expect(forum.list.starterMessages[70]?.content == "Original post")
+        #expect(forum.list.starterMessages[80] == nil)
+        forum.toggleTag(8)
+        #expect(forum.visibleThreads.isEmpty)
+        #expect(forum.list.canLoadMore)
+
+        await forum.loadMore(in: .active)
+        #expect(forum.list.error != nil)
+        #expect(forum.list.threads.map(\.id) == [80, 70])
+        #expect(forum.list.canLoadMore)
+
+        await forum.loadMore(in: .active)
+        #expect(forum.list.error == nil)
+        #expect(forum.visibleThreads.map(\.id) == [60])
+        #expect(forum.visibleThreads.first?.threadReplyCount == 0)
+        forum.clearTags()
+        #expect(forum.visibleThreads.map(\.id) == [70, 60, 80])
+        #expect(forum.list.starterMessages[70]?.content == "Original post")
+        #expect(!forum.list.canLoadMore)
+        #expect(await http.offsets == [0, 2, 2])
+    } catch {
+        await core.shutdown(logout: false)
+        throw error
+    }
+    await core.shutdown(logout: false)
+}
+
+private actor MessageRequestTransport: HttpTransport {
+    private(set) var acceptCount = 0
+    private(set) var sentCount = 0
+
+    func send(request: HttpRequest) async throws -> HttpResponse {
+        if request.url.hasSuffix("/channels/92/recipients/@me") {
+            let body = try JSONSerialization.jsonObject(with: request.body ?? Data()) as? [String: Int]
+            guard request.method == "PUT", body == ["consent_status": 2] else { throw URLError(.badServerResponse) }
+            acceptCount += 1
+            return HttpResponse(status: 204, headers: [], body: Data())
+        }
+        if request.method == "POST", request.url.hasSuffix("/channels/91/messages") {
+            let body = try JSONSerialization.jsonObject(with: request.body ?? Data()) as? [String: Any]
+            guard body?["content"] as? String == "Hello" else { throw URLError(.badServerResponse) }
+            sentCount += 1
+            let message = """
+            {"id":"110","channel_id":"91","author":{"id":"1","username":"fixture",
+             "avatar_decoration_data":{"asset":"a_0123456789abcdef","sku_id":"7"}},
+             "content":"Hello","timestamp":"2026-01-01T00:00:00Z","type":0}
+            """
+            return HttpResponse(status: 200, headers: [], body: Data(message.utf8))
+        }
+        if request.url.contains("/users/@me/relationships/") && request.method != "GET" {
+            Issue.record("Accepting a DM should never write to the friends list")
+            throw URLError(.badServerResponse)
+        }
+        return try await AccountHttp().send(request: request)
+    }
+}
+
+@MainActor @Test func privateChannelIdentityAndMessageConsentRoundTripThroughTheSwiftBridge() async throws {
+    let http = MessageRequestTransport()
+    let frames = [
+        #"{"op":0,"s":2,"t":"CHANNEL_CREATE","d":{"id":"91","type":1,"recipients":[{"id":"11","username":"ordinary"}]}}"#,
+        #"{"op":0,"s":3,"t":"CHANNEL_CREATE","d":{"id":"92","type":1,"is_message_request":true,"recipients":[{"id":"12","username":"pending"}]}}"#,
+        #"{"op":0,"s":4,"t":"CHANNEL_CREATE","d":{"id":"93","type":3,"name":"Group","icon":"1234567890abcdef","recipients":[{"id":"13","username":"member"}]}}"#,
+    ]
+    let core = PaneClient(config: ClientConfig(locale: "en", cacheDir: ""), http: http,
+                          ws: AccountWs(connection: AccountConnection(extraFrames: frames)))
+    let service = CoreDiscordClient(client: core)
+    try core.start(token: "fixture-session")
+    do {
+        let deadline = Date().addingTimeInterval(5)
+        while core.projectedPrivateChannels().count < 3 && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let model = AppModel(service: service, persistsAppearance: false)
+        await model.bootstrap()
+        try #require(model.privateChannels.count == 3)
+        #expect(!model.isMessageRequest(91))
+        #expect(model.isMessageRequest(92))
+        let group = try #require(model.privateChannels.first { $0.id == 93 })
+        #expect(group.isGroup)
+        #expect(group.iconURL?.host == "cdn.discordapp.com")
+        #expect(group.iconURL?.path == "/channel-icons/93/1234567890abcdef.png")
+
+        await model.select(scope: .home)
+        await model.select(channel: 91)
+        let ownUser = try #require(model.currentUser)
+        let timeline = try #require(model.selectedTimeline)
+        #expect(await timeline.send("Hello", author: ownUser))
+        #expect(await http.sentCount == 1)
+        #expect(timeline.messages.first?.author.avatarDecoration?.asset == "a_0123456789abcdef")
+
+        #expect(await model.acceptMessageRequest(92))
+        #expect(!model.isMessageRequest(92))
+        #expect(try await service.privateChannels().first { $0.id == 92 }?.isMessageRequest == false)
+        #expect(await http.acceptCount == 1)
+    } catch {
+        await core.shutdown(logout: false)
+        throw error
+    }
+    await core.shutdown(logout: false)
 }

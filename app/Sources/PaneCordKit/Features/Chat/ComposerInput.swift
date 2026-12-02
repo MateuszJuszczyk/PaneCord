@@ -5,19 +5,39 @@ import SwiftUI
 struct ComposerInput {
     private var text = ""
     private var context = ""
-    private var storedSelection: TextSelection?
+    private var storedOffsets: Range<Int>?
 
     func selection(in text: String, context: String) -> TextSelection? {
-        self.text == text && self.context == context ? storedSelection : nil
+        guard let offsets = offsets(in: text, context: context) else { return nil }
+        return TextSelection(range: range(offsets, in: text))
+    }
+
+    func caretOffset(in text: String, context: String) -> Int? {
+        offsets(in: text, context: context)?.lowerBound
     }
 
     mutating func select(_ selection: TextSelection?, in text: String, context: String) {
         self.text = text
         self.context = context
-        storedSelection = selection
+        storedOffsets = nil
+        guard let selection, case let .selection(range) = selection.indices,
+              range.lowerBound >= text.startIndex, range.upperBound <= text.endIndex,
+              let lower = range.lowerBound.samePosition(in: text.utf16),
+              let upper = range.upperBound.samePosition(in: text.utf16) else { return }
+        let utf16 = text.utf16
+        storedOffsets = utf16.distance(from: utf16.startIndex, to: lower)..<utf16.distance(from: utf16.startIndex, to: upper)
     }
 
-    mutating func reset() { storedSelection = nil }
+    mutating func reset() { storedOffsets = nil }
+
+    private func offsets(in text: String, context: String) -> Range<Int>? {
+        guard storedOffsets != nil, self.context == context, self.text.utf16.elementsEqual(text.utf16) else { return nil }
+        return storedOffsets
+    }
+
+    private func range(_ offsets: Range<Int>, in text: String) -> Range<String.Index> {
+        String.Index(utf16Offset: offsets.lowerBound, in: text)..<String.Index(utf16Offset: offsets.upperBound, in: text)
+    }
 
     static func canSubmit(_ text: String, saving: Bool) -> Bool {
         !saving && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -33,16 +53,10 @@ struct ComposerInput {
 
     mutating func insertNewline(compose: inout String, edit: inout String, editing: Bool, context: String) {
         var active = editing ? edit : compose
-        let range: Range<String.Index>
-        if let selection = selection(in: active, context: context), case let .selection(selected) = selection.indices {
-            range = selected
-        } else {
-            range = active.endIndex..<active.endIndex
-        }
-        // Preserve a UTF-16 offset: inserting LF after CR merges two Characters into CRLF.
-        // Character-count offsets could otherwise advance past the end of the new buffer.
-        let offset = range.lowerBound.utf16Offset(in: active)
-        active.replaceSubrange(range, with: "\n")
+        let offsets = selectionOffsets(in: active, context: context)
+        active.replaceSubrange(range(offsets, in: active), with: "\n")
+        // Inserting LF after CR merges into CRLF, so keep a UTF-16 position.
+        let offset = offsets.lowerBound
         let caret = String.Index(utf16Offset: offset + 1, in: active)
         if editing { edit = active } else { compose = active }
         select(TextSelection(insertionPoint: caret), in: active, context: context)
@@ -80,10 +94,7 @@ struct ComposerInput {
 
     /// The stored selection as UTF-16 offsets, or the end of the buffer when it is stale.
     private func selectionOffsets(in text: String, context: String) -> Range<Int> {
-        guard let selection = selection(in: text, context: context), case let .selection(range) = selection.indices else {
-            let end = text.utf16.count
-            return end..<end
-        }
-        return range.lowerBound.utf16Offset(in: text)..<range.upperBound.utf16Offset(in: text)
+        let end = text.utf16.count
+        return offsets(in: text, context: context) ?? end..<end
     }
 }

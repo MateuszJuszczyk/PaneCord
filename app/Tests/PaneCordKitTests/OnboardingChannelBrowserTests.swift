@@ -168,6 +168,37 @@ import Testing
         #expect(browser.sections.flatMap(\.channels).map(\.name) == ["welcome"])
     }
 
+    @Test func aRestrictedDefaultAndSelectedChannelAreHiddenUntilAllowed() {
+        let form = form(defaults: [10, 11], prompts: [
+            prompt(100, options: [option(1000, channels: [12])])
+        ])
+        var restrictedDefault = channel(11, "restricted-default")
+        restrictedDefault.isNSFW = true
+        var restrictedOption = channel(12, "restricted-option")
+        restrictedOption.isNSFW = true
+        let channels = [channel(10, "welcome"), restrictedDefault, restrictedOption]
+        let selections: [Snowflake: Set<Snowflake>] = [100: [1000]]
+        let browser = OnboardingChannelBrowser.build(form: form, selections: selections, channels: channels)
+        #expect(browser.sections.flatMap(\.channels).map(\.id) == [10])
+        #expect(browser.channelCount == 1)
+
+        let acknowledged = OnboardingChannelBrowser.build(form: form, selections: selections, channels: channels,
+                                                           ageRestriction: AgeRestriction(acknowledged: [12]))
+        #expect(acknowledged.sections.flatMap(\.channels).map(\.id) == [10, 12])
+
+        let allowed = OnboardingChannelBrowser.build(form: form, selections: selections, channels: channels,
+                                                      ageRestriction: AgeRestriction(allowsNSFW: true))
+        #expect(allowed.sections.flatMap(\.channels).map(\.id) == [10, 11, 12])
+    }
+
+    @Test func aVisibleChannelWithAnUnavailableCategoryAppearsUncategorised() {
+        let form = form(defaults: [10], prompts: [])
+        let browser = OnboardingChannelBrowser.build(form: form, selections: [:],
+                                                     channels: [channel(10, "welcome", parent: 99)])
+        #expect(browser.sections.map(\.id) == [nil])
+        #expect(browser.sections.flatMap(\.channels).map(\.id) == [10])
+    }
+
     @Test func anUnresolvedIDStaysUnlockedButIsNotShown() {
         let form = form(defaults: [10, 99], prompts: [])
         let browser = OnboardingChannelBrowser.build(form: form, selections: [:],

@@ -26,6 +26,21 @@ pub struct ForumDetailsView {
     pub require_tag: bool,
     pub tags: Vec<ForumTagView>,
 }
+
+#[derive(Clone, uniffi::Record)]
+pub struct ActiveForumPage {
+    pub threads: Vec<AccountChannel>,
+    pub next_offset: Option<u32>,
+    pub pinned_thread_ids: Vec<u64>,
+    pub starter_messages: Vec<MessageView>,
+}
+
+#[derive(Clone, uniffi::Record)]
+pub struct ForumPostSummary {
+    pub channel: AccountChannel,
+    pub pinned: Option<bool>,
+}
+
 fn action_error(
     error: pc_http::thread_actions::ThreadActionError,
     hub: &pc_store::ChangeHub,
@@ -37,8 +52,142 @@ fn action_error(
         },
     }
 }
+
+fn wrong_forum_scope() -> CoreError {
+    CoreError::InvalidState {
+        message: "Expected a forum in this guild".into(),
+    }
+}
+
+async fn verify_forum_parent(
+    rest: &pc_http::HttpClient,
+    changes: &pc_store::ChangeHub,
+    guild: u64,
+    parent: u64,
+    cached: bool,
+) -> Result<(), CoreError> {
+    if cached {
+        return Ok(());
+    }
+    let context = rest
+        .thread_context(parent)
+        .await
+        .map_err(|error| action_error(error, changes))?;
+    if context.guild_id.map(|id| id.0) != Some(guild) || !matches!(context.kind, 15 | 16) {
+        return Err(wrong_forum_scope());
+    }
+    Ok(())
+}
+
+impl PaneClient {
+    fn forum_parent_is_cached(&self, guild: u64, parent: u64) -> Result<bool, CoreError> {
+        let guild_id = guild.to_string();
+        let parent_id = parent.to_string();
+        if self
+            .account
+            .channel_guild(&parent_id)
+            .is_some_and(|known| known != guild_id)
+        {
+            return Err(wrong_forum_scope());
+        }
+        let known_kind = self.account.guild_channels(&guild_id).and_then(|channels| {
+            channels
+                .iter()
+                .find(|channel| channel.id == parent_id)
+                .and_then(|channel| channel.kind)
+        });
+        match known_kind {
+            Some(15 | 16) => Ok(true),
+            Some(_) => Err(wrong_forum_scope()),
+            None => Ok(false),
+        }
+    }
+}
+
 #[uniffi::export(async_runtime = "tokio")]
 impl PaneClient {
+    /// Reads the current metadata of one forum post, including an archived post.
+    pub async fn forum_post(
+        &self,
+        guild: u64,
+        parent: u64,
+        thread: u64,
+    ) -> Result<ForumPostSummary, CoreError> {
+        if guild == 0
+            || parent == 0
+            || thread == 0
+            || guild == parent
+            || thread == guild
+            || thread == parent
+        {
+            return Err(CoreError::InvalidState {
+                message: "Invalid forum request".into(),
+            });
+        }
+        let cached = self.forum_parent_is_cached(guild, parent)?;
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            verify_forum_parent(&rest, &changes, guild, parent, cached).await?;
+            let post = rest
+                .forum_post(guild, parent, thread)
+                .await
+                .map_err(|error| rest_error(error, &changes))?;
+            Ok(ForumPostSummary {
+                channel: post.channel.into(),
+                pinned: post.pinned,
+            })
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+
+    /// A page of active forum posts. Search offsets are distinct from public archive cursors.
+    pub async fn active_forum_posts(
+        &self,
+        guild: u64,
+        parent: u64,
+        offset: u32,
+    ) -> Result<ActiveForumPage, CoreError> {
+        if guild == 0
+            || parent == 0
+            || guild == parent
+            || offset >= pc_http::forum_posts::MAX_ACTIVE_FORUM_POSTS
+        {
+            return Err(CoreError::InvalidState {
+                message: "Invalid forum request".into(),
+            });
+        }
+        let cached = self.forum_parent_is_cached(guild, parent)?;
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        let account = self.account.clone();
+        let navigation = self.navigation.clone();
+        rt().spawn(async move {
+            verify_forum_parent(&rest, &changes, guild, parent, cached).await?;
+            let page = rest
+                .active_forum_posts(guild, parent, offset)
+                .await
+                .map_err(|error| rest_error(error, &changes))?;
+            let projector = Projector {
+                navigation: &navigation,
+                account: &account,
+            };
+            Ok(ActiveForumPage {
+                threads: page.threads.into_iter().map(Into::into).collect(),
+                next_offset: page.next_offset,
+                pinned_thread_ids: page.pinned_thread_ids,
+                starter_messages: page
+                    .starter_messages
+                    .iter()
+                    .map(|message| projector.project(message))
+                    .collect(),
+            })
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+
     pub async fn forum_details(
         &self,
         guild: u64,
@@ -290,7 +439,25 @@ mod tests {
     #[async_trait::async_trait]
     impl HttpTransport for Http {
         async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
-            let value = if request.method == "GET" {
+            let value = if request.url.contains("/threads/search?") {
+                assert_eq!(request.method, "GET");
+                serde_json::json!({
+                    "threads": [{"id":"3","parent_id":"1","type":11,"flags":2,"name":"Topic"}],
+                    "first_messages": [{
+                        "id":"3","channel_id":"3",
+                        "author":{"id":"4","username":"author"},
+                        "timestamp":"2026-01-01T00:00:00Z",
+                        "content":"First message"
+                    }],
+                    "has_more":true,
+                })
+            } else if request.method == "GET" && request.url.ends_with("/channels/3") {
+                serde_json::json!({
+                    "id":"3", "parent_id":"1", "type":11, "name":"Topic", "flags":0,
+                    "last_message_id":"9", "message_count":0, "thread_metadata":{"archived":true}
+                })
+            } else if request.method == "GET" {
+                assert!(request.url.ends_with("/channels/1"));
                 serde_json::json!({"id":"1","guild_id":"2","type":15,"flags":16,"available_tags":[{"id":"7","name":"Help","moderated":false},{"id":"8","name":"Staff","moderated":true}]})
             } else {
                 assert_eq!(request.method, "POST");
@@ -325,6 +492,97 @@ mod tests {
             unreachable!("offline forum fixture must not connect")
         }
     }
+
+    #[tokio::test]
+    async fn active_forum_bridge_projects_pins_and_read_only_starters() {
+        let http = Arc::new(Http {
+            requests: Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        let page = client.active_forum_posts(2, 1, 0).await.unwrap();
+        assert_eq!(page.threads[0].id, 3);
+        assert_eq!(page.next_offset, Some(1));
+        assert_eq!(page.pinned_thread_ids, [3]);
+        let [starter] = page.starter_messages.as_slice() else {
+            panic!("expected the projected starter");
+        };
+        assert_eq!(starter.id, 3);
+        assert_eq!(starter.channel_id, 3);
+        assert_eq!(starter.guild_id, Some(2));
+        assert_eq!(starter.author.id, 4);
+        assert_eq!(starter.content, "First message");
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert!(requests[0].url.ends_with("/channels/1"));
+        assert!(requests[1].url.contains("/channels/1/threads/search?"));
+    }
+
+    #[tokio::test]
+    async fn forum_post_bridge_checks_parent_scope_and_projects_archived_summary() {
+        let http = Arc::new(Http {
+            requests: Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+
+        assert!(client.forum_post(2, 1, 0).await.is_err());
+        assert!(client.forum_post(9, 1, 3).await.is_err());
+        let uncached = client.forum_post(2, 1, 3).await.unwrap();
+        assert_eq!(uncached.channel.id, 3);
+
+        client
+            .account
+            .apply_ready(serde_json::json!({
+                "user":{"id":"7"},
+                "guilds":[{"id":"2", "channels":[{"id":"1", "type":16}, {"id":"4", "type":0}]}],
+            }))
+            .unwrap();
+        assert!(client.forum_post(9, 1, 3).await.is_err());
+        assert!(client.forum_post(2, 4, 3).await.is_err());
+        let cached = client.forum_post(2, 1, 3).await.unwrap();
+        assert_eq!(cached.channel.id, 3);
+        assert_eq!(cached.channel.parent_id, Some(1));
+        assert_eq!(cached.channel.guild_id, Some(2));
+        assert_eq!(cached.channel.last_message_id, Some(9));
+        assert_eq!(cached.channel.message_count, Some(0));
+        assert_eq!(cached.channel.thread_archived, Some(true));
+        assert_eq!(cached.pinned, Some(false));
+
+        let requests = http.requests.lock().unwrap();
+        let [foreign_parent, valid_parent, uncached_post, cached_post] = requests.as_slice() else {
+            panic!(
+                "expected one parent lookup per uncached request and no lookup for cached parents"
+            );
+        };
+        for request in [foreign_parent, valid_parent] {
+            assert!(request.url.ends_with("/channels/1"));
+        }
+        for request in [uncached_post, cached_post] {
+            assert!(request.url.ends_with("/channels/3"));
+        }
+    }
+
     #[tokio::test]
     async fn bridge_validates_metadata_before_one_post_and_returns_server_thread() {
         let http = Arc::new(Http {

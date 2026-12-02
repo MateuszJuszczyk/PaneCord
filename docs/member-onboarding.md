@@ -103,8 +103,9 @@ its layout, the 320-point scroll area and the toggle rows are unconfirmed by eye
 
 ## Channel browser
 
-Below the prompts the sheet shows the channels the current picks unlock, in a collapsed
-`DisclosureGroup` labelled with the count. `OnboardingChannelBrowser` computes it:
+The **Answer Onboarding…** sheet has a collapsible channel list with a visible row count.
+It also shows the list for an enabled form that only has default channels.
+`OnboardingChannelBrowser` computes it:
 
 ```swift
 public struct OnboardingChannelBrowser: Equatable, Sendable {
@@ -122,22 +123,27 @@ public struct OnboardingChannelBrowser: Equatable, Sendable {
                                           selections: [Snowflake: Set<Snowflake>]) -> Set<Snowflake>
     public static func build(form: GuildOnboarding,
                              selections: [Snowflake: Set<Snowflake>],
-                             channels: [Channel]) -> OnboardingChannelBrowser
+                             channels: [Channel],
+                             ageRestriction: AgeRestriction = AgeRestriction()) -> OnboardingChannelBrowser
 }
 ```
 
-The unlocked set is the guild's `defaultChannelIDs` plus the `channelIDs` of every option the
-member picked, counted only for prompts that are `inOnboarding` and carry an id. It is
-recomputed on every render, so ticking an option adds its channels before the member submits.
+The candidate ids are the guild's `defaultChannelIDs` and the `channelIDs` of selected options
+from prompts shown in the sheet. The list and count update as the member toggles options,
+including after restoring saved responses.
 
-Grouping mirrors the sidebar: uncategorised channels first, then each category in position
-order, with the rows inside a section ordered by position. A category is never a row of its
-own, a thread is never a row, and a category whose channels are all locked is dropped rather
-than shown empty.
+The sheet resolves names and NSFW flags from the same visibility-filtered channel cache as
+the sidebar. The cache uses the local guild gateway projection or a REST fallback and drops
+channels with a known visibility denial. The list honors the account's age-restriction setting
+and any channel acknowledged this session.
 
-`unlockedChannelIDs` keeps ids the guild's channel list does not resolve — a channel deleted
-since the form was written is still unlocked — while `channelCount` counts only the rows that
-actually render, so a stale id is never promised to the member.
+Uncategorised channels come first, including visible channels with an unavailable category.
+Other channels are grouped under available categories. Categories and rows use channel
+position order. Empty groups and threads are omitted. `unlockedChannelIDs` holds candidate
+ids, while `channelCount` counts the rows that render.
+
+The list previews channels visible to the member now. Roles associated with options may
+change permissions after submission, so some selected channels may only become visible later.
 
 ## Limits
 

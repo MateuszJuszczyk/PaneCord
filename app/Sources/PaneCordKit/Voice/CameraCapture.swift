@@ -90,6 +90,7 @@ enum CameraCaptureState: Equatable, Sendable {
     case denied
     case restricted
     case noCamera
+    case starting
     case running
     case failed(String)
 }
@@ -151,16 +152,17 @@ final class CameraCapture {
     /// queue, so the consumer must return without waiting; the buffer is not copied and is only
     /// valid for the duration of the call.
     var onFrame: (@Sendable (CVPixelBuffer, CMTime) -> Void)? {
-        get { frameSink.onFrame }
-        set { frameSink.onFrame = newValue }
+        didSet {
+            if onFrame == nil { frameSink?.onFrame = nil }
+        }
     }
 
     var isRunning: Bool { state == .running }
 
     @ObservationIgnored private let queue = DispatchQueue(label: "PaneCord.camera.session")
     @ObservationIgnored private let frameQueue = DispatchQueue(label: "PaneCord.camera.frames")
-    @ObservationIgnored private let frameSink: CameraFrameSink
-    @ObservationIgnored private let frameOutput: CameraFrameOutput
+    @ObservationIgnored private var frameSink: CameraFrameSink?
+    @ObservationIgnored private var frameOutput: CameraFrameOutput?
     @ObservationIgnored private let requestAccess: @Sendable () async -> Bool
     @ObservationIgnored private let authorization: @Sendable () -> CameraAuthorization
     @ObservationIgnored private var permission = CameraPermissionMachine()
@@ -175,9 +177,6 @@ final class CameraCapture {
          authorization: @escaping @Sendable () -> CameraAuthorization = {
              CameraAuthorization(AVCaptureDevice.authorizationStatus(for: .video))
          }) {
-        let sink = CameraFrameSink()
-        frameSink = sink
-        frameOutput = CameraFrameOutput(sink: sink)
         self.requestAccess = requestAccess
         self.authorization = authorization
     }
@@ -194,7 +193,7 @@ final class CameraCapture {
     /// Starts capture. Permission is asked at most once; a denial is reported as `denied` and
     /// the session is never started.
     func start() async {
-        guard state != .running, state != .requestingPermission else { return }
+        guard state != .running, state != .starting, state != .requestingPermission else { return }
         generation += 1
         let token = generation
         refreshDevices()
@@ -204,8 +203,8 @@ final class CameraCapture {
             guard permission.beginRequest() else { return }
             state = .requestingPermission
             let granted = await requestAccess()
-            guard token == generation else { return }
             permission.resolve(granted: granted)
+            guard token == generation else { return }
         }
         switch permission.state {
         case .granted:
@@ -220,9 +219,12 @@ final class CameraCapture {
             state = .denied
             return
         }
-        guard let device = CameraDeviceSelection.select(from: devices,
-                                                        savedID: selectedID,
-                                                        defaultID: Self.defaultDeviceID()) else {
+        let device = if onFrame != nil, let selectedID {
+            devices.first { $0.id == selectedID }
+        } else {
+            CameraDeviceSelection.select(from: devices, savedID: selectedID, defaultID: Self.defaultDeviceID())
+        }
+        guard let device else {
             state = .noCamera
             return
         }
@@ -231,8 +233,19 @@ final class CameraCapture {
             self.session = session
             observeDisconnects()
             let box = CameraSessionBox(session: session)
-            queue.async { box.session.startRunning() }
-            state = .running
+            state = .starting
+            let running = await withCheckedContinuation { continuation in
+                queue.async {
+                    box.session.startRunning()
+                    continuation.resume(returning: box.session.isRunning)
+                }
+            }
+            guard token == generation else { return }
+            if running { state = .running }
+            else {
+                stop()
+                state = .failed("Could not start the camera.")
+            }
         } catch {
             state = .failed("Could not start the camera.")
         }
@@ -242,6 +255,9 @@ final class CameraCapture {
     /// explaining why the camera cannot start.
     func stop() {
         generation += 1
+        frameSink?.onFrame = nil
+        frameSink = nil
+        frameOutput = nil
         if let disconnectObserver {
             NotificationCenter.default.removeObserver(disconnectObserver)
             self.disconnectObserver = nil
@@ -266,6 +282,7 @@ final class CameraCapture {
         do {
             try switchInput(to: device, on: session)
         } catch {
+            stop()
             state = .failed("Could not switch the camera.")
         }
     }
@@ -284,6 +301,9 @@ final class CameraCapture {
             throw CameraCaptureError.deviceUnavailable
         }
         session.addInput(input)
+        let sink = CameraFrameSink()
+        sink.onFrame = onFrame
+        let frameOutput = CameraFrameOutput(sink: sink)
         let output = AVCaptureVideoDataOutput()
         // A frame the consumer cannot keep up with is dropped rather than queued, so the capture
         // queue never backs up behind the encoder.
@@ -296,6 +316,8 @@ final class CameraCapture {
         session.addOutput(output)
         session.commitConfiguration()
         self.input = input
+        self.frameSink = sink
+        self.frameOutput = frameOutput
         return session
     }
 
@@ -332,6 +354,11 @@ final class CameraCapture {
     private func deviceDisconnected(_ id: String) {
         guard state == .running, let session, input?.device.uniqueID == id else { return }
         refreshDevices()
+        if onFrame != nil {
+            stop()
+            state = .noCamera
+            return
+        }
         guard let fallback = CameraDeviceSelection.select(from: devices,
                                                           savedID: nil,
                                                           defaultID: Self.defaultDeviceID()) else {

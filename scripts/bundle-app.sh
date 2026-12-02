@@ -31,8 +31,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>$bundle_id</string>
-<key>NSMicrophoneUsageDescription</key><string>PaneCord uses your microphone when you join a voice channel.</string>
-<key>NSCameraUsageDescription</key><string>PaneCord uses your camera when you turn on the camera preview in a voice channel.</string>
+<key>NSMicrophoneUsageDescription</key><string>PaneCord uses your microphone in calls and when you start a microphone test.</string>
+<key>NSCameraUsageDescription</key><string>PaneCord uses your camera when you preview it or share video in a call.</string>
 <key>CFBundleName</key><string>PaneCord</string>
 <key>CFBundleURLTypes</key><array><dict>
 <key>CFBundleURLName</key><string>$bundle_id</string>

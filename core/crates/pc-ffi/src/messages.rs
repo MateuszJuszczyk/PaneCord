@@ -21,6 +21,9 @@ pub struct MessageAuthor {
     /// The author's equipped nameplate, so a message row draws the same backdrop the profile
     /// card does. Absent when the author has none, or when the artwork path was unusable.
     pub nameplate: Option<crate::NameplateView>,
+    /// The equipped decoration on the message author, if Discord provided a valid preset.
+    #[uniffi(default = None)]
+    pub avatar_decoration: Option<crate::AvatarDecorationView>,
 }
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct AttachmentView {
@@ -240,6 +243,7 @@ pub struct MessageView {
     pub id: u64,
     pub channel_id: u64,
     pub guild_id: Option<u64>,
+    pub interaction_application_id: Option<u64>,
     pub author: MessageAuthor,
     pub content: String,
     pub timestamp_ms: i64,
@@ -250,6 +254,9 @@ pub struct MessageView {
     pub flags: u64,
     /// Templated text for system messages (joins, pins, boosts, …).
     pub system_text: Option<String>,
+    /// Recipient identified by a group membership event, independently of any text mentions.
+    #[uniffi(default = None)]
+    pub system_recipient: Option<MentionView>,
     /// The content is just the URL of its only image/gifv embed: show the media only.
     pub hide_content: bool,
     pub mentions_everyone: bool,
@@ -395,6 +402,36 @@ impl Projector<'_> {
     fn self_id(&self) -> Option<u64> {
         self.navigation.user_id()
     }
+    fn mentions_recipient(&self, message: &Message) -> bool {
+        let Some(me) = self.self_id() else {
+            return false;
+        };
+        if me == message.author.id.0 {
+            return false;
+        }
+        if message.mention_everyone || message.mentions.iter().any(|user| user.id.0 == me) {
+            return true;
+        }
+        if message.mention_roles.is_empty() {
+            return false;
+        }
+        let channel = message.channel_id.0.to_string();
+        // REST history can omit guild_id. Only use membership for a known guild.
+        let guild = message
+            .guild_id
+            .map(|id| id.0.to_string())
+            .or_else(|| self.account.channel_guild(&channel));
+        guild.is_some_and(|guild| {
+            self.account.with_guild_notifications(
+                &guild,
+                &channel,
+                Some(&me.to_string()),
+                |context| {
+                    context.mentions_recipient_role(message.mention_roles.iter().map(|role| role.0))
+                },
+            )
+        })
+    }
     fn user_name(&self, id: u64, mentions: &[pc_model::User]) -> Option<String> {
         if let Some(user) = mentions.iter().find(|u| u.id.0 == id) {
             return Some(
@@ -499,6 +536,16 @@ impl Projector<'_> {
                 .as_ref()
                 .and_then(|collectibles| collectibles.nameplate.as_ref())
                 .and_then(crate::wire_nameplate),
+            avatar_decoration: user.avatar_decoration_data.as_ref().and_then(|decoration| {
+                crate::project_decoration(&pc_account::AvatarDecoration {
+                    asset: decoration.asset.clone(),
+                    sku: decoration
+                        .sku_id
+                        .map(|sku| sku.0.to_string())
+                        .unwrap_or_default(),
+                    expires_at: decoration.expires_at,
+                })
+            }),
         }
     }
 
@@ -582,10 +629,7 @@ impl Projector<'_> {
                 }
             }
         }
-        let self_id = self.self_id();
-        let mentions_me = self_id.is_some_and(|me| {
-            message.author.id.0 != me && message.mentions.iter().any(|u| u.id.0 == me)
-        });
+        let mentions_me = self.mentions_recipient(message);
         let mut components = Vec::new();
         flatten_components(
             &message.components,
@@ -602,7 +646,25 @@ impl Projector<'_> {
             id: message.id.0,
             channel_id: message.channel_id.0,
             guild_id: message.guild_id.map(|g| g.0),
+            interaction_application_id: message
+                .application_id
+                .or_else(|| message.webhook_id.is_none().then_some(message.author.id))
+                .map(|id| id.0)
+                .filter(|id| *id != 0),
             system_text: system_text(message, &author.display_name, self),
+            system_recipient: match message.kind {
+                MessageType::RecipientAdd | MessageType::RecipientRemove => {
+                    message.mentions.first().map(|user| MentionView {
+                        kind: MentionKind::User,
+                        id: user.id.0,
+                        name: self
+                            .user_name(user.id.0, &message.mentions)
+                            .unwrap_or_default(),
+                        color: None,
+                    })
+                }
+                _ => None,
+            },
             author,
             content: message.content.clone(),
             timestamp_ms: timestamp_ms(&message.timestamp)
@@ -1105,6 +1167,40 @@ mod tests {
         assert!(p.project(&yt).embeds.is_empty());
     }
     #[test]
+    fn history_recognizes_broadcasts_and_current_guild_role_mentions() {
+        let (navigation, account) = projector();
+        account
+            .apply_ready(serde_json::json!({
+                "user":{"id":"1000000000000000001"},
+                "guilds":[{"id":"11","channels":[{"id":"21","type":0}]},{"id":"12"}],
+                "merged_members":[
+                    [{"user_id":"1000000000000000001","roles":["31"]}],
+                    [{"user_id":"1000000000000000001","roles":["32"]}]
+                ]
+            }))
+            .unwrap();
+        let p = Projector {
+            navigation: &navigation,
+            account: &account,
+        };
+        let mut message: Message = serde_json::from_value(serde_json::json!({
+            "id":"45","channel_id":"21","author":{"id":"9","username":"other"},
+            "timestamp":"2026-01-01T00:00:00Z","mention_roles":["31"]
+        }))
+        .unwrap();
+        assert!(p.project(&message).mentions_me);
+        message.mention_roles = vec![pc_model::Snowflake(32)];
+        assert!(!p.project(&message).mentions_me);
+        message.guild_id = Some(pc_model::Snowflake(12));
+        assert!(p.project(&message).mentions_me);
+        message.mention_roles.clear();
+        message.mention_everyone = true;
+        assert!(p.project(&message).mentions_me);
+        message.author.id = pc_model::Snowflake(1_000_000_000_000_000_001);
+        assert!(!p.project(&message).mentions_me);
+    }
+
+    #[test]
     fn stickers_reply_forward_mentions_components() {
         let (navigation, account) = projector();
         let p = Projector {
@@ -1181,6 +1277,24 @@ mod tests {
         let gallery = c.components.iter().find(|c| c.kind == 12).unwrap();
         assert_eq!(gallery.media.len(), 2);
         assert!(gallery.media[1].spoiler);
+    }
+    #[test]
+    fn webhook_components_address_the_application_that_owns_the_message() {
+        let (navigation, account) = projector();
+        let p = Projector {
+            navigation: &navigation,
+            account: &account,
+        };
+        let mut wire: serde_json::Value =
+            serde_json::from_str(include_str!("../../pc-model/tests/fixtures/sticker.json"))
+                .unwrap();
+        wire["webhook_id"] = serde_json::json!("51");
+        wire["application_id"] = serde_json::json!("72");
+        let message = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(p.project(&message).interaction_application_id, Some(72));
+        wire.as_object_mut().unwrap().remove("application_id");
+        let message = serde_json::from_value(wire).unwrap();
+        assert_eq!(p.project(&message).interaction_application_id, None);
     }
     #[test]
     fn action_rows_keep_their_custom_ids_and_select_options() {
@@ -1264,6 +1378,13 @@ mod tests {
         m.kind = MessageType::UserJoin;
         m.timestamp = "1970-01-01T00:00:00.001Z".into();
         assert_eq!(p.project(&m).system_text.as_deref(), Some("bob is here."));
+        m.kind = MessageType::RecipientAdd;
+        m.content = "<@999>".into();
+        m.mentions = vec![
+            serde_json::from_value(serde_json::json!({"id":"72","username":"target"})).unwrap(),
+        ];
+        let recipient = p.project(&m).system_recipient.unwrap();
+        assert_eq!((recipient.id, recipient.name.as_str()), (72, "target"));
         m.kind = MessageType::ChannelPinnedMessage;
         assert!(p.project(&m).system_text.unwrap().contains("pinned"));
         m.kind = MessageType::Default;
@@ -1274,6 +1395,39 @@ mod tests {
         fixture(&format!(
             r#"{{"id":"1300000000000000001","channel_id":"1200000000000000001","guild_id":"1100000000000000001","content":"hi","timestamp":"2024-01-01T00:00:00+00:00","author":{text}}}"#
         ))
+    }
+    #[test]
+    fn a_message_author_carries_only_a_valid_avatar_decoration() {
+        let (navigation, account) = projector();
+        let p = Projector {
+            navigation: &navigation,
+            account: &account,
+        };
+        let author = p
+            .project(&styled(
+                r#"{"id":"1000000000000000001","username":"ali","global_name":"Ali","avatar":"a1b2c3","avatar_decoration_data":{"asset":"a_0123456789abcdef","sku_id":"7","expires_at":4102444800}}"#,
+            ))
+            .author;
+        assert_eq!(author.display_name, "Ali");
+        assert_eq!(
+            author.avatar_url.as_deref(),
+            Some("https://cdn.discordapp.com/avatars/1000000000000000001/a1b2c3.webp?size=128")
+        );
+        let decoration = author.avatar_decoration.expect("valid preset");
+        assert_eq!(decoration.asset, "a_0123456789abcdef");
+        assert_eq!(decoration.sku, 7);
+        assert_eq!(decoration.expires_at, Some(4_102_444_800));
+        assert!(decoration.animated);
+        assert_eq!(
+            decoration.url,
+            "https://cdn.discordapp.com/avatar-decoration-presets/a_0123456789abcdef.png"
+        );
+        for author in [
+            r#"{"id":"1000000000000000001","username":"ali"}"#,
+            r#"{"id":"1000000000000000001","username":"ali","avatar_decoration_data":{"asset":"../invalid","sku_id":"7"}}"#,
+        ] {
+            assert_eq!(p.project(&styled(author)).author.avatar_decoration, None);
+        }
     }
     #[test]
     fn a_message_author_carries_the_equipped_name_style() {

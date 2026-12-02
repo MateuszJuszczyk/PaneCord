@@ -40,3 +40,16 @@ public enum DeepLink: Equatable, Sendable {
         }
     }
 }
+
+extension Message {
+    func permalink(in scope: SidebarScope?) -> URL? {
+        guard delivery == .sent, id != 0, channelID != 0 else { return nil }
+        let segment: String
+        switch (guildID, scope) {
+        case (let guild?, _), (nil, .guild(let guild)): segment = String(guild)
+        case (nil, .home): segment = "@me"
+        case (nil, nil): return nil
+        }
+        return URL(string: "https://discord.com/channels/\(segment)/\(channelID)/\(id)")
+    }
+}

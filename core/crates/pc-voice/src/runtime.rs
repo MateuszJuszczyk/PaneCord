@@ -1,13 +1,15 @@
 //! Live Songbird voice session. PCM is interleaved stereo at 48 kHz.
-use crate::{Secret, driver::voice_url};
+pub use crate::camera::ReceivedCameraFrame;
+use crate::{Secret, camera::CallCamera, driver::voice_url};
 use songbird::{
     Config, ConnectionInfo as SongbirdInfo,
-    driver::{Channels, DecodeConfig, DecodeMode, Driver, SampleRate},
+    driver::{Channels, DecodeConfig, DecodeMode, Driver, MixMode, SampleRate},
     events::{CoreEvent, Event, EventContext, EventHandler},
     id::{ChannelId, GuildId, UserId},
-    input::RawAdapter,
+    input::{Input, RawAdapter},
 };
 use std::{
+    collections::HashMap,
     io::{self, Read, Seek, SeekFrom},
     num::NonZeroU64,
     sync::{
@@ -17,7 +19,7 @@ use std::{
     },
     time::Duration,
 };
-use symphonia_core::io::MediaSource;
+use symphonia::core::io::MediaSource;
 use tokio::sync::{mpsc as async_mpsc, watch};
 
 pub const PCM_SAMPLES_PER_FRAME: usize = 1920;
@@ -46,6 +48,7 @@ pub struct ReceivedPcm {
 /// One speaker's audio for a single playout tick, before any mixing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReceivedUserPcm {
+    pub user_id: u64,
     pub ssrc: u32,
     pub samples: Vec<i16>,
 }
@@ -96,38 +99,80 @@ impl MediaSource for PcmReader {
         None
     }
 }
+#[derive(Clone, Copy)]
+struct Speaker {
+    user_id: u64,
+    microphone: bool,
+}
+
 struct Events {
+    speakers: Arc<Mutex<HashMap<u32, Speaker>>>,
     output: async_mpsc::Sender<ReceivedPcm>,
     users: async_mpsc::Sender<Vec<ReceivedUserPcm>>,
     users_wanted: Arc<AtomicBool>,
+    screen_pcm_enabled: Option<Arc<Mutex<bool>>>,
     status: watch::Sender<Status>,
 }
+
+impl Events {
+    fn queue_pcm<'a>(&self, voices: impl Iterator<Item = (u32, Option<u64>, &'a [i16])> + Clone) {
+        // Hold the viewer gate until both queues have been updated so a deafen
+        // transition can discard everything queued before it returns.
+        let screen_pcm = self
+            .screen_pcm_enabled
+            .as_ref()
+            .map(|gate| gate.lock().unwrap());
+        if screen_pcm.as_deref() == Some(&false) {
+            return;
+        }
+        if let Some(samples) = mix_tick(voices.clone().map(|(_, _, samples)| samples)) {
+            let _ = self.output.try_send(ReceivedPcm { ssrc: 0, samples });
+        }
+        if self.users_wanted.load(Ordering::Relaxed) {
+            let frames = split_tick(voices);
+            if !frames.is_empty() {
+                let _ = self.users.try_send(frames);
+            }
+        }
+    }
+}
+
 #[async_trait::async_trait]
 impl EventHandler for Events {
     async fn act(&self, context: &EventContext<'_>) -> Option<Event> {
         match context {
+            EventContext::SpeakingStateUpdate(event) => {
+                if let Some(user) = event.user_id.filter(|id| id.0 != 0)
+                    && event.ssrc != 0
+                {
+                    let mut speakers = self.speakers.lock().unwrap();
+                    speakers.retain(|_, previous| previous.user_id != user.0);
+                    speakers.insert(
+                        event.ssrc,
+                        Speaker {
+                            user_id: user.0,
+                            microphone: event.speaking.microphone(),
+                        },
+                    );
+                }
+            }
+            EventContext::ClientDisconnect(event) => {
+                self.speakers
+                    .lock()
+                    .unwrap()
+                    .retain(|_, speaker| speaker.user_id != event.user_id.0);
+            }
             EventContext::VoiceTick(tick) => {
-                let voices = tick
-                    .speaking
-                    .values()
-                    .filter_map(|data| data.decoded_voice.as_deref());
-                if let Some(samples) = mix_tick(voices) {
-                    let _ = self.output.try_send(ReceivedPcm { ssrc: 0, samples });
-                }
-                // The per-speaker split is only built once a caller asks for it.
-                if self.users_wanted.load(Ordering::Relaxed) {
-                    let frames = split_tick(tick.speaking.iter().filter_map(|(&ssrc, data)| {
-                        data.decoded_voice.as_deref().map(|samples| (ssrc, samples))
-                    }));
-                    if !frames.is_empty() {
-                        let _ = self.users.try_send(frames);
-                    }
-                }
+                self.queue_pcm(tick.speaking.iter().filter_map(|(&ssrc, data)| {
+                    let samples = data.decoded_voice.as_deref()?;
+                    Some((ssrc, data.user_id.map(|user| user.0), samples))
+                }));
             }
             EventContext::DriverConnect(_) | EventContext::DriverReconnect(_) => {
                 self.status.send_replace(Status::Connected);
             }
             EventContext::DriverDisconnect(_) => {
+                self.speakers.lock().unwrap().clear();
                 self.status.send_replace(Status::Disconnected);
             }
             _ => {}
@@ -137,30 +182,47 @@ impl EventHandler for Events {
 }
 /// Owns one connection. No audio devices are opened.
 pub struct VoiceRuntime {
+    camera: CallCamera,
+    speakers: Arc<Mutex<HashMap<u32, Speaker>>>,
     driver: Driver,
     input: SyncSender<Vec<u8>>,
     input_rx: Arc<Mutex<Receiver<Vec<u8>>>>,
     output: async_mpsc::Receiver<ReceivedPcm>,
     users: async_mpsc::Receiver<Vec<ReceivedUserPcm>>,
     users_wanted: Arc<AtomicBool>,
+    screen_pcm_enabled: Option<Arc<Mutex<bool>>>,
     status: watch::Sender<Status>,
     muted: bool,
+    screen: Option<bool>,
 }
 impl VoiceRuntime {
     pub async fn connect(info: ConnectionInfo) -> Result<Self, Error> {
+        Self::connect_media(info, None).await
+    }
+
+    /// The screen transport has its own voice socket and DAVE group.
+    pub async fn connect_screen(info: ConnectionInfo, publish: bool) -> Result<Self, Error> {
+        Self::connect_media(info, Some(publish)).await
+    }
+
+    async fn connect_media(info: ConnectionInfo, screen: Option<bool>) -> Result<Self, Error> {
         voice_url(&info.endpoint).map_err(|_| Error::InvalidConnection)?;
         let nz = |value| NonZeroU64::new(value).ok_or(Error::InvalidConnection);
         if info.session.expose().is_empty() || info.token.expose().is_empty() {
             return Err(Error::InvalidConnection);
         }
-        nz(info.guild)?;
-        nz(info.channel)?;
-        nz(info.user)?;
+        let guild = nz(info.guild)?;
+        // Go Live uses its RTC server ID for Identify and RTC server ID minus one for MLS.
+        let group = if screen.is_some() {
+            nz(info.guild - 1)?
+        } else {
+            nz(info.channel)?
+        };
         // The patched dependency enforces nonzero supported DAVE negotiation and
         // gates both media paths until a real MLS session is ready.
         let connection = SongbirdInfo {
-            guild_id: GuildId(nz(info.guild)?),
-            channel_id: ChannelId(nz(info.channel)?),
+            guild_id: GuildId(guild),
+            channel_id: ChannelId(group),
             user_id: UserId(nz(info.user)?),
             endpoint: info.endpoint,
             session_id: info.session.expose().to_owned(),
@@ -170,12 +232,24 @@ impl VoiceRuntime {
         let input_rx = Arc::new(Mutex::new(rx));
         let (output_tx, output) = async_mpsc::channel(QUEUE_FRAMES);
         let (users_tx, users) = async_mpsc::channel(QUEUE_FRAMES);
-        let users_wanted = Arc::new(AtomicBool::new(false));
+        let viewer = screen == Some(false);
+        let users_wanted = Arc::new(AtomicBool::new(viewer));
+        let screen_pcm_enabled = viewer.then(|| Arc::new(Mutex::new(false)));
         let (status, _) = watch::channel(Status::Connecting);
-        let mut driver = Driver::new(Config::default().decode_mode(DecodeMode::Decode(
-            DecodeConfig::new(Channels::Stereo, SampleRate::Hz48000),
+        let camera = screen.map_or_else(CallCamera::default, CallCamera::screen);
+        let mut config = Config::default().decode_mode(DecodeMode::Decode(DecodeConfig::new(
+            Channels::Stereo,
+            SampleRate::Hz48000,
         )));
+        config.camera = Some(camera.handle.clone());
+        if screen == Some(true) {
+            config = config.mix_mode(MixMode::Stereo);
+        }
+        let mut driver = Driver::new(config);
+        let speakers = Arc::new(Mutex::new(HashMap::new()));
         for event in [
+            CoreEvent::SpeakingStateUpdate,
+            CoreEvent::ClientDisconnect,
             CoreEvent::VoiceTick,
             CoreEvent::DriverConnect,
             CoreEvent::DriverReconnect,
@@ -184,14 +258,18 @@ impl VoiceRuntime {
             driver.add_global_event(
                 event.into(),
                 Events {
+                    speakers: speakers.clone(),
                     output: output_tx.clone(),
                     users: users_tx.clone(),
                     users_wanted: users_wanted.clone(),
+                    screen_pcm_enabled: screen_pcm_enabled.clone(),
                     status: status.clone(),
                 },
             );
         }
-        play_microphone(&mut driver, input_rx.clone());
+        if screen.is_none() {
+            driver.play_only_input(microphone_input(input_rx.clone()));
+        }
         match tokio::time::timeout(Duration::from_secs(20), driver.connect(connection)).await {
             Ok(Ok(())) => {}
             _ => {
@@ -201,15 +279,28 @@ impl VoiceRuntime {
             }
         }
         Ok(Self {
+            camera,
+            speakers,
             driver,
             input,
             input_rx,
             output,
             users,
             users_wanted,
+            screen_pcm_enabled,
             status,
             muted: false,
+            screen,
         })
+    }
+    /// Voice WebSocket microphone flags keyed by Discord user, including explicit silence.
+    pub fn microphone_states(&self) -> HashMap<u64, bool> {
+        self.speakers
+            .lock()
+            .unwrap()
+            .values()
+            .map(|speaker| (speaker.user_id, speaker.microphone))
+            .collect()
     }
     pub fn status(&self) -> Status {
         *self.status.borrow()
@@ -222,7 +313,7 @@ impl VoiceRuntime {
         if samples.len() != PCM_SAMPLES_PER_FRAME {
             return Err(Error::InvalidFrame);
         }
-        if self.status() != Status::Connected {
+        if self.screen.is_some() || self.status() != Status::Connected {
             return Err(Error::Closed);
         }
         if self.muted {
@@ -236,6 +327,30 @@ impl VoiceRuntime {
             TrySendError::Full(_) => Error::QueueFull,
             TrySendError::Disconnected(_) => Error::Closed,
         })
+    }
+
+    /// The current publisher's usable audio transport epoch, after speaking and
+    /// Go Live announcements have reached the voice WebSocket.
+    pub fn screen_audio_epoch(&self) -> Option<u64> {
+        if self.screen != Some(true) || self.status() != Status::Connected {
+            return None;
+        }
+        self.camera.handle.screen_audio_epoch()
+    }
+
+    /// Submit selected-source PCM directly to the publisher's bounded mixer queue.
+    pub fn send_screen_pcm(&self, epoch: u64, samples: &[i16]) -> Result<(), Error> {
+        if samples.len() != PCM_SAMPLES_PER_FRAME {
+            return Err(Error::InvalidFrame);
+        }
+        if self.screen != Some(true) || self.status() != Status::Connected {
+            return Err(Error::Closed);
+        }
+        if self.camera.handle.enqueue_screen_audio(epoch, samples) {
+            Ok(())
+        } else {
+            Err(Error::Closed)
+        }
     }
     pub async fn receive_pcm(&mut self) -> Option<ReceivedPcm> {
         self.output.recv().await
@@ -252,8 +367,21 @@ impl VoiceRuntime {
         self.users_wanted.store(true, Ordering::Relaxed);
         self.users.try_recv().ok()
     }
+    /// Enable PCM delivery for a Go Live viewer and discard both queues on a change.
+    pub fn set_screen_pcm_enabled(&mut self, enabled: bool) {
+        let Some(gate) = &self.screen_pcm_enabled else {
+            return;
+        };
+        let mut current = gate.lock().unwrap();
+        if *current == enabled {
+            return;
+        }
+        *current = enabled;
+        while self.output.try_recv().is_ok() {}
+        while self.users.try_recv().is_ok() {}
+    }
     pub fn mute(&mut self, muted: bool) {
-        if self.muted == muted {
+        if self.screen.is_some() || self.muted == muted {
             return;
         }
         self.muted = muted;
@@ -262,10 +390,37 @@ impl VoiceRuntime {
             self.driver.stop();
             while self.input_rx.lock().unwrap().try_recv().is_ok() {}
         } else {
-            play_microphone(&mut self.driver, self.input_rx.clone());
+            self.driver
+                .play_only_input(microphone_input(self.input_rx.clone()));
+        }
+    }
+    pub fn camera_status(&self) -> (Option<u32>, bool) {
+        if self.status() == Status::Connected {
+            self.camera.status()
+        } else {
+            (None, false)
+        }
+    }
+    pub fn set_camera(&self, enabled: bool) -> bool {
+        self.camera.announce(enabled)
+    }
+    pub fn send_camera(&mut self, frame: &[u8]) -> std::io::Result<u32> {
+        if self.status() == Status::Connected {
+            self.camera.send(frame)
+        } else {
+            Ok(0)
+        }
+    }
+    pub fn drain_camera(&mut self) -> Vec<ReceivedCameraFrame> {
+        if self.status() == Status::Connected {
+            self.camera.drain()
+        } else {
+            Vec::new()
         }
     }
     pub fn shutdown(&mut self) {
+        self.set_screen_pcm_enabled(false);
+        self.camera.handle.close();
         self.driver.leave();
         self.status.send_replace(Status::Disconnected);
     }
@@ -278,49 +433,56 @@ impl Drop for VoiceRuntime {
 
 // Each VoiceTick is one 20 ms playout instant, shared by all SSRCs.
 fn mix_tick<'a>(voices: impl Iterator<Item = &'a [i16]>) -> Option<Vec<i16>> {
+    let mut voices = voices.filter(|voice| !voice.is_empty());
+    let first = voices.next()?;
+    // Most voice ticks contain silence or a single speaker. Only simultaneous
+    // speakers need the wider accumulator before clipping.
+    let Some(second) = voices.next() else {
+        let mut frame = first[..first.len().min(PCM_SAMPLES_PER_FRAME)].to_vec();
+        frame.resize(PCM_SAMPLES_PER_FRAME, 0);
+        return Some(frame);
+    };
     let mut mixed = vec![0_i64; PCM_SAMPLES_PER_FRAME];
-    let mut any = false;
-    for voice in voices {
-        if voice.is_empty() {
-            continue;
-        }
-        any = true;
+    for voice in [first, second].into_iter().chain(voices) {
         for (sum, sample) in mixed.iter_mut().zip(voice) {
             *sum += i64::from(*sample);
         }
     }
-    any.then(|| {
+    Some(
         mixed
             .into_iter()
             .map(|s| s.clamp(i16::MIN as i64, i16::MAX as i64) as i16)
-            .collect()
-    })
+            .collect(),
+    )
 }
 
 // Per-speaker view of the same tick. SSRCs without audio are omitted.
-fn split_tick<'a>(voices: impl Iterator<Item = (u32, &'a [i16])>) -> Vec<ReceivedUserPcm> {
+fn split_tick<'a>(
+    voices: impl Iterator<Item = (u32, Option<u64>, &'a [i16])>,
+) -> Vec<ReceivedUserPcm> {
     voices
-        .filter(|(_, samples)| !samples.is_empty())
-        .map(|(ssrc, samples)| ReceivedUserPcm {
-            ssrc,
-            samples: samples.to_vec(),
+        .filter(|(_, _, samples)| !samples.is_empty())
+        .filter_map(|(ssrc, user, samples)| {
+            Some(ReceivedUserPcm {
+                user_id: user?,
+                ssrc,
+                samples: samples.to_vec(),
+            })
         })
         .collect()
 }
 
-fn play_microphone(driver: &mut Driver, rx: Arc<Mutex<Receiver<Vec<u8>>>>) {
-    driver.play_only_input(
-        RawAdapter::new(
-            PcmReader {
-                rx,
-                pending: Vec::new(),
-                offset: 0,
-            },
-            48_000,
-            2,
-        )
-        .into(),
-    );
+fn microphone_input(rx: Arc<Mutex<Receiver<Vec<u8>>>>) -> Input {
+    RawAdapter::new(
+        PcmReader {
+            rx,
+            pending: Vec::new(),
+            offset: 0,
+        },
+        48_000,
+        2,
+    )
+    .into()
 }
 #[cfg(test)]
 mod runtime_tests {
@@ -333,13 +495,17 @@ mod runtime_tests {
         assert_eq!(&mixed[..4], &[i16::MAX, i16::MIN, 30, 0]);
         assert_eq!(mixed.len(), PCM_SAMPLES_PER_FRAME);
         assert!(mix_tick(std::iter::empty()).is_none());
+        let single = mix_tick([&[][..], a.as_slice()].into_iter()).unwrap();
+        assert_eq!(single.len(), PCM_SAMPLES_PER_FRAME);
+        assert_eq!(&single[..4], &[20_000, -20_000, 10, 0]);
     }
     #[test]
     fn splits_one_tick_into_per_user_frames_that_sum_to_the_mix() {
         let a = [1_000, -2_000, 30];
         let b = [500, 2_000, -10];
         let mixed = mix_tick([a.as_slice(), b.as_slice()].into_iter()).unwrap();
-        let frames = split_tick([(7, a.as_slice()), (9, b.as_slice())].into_iter());
+        let frames =
+            split_tick([(7, Some(42), a.as_slice()), (9, Some(43), b.as_slice())].into_iter());
         assert_eq!(frames.len(), 2);
         assert_eq!(frames[0].ssrc, 7);
         assert_eq!(frames[1].ssrc, 9);
@@ -355,11 +521,115 @@ mod runtime_tests {
     #[test]
     fn omits_ssrcs_without_audio_in_a_tick() {
         let a = [10, 20];
-        let frames = split_tick([(7, a.as_slice()), (9, &[][..])].into_iter());
+        let frames = split_tick(
+            [
+                (7, Some(42), a.as_slice()),
+                (8, None, a.as_slice()),
+                (9, Some(43), &[][..]),
+            ]
+            .into_iter(),
+        );
         assert_eq!(frames.len(), 1);
         assert_eq!(frames[0].ssrc, 7);
         assert_eq!(frames[0].samples, vec![10, 20]);
         assert!(split_tick(std::iter::empty()).is_empty());
+    }
+    #[tokio::test]
+    async fn voice_socket_reassigns_and_releases_speakers() {
+        let events = Events {
+            speakers: Default::default(),
+            output: async_mpsc::channel(1).0,
+            users: async_mpsc::channel(1).0,
+            users_wanted: Arc::new(AtomicBool::new(true)),
+            screen_pcm_enabled: None,
+            status: watch::channel(Status::Connected).0,
+        };
+        for (ssrc, user, flags) in [(7, "41", 1), (7, "42", 1), (9, "42", 0)] {
+            let speaking = serde_json::from_value(serde_json::json!({
+                "ssrc": ssrc, "user_id": user, "speaking": flags, "delay": 0
+            }))
+            .unwrap();
+            events
+                .act(&EventContext::SpeakingStateUpdate(speaking))
+                .await;
+            assert_eq!(
+                events.speakers.lock().unwrap()[&ssrc].microphone,
+                flags == 1
+            );
+        }
+        {
+            let speakers = events.speakers.lock().unwrap();
+            assert_eq!(speakers.len(), 1);
+            assert_eq!(speakers[&9].user_id, 42);
+        }
+        let disconnect = serde_json::from_value(serde_json::json!({"user_id": "42"})).unwrap();
+        events
+            .act(&EventContext::ClientDisconnect(disconnect))
+            .await;
+        assert!(events.speakers.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn screen_viewer_discards_queued_pcm_and_suppresses_audio_until_enabled() {
+        let (input, rx) = mpsc::sync_channel(QUEUE_FRAMES);
+        let (output_tx, output) = async_mpsc::channel(QUEUE_FRAMES);
+        let (users_tx, users) = async_mpsc::channel(QUEUE_FRAMES);
+        let (status, _) = watch::channel(Status::Connected);
+        let mut runtime = VoiceRuntime {
+            camera: CallCamera::screen(false),
+            speakers: Default::default(),
+            driver: Driver::new(Config::default()),
+            input,
+            input_rx: Arc::new(Mutex::new(rx)),
+            output,
+            users,
+            users_wanted: Arc::new(AtomicBool::new(true)),
+            screen_pcm_enabled: Some(Arc::new(Mutex::new(false))),
+            status,
+            muted: false,
+            screen: Some(false),
+        };
+        assert!(runtime.screen_audio_epoch().is_none());
+        assert_eq!(
+            runtime.send_pcm(&[1; PCM_SAMPLES_PER_FRAME]),
+            Err(Error::Closed)
+        );
+        assert_eq!(
+            runtime.send_screen_pcm(1, &[1; PCM_SAMPLES_PER_FRAME]),
+            Err(Error::Closed)
+        );
+        let events = Events {
+            speakers: runtime.speakers.clone(),
+            output: output_tx,
+            users: users_tx,
+            users_wanted: runtime.users_wanted.clone(),
+            screen_pcm_enabled: runtime.screen_pcm_enabled.clone(),
+            status: runtime.status.clone(),
+        };
+        let voice = |samples: &'static [i16]| [(71, Some(42), samples)].into_iter();
+
+        events.queue_pcm(voice(&[1]));
+        assert!(runtime.try_receive_pcm().is_none());
+        assert!(runtime.try_receive_pcm_per_user().is_none());
+        runtime.set_screen_pcm_enabled(true);
+        events.queue_pcm(voice(&[2]));
+        runtime.set_screen_pcm_enabled(false);
+        events.queue_pcm(voice(&[3]));
+        assert!(runtime.try_receive_pcm().is_none());
+        assert!(runtime.try_receive_pcm_per_user().is_none());
+
+        runtime.set_screen_pcm_enabled(true);
+        events.queue_pcm(voice(&[4]));
+        assert_eq!(runtime.try_receive_pcm().unwrap().samples[0], 4);
+        assert_eq!(
+            runtime.try_receive_pcm_per_user().unwrap(),
+            [ReceivedUserPcm {
+                user_id: 42,
+                ssrc: 71,
+                samples: vec![4],
+            }]
+        );
+        assert!(runtime.microphone_states().is_empty());
     }
     #[test]
     fn pcm_reader_preserves_bytes_and_fills_silence() {
@@ -377,6 +647,34 @@ mod runtime_tests {
         reader.read_exact(&mut second).unwrap();
         assert_eq!(second, [3, 4, 0, 0]);
     }
+
+    #[test]
+    fn songbird_decodes_the_microphone_input() {
+        use songbird::input::{LiveInput, codecs};
+        use symphonia::core::audio::{AudioBufferRef, Signal};
+
+        let (tx, rx) = mpsc::sync_channel(1);
+        let samples = [0.25_f32, -0.5].repeat(PCM_SAMPLES_PER_FRAME / 2);
+        tx.send(samples.into_iter().flat_map(f32::to_le_bytes).collect())
+            .unwrap();
+        let Input::Live(input, _) = microphone_input(Arc::new(Mutex::new(rx))) else {
+            panic!("expected a live PCM stream");
+        };
+        let LiveInput::Parsed(mut input) = input
+            .promote(codecs::get_codec_registry(), codecs::get_probe())
+            .expect("Songbird must recognize and decode the microphone format")
+        else {
+            panic!("expected parsed PCM");
+        };
+        let packet = input.format.next_packet().unwrap();
+        let AudioBufferRef::F32(decoded) = input.decoder.decode(&packet).unwrap() else {
+            panic!("expected f32 PCM");
+        };
+        assert_eq!(decoded.frames(), PCM_SAMPLES_PER_FRAME / 2);
+        assert!(decoded.chan(0).iter().all(|sample| *sample == 0.25));
+        assert!(decoded.chan(1).iter().all(|sample| *sample == -0.5));
+    }
+
     #[tokio::test]
     async fn rejects_invalid_credentials_before_network() {
         let info = ConnectionInfo {
@@ -401,6 +699,18 @@ mod runtime_tests {
         };
         assert!(matches!(
             VoiceRuntime::connect(info).await,
+            Err(Error::InvalidConnection)
+        ));
+        let info = ConnectionInfo {
+            guild: 1,
+            channel: 2,
+            user: 3,
+            session: Secret::new("session"),
+            endpoint: "abc.discord.media".into(),
+            token: Secret::new("token"),
+        };
+        assert!(matches!(
+            VoiceRuntime::connect_screen(info, true).await,
             Err(Error::InvalidConnection)
         ));
     }

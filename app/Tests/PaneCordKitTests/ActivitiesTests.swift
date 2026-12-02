@@ -21,9 +21,9 @@ private actor ActivityFailingService: DiscordClientService {
     func sendMessage(channel: Snowflake, draft: MessageDraft) async throws -> Message {
         try await base.sendMessage(channel: channel, draft: draft)
     }
-    func detectableApplications() async throws -> [DetectableApplication] {
+    func embeddedApplications(guild: Snowflake?) async throws -> [EmbeddedApplication] {
         if failing { throw DiscordServiceError.sendFailed("activities unavailable") }
-        return try await base.detectableApplications()
+        return try await base.embeddedApplications(guild: guild)
     }
     func createActivityInvite(channel: Snowflake, application: Snowflake, maxAge: Int, maxUses: Int) async throws -> ActivityInvite {
         if failing { throw DiscordServiceError.sendFailed("activities unavailable") }
@@ -54,28 +54,28 @@ private struct BareActivityService: DiscordClientService {
 
     @Test func mockSeedsADeterministicApplicationList() async throws {
         let mock = MockDiscordClient()
-        let applications = try await mock.detectableApplications()
+        let applications = try await mock.embeddedApplications(guild: nil)
 
         #expect(applications.count == 3)
         #expect(Set(applications.map(\.id)).count == 3, "every application has its own id")
-        #expect(applications == (try await mock.detectableApplications()), "the list is deterministic")
+        #expect(applications == (try await mock.embeddedApplications(guild: nil)), "the list is deterministic")
         #expect(applications.contains { $0.icon == nil }, "the icon fallback is reachable")
         #expect(applications.contains { $0.icon != nil })
     }
 
     @Test func iconURLIsBuiltFromTheHashAndAbsentWithoutOne() {
-        let withIcon = DetectableApplication(id: 42, name: "A", icon: "abc")
+        let withIcon = EmbeddedApplication(id: 42, name: "A", icon: "abc")
         #expect(withIcon.iconURL?.absoluteString == "https://cdn.discordapp.com/app-icons/42/abc.png?size=128")
 
-        #expect(DetectableApplication(id: 42, name: "A").iconURL == nil)
-        #expect(DetectableApplication(id: 42, name: "A", icon: "").iconURL == nil,
+        #expect(EmbeddedApplication(id: 42, name: "A").iconURL == nil)
+        #expect(EmbeddedApplication(id: 42, name: "A", icon: "").iconURL == nil,
                 "an empty hash is not a URL")
     }
 
     @Test func subtitlePrefersTheSummaryAndFallsBackToTheDescription() {
-        #expect(DetectableApplication(id: 1, name: "A", description: "long", summary: "short").subtitle == "short")
-        #expect(DetectableApplication(id: 1, name: "A", description: "long").subtitle == "long")
-        #expect(DetectableApplication(id: 1, name: "A").subtitle.isEmpty)
+        #expect(EmbeddedApplication(id: 1, name: "A", description: "long", summary: "short").subtitle == "short")
+        #expect(EmbeddedApplication(id: 1, name: "A", description: "long").subtitle == "long")
+        #expect(EmbeddedApplication(id: 1, name: "A").subtitle.isEmpty)
     }
 
     @Test func inviteLimitsAcceptTheDefaultsAndRejectOutOfRange() {
@@ -94,7 +94,7 @@ private struct BareActivityService: DiscordClientService {
     @Test func mockCreateReturnsAnInviteAndRecordsTheCall() async throws {
         let mock = MockDiscordClient()
         let channel = try await firstChannel(mock)
-        let application = try #require(try await mock.detectableApplications().first)
+        let application = try #require(try await mock.embeddedApplications(guild: nil).first)
 
         let invite = try await mock.createActivityInvite(channel: channel, application: application.id,
                                                          maxAge: 600, maxUses: 5)
@@ -126,25 +126,38 @@ private struct BareActivityService: DiscordClientService {
         let mock = MockDiscordClient()
         let model = AppModel(service: mock, persistsAppearance: false)
 
-        await model.loadDetectableApplications()
-        #expect(model.detectableApplications.count == 3)
+        await model.loadEmbeddedApplications()
+        #expect(model.embeddedApplications.count == 3)
         #expect(model.activityError == nil)
         #expect(model.isLoadingActivities == false)
 
-        await mock.setFailDetectableApplications(true)
-        await model.loadDetectableApplications()
-        #expect(model.detectableApplications.count == 3, "a cached list survives a failed reload")
+        await mock.setFailEmbeddedApplications(true)
+        await model.loadEmbeddedApplications()
+        #expect(model.embeddedApplications.count == 3, "a cached list survives a failed reload")
 
-        await model.loadDetectableApplications(force: true)
+        await model.loadEmbeddedApplications(force: true)
         #expect(model.activityError != nil)
-        #expect(model.detectableApplications.count == 3, "a failed reload keeps the previous list")
+        #expect(model.embeddedApplications.count == 3, "a failed reload keeps the previous list")
+    }
+
+    @Test func aFailedGuildLookupNeverShowsAnotherGuildsActivities() async {
+        let mock = MockDiscordClient()
+        let model = AppModel(service: mock, persistsAppearance: false)
+        await model.loadEmbeddedApplications(guild: 11)
+        #expect(!model.embeddedApplications.isEmpty)
+        await mock.setFailEmbeddedApplications(true)
+        await model.loadEmbeddedApplications(guild: 12)
+        #expect(model.embeddedApplications.isEmpty)
+        #expect(model.activityError != nil)
+        model.handleSessionReset()
+        #expect(model.activityError == nil)
     }
 
     @Test func modelLaunchReturnsTheInviteAndClearsTheError() async throws {
         let mock = MockDiscordClient()
         let model = AppModel(service: mock, persistsAppearance: false)
         let channel = try await firstChannel(mock)
-        let application = try #require(try await mock.detectableApplications().first)
+        let application = try #require(try await mock.embeddedApplications(guild: nil).first)
 
         let invite = await model.launchActivity(application.id, channel: channel, maxAge: 600, maxUses: 5)
         #expect(invite?.applicationID == application.id)
@@ -156,7 +169,7 @@ private struct BareActivityService: DiscordClientService {
         let mock = MockDiscordClient()
         let model = AppModel(service: mock, persistsAppearance: false)
         let channel = try await firstChannel(mock)
-        let application = try #require(try await mock.detectableApplications().first)
+        let application = try #require(try await mock.embeddedApplications(guild: nil).first)
 
         let invite = await model.launchActivity(application.id, channel: channel,
                                                 maxAge: ActivityInviteLimits.maximumAge + 1)
@@ -180,8 +193,8 @@ private struct BareActivityService: DiscordClientService {
         let model = AppModel(service: service)
         let channel = try await firstChannel(service)
 
-        await model.loadDetectableApplications()
-        #expect(model.detectableApplications.isEmpty)
+        await model.loadEmbeddedApplications()
+        #expect(model.embeddedApplications.isEmpty)
         #expect(model.activityError != nil)
 
         let invite = await model.launchActivity(1, channel: channel)
@@ -191,16 +204,16 @@ private struct BareActivityService: DiscordClientService {
 
     @Test func unimplementedDefaultsThrow() async throws {
         let bare = BareActivityService()
-        await #expect(throws: MessageSearchError.self) { try await bare.detectableApplications() }
+        await #expect(throws: MessageSearchError.self) { try await bare.embeddedApplications(guild: nil) }
         await #expect(throws: MessageSearchError.self) {
             try await bare.createActivityInvite(channel: 1, application: 1, maxAge: 0, maxUses: 0)
         }
     }
 
     @Test func coreMapperCarriesEveryField() {
-        let view = DetectableApplicationView(id: 7, name: "Watch Together", icon: "hash",
+        let view = EmbeddedApplicationView(id: 7, name: "Watch Together", icon: "hash",
                                              description: "long", summary: "short", botPublic: true)
-        let mapped = CoreDiscordClient.detectableApplication(view)
+        let mapped = CoreDiscordClient.embeddedApplication(view)
 
         #expect(mapped.id == 7)
         #expect(mapped.name == "Watch Together")

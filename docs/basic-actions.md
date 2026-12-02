@@ -69,7 +69,8 @@ invite only invalidates it because the gateway `GUILD_CREATE` remains authoritat
 - Avatar profile popovers load the full profile on demand (bio, pronouns, mutuals,
   connections, server nick/avatar/roles). Projected data is shown immediately.
 - Home menu: New Group DM (friend multi-select). Group DM header context menu:
-  rename and leave.
+  rename, change or remove the group icon, and leave. The sidebar and conversation
+  header show the group's icon, with participant avatars as a fallback.
 - Add Server rail button opens invite lookup + join. Server menu: Leave Server with
   confirmation.
 - Member inspector: debounced server-side member search; empty query returns to the

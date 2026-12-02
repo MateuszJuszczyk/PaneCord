@@ -50,6 +50,7 @@ public struct NotificationDelivery {
         presence: PresenceStatus,
         preferences: NotificationPreferences
     ) -> NotificationDecision {
+        guard event.desktopEligible else { return .suppressed }
         let kind = NotificationKind(event)
         let decision = NotificationGate(presence: presence, preferences: preferences, kind: kind).decision
         guard decision.delivers, enabled() else { return decision }
@@ -74,14 +75,6 @@ public struct NotificationDelivery {
 enum GuildNotificationPoster {
     static func post(_ event: IncomingNotification) {
         guard Bundle.main.bundleIdentifier != nil else { return }
-        let content = UNMutableNotificationContent()
-        content.title = event.authorName
-        content.body = event.content.isEmpty ? "Sent an attachment" : SpoilerParser.preview(event.content, mayBeTruncated: true)
-        content.threadIdentifier = String(event.channel)
-        content.categoryIdentifier = NotificationAction.category
-        content.userInfo = NotificationAction.userInfo(guild: event.guild, channel: event.channel, message: event.message)
-        let request = UNNotificationRequest(identifier: "\(event.channel)-\(event.message)",
-                                            content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(request)
+        UNUserNotificationCenter.current().add(NotificationService.request(for: event))
     }
 }

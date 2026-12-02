@@ -15,15 +15,14 @@ enum MediaMetrics {
 
 struct AttachmentsView: View {
     var attachments: [Attachment]
-    /// Draw image and video attachments inline. File, voice and other attachments keep
-    /// their card either way, so a message never loses its download link.
+    /// Draw image and video attachments inline. Other attachments keep their own cards.
     var showsInlineMedia = true
     /// Let animated images play; when false the first frame is drawn.
     var playsGIFs = true
 
     var body: some View {
         let visual = showsInlineMedia ? attachments.filter { $0.kind == .image || $0.kind == .video } : []
-        let others = attachments.filter { $0.kind != .image && $0.kind != .video }
+        let others = showsInlineMedia ? attachments.filter { $0.kind != .image && $0.kind != .video } : attachments
         VStack(alignment: .leading, spacing: 6) {
             if visual.count == 1, let only = visual.first {
                 VisualAttachment(attachment: only, grid: false, playsGIFs: playsGIFs)
@@ -81,6 +80,16 @@ private struct VisualAttachment: View {
         }
         .buttonStyle(.plain)
         .disabled(source == nil)
+        .contextMenu {
+            if let original = attachment.url ?? source, MediaPipeline.allowed(original) {
+                Button(LocalizedString.string("chat.media.copyImage")) {
+                    AttachmentActions.copy(original, owner: MediaPipeline.shared.sessionID)
+                }
+                Button(LocalizedString.string("chat.media.save")) {
+                    AttachmentActions.save(original, filename: attachment.filename, owner: MediaPipeline.shared.sessionID)
+                }
+            }
+        }
         .help(attachment.altText ?? attachment.filename)
         .accessibilityLabel(LocalizedString.string("chat.attachment.openImage", attachment.altText ?? attachment.filename))
     }
@@ -124,6 +133,8 @@ private struct VisualAttachment: View {
 struct FileCard: View {
     var attachment: Attachment
 
+    private var downloadURL: URL? { attachment.url ?? attachment.proxyURL }
+
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: symbol)
@@ -137,12 +148,17 @@ struct FileCard: View {
             }
             Spacer(minLength: 8)
             Button {
-                if let url = attachment.url { ExternalURLRouter.shared.open(url) }
+                guard let url = downloadURL else { return }
+                if MediaPipeline.allowed(url), attachment.size <= MediaPipeline.originalByteLimit {
+                    AttachmentActions.save(url, filename: attachment.filename, owner: MediaPipeline.shared.sessionID)
+                } else {
+                    ExternalURLRouter.shared.open(url)
+                }
             } label: {
                 Image(systemName: "arrow.down.circle").font(.system(size: 18))
             }
             .buttonStyle(.borderless)
-            .disabled(attachment.url == nil)
+            .disabled(downloadURL == nil)
             .help(LocalizedString.string("chat.attachment.download", attachment.filename))
             .accessibilityLabel(LocalizedString.string("chat.attachment.download", attachment.filename))
         }
@@ -156,60 +172,13 @@ struct FileCard: View {
     private var symbol: String {
         let type = attachment.contentType ?? ""
         let ext = (attachment.filename as NSString).pathExtension.lowercased()
+        if attachment.kind == .image { return "photo" }
+        if attachment.kind == .video { return "film" }
         if type.hasPrefix("audio/") { return "waveform" }
         if type == "application/pdf" || ext == "pdf" { return "doc.richtext" }
         if ["zip", "gz", "tar", "7z", "rar"].contains(ext) { return "doc.zipper" }
         if type.hasPrefix("text/") || ["txt", "md", "json", "swift", "rs", "log"].contains(ext) { return "doc.text" }
         return "doc"
-    }
-}
-
-/// Voice message: waveform and duration. Playback is not available yet (Opus in Ogg is not
-/// decoded by AVFoundation).
-struct VoiceMessageView: View {
-    var attachment: Attachment
-    var body: some View {
-        HStack(spacing: 10) {
-            Button {} label: {
-                Image(systemName: "play.fill")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 30, height: 30)
-                    .background(Circle().fill(Color.secondary.opacity(0.6)))
-            }
-            .buttonStyle(.plain)
-            .disabled(true)
-            .accessibilityLabel(LocalizedString.string("chat.attachment.playVoice"))
-            .help(LocalizedString.string("chat.attachment.voiceUnsupported"))
-            Canvas { context, size in
-                let bars = Self.bars(attachment.waveform, count: 44)
-                let step = size.width / CGFloat(bars.count)
-                for (i, value) in bars.enumerated() {
-                    let height = max(3, size.height * value)
-                    let rect = CGRect(x: CGFloat(i) * step + 1, y: (size.height - height) / 2, width: max(1.5, step - 2), height: height)
-                    context.fill(Path(roundedRect: rect, cornerRadius: 1.5), with: .color(.secondary))
-                }
-            }
-            .frame(width: 176, height: 24)
-            Text(Self.duration(attachment.durationSecs ?? 0)).font(.system(size: 12, weight: .medium)).monospacedDigit().foregroundStyle(.secondary)
-        }
-        .padding(.leading, 6).padding(.trailing, 12)
-        .frame(height: 42)
-        .background(Capsule().fill(.primary.opacity(0.06)))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(LocalizedString.string("chat.attachment.voiceLabel", Self.duration(attachment.durationSecs ?? 0)))
-    }
-    static func bars(_ samples: [UInt8], count: Int) -> [CGFloat] {
-        guard !samples.isEmpty else { return Array(repeating: 0.15, count: count) }
-        return (0..<count).map { i in
-            let start = i * samples.count / count, end = max(start + 1, (i + 1) * samples.count / count)
-            let slice = samples[min(start, samples.count - 1)..<min(end, samples.count)]
-            return CGFloat(slice.max() ?? 0) / 255
-        }
-    }
-    static func duration(_ seconds: Double) -> String {
-        let total = Int(seconds.rounded())
-        return String(format: "%d:%02d", total / 60, total % 60)
     }
 }
 
@@ -639,6 +608,8 @@ struct ForwardedView: View {
 struct ComponentsView: View {
     var message: Message
     var accent: AccentChoice
+    var options: MessageSelectOptions
+    var send: (@MainActor (ComponentInteraction) async -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -729,8 +700,11 @@ struct ComponentsView: View {
             })
         case 1: // action row
             return AnyView(HStack(spacing: 8) { ForEach(children(of: index), id: \.self) { node($0) } })
-        case 2: // button
-            return AnyView(ComponentButton(label: c.label ?? "", url: c.url, style: c.style))
+        case 2, 3, 5, 6, 7, 8:
+            guard let control = MessageComponents.control(c) else { return AnyView(EmptyView()) }
+            let row = MessageActionRow(id: index, controls: [control])
+            return AnyView(MessageComponentsView(components: MessageComponents(rows: [row]), message: message,
+                                                 options: options, send: send).fixedSize(horizontal: true, vertical: false))
         default:
             return AnyView(EmptyView())
         }
@@ -742,23 +716,6 @@ struct ComponentsView: View {
         }
     }
 }
-
-/// Link buttons open their URL; interactive buttons are shown but not actionable yet.
-private struct ComponentButton: View {
-    var label: String
-    var url: URL?
-    var style: Int
-    var body: some View {
-        if style == 5, let url {
-            Button { ExternalURLRouter.shared.open(url, labels: [label]) } label: { Label(label, systemImage: "arrow.up.right.square") }
-                .buttonStyle(.bordered)
-        } else {
-            Button(label) {}.buttonStyle(.bordered).disabled(true)
-                .help(LocalizedString.string("chat.component.interactionsUnsupported"))
-        }
-    }
-}
-
 
 struct PollView: View {
     let poll: Poll

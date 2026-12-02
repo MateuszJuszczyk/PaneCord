@@ -15,53 +15,70 @@ struct ForumView: View {
     @State private var attachments = AttachmentDraftStore()
     @State private var importing = false
     init(parent: Channel, service: any DiscordClientService) { _forum = State(initialValue: ForumModel(parent: parent, service: service)) }
+    private var posts: [Channel] { kind == forum.list.kind ? forum.visibleThreads : [] }
+    private var canLoadMore: Bool { kind == forum.list.kind && forum.list.canLoadMore }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text(forum.parent.name).font(.title2).textSelection(.enabled)
-                Spacer()
-                Button(LocalizedString.string("common.refresh")) { Task { await forum.load(kind) } }.disabled(forum.loading || forum.creating)
-                Button(LocalizedString.string("forum.tags.manage")) { managingTags = true }
-                    .disabled(forum.details == nil || forum.creating || !canManageTags)
-                    .help(LocalizedString.string("forum.tags.manageHelp"))
-                Button(LocalizedString.string("forum.newPost")) { forum.newDraft(); composing = true }.disabled(forum.details == nil || forum.creating)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    modePicker.frame(width: 210)
+                    Spacer(minLength: 0)
+                    headerActions.fixedSize(horizontal: true, vertical: false)
+                }
+                VStack(alignment: .trailing, spacing: 8) {
+                    modePicker
+                    headerActions
+                }
             }
-            if let topic = forum.parent.topic { Text(topic).foregroundStyle(.secondary).textSelection(.enabled) }
-            Picker("Posts", selection: $kind) {
-                Text(LocalizedString.string("forum.list.active")).tag(ThreadListKind.active)
-                Text(LocalizedString.string("forum.list.archived")).tag(ThreadListKind.publicArchive)
-            }.pickerStyle(.segmented).disabled(forum.creating)
             if let details = forum.details, !details.tags.isEmpty { tagFilter(details.tags) }
             if composing { composer }
             if let error = forum.error ?? forum.list.error { Text(error).foregroundStyle(.secondary).textSelection(.enabled) }
-            if forum.loading && forum.list.threads.isEmpty { ProgressView(LocalizedString.string("forum.loading")) }
-            List(forum.visibleThreads) { post in
+            if forum.loading && posts.isEmpty { ProgressView(LocalizedString.string("forum.loading")) }
+            let display = MessageDisplayPreferences(app.userSettings)
+            List(posts) { post in
                 Button {
                     Task { await app.openThread(post, parent: forum.parent.id, guild: forum.parent.guildID) }
                 } label: {
-                    Label(post.name, systemImage: "text.bubble").frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
+                    ForumPostCard(post: post, tags: forum.details?.tags.filter { post.appliedTags.contains($0.id) } ?? [],
+                                  isPinned: forum.list.pinnedThreadIDs.contains(post.id),
+                                  starter: forum.list.starterMessages[post.id], display: display)
                 }.buttonStyle(.plain).accessibilityHint("Open forum discussion")
                     .contextMenu {
                         Button(LocalizedString.string("forum.tags.open")) { retagging = post }
                             .disabled(forum.details == nil || forum.creating)
                     }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
             }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
             .overlay {
-                if !forum.loading && forum.visibleThreads.isEmpty && forum.error == nil && forum.list.error == nil {
+                if !forum.loading && !forum.list.loading && posts.isEmpty && forum.error == nil && forum.list.error == nil {
                     if forum.isFiltering {
-                        ContentUnavailableView(LocalizedString.string("forum.empty.noMatchTitle"), systemImage: "tag.slash", description: Text(LocalizedString.string("forum.empty.noMatchBody")))
+                        ContentUnavailableView(LocalizedString.string("forum.empty.noMatchTitle"), systemImage: "tag.slash",
+                                               description: Text(LocalizedString.string(canLoadMore ? "forum.empty.noMatchLoadedBody" : "forum.empty.noMatchBody")))
                     } else {
                         ContentUnavailableView(LocalizedString.string("forum.empty.noPostsTitle"), systemImage: "text.bubble", description: Text(LocalizedString.string("forum.empty.noPostsBody")))
                     }
                 }
             }
-            if forum.list.canLoadMore { Button(LocalizedString.string("common.loadMore")) { Task { await forum.list.load() } }.disabled(forum.list.loading) }
+            if canLoadMore {
+                HStack {
+                    Button(LocalizedString.string("common.loadMore")) { Task { await forum.loadMore(in: kind) } }
+                        .disabled(forum.loading || forum.list.loading || forum.creating)
+                    if forum.list.loading { ProgressView().controlSize(.small) }
+                }
+            }
             if let notice = forum.list.paginationNotice { Text(notice).font(.caption).foregroundStyle(.secondary) }
         }
         .padding(20).surface(.content)
-        .task(id: kind) { await forum.load(kind) }
+        .task(id: kind) {
+            app.attachForum(forum)
+            await forum.load(kind)
+        }
         .task(id: forum.parent.id) { canManageTags = await app.canManageForumTags(channel: forum.parent.id) }
-        .onDisappear { forum.cancel() }
+        .onDisappear { app.detachForum(forum) }
         .sheet(item: $retagging) { post in
             ForumTagsSheet(post: post, tags: forum.details?.tags ?? []) { tags in
                 await forum.setTags(post, tags: tags)
@@ -77,6 +94,30 @@ struct ForumView: View {
             Task { await attachments.stage(urls) }
         }
     }
+
+    private var modePicker: some View {
+        Picker(LocalizedString.string("forum.list.title"), selection: $kind) {
+            Text(LocalizedString.string("forum.list.active")).tag(ThreadListKind.active)
+            Text(LocalizedString.string("forum.list.archived")).tag(ThreadListKind.publicArchive)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .accessibilityLabel(LocalizedString.string("forum.list.title"))
+        .disabled(forum.creating)
+    }
+
+    private var headerActions: some View {
+        HStack(spacing: 8) {
+            Button(LocalizedString.string("common.refresh")) { Task { await forum.load(kind) } }
+                .disabled(forum.loading || forum.creating)
+            Button(LocalizedString.string("forum.tags.manage")) { managingTags = true }
+                .disabled(forum.details == nil || forum.creating || !canManageTags)
+                .help(LocalizedString.string("forum.tags.manageHelp"))
+            Button(LocalizedString.string("forum.newPost")) { forum.newDraft(); composing = true }
+                .disabled(forum.details == nil || forum.creating)
+        }
+    }
+
     @ViewBuilder private func tagFilter(_ tags: [ForumTag]) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
@@ -190,5 +231,121 @@ struct ForumView: View {
         case .invalidURL: "That file cannot be read."
         case .unreadable: "That file could not be opened."
         }
+    }
+}
+
+private struct ForumPostCard: View {
+    let post: Channel
+    let tags: [ForumTag]
+    let isPinned: Bool
+    let starter: Message?
+    let display: MessageDisplayPreferences
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.displayScale) private var displayScale
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: isPinned ? "pin.fill" : "text.bubble")
+                .foregroundStyle(.secondary)
+                .frame(width: 16)
+                .accessibilityLabel(LocalizedString.string("forum.post.pinned"))
+                .accessibilityHidden(!isPinned)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(post.name).font(.headline).lineLimit(2)
+                if let starter, !starter.hideContent {
+                    let excerpt = SpoilerParser.preview(starter.content).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !excerpt.isEmpty {
+                        Text(excerpt).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                }
+                postMetadata
+                if !tags.isEmpty {
+                    HStack(spacing: 6) {
+                        ForEach(tags) { tag in ForumTagChip(tag: tag) }
+                    }
+                    .font(.caption)
+                }
+            }
+            Spacer(minLength: 8)
+            if let starter, let source = previewSource(starter) {
+                let side: CGFloat = 72
+                let pixels = max(1, Int((side * displayScale).rounded(.up)))
+                let url = MediaPipeline.resized(source.url, width: pixels, height: pixels,
+                                                format: source.animated ? nil : "webp", animated: source.animated)
+                RemoteImage(request: MediaRequest(url: url, maxPixel: pixels, animated: source.animated),
+                            cornerRadius: MediaMetrics.radius)
+                    .frame(width: side, height: side)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(LocalizedString.string("chat.attachment.imageFallback"))
+            }
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+        }
+        .padding(12)
+        .background(.quaternary, in: .rect(cornerRadius: LayoutMetrics.rowRadius))
+        .contentShape(.rect(cornerRadius: LayoutMetrics.rowRadius))
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private var postMetadata: some View {
+        let latest = post.latestMessageID.flatMap { $0 >= post.id && $0 > 0 ? $0 : nil }
+        let reaction = starter?.reactions.max { $0.count < $1.count }.flatMap { $0.count > 0 ? $0 : nil }
+        if post.threadReplyCount != nil || latest != nil || reaction != nil {
+            WrapLayout(spacing: 8) {
+                if let reaction {
+                    Text("\(reaction.custom.map { ":\($0.name):" } ?? reaction.emoji) \(reaction.count.formatted())")
+                        .monospacedDigit()
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(.quaternary, in: Capsule())
+                        .accessibilityLabel(LocalizedString.string("chat.reaction.label",
+                                                                   reaction.custom?.name ?? reaction.emoji, reaction.count))
+                }
+                if let count = post.threadReplyCount {
+                    Text(LocalizedString.string("forum.post.replyCount", count.formatted()))
+                }
+                if let latest {
+                    let date = SnowflakeCodec.date(of: latest).formatted(date: .abbreviated, time: .shortened)
+                    Text(LocalizedString.string("forum.post.lastActivity", date))
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+    }
+
+    private func previewSource(_ starter: Message) -> (url: URL, animated: Bool)? {
+        // Components can refer to attachments inside a spoiler container.
+        guard !starter.hideContent, !starter.usesComponentsV2 else { return nil }
+        if display.showsInlineMedia {
+            for attachment in starter.attachments where attachment.isImage && !attachment.isSpoiler {
+                if let url = attachment.proxyURL ?? attachment.url, Self.isAllowedPreview(url) {
+                    return (url, attachment.isAnimated && display.playsGIFs && !reduceMotion)
+                }
+            }
+        }
+        guard display.showsEmbeds, starter.flags & MessageFlags.suppressEmbeds == 0,
+              !SpoilerParser.concealsPreviews(starter.content) else { return nil }
+        // An embed can point at the same file as an attachment.
+        let hiddenPaths = Set(starter.attachments.lazy
+            .filter { $0.isSpoiler || !display.showsInlineMedia }
+            .flatMap { [$0.url, $0.proxyURL].compactMap { $0?.path } })
+        for embed in starter.embeds {
+            let media = embed.images + [embed.image, embed.thumbnail].compactMap { $0 }
+            for image in media {
+                if let url = image.loadURL, Self.isAllowedPreview(url),
+                   !hiddenPaths.contains(url.path), !hiddenPaths.contains(image.url?.path ?? url.path) {
+                    return (url, false)
+                }
+            }
+        }
+        return nil
+    }
+
+    private static func isAllowedPreview(_ url: URL) -> Bool {
+        MediaPipeline.allowed(url) && !url.lastPathComponent.hasPrefix("SPOILER_")
     }
 }

@@ -7,10 +7,16 @@
 
 /* Settings window tabs */
 "settings.tab.account" = "Moje konto";
+"settings.sidebar.search" = "Szukaj w ustawieniach";
+"settings.sidebar.clearSearch" = "Wyczyść wyszukiwanie";
+"settings.sidebar.noResults" = "Brak pasujących ustawień";
+"settings.sidebar.group.account" = "Ustawienia konta";
+"settings.sidebar.group.app" = "Ustawienia aplikacji";
 "settings.tab.privacy" = "Prywatność i bezpieczeństwo";
 "settings.tab.appearance" = "Wygląd";
 "settings.tab.notifications" = "Powiadomienia";
 "settings.tab.voiceVideo" = "Głos i wideo";
+"settings.tab.shortcuts" = "Skróty";
 "settings.tab.language" = "Język";
 "app.menu.account" = "Konto";
 "chat.emoji.frequent" = "Często używane";
@@ -18,15 +24,37 @@
 "chat.emoji.frequentEmptyHint" = "Użyte emoji pojawią się tutaj.";
 "app.menu.signOut" = "Wyloguj się";
 "app.menu.go" = "Przejdź";
+"shortcuts.title" = "Skróty klawiaturowe";
+"shortcuts.help" = "Pomoc";
+"shortcuts.composer" = "Pisanie wiadomości";
+"shortcuts.send" = "Wyślij wiadomość";
+"shortcuts.newline" = "Wstaw nowy wiersz";
+"shortcuts.deleteSelected" = "Usuń zaznaczoną wiadomość…";
+"shortcuts.markServerRead" = "Oznacz serwer jako przeczytany";
+"shortcuts.editLast" = "Edytuj ostatnią wiadomość, gdy pole jest puste";
+"shortcuts.acceptSuggestion" = "Wybierz podpowiedź";
+"shortcuts.cancel" = "Zamknij podpowiedzi, anuluj odpowiedź lub edycję";
 "app.menu.quickSwitcher" = "Szybkie przełączanie…";
 "app.menu.searchMessages" = "Szukaj wiadomości…";
 "app.menu.memberList" = "Lista członków";
-"app.settings.signInRequired" = "Zaloguj się, aby otworzyć ustawienia.";
+"app.settings.signInRequired" = "Zaloguj się, aby otworzyć ustawienia konta.";
 "settings.language.section" = "Język interfejsu";
 "settings.language.picker" = "Język";
 "settings.language.system" = "Domyślny systemowy";
 "settings.language.note" = "To zmienia wyłącznie interfejs aplikacji, która startuje po angielsku. Język, którego Discord używa w swoich komunikatach, ustawia się w Moim koncie.";
 "settings.tab.about" = "O programie";
+
+/* Keyboard shortcut settings */
+"settings.shortcuts.section" = "Nawigacja";
+"settings.shortcuts.recording" = "Naciśnij skrót…";
+"settings.shortcuts.change" = "Zmień skrót dla polecenia „%@”";
+"settings.shortcuts.reset" = "Przywróć";
+"settings.shortcuts.resetAction" = "Przywróć domyślny skrót dla polecenia „%@”";
+"settings.shortcuts.resetAll" = "Przywróć domyślne skróty";
+"settings.shortcuts.unsupported" = "Przytrzymaj Command i naciśnij literę, cyfrę lub znak interpunkcyjny.";
+"settings.shortcuts.requiresCommand" = "Przytrzymaj Command podczas naciskania klawisza.";
+"settings.shortcuts.reserved" = "Tego skrótu używa macOS lub standardowe polecenie.";
+"settings.shortcuts.conflict" = "Tego skrótu używa już polecenie „%@”";
 
 /* Notifications pane */
 "settings.notifications.section" = "Powiadomienia na pulpicie";
@@ -49,6 +77,24 @@
 "settings.appearance.layoutSection" = "Układ";
 "settings.appearance.density" = "Gęstość wiadomości";
 "settings.appearance.reset" = "Przywróć domyślne";
+"settings.themes.title" = "Motywy społeczności";
+"settings.themes.current" = "Obecny motyw";
+"settings.themes.builtIn" = "Wbudowany";
+"settings.themes.browse" = "Przeglądaj motywy społeczności…";
+"settings.themes.restore" = "Przywróć motyw wbudowany";
+"settings.themes.automaticAccent" = "Automatyczny";
+"settings.themes.scope" = "Palety z Serein zmieniają kolory tła i automatyczny kolor akcentu kontrolek. PaneCord nie obsługuje grafik, gradientów, kolorów tekstu ani ustawień układu.";
+"settings.themes.loading" = "Wczytywanie katalogu motywów…";
+"settings.themes.empty" = "W katalogu nie ma zgodnych palet kolorów.";
+"settings.themes.catalogError" = "Nie udało się wczytać katalogu motywów.";
+"settings.themes.apply" = "Zastosuj motyw";
+"settings.themes.choose" = "Wybierz motyw, by zobaczyć podgląd.";
+"settings.themes.previewMode" = "Wygląd podglądu";
+"settings.themes.previewLoading" = "Wczytywanie podglądu…";
+"settings.themes.previewError" = "Nie udało się pobrać lub zweryfikować tego motywu.";
+"settings.themes.increasedContrast" = "Przy zwiększonym kontraście PaneCord używa wbudowanych kolorów.";
+"settings.themes.missingVariant" = "W tym trybie wyglądu PaneCord używa wbudowanych kolorów.";
+"settings.themes.sampleMessage" = "Przykładowa wiadomość";
 
 /* About pane */
 "settings.about.version" = "Wersja %@";
@@ -62,6 +108,7 @@
 "settings.account.profileSection" = "Profil";
 "settings.account.changeAvatar" = "Zmień awatar…";
 "settings.account.removeAvatar" = "Usuń awatar";
+"settings.account.avatarActions" = "Opcje awatara";
 "settings.account.usernameField" = "Nazwa użytkownika";
 "settings.account.displayNameField" = "Nazwa wyświetlana";
 "settings.account.placeholderDisplayName" = "Ty";
@@ -87,7 +134,7 @@
 "settings.account.connectionsEmpty" = "Brak połączonych kont.";
 "settings.account.badgesSection" = "Odznaki";
 "settings.account.badgesEmpty" = "Nie ma jeszcze odznak do pokazania.";
-"settings.account.badgesFixed" = "Odznaki zespołu i stażu Nitro są zawsze pokazywane jako pierwsze.";
+"settings.account.badgesFixed" = "Odznaka zespołu jest przypięta na początku. Odznaka stażu Nitro jest zawsze widoczna.";
 "settings.account.badgeMoveUp" = "Przenieś %@ w górę";
 "settings.account.badgeMoveDown" = "Przenieś %@ w dół";
 "settings.account.badgeShow" = "Pokaż %@";
@@ -143,6 +190,8 @@
 "settings.privacy.disableGamesTab" = "Ukryj kartę gier";
 "settings.privacy.enableTtsCommand" = "Zezwalaj na /tts";
 "settings.privacy.streamNotifications" = "Powiadomienia o transmisjach";
+"settings.privacy.localGameDetection" = "Wykrywaj gry na tym Macu";
+"settings.privacy.localGameNote" = "Gdy udostępnianie aktywności na Discordzie jest włączone, pokazuje tytuły uruchomionych gier z katalogu Discorda lub kategorii Gry w macOS.";
 "settings.privacy.showCurrentGame" = "Pokazuj grę, w którą grasz";
 "settings.privacy.save" = "Zapisz ustawienia prywatności";
 
@@ -156,6 +205,13 @@
 "settings.voice.switchingNote" = "Zmiana urządzenia działa od razu podczas połączenia, a w innym wypadku przy następnym połączeniu.";
 "settings.voice.volumeSection" = "Głośność";
 "settings.voice.inputVolume" = "Głośność wejścia";
+"settings.voice.micTest.section" = "Test mikrofonu";
+"settings.voice.micTest.start" = "Rozpocznij test";
+"settings.voice.micTest.stop" = "Zakończ test";
+"settings.voice.micTest.level" = "Poziom wejścia";
+"settings.voice.micTest.permission" = "Zezwól PaneCordowi na dostęp do mikrofonu w Ustawieniach systemowych.";
+"settings.voice.micTest.unavailable" = "Wybrany mikrofon jest niedostępny.";
+"settings.voice.micTest.inCall" = "Opuść rozmowę, aby przetestować mikrofon.";
 "settings.voice.outputVolume" = "Głośność wyjścia";
 "settings.voice.inputModeSection" = "Tryb wejścia";
 "settings.voice.mode" = "Tryb";
@@ -168,8 +224,6 @@
 "settings.voice.idleSave" = "Zapisz limit bezczynności";
 
 /* Voice call panel */
-"voice.screen.sent" = "Ekran jest wysyłany. Udostępnione ekrany innych osób pojawiają się jako kafelki wideo.";
-"voice.camera.sent" = "Kamera jest wysyłana.";
 "voice.video.decodeFailed" = "Nie udało się zdekodować wideo innej osoby.";
 "voice.region" = "Region serwera: %@";
 "voice.callDuration" = "Czas trwania rozmowy: %@";
@@ -211,6 +265,8 @@
 "chat.timeline.historyLimit" = "Osiągnięto limit historii (%lld wiadomości). Otwórz kanał ponownie, aby wrócić do najnowszych wiadomości.";
 "chat.timeline.updatingReactions" = "Aktualizowanie reakcji…";
 "chat.timeline.noChannelTitle" = "Nie wybrano kanału";
+"chat.timeline.emptyChannelTitle" = "Nie ma jeszcze wiadomości";
+"chat.timeline.emptyChannelDetail" = "Na kanale %@ nie ma wiadomości. Gdy się pojawią, zobaczysz je tutaj.";
 "chat.timeline.noChannelDetail" = "Wybierz kanał z paska bocznego.";
 "chat.timeline.messagesLabelChannel" = "Wiadomości na #%@";
 "chat.timeline.messagesLabelDirect" = "Wiadomości w %@";
@@ -230,9 +286,37 @@
 "chat.composer.attachPrompt" = "Załącz";
 "chat.composer.createPoll" = "Utwórz ankietę";
 "chat.composer.fieldHint" = "Return wysyła, Shift-Return dodaje nową linię";
-"chat.composer.gift" = "Wyślij prezent";
 "chat.composer.emoji" = "Emoji i naklejki";
 "chat.composer.emojiHint" = "Otwiera wybór emoji i naklejek";
+"chat.favoriteGIF.discord" = "Konto Discord";
+"chat.favoriteGIF.local" = "Na tym Macu";
+"chat.favoriteGIF.refresh" = "Odśwież z Discorda";
+"chat.favoriteGIF.discordStar" = "Dodaj %@ do ulubionych na Discordzie";
+"chat.favoriteGIF.discordRemove" = "Usuń %@ z ulubionych na Discordzie";
+"chat.favoriteGIF.localStar" = "Zapisz %@ na tym Macu";
+"chat.favoriteGIF.localRemove" = "Usuń %@ z tego Maca";
+"chat.favoriteGIF.unavailable" = "Ulubione z Discorda są niedostępne. Lokalne GIF-y znajdziesz na karcie „Na tym Macu”.";
+"chat.favoriteGIF.discordEmpty" = "Brak ulubionych GIF-ów na Discordzie.";
+"chat.favoriteGIF.saveFailed" = "Nie udało się potwierdzić zmiany na Discordzie. Odśwież listę ulubionych GIF-ów.";
+"chat.favoriteGIF.title" = "Ulubione GIF-y";
+"chat.favoriteGIF.pickerTitle" = "GIF-y";
+"chat.favoriteGIF.trending" = "Popularne";
+"chat.favoriteGIF.searchPlaceholder" = "Szukaj GIF-ów";
+"chat.favoriteGIF.searching" = "Wyszukiwanie GIF-ów…";
+"chat.favoriteGIF.searchEmpty" = "Nie znaleziono GIF-ów.";
+"chat.favoriteGIF.searchFailed" = "Nie udało się wyszukać GIF-ów. Spróbuj ponownie.";
+"chat.favoriteGIF.star" = "Dodaj %@ do ulubionych";
+"chat.favoriteGIF.add" = "Dodaj link do GIF-a";
+"chat.favoriteGIF.empty" = "Dodaj link do GIF-a, żeby móc go stąd wysłać ponownie.";
+"chat.favoriteGIF.filter" = "Szukaj w ulubionych";
+"chat.favoriteGIF.noMatches" = "Brak pasujących GIF-ów.";
+"chat.favoriteGIF.link" = "Link do GIF-a (HTTPS)";
+"chat.favoriteGIF.name" = "Nazwa (opcjonalnie)";
+"chat.favoriteGIF.save" = "Zapisz GIF-a";
+"chat.favoriteGIF.send" = "Wyślij %@";
+"chat.favoriteGIF.remove" = "Usuń %@ z ulubionych";
+"chat.favoriteGIF.invalidLink" = "Wklej link HTTPS do pliku .gif lub strony GIF-a w KLIPY, Tenorze albo GIPHY.";
+"chat.favoriteGIF.full" = "Lista ulubionych jest pełna. Usuń jednego GIF-a, żeby dodać nowego.";
 "chat.composer.sendHelp" = "Wyślij (Return)";
 "chat.composer.sendLabel" = "Wyślij wiadomość";
 "chat.composer.sendHint" = "Wysyła wiadomość i czyści pole wpisywania";
@@ -250,7 +334,6 @@
 "chat.composer.slowmode" = "Tryb wolny: %lld s";
 "chat.composer.slowmodeLabel" = "Tryb wolny";
 "chat.composer.slowmodeRemaining" = "Pozostało %lld s";
-"chat.composer.unavailable" = "%@ — jeszcze niedostępne";
 "chat.composer.commandLabel" = "Komenda %1$@, %2$@";
 "chat.composer.mentionSuggestion" = "Wzmianka %@";
 "chat.composer.roleSuggestion" = "Rola %@";
@@ -263,12 +346,16 @@
 "chat.typing.several" = "Kilka osób pisze…";
 
 /* Chat: message request bar */
-"chat.request.prompt" = "%@ nie jest jeszcze Twoim znajomym. Zaakceptuj zaproszenie, aby odpowiedzieć, albo zablokuj tę osobę.";
+"chat.request.prompt" = "Prośba o wiadomość od %@. Zaakceptuj ją, aby odpowiedzieć.";
 "chat.request.accept" = "Akceptuj";
 "chat.request.block" = "Zablokuj";
 
 /* Chat: channel header pill */
 "chat.header.renameGroup" = "Zmień nazwę grupy…";
+"chat.header.changeGroupIcon" = "Zmień ikonę grupy…";
+"chat.header.removeGroupIcon" = "Usuń ikonę grupy";
+"chat.header.groupIconFailed" = "Nie udało się zmienić ikony grupy";
+"chat.header.groupIconTooLarge" = "Wybierz mniejszy obraz na ikonę grupy.";
 "chat.header.renameGroupTitle" = "Zmień nazwę grupy";
 "chat.header.groupNameField" = "Nazwa grupy";
 "chat.header.leaveGroup" = "Opuść grupę";
@@ -286,6 +373,8 @@
 "chat.row.yesterdayAt" = "Wczoraj o %@";
 "chat.row.today" = "Dzisiaj";
 "chat.row.yesterday" = "Wczoraj";
+"chat.row.moreReactions" = "Więcej emoji…";
+"chat.emoji.server" = "Emoji serwera";
 "chat.row.react" = "Zareaguj";
 "chat.row.createThread" = "Utwórz wątek…";
 "threads.rosterCount" = "%lld członków";
@@ -304,6 +393,7 @@
 "chat.row.originalDeleted" = "Oryginalna wiadomość została usunięta";
 "chat.row.originalUnavailable" = "Nie udało się wczytać oryginalnej wiadomości";
 "chat.row.uploadingAttachments" = "Wysyłanie załączników…";
+"chat.row.uploadBytes" = "Wysłano %@ z %@ bajtów";
 "chat.row.sendFailed" = "Nie udało się wysłać wiadomości.";
 
 /* Chat: spoken message summary */
@@ -331,6 +421,7 @@
 "chat.ageGate.title" = "Kanał z ograniczeniem wieku";
 "chat.ageGate.body" = "Kanał „%@” jest oznaczony jako z ograniczeniem wieku. Przejdź dalej tylko wtedy, gdy masz ukończone lata wymagane do jego oglądania. O pytanie możesz przestać prosić w Ustawieniach, w zakładce Prywatność.";
 "chat.ageGate.continue" = "Kontynuuj";
+"chat.row.copyMessageLink" = "Kopiuj link do wiadomości";
 "chat.row.copyMessageID" = "Kopiuj ID wiadomości";
 "sidebar.channel.copyID" = "Kopiuj ID kanału";
 "chat.row.tts" = "TTS";
@@ -1266,9 +1357,9 @@
 "members.onboarding.submit.unknownPrompt" = "To pytanie nie jest już częścią wprowadzenia.";
 "members.onboarding.submit.unknownOption" = "Ta odpowiedź nie jest już oferowana przez \"%@\".";
 "members.onboarding.browse.uncategorised" = "Kanały";
-"members.onboarding.browse.title" = "Kanały, które otrzymasz";
+"members.onboarding.browse.title" = "Podgląd kanałów";
 "members.onboarding.browse.count" = "Kanały: %lld";
-"members.onboarding.browse.empty" = "Wybierz opcję, aby zobaczyć kanały, które odblokowuje.";
+"members.onboarding.browse.empty" = "Brak kanałów do wyświetlenia.";
 "members.onboarding.browse.locked" = "Zablokowany";
 "members.soundboard.validation.nameTooShort" = "Minimalna długość nazwy dźwięku: %lld znaków.";
 "members.soundboard.validation.nameTooLong" = "Maksymalna długość nazwy dźwięku: %lld znaków.";
@@ -1324,15 +1415,17 @@
 "profile.loading" = "Wczytywanie profilu…";
 "profile.badgesLabel" = "Odznaki: %@";
 "badges.rarity.common" = "Zwykła";
-"badges.rarity.uncommon" = "Niepospolita";
+"badges.rarity.epic" = "Epicka";
 "badges.rarity.rare" = "Rzadka";
-"badges.rarity.legendary" = "Legendarna";
+"badges.rarity.mythic" = "Mityczna";
 "mock.badges.staff" = "Zespół Discorda";
 "mock.badges.staffDetail" = "Pracuje w Discordzie";
 "mock.badges.beta" = "Wczesne wsparcie";
 "mock.badges.early" = "Łowca błędów";
 "profile.rolesSection" = "Role";
 "profile.mutualsSection" = "Wspólni znajomi";
+"profile.mutualServersSection" = "Wspólne serwery";
+"profile.mutualFriendFallback" = "Użytkownik %@";
 "profile.mutualFriends.one" = "1 wspólny znajomy";
 "profile.mutualFriends.other" = "%lld wspólnych znajomych";
 "profile.serverFallback" = "Serwer %@";
@@ -1377,6 +1470,7 @@
 "friends.ignore" = "Ignoruj";
 "friends.unignore" = "Przestań ignorować";
 "friends.copyID" = "Kopiuj ID";
+"friends.actions" = "Opcje dla %@";
 "friends.confirm" = "Potwierdź";
 "friends.confirmDetail" = "%1$@ użytkownika %2$@?";
 "friends.waiting" = "Oczekiwanie na potwierdzenie…";
@@ -1399,6 +1493,14 @@
 "login.preparingQR" = "Przygotowywanie kodu QR";
 "login.instructions" = "Otwórz Discorda na telefonie. W ustawieniach wybierz „Skanuj kod QR”, a następnie zatwierdź logowanie.";
 "login.retry" = "Spróbuj ponownie";
+"login.copyFailureDetails" = "Kopiuj szczegóły błędu";
+"login.failureDetailsCopied" = "Skopiowano szczegóły błędu.";
+"login.failure.qrExpired" = "Kod QR wygasł. Wygeneruj nowy kod.";
+"login.failure.qrVerification" = "Discord wymaga dodatkowej weryfikacji. Otwórz oficjalną aplikację i spróbuj ponownie.";
+"login.failure.keychain" = "Nie udało się uzyskać dostępu do pęku kluczy na tym Macu (%lld).";
+"login.failure.generic" = "Nie udało się zalogować. Spróbuj ponownie.";
+"login.approvalInstructions" = "Zatwierdź logowanie w aplikacji Discord na telefonie.";
+"login.restartApproval" = "To nie ja, zacznij od nowa";
 "login.keychainNote" = "Sesja jest przechowywana w pęku kluczy tego Maca.";
 
 /* Search filter suggestions. The filter keys themselves are Discord syntax and stay
@@ -1470,9 +1572,10 @@
 "activities.loading" = "Wczytywanie aktywności…";
 "activities.empty" = "Dla tego konta nie ma dostępnych aktywności.";
 "activities.tryAgain" = "Spróbuj ponownie";
-"activities.launch" = "Uruchom";
-"activities.launching" = "Uruchamianie…";
+"activities.launch" = "Utwórz zaproszenie";
+"activities.launching" = "Tworzenie zaproszenia…";
 "activities.inviteReady" = "Zaproszenie gotowe";
+"activities.openInDiscord" = "Otwórz w Discordzie";
 "activities.copyLink" = "Kopiuj link";
 "activities.inviteHint" = "Udostępnij to zaproszenie, żeby inni członkowie dołączyli do aktywności na tym kanale.";
 "activities.invite.ageOutOfRange" = "Czas życia zaproszenia musi mieścić się między 0 a 604800 sekund.";
@@ -1760,6 +1863,9 @@
 "server.create.open" = "Utwórz serwer";
 "voice.effect.send" = "Wyślij wybuch emoji";
 "voice.effect.sentBy" = "%@ wysłał %@";
+"call.failed" = "Nie udało się połączyć";
+"call.connecting" = "Łączenie z rozmową…";
+"call.ringing" = "Dzwonienie…";
 "call.answer" = "Odbierz";
 "call.decline" = "Odrzuć";
 "call.incomingFrom" = "Połączenie przychodzące od %@";
@@ -1817,21 +1923,57 @@
 "search.sort.default" = "Domyślnie";
 "forum.tags.heading" = "Tagi dla %@";
 "forum.tags.hint" = "Do 5 tagów. Post może być bez tagu, chyba że forum wymaga jednego.";
+"forum.list.title" = "Posty";
 "forum.list.active" = "Aktywne";
 "forum.list.archived" = "Zarchiwizowane";
 "forum.empty.noMatchTitle" = "Brak pasujących postów";
 "forum.empty.noMatchBody" = "Żaden post nie ma wybranych tagów.";
+"forum.empty.noMatchLoadedBody" = "Wczytaj więcej postów, żeby dalej szukać wybranych tagów.";
+"forum.pagination.stalled" = "Kolejna strona jest niedostępna. Odśwież listę, żeby spróbować ponownie.";
 "forum.empty.noPostsTitle" = "Brak postów";
 "forum.empty.noPostsBody" = "Rozpocznij dyskusję albo zajrzyj do archiwum.";
 "forum.post.created" = "Post utworzony.";
+"forum.post.lastActivity" = "Ostatnia aktywność %@";
+"forum.post.replyCount" = "Odpowiedzi: %@";
+"forum.post.pinned" = "Przypięty post";
 "voice.stage.title" = "Scena";
 "voice.stage.endHint" = "Scena kończy się dla wszystkich na kanale.";
 "voice.stage.requested" = "Poproszono o głos";
 "voice.stage.speakers" = "Mówcy";
 "voice.soundboard.title" = "Soundboard";
 "voice.panel.empty" = "Nikogo innego tu nie ma";
-"voice.panel.camera" = "Kamera";
-"voice.panel.screen" = "Ekran";
+"voice.preview.starting" = "Uruchamianie podglądu…";
+"voice.preview.local" = "Tylko Ty widzisz ten podgląd.";
+"voice.preview.off" = "Podgląd wyłączony";
+"voice.camera.broadcast.start" = "Udostępnij obraz z kamery";
+"voice.camera.broadcast.stop" = "Zatrzymaj udostępnianie kamery";
+"voice.camera.sharing" = "Obraz z kamery jest udostępniany w rozmowie";
+"voice.camera.preview.start" = "Włącz podgląd kamery";
+"voice.camera.preview.stop" = "Wyłącz podgląd kamery";
+"voice.screen.broadcast.start" = "Udostępnij ekran";
+"voice.screen.broadcast.closing" = "Kończenie udostępniania…";
+"voice.screen.broadcast.stop" = "Zatrzymaj udostępnianie ekranu";
+"voice.screen.waiting" = "Oczekiwanie na szyfrowane połączenie";
+"voice.screen.sharing" = "Ekran jest udostępniany w rozmowie";
+"voice.screen.watch.start" = "Oglądaj udostępniany ekran";
+"voice.screen.watch.stop" = "Przestań oglądać";
+"voice.screen.enlarge" = "Powiększ udostępniony ekran";
+"voice.screen.closeViewer" = "Zamknij podgląd";
+"voice.screen.primaryDisplay" = "Ekran główny";
+"voice.screen.picker.displays" = "Ekrany";
+"voice.screen.picker.includeAudio" = "Udostępniaj dźwięk";
+"voice.screen.picker.includeWindowAudio" = "Udostępniaj dźwięk całej aplikacji";
+"voice.screen.picker.windows" = "Okna";
+"voice.screen.picker.empty" = "Brak ekranów lub okien do udostępnienia";
+"voice.screen.picker.permission" = "Oczekiwanie na zgodę na nagrywanie ekranu";
+"voice.screen.picker.denied" = "Zezwól na nagrywanie ekranu przez PaneCord w Ustawieniach systemowych, a potem otwórz aplikację ponownie.";
+"voice.screen.sourceUnavailable" = "Wybrany ekran lub okno jest już niedostępne.";
+"voice.screen.watching" = "Ekran udostępnia %@";
+"voice.screen.sessionFailed" = "Nie udało się otworzyć udostępnianego ekranu.";
+"voice.screen.preview.start" = "Włącz podgląd ekranu";
+"voice.screen.preview.stop" = "Wyłącz podgląd ekranu";
+"voice.panel.camera" = "Podgląd kamery";
+"voice.panel.screen" = "Podgląd ekranu";
 
 /* Buttons, field labels, tooltips and accessibility labels: the shared verbs plus
    the thread, forum, search, sidebar and voice controls. */
@@ -1862,6 +2004,9 @@
 "chat.media.revealSpoiler" = "Pokaż spojler";
 "chat.media.playbackFailed" = "Odtwarzanie nie udało się — spróbuj ponownie";
 "chat.media.openInBrowser" = "Otwórz w przeglądarce";
+"chat.media.copyImage" = "Kopiuj obraz";
+"chat.media.saveFailed" = "Nie udało się zapisać pliku.";
+"chat.media.copyFailed" = "Nie udało się skopiować obrazu.";
 "chat.media.save" = "Zapisz…";
 "chat.pins.loading" = "Wczytywanie przypiętych wiadomości…";
 "chat.pins.jump" = "Przejdź do wiadomości";
@@ -1931,6 +2076,7 @@
 "voice.stage.editTopic" = "Edytuj temat";
 "voice.stage.topicField" = "Temat sceny";
 "voice.stage.whoMayJoin" = "Kto może dołączyć do sceny";
+"voice.call.open" = "Otwórz widok rozmowy";
 "voice.panel.disconnect" = "Rozłącz się z głosem";
 "voice.panel.cameraPreview" = "Podgląd lokalnej kamery";
 "voice.panel.chooseCamera" = "Wybierz kamerę";
@@ -1941,3 +2087,50 @@
 "voice.panel.muteForMe" = "Wycisz %@ dla mnie";
 "voice.panel.volumeFor" = "Głośność dla %@";
 "voice.panel.speaking" = "Mówi";
+
+"chat.attachment.voiceLoading" = "Wczytywanie wiadomości głosowej…";
+"chat.attachment.voicePause" = "Wstrzymaj wiadomość głosową";
+"chat.attachment.voiceRetry" = "Odtwórz ponownie wiadomość głosową";
+"chat.attachment.voiceSeek" = "Pozycja w wiadomości głosowej";
+"chat.attachment.voicePlaybackFailed" = "Błąd odtwarzania";
+"chat.attachment.voiceUnavailable" = "Wiadomość głosowa jest niedostępna";
+
+"settings.accountPersonalization.edit" = "Edytuj profil…";
+"settings.accountPersonalization.title" = "Profil globalny";
+"settings.accountPersonalization.preview" = "Podgląd";
+"settings.accountPersonalization.bio" = "O mnie";
+"settings.accountPersonalization.pronouns" = "Zaimki";
+"settings.accountPersonalization.accent" = "Kolor banera";
+"settings.accountPersonalization.useDefault" = "Użyj domyślnego";
+"settings.accountPersonalization.accentHelp" = "Kolor jest widoczny, gdy nie ustawisz obrazu banera.";
+"settings.accountPersonalization.counter" = "%ld z %ld znaków";
+"settings.accountPersonalization.cancel" = "Anuluj";
+"settings.accountPersonalization.retry" = "Spróbuj ponownie";
+"settings.accountPersonalization.loadError" = "Nie udało się wczytać profilu.";
+"settings.accountPersonalization.saveError" = "Nie udało się potwierdzić zapisu. Wprowadzone zmiany nadal są w edytorze.";
+
+"chat.system.groupAdd" = "{actor} dodaje do grupy {target}.";
+"chat.system.groupLeft" = "{actor} opuszcza grupę.";
+"chat.system.groupRemove" = "{actor} usuwa z grupy {target}.";
+"chat.system.call" = "{actor} rozpoczyna rozmowę.";
+"chat.system.rename" = "{actor} zmienia nazwę kanału na {value}.";
+"chat.system.icon" = "{actor} zmienia ikonę kanału.";
+"chat.system.pin" = "{actor} przypina wiadomość na tym kanale.";
+"chat.system.boost" = "{actor} ulepsza serwer!";
+"chat.system.boostTier" = "Dzięki ulepszeniu od {actor} serwer osiąga poziom {tier}!";
+"chat.system.follow" = "{actor} dodaje {value} do tego kanału.";
+"chat.system.thread" = "{actor} rozpoczyna wątek {value}.";
+"chat.system.someone" = "kogoś";
+"chat.system.join.0" = "{actor} dołącza do ekipy.";
+"chat.system.join.1" = "{actor} już tu jest.";
+"chat.system.join.2" = "Hej, {actor}! A pizza jest?";
+"chat.system.join.3" = "Nagle pojawia się {actor}!";
+"chat.system.join.4" = "{actor} właśnie ląduje.";
+"chat.system.join.5" = "{actor} wpada na serwer.";
+"chat.system.join.6" = "Patrzcie, jest {actor}!";
+"chat.system.join.7" = "Witaj, {actor}! Przywitaj się!";
+"chat.system.join.8" = "Na serwer wskakuje {actor}.";
+"chat.system.join.9" = "Powitajmy {actor}!";
+"chat.system.join.10" = "Dobrze, że jesteś, {actor}.";
+"chat.system.join.11" = "Miło cię widzieć, {actor}.";
+"chat.system.join.12" = "Jesteś z nami, {actor}!";

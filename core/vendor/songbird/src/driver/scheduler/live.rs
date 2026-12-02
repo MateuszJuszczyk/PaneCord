@@ -266,7 +266,7 @@ impl Live {
             if *packet_len == 0 {
                 mixer.test_signal_empty_tick();
             }
-            advance_rtp_counters(packet);
+            advance_rtp_counters(packet, *packet_len > 0 || !mixer.is_screen_publisher());
         }
 
         for (i, mixer) in self.tasks.iter_mut().enumerate() {
@@ -420,7 +420,7 @@ impl Live {
             assert!(i < self.to_cull.len());
 
             if self.to_cull[i]
-                || (self.tasks[i].tracks.is_empty() && self.tasks[i].silence_frames == 0)
+                || (!self.tasks[i].has_media_source() && self.tasks[i].silence_frames == 0)
                 || !(self.tasks[i].conn_active.is_some() || force_conn)
             {
                 self.stats.remove_mixer();
@@ -666,12 +666,14 @@ fn get_memory_indices(idx: usize) -> (usize, usize) {
 }
 
 #[inline]
-fn advance_rtp_counters(packet: &mut [u8]) {
+fn advance_rtp_counters(packet: &mut [u8], advance_sequence: bool) {
     let mut rtp = MutableRtpPacket::new(packet).expect(
         "FATAL: Too few bytes in self.packet for RTP header.\
             (Blame: VOICE_PACKET_MAX?)",
     );
-    rtp.set_sequence(rtp.get_sequence() + 1);
+    if advance_sequence {
+        rtp.set_sequence(rtp.get_sequence() + 1);
+    }
     rtp.set_timestamp(rtp.get_timestamp() + MONO_FRAME_SIZE as u32);
 }
 

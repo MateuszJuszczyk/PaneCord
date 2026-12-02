@@ -87,8 +87,8 @@ impl Idle {
                     if let Some(task) = self.tasks.get_mut(&id) {
                         match task.handle_message(mix_msg) {
                             Ok(false) if maybe_live => {
-                                if task.mixer.tracks.is_empty() {
-                                    // No tracks, likely due to SetConn.
+                                if !task.mixer.has_media_source() {
+                                    // No media to mix, likely due to SetConn.
                                     // Recreate message forwarding task.
                                     task.spawn_forwarder(self.tx.clone(), id);
                                 } else {

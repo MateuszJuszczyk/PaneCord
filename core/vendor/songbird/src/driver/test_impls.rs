@@ -84,9 +84,11 @@ impl Mixer {
         #[cfg(feature = "receive")]
         let fake_conn = MixerConnection {
             cipher,
-            crypto_state,
+            crypto_state: Arc::new(std::sync::Mutex::new(crypto_state)),
             dave_session,
             dave_protocol_version,
+            #[cfg(feature = "panecord-require-dave")]
+            screen_publisher: None,
             udp_rx: udp_receiver_tx,
             udp_tx,
         };
@@ -94,9 +96,11 @@ impl Mixer {
         #[cfg(not(feature = "receive"))]
         let fake_conn = MixerConnection {
             cipher,
-            crypto_state,
+            crypto_state: Arc::new(std::sync::Mutex::new(crypto_state)),
             dave_session,
             dave_protocol_version,
+            #[cfg(feature = "panecord-require-dave")]
+            screen_publisher: None,
             udp_tx,
         };
 

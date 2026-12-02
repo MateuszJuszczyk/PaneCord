@@ -1,20 +1,1370 @@
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -3515,6 +3515,9 @@
+  "nohash-hasher",
+  "nonmax",
+  "ntest",
++ "openmls",
++ "openmls_basic_credential",
++ "openmls_rust_crypto",
+  "opus2",
+  "parking_lot 0.12.5",
+  "pin-project",
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -47,6 +47,7 @@
+ ]
+ 
+ [features]
++panecord-require-dave = []
+ builtin-queue = []
+ default = [
+     "driver",
+@@ -359,6 +360,16 @@
+ [dev-dependencies.ntest]
+ version = "0.9"
+ 
++[dev-dependencies.openmls]
++version = "=0.8.1"
++default-features = false
++
++[dev-dependencies.openmls_basic_credential]
++version = "=0.5.0"
++
++[dev-dependencies.openmls_rust_crypto]
++version = "=0.5.1"
++
+ [dev-dependencies.symphonia]
+ version = "0.5.2"
+ features = [
 --- a/src/config.rs
 +++ b/src/config.rs
-@@ -364,0 +365 @@
+@@ -32,6 +32,11 @@
+ #[derivative(Debug)]
+ #[non_exhaustive]
+ pub struct Config {
++    #[cfg(all(feature = "driver", feature = "panecord-require-dave"))]
++    #[derivative(Debug = "ignore")]
++    /// Enables PaneCord H.264 camera negotiation on the voice connection.
++    pub camera: Option<std::sync::Arc<crate::driver::camera::Camera>>,
++
+     #[cfg(feature = "driver")]
+     /// Selected tagging mode for voice packet encryption.
+     ///
+@@ -209,6 +214,8 @@
+         Self {
+             #[cfg(feature = "driver")]
+             crypto_mode: CryptoMode::Aes256Gcm,
++            #[cfg(all(feature = "driver", feature = "panecord-require-dave"))]
++            camera: None,
+             #[cfg(all(feature = "driver", feature = "receive"))]
+             decode_mode: DecodeMode::Decrypt,
+             #[cfg(all(feature = "driver", feature = "receive"))]
+@@ -362,6 +369,7 @@
+ 
+     /// Ensures a global disposer has been set, initializing one if not.
+     #[must_use]
 +    #[allow(dead_code)] // Standalone driver does not instantiate an integration manager.
-@@ -382,0 +384 @@
+     pub(crate) fn initialise_disposer(self) -> Self {
+         if self.disposer.is_some() {
+             self
+@@ -380,6 +388,7 @@
+ 
+ #[cfg(not(feature = "driver"))]
+ impl Config {
 +    #[allow(dead_code)] // Standalone driver does not instantiate an integration manager.
+     pub(crate) fn initialise_disposer(self) -> Self {
+         self
+     }
+--- /dev/null
++++ b/src/driver/camera.rs
+@@ -0,0 +1,755 @@
++//! PaneCord's H.264 camera extension to the existing Discord voice connection.
++use super::{crypto::Cipher, tasks::message::WsMessage, CryptoState};
++use crate::constants::STEREO_FRAME_SIZE;
++use discortp::rtp::MutableRtpPacket;
++use flume::WeakSender;
++use serde_json::{json, Value};
++use std::{
++    collections::{HashMap, VecDeque},
++    net::UdpSocket,
++    sync::{
++        atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering},
++        Arc, Mutex, RwLock,
++    },
++};
++
++/// The offered H.264 media payload type (RFC 6184).
++pub const H264_PAYLOAD_TYPE: u8 = 101;
++const H264_RTX_PAYLOAD_TYPE: u8 = 102;
++const MAX_SOURCES: usize = 64;
++const MAX_PACKETS: usize = 512;
++const MAX_SCREEN_AUDIO_SAMPLES: usize = 5 * STEREO_FRAME_SIZE;
++static NEXT_SCREEN_AUDIO_EPOCH: AtomicU64 = AtomicU64::new(1);
++
++/// A transport-authenticated camera packet associated with a voice gateway user.
++pub struct CameraPacket {
++    /// Discord user ID announced for this stream.
++    pub user: u64,
++    /// Primary video SSRC, including for a repaired RTX packet.
++    pub ssrc: u32,
++    /// Sequence number in the primary stream.
++    pub sequence: u16,
++    /// Timestamp shared by the packets of this access unit.
++    pub timestamp: u32,
++    /// True for the last packet of the access unit.
++    pub marker: bool,
++    /// H.264 RTP payload. The access unit is still encrypted by DAVE.
++    pub payload: Vec<u8>,
++}
++
++/// A call's current camera connection.
++#[derive(Default)]
++pub struct Camera {
++    active: Mutex<Option<Arc<CameraMedia>>>,
++    closed: AtomicBool,
++    screen: Option<bool>,
++}
++
++impl Camera {
++    /// Configure an independent Go Live voice connection. Viewers do not request an outgoing SSRC.
++    pub fn screen(publish: bool) -> Self {
++        Self {
++            screen: Some(publish),
++            ..Self::default()
++        }
++    }
++
++    pub(crate) fn screen_mode(&self) -> Option<bool> {
++        self.screen
++    }
++
++    pub(crate) fn attach(&self, media: Arc<CameraMedia>) {
++        let mut active = self.active.lock().unwrap();
++        if self.closed.load(Ordering::Acquire) {
++            media.close();
++            return;
++        }
++        if let Some(old) = active.as_ref() {
++            old.close();
++            media.announcing.store(old.announcing(), Ordering::Release);
++        }
++        *active = Some(media);
++    }
++
++    /// The current connection. Held handles become inactive when replaced.
++    pub fn connection(&self) -> Option<Arc<CameraMedia>> {
++        self.active.lock().unwrap().clone()
++    }
++
++    /// The current Go Live publisher's PCM epoch, after DAVE and signaling are ready.
++    /// Capture must attach this epoch to PCM before handing it to the publisher.
++    pub fn screen_audio_epoch(&self) -> Option<u64> {
++        self.connection()?.screen_audio_epoch()
++    }
++
++    /// Queue 48 kHz stereo interleaved PCM sampled in the supplied publisher epoch.
++    /// Returns false for empty or misaligned PCM, an inactive epoch, or contention.
++    /// The queue retains at most the newest 100 ms of audio.
++    pub fn enqueue_screen_audio(&self, epoch: u64, samples: &[i16]) -> bool {
++        let media = self.active.try_lock().ok().and_then(|active| active.clone());
++        media
++            .is_some_and(|media| media.enqueue_screen_audio(epoch, samples))
++    }
++
++    /// Stop sending and receiving immediately.
++    pub fn close(&self) {
++        let mut active = self.active.lock().unwrap();
++        self.closed.store(true, Ordering::Release);
++        if let Some(media) = active.take() {
++            media.close();
++        }
++    }
++}
++
++#[derive(Default)]
++struct Signal {
++    audio: u32,
++    video: u32,
++    rtx: u32,
++    h264: bool,
++    sources: HashMap<u32, (u64, u32)>,
++    repairs: HashMap<u32, u32>,
++    packets: VecDeque<CameraPacket>,
++    receive_generation: u64,
++}
++
++struct ScreenAudio {
++    epoch: Option<u64>,
++    samples: VecDeque<i16>,
++}
++
++impl ScreenAudio {
++    fn new() -> Self {
++        Self {
++            epoch: None,
++            samples: VecDeque::with_capacity(MAX_SCREEN_AUDIO_SAMPLES),
++        }
++    }
++
++    fn enable(&mut self) {
++        self.epoch
++            .get_or_insert_with(|| NEXT_SCREEN_AUDIO_EPOCH.fetch_add(1, Ordering::Relaxed));
++    }
++
++    fn invalidate(&mut self) {
++        self.epoch = None;
++        self.samples.clear();
++    }
++
++    fn enqueue(&mut self, epoch: u64, samples: &[i16]) -> bool {
++        if self.epoch != Some(epoch) || samples.is_empty() || samples.len() % 2 != 0 {
++            return false;
++        }
++        let samples = &samples[samples.len().saturating_sub(MAX_SCREEN_AUDIO_SAMPLES)..];
++        let excess = (self.samples.len() + samples.len()).saturating_sub(MAX_SCREEN_AUDIO_SAMPLES);
++        self.samples.drain(..excess);
++        self.samples.extend(samples);
++        true
++    }
++
++    fn take_frame(&mut self) -> Option<(u64, [i16; STEREO_FRAME_SIZE])> {
++        let epoch = self.epoch?;
++        if self.samples.len() < STEREO_FRAME_SIZE {
++            return None;
++        }
++        let mut frame = [0; STEREO_FRAME_SIZE];
++        for (sample, queued) in frame.iter_mut().zip(self.samples.drain(..STEREO_FRAME_SIZE)) {
++            *sample = queued;
++        }
++        Some((epoch, frame))
++    }
++}
++
++pub(crate) struct CameraTransport {
++    pub socket: UdpSocket,
++    pub cipher: Cipher,
++    pub nonce: Arc<Mutex<CryptoState>>,
++    pub dave: Arc<RwLock<Option<davey::DaveSession>>>,
++    pub version: Arc<AtomicU16>,
++    pub ws: WeakSender<WsMessage>,
++}
++
++/// Camera transport sharing the voice socket, cipher counters and DAVE group.
++#[derive(Default)]
++pub struct CameraMedia {
++    signal: Mutex<Signal>,
++    transport: std::sync::OnceLock<CameraTransport>,
++    active: AtomicBool,
++    paused: AtomicBool,
++    transitioning: AtomicBool,
++    announcing: AtomicBool,
++    published: AtomicBool,
++    screen: Option<bool>,
++    screen_audio: Option<Mutex<ScreenAudio>>,
++}
++
++impl std::fmt::Debug for CameraMedia {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        f.debug_struct("CameraMedia").finish_non_exhaustive()
++    }
++}
++
++impl CameraMedia {
++    pub(crate) fn new(screen: Option<bool>) -> Self {
++        Self {
++            screen,
++            announcing: AtomicBool::new(screen == Some(true)),
++            screen_audio: (screen == Some(true)).then(|| Mutex::new(ScreenAudio::new())),
++            ..Self::default()
++        }
++    }
++
++    pub(crate) fn publishes_screen(&self) -> bool {
++        self.screen_audio.is_some()
++    }
++
++    pub(crate) fn screen_audio_epoch(&self) -> Option<u64> {
++        self.screen_audio.as_ref()?.lock().unwrap().epoch
++    }
++
++    fn enqueue_screen_audio(&self, epoch: u64, samples: &[i16]) -> bool {
++        self.screen_audio
++            .as_ref()
++            .and_then(|audio| audio.try_lock().ok())
++            .is_some_and(|mut audio| audio.enqueue(epoch, samples))
++    }
++
++    pub(crate) fn take_screen_audio(&self) -> Option<(u64, [i16; STEREO_FRAME_SIZE])> {
++        self.screen_audio.as_ref()?.lock().unwrap().take_frame()
++    }
++
++    pub(crate) fn send_screen_audio(
++        &self,
++        epoch: u64,
++        socket: &UdpSocket,
++        packet: &[u8],
++    ) -> std::io::Result<()> {
++        let Some(audio) = &self.screen_audio else {
++            return Ok(());
++        };
++        // Keep invalidation and the nonblocking send ordered at the UDP boundary.
++        let audio = audio.lock().unwrap();
++        if audio.epoch == Some(epoch)
++            && self.secure_transport().is_some()
++            && self.ready_to_publish()
++        {
++            socket.send(packet)?;
++        }
++        Ok(())
++    }
++
++    fn invalidate_screen_audio(&self) {
++        if let Some(audio) = &self.screen_audio {
++            let mut audio = audio.lock().unwrap();
++            audio.invalidate();
++            self.published.store(false, Ordering::Release);
++        }
++    }
++
++    pub(crate) fn sends_video(&self) -> bool {
++        self.screen != Some(false)
++    }
++
++    pub(crate) fn receives_video(&self) -> bool {
++        self.screen != Some(true)
++    }
++
++    pub(crate) fn supported_session(&self) -> bool {
++        self.screen.is_none() || self.signal.lock().unwrap().h264
++    }
++
++    pub(crate) fn install(&self, transport: CameraTransport) {
++        if self.transport.set(transport).is_ok() {
++            self.active.store(true, Ordering::Release);
++        }
++    }
++
++    pub(crate) fn close(&self) {
++        self.active.store(false, Ordering::Release);
++        self.invalidate_screen_audio();
++        self.signal.lock().unwrap().invalidate_receive();
++    }
++
++    pub(crate) fn pause(&self, paused: bool) {
++        self.paused.store(paused, Ordering::Release);
++        if paused {
++            self.invalidate_screen_audio();
++            self.signal.lock().unwrap().invalidate_receive();
++        }
++    }
++
++    pub(crate) fn transition(&self, pending: bool) {
++        self.transitioning.store(pending, Ordering::Release);
++        if pending {
++            self.invalidate_screen_audio();
++            self.signal.lock().unwrap().invalidate_receive();
++        }
++    }
++
++    pub(crate) fn announcing(&self) -> bool {
++        self.announcing.load(Ordering::Acquire)
++    }
++
++    pub(crate) fn observe(&self, op: u64, data: &Value) {
++        let mut state = self.signal.lock().unwrap();
++        match op {
++            2 if self.transport.get().is_none() => {
++                state.audio = ssrc(&data["ssrc"]);
++                if let Some(stream) = self
++                    .sends_video()
++                    .then(|| data["streams"].as_array())
++                    .flatten()
++                    .and_then(|streams| {
++                        streams
++                            .iter()
++                            .find(|stream| stream["type"] == "video" && stream["rid"] == "100")
++                            .or_else(|| {
++                                // Go Live can return one assignment with no type or RID.
++                                let [stream] = streams.as_slice() else {
++                                    return None;
++                                };
++                                (self.screen == Some(true)
++                                    && stream.get("type").is_none_or(|value| value == "video")
++                                    && stream.get("rid").is_none_or(|value| value == "100"))
++                                .then_some(stream)
++                            })
++                    })
++                {
++                    let video = ssrc(&stream["ssrc"]);
++                    let rtx = ssrc(&stream["rtx_ssrc"]);
++                    if video != 0 && video != state.audio && rtx != video && rtx != state.audio {
++                        state.video = video;
++                        state.rtx = rtx;
++                    }
++                }
++            },
++            4 if self.transport.get().is_none() => {
++                state.h264 = is_h264(data);
++            },
++            14 if data.get("video_codec").is_some() => {
++                let h264 = is_h264(data);
++                if state.h264 != h264 && self.announcing() {
++                    if let Some(ws) = self
++                        .transport
++                        .get()
++                        .and_then(|transport| transport.ws.upgrade())
++                    {
++                        let _ = ws.send(WsMessage::Camera);
++                    }
++                }
++                state.h264 = h264;
++                if !state.h264 && self.screen.is_some() {
++                    self.invalidate_screen_audio();
++                    state.invalidate_receive();
++                }
++            },
++            12 | 13 => {
++                let Some(user) = data["user_id"]
++                    .as_str()
++                    .and_then(|id| id.parse::<u64>().ok())
++                    .filter(|&id| id != 0)
++                else {
++                    return;
++                };
++                if op == 13 || data.get("streams").is_some() || data.get("video_ssrc").is_some() {
++                    state.sources.retain(|_, (owner, _)| *owner != user);
++                    let repairs: HashMap<_, _> = state
++                        .sources
++                        .iter()
++                        .filter_map(|(&id, &(_, rtx))| (rtx != 0).then_some((rtx, id)))
++                        .collect();
++                    state.repairs = repairs;
++                    state.packets.retain(|packet| packet.user != user);
++                }
++                if op == 12 {
++                    let primary = ssrc(&data["video_ssrc"]);
++                    let mut primary_active = None;
++                    if let Some(streams) = data["streams"].as_array() {
++                        for stream in streams.iter().take(4) {
++                            if stream.get("type").is_none_or(|value| value == "video") {
++                                let id = ssrc(&stream["ssrc"]);
++                                let active = stream["active"] != false;
++                                if id == primary {
++                                    primary_active = Some(active);
++                                }
++                                if active {
++                                    state.bind(user, id, ssrc(&stream["rtx_ssrc"]));
++                                }
++                            }
++                        }
++                    }
++                    if primary_active != Some(false) {
++                        state.bind(user, primary, ssrc(&data["rtx_ssrc"]));
++                    }
++                }
++            },
++            _ => {},
++        }
++    }
++
++    fn secure_transport(&self) -> Option<&CameraTransport> {
++        let transport = self.transport.get()?;
++        (self.active.load(Ordering::Acquire)
++            && !self.paused.load(Ordering::Acquire)
++            && !self.transitioning.load(Ordering::Acquire)
++            && super::dave_version_supported(transport.version.load(Ordering::Acquire)))
++        .then_some(transport)
++    }
++
++    /// The video SSRC and readiness. Ready requires H.264 and an established MLS group.
++    pub fn status(&self) -> (Option<u32>, bool) {
++        let state = self.signal.lock().unwrap();
++        let ssrc = (state.video != 0).then_some(state.video);
++        (ssrc, self.send_ready(&state) && self.ready_to_publish())
++    }
++
++    pub(crate) fn can_announce(&self) -> bool {
++        self.send_ready(&self.signal.lock().unwrap())
++    }
++
++    fn ready_to_publish(&self) -> bool {
++        self.screen != Some(true) || (self.announcing() && self.published.load(Ordering::Acquire))
++    }
++
++    pub(crate) fn record_announcement(&self, published: bool) {
++        if let Some(audio) = &self.screen_audio {
++            let state = self.signal.lock().unwrap();
++            let mut audio = audio.lock().unwrap();
++            let published = published && self.announcing() && self.send_ready(&state);
++            if published {
++                audio.enable();
++            } else {
++                audio.invalidate();
++            }
++            self.published.store(published, Ordering::Release);
++        } else {
++            self.published.store(published, Ordering::Release);
++        }
++    }
++
++    fn send_ready(&self, state: &Signal) -> bool {
++        self.sends_video()
++            && state.video != 0
++            && state.h264
++            && self.secure_transport().is_some_and(|transport| {
++                transport
++                    .dave
++                    .read()
++                    .unwrap()
++                    .as_ref()
++                    .is_some_and(davey::DaveSession::is_ready)
++            })
++    }
++
++    /// Encrypt one Annex-B access unit, then packetize and send it on the voice socket.
++    /// The packetizer returns RTP with no header extensions and no transport trailer.
++    pub fn send(
++        &self,
++        frame: &[u8],
++        packetize: impl FnOnce(u32, &[u8]) -> Option<Vec<Vec<u8>>>,
++    ) -> std::io::Result<u32> {
++        let state = self.signal.lock().unwrap();
++        let Some(transport) = self.secure_transport() else {
++            return Ok(0);
++        };
++        if !self.sends_video() || !state.h264 || state.video == 0 || !self.ready_to_publish() {
++            return Ok(0);
++        }
++        let encrypted = {
++            let mut session = transport.dave.write().unwrap();
++            let Some(dave) = session.as_mut().filter(|session| session.is_ready()) else {
++                return Ok(0);
++            };
++            dave.encrypt(davey::MediaType::VIDEO, davey::Codec::H264, frame)
++                .map_err(std::io::Error::other)?
++                .into_owned()
++        };
++        if !encrypted.ends_with(&[0xfa, 0xfa]) {
++            return Err(std::io::Error::other(
++                "DAVE returned an unauthenticated camera frame",
++            ));
++        }
++        let Some(packets) = packetize(state.video, &encrypted) else {
++            return Ok(0);
++        };
++        let mut sent = 0;
++        for mut bytes in packets {
++            if self.secure_transport().is_none() {
++                return Ok(0);
++            }
++            if !(13..=1212).contains(&bytes.len())
++                || bytes[0] != 0x80
++                || bytes[1] & 0x7f != H264_PAYLOAD_TYPE
++            {
++                return Err(std::io::Error::other("Invalid camera RTP packet"));
++            }
++            let payload_size = bytes.len() - 12;
++            bytes.resize(
++                bytes.len() + transport.cipher.mode().payload_suffix_len(),
++                0,
++            );
++            let mut rtp = MutableRtpPacket::new(&mut bytes)
++                .ok_or_else(|| std::io::Error::other("Missing camera RTP header"))?;
++            let payload_size = transport
++                .nonce
++                .lock()
++                .unwrap()
++                .write_packet_nonce(&mut rtp, payload_size);
++            transport
++                .cipher
++                .encrypt_pkt_in_place(&mut rtp, payload_size)
++                .map_err(|_| std::io::Error::other("Camera transport encryption failed"))?;
++            match transport.socket.send(&bytes) {
++                Ok(n) if n == bytes.len() => sent += 1,
++                Ok(_) => return Err(std::io::Error::other("Incomplete camera UDP send")),
++                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => return Ok(0),
++                Err(error) => return Err(error),
++            }
++        }
++        Ok(sent)
++    }
++
++    pub(crate) fn announcement(&self, enabled: bool) -> Value {
++        let state = self.signal.lock().unwrap();
++        let (video, rtx, streams) = if enabled && state.h264 && state.video != 0 {
++            (
++                state.video,
++                state.rtx,
++                json!([{
++                    "type":"video", "rid":"100", "quality":100, "active":true,
++                    "ssrc":state.video, "rtx_ssrc":state.rtx,
++                    "max_bitrate":if self.screen.is_some() {4_000_000} else {2_500_000},
++                    "max_framerate":if self.screen.is_some() {15} else {30},
++                    "max_resolution":{"type":"fixed",
++                        "width":if self.screen.is_some() {1920} else {1280},
++                        "height":if self.screen.is_some() {1080} else {720}
++                    }
++                }]),
++            )
++        } else {
++            (0, 0, json!([]))
++        };
++        json!({"op":12,"d":{"audio_ssrc":state.audio,"video_ssrc":video,"rtx_ssrc":rtx,"streams":streams}})
++    }
++
++    /// Send the camera flag over the active voice WebSocket.
++    pub fn announce(&self, enabled: bool) -> bool {
++        let Some(transport) = self.transport.get() else {
++            return false;
++        };
++        let state = self.signal.lock().unwrap();
++        if !self.active.load(Ordering::Acquire) || (enabled && !self.send_ready(&state)) {
++            return false;
++        }
++        let previous = self.announcing.swap(enabled, Ordering::AcqRel);
++        if previous == enabled {
++            return true;
++        }
++        if !enabled {
++            self.invalidate_screen_audio();
++        }
++        if transport
++            .ws
++            .upgrade()
++            .is_some_and(|ws| ws.send(WsMessage::Camera).is_ok())
++        {
++            true
++        } else {
++            self.announcing.store(previous, Ordering::Release);
++            false
++        }
++    }
++
++    pub(crate) fn receive(
++        &self,
++        payload_type: u8,
++        id: u32,
++        sequence: u16,
++        timestamp: u32,
++        marker: bool,
++        payload: &[u8],
++    ) {
++        let mut state = self.signal.lock().unwrap();
++        if !self.receives_video()
++            || (self.screen.is_some() && !state.h264)
++            || self.secure_transport().is_none()
++            || payload.is_empty()
++            || payload.len() > 1500
++        {
++            return;
++        }
++        let (id, sequence, payload) = if payload_type == H264_RTX_PAYLOAD_TYPE {
++            let Some(&primary) = state.repairs.get(&id) else {
++                return;
++            };
++            let Some(original) = payload.first_chunk::<2>() else {
++                return;
++            };
++            (primary, u16::from_be_bytes(*original), &payload[2..])
++        } else {
++            (id, sequence, payload)
++        };
++        let Some(&(user, _)) = state.sources.get(&id) else {
++            return;
++        };
++        if state.packets.len() == MAX_PACKETS {
++            state.packets.pop_front();
++        }
++        state.packets.push_back(CameraPacket {
++            user,
++            ssrc: id,
++            sequence,
++            timestamp,
++            marker,
++            payload: payload.to_vec(),
++        });
++    }
++
++    /// Drain the recent authenticated packets, discarding packets from an inactive call.
++    pub fn drain(&self) -> (u64, Vec<CameraPacket>) {
++        let mut state = self.signal.lock().unwrap();
++        if self.secure_transport().is_none() {
++            state.packets.clear();
++        }
++        (state.receive_generation, state.packets.drain(..).collect())
++    }
++
++    /// Decrypt a complete Annex-B access unit for a currently announced sender.
++    pub fn decrypt(&self, generation: u64, user: u64, id: u32, frame: &[u8]) -> Option<Vec<u8>> {
++        if frame.len() < 11 || !frame.ends_with(&[0xfa, 0xfa]) {
++            return None;
++        }
++        let state = self.signal.lock().unwrap();
++        let transport = self.secure_transport()?;
++        if generation != state.receive_generation
++            || (self.screen.is_some() && !state.h264)
++            || state.sources.get(&id)?.0 != user
++        {
++            return None;
++        }
++        let mut dave = transport.dave.write().unwrap();
++        let dave = dave.as_mut().filter(|session| session.is_ready())?;
++        dave.decrypt(user, davey::MediaType::VIDEO, frame).ok()
++    }
++}
++
++impl Signal {
++    fn invalidate_receive(&mut self) {
++        self.receive_generation = self.receive_generation.wrapping_add(1);
++        self.packets.clear();
++    }
++
++    fn bind(&mut self, user: u64, id: u32, repair: u32) {
++        if id == 0
++            || id == self.audio
++            || id == self.video
++            || id == self.rtx
++            || self.repairs.contains_key(&id)
++        {
++            return;
++        }
++        if let Some(&(owner, existing_repair)) = self.sources.get(&id) {
++            if owner != user || existing_repair != 0 {
++                return;
++            }
++        } else if self.sources.len() >= MAX_SOURCES {
++            return;
++        }
++        let repair = if repair == id
++            || repair == self.audio
++            || repair == self.video
++            || repair == self.rtx
++            || self.sources.contains_key(&repair)
++            || self.repairs.contains_key(&repair)
++        {
++            0
++        } else {
++            repair
++        };
++        self.sources.insert(id, (user, repair));
++        if repair != 0 {
++            self.repairs.insert(repair, id);
++        }
++    }
++}
++
++fn ssrc(value: &Value) -> u32 {
++    value
++        .as_u64()
++        .and_then(|value| u32::try_from(value).ok())
++        .unwrap_or_default()
++}
++
++fn is_h264(data: &Value) -> bool {
++    data["video_codec"]
++        .as_str()
++        .is_some_and(|codec| codec.eq_ignore_ascii_case("H264"))
++}
++
++pub(crate) fn supports(payload_type: u8) -> bool {
++    matches!(payload_type, H264_PAYLOAD_TYPE | H264_RTX_PAYLOAD_TYPE)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn screen_audio_queue_keeps_complete_stereo_frames_from_current_epoch() {
++        let mut audio = ScreenAudio::new();
++        audio.enable();
++        let epoch = audio.epoch.unwrap();
++        assert!(!audio.enqueue(epoch, &[1]));
++        assert!(audio.enqueue(epoch, &[1, -1]));
++        assert!(audio.take_frame().is_none());
++        assert!(audio.enqueue(epoch, &vec![2; MAX_SCREEN_AUDIO_SAMPLES]));
++        for _ in 0..5 {
++            let (queued_epoch, samples) = audio.take_frame().unwrap();
++            assert_eq!(queued_epoch, epoch);
++            assert_eq!(samples, [2; STEREO_FRAME_SIZE]);
++        }
++        assert!(audio.take_frame().is_none());
++        assert!(audio.enqueue(epoch, &[3, -3]));
++        audio.invalidate();
++        audio.enable();
++        assert!(!audio.enqueue(epoch, &[4, -4]));
++        assert!(audio.samples.is_empty());
++    }
++
++    #[test]
++    fn go_live_requires_h264_and_accepts_a_single_unlabelled_assignment() {
++        let camera = CameraMedia::new(Some(true));
++        camera.observe(2, &json!({"ssrc": 70, "streams": [{"ssrc": 71}]}));
++        assert_eq!(camera.status(), (Some(71), false));
++        assert!(!camera.supported_session());
++        camera.observe(4, &json!({"video_codec": "H264"}));
++        camera.observe(14, &json!({"audio_codec": "opus"}));
++        assert!(camera.supported_session());
++        assert!(!camera.status().1);
++        camera.observe(14, &json!({"video_codec": "AV1"}));
++        assert!(!camera.supported_session());
++    }
++
++    #[test]
++    fn remote_video_uses_rtx_from_either_announcement_and_removes_inactive_sources() {
++        let camera = CameraMedia::new(None);
++        camera.observe(
++            12,
++            &json!({
++                "user_id": "42", "video_ssrc": 71,
++                "streams": [{"ssrc": 71, "rtx_ssrc": 72}]
++            }),
++        );
++        assert_eq!(camera.signal.lock().unwrap().repairs.get(&72), Some(&71));
++        camera.observe(
++            12,
++            &json!({
++                "user_id": "42", "video_ssrc": 71, "rtx_ssrc": 72,
++                "streams": [{"ssrc": 71, "active": false}]
++            }),
++        );
++        let state = camera.signal.lock().unwrap();
++        assert!(state.sources.is_empty());
++        assert!(state.repairs.is_empty());
++    }
++}
+--- a/src/driver/connection/error.rs
++++ b/src/driver/connection/error.rs
+@@ -41,6 +41,9 @@
+     IllegalDiscoveryResponse,
+     /// Could not parse Discord's view of our IP.
+     IllegalIp,
++    /// Go Live did not negotiate the required video codec or SSRC.
++    #[cfg(feature = "panecord-require-dave")]
++    IllegalVideoNegotiation,
+     /// Miscellaneous I/O error.
+     Io(IoError),
+     /// JSON (de)serialization error.
+@@ -118,6 +121,8 @@
+             },
+             Self::IllegalIp => write!(f, "IP discovery/NAT punching response had bad IP value"),
+             Self::Io(e) => e.fmt(f),
++            #[cfg(feature = "panecord-require-dave")]
++            Self::IllegalVideoNegotiation => write!(f, "Go Live did not negotiate H.264 video"),
+             Self::Json(e) => e.fmt(f),
+             Self::InterconnectFailure(e) => write!(f, "failed to contact other task ({e:?})"),
+             Self::Ws(e) => write!(f, "websocket issue ({e:?})."),
+@@ -129,6 +134,8 @@
+ impl StdError for Error {
+     fn source(&self) -> Option<&(dyn StdError + 'static)> {
+         match self {
++            #[cfg(feature = "panecord-require-dave")]
++            Error::IllegalVideoNegotiation => None,
+             Error::AttemptDiscarded
+             | Error::Crypto(_)
+             | Error::CryptoInvalidLength
 --- a/src/driver/connection/mod.rs
 +++ b/src/driver/connection/mod.rs
-@@ -375,0 +376,5 @@
+@@ -32,10 +32,18 @@
+ use tracing::{debug, info, instrument};
+ use url::Url;
+ 
++const MAX_BUFFERED_EVENTS: usize = 256;
++
+ pub(crate) struct Connection {
+     pub(crate) info: ConnectionInfo,
+     pub(crate) ssrc: u32,
+     pub(crate) ws: Sender<WsMessage>,
++    #[cfg(feature = "receive")]
++    ssrc_tracker: Arc<SsrcTracker>,
++    #[cfg(feature = "panecord-require-dave")]
++    camera: Option<Arc<super::camera::CameraMedia>>,
++    #[cfg(feature = "panecord-require-dave")]
++    sequence: Option<Arc<std::sync::atomic::AtomicI64>>,
+ }
+ 
+ impl Connection {
+@@ -62,7 +70,20 @@
+         config: &Config,
+         idx: usize,
+     ) -> Result<Connection> {
+-        let url = generate_url(&info.endpoint)?;
++        #[cfg(feature = "panecord-require-dave")]
++        let screen = config
++            .camera
++            .as_ref()
++            .and_then(|camera| camera.screen_mode());
++        #[cfg(feature = "panecord-require-dave")]
++        let version = if config.camera.is_some() {
++            8
++        } else {
++            VOICE_GATEWAY_VERSION
++        };
++        #[cfg(not(feature = "panecord-require-dave"))]
++        let version = VOICE_GATEWAY_VERSION;
++        let url = generate_url(&info.endpoint, version)?;
+ 
+         let mut client = WsStream::connect(url).await?;
+         let (ws_msg_tx, ws_msg_rx) = flume::unbounded();
+@@ -70,16 +91,41 @@
+         let mut hello = None;
+         let mut ready = None;
+ 
+-        client
+-            .send_json(&GatewayEvent::from(Identify {
+-                server_id: info.guild_id.into(),
+-                session_id: info.session_id.clone(),
+-                token: info.token.clone(),
+-                user_id: info.user_id.into(),
+-                max_dave_protocol_version: Some(davey::DAVE_PROTOCOL_VERSION),
+-            }))
+-            .await?;
++        #[cfg(feature = "panecord-require-dave")]
++        {
++            client.1 = config
++                .camera
++                .as_ref()
++                .map(|_| Arc::new(super::camera::CameraMedia::new(screen)));
++            client.2 = client
++                .1
++                .as_ref()
++                .map(|_| Arc::new(std::sync::atomic::AtomicI64::new(-1)));
++        }
+ 
++        let identify = GatewayEvent::from(Identify {
++            server_id: info.guild_id.into(),
++            session_id: info.session_id.clone(),
++            token: info.token.clone(),
++            user_id: info.user_id.into(),
++            max_dave_protocol_version: Some(davey::DAVE_PROTOCOL_VERSION),
++        });
++        #[cfg(feature = "panecord-require-dave")]
++        if let Some(camera) = client.camera() {
++            let mut data = serde_json::to_value(&identify).expect("voice identify serializes");
++            data["d"]["video"] = true.into();
++            data["d"]["streams"] = if camera.sends_video() {
++                serde_json::json!([{"type":"video","rid":"100","quality":100}])
++            } else {
++                serde_json::json!([])
++            };
++            client.send_value(&data).await?;
++        } else {
++            client.send_json(&identify).await?;
++        }
++        #[cfg(not(feature = "panecord-require-dave"))]
++        client.send_json(&identify).await?;
++
+         loop {
+             let Some(value) = client.recv_event().await? else {
+                 continue;
+@@ -93,6 +139,7 @@
+                     }
+                 },
+                 GatewayEvent::Hello(h) => {
++                    validate_heartbeat(h.heartbeat_interval)?;
+                     hello = Some(h);
+                     if ready.is_some() {
+                         break;
+@@ -103,7 +150,7 @@
+                     // There's no guarantee that will remain the case, so buffer it like all
+                     // subsequent steps where we know they *do* send these packets.
+                     debug!("Expected ready/hello; got: {:?}", other);
+-                    ws_msg_tx.send(WsMessage::Deliver(other))?;
++                    buffer_event(&ws_msg_tx, other)?;
+                 },
+             }
+         }
+@@ -112,7 +159,20 @@
+             hello.expect("Hello packet expected in connection initialisation, but not found.");
+         let ready =
+             ready.expect("Ready packet expected in connection initialisation, but not found.");
++        if ready.ssrc == 0 || ready.port == 0 {
++            return Err(Error::IllegalDiscoveryResponse);
++        }
+ 
++        #[cfg(feature = "panecord-require-dave")]
++        if let Some(camera) = client.camera() {
++            if screen == Some(true) && camera.status().0.is_none() {
++                return Err(Error::IllegalVideoNegotiation);
++            }
++            if camera.receives_video() {
++                client.send_value(&camera.announcement(false)).await?;
++            }
++        }
++
+         let chosen_crypto = CryptoMode::negotiate(&ready.modes, Some(config.crypto_mode))?;
+ 
+         info!(
+@@ -120,7 +180,12 @@
+             config.crypto_mode, chosen_crypto, ready.modes
+         );
+ 
+-        let udp = UdpSocket::bind("0.0.0.0:0").await?;
++        let udp = UdpSocket::bind(if ready.ip.is_ipv4() {
++            "0.0.0.0:0"
++        } else {
++            "[::]:0"
++        })
++        .await?;
+ 
+         // Optimisation for non-receive case: set rx buffer size to zero.
+         let udp = if cfg!(feature = "receive") {
+@@ -138,9 +203,10 @@
+         udp.connect((ready.ip, ready.port)).await?;
+ 
+         // Follow Discord's IP Discovery procedures, in case NAT tunnelling is needed.
+-        let mut bytes = [0; IpDiscoveryPacket::const_packet_size()];
++        const DISCOVERY_SIZE: usize = IpDiscoveryPacket::const_packet_size();
++        let mut bytes = [0; DISCOVERY_SIZE + 1];
+         {
+-            let mut view = MutableIpDiscoveryPacket::new(&mut bytes[..]).expect(
++            let mut view = MutableIpDiscoveryPacket::new(&mut bytes[..DISCOVERY_SIZE]).expect(
+                 "Too few bytes in 'bytes' for IPDiscovery packet.\
+                     (Blame: IpDiscoveryPacket::const_packet_size()?)",
+             );
+@@ -149,14 +215,21 @@
+             view.set_ssrc(ready.ssrc);
+         }
+ 
+-        udp.send(&bytes).await?;
++        udp.send(&bytes[..DISCOVERY_SIZE]).await?;
+ 
+         let (len, _addr) = udp.recv_from(&mut bytes).await?;
+         {
++            if len != DISCOVERY_SIZE {
++                return Err(Error::IllegalDiscoveryResponse);
++            }
+             let view =
+                 IpDiscoveryPacket::new(&bytes[..len]).ok_or(Error::IllegalDiscoveryResponse)?;
+ 
+-            if view.get_pkt_type() != IpDiscoveryType::Response {
++            if view.get_pkt_type() != IpDiscoveryType::Response
++                || view.get_length() != 70
++                || view.get_ssrc() != ready.ssrc
++                || view.get_port() == 0
++            {
+                 return Err(Error::IllegalDiscoveryResponse);
+             }
+ 
+@@ -174,16 +247,28 @@
+ 
+             let address = IpAddr::from_str(address_str).map_err(|_| Error::IllegalIp)?;
+ 
+-            client
+-                .send_json(&GatewayEvent::from(SelectProtocol {
+-                    protocol: "udp".into(),
+-                    data: ProtocolData {
+-                        address,
+-                        mode: chosen_crypto.to_request_str().into(),
+-                        port: view.get_port(),
+-                    },
+-                }))
+-                .await?;
++            let select = GatewayEvent::from(SelectProtocol {
++                protocol: "udp".into(),
++                data: ProtocolData {
++                    address,
++                    mode: chosen_crypto.to_request_str().into(),
++                    port: view.get_port(),
++                },
++            });
++            #[cfg(feature = "panecord-require-dave")]
++            if let Some(camera) = client.camera() {
++                let mut data =
++                    serde_json::to_value(&select).expect("voice protocol selection serializes");
++                data["d"]["codecs"] = serde_json::json!([
++                    {"name":"opus","type":"audio","priority":1000,"payload_type":120},
++                    {"name":"H264","type":"video","priority":1000,"payload_type":101,"rtx_payload_type":102,"encode":camera.sends_video(),"decode":camera.receives_video()}
++                ]);
++                client.send_value(&data).await?;
++            } else {
++                client.send_json(&select).await?;
++            }
++            #[cfg(not(feature = "panecord-require-dave"))]
++            client.send_json(&select).await?;
+         }
+ 
+         let (cipher, dave_session, dave_protocol_version) =
+@@ -216,6 +301,23 @@
+ 
+         let ssrc = ready.ssrc;
+ 
++        let nonce = Arc::new(std::sync::Mutex::new(chosen_crypto.into()));
++        #[cfg(feature = "panecord-require-dave")]
++        let camera = client.camera().cloned();
++        #[cfg(feature = "panecord-require-dave")]
++        let sequence = client.2.clone();
++        #[cfg(feature = "panecord-require-dave")]
++        if let Some(camera) = &camera {
++            camera.install(super::camera::CameraTransport {
++                socket: udp_tx.try_clone()?,
++                cipher: cipher.clone(),
++                nonce: nonce.clone(),
++                dave: dave_session.clone(),
++                version: dave_protocol_version.clone(),
++                ws: ws_msg_tx.downgrade(),
++            });
++        }
++
+         let mix_conn = MixerConnection {
+             #[cfg(feature = "receive")]
+             cipher: cipher.clone(),
+@@ -223,7 +325,9 @@
+             cipher,
+             dave_session: dave_session.clone(),
+             dave_protocol_version: dave_protocol_version.clone(),
+-            crypto_state: chosen_crypto.into(),
++            #[cfg(feature = "panecord-require-dave")]
++            screen_publisher: camera.clone().filter(|camera| camera.publishes_screen()),
++            crypto_state: nonce,
+             #[cfg(feature = "receive")]
+             udp_rx: udp_receiver_msg_tx,
+             udp_tx,
+@@ -237,6 +341,11 @@
+             .mixer
+             .send(MixerMessage::SetConn(mix_conn, ready.ssrc))?;
+ 
++        #[cfg(feature = "panecord-require-dave")]
++        if let (Some(handle), Some(camera)) = (&config.camera, &camera) {
++            handle.attach(camera.clone());
++        }
++
+         #[cfg(feature = "receive")]
+         let ssrc_tracker = Arc::new(SsrcTracker::default());
+ 
+@@ -269,15 +378,23 @@
+             chosen_crypto,
+             config.clone(),
+             udp_rx,
+-            ssrc_tracker,
++            ssrc_tracker.clone(),
+             dave_session,
+             dave_protocol_version,
++            #[cfg(feature = "panecord-require-dave")]
++            camera.clone(),
+         ));
+ 
+         Ok(Connection {
+             info,
+             ssrc,
+             ws: ws_msg_tx,
++            #[cfg(feature = "receive")]
++            ssrc_tracker,
++            #[cfg(feature = "panecord-require-dave")]
++            camera,
++            #[cfg(feature = "panecord-require-dave")]
++            sequence,
+         })
+     }
+ 
+@@ -292,22 +409,47 @@
+ 
+     #[instrument(skip(self))]
+     pub async fn reconnect_inner(&mut self) -> Result<()> {
+-        let url = generate_url(&self.info.endpoint)?;
++        #[cfg(feature = "panecord-require-dave")]
++        if let Some(camera) = &self.camera {
++            camera.pause(true);
++        }
++        #[cfg(feature = "panecord-require-dave")]
++        let version = if self.sequence.is_some() {
++            8
++        } else {
++            VOICE_GATEWAY_VERSION
++        };
++        #[cfg(not(feature = "panecord-require-dave"))]
++        let version = VOICE_GATEWAY_VERSION;
++        let url = generate_url(&self.info.endpoint, version)?;
+ 
+         // Thread may have died, we want to send to prompt a clean exit
+         // (if at all possible) and then proceed as normal.
+         let mut client = WsStream::connect(url).await?;
+-
+-        client
+-            .send_json(&GatewayEvent::from(Resume {
+-                server_id: self.info.guild_id.into(),
+-                session_id: self.info.session_id.clone(),
+-                token: self.info.token.clone(),
+-            }))
+-            .await?;
++        #[cfg(feature = "panecord-require-dave")]
++        {
++            client.1 = self.camera.clone();
++            client.2 = self.sequence.clone();
++        }
++        let resume = GatewayEvent::from(Resume {
++            server_id: self.info.guild_id.into(),
++            session_id: self.info.session_id.clone(),
++            token: self.info.token.clone(),
++        });
++        #[cfg(feature = "panecord-require-dave")]
++        if let Some(seq) = &self.sequence {
++            let mut payload = serde_json::to_value(&resume).expect("voice resume serializes");
++            payload["d"]["seq_ack"] = seq.load(std::sync::atomic::Ordering::Acquire).into();
++            client.send_value(&payload).await?;
++        } else {
++            client.send_json(&resume).await?;
++        }
++        #[cfg(not(feature = "panecord-require-dave"))]
++        client.send_json(&resume).await?;
+ 
+         let mut hello = None;
+         let mut resumed = None;
++        let mut buffered = Vec::new();
+ 
+         loop {
+             let Some(value) = client.recv_event().await? else {
+@@ -322,13 +464,18 @@
+                     }
+                 },
+                 GatewayEvent::Hello(h) => {
++                    validate_heartbeat(h.heartbeat_interval)?;
+                     hello = Some(h);
+                     if resumed.is_some() {
+                         break;
+                     }
+                 },
+                 other => {
+-                    self.ws.send(WsMessage::Deliver(other))?;
++                    // Replay can include MLS messages that require a reply on the new socket.
++                    if buffered.len() == MAX_BUFFERED_EVENTS {
++                        return Err(Error::AttemptDiscarded);
++                    }
++                    buffered.push(other);
+                 },
+             }
+         }
+@@ -338,7 +485,7 @@
+ 
+         self.ws
+             .send(WsMessage::SetKeepalive(hello.heartbeat_interval))?;
+-        self.ws.send(WsMessage::Ws(Box::new(client)))?;
++        self.ws.send(WsMessage::Ws(Box::new(client), buffered))?;
+ 
+         info!("Reconnected to: {}", &self.info.endpoint);
+         Ok(())
+@@ -347,14 +494,39 @@
+ 
+ impl Drop for Connection {
+     fn drop(&mut self) {
++        #[cfg(feature = "receive")]
++        self.ssrc_tracker.close();
++        #[cfg(feature = "panecord-require-dave")]
++        if let Some(camera) = &self.camera {
++            camera.close();
++        }
+         info!("Disconnected");
+     }
+ }
+ 
+-fn generate_url(endpoint: &str) -> Result<Url> {
+-    Url::parse(&format!("wss://{endpoint}/?v={VOICE_GATEWAY_VERSION}")).or(Err(Error::EndpointUrl))
++fn generate_url(endpoint: &str, version: u8) -> Result<Url> {
++    Url::parse(&format!("wss://{endpoint}/?v={version}")).or(Err(Error::EndpointUrl))
+ }
+ 
++fn validate_heartbeat(milliseconds: f64) -> Result<()> {
++    if (100.0..=120_000.0).contains(&milliseconds) {
++        Ok(())
++    } else {
++        Err(Error::Io(std::io::Error::new(
++            std::io::ErrorKind::InvalidData,
++            "Invalid voice heartbeat interval",
++        )))
++    }
++}
++
++fn buffer_event(tx: &Sender<WsMessage>, event: GatewayEvent) -> Result<()> {
++    if tx.len() >= MAX_BUFFERED_EVENTS {
++        return Err(Error::AttemptDiscarded);
++    }
++    tx.send(WsMessage::Deliver(event))?;
++    Ok(())
++}
++
+ #[inline]
+ async fn init_cipher(
+     client: &mut WsStream,
+@@ -369,10 +541,22 @@
+ 
+         match value {
+             GatewayEvent::SessionDescription(desc) => {
++                #[cfg(feature = "panecord-require-dave")]
++                if client
++                    .camera()
++                    .is_some_and(|camera| !camera.supported_session())
++                {
++                    return Err(Error::IllegalVideoNegotiation);
++                }
+                 if desc.mode != mode.to_request_str() {
+                     return Err(Error::CryptoModeInvalid);
+                 }
+ 
 +                #[cfg(feature = "panecord-require-dave")]
 +                if !crate::driver::dave_version_supported(desc.dave_protocol_version) {
 +                    return Err(Error::CryptoModeInvalid);
 +                }
 +
+                 let dave_session =
+                     if let Some(version) = NonZeroU16::new(desc.dave_protocol_version) {
+                         let mut session = davey::DaveSession::new(
+@@ -406,7 +590,7 @@
+             other => {
+                 // Discord can and will send user-specific payload packets during this time
+                 // which are needed to map SSRCs to `UserId`s.
+-                tx.send(WsMessage::Deliver(other))?;
++                buffer_event(tx, other)?;
+             },
+         }
+     }
+--- a/src/driver/crypto.rs
++++ b/src/driver/crypto.rs
+@@ -344,15 +344,25 @@
+     /// and `payload_len` specifies the number of bytes after the header including this nonce.
+     #[inline]
+     pub fn encrypt_pkt_in_place(
++        &self,
++        packet: &mut impl MutablePacket,
++        payload_len: usize,
++    ) -> Result<(), CryptoError> {
++        self.encrypt_pkt_with_clear_prefix(packet, payload_len, 0)
++    }
++
++    pub(crate) fn encrypt_pkt_with_clear_prefix(
+         &self,
+         packet: &mut impl MutablePacket,
+         payload_len: usize,
++        clear_payload_len: usize,
+     ) -> Result<(), CryptoError> {
+         let mode = self.mode();
+         let header_len = packet.packet().len() - packet.payload().len();
+ 
+-        let (header, body) = packet.packet_mut().split_at_mut(header_len);
+-        let (slice_to_use, body_remaining) = mode.nonce_slice(header, &mut body[..payload_len])?;
++        let (header, body) = packet.packet_mut().split_at_mut(header_len + clear_payload_len);
++        let (slice_to_use, body_remaining) =
++            mode.nonce_slice(header, &mut body[..payload_len - clear_payload_len])?;
+ 
+         let tag_size = self.encryption_tag_len();
+ 
 --- a/src/driver/mod.rs
 +++ b/src/driver/mod.rs
-@@ -357,0 +358,14 @@
+@@ -11,6 +11,8 @@
+ #[cfg(feature = "internals")]
+ pub mod bench_internals;
+ 
++#[cfg(feature = "panecord-require-dave")]
++pub mod camera;
+ pub(crate) mod connection;
+ mod crypto;
+ #[cfg(feature = "receive")]
+@@ -353,5 +355,19 @@
+             Poll::Ready(r) => Poll::Ready(r.map_err(|_| Error::AttemptDiscarded).and_then(|x| x)),
+             Poll::Pending => Poll::Pending,
+         }
++    }
++}
 +
 +#[cfg(feature = "panecord-require-dave")]
 +pub(crate) fn dave_version_supported(version: u16) -> bool {
@@ -27,16 +1377,372 @@
 +        assert!(!super::dave_version_supported(0));
 +        assert!(super::dave_version_supported(davey::DAVE_PROTOCOL_VERSION));
 +        assert!(!super::dave_version_supported(davey::DAVE_PROTOCOL_VERSION + 1));
-+    }
-+}
+     }
+ }
 --- a/src/driver/scheduler/idle.rs
 +++ b/src/driver/scheduler/idle.rs
-@@ -6,2 +5,0 @@
--
+@@ -4,8 +4,6 @@
+ use tokio::time::{Instant as TokInstant, Interval};
+ use tracing::info;
+ 
 -use crate::constants::*;
+-
+ use super::*;
+ 
+ const THREAD_CULL_TIMER: Duration = Duration::from_secs(60);
+@@ -89,8 +87,8 @@
+                     if let Some(task) = self.tasks.get_mut(&id) {
+                         match task.handle_message(mix_msg) {
+                             Ok(false) if maybe_live => {
+-                                if task.mixer.tracks.is_empty() {
+-                                    // No tracks, likely due to SetConn.
++                                if !task.mixer.has_media_source() {
++                                    // No media to mix, likely due to SetConn.
+                                     // Recreate message forwarding task.
+                                     task.spawn_forwarder(self.tx.clone(), id);
+                                 } else {
+--- a/src/driver/scheduler/live.rs
++++ b/src/driver/scheduler/live.rs
+@@ -266,7 +266,7 @@
+             if *packet_len == 0 {
+                 mixer.test_signal_empty_tick();
+             }
+-            advance_rtp_counters(packet);
++            advance_rtp_counters(packet, *packet_len > 0 || !mixer.is_screen_publisher());
+         }
+ 
+         for (i, mixer) in self.tasks.iter_mut().enumerate() {
+@@ -420,7 +420,7 @@
+             assert!(i < self.to_cull.len());
+ 
+             if self.to_cull[i]
+-                || (self.tasks[i].tracks.is_empty() && self.tasks[i].silence_frames == 0)
++                || (!self.tasks[i].has_media_source() && self.tasks[i].silence_frames == 0)
+                 || !(self.tasks[i].conn_active.is_some() || force_conn)
+             {
+                 self.stats.remove_mixer();
+@@ -666,12 +666,14 @@
+ }
+ 
+ #[inline]
+-fn advance_rtp_counters(packet: &mut [u8]) {
++fn advance_rtp_counters(packet: &mut [u8], advance_sequence: bool) {
+     let mut rtp = MutableRtpPacket::new(packet).expect(
+         "FATAL: Too few bytes in self.packet for RTP header.\
+             (Blame: VOICE_PACKET_MAX?)",
+     );
+-    rtp.set_sequence(rtp.get_sequence() + 1);
++    if advance_sequence {
++        rtp.set_sequence(rtp.get_sequence() + 1);
++    }
+     rtp.set_timestamp(rtp.get_timestamp() + MONO_FRAME_SIZE as u32);
+ }
+ 
+--- a/src/driver/tasks/message/mixer.rs
++++ b/src/driver/tasks/message/mixer.rs
+@@ -11,15 +11,17 @@
+ use flume::Sender;
+ use std::{
+     net::UdpSocket,
+-    sync::{atomic::AtomicU16, Arc, RwLock},
++    sync::{atomic::AtomicU16, Arc, Mutex, RwLock},
+ };
+ use symphonia_core::{errors::Error as SymphoniaError, formats::SeekedTo};
+ 
+ pub struct MixerConnection {
+     pub cipher: Cipher,
+-    pub crypto_state: CryptoState,
++    pub crypto_state: Arc<Mutex<CryptoState>>,
+     pub dave_session: Arc<RwLock<Option<davey::DaveSession>>>,
+     pub dave_protocol_version: Arc<AtomicU16>,
++    #[cfg(feature = "panecord-require-dave")]
++    pub screen_publisher: Option<Arc<crate::driver::camera::CameraMedia>>,
+     #[cfg(feature = "receive")]
+     pub udp_rx: Sender<UdpRxMessage>,
+     pub udp_tx: UdpSocket,
+--- a/src/driver/tasks/message/udp_rx.rs
++++ b/src/driver/tasks/message/udp_rx.rs
+@@ -2,17 +2,90 @@
+ 
+ use super::Interconnect;
+ use crate::driver::DecodeConfig;
+-use dashmap::{DashMap, DashSet};
+ use serenity_voice_model::id::UserId;
++use std::{
++    collections::HashMap,
++    sync::{Arc, RwLock},
++};
+ 
+ pub enum UdpRxMessage {
+     SetConfig(DecodeConfig),
+     ReplaceInterconnect(Interconnect),
+ }
+ 
+-#[derive(Debug, Default)]
++#[derive(Debug)]
+ pub struct SsrcTracker {
+-    pub disconnected_users: DashSet<UserId>,
+-    pub user_ssrc_map: DashMap<UserId, u32>,
+-    pub ssrc_user_map: DashMap<u32, UserId>,
++    // Sharing each binding separately distinguishes a rejoin from an unchanged
++    // announcement, even when the user ID and SSRC are both reused.
++    sources: RwLock<Option<HashMap<u32, Arc<UserId>>>>,
+ }
++
++impl Default for SsrcTracker {
++    fn default() -> Self {
++        Self {
++            sources: RwLock::new(Some(HashMap::new())),
++        }
++    }
++}
++
++impl SsrcTracker {
++    pub fn bind(&self, user: UserId, ssrc: u32) {
++        if user.0 == 0 || ssrc == 0 {
++            return;
++        }
++        let mut guard = self.sources.write().unwrap();
++        let Some(sources) = guard.as_mut() else {
++            return;
++        };
++        if sources.get(&ssrc).is_some_and(|source| **source == user) {
++            return;
++        }
++        sources.retain(|_, source| **source != user);
++        sources.insert(ssrc, Arc::new(user));
++    }
++
++    pub fn unbind(&self, user: UserId) {
++        if let Some(sources) = self.sources.write().unwrap().as_mut() {
++            sources.retain(|_, source| **source != user);
++        }
++    }
++
++    pub fn source(&self, ssrc: u32) -> Option<Arc<UserId>> {
++        self.sources.read().unwrap().as_ref()?.get(&ssrc).cloned()
++    }
++
++    pub fn close(&self) {
++        self.sources.write().unwrap().take();
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn rebind_preserves_only_the_current_audio_source() {
++        let tracker = SsrcTracker::default();
++        let first = UserId(41);
++        let second = UserId(42);
++        tracker.bind(first, 7);
++        let source = tracker.source(7).unwrap();
++        tracker.bind(first, 7);
++        tracker.bind(first, 0);
++        assert!(Arc::ptr_eq(&source, &tracker.source(7).unwrap()));
++
++        tracker.bind(first, 9);
++        assert!(tracker.source(7).is_none());
++        tracker.bind(second, 9);
++        tracker.unbind(first);
++        assert_eq!(tracker.source(9).as_deref(), Some(&second));
++        tracker.unbind(second);
++        assert!(tracker.source(9).is_none());
++
++        tracker.bind(first, 7);
++        assert!(!Arc::ptr_eq(&source, &tracker.source(7).unwrap()));
++        tracker.close();
++        tracker.bind(first, 7);
++        assert!(tracker.source(7).is_none());
++    }
++}
+--- a/src/driver/tasks/message/ws.rs
++++ b/src/driver/tasks/message/ws.rs
+@@ -4,9 +4,11 @@
+ use crate::{model::Event as GatewayEvent, ws::WsStream};
+ 
+ pub enum WsMessage {
+-    Ws(Box<WsStream>),
++    Ws(Box<WsStream>, Vec<GatewayEvent>),
+     ReplaceInterconnect(Interconnect),
+     SetKeepalive(f64),
+     Speaking(bool),
+     Deliver(GatewayEvent),
++    #[cfg(feature = "panecord-require-dave")]
++    Camera,
+ }
 --- a/src/driver/tasks/mixer/mod.rs
 +++ b/src/driver/tasks/mixer/mod.rs
-@@ -647,2 +647,14 @@
+@@ -51,6 +51,8 @@
+ 
+ #[cfg(test)]
+ use crate::driver::test_config::{OutputMessage, OutputMode};
++#[cfg(feature = "panecord-require-dave")]
++use crate::driver::camera::CameraMedia;
+ #[cfg(test)]
+ use discortp::Packet as _;
+ 
+@@ -61,6 +63,8 @@
+     pub deadline: Instant,
+     pub disposer: DisposalThread,
+     pub encoder: OpusEncoder,
++    #[cfg(feature = "panecord-require-dave")]
++    screen_audio_epoch: Option<u64>,
+     pub interconnect: Interconnect,
+     pub mix_rx: Receiver<MixerMessage>,
+     pub muted: bool,
+@@ -88,6 +92,17 @@
+     raw_msg: Option<OutputMessage>,
+ }
+ 
++enum PacketAudio<'a> {
++    Tracks(&'a MixType),
++    #[cfg(feature = "panecord-require-dave")]
++    Soundshare(&'a [i16; STEREO_FRAME_SIZE]),
++}
++
++#[cfg(feature = "panecord-require-dave")]
++const SOUNDSHARE_PREAMBLE: [u8; 4] = [0xbe, 0xde, 0, 1];
++#[cfg(feature = "panecord-require-dave")]
++const SOUNDSHARE_EXTENSION: [u8; 4] = [0x90, 0x04, 0, 0];
++
+ fn new_encoder(bitrate: Bitrate, mix_mode: MixMode) -> Result<OpusEncoder> {
+     let mut encoder = OpusEncoder::new(SAMPLE_RATE, mix_mode.to_opus(), CodingMode::Audio)?;
+     encoder.set_bitrate(bitrate)?;
+@@ -148,6 +163,8 @@
+             deadline,
+             disposer,
+             encoder,
++            #[cfg(feature = "panecord-require-dave")]
++            screen_audio_epoch: None,
+             interconnect,
+             mix_rx,
+             muted: false,
+@@ -508,16 +525,53 @@
+     }
+ 
+     pub fn crypto_mode(&self) -> CryptoMode {
+-        let mode = self.conn_active.as_ref().map(|v| v.crypto_state.kind());
++        let mode = self.conn_active.as_ref().map(|v| v.crypto_state.lock().unwrap().kind());
+         if cfg!(not(test)) {
+             mode.expect("Shouldn't be mixing packets without access to a cipher + UDP dest.")
+         } else {
+             mode.unwrap_or_else(|| self.config.crypto_mode)
++        }
++    }
++
++    pub(crate) fn has_media_source(&self) -> bool {
++        !self.tracks.is_empty() || self.is_screen_publisher()
++    }
++
++    pub(crate) fn is_screen_publisher(&self) -> bool {
++        #[cfg(feature = "panecord-require-dave")]
++        return self.screen_publisher().is_some();
++        #[cfg(not(feature = "panecord-require-dave"))]
++        false
++    }
++
++    #[cfg(feature = "panecord-require-dave")]
++    fn screen_publisher(&self) -> Option<&CameraMedia> {
++        self.conn_active.as_ref()?.screen_publisher.as_deref()
++    }
++
++    #[cfg(feature = "panecord-require-dave")]
++    fn mix_screen_audio(&mut self, packet: &mut [u8]) -> Result<usize> {
++        if self.muted || self.config.mix_mode != MixMode::Stereo {
++            return Ok(0);
+         }
++        let Some((epoch, frame)) = self.screen_publisher().and_then(CameraMedia::take_screen_audio)
++        else {
++            return Ok(0);
++        };
++        if self.screen_audio_epoch != Some(epoch) {
++            self.encoder.reset_state()?;
++            self.screen_audio_epoch = Some(epoch);
++        }
++        self.prep_packet(PacketAudio::Soundshare(&frame), packet)
+     }
+ 
+     #[inline]
+     pub fn mix_and_build_packet(&mut self, packet: &mut [u8]) -> Result<usize> {
++        #[cfg(feature = "panecord-require-dave")]
++        if self.screen_publisher().is_some() {
++            return self.mix_screen_audio(packet);
++        }
++
+         // symph_mix is an `AudioBuffer` (planar format), we need to convert this
+         // later into an interleaved `SampleBuffer` for libopus.
+         self.symph_mix.clear();
+@@ -599,11 +653,11 @@
+ 
+             Ok(1)
+         } else {
+-            self.prep_packet(mix_len, packet)
++            self.prep_packet(PacketAudio::Tracks(&mix_len), packet)
+         };
+ 
+         #[cfg(not(test))]
+-        let out = self.prep_packet(mix_len, packet);
++        let out = self.prep_packet(PacketAudio::Tracks(&mix_len), packet);
+ 
+         // Zero out all planes of the mix buffer if any audio was written.
+         if matches!(mix_len, MixType::MixedPcm(a) if a > 0) {
+@@ -616,7 +670,7 @@
+     }
+ 
+     #[inline]
+-    fn prep_packet(&mut self, mix_len: MixType, packet: &mut [u8]) -> Result<usize> {
++    fn prep_packet(&mut self, audio: PacketAudio<'_>, packet: &mut [u8]) -> Result<usize> {
+         let send_buffer = self.sample_buffer.samples();
+ 
+         let conn = self
+@@ -629,23 +683,56 @@
+                 (Blame: VOICE_PACKET_MAX?)",
+         );
+ 
++        let (clear_prefix, rtp_prefix) = match &audio {
++            #[cfg(feature = "panecord-require-dave")]
++            PacketAudio::Soundshare(_) => {
++                rtp.set_extension(1);
++                let payload = rtp.payload_mut();
++                let preamble_len = SOUNDSHARE_PREAMBLE.len();
++                let extension_end = preamble_len + SOUNDSHARE_EXTENSION.len();
++                payload[..preamble_len].copy_from_slice(&SOUNDSHARE_PREAMBLE);
++                payload[preamble_len..extension_end].copy_from_slice(&SOUNDSHARE_EXTENSION);
++                (preamble_len, extension_end)
++            },
++            PacketAudio::Tracks(_) => {
++                rtp.set_extension(0);
++                (0, 0)
++            },
++        };
+         let payload = rtp.payload_mut();
+-        let crypto_mode = conn.crypto_state.kind();
+-        let first_payload_byte = crypto_mode.payload_prefix_len();
++        let crypto_mode = conn.crypto_state.lock().unwrap().kind();
++        let first_payload_byte = rtp_prefix + crypto_mode.payload_prefix_len();
+         let total_payload_space = payload.len() - crypto_mode.payload_suffix_len();
+ 
+         // If passthrough, Opus payload in place already.
+         // Else encode into buffer with space for AEAD encryption headers.
+-        let mut payload_len = match mix_len {
+-            MixType::Passthrough(opus_len) => opus_len,
+-            MixType::MixedPcm(_samples) => self.encoder.encode_float(
++        let mut payload_len = match audio {
++            PacketAudio::Tracks(MixType::Passthrough(opus_len)) => *opus_len,
++            PacketAudio::Tracks(MixType::MixedPcm(_samples)) => self.encoder.encode_float(
+                 &send_buffer[..self.config.mix_mode.sample_count_in_frame()],
+                 &mut payload[first_payload_byte..total_payload_space],
+             )?,
++            #[cfg(feature = "panecord-require-dave")]
++            PacketAudio::Soundshare(samples) => self.encoder.encode(
++                samples,
++                &mut payload[first_payload_byte..total_payload_space],
++            )?,
+         };
+ 
 -        if conn.dave_protocol_version.load(Ordering::Relaxed) != 0 {
 -            if let Some(ref mut dave_session) = *conn.dave_session.write().unwrap() {
 +        #[cfg(feature = "panecord-require-dave")]
@@ -53,7 +1759,75 @@
 +                return Ok(0);
 +            }
 +            if let Some(ref mut dave_session) = *session_guard {
-@@ -884,0 +897,18 @@
+                 if dave_session.is_ready() {
+                     let encrypted = dave_session
+                         .encrypt_opus(
+@@ -654,6 +741,9 @@
+                         .into_owned();
+                     payload_len = encrypted.len();
+ 
++                    if first_payload_byte + payload_len > total_payload_space {
++                        return Err(Error::Other);
++                    }
+                     payload[first_payload_byte..first_payload_byte + payload_len]
+                         .copy_from_slice(&encrypted);
+                 }
+@@ -662,6 +752,7 @@
+ 
+         let final_payload_size = conn
+             .crypto_state
++            .lock().unwrap()
+             .write_packet_nonce(&mut rtp, first_payload_byte + payload_len);
+ 
+         // Packet encryption ignored in test modes.
+@@ -671,8 +762,11 @@
+         let encrypt = self.config.override_connection.is_none();
+ 
+         if encrypt {
+-            conn.cipher
+-                .encrypt_pkt_in_place(&mut rtp, final_payload_size)?;
++            conn.cipher.encrypt_pkt_with_clear_prefix(
++                &mut rtp,
++                final_payload_size,
++                clear_prefix,
++            )?;
+         }
+ 
+         Ok(RtpPacket::minimum_packet_size() + final_payload_size)
+@@ -705,6 +799,14 @@
+             .as_ref()
+             .expect("Shouldn't be mixing packets without access to a cipher + UDP dest.");
+ 
++        #[cfg(feature = "panecord-require-dave")]
++        if let Some(camera) = &conn.screen_publisher {
++            if let Some(epoch) = self.screen_audio_epoch {
++                camera.send_screen_audio(epoch, &conn.udp_tx, packet)?;
++            }
++            return Ok(());
++        }
++
+         #[cfg(test)]
+         if let Some(OutputMode::Rtp(tx)) = &self.config.override_connection {
+             // Test mode: send unencrypted (compressed) packets to local receiver.
+@@ -725,6 +827,14 @@
+     #[inline]
+     pub(crate) fn check_and_send_keepalive(&mut self, now: Option<Instant>) -> Result<()> {
+         if let Some(conn) = self.conn_active.as_mut() {
++            #[cfg(feature = "panecord-require-dave")]
++            if conn
++                .screen_publisher
++                .as_ref()
++                .is_some_and(|camera| camera.screen_audio_epoch().is_none())
++            {
++                return Ok(());
++            }
+             let now = now.unwrap_or_else(Instant::now);
+             if now >= self.keepalive_deadline {
+                 conn.udp_tx.send(&self.keepalive_packet)?;
+@@ -882,3 +992,21 @@
+         MixType::MixedPcm(len)
+     }
+ }
 +
 +#[cfg(all(test, feature = "panecord-require-dave"))]
 +mod panecord_tests {
@@ -63,27 +1837,285 @@
 +        let (mut mixer, _listeners) = Mixer::mock(tokio::runtime::Handle::current(), false);
 +        let mut packet = vec![0; 4096];
 +        // A newly created MLS session has no negotiated group and cannot send.
-+        assert_eq!(mixer.prep_packet(MixType::Passthrough(3), &mut packet).unwrap(), 0);
++        assert_eq!(mixer.prep_packet(PacketAudio::Tracks(&MixType::Passthrough(3)), &mut packet).unwrap(), 0);
 +        *mixer.conn_active.as_mut().unwrap().dave_session.write().unwrap() = None;
-+        assert_eq!(mixer.prep_packet(MixType::Passthrough(3), &mut packet).unwrap(), 0);
++        assert_eq!(mixer.prep_packet(PacketAudio::Tracks(&MixType::Passthrough(3)), &mut packet).unwrap(), 0);
 +        for version in [0, u16::MAX] {
 +            mixer.conn_active.as_ref().unwrap().dave_protocol_version.store(version, Ordering::Relaxed);
-+            assert_eq!(mixer.prep_packet(MixType::Passthrough(3), &mut packet).unwrap(), 0);
++            assert_eq!(mixer.prep_packet(PacketAudio::Tracks(&MixType::Passthrough(3)), &mut packet).unwrap(), 0);
 +        }
 +    }
 +}
+--- a/src/driver/tasks/mod.rs
++++ b/src/driver/tasks/mod.rs
+@@ -207,6 +207,7 @@
+             CoreMessage::FullReconnect =>
+                 if let Some(conn) = connection.take() {
+                     let info = conn.info.clone();
++                    drop(conn);
+ 
+                     connection = ConnectionRetryData::reconnect(info, &mut attempt_idx)
+                         .attempt(&mut retrying, &interconnect, &config)
 --- a/src/driver/tasks/udp_rx/mod.rs
 +++ b/src/driver/tasks/udp_rx/mod.rs
-@@ -204,0 +205,5 @@
+@@ -46,6 +46,8 @@
+     udp_socket: UdpSocket,
+     dave_session: Arc<RwLock<Option<davey::DaveSession>>>,
+     dave_protocol_version: Arc<AtomicU16>,
++    #[cfg(feature = "panecord-require-dave")]
++    camera: Option<Arc<crate::driver::camera::CameraMedia>>,
+ }
+ 
+ impl UdpRx {
+@@ -89,15 +91,18 @@
+                         silent: HashSet::new(),
+                     };
+ 
++                    // A reused SSRC starts a fresh decoder, even when the previous
++                    // sender still has frames queued in its jitter buffer.
++                    self.decoder_map.retain(|&ssrc, state| {
++                        state.has_source(self.ssrc_signalling.source(ssrc).as_ref())
++                    });
+                     for (ssrc, state) in &mut self.decoder_map {
+                         match state.get_voice_tick(&self.config) {
+                             Ok(Some(data)) => {
+                                 tick.speaking.insert(*ssrc, data);
+                             },
+                             Ok(None) => {
+-                                if !state.disconnected {
+-                                    tick.silent.insert(*ssrc);
+-                                }
++                                tick.silent.insert(*ssrc);
+                             },
+                             Err(e) => {
+                                 warn!("Decode error for SSRC {ssrc}: {e:?}");
+@@ -114,33 +119,6 @@
+                     // periodic cleanup.
+                     let now = Instant::now();
+ 
+-                    // check ssrc map to see if the WS task has informed us of any disconnects.
+-                    loop {
+-                        // This is structured in an odd way to prevent deadlocks.
+-                        // while-let seemed to keep the dashmap iter() alive for block scope, rather than
+-                        // just the initialiser.
+-                        let id = {
+-                            if let Some(id) = self.ssrc_signalling.disconnected_users.iter().next().map(|v| *v.key()) {
+-                                id
+-                            } else {
+-                                break;
+-                            }
+-                        };
+-
+-                        _ = self.ssrc_signalling.disconnected_users.remove(&id);
+-                        if let Some((_, ssrc)) = self.ssrc_signalling.user_ssrc_map.remove(&id) {
+-                            let _ = self.ssrc_signalling.ssrc_user_map.remove(&ssrc);
+-
+-                            if let Some(state) = self.decoder_map.get_mut(&ssrc) {
+-                                // don't cleanup immediately: leave for later cycle
+-                                // this is key with reorder/jitter buffers where we may
+-                                // still need to decode post disconnect for ~0.2s.
+-                                state.prune_time = now + Duration::from_secs(1);
+-                                state.disconnected = true;
+-                            }
+-                        }
+-                    }
+-
+                     // now remove all dead ssrcs.
+                     self.decoder_map.retain(|_, v| v.prune_time > now);
+ 
+@@ -162,21 +140,63 @@
+ 
+         match demux::demux_mut(packet.as_mut()) {
+             DemuxedMut::Rtp(mut rtp) => {
++                #[cfg(feature = "panecord-require-dave")]
++                if let discortp::rtp::RtpType::Dynamic(payload_type) = rtp.get_payload_type() {
++                    if rtp.get_version() == RTP_VERSION
++                        && crate::driver::camera::supports(payload_type)
++                    {
++                        let Some(camera) = &self.camera else {
++                            return;
++                        };
++                        let Ok((start, tail)) = self.cipher.decrypt_rtp_in_place(&mut rtp) else {
++                            return;
++                        };
++                        let payload = rtp.payload();
++                        let Some(body) = payload.get(start..payload.len().saturating_sub(tail))
++                        else {
++                            return;
++                        };
++                        let body = if rtp.get_padding() != 0 {
++                            let Some(padding) = body.last().copied().filter(|&n| n != 0) else {
++                                return;
++                            };
++                            let Some(end) = body.len().checked_sub(usize::from(padding)) else {
++                                return;
++                            };
++                            &body[..end]
++                        } else {
++                            body
++                        };
++                        if !body.is_empty() {
++                            camera.receive(
++                                payload_type,
++                                rtp.get_ssrc(),
++                                rtp.get_sequence().into(),
++                                rtp.get_timestamp().into(),
++                                rtp.get_marker() != 0,
++                                body,
++                            );
++                        }
++                        return;
++                    }
++                }
+                 if !rtp_valid(&rtp.to_immutable()) {
+                     error!("Illegal RTP message received.");
+                     return;
+                 }
+ 
++                let ssrc = rtp.get_ssrc();
++                let source = self.ssrc_signalling.source(ssrc);
+                 let mut packet_data = if self.config.decode_mode.should_decrypt() {
+-                    let out = self.cipher.decrypt_rtp_in_place(&mut rtp).map(|(s, t)| {
++                    let out = self.cipher.decrypt_rtp_in_place(&mut rtp).and_then(|(start, tail)| {
+                         if rtp.get_padding() != 0 {
+-                            let payload = rtp.payload();
+-                            let payload_length = payload.len();
+-                            let padding_count = payload[payload_length - t - 1] as usize;
+-
+-                            (s, t + padding_count, true)
++                            let body = rtp.payload().len().saturating_sub(tail);
++                            if body <= start {
++                                return Err(super::error::Error::IllegalVoicePacket);
++                            }
++                            Ok((start, tail + usize::from(rtp.payload()[body - 1])))
+                         } else {
+-                            (s, t, true)
++                            Ok((start, tail))
+                         }
+                     });
+ 
+@@ -189,11 +209,16 @@
+                     None
+                 };
+ 
+-                if let Some((rtp_body_start, rtp_body_tail, decrypted)) = packet_data {
+-                    let ssrc = rtp.get_ssrc();
++                #[cfg(feature = "panecord-require-dave")]
++                if self.config.decode_mode.should_decrypt() && (packet_data.is_none() || source.is_none()) {
++                    return;
++                }
++                if let Some((rtp_body_start, rtp_body_tail)) = packet_data {
+                     let payload = rtp.payload_mut();
+-                    let payload_length = payload.len();
+-                    let body = &mut payload[rtp_body_start..payload_length - rtp_body_tail];
++                    let body_end = payload.len().saturating_sub(rtp_body_tail);
++                    let Some(body) = payload.get_mut(rtp_body_start..body_end) else {
++                        return;
++                    };
+                     let body_length = body.len();
+ 
+                     // If the packet is transport-decrypted, DAVE is enabled, and the packet
+@@ -202,8 +227,12 @@
+                     // - 8 byte truncated AES128-GCM authentication tag
+                     // - 1 byte protocol supplemental data size
+                     // - 2 byte magic marker
+-                    if decrypted
+-                        && self.dave_protocol_version.load(Ordering::Relaxed) != 0
 +                    #[cfg(feature = "panecord-require-dave")]
-+                    if !dave_frame_allowed(self.dave_protocol_version.load(Ordering::Acquire), decrypted, body)
++                    if !dave_frame_allowed(self.dave_protocol_version.load(Ordering::Acquire), true, body)
 +                    {
 +                        return;
 +                    }
-@@ -206 +211 @@
--                        && self.dave_protocol_version.load(Ordering::Relaxed) != 0
-+                        && (cfg!(feature = "panecord-require-dave") || self.dave_protocol_version.load(Ordering::Relaxed) != 0)
-@@ -358,0 +364,25 @@
++                    if (cfg!(feature = "panecord-require-dave") || self.dave_protocol_version.load(Ordering::Relaxed) != 0)
+                         && body_length >= 11
+                         && body[body_length - DAVE_MAGIC_MARKER.len()..body_length]
+                             == DAVE_MAGIC_MARKER
+@@ -211,7 +240,7 @@
+                         // Silently drop encrypted packets if it's not possible to decrypt them for
+                         // one reason or another; otherwise there'd be error logs for trying to decode
+                         // Opus
+-                        let Some(user_id) = self.ssrc_signalling.ssrc_user_map.get(&ssrc) else {
++                        let Some(user_id) = source.as_ref() else {
+                             return;
+                         };
+                         let Some(ref mut dave_session) = *self.dave_session.write().unwrap() else {
+@@ -229,7 +258,6 @@
+                                 packet_data = Some((
+                                     rtp_body_start,
+                                     rtp_body_tail + (body.len() - decrypted_body.len()),
+-                                    decrypted,
+                                 ));
+                                 body[..decrypted_body.len()].copy_from_slice(&decrypted_body);
+                             },
+@@ -251,18 +279,19 @@
+                 }
+ 
+                 let rtp = rtp.to_immutable();
+-                let (rtp_body_start, rtp_body_tail, decrypted) = packet_data.unwrap_or_else(|| {
++                let (rtp_body_start, rtp_body_tail) = packet_data.unwrap_or_else(|| {
+                     (
+                         crypto_mode.payload_prefix_len(),
+                         crypto_mode.payload_suffix_len(),
+-                        false,
+                     )
+                 });
+ 
+-                let entry = self
+-                    .decoder_map
+-                    .entry(rtp.get_ssrc())
+-                    .or_insert_with(|| SsrcState::new(&rtp, crypto_mode, &self.config));
++                let entry = self.decoder_map.entry(ssrc).or_insert_with(|| {
++                    SsrcState::new(&rtp, source.clone(), &self.config)
++                });
++                if !entry.has_source(source.as_ref()) {
++                    *entry = SsrcState::new(&rtp, source, &self.config);
++                }
+ 
+                 // Only do this on RTP, rather than RTCP -- this pins decoder state liveness
+                 // to *speech* rather than just presence.
+@@ -270,7 +299,9 @@
+ 
+                 let store_pkt = StoredPacket {
+                     packet: packet.freeze(),
+-                    decrypted,
++                    decrypted: packet_data.is_some(),
++                    payload_offset: rtp_body_start,
++                    payload_end_pad: rtp_body_tail,
+                 };
+                 let packet = store_pkt.packet.clone();
+                 entry.store_packet(store_pkt, &self.config);
+@@ -321,7 +352,7 @@
+     }
+ }
+ 
+-#[instrument(skip(interconnect, rx, cipher))]
++#[instrument(skip(interconnect, rx, cipher, camera))]
+ pub(crate) async fn runner(
+     mut interconnect: Interconnect,
+     rx: Receiver<UdpRxMessage>,
+@@ -332,6 +363,9 @@
+     ssrc_signalling: Arc<SsrcTracker>,
+     dave_session: Arc<RwLock<Option<davey::DaveSession>>>,
+     dave_protocol_version: Arc<AtomicU16>,
++    #[cfg(feature = "panecord-require-dave")] camera: Option<
++        Arc<crate::driver::camera::CameraMedia>,
++    >,
+ ) {
+     trace!("UDP receive handle started.");
+ 
+@@ -345,6 +379,8 @@
+         udp_socket,
+         dave_session,
+         dave_protocol_version,
++        #[cfg(feature = "panecord-require-dave")]
++        camera,
+     };
+ 
+     state.run(&mut interconnect).await;
+@@ -356,3 +392,28 @@
+ fn rtp_valid(packet: &RtpPacket<'_>) -> bool {
+     packet.get_version() == RTP_VERSION && packet.get_payload_type() == RTP_PROFILE_TYPE
+ }
 +
 +#[cfg(feature = "panecord-require-dave")]
 +fn dave_frame_allowed(version: u16, authenticated: bool, body: &[u8]) -> bool {
@@ -109,33 +2141,1106 @@
 +        assert!(!dave_frame_allowed(davey::DAVE_PROTOCOL_VERSION, true, &frame));
 +    }
 +}
+--- a/src/driver/tasks/udp_rx/playout_buffer.rs
++++ b/src/driver/tasks/udp_rx/playout_buffer.rs
+@@ -8,6 +8,8 @@
+     pub packet: Bytes,
+     // We need to store this as it's possible that a user can change config modes.
+     pub decrypted: bool,
++    pub payload_offset: usize,
++    pub payload_end_pad: usize,
+ }
+ 
+ /// Determines whether an SSRC's packets should be decoded.
+--- a/src/driver/tasks/udp_rx/ssrc_state.rs
++++ b/src/driver/tasks/udp_rx/ssrc_state.rs
+@@ -8,23 +8,23 @@
+     },
+     events::context_data::{RtpData, VoiceData},
+ };
+-use discortp::{rtp::RtpExtensionPacket, Packet, PacketSize};
++use discortp::Packet;
+ use opus2::{Decoder as OpusDecoder, ErrorCode};
++use serenity_voice_model::id::UserId;
+ use tracing::{error, warn};
+ 
+ #[derive(Debug)]
+ pub struct SsrcState {
+     playout_buffer: PlayoutBuffer,
+-    crypto_mode: CryptoMode,
++    source: Option<Arc<UserId>>,
+     decoder: OpusDecoder,
+     decode_size: PacketDecodeSize,
+     pub(crate) prune_time: Instant,
+-    pub(crate) disconnected: bool,
+     channels: Channels,
+ }
+ 
+ impl SsrcState {
+-    pub fn new(pkt: &RtpPacket<'_>, crypto_mode: CryptoMode, config: &Config) -> Self {
++    pub fn new(pkt: &RtpPacket<'_>, source: Option<Arc<UserId>>, config: &Config) -> Self {
+         let playout_capacity = config.playout_buffer_length.get() + config.playout_spike_length;
+         let (sample_rate, channels) = match config.decode_mode {
+             DecodeMode::Decode(config) => (config.sample_rate, config.channels),
+@@ -33,16 +33,23 @@
+ 
+         Self {
+             playout_buffer: PlayoutBuffer::new(usize::from(playout_capacity), pkt.get_sequence().0),
+-            crypto_mode,
++            source,
+             decoder: OpusDecoder::new(sample_rate.into(), channels.into())
+                 .expect("Failed to create new Opus decoder for source."),
+             decode_size: PacketDecodeSize::TwentyMillis,
+             prune_time: Instant::now() + config.decode_state_timeout.into(),
+-            disconnected: false,
+             channels,
+         }
+     }
+ 
++    pub fn has_source(&self, source: Option<&Arc<UserId>>) -> bool {
++        match (self.source.as_ref(), source) {
++            (Some(current), Some(source)) => Arc::ptr_eq(current, source),
++            (None, None) => true,
++            _ => false,
++        }
++    }
++
+     pub fn reconfigure_decoder(&mut self, config: DecodeConfig) {
+         self.decoder = OpusDecoder::new(config.sample_rate.into(), config.channels.into())
+             .expect("Failed to create new Opus decoder for source.");
+@@ -55,9 +62,7 @@
+     }
+ 
+     pub fn refresh_timer(&mut self, state_timeout: Duration) {
+-        if !self.disconnected {
+-            self.prune_time = Instant::now() + state_timeout;
+-        }
++        self.prune_time = Instant::now() + state_timeout;
+     }
+ 
+     pub fn get_voice_tick(&mut self, config: &Config) -> Result<Option<VoiceData>> {
+@@ -66,47 +71,44 @@
+         // different cases: null packet who we want to decode as a miss, and packet who we must ignore temporarily.
+         let m_pkt = self.playout_buffer.fetch_packet(config);
+         let pkt = match m_pkt {
+-            PacketLookup::Packet(StoredPacket { packet, decrypted }) => Some((packet, decrypted)),
++            PacketLookup::Packet(packet) => Some(packet),
+             PacketLookup::MissedPacket => None,
+             PacketLookup::Filling => return Ok(None),
+         };
+ 
+         let mut out = VoiceData {
++            user_id: self.source.as_deref().copied(),
+             packet: None,
+             decoded_voice: None,
+         };
+ 
+         let should_decode = config.decode_mode.should_decode();
+-        if let Some((packet, decrypted)) = pkt {
+-            let rtp = RtpPacket::new(&packet).unwrap();
+-            let extensions = rtp.get_extension() != 0;
++        if let Some(StoredPacket {
++            packet,
++            decrypted,
++            payload_offset,
++            payload_end_pad,
++        }) = pkt
++        {
++            if should_decode && decrypted {
++                let rtp = RtpPacket::new(&packet).unwrap();
++                let payload = rtp.payload();
++                let opus_end = payload.len().saturating_sub(payload_end_pad);
++                let opus = payload
++                    .get(payload_offset..opus_end)
++                    .ok_or(Error::IllegalVoicePacket)?;
+ 
+-            let payload = rtp.payload();
+-            let payload_offset = self.crypto_mode.payload_prefix_len();
+-            let payload_end_pad = payload.len() - self.crypto_mode.payload_suffix_len();
+-
+-            // We still need to compute missed packets here in case of long loss chains or similar.
+-            // This occurs due to the fallback in 'store_packet' (i.e., empty buffer and massive seq difference).
+-            // Normal losses should be handled by the below `else` branch.
+-            let new_seq: u16 = rtp.get_sequence().into();
+-            let missed_packets = new_seq.saturating_sub(self.playout_buffer.next_seq().0);
+-
+-            // TODO: maybe hand over audio and extension indices alongside packet?
+-            let (audio, _packet_size) = self.scan_and_decode(
+-                &payload[payload_offset..payload_end_pad],
+-                extensions,
+-                missed_packets,
+-                should_decode && decrypted,
+-            )?;
+-
+-            let rtp_data = RtpData {
++                // Long gaps can move the packet to the front of the buffer in
++                // store_packet. Smaller gaps are handled by the branch below.
++                let new_seq: u16 = rtp.get_sequence().into();
++                let missed_packets = new_seq.saturating_sub(self.playout_buffer.next_seq().0);
++                out.decoded_voice = Some(self.decode_opus(opus, missed_packets)?);
++            }
++            out.packet = Some(RtpData {
+                 packet,
+                 payload_offset,
+                 payload_end_pad,
+-            };
+-
+-            out.packet = Some(rtp_data);
+-            out.decoded_voice = audio;
++            });
+         } else if should_decode {
+             let mut audio = vec![0; self.decode_size.len()];
+             let dest_samples = (&mut audio[..])
+@@ -121,73 +123,83 @@
+         Ok(Some(out))
+     }
+ 
+-    fn scan_and_decode(
+-        &mut self,
+-        data: &[u8],
+-        extension: bool,
+-        missed_packets: u16,
+-        decode: bool,
+-    ) -> Result<(Option<Vec<i16>>, usize)> {
+-        let start = if extension {
+-            RtpExtensionPacket::new(data)
+-                .map(|pkt| pkt.packet_size())
+-                .ok_or_else(|| {
+-                    error!("Extension packet indicated, but insufficient space.");
+-                    Error::IllegalVoicePacket
+-                })
+-        } else {
+-            Ok(0)
+-        }?;
++    fn decode_opus(&mut self, data: &[u8], missed_packets: u16) -> Result<Vec<i16>> {
++        let mut out = vec![0; self.decode_size.len()];
+ 
+-        let pkt = if decode {
+-            let mut out = vec![0; self.decode_size.len()];
+-
+-            for _ in 0..missed_packets {
+-                let dest_samples = (&mut out[..])
+-                    .try_into()
+-                    .expect("Decode logic will cap decode buffer size at i32::MAX.");
+-                if let Err(e) = self.decoder.decode(&[], dest_samples, false) {
+-                    warn!("Issue while decoding for missed packet: {:?}.", e);
+-                }
++        for _ in 0..missed_packets {
++            let dest_samples = (&mut out[..])
++                .try_into()
++                .expect("Decode logic will cap decode buffer size at i32::MAX.");
++            if let Err(e) = self.decoder.decode(&[], dest_samples, false) {
++                warn!("Issue while decoding for missed packet: {:?}.", e);
+             }
++        }
+ 
+-            // In general, we should expect 20 ms frames.
+-            // However, Discord occasionally like to surprise us with something bigger.
+-            // This is *sender-dependent behaviour*.
+-            //
+-            // This should scan up to find the "correct" size that a source is using,
+-            // and then remember that.
+-            loop {
+-                let tried_audio_len = self.decoder.decode(&data[start..], &mut out, false);
+-                match tried_audio_len {
+-                    Ok(audio_len) => {
+-                        // Decoding to stereo: audio_len refers to sample count irrespective of channel count.
+-                        // => multiply by number of channels.
+-                        out.truncate(self.channels.channels() * audio_len);
+-
+-                        break;
+-                    },
+-                    Err(e) if e.code() == ErrorCode::BufferTooSmall => {
+-                        if self.decode_size.can_bump_up() {
+-                            self.decode_size = self.decode_size.bump_up();
+-                            out = vec![0; self.decode_size.len()];
+-                        } else {
+-                            error!("Received packet larger than Opus standard maximum,");
+-                            return Err(Error::IllegalVoicePacket);
+-                        }
+-                    },
+-                    Err(e) => {
+-                        error!("Failed to decode received packet: {:?}.", e);
+-                        return Err(e.into());
+-                    },
+-                }
++        // Most senders use 20 ms frames, but larger Opus frames are valid too.
++        loop {
++            match self.decoder.decode(data, &mut out, false) {
++                Ok(audio_len) => {
++                    out.truncate(self.channels.channels() * audio_len);
++                    return Ok(out);
++                },
++                Err(e)
++                    if e.code() == ErrorCode::BufferTooSmall && self.decode_size.can_bump_up() =>
++                {
++                    self.decode_size = self.decode_size.bump_up();
++                    out.resize(self.decode_size.len(), 0);
++                },
++                Err(e) if e.code() == ErrorCode::BufferTooSmall => {
++                    error!("Received packet larger than Opus standard maximum,");
++                    return Err(Error::IllegalVoicePacket);
++                },
++                Err(e) => {
++                    error!("Failed to decode received packet: {:?}.", e);
++                    return Err(e.into());
++                },
+             }
++        }
++    }
++}
+ 
+-            Some(out)
+-        } else {
+-            None
+-        };
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use bytes::Bytes;
++    use std::num::NonZeroU8;
+ 
+-        Ok((pkt, data.len() - start))
++    #[test]
++    fn playout_decodes_only_the_opus_payload_and_carries_its_sender() {
++        let config = Config::default()
++            .playout_buffer_length(NonZeroU8::new(1).unwrap())
++            .decode_mode(DecodeMode::Decode(DecodeConfig::new(
++                Channels::Stereo,
++                crate::driver::SampleRate::Hz48000,
++            )));
++        let mut bytes = vec![0x90, 120, 0, 1, 0, 0, 0, 1, 0, 0, 0, 7];
++        let extension = [0xbe, 0xde, 0, 1, 0x10, 0x42, 0, 0];
++        let trailer = [0x9b; 32];
++        bytes.extend(extension);
++        bytes.extend(SILENT_FRAME);
++        bytes.extend(trailer);
++        let packet = Bytes::from(bytes);
++        let rtp = RtpPacket::new(&packet).unwrap();
++        let source = Arc::new(UserId(42));
++        let mut state = SsrcState::new(&rtp, Some(source.clone()), &config);
++        state.store_packet(
++            StoredPacket {
++                packet,
++                decrypted: true,
++                payload_offset: extension.len(),
++                payload_end_pad: trailer.len(),
++            },
++            &config,
++        );
++
++        let voice = state.get_voice_tick(&config).unwrap().unwrap();
++        let pcm = voice.decoded_voice.unwrap();
++        assert_eq!(voice.user_id, Some(UserId(42)));
++        assert_eq!(pcm, vec![0; STEREO_FRAME_SIZE]);
++        assert!(state.has_source(Some(&source)));
++        assert!(!state.has_source(Some(&Arc::new(UserId(42)))));
+     }
+ }
+--- /dev/null
++++ b/src/driver/tasks/ws/soundshare_tests.rs
+@@ -0,0 +1,325 @@
++use super::*;
++use crate::{
++    constants::{RTP_PROFILE_TYPE, RTP_VERSION, STEREO_FRAME_SIZE, VOICE_PACKET_MAX},
++    driver::{
++        camera::{Camera, CameraMedia, CameraTransport, H264_PAYLOAD_TYPE},
++        scheduler::Scheduler,
++        tasks::mixer::Mixer,
++        CryptoMode, CryptoState,
++    },
++};
++use discortp::{rtp::MutableRtpPacket, MutablePacket};
++use futures::StreamExt;
++use openmls::prelude::{tls_codec::Serialize as _, *};
++use openmls_basic_credential::SignatureKeyPair;
++use openmls_rust_crypto::OpenMlsRustCrypto;
++use opus2::{Channels, Decoder};
++use serde_json::{json, Value};
++use serenity_voice_model::payload::{DaveExecuteTransition, DavePrepareTransition};
++use std::{
++    io::ErrorKind,
++    net::UdpSocket,
++    num::{NonZeroU64, Wrapping},
++};
++use tokio::{net::TcpListener, time::timeout};
++use tokio_tungstenite::WebSocketStream;
++use url::Url;
++
++const AUDIO_SSRC: u32 = 70;
++const VIDEO_SSRC: u32 = 71;
++const CHANNEL: u64 = 3;
++
++fn prepare_group() -> (davey::DaveSession, davey::DaveSession, Vec<u8>) {
++    let version = NonZeroU16::new(davey::DAVE_PROTOCOL_VERSION).unwrap();
++    let mut publisher = davey::DaveSession::new(version, 1, CHANNEL, None).unwrap();
++    let mut viewer = davey::DaveSession::new(version, 2, CHANNEL, None).unwrap();
++    let signer = SignatureKeyPair::new(SignatureScheme::ECDSA_SECP256R1_SHA256).unwrap();
++    let external_sender = ExternalSender::new(
++        signer.public().to_vec().into(),
++        BasicCredential::new(b"local voice test".to_vec()).into(),
++    )
++    .tls_serialize_detached()
++    .unwrap();
++    publisher.set_external_sender(&external_sender).unwrap();
++    viewer.set_external_sender(&external_sender).unwrap();
++
++    let provider = OpenMlsRustCrypto::default();
++    let key_package = viewer.create_key_package().unwrap();
++    let key_package = KeyPackageIn::tls_deserialize_exact_bytes(&key_package)
++        .unwrap()
++        .validate(provider.crypto(), ProtocolVersion::Mls10)
++        .unwrap();
++    let group = publisher.group().unwrap();
++    let proposal = ExternalProposal::new_add::<OpenMlsRustCrypto>(
++        key_package,
++        group.group_id().clone(),
++        group.epoch(),
++        &signer,
++        SenderExtensionIndex::new(0),
++    )
++    .unwrap()
++    .tls_serialize_detached()
++    .unwrap();
++    let proposals = VLBytes::new(proposal).tls_serialize_detached().unwrap();
++    let result = publisher
++        .process_proposals(
++            davey::ProposalsOperationType::APPEND,
++            &proposals,
++            Some(&[1, 2]),
++        )
++        .unwrap()
++        .unwrap();
++    viewer.process_welcome(&result.welcome.unwrap()).unwrap();
++    (publisher, viewer, result.commit)
++}
++
++async fn recv_json(peer: &mut WebSocketStream<tokio::net::TcpStream>) -> Value {
++    let frame = timeout(Duration::from_secs(2), peer.next())
++        .await
++        .unwrap()
++        .unwrap()
++        .unwrap();
++    serde_json::from_str(frame.to_text().unwrap()).unwrap()
++}
++
++async fn assert_publisher_signals(peer: &mut WebSocketStream<tokio::net::TcpStream>) {
++    assert_eq!(
++        recv_json(peer).await,
++        json!({"op":5,"d":{"delay":0,"speaking":2,"ssrc":AUDIO_SSRC}})
++    );
++    let video = recv_json(peer).await;
++    assert_eq!(video["op"], 12);
++    assert_eq!(video["d"]["audio_ssrc"], AUDIO_SSRC);
++    assert_eq!(video["d"]["video_ssrc"], VIDEO_SSRC);
++    assert_eq!(video["d"]["streams"][0]["active"], true);
++}
++
++#[tokio::test]
++async fn soundshare_signals_and_sends_stereo_opus_until_transition() {
++    for mode in [CryptoMode::Aes256Gcm, CryptoMode::XChaCha20Poly1305] {
++        exchange_soundshare(mode).await;
++    }
++}
++
++async fn exchange_soundshare(mode: CryptoMode) {
++    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
++    let address = listener.local_addr().unwrap();
++    let peer = tokio::spawn(async move {
++        let (socket, _) = listener.accept().await.unwrap();
++        tokio_tungstenite::accept_async(socket).await.unwrap()
++    });
++    let mut ws = WsStream::connect(Url::parse(&format!("ws://{address}")).unwrap())
++        .await
++        .unwrap();
++    let mut peer = peer.await.unwrap();
++
++    let receiver = UdpSocket::bind("127.0.0.1:0").unwrap();
++    receiver
++        .set_read_timeout(Some(Duration::from_secs(2)))
++        .unwrap();
++    let sender = UdpSocket::bind("127.0.0.1:0").unwrap();
++    sender.connect(receiver.local_addr().unwrap()).unwrap();
++    sender.set_nonblocking(true).unwrap();
++    let (publisher, mut viewer, commit) = prepare_group();
++    let camera = Arc::new(CameraMedia::new(Some(true)));
++    camera.observe(
++        2,
++        &json!({"ssrc":AUDIO_SSRC,"streams":[{"ssrc":VIDEO_SSRC}]}),
++    );
++    camera.observe(4, &json!({"video_codec":"H264"}));
++    let handle = Camera::screen(true);
++    let (ws_tx, ws_rx) = flume::unbounded();
++    let (mut mixer, _listeners) = Mixer::mock(tokio::runtime::Handle::current(), false);
++    let mut conn = mixer.conn_active.take().unwrap();
++    conn.cipher = mode.cipher_from_key(&[7; 32]).unwrap();
++    *conn.crypto_state.lock().unwrap() = match mode {
++        CryptoMode::Aes256Gcm => CryptoState::Aes256Gcm(Wrapping(42)),
++        CryptoMode::XChaCha20Poly1305 => CryptoState::XChaCha20Poly1305(Wrapping(42)),
++    };
++    *conn.dave_session.write().unwrap() = Some(publisher);
++    conn.udp_tx = sender;
++    conn.screen_publisher = Some(camera.clone());
++    camera.install(CameraTransport {
++        socket: conn.udp_tx.try_clone().unwrap(),
++        cipher: conn.cipher.clone(),
++        nonce: conn.crypto_state.clone(),
++        dave: conn.dave_session.clone(),
++        version: conn.dave_protocol_version.clone(),
++        ws: ws_tx.downgrade(),
++    });
++    handle.attach(camera.clone());
++    ws.1 = Some(camera.clone());
++    let mut aux = AuxNetwork::new(
++        ws_rx,
++        ws,
++        AUDIO_SSRC,
++        5000.0,
++        0,
++        ConnectionInfo {
++            channel_id: NonZeroU64::new(CHANNEL).unwrap().into(),
++            endpoint: address.to_string(),
++            guild_id: NonZeroU64::new(CHANNEL).unwrap().into(),
++            session_id: String::new(),
++            token: String::new(),
++            user_id: NonZeroU64::new(1).unwrap().into(),
++        },
++        conn.dave_session.clone(),
++        conn.dave_protocol_version.clone(),
++        #[cfg(feature = "receive")]
++        Arc::new(SsrcTracker::default()),
++    );
++    let mut packet = [0; VOICE_PACKET_MAX];
++    let mut rtp = MutableRtpPacket::new(&mut packet).unwrap();
++    rtp.set_version(RTP_VERSION);
++    rtp.set_payload_type(RTP_PROFILE_TYPE);
++    mixer.handle_message(MixerMessage::SetConn(conn, AUDIO_SSRC), &mut packet);
++    assert!(mixer.has_media_source());
++    assert!(mixer.tracks.is_empty());
++    assert_eq!(handle.screen_audio_epoch(), None);
++    assert_eq!(mixer.mix_and_build_packet(&mut packet).unwrap(), 0);
++
++    let interconnect = mixer.interconnect.clone();
++    aux.process_ws(
++        &interconnect,
++        GatewayEvent::DaveMlsAnnounceCommitTransition(
++            serenity_voice_model::payload::DaveMlsAnnounceCommitTransition {
++                transition_id: 0,
++                commit_message: commit,
++            },
++        ),
++    )
++    .await
++    .unwrap();
++    assert_publisher_signals(&mut peer).await;
++    let epoch = handle.screen_audio_epoch().unwrap();
++    let tone: [i16; STEREO_FRAME_SIZE] = std::array::from_fn(|index| {
++        let hz = if index % 2 == 0 { 440.0 } else { 997.0 };
++        let t = (index / 2) as f32 / 48_000.0;
++        (10_000.0 * (std::f32::consts::TAU * hz * t).sin()) as i16
++    });
++    assert!(handle.enqueue_screen_audio(epoch, &tone));
++    let length = mixer.mix_and_build_packet(&mut packet).unwrap();
++    assert!(length > 40);
++    mixer.send_packet(&packet[..length]).unwrap();
++    let mut received = [0; VOICE_PACKET_MAX];
++    let len = receiver.recv(&mut received).unwrap();
++    assert_eq!(len, length);
++    assert_eq!(&received[..2], &[0x90, 120]);
++    assert_eq!(
++        &received[8..16],
++        &[0, 0, 0, AUDIO_SSRC as u8, 0xbe, 0xde, 0, 1]
++    );
++    assert_eq!(&received[len - 4..len], &42u32.to_be_bytes());
++    let cipher = &mixer.conn_active.as_ref().unwrap().cipher;
++    let mut tampered = received;
++    tampered[13] ^= 1;
++    assert!(cipher
++        .decrypt_pkt_in_place(&mut MutableRtpPacket::new(&mut tampered[..len]).unwrap(), 4)
++        .is_err());
++    let mut wire = MutableRtpPacket::new(&mut received[..len]).unwrap();
++    let (_, trailer) = cipher.decrypt_pkt_in_place(&mut wire, 4).unwrap();
++    let body = &wire.payload_mut()[..len - 12 - trailer];
++    assert_eq!(&body[4..8], &[0x90, 0x04, 0, 0]);
++    assert!(body.ends_with(&[0xfa, 0xfa]));
++    let opus = viewer
++        .decrypt(1, davey::MediaType::AUDIO, &body[8..])
++        .unwrap();
++    let mut decoder = Decoder::new(48_000, Channels::Stereo).unwrap();
++    let mut pcm = [0; STEREO_FRAME_SIZE];
++    assert_eq!(
++        decoder.decode(&opus, &mut pcm, false).unwrap(),
++        STEREO_FRAME_SIZE / 2
++    );
++    for channel in 0..2 {
++        assert!(pcm[channel..]
++            .iter()
++            .step_by(2)
++            .any(|&sample| sample.abs() > 2000));
++    }
++    let tone_energy = |channel: usize, hz: f32| {
++        let (sin, cos) = pcm[channel..].iter().step_by(2).enumerate().fold(
++            (0.0, 0.0),
++            |(sin, cos), (index, &sample)| {
++                let phase = std::f32::consts::TAU * hz * index as f32 / 48_000.0;
++                let (s, c) = phase.sin_cos();
++                (sin + f32::from(sample) * s, cos + f32::from(sample) * c)
++            },
++        );
++        sin * sin + cos * cos
++    };
++    assert!(tone_energy(0, 440.0) > 4.0 * tone_energy(0, 997.0));
++    assert!(tone_energy(1, 997.0) > 4.0 * tone_energy(1, 440.0));
++
++    let frame = [0, 0, 0, 1, 0x65, 0x88, 0x80];
++    assert_eq!(
++        camera
++            .send(&frame, |ssrc, encrypted| {
++                let mut packet = vec![0x80, H264_PAYLOAD_TYPE, 0, 1, 0, 0, 0, 0];
++                packet.extend_from_slice(&ssrc.to_be_bytes());
++                packet.extend_from_slice(encrypted);
++                Some(vec![packet])
++            })
++            .unwrap(),
++        1
++    );
++    let len = receiver.recv(&mut received).unwrap();
++    assert_eq!(&received[len - 4..len], &43u32.to_be_bytes());
++
++    assert!(handle.enqueue_screen_audio(epoch, &tone));
++    let stale_len = mixer.mix_and_build_packet(&mut packet).unwrap();
++    assert!(stale_len > 0);
++    assert!(handle.enqueue_screen_audio(epoch, &tone));
++    aux.process_ws(
++        &interconnect,
++        GatewayEvent::DavePrepareTransition(DavePrepareTransition {
++            protocol_version: davey::DAVE_PROTOCOL_VERSION,
++            transition_id: 7,
++        }),
++    )
++    .await
++    .unwrap();
++    assert_eq!(handle.screen_audio_epoch(), None);
++    assert!(!handle.enqueue_screen_audio(epoch, &tone));
++    aux.process_ws(
++        &interconnect,
++        GatewayEvent::DaveExecuteTransition(DaveExecuteTransition { transition_id: 7 }),
++    )
++    .await
++    .unwrap();
++    assert_publisher_signals(&mut peer).await;
++    assert_ne!(handle.screen_audio_epoch(), Some(epoch));
++    mixer.send_packet(&packet[..stale_len]).unwrap();
++    receiver.set_nonblocking(true).unwrap();
++    assert_eq!(
++        receiver.recv(&mut received).unwrap_err().kind(),
++        ErrorKind::WouldBlock
++    );
++    assert_eq!(mixer.mix_and_build_packet(&mut packet).unwrap(), 0);
++
++    // Exercise promotion from Songbird's idle scheduler with a publisher and no track.
++    let scheduler = Scheduler::default();
++    let (scheduled_tx, scheduled_rx) = flume::unbounded();
++    scheduler.new_mixer(
++        &crate::Config::default(),
++        Interconnect {
++            mixer: scheduled_tx.clone(),
++            ..interconnect
++        },
++        scheduled_rx,
++    );
++    scheduled_tx
++        .send(MixerMessage::SetConn(
++            mixer.conn_active.take().unwrap(),
++            AUDIO_SSRC,
++        ))
++        .unwrap();
++    assert!(handle.enqueue_screen_audio(handle.screen_audio_epoch().unwrap(), &tone));
++    let receiver = tokio::net::UdpSocket::from_std(receiver).unwrap();
++    let sent = timeout(Duration::from_secs(2), receiver.recv(&mut received))
++        .await
++        .unwrap()
++        .unwrap();
++    assert!(sent > 40);
++    assert_eq!(&received[..2], &[0x90, 120]);
++    scheduled_tx.send(MixerMessage::Poison).unwrap();
++}
 --- a/src/driver/tasks/ws.rs
 +++ b/src/driver/tasks/ws.rs
-@@ -300,0 +301,6 @@
+@@ -42,6 +42,8 @@
+ use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+ use tracing::{debug, info, instrument, trace, warn};
+ 
++const SINK_WANTS_INTERVAL: Duration = Duration::from_secs(5);
++
+ pub(crate) struct AuxNetwork {
+     rx: Receiver<WsMessage>,
+     ws_client: WsStream,
+@@ -52,6 +54,8 @@
+ 
+     speaking: SpeakingState,
+     last_heartbeat_nonce: Option<u64>,
++    #[cfg(feature = "panecord-require-dave")]
++    missed_heartbeats: u8,
+ 
+     attempt_idx: usize,
+     info: ConnectionInfo,
+@@ -91,6 +95,8 @@
+ 
+             speaking: SpeakingState::empty(),
+             last_heartbeat_nonce: None,
++            #[cfg(feature = "panecord-require-dave")]
++            missed_heartbeats: 0,
+ 
+             attempt_idx,
+             info,
+@@ -108,10 +114,19 @@
+     #[instrument(skip(self))]
+     async fn run(&mut self, interconnect: &mut Interconnect) {
+         let mut next_heartbeat = Instant::now() + self.heartbeat_interval;
++        #[cfg(feature = "panecord-require-dave")]
++        let camera_receives = self
++            .ws_client
++            .camera()
++            .is_some_and(|camera| camera.receives_video());
++        #[cfg(not(feature = "panecord-require-dave"))]
++        let camera_receives = false;
++        let mut next_sink_wants = Instant::now();
+ 
+         loop {
+             let mut ws_error = false;
+             let mut should_reconnect = false;
++            let mut needs_new_session = false;
+             let mut ws_reason = None;
+ 
+             let hb = sleep_until(next_heartbeat);
+@@ -136,10 +151,26 @@
+                 }
+                 inner_msg = self.rx.recv_async() => {
+                     match inner_msg {
+-                        Ok(WsMessage::Ws(data)) => {
++                        Ok(WsMessage::Ws(data, replayed)) => {
+                             self.ws_client = *data;
+                             next_heartbeat = self.next_heartbeat();
+                             self.dont_send = false;
++                            self.last_heartbeat_nonce = None;
++                            let result = self.replay(interconnect, replayed).await;
++                            #[cfg(feature = "panecord-require-dave")]
++                            {
++                                self.missed_heartbeats = 0;
++                            }
++                            next_sink_wants = Instant::now();
++                            match result {
++                                Ok(()) => {},
++                                Err(e) => {
++                                    ws_error = true;
++                                    should_reconnect = ws_error_is_not_final(&e);
++                                    needs_new_session = true;
++                                    ws_reason = Some((&e).into());
++                                }
++                            }
+                         },
+                         Ok(WsMessage::ReplaceInterconnect(i)) => {
+                             *interconnect = i;
+@@ -149,6 +180,11 @@
+                             next_heartbeat = self.next_heartbeat();
+                         },
+                         Ok(WsMessage::Speaking(is_speaking)) => {
++                            #[cfg(feature = "panecord-require-dave")]
++                            if self.ws_client.camera().is_some_and(|camera| camera.publishes_screen()) {
++                                // The publisher's op 5 is sent with its active op 12 below.
++                                continue;
++                            }
+                             if self.speaking.contains(SpeakingState::MICROPHONE) != is_speaking && !self.dont_send {
+                                 self.speaking.set(SpeakingState::MICROPHONE, is_speaking);
+                                 info!("Changing to {:?}", self.speaking);
+@@ -169,6 +205,17 @@
+                                         true
+                                     },
+                                     _ => false,
++                                }
++                            }
++                        },
++                        #[cfg(feature = "panecord-require-dave")]
++                        Ok(WsMessage::Camera) => {
++                            let camera = self.ws_client.camera().cloned().filter(|_| !self.dont_send);
++                            if let Some(camera) = camera {
++                                if let Err(e) = self.send_camera_announcement(&camera).await {
++                                    should_reconnect = ws_error_is_not_final(&e);
++                                    ws_reason = Some((&e).into());
++                                    ws_error = true;
+                                 }
+                             }
+                         },
+@@ -176,6 +223,7 @@
+                             ws_error |= match self.process_ws(interconnect, msg).await {
+                                 Err(e) => {
+                                     should_reconnect = ws_error_is_not_final(&e);
++                                    needs_new_session = true;
+                                     ws_reason = Some((&e).into());
+                                     true
+                                 }
+@@ -187,7 +235,9 @@
+                         },
+                     }
+                 }
+-                ws_msg = self.ws_client.recv_event_no_timeout(), if !self.dont_send => {
++                // Deliver events buffered during Identify before new socket reads.
++                // Otherwise a newer disconnect can be followed by an older SSRC binding.
++                ws_msg = self.ws_client.recv_event_no_timeout(), if !self.dont_send && self.rx.is_empty() => {
+                     ws_error = match ws_msg {
+                         Err(e) => {
+                             should_reconnect = ws_error_is_not_final(&e);
+@@ -198,6 +248,7 @@
+                             match self.process_ws(interconnect, msg).await {
+                                 Err(e) => {
+                                     should_reconnect = ws_error_is_not_final(&e);
++                                    needs_new_session = true;
+                                     ws_reason = Some((&e).into());
+                                     true
+                                 },
+@@ -207,12 +258,31 @@
+                         _ => false,
+                     };
+                 }
++                // This branch is disabled for callers without camera transport.
++                () = sleep_until(next_sink_wants), if camera_receives && !self.dont_send => {
++                    #[cfg(feature = "panecord-require-dave")]
++                    if let Err(e) = self.subscribe_to_video().await {
++                        ws_error = true;
++                        should_reconnect = ws_error_is_not_final(&e);
++                        ws_reason = Some((&e).into());
++                    }
++                    next_sink_wants = Instant::now() + SINK_WANTS_INTERVAL;
++                }
+             }
+ 
+             if ws_error {
+                 self.dont_send = true;
++                #[cfg(feature = "panecord-require-dave")]
++                if let Some(camera) = self.ws_client.camera() {
++                    camera.pause(true);
++                }
+ 
+                 if should_reconnect {
++                    if needs_new_session {
++                        // The sequence already includes the event whose reply failed.
++                        drop(interconnect.core.send(CoreMessage::FullReconnect));
++                        break;
++                    }
+                     drop(interconnect.core.send(CoreMessage::Reconnect));
+                 } else {
+                     drop(interconnect.core.send(CoreMessage::SignalWsClosure(
+@@ -231,6 +301,16 @@
+     }
+ 
+     async fn send_heartbeat(&mut self) -> Result<(), WsError> {
++        if self.dont_send {
++            return Ok(());
++        }
++        #[cfg(feature = "panecord-require-dave")]
++        if self.ws_client.2.is_some() && self.last_heartbeat_nonce.is_some() {
++            self.missed_heartbeats += 1;
++            if self.missed_heartbeats >= 2 {
++                return Err(WsError::WsClosed(None));
++            }
++        }
+         // Discord have suddenly, mysteriously, started rejecting
+         // ints-as-strings. Keep JS happy here, I suppose...
+         const JS_MAX_INT: u64 = (1u64 << 53) - 1;
+@@ -241,12 +321,68 @@
+ 
+         trace!("Sent heartbeat {:?}", self.speaking);
+ 
+-        if !self.dont_send {
++        #[cfg(feature = "panecord-require-dave")]
++        if let Some(seq) = &self.ws_client.2 {
++            let payload =
++                serde_json::json!({"op":3,"d":{"t":nonce,"seq_ack":seq.load(Ordering::Acquire)}});
++            return self.ws_client.send_value(&payload).await;
++        }
++        self.ws_client
++            .send_json(&GatewayEvent::from(Heartbeat { nonce }))
++            .await
++    }
++
++    async fn replay(
++        &mut self,
++        interconnect: &Interconnect,
++        replayed: Vec<GatewayEvent>,
++    ) -> Result<(), WsError> {
++        for event in replayed {
++            self.process_ws(interconnect, event).await?;
++        }
++        #[cfg(feature = "panecord-require-dave")]
++        if let Some(camera) = self.ws_client.camera().cloned() {
++            if camera.publishes_screen() {
++                camera.pause(false);
++                self.send_camera_announcement(&camera).await?;
++            } else {
++                self.send_camera_announcement(&camera).await?;
++                camera.pause(false);
++            }
++        }
++        Ok(())
++    }
++
++    #[cfg(feature = "panecord-require-dave")]
++    async fn subscribe_to_video(&mut self) -> Result<(), WsError> {
++        self.ws_client
++            .send_value(&serde_json::json!({"op":15,"d":{"any":100}}))
++            .await
++    }
++
++    #[cfg(feature = "panecord-require-dave")]
++    async fn send_camera_announcement(
++        &mut self,
++        camera: &crate::driver::camera::CameraMedia,
++    ) -> Result<(), WsError> {
++        let data = camera.announcement(
++            camera.announcing() && (!camera.publishes_screen() || camera.can_announce()),
++        );
++        let published = data["d"]["video_ssrc"].as_u64().unwrap_or(0) != 0;
++        if published && camera.publishes_screen() {
+             self.ws_client
+-                .send_json(&GatewayEvent::from(Heartbeat { nonce }))
++                .send_value(&serde_json::json!({
++                    "op": 5,
++                    "d": {
++                        "delay": 0,
++                        "speaking": SpeakingState::SOUNDSHARE.bits(),
++                        "ssrc": self.ssrc,
++                    },
++                }))
+                 .await?;
+         }
+-
++        self.ws_client.send_value(&data).await?;
++        camera.record_announcement(published);
+         Ok(())
+     }
+ 
+@@ -255,12 +391,28 @@
+         interconnect: &Interconnect,
+         value: GatewayEvent,
+     ) -> Result<(), WsError> {
++        #[cfg(feature = "panecord-require-dave")]
++        let transition_camera = if matches!(
++            &value,
++            GatewayEvent::DavePrepareTransition(_)
++                | GatewayEvent::DaveExecuteTransition(_)
++                | GatewayEvent::DavePrepareEpoch(_)
++                | GatewayEvent::DaveMlsAnnounceCommitTransition(_)
++                | GatewayEvent::DaveMlsWelcome(_)
++        ) {
++            self.ws_client.camera().cloned()
++        } else {
++            None
++        };
++        #[cfg(feature = "panecord-require-dave")]
++        if let Some(camera) = &transition_camera {
++            camera.transition(true);
++        }
+         match value {
+             GatewayEvent::Speaking(ev) => {
+                 #[cfg(feature = "receive")]
+-                if let Some(user_id) = &ev.user_id {
+-                    self.ssrc_signalling.user_ssrc_map.insert(*user_id, ev.ssrc);
+-                    self.ssrc_signalling.ssrc_user_map.insert(ev.ssrc, *user_id);
++                if let Some(user_id) = ev.user_id.filter(|&user| user != self.info.user_id.into()) {
++                    self.ssrc_signalling.bind(user_id, ev.ssrc);
+                 }
+ 
+                 drop(interconnect.events.send(EventMessage::FireCoreEvent(
+@@ -268,13 +420,16 @@
+                 )));
+             },
+             GatewayEvent::ClientConnect(ev) => {
++                #[cfg(all(feature = "receive", feature = "panecord-require-dave"))]
++                if ev.user_id != self.info.user_id.into() {
++                    self.ssrc_signalling.bind(ev.user_id, ev.audio_ssrc);
++                }
++                #[cfg(not(all(feature = "receive", feature = "panecord-require-dave")))]
+                 debug!("Received discontinued ClientConnect: {:?}", ev);
+             },
+             GatewayEvent::ClientDisconnect(ev) => {
+                 #[cfg(feature = "receive")]
+-                {
+-                    self.ssrc_signalling.disconnected_users.insert(ev.user_id);
+-                }
++                self.ssrc_signalling.unbind(ev.user_id);
+ 
+                 self.recognized_user_ids.remove(&ev.user_id);
+ 
+@@ -286,8 +441,13 @@
+                 self.recognized_user_ids.extend(&ev.user_ids);
+             },
+             GatewayEvent::HeartbeatAck(ev) => {
+-                if let Some(nonce) = self.last_heartbeat_nonce.take() {
++                if let Some(nonce) = self.last_heartbeat_nonce {
+                     if ev.nonce == nonce {
++                        self.last_heartbeat_nonce = None;
++                        #[cfg(feature = "panecord-require-dave")]
++                        {
++                            self.missed_heartbeats = 0;
++                        }
+                         trace!("Heartbeat ACK received.");
+                     } else {
+                         warn!(
+@@ -298,12 +458,19 @@
+                 }
+             },
+             GatewayEvent::DavePrepareTransition(ev) => {
 +                #[cfg(feature = "panecord-require-dave")]
 +                if !crate::driver::dave_version_supported(ev.protocol_version) {
 +                    self.dave_protocol_version.store(0, Ordering::Release);
 +                    self.dave_pending_transitions.clear();
 +                    return Err(WsError::DaveRequired);
 +                }
-@@ -306,0 +313 @@
+                 self.dave_pending_transitions
+                     .insert(ev.transition_id, ev.protocol_version);
+ 
+                 if ev.transition_id == 0 {
+                     self.execute_dave_transition(ev.transition_id);
+                 } else if ev.protocol_version == 0 {
 +                    #[cfg(not(feature = "panecord-require-dave"))]
-@@ -322 +329,8 @@
+                     if let Some(ref mut dave_session) = *self.dave_session.write().unwrap() {
+                         dave_session.set_passthrough_mode(true, Some(120));
+                     }
+@@ -319,16 +486,29 @@
+             GatewayEvent::DaveExecuteTransition(ev) => {
+                 self.execute_dave_transition(ev.transition_id);
+             },
 -            GatewayEvent::DavePrepareEpoch(ev) if ev.epoch == 1 => {
+-                self.dave_protocol_version
+-                    .store(ev.protocol_version, Ordering::Relaxed);
+-                match self.reinit_dave_session().await {
+-                    Err(DaveReinitError::Ws(e)) => return Err(e),
+-                    Err(e) => {
+-                        warn!(error = ?e, "failed to reinitialize DAVE session");
+-                    },
+-                    _ => {},
 +            GatewayEvent::DavePrepareEpoch(ev) => {
 +                #[cfg(feature = "panecord-require-dave")]
 +                if !crate::driver::dave_version_supported(ev.protocol_version) {
 +                    self.dave_protocol_version.store(0, Ordering::Release);
 +                    self.dave_pending_transitions.clear();
 +                    return Err(WsError::DaveRequired);
+                 }
++                if ev.epoch == 1 {
++                    self.dave_protocol_version
++                        .store(ev.protocol_version, Ordering::Relaxed);
++                    match self.reinit_dave_session().await {
++                        Err(DaveReinitError::Ws(e)) => return Err(e),
++                        Err(e) => {
++                            warn!(error = ?e, "failed to reinitialize DAVE session");
++                            #[cfg(feature = "panecord-require-dave")]
++                            {
++                                self.dave_protocol_version.store(0, Ordering::Release);
++                                return Err(WsError::DaveRequired);
++                            }
++                        },
++                        _ => {},
++                    }
 +                }
-+                if ev.epoch != 1 { return Ok(()); }
-@@ -328,0 +343,2 @@
-+                        #[cfg(feature = "panecord-require-dave")]
-+                        { self.dave_protocol_version.store(0, Ordering::Release); return Err(WsError::DaveRequired); }
-@@ -495,0 +512 @@
+             },
+             GatewayEvent::DaveMlsExternalSender(ev) => {
+                 if let Some(ref mut dave_session) = *self.dave_session.write().unwrap() {
+@@ -390,18 +570,7 @@
+                     },
+                     Some(Err(e)) => {
+                         warn!("MLS commit errored: {e:?}");
+-                        self.ws_client
+-                            .send_json(&GatewayEvent::from(DaveMlsInvalidCommitWelcome {
+-                                transition_id: ev.transition_id,
+-                            }))
+-                            .await?;
+-                        match self.reinit_dave_session().await {
+-                            Err(DaveReinitError::Ws(e)) => return Err(e),
+-                            Err(e) => {
+-                                warn!(error = ?e, "failed to reinitialize DAVE session");
+-                            },
+-                            _ => {},
+-                        }
++                        self.recover_dave(ev.transition_id).await?;
+                     },
+                     Some(Ok(())) | None => {},
+                 }
+@@ -422,18 +591,7 @@
+ 
+                 Some(Err(e)) => {
+                     warn!("MLS welcome errored: {e:?}");
+-                    self.ws_client
+-                        .send_json(&GatewayEvent::from(DaveMlsInvalidCommitWelcome {
+-                            transition_id: ev.transition_id,
+-                        }))
+-                        .await?;
+-                    match self.reinit_dave_session().await {
+-                        Err(DaveReinitError::Ws(e)) => return Err(e),
+-                        Err(e) => {
+-                            warn!(error = ?e, "failed to reinitialize DAVE session");
+-                        },
+-                        _ => {},
+-                    }
++                    self.recover_dave(ev.transition_id).await?;
+                 },
+                 Some(Ok(())) | None => {},
+             },
+@@ -442,6 +600,13 @@
+             },
+         }
+ 
++        #[cfg(feature = "panecord-require-dave")]
++        if let Some(camera) = transition_camera {
++            camera.transition(!self.dave_pending_transitions.is_empty());
++            if camera.announcing() && camera.can_announce() {
++                self.send_camera_announcement(&camera).await?;
++            }
++        }
+         Ok(())
+     }
+ 
+@@ -465,6 +630,28 @@
+         Some(dave_session.process_welcome(welcome))
+     }
+ 
++    async fn recover_dave(&mut self, transition_id: u16) -> Result<(), WsError> {
++        self.dave_pending_transitions.clear();
++        self.ws_client
++            .send_json(&GatewayEvent::from(DaveMlsInvalidCommitWelcome {
++                transition_id,
++            }))
++            .await?;
++        match self.reinit_dave_session().await {
++            Err(DaveReinitError::Ws(e)) => return Err(e),
++            Err(e) => {
++                warn!(error = ?e, "failed to reinitialize DAVE session");
++                #[cfg(feature = "panecord-require-dave")]
++                {
++                    self.dave_protocol_version.store(0, Ordering::Release);
++                    return Err(WsError::DaveRequired);
++                }
++            },
++            Ok(()) => {},
++        }
++        Ok(())
++    }
++
+     async fn reinit_dave_session(&mut self) -> Result<(), DaveReinitError> {
+         let protocol_version = self.dave_protocol_version.load(Ordering::Relaxed);
+ 
+@@ -493,6 +680,7 @@
+                 .await?;
+         } else if let Some(ref mut dave_session) = *self.dave_session.write().unwrap() {
+             dave_session.reset()?;
 +            #[cfg(not(feature = "panecord-require-dave"))]
-@@ -506,0 +524,7 @@
+             dave_session.set_passthrough_mode(true, Some(10));
+         }
+ 
+@@ -504,12 +692,20 @@
+             warn!("Received DaveExecuteTransition for unknown transition ID {transition_id}");
+             return;
+         };
 +        #[cfg(feature = "panecord-require-dave")]
 +        if !crate::driver::dave_version_supported(new_version) {
 +            self.dave_protocol_version.store(0, Ordering::Release);
@@ -143,32 +3248,477 @@
 +            return;
 +        }
 +        #[cfg(not(feature = "panecord-require-dave"))]
-@@ -512,0 +537 @@
+         let old_version = self.dave_protocol_version.load(Ordering::Relaxed);
+ 
+         self.dave_protocol_version
+             .store(new_version, Ordering::Relaxed);
+ 
+         // Upgraded from transport-only encryption
 +        #[cfg(not(feature = "panecord-require-dave"))]
-@@ -531,0 +557,2 @@
+         if transition_id > 0 && old_version == 0 && new_version != 0 {
+             if let Some(ref mut dave_session) = *self.dave_session.write().unwrap() {
+                 dave_session.set_passthrough_mode(true, Some(10));
+@@ -529,24 +725,31 @@
+ 
+ fn ws_error_is_not_final(err: &WsError) -> bool {
+     match err {
 +        #[cfg(feature = "panecord-require-dave")]
-+        WsError::DaveRequired => false,
-@@ -557,0 +585,8 @@
++        WsError::DaveRequired
++        | WsError::UnsupportedVideoCodec
++        | WsError::Binary(_)
++        | WsError::Json(_) => false,
+         #[cfg(feature = "tungstenite")]
+         WsError::WsClosed(Some(frame)) => match frame.code {
+-            CloseCode::Library(l) =>
++            CloseCode::Library(l) => {
+                 if let Some(code) = VoiceCloseCode::from_u16(l) {
+                     code.should_resume()
+                 } else {
+                     true
+-                },
++                }
++            },
+             _ => true,
+         },
+         #[cfg(feature = "tws")]
+         WsError::WsClosed(Some(code)) => match (*code).into() {
+-            code @ 4000..=4999_u16 =>
++            code @ 4000..=4999_u16 => {
+                 if let Some(code) = VoiceCloseCode::from_u16(code) {
+                     code.should_resume()
+                 } else {
+                     true
+-                },
++                }
++            },
+             _ => true,
+         },
+         e => {
+@@ -555,3 +758,16 @@
+         },
+     }
+ }
++
++#[cfg(all(test, feature = "panecord-require-dave", feature = "tungstenite"))]
++mod soundshare_tests;
 +
 +#[cfg(all(test, feature = "panecord-require-dave"))]
 +mod panecord_tests {
 +    #[test]
 +    fn policy_rejection_is_terminal_not_a_resume_request() {
-+        assert!(!super::ws_error_is_not_final(&crate::ws::Error::DaveRequired));
++        assert!(!super::ws_error_is_not_final(
++            &crate::ws::Error::DaveRequired
++        ));
 +    }
 +}
+--- a/src/driver/test_impls.rs
++++ b/src/driver/test_impls.rs
+@@ -84,9 +84,11 @@
+         #[cfg(feature = "receive")]
+         let fake_conn = MixerConnection {
+             cipher,
+-            crypto_state,
++            crypto_state: Arc::new(std::sync::Mutex::new(crypto_state)),
+             dave_session,
+             dave_protocol_version,
++            #[cfg(feature = "panecord-require-dave")]
++            screen_publisher: None,
+             udp_rx: udp_receiver_tx,
+             udp_tx,
+         };
+@@ -94,9 +96,11 @@
+         #[cfg(not(feature = "receive"))]
+         let fake_conn = MixerConnection {
+             cipher,
+-            crypto_state,
++            crypto_state: Arc::new(std::sync::Mutex::new(crypto_state)),
+             dave_session,
+             dave_protocol_version,
++            #[cfg(feature = "panecord-require-dave")]
++            screen_publisher: None,
+             udp_tx,
+         };
+ 
+--- a/src/events/context/data/disconnect.rs
++++ b/src/events/context/data/disconnect.rs
+@@ -99,6 +99,8 @@
+             | ConnectionError::IllegalDiscoveryResponse
+             | ConnectionError::IllegalIp
+             | ConnectionError::Json(_) => Self::ProtocolViolation,
++            #[cfg(feature = "panecord-require-dave")]
++            ConnectionError::IllegalVideoNegotiation => Self::ProtocolViolation,
+             ConnectionError::Io(_) => Self::Io,
+             ConnectionError::Crypto(_) | ConnectionError::InterconnectFailure(_) => Self::Internal,
+             ConnectionError::Ws(ws) => ws.into(),
+--- a/src/events/context/data/voice.rs
++++ b/src/events/context/data/voice.rs
+@@ -23,6 +23,8 @@
+ #[non_exhaustive]
+ /// Voice packet and audio data for a single user, from a single tick.
+ pub struct VoiceData {
++    /// Voice WebSocket identity associated with this source when its audio was received.
++    pub user_id: Option<crate::model::id::UserId>,
+     /// RTP packet clocked out for this tick.
+     ///
+     /// If `None`, then the packet was lost, and [`Self::decoded_voice`] may include
 --- a/src/ws.rs
 +++ b/src/ws.rs
-@@ -95,0 +96,2 @@
+@@ -17,46 +17,56 @@
+         protocol::{CloseFrame, WebSocketConfig as Config},
+         Message,
+     },
+-    MaybeTlsStream,
+-    WebSocketStream,
++    MaybeTlsStream, WebSocketStream,
+ };
+ #[cfg(feature = "tws")]
+ use tokio_websockets::{
+-    CloseCode,
+-    Error as TwsError,
+-    Limits,
+-    MaybeTlsStream,
+-    Message,
+-    WebSocketStream,
++    CloseCode, Error as TwsError, Limits, MaybeTlsStream, Message, WebSocketStream,
+ };
+ use tracing::{debug, instrument};
+ use url::Url;
+ 
+-pub struct WsStream(WebSocketStream<MaybeTlsStream<TcpStream>>);
++pub struct WsStream(
++    WebSocketStream<MaybeTlsStream<TcpStream>>,
++    #[cfg(all(feature = "driver", feature = "panecord-require-dave"))]
++    pub(crate)  Option<std::sync::Arc<crate::driver::camera::CameraMedia>>,
++    #[cfg(all(feature = "driver", feature = "panecord-require-dave"))]
++    pub(crate)  Option<std::sync::Arc<std::sync::atomic::AtomicI64>>,
++);
+ 
+ impl WsStream {
+     #[instrument]
+     pub(crate) async fn connect(url: Url) -> Result<Self> {
++        #[cfg(feature = "panecord-require-dave")]
++        let max_size = Some(1024 * 1024);
++        #[cfg(not(feature = "panecord-require-dave"))]
++        let max_size = None;
+         #[cfg(feature = "tungstenite")]
+         let (stream, _) = tokio_tungstenite::connect_async_with_config::<Url>(
+             url,
+             Some(
+                 Config::default()
+-                    .max_message_size(None)
+-                    .max_frame_size(None),
++                    .max_message_size(max_size)
++                    .max_frame_size(max_size),
+             ),
+             true,
+         )
+         .await?;
+         #[cfg(feature = "tws")]
+         let (stream, _) = tokio_websockets::ClientBuilder::new()
+-            .limits(Limits::unlimited())
++            .limits(Limits::unlimited().max_payload_len(max_size))
+             .uri(url.as_str())
+             .unwrap() // Any valid URL is a valid URI.
+             .connect()
+             .await?;
+ 
+-        Ok(Self(stream))
++        Ok(Self(
++            stream,
++            #[cfg(all(feature = "driver", feature = "panecord-require-dave"))]
++            None,
++            #[cfg(all(feature = "driver", feature = "panecord-require-dave"))]
++            None,
++        ))
+     }
+ 
+     pub(crate) async fn recv_event(&mut self) -> Result<Option<Event>> {
+@@ -65,16 +75,120 @@
+         let ws_message = match timeout(TIMEOUT, self.0.next()).await {
+             Ok(Some(Ok(v))) => Some(v),
+             Ok(Some(Err(e))) => return Err(e.into()),
+-            Ok(None) | Err(_) => None,
++            Ok(None) => return Err(Error::WsClosed(None)),
++            Err(_) => None,
+         };
+ 
+-        convert_ws_message(ws_message)
++        self.decode(ws_message)
+     }
+ 
+     pub(crate) async fn recv_event_no_timeout(&mut self) -> Result<Option<Event>> {
+-        convert_ws_message(self.0.try_next().await?)
++        let message = self.0.try_next().await?.ok_or(Error::WsClosed(None))?;
++        self.decode(Some(message))
+     }
+ 
++    fn decode(&self, message: Option<Message>) -> Result<Option<Event>> {
++        #[cfg(all(feature = "driver", feature = "panecord-require-dave"))]
++        if let Some(message) = &message {
++            let sequenced = self.2.as_ref();
++            if let Some(counter) = sequenced {
++                #[cfg(feature = "tungstenite")]
++                let binary = if let Message::Binary(bytes) = message {
++                    Some(bytes.as_ref())
++                } else {
++                    None
++                };
++                #[cfg(feature = "tws")]
++                let binary = if message.is_binary() {
++                    Some(message.as_payload().as_ref())
++                } else {
++                    None
++                };
++                if let Some(bytes) = binary {
++                    if bytes.len() < 3 {
++                        return Err(Error::Binary(BinaryError::InsufficientData));
++                    }
++                    let event = match deserialize_binary_event(&bytes[2..]) {
++                        Ok(event) => Some(event),
++                        Err(BinaryError::InvalidOpcode(_)) => None,
++                        Err(error) => return Err(error.into()),
++                    };
++                    counter.store(
++                        i64::from(u16::from_be_bytes([bytes[0], bytes[1]])),
++                        std::sync::atomic::Ordering::Release,
++                    );
++                    return Ok(event);
++                }
++            }
++            #[cfg(feature = "tungstenite")]
++            let text = if let Message::Text(payload) = message {
++                Some(payload.as_str())
++            } else {
++                None
++            };
++            #[cfg(feature = "tws")]
++            let text = message.as_text();
++            if let Some(value) =
++                text.and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
++            {
++                let Some(op) = value["op"].as_u64() else {
++                    return Ok(None);
++                };
++                let data = &value["d"];
++                if matches!(op, 2 | 4 | 12 | 13 | 14) {
++                    if let Some(camera) = &self.1 {
++                        camera.observe(op, data);
++                        if op == 14
++                            && data.get("video_codec").is_some()
++                            && !camera.supported_session()
++                        {
++                            return Err(Error::UnsupportedVideoCodec);
++                        }
++                    }
++                }
++                if let Some(counter) = sequenced {
++                    let event = if op == 6 {
++                        data["t"].as_u64().map(|nonce| {
++                            Event::from(serenity_voice_model::payload::HeartbeatAck { nonce })
++                        })
++                    } else if op == 12 {
++                        video_audio_source(data).map(Event::from)
++                    } else {
++                        // The v4 model requires an envelope with only op and d.
++                        // In v8 the sequence can occur on either side of d.
++                        let envelope = format!(r#"{{"op":{op},"d":{data}}}"#);
++                        match serde_json::from_str::<Event>(&envelope) {
++                            Ok(event) => Some(event),
++                            Err(error) if matches!(op, 2 | 4 | 8 | 9 | 11 | 13 | 21 | 22 | 24) => {
++                                return Err(Error::Json(error.into()));
++                            },
++                            Err(_) => None,
++                        }
++                    };
++                    if let Some(seq) = value["seq"]
++                        .as_i64()
++                        .filter(|seq| (0..=u16::MAX as i64).contains(seq))
++                    {
++                        counter.store(seq, std::sync::atomic::Ordering::Release);
++                    }
++                    return Ok(event);
++                }
++            }
++        }
++        convert_ws_message(message)
++    }
++
++    #[cfg(all(feature = "driver", feature = "panecord-require-dave"))]
++    pub(crate) fn camera(&self) -> Option<&std::sync::Arc<crate::driver::camera::CameraMedia>> {
++        self.1.as_ref()
++    }
++
++    #[cfg(all(feature = "driver", feature = "panecord-require-dave"))]
++    pub(crate) async fn send_value(&mut self, value: &serde_json::Value) -> Result<()> {
++        self.0.send(Message::text(value.to_string())).await?;
++        Ok(())
++    }
++
+     pub(crate) async fn send_json(&mut self, value: &Event) -> Result<()> {
+         let res = crate::json::to_string(value);
+         let res = res.map(Message::text);
+@@ -91,8 +205,31 @@
+ 
+ pub type Result<T> = std::result::Result<T, Error>;
+ 
++#[cfg(all(feature = "driver", feature = "panecord-require-dave"))]
++fn video_audio_source(
++    data: &serde_json::Value,
++) -> Option<serenity_voice_model::payload::ClientConnect> {
++    let user_id: serenity_voice_model::id::UserId =
++        serde_json::from_value(data.get("user_id")?.clone()).ok()?;
++    let audio_ssrc = u32::try_from(data["audio_ssrc"].as_u64()?).ok()?;
++    (user_id.0 != 0 && audio_ssrc != 0).then_some(serenity_voice_model::payload::ClientConnect {
++        audio_ssrc,
++        user_id,
++        // The existing model calls opcode 12 ClientConnect and requires this
++        // field. Modern VIDEO metadata may omit it.
++        video_ssrc: data["video_ssrc"]
++            .as_u64()
++            .and_then(|ssrc| u32::try_from(ssrc).ok())
++            .unwrap_or_default(),
++    })
++}
++
+ #[derive(Debug)]
+ pub enum Error {
 +    #[cfg(feature = "panecord-require-dave")]
 +    DaveRequired,
-@@ -148 +150 @@
++    #[cfg(feature = "panecord-require-dave")]
++    UnsupportedVideoCodec,
+     Json(JsonError),
+ 
+     /// The discord voice gateway does not support or offer zlib compression.
+@@ -142,13 +279,14 @@
+ pub(crate) fn convert_ws_message(message: Option<Message>) -> Result<Option<Event>> {
+     #[cfg(feature = "tungstenite")]
+     match message {
+-        Some(Message::Text(ref payload)) =>
++        Some(Message::Text(ref payload)) => {
+             return Ok(serde_json::from_str(payload)
+                 .map_err(|e| {
 -                    debug!("Unexpected JSON: {e}. Payload: {payload}");
 +                    debug!("Unexpected voice JSON (payload omitted): {e}");
-@@ -173 +175 @@
+                     e
+                 })
+-                .ok()),
++                .ok())
++        },
+         Some(Message::Binary(bytes)) => {
+             return Ok(deserialize_binary_event(&bytes)
+                 .map_err(|e| {
+@@ -157,8 +295,8 @@
+                 })
+                 .ok());
+         },
+-        Some(Message::Close(Some(frame))) => {
+-            return Err(Error::WsClosed(Some(frame)));
++        Some(Message::Close(frame)) => {
++            return Err(Error::WsClosed(frame));
+         },
+         // Ping/Pong message behaviour is internally handled by tungstenite.
+         _ => return Ok(None),
+@@ -170,7 +308,7 @@
+             return if let Some(text) = message.as_text() {
+                 Ok(serde_json::from_str(text)
+                     .map_err(|e| {
 -                        debug!("Unexpected JSON: {e}. Payload: {text}");
 +                        debug!("Unexpected voice JSON (payload omitted): {e}");
---- a/Cargo.toml
-+++ b/Cargo.toml
-@@ -49,0 +50 @@
-+panecord-require-dave = []
+                         e
+                     })
+                     .ok())
+@@ -193,3 +331,94 @@
+         _ => return Ok(None),
+     };
+ }
++
++#[cfg(all(
++    test,
++    feature = "driver",
++    feature = "panecord-require-dave",
++    feature = "tungstenite"
++))]
++mod tests {
++    use super::*;
++    use std::sync::{
++        atomic::{AtomicI64, Ordering},
++        Arc,
++    };
++    use tokio::net::TcpListener;
++
++    #[tokio::test]
++    async fn v8_reads_binary_sequence_and_object_heartbeat_ack() {
++        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
++        let address = listener.local_addr().unwrap();
++        let peer = tokio::spawn(async move {
++            let (socket, _) = listener.accept().await.unwrap();
++            let mut socket = tokio_tungstenite::accept_async(socket).await.unwrap();
++            socket
++                .send(Message::binary(vec![0xff, 0xff, 25, 1, 2]))
++                .await
++                .unwrap();
++            socket
++                .send(Message::text(r#"{"op":6,"d":{"t":42}}"#))
++                .await
++                .unwrap();
++            socket
++                .send(Message::text(
++                    r#"{"op":11,"seq":0,"d":{"user_ids":["42"]}}"#,
++                ))
++                .await
++                .unwrap();
++            socket
++                .send(Message::text(
++                    r#"{"op":21,"d":{"protocol_version":1,"transition_id":7},"seq":1}"#,
++                ))
++                .await
++                .unwrap();
++            socket
++                .send(Message::text(
++                    r#"{"op":12,"d":{"user_id":"42","audio_ssrc":71,"streams":[]},"seq":2}"#,
++                ))
++                .await
++                .unwrap();
++            socket
++                .send(Message::text(
++                    r#"{"op":12,"d":{"user_id":"42","audio_ssrc":0,"video_ssrc":72},"seq":3}"#,
++                ))
++                .await
++                .unwrap();
++        });
++        let mut ws = WsStream::connect(Url::parse(&format!("ws://{address}")).unwrap())
++            .await
++            .unwrap();
++        let sequence = Arc::new(AtomicI64::new(-1));
++        ws.2 = Some(sequence.clone());
++        let Some(Event::DaveMlsExternalSender(sender)) = ws.recv_event_no_timeout().await.unwrap()
++        else {
++            panic!("expected an external sender");
++        };
++        assert_eq!(sender.external_sender, [1, 2]);
++        assert_eq!(sequence.load(Ordering::Acquire), 65535);
++        let Some(Event::HeartbeatAck(ack)) = ws.recv_event_no_timeout().await.unwrap() else {
++            panic!("expected a heartbeat acknowledgement");
++        };
++        assert_eq!(ack.nonce, 42);
++        assert_eq!(sequence.load(Ordering::Acquire), 65535);
++        assert!(matches!(
++            ws.recv_event_no_timeout().await.unwrap(),
++            Some(Event::ClientsConnect(_))
++        ));
++        assert_eq!(sequence.load(Ordering::Acquire), 0);
++        assert!(matches!(
++            ws.recv_event_no_timeout().await.unwrap(),
++            Some(Event::DavePrepareTransition(_))
++        ));
++        assert_eq!(sequence.load(Ordering::Acquire), 1);
++        let Some(Event::ClientConnect(source)) = ws.recv_event_no_timeout().await.unwrap() else {
++            panic!("expected the audio source from VIDEO metadata");
++        };
++        assert_eq!((source.user_id.0, source.audio_ssrc), (42, 71));
++        assert_eq!(sequence.load(Ordering::Acquire), 2);
++        assert!(ws.recv_event_no_timeout().await.unwrap().is_none());
++        assert_eq!(sequence.load(Ordering::Acquire), 3);
++        peer.await.unwrap();
++    }
++}

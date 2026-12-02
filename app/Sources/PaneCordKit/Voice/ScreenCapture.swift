@@ -17,6 +17,14 @@ struct ScreenSource: Identifiable, Equatable, Sendable {
     let id: String
     let name: String
     let kind: ScreenSourceKind
+    var ownerPID: pid_t? = nil
+
+    var selectionKey: String {
+        switch kind {
+        case .display: "display:\(id)"
+        case .window: "window:\(id):\(ownerPID ?? 0)"
+        }
+    }
 }
 
 /// Chooses the source to capture. A saved id wins while that source is present, then the primary
@@ -24,16 +32,25 @@ struct ScreenSource: Identifiable, Equatable, Sendable {
 enum ScreenSourceSelection {
     static func select(from sources: [ScreenSource],
                        savedID: String?,
-                       primaryDisplayID: String?) -> ScreenSource? {
-        if let savedID, let saved = match(savedID, in: sources) { return saved }
-        if let primaryDisplayID, let primary = match(primaryDisplayID, in: sources) { return primary }
-        return sources.first { $0.kind == .display } ?? sources.first
+                       primaryDisplayID: String?,
+                       allowFallback: Bool = true) -> ScreenSource? {
+        if let savedID {
+            if let selected = match(savedID, in: sources) { return selected }
+            if !allowFallback { return nil }
+        }
+        if let primaryDisplayID,
+           let primary = sources.first(where: { $0.kind == .display && $0.id == primaryDisplayID }) {
+            return primary
+        }
+        return sources.first { $0.kind == .display } ?? (allowFallback ? sources.first : nil)
     }
 
     /// A display wins over a window carrying the same id. Display ids are stable across launches
     /// and window ids are not, so a stale window id must not shadow the display it collides with.
     private static func match(_ id: String, in sources: [ScreenSource]) -> ScreenSource? {
-        sources.first { $0.id == id && $0.kind == .display } ?? sources.first { $0.id == id }
+        sources.first { $0.selectionKey == id }
+            ?? sources.first { $0.id == id && $0.kind == .display }
+            ?? sources.first { $0.id == id }
     }
 }
 
@@ -84,6 +101,7 @@ enum ScreenCaptureState: Equatable, Sendable {
     case requestingPermission
     case denied
     case noSource
+    case starting
     case running
     case failed(String)
 }
@@ -95,11 +113,24 @@ enum ScreenCaptureError: Error {
 /// The frame consumer, replaced on the main actor and read on the stream's queue.
 private final class ScreenFrameConsumer: @unchecked Sendable {
     private let lock = NSLock()
+    private var active = true
     private var handler: (@Sendable (CVPixelBuffer, CMTime) -> Void)?
 
-    var onFrame: (@Sendable (CVPixelBuffer, CMTime) -> Void)? {
-        get { lock.lock(); defer { lock.unlock() }; return handler }
-        set { lock.lock(); handler = newValue; lock.unlock() }
+    init(handler: (@Sendable (CVPixelBuffer, CMTime) -> Void)?) {
+        self.handler = handler
+    }
+
+    func deliver(_ buffer: CVPixelBuffer, at time: CMTime, preview: ScreenFrameSink) {
+        lock.lock(); defer { lock.unlock() }
+        guard active else { return }
+        preview.deliver(buffer)
+        handler?(buffer, time)
+    }
+
+    func invalidate() {
+        lock.lock(); defer { lock.unlock() }
+        active = false
+        handler = nil
     }
 }
 
@@ -108,35 +139,42 @@ private final class ScreenFrameConsumer: @unchecked Sendable {
 final class ScreenStreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     private let frames: ScreenFrameSink
     private let consumer: ScreenFrameConsumer
+    private let audioConsumer: ScreenAudioConsumer?
     private let stopped: @MainActor @Sendable () async -> Void
 
     fileprivate init(frames: ScreenFrameSink,
                      consumer: ScreenFrameConsumer,
+                     audioConsumer: ScreenAudioConsumer?,
                      stopped: @escaping @MainActor @Sendable () async -> Void) {
         self.frames = frames
         self.consumer = consumer
+        self.audioConsumer = audioConsumer
         self.stopped = stopped
     }
 
     /// Only complete frames are drawn: an idle or blank frame carries no new picture, and a
     /// suspended one carries a stale surface.
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard type == .screen, sampleBuffer.isValid else { return }
+        guard sampleBuffer.isValid else { return }
+        if type == .audio {
+            audioConsumer?.process(sampleBuffer)
+            return
+        }
+        guard type == .screen else { return }
         guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[String: Any]],
               let status = attachments.first?[SCStreamFrameInfo.status.rawValue] as? Int,
               status == SCFrameStatus.complete.rawValue else { return }
         guard let buffer = sampleBuffer.imageBuffer else { return }
-        frames.deliver(buffer)
-        consumer.onFrame?(buffer, CMSampleBufferGetPresentationTimeStamp(sampleBuffer))
+        consumer.deliver(buffer, at: CMSampleBufferGetPresentationTimeStamp(sampleBuffer), preview: frames)
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
+        audioConsumer?.invalidate()
         Task { @MainActor in await stopped() }
     }
 }
 
-/// Local screen capture. The stream feeds `ScreenPreview` and, when a consumer is attached,
-/// `onFrame`.
+/// Local screen capture. The stream feeds `ScreenPreview` and any attached broadcast outputs.
 @MainActor @Observable
 final class ScreenCapture {
     private(set) var state: ScreenCaptureState = .idle
@@ -154,8 +192,13 @@ final class ScreenCapture {
     /// queue, so the consumer must return without waiting; the buffer is not copied and is only
     /// valid for the duration of the call.
     var onFrame: (@Sendable (CVPixelBuffer, CMTime) -> Void)? {
-        get { frameConsumer.onFrame }
-        set { frameConsumer.onFrame = newValue }
+        didSet {
+            if onFrame == nil { frameConsumer?.invalidate() }
+        }
+    }
+    /// Set before starting a broadcast. Delivers 20 ms of interleaved stereo PCM on the audio queue.
+    @ObservationIgnored var audioOutput: ScreenAudioOutput? {
+        didSet { audioConsumer?.invalidate() }
     }
 
     var isRunning: Bool { state == .running }
@@ -163,10 +206,13 @@ final class ScreenCapture {
     /// Whether the toggle has anything to do. Sources cannot be listed before the permission is
     /// granted, so an empty list only means "nothing to capture" once a start has enumerated and
     /// found nothing.
-    var canStart: Bool { state != .noSource && state != .requestingPermission }
+    var canStart: Bool { state != .noSource && state != .starting && state != .requestingPermission }
 
     @ObservationIgnored private let queue = DispatchQueue(label: "PaneCord.screen.frames")
-    @ObservationIgnored private let frameConsumer = ScreenFrameConsumer()
+    @ObservationIgnored private let audioQueue = DispatchQueue(label: "PaneCord.screen.audio")
+    @ObservationIgnored private var frameConsumer: ScreenFrameConsumer?
+    @ObservationIgnored private var audioConsumer: ScreenAudioConsumer?
+    @ObservationIgnored private var preparedSource: String?
     @ObservationIgnored private let preflight: @Sendable () -> Bool
     @ObservationIgnored private let requestAccess: @Sendable () -> Bool
     @ObservationIgnored private var permission = ScreenPermissionMachine()
@@ -186,52 +232,63 @@ final class ScreenCapture {
     /// Re-reads the shareable sources. Enumerating needs the permission, so a failure leaves the
     /// list as it was rather than reporting an error the panel cannot act on.
     func refreshSources() async {
-        guard state != .running, state != .requestingPermission else { return }
-        guard let loaded = try? await Self.loadContent() else { return }
+        guard preflight(), state != .running, state != .starting, state != .requestingPermission else { return }
+        let token = generation
+        guard let loaded = try? await Self.loadContent(), token == generation else { return }
         content = loaded
         sources = Self.sources(from: loaded)
         primaryDisplayID = Self.primaryDisplayID(from: loaded)
         if state == .noSource, !sources.isEmpty { state = .idle }
     }
 
-    /// Starts capture. Permission is asked at most once; a denial is reported as `denied` and the
-    /// stream is never started.
-    func start() async {
-        guard state != .running, state != .requestingPermission else { return }
+    /// Loads source metadata for the user-opened picker without creating a capture stream.
+    func loadSourcesForPicker() async -> Bool {
+        guard state != .running, state != .starting, state != .requestingPermission else { return false }
         generation += 1
         let token = generation
-        permission.adopt(preflightGranted: preflight())
-        if permission.state == .unknown {
-            guard permission.beginRequest() else { return }
-            state = .requestingPermission
-            let request = requestAccess
-            let granted = await Task.detached { request() }.value
-            guard token == generation else { return }
-            permission.resolve(granted: granted)
+        guard await authorizeAndLoad(generation: token), token == generation else { return false }
+        state = .idle
+        return true
+    }
+
+    /// Authorize capture and reserve the chosen source before Go Live is announced.
+    func prepareForSharing() async -> Bool {
+        guard state != .running, state != .starting, state != .requestingPermission else { return false }
+        generation += 1
+        let token = generation
+        guard await authorizeAndLoad(generation: token), token == generation else { return false }
+        guard let source = ScreenSourceSelection.select(from: sources, savedID: selectedID,
+                                                        primaryDisplayID: primaryDisplayID,
+                                                        allowFallback: false) else {
+            state = .failed(LocalizedString.string("voice.screen.sourceUnavailable"))
+            return false
         }
-        guard permission.canCapture else {
-            state = .denied
+        preparedSource = source.selectionKey
+        state = .idle
+        return true
+    }
+
+    /// Starts capture. A Go Live capture revalidates the reserved source after RTC negotiation.
+    func start() async {
+        guard state != .running, state != .starting, state != .requestingPermission else { return }
+        generation += 1
+        let token = generation
+        let publishing = captureSize != nil
+        let audioConsumer = publishing ? audioOutput.map(ScreenAudioConsumer.init(output:)) : nil
+        self.audioConsumer = audioConsumer
+        defer {
+            if token == generation, !isRunning { invalidateConsumers() }
+        }
+        guard await authorizeAndLoad(generation: token), token == generation else { return }
+        let source = publishing
+            ? sources.first(where: { $0.selectionKey == preparedSource })
+            : ScreenSourceSelection.select(from: sources, savedID: selectedID, primaryDisplayID: primaryDisplayID)
+        guard let source else {
+            state = publishing ? .failed(LocalizedString.string("voice.screen.sourceUnavailable")) : .noSource
             return
         }
         do {
-            let loaded = try await Self.loadContent()
-            guard token == generation else { return }
-            content = loaded
-            sources = Self.sources(from: loaded)
-            primaryDisplayID = Self.primaryDisplayID(from: loaded)
-        } catch {
-            guard token == generation else { return }
-            state = Self.isDenied(error) ? .denied : .failed("Could not read the screens on this Mac.")
-            return
-        }
-        guard let source = ScreenSourceSelection.select(from: sources,
-                                                        savedID: selectedID,
-                                                        primaryDisplayID: primaryDisplayID) else {
-            state = .noSource
-            return
-        }
-        do {
-            try await open(source)
+            try await open(source, generation: token, audioConsumer: audioConsumer)
             guard token == generation else { return }
             state = .running
         } catch {
@@ -240,10 +297,41 @@ final class ScreenCapture {
         }
     }
 
+    private func authorizeAndLoad(generation token: Int) async -> Bool {
+        permission.adopt(preflightGranted: preflight())
+        if permission.state == .unknown {
+            guard permission.beginRequest() else { return false }
+            state = .requestingPermission
+            let request = requestAccess
+            let granted = await Task.detached { request() }.value
+            permission.resolve(granted: granted)
+            guard token == generation else { return false }
+        }
+        guard permission.canCapture else {
+            state = .denied
+            return false
+        }
+        state = .starting
+        do {
+            let loaded = try await Self.loadContent()
+            guard token == generation else { return false }
+            content = loaded
+            sources = Self.sources(from: loaded)
+            primaryDisplayID = Self.primaryDisplayID(from: loaded)
+        } catch {
+            guard token == generation else { return false }
+            state = Self.isDenied(error) ? .denied : .failed("Could not read the screens on this Mac.")
+            return false
+        }
+        return true
+    }
+
     /// Stops capture and releases the stream. A permission outcome is kept, so the panel keeps
     /// explaining why the screen cannot be shared.
     func stop() {
         generation += 1
+        preparedSource = nil
+        invalidateConsumers()
         let stream = self.stream
         self.stream = nil
         output = nil
@@ -254,9 +342,14 @@ final class ScreenCapture {
     /// Chooses the source to capture. A running stream switches to it immediately; a stopped one
     /// picks it up on the next start.
     func select(_ id: String?) {
+        guard captureSize == nil, preparedSource == nil else { return }
         selectedID = id
         guard state == .running else { return }
-        Task { await restart() }
+        let selectedGeneration = generation
+        Task {
+            guard generation == selectedGeneration else { return }
+            await restart()
+        }
     }
 
     /// Reopens the stream on the current selection, falling back to the primary display when the
@@ -265,6 +358,7 @@ final class ScreenCapture {
         generation += 1
         let token = generation
         await closeStream()
+        guard generation == token else { return }
         guard let source = ScreenSourceSelection.select(from: sources,
                                                         savedID: selectedID,
                                                         primaryDisplayID: primaryDisplayID) else {
@@ -272,7 +366,7 @@ final class ScreenCapture {
             return
         }
         do {
-            try await open(source)
+            try await open(source, generation: token)
             guard token == generation else { return }
             state = .running
         } catch {
@@ -284,10 +378,15 @@ final class ScreenCapture {
     /// A stopped stream is usually the captured window closing or the display being unplugged.
     /// Re-enumerates and falls back to the primary display when the chosen source is gone.
     private func streamStopped() async {
-        guard state == .running else { return }
+        guard state == .running || (state == .starting && captureSize != nil) else { return }
         generation += 1
         let token = generation
         await closeStream()
+        guard token == generation else { return }
+        if captureSize != nil {
+            state = .failed(LocalizedString.string("voice.screen.sourceUnavailable"))
+            return
+        }
         guard let loaded = try? await Self.loadContent() else {
             guard token == generation else { return }
             state = .failed("Screen capture stopped.")
@@ -297,15 +396,14 @@ final class ScreenCapture {
         content = loaded
         sources = Self.sources(from: loaded)
         primaryDisplayID = Self.primaryDisplayID(from: loaded)
-        let stillThere = sources.contains { $0.id == selectedID }
         guard let source = ScreenSourceSelection.select(from: sources,
-                                                        savedID: stillThere ? selectedID : nil,
+                                                        savedID: selectedID,
                                                         primaryDisplayID: primaryDisplayID) else {
             state = .noSource
             return
         }
         do {
-            try await open(source)
+            try await open(source, generation: token)
             guard token == generation else { return }
             state = .running
         } catch {
@@ -316,8 +414,10 @@ final class ScreenCapture {
 
     /// Builds the stream for one source and starts it. A source that vanished between enumeration
     /// and start fails here rather than capturing something the user did not pick.
-    private func open(_ source: ScreenSource) async throws {
+    private func open(_ source: ScreenSource, generation token: Int,
+                      audioConsumer initialAudioConsumer: ScreenAudioConsumer? = nil) async throws {
         guard let content else { throw ScreenCaptureError.sourceUnavailable }
+        let audioConsumer = initialAudioConsumer?.isActive == true ? initialAudioConsumer : nil
         let filter: SCContentFilter
         switch source.kind {
         case .display:
@@ -326,7 +426,9 @@ final class ScreenCapture {
             }
             filter = SCContentFilter(display: display, excludingWindows: [])
         case .window:
-            guard let window = content.windows.first(where: { String($0.windowID) == source.id }) else {
+            guard let window = content.windows.first(where: {
+                String($0.windowID) == source.id && $0.owningApplication?.processID == source.ownerPID
+            }), audioConsumer == nil || window.owningApplication != nil else {
                 throw ScreenCaptureError.sourceUnavailable
             }
             filter = SCContentFilter(desktopIndependentWindow: window)
@@ -342,21 +444,47 @@ final class ScreenCapture {
         configuration.showsCursor = true
         configuration.pixelFormat = kCVPixelFormatType_32BGRA
         configuration.queueDepth = 3
-        let output = ScreenStreamOutput(frames: frames, consumer: frameConsumer) { [weak self] in
-            await self?.streamStopped()
+        if audioConsumer != nil {
+            configuration.capturesAudio = true
+            configuration.excludesCurrentProcessAudio = true
+            configuration.sampleRate = ScreenAudioConsumer.sampleRate
+            configuration.channelCount = ScreenAudioConsumer.channelCount
+            configuration.captureMicrophone = false
+        }
+        let consumer = ScreenFrameConsumer(handler: onFrame)
+        frameConsumer = consumer
+        let output = ScreenStreamOutput(frames: frames, consumer: consumer, audioConsumer: audioConsumer) { [weak self] in
+            guard let self, generation == token else { return }
+            await streamStopped()
         }
         let stream = SCStream(filter: filter, configuration: configuration, delegate: output)
         try stream.addStreamOutput(output, type: .screen, sampleHandlerQueue: queue)
+        if audioConsumer != nil {
+            try stream.addStreamOutput(output, type: .audio, sampleHandlerQueue: audioQueue)
+        }
         try await stream.startCapture()
+        guard generation == token else {
+            consumer.invalidate()
+            try? await stream.stopCapture()
+            return
+        }
         self.output = output
         self.stream = stream
     }
 
     private func closeStream() async {
+        invalidateConsumers()
         guard let stream else { return }
         self.stream = nil
         output = nil
         try? await stream.stopCapture()
+    }
+
+    private func invalidateConsumers() {
+        audioConsumer?.invalidate()
+        audioConsumer = nil
+        frameConsumer?.invalidate()
+        frameConsumer = nil
     }
 
     /// The preview is a thumbnail, so the stream is capped rather than captured at full display
@@ -401,7 +529,8 @@ final class ScreenCapture {
             case let (nil, title?): name = title
             default: return nil
             }
-            return ScreenSource(id: String(window.windowID), name: name, kind: .window)
+            return ScreenSource(id: String(window.windowID), name: name, kind: .window,
+                                ownerPID: window.owningApplication?.processID)
         }
         return displays + windows
     }

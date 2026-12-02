@@ -13,7 +13,12 @@ fn rt() -> &'static tokio::runtime::Runtime {
 
 uniffi::setup_scaffolding!();
 
+mod account_profile;
+mod attachment_upload;
+pub use attachment_upload::{AttachmentTransfer, AttachmentUploadObserver, UploadBodyProgress};
 mod connections;
+mod gif_favorites;
+mod gif_search;
 mod guild_preview;
 mod messages;
 mod voice;
@@ -21,6 +26,8 @@ mod voice_regions;
 pub use voice::{VoicePcmFrame, VoiceSnapshot, VoiceVideoState};
 mod emoji_frecency;
 mod forum_actions;
+mod forum_activity;
+pub use forum_activity::ForumPostActivity;
 mod guild_folders;
 mod guild_notifications;
 mod guild_settings;
@@ -28,6 +35,7 @@ mod interactions;
 mod invites;
 mod poll_actions;
 mod poll_refresh;
+mod presence;
 mod privacy_settings;
 mod prune;
 mod screening;
@@ -55,6 +63,8 @@ pub struct HttpRequest {
     pub headers: Vec<HttpHeader>,
     pub body: Option<Vec<u8>>,
     pub timeout_ms: Option<u32>,
+    #[uniffi(default = None)]
+    pub upload_progress: Option<Arc<UploadBodyProgress>>,
 }
 #[derive(uniffi::Record)]
 pub struct HttpResponse {
@@ -344,6 +354,7 @@ pub struct NotificationView {
     pub content: String,
     pub mentions_me: bool,
     pub is_dm: bool,
+    pub desktop_eligible: bool,
 }
 
 /// One emoji burst somebody sent into a voice channel. A burst is drawn once and never
@@ -429,6 +440,9 @@ pub enum Change {
         reason: String,
     },
     AuthInvalid,
+    ForumPostActivity {
+        activity: ForumPostActivity,
+    },
 }
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct ChangeBatch {
@@ -574,22 +588,37 @@ impl pc_transport::Http for ForeignHttp {
         &self,
         req: pc_transport::HttpRequest,
     ) -> Result<pc_transport::HttpResponse, pc_transport::TransportError> {
-        let r = self
-            .0
-            .send(HttpRequest {
-                method: req.method,
-                url: req.url,
-                headers: req.headers.into_iter().map(Into::into).collect(),
-                body: req.body,
-                timeout_ms: req.timeout_ms,
-            })
-            .await
-            .map_err(pc_transport::TransportError::from)?;
-        Ok(pc_transport::HttpResponse {
+        Ok(self.0.send(req.into()).await?.into())
+    }
+    async fn send_upload(
+        &self,
+        req: pc_transport::HttpRequest,
+        progress: pc_transport::BodyProgress,
+    ) -> Result<pc_transport::HttpResponse, pc_transport::TransportError> {
+        let mut req: HttpRequest = req.into();
+        req.upload_progress = Some(Arc::new(UploadBodyProgress(progress)));
+        Ok(self.0.send(req).await?.into())
+    }
+}
+impl From<pc_transport::HttpRequest> for HttpRequest {
+    fn from(req: pc_transport::HttpRequest) -> Self {
+        Self {
+            method: req.method,
+            url: req.url,
+            headers: req.headers.into_iter().map(Into::into).collect(),
+            body: req.body,
+            timeout_ms: req.timeout_ms,
+            upload_progress: None,
+        }
+    }
+}
+impl From<HttpResponse> for pc_transport::HttpResponse {
+    fn from(r: HttpResponse) -> Self {
+        Self {
             status: r.status,
             headers: r.headers.into_iter().map(Into::into).collect(),
             body: r.body,
-        })
+        }
     }
 }
 #[async_trait::async_trait]
@@ -665,7 +694,7 @@ struct SessionTask {
     stop: tokio::sync::watch::Sender<bool>,
     task: tokio::task::JoinHandle<()>,
     voice_commands: tokio::sync::mpsc::Sender<Vec<pc_gateway::VoiceCommand>>,
-    presence_commands: tokio::sync::watch::Sender<Option<pc_gateway::PresenceCommand>>,
+    presence_commands: Arc<presence::SessionPresence>,
     member_requests: tokio::sync::watch::Sender<Option<pc_gateway::MemberRequest>>,
 }
 impl Drop for PaneClient {
@@ -1007,25 +1036,44 @@ fn project_fetched_member(guild: u64, value: pc_http::GuildMember) -> Option<Mem
         flags: value.flags,
     })
 }
-fn project_profile(value: pc_http::UserProfileResponse) -> UserProfileView {
+fn project_profile(
+    value: pc_http::UserProfileResponse,
+    requested_guild: Option<u64>,
+) -> UserProfileView {
     let user_id = value.user.id.0;
     let profile_effect_sku = value.profile_effect_sku();
     let profile_frame_sku = value.profile_frame_sku();
     let details = value.user_profile.unwrap_or_default();
-    let guild_member = value.guild_member.unwrap_or_default();
-    let guild_id = value.guild.as_ref().map(|g| g.id.0);
+    let guild_id = requested_guild.filter(|_| {
+        value.guild_member.is_some()
+            || value.guild_member_profile.is_some()
+            || value.guild.is_some()
+    });
+    let guild_member = value
+        .guild_member
+        .filter(|_| guild_id.is_some())
+        .unwrap_or_default();
+    let guild_details = value
+        .guild_member_profile
+        .filter(|_| guild_id.is_some())
+        .map(|m| m.details)
+        .unwrap_or_default();
+    let server_banner = guild_details.banner.as_deref().or(guild_member.banner.as_deref())
+        .filter(|hash| asset_hash(hash)).zip(guild_id).map(|(hash, guild)| {
+            format!("https://cdn.discordapp.com/guilds/{guild}/users/{user_id}/banners/{hash}.webp?size=600")
+        });
     UserProfileView {
         user: value.user.into(),
         bio: details.bio,
-        pronouns: details.pronouns,
-        accent_color: details.accent_color,
-        banner_url: details
+        pronouns: guild_details.pronouns.filter(|s| !s.trim().is_empty()).or(details.pronouns),
+        accent_color: guild_details.accent_color.or(details.accent_color),
+        banner_url: server_banner.or_else(|| details
             .banner
             .as_deref()
             .filter(|hash| asset_hash(hash))
             .map(|hash| {
                 format!("https://cdn.discordapp.com/banners/{user_id}/{hash}.webp?size=600")
-            }),
+            })),
         guild_id,
         guild_name: value.guild.as_ref().map(|g| g.name.clone()),
         guild_nick: guild_member.nick,
@@ -1040,7 +1088,7 @@ fn project_profile(value: pc_http::UserProfileResponse) -> UserProfileView {
                     )
                 })
             }),
-        guild_bio: guild_member.bio,
+        guild_bio: guild_details.bio.or(guild_member.bio),
         guild_role_ids: guild_member.roles.into_iter().map(|id| id.0).collect(),
         mutual_guilds: value
             .mutual_guilds
@@ -1074,12 +1122,26 @@ fn project_profile(value: pc_http::UserProfileResponse) -> UserProfileView {
             .collect(),
     }
 }
-/// Minimal private-channel payload for the account projection. Only positive
+fn group_dm_icon_url(id: u64, hash: Option<&str>) -> Option<String> {
+    let hash = hash.filter(|hash| asset_hash(hash))?;
+    (id != 0).then(|| format!("https://cdn.discordapp.com/channel-icons/{id}/{hash}.png"))
+}
+/// Minimal private-channel payload for the account projection. Only supplied
 /// fields are included so previously known recipient profiles survive.
 fn private_channel_payload(channel: &pc_model::Channel) -> serde_json::Value {
     let mut payload = serde_json::json!({"id": channel.id.0, "type": u8::from(channel.kind)});
     if let Some(name) = &channel.name {
         payload["name"] = serde_json::json!(name);
+    }
+    if channel.kind == pc_model::ChannelType::Dm
+        && let Some(pending) = channel.is_message_request
+    {
+        payload["is_message_request"] = serde_json::json!(pending);
+    }
+    if channel.kind == pc_model::ChannelType::GroupDm
+        && let Some(icon) = &channel.icon
+    {
+        payload["icon"] = serde_json::json!(icon);
     }
     if !channel.recipients.is_empty() {
         payload["recipients"] = serde_json::Value::Array(
@@ -1106,6 +1168,28 @@ fn private_channel_payload(channel: &pc_model::Channel) -> serde_json::Value {
         );
     }
     payload
+}
+
+fn private_channel_response(
+    mut channel: pc_model::Channel,
+    account: &pc_account::AccountState,
+) -> AccountChannel {
+    match channel.kind {
+        pc_model::ChannelType::Dm if channel.is_message_request.is_none() => {
+            channel.is_message_request = account
+                .private_channel(&channel.id.0.to_string())
+                .filter(|known| known.kind == Some(1))
+                .map(|known| known.is_message_request);
+        }
+        pc_model::ChannelType::GroupDm if channel.icon.is_none() => {
+            channel.icon = account
+                .private_channel(&channel.id.0.to_string())
+                .filter(|known| known.kind == Some(3))
+                .and_then(|known| known.icon);
+        }
+        _ => {}
+    }
+    channel.into()
 }
 #[derive(Clone, uniffi::Enum)]
 // A slot is either a full member projection or a group header; boxing the member would
@@ -1354,6 +1438,7 @@ impl PaneClient {
         )));
         let (stop, receiver) = tokio::sync::watch::channel(false);
         let selection = self.selection.subscribe();
+        let forum_selection = selection.clone();
         let wake = self.wake.subscribe();
         let ws = self.ws.clone();
         let hub = self.hub.clone();
@@ -1367,7 +1452,9 @@ impl PaneClient {
         let session_rest = self.rest.lock().unwrap().clone().unwrap();
         let mut settings_stop = receiver.clone();
         let (voice_commands, voice_receiver) = tokio::sync::mpsc::channel(16);
-        let (presence_commands, presence_receiver) = pc_gateway::presence_commands();
+        let (presence_sender, presence_receiver) = pc_gateway::presence_commands();
+        let presence_commands = presence::SessionPresence::new(presence_sender);
+        let gateway_presence = presence_commands.clone();
         let (member_requests, member_receiver) = pc_gateway::member_requests();
         let voice = self.voice.clone();
         let gateway_ready = self.gateway_ready.clone();
@@ -1404,7 +1491,8 @@ impl PaneClient {
                     Some((epoch, settings)) = settings_rx.recv() => {
                         // Apply on the projection owner, serially with READY and dispatches.
                         if navigation.snapshot().epoch == epoch {
-                            let _ = account.apply_dispatch("USER_SETTINGS_PROTO_UPDATE", serde_json::json!({"settings":settings}));
+                            let _ = account.apply_dispatch("USER_SETTINGS_PROTO_UPDATE", serde_json::json!({"settings":settings,"partial":false}));
+                            gateway_presence.settings(&account, false, false);
                             hub.push(pc_store::Change::AccountInvalidated);
                         }
                         continue;
@@ -1456,6 +1544,7 @@ impl PaneClient {
                         {
                             Ok(Ok(_)) => {
                                 projection_valid = true;
+                                gateway_presence.settings(&account, false, false);
                                 if let Some(cache) = &ready_cache {
                                     if let Ok(json) = serde_json::to_string(&ready_json) {
                                         let _ = cache.put_snapshot("account", &json);
@@ -1495,7 +1584,7 @@ impl PaneClient {
                                 .and_then(serde_json::Value::as_str)
                                 .is_some_and(|id| account.has_private_channel(id));
                             if let Some(event) =
-                                notification_event(kind, &payload.d, navigation.user_id(), is_dm)
+                                notification_event(&account, kind, &payload.d, navigation.user_id(), is_dm)
                             {
                                 hub.push(pc_store::Change::Notification { event });
                             }
@@ -1505,7 +1594,13 @@ impl PaneClient {
                             }
                             let changed_guild = channel_change_guild(&account, kind, &payload.d);
                             let narrow = account_delta(&account, kind, &payload.d);
+                            // Sparse thread updates/deletes and unarchives depend on prior state.
+                            let selected = *forum_selection.borrow();
+                            let forum_activity = forum_activity::from_dispatch(&account, selected, kind, &payload.d);
                             let applied = account.apply_dispatch(kind, payload.d.clone()).is_ok();
+                            if applied && matches!(kind, "USER_SETTINGS_UPDATE" | "USER_SETTINGS_PROTO_UPDATE") {
+                                gateway_presence.settings(&account, payload.d.get("status").is_some(), payload.d.get("custom_status").is_some());
+                            }
                             let represented = applied && narrow_account.load(std::sync::atomic::Ordering::Relaxed)
                                 && narrow_event_fully_represented(kind, &narrow);
                             if applied {
@@ -1513,6 +1608,12 @@ impl PaneClient {
                                     hub.push(pc_store::Change::ChannelsChanged { guild });
                                 }
                                 for change in narrow { hub.push(change); }
+                                if let Some(activity) = forum_activity {
+                                    let selection = forum_selection.borrow();
+                                    if *selection == selected {
+                                        hub.push(pc_store::Change::ForumPostActivity { activity });
+                                    }
+                                }
                             }
                             if matches!(kind, "GUILD_EMOJIS_UPDATE" | "GUILD_STICKERS_UPDATE")
                                 && let Some(guild) = payload
@@ -1701,12 +1802,19 @@ impl PaneClient {
     /// Participants of one voice channel, ordered by user id. A guild of zero means a
     /// direct-message call, whose participants carry no guild.
     pub fn voice_states(&self, guild: u64, channel: u64) -> Vec<VoiceStateView> {
+        let microphones = self.voice.microphone_states(guild, channel);
         let guild = (guild != 0).then(|| guild.to_string());
         self.account
             .voice_states(&channel.to_string())
             .iter()
             .filter(|state| state.guild_id == guild)
             .filter_map(project_voice_state)
+            .map(|mut participant| {
+                if let Some(speaking) = microphones.get(&participant.user_id) {
+                    participant.speaking = *speaking;
+                }
+                participant
+            })
             .collect()
     }
     /// Live screen shares in one voice channel. A private call does not set `self_stream` on
@@ -2009,6 +2117,13 @@ impl PaneClient {
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
         let account = self.account.clone();
+        let presence = self
+            .lifecycle
+            .lock()
+            .unwrap()
+            .session
+            .as_ref()
+            .map(|s| s.presence_commands.clone());
         rt().spawn(async move {
             let patch = user_settings_patch(patch);
             let body = patch.body().map_err(|error| rest_error(error, &changes))?;
@@ -2016,7 +2131,12 @@ impl PaneClient {
                 .await
                 .map_err(|error| rest_error(error, &changes))?;
             // A projection miss must not fail the write.
+            let has_status = body.get("status").is_some();
+            let has_custom = body.get("custom_status").is_some();
             let _ = account.apply_dispatch("USER_SETTINGS_UPDATE", body);
+            if let Some(presence) = presence {
+                presence.settings(&account, has_status, has_custom);
+            }
             changes.push(pc_store::Change::AccountInvalidated);
             Ok(())
         })
@@ -2080,19 +2200,16 @@ impl PaneClient {
         .map_err(|_| CoreError::Cancelled)?
     }
     /// Every application the client can launch as an embedded activity.
-    pub async fn detectable_applications(
+    pub async fn embedded_applications(
         &self,
-    ) -> Result<Vec<DetectableApplicationView>, CoreError> {
+        guild: Option<u64>,
+    ) -> Result<Vec<EmbeddedApplicationView>, CoreError> {
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
         rt().spawn(async move {
-            rest.detectable_applications()
+            rest.embedded_applications(guild)
                 .await
-                .map(|apps| {
-                    apps.into_iter()
-                        .map(project_detectable_application)
-                        .collect()
-                })
+                .map(|apps| apps.into_iter().map(project_embedded_application).collect())
                 .map_err(|error| rest_error(error, &changes))
         })
         .await
@@ -2299,51 +2416,26 @@ impl PaneClient {
         if lifecycle.closed || self.navigation.snapshot().epoch != epoch {
             return Err(CoreError::Cancelled);
         }
-        // The typed HTTP model cannot distinguish absent optional fields from null.
-        // Project only positive information, preserving previously known recipient profiles.
-        let mut payload = serde_json::json!({"id": channel.id, "type": 1});
-        if let Some(name) = &channel.name {
-            payload["name"] = serde_json::json!(name);
-        }
-        if !channel.recipients.is_empty() {
-            payload["recipients"] = serde_json::Value::Array(
-                channel
-                    .recipients
-                    .iter()
-                    .map(|user| {
-                        let mut value = serde_json::json!({"id": user.id});
-                        if !user.username.is_empty() {
-                            value["username"] = serde_json::json!(user.username);
-                        }
-                        if let Some(name) = &user.global_name {
-                            value["global_name"] = serde_json::json!(name);
-                        }
-                        if let Some(avatar) = &user.avatar {
-                            value["avatar"] = serde_json::json!(avatar);
-                        }
-                        if user.bot {
-                            value["bot"] = serde_json::json!(true);
-                        }
-                        value
-                    })
-                    .collect(),
-            );
-        }
         self.account
-            .apply_dispatch("CHANNEL_CREATE", payload)
+            .apply_dispatch("CHANNEL_CREATE", private_channel_payload(&channel))
             .map_err(|_| CoreError::InvalidState {
                 message: "Invalid conversation response".into(),
             })?;
         self.hub.push(pc_store::Change::PrivateChannelsChanged);
-        Ok(channel.into())
+        Ok(private_channel_response(channel, &self.account))
     }
     pub async fn private_channels(&self) -> Result<Vec<AccountChannel>, CoreError> {
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
+        let account = self.account.clone();
         rt().spawn(async move {
             rest.private_channels()
                 .await
-                .map(|v| v.into_iter().map(Into::into).collect())
+                .map(|v| {
+                    v.into_iter()
+                        .map(|channel| private_channel_response(channel, &account))
+                        .collect()
+                })
                 .map_err(|error| rest_error(error, &changes))
         })
         .await
@@ -2832,7 +2924,7 @@ impl PaneClient {
         rt().spawn(async move {
             rest.user_profile(user, guild)
                 .await
-                .map(project_profile)
+                .map(|value| project_profile(value, guild))
                 .map_err(|error| rest_error(error, &changes))
         })
         .await
@@ -2932,6 +3024,7 @@ impl PaneClient {
                 message: "No group conversation change was supplied".into(),
             });
         }
+        let is_setting_icon = icon.as_ref().is_some_and(Option::is_some);
         let epoch = self.navigation.snapshot().epoch;
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
@@ -2948,13 +3041,22 @@ impl PaneClient {
         if lifecycle.closed || self.navigation.snapshot().epoch != epoch {
             return Err(CoreError::Cancelled);
         }
+        if is_setting_icon && group_dm_icon_url(channel.id.0, channel.icon.as_deref()).is_none() {
+            return Err(CoreError::InvalidState {
+                message: "Discord did not confirm the group icon change".into(),
+            });
+        }
+        let mut payload = private_channel_payload(&channel);
+        if clear_icon && channel.icon.is_none() {
+            payload["icon"] = serde_json::Value::Null;
+        }
         self.account
-            .apply_dispatch("CHANNEL_UPDATE", private_channel_payload(&channel))
+            .apply_dispatch("CHANNEL_UPDATE", payload)
             .map_err(|_| CoreError::InvalidState {
                 message: "Invalid conversation response".into(),
             })?;
         self.hub.push(pc_store::Change::PrivateChannelsChanged);
-        Ok(channel.into())
+        Ok(private_channel_response(channel, &self.account))
     }
     /// Add one recipient to a group conversation.
     pub async fn add_group_recipient(&self, channel: u64, user: u64) -> Result<(), CoreError> {
@@ -3024,6 +3126,48 @@ impl PaneClient {
             serde_json::json!({"id": channel.to_string()}),
         );
         self.hub.push(pc_store::Change::PrivateChannelsChanged);
+        Ok(())
+    }
+    /// Accept a currently pending one-to-one message request for the active account.
+    pub async fn accept_message_request(&self, channel: u64) -> Result<(), CoreError> {
+        let id = channel.to_string();
+        let (epoch, rest) = {
+            let _barrier = self.projection_barrier.lock().unwrap();
+            let lifecycle = self.lifecycle.lock().unwrap();
+            if lifecycle.closed {
+                return Err(CoreError::Cancelled);
+            }
+            let navigation = self.navigation.snapshot();
+            let rest = self.rest_client()?;
+            if channel == 0
+                || navigation.user_id.is_none_or(|user| user == 0)
+                || !self
+                    .account
+                    .private_channel(&id)
+                    .is_some_and(|channel| channel.kind == Some(1) && channel.is_message_request)
+            {
+                return Err(CoreError::InvalidState {
+                    message: "No pending message request for this conversation".into(),
+                });
+            }
+            (navigation.epoch, rest)
+        };
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.accept_message_request(channel)
+                .await
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)??;
+        let _barrier = self.projection_barrier.lock().unwrap();
+        let lifecycle = self.lifecycle.lock().unwrap();
+        if lifecycle.closed || self.navigation.snapshot().epoch != epoch {
+            return Err(CoreError::Cancelled);
+        }
+        if self.account.clear_message_request(&id) {
+            self.hub.push(pc_store::Change::PrivateChannelsChanged);
+        }
         Ok(())
     }
     /// Fetch one guild member with the user object.
@@ -4289,6 +4433,19 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    pub async fn editable_badges(&self) -> Result<Vec<UserBadgeView>, CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.editable_badges()
+                .await
+                .map(|badges| badges.into_iter().map(project_user_badge).collect())
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+
     /// Ring the other side of a direct-message call. `recipient` names one member of a group
     /// conversation; `None` rings everyone in it.
     pub async fn ring_call(&self, channel: u64, recipient: Option<u64>) -> Result<(), CoreError> {
@@ -4545,6 +4702,10 @@ impl PaneClient {
             })
             .await
             .map_err(|_| CoreError::Cancelled)??;
+        let channel = pc_model::Channel {
+            nsfw: channel.nsfw.or(nsfw),
+            ..channel
+        };
         let guild = channel.guild_id.map(|id| id.0);
         let _barrier = self.projection_barrier.lock().unwrap();
         let lifecycle = self.lifecycle.lock().unwrap();
@@ -5067,32 +5228,10 @@ impl PaneClient {
         silent: bool,
         tts: bool,
     ) -> Result<MessageView, CoreError> {
-        let rest = self.rest_client()?;
-        let changes = self.hub.clone();
-        let navigation = self.navigation.clone();
-        let account = self.account.clone();
-        rt().spawn(async move {
-            let files = files
-                .into_iter()
-                .map(|file| pc_http::UploadAttachment {
-                    filename: file.filename,
-                    bytes: file.bytes,
-                })
-                .collect();
-            let message = rest
-                .send_message_with_attachments(
-                    channel, content, nonce, reply_to, files, silent, tts,
-                )
-                .await
-                .map_err(|error| rest_error(error, &changes))?;
-            Ok(Projector {
-                navigation: &navigation,
-                account: &account,
-            }
-            .project(&message))
-        })
+        self.send_attachment_batch(
+            channel, content, nonce, reply_to, files, silent, tts, false, None,
+        )
         .await
-        .map_err(|_| CoreError::Cancelled)?
     }
     /// Send attachments through the staged upload: ask Discord where to put each file, PUT
     /// the bytes to that address, then send the message that names the stored files. This is
@@ -5108,47 +5247,10 @@ impl PaneClient {
         silent: bool,
         tts: bool,
     ) -> Result<MessageView, CoreError> {
-        let rest = self.rest_client()?;
-        let changes = self.hub.clone();
-        let navigation = self.navigation.clone();
-        let account = self.account.clone();
-        rt().spawn(async move {
-            let files: Vec<pc_http::UploadAttachment> = files
-                .into_iter()
-                .map(|file| pc_http::UploadAttachment {
-                    filename: file.filename,
-                    bytes: file.bytes,
-                })
-                .collect();
-            let staged = rest
-                .stage_attachments(channel, &files)
-                .await
-                .map_err(|error| rest_error(error, &changes))?;
-            let mut uploaded = Vec::with_capacity(staged.len());
-            for (staged, file) in staged.iter().zip(files.iter()) {
-                rest.upload_staged(staged, &file.bytes)
-                    .await
-                    .map_err(|error| rest_error(error, &changes))?;
-                uploaded.push(pc_http::upload::UploadedAttachment {
-                    id: staged.id,
-                    filename: file.filename.clone(),
-                    uploaded_filename: staged.upload_filename.clone(),
-                });
-            }
-            let message = rest
-                .send_message_with_uploaded_attachments(
-                    channel, content, nonce, reply_to, &uploaded, silent, tts,
-                )
-                .await
-                .map_err(|error| rest_error(error, &changes))?;
-            Ok(Projector {
-                navigation: &navigation,
-                account: &account,
-            }
-            .project(&message))
-        })
+        self.send_attachment_batch(
+            channel, content, nonce, reply_to, files, silent, tts, true, None,
+        )
         .await
-        .map_err(|_| CoreError::Cancelled)?
     }
     pub async fn edit_chat_message(
         &self,
@@ -5356,33 +5458,27 @@ impl PaneClient {
                 message: "invalid presence status".into(),
             });
         }
-        let activities = match custom_status {
+        let custom = match custom_status {
             Some(text) => {
                 let text = text.trim();
                 if text.is_empty() {
-                    Vec::new()
+                    None
                 } else {
                     if text.chars().count() > 128 || text.chars().any(char::is_control) {
                         return Err(CoreError::InvalidState {
                             message: "custom status must be 1–128 printable characters".into(),
                         });
                     }
-                    vec![serde_json::json!({"type":4,"state":text,"name":"Custom Status"})]
+                    Some(serde_json::json!({"type":4,"state":text,"name":"Custom Status"}))
                 }
             }
-            None => Vec::new(),
+            None => None,
         };
         let lifecycle = self.lifecycle.lock().unwrap();
         let session = lifecycle.session.as_ref().ok_or(CoreError::InvalidState {
             message: "Not connected".into(),
         })?;
-        session
-            .presence_commands
-            .send_replace(Some(pc_gateway::PresenceCommand {
-                status,
-                activities,
-                afk: false,
-            }));
+        session.presence_commands.manual(status, custom);
         Ok(())
     }
     pub fn system_event(&self, event: SystemEvent) {
@@ -6070,7 +6166,7 @@ fn project_authorized_application(
 
 /// One application the client can launch as an embedded activity.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
-pub struct DetectableApplicationView {
+pub struct EmbeddedApplicationView {
     pub id: u64,
     pub name: String,
     /// The icon hash, not a URL.
@@ -6088,10 +6184,8 @@ pub struct ActivityInviteView {
     pub application_id: Option<u64>,
 }
 
-fn project_detectable_application(
-    value: pc_http::DetectableApplication,
-) -> DetectableApplicationView {
-    DetectableApplicationView {
+fn project_embedded_application(value: pc_http::EmbeddedApplication) -> EmbeddedApplicationView {
+    EmbeddedApplicationView {
         id: value.id.0,
         name: value.name,
         icon: value.icon,
@@ -7291,7 +7385,64 @@ fn account_delta(
     changes
 }
 
+fn notification_mute_active(
+    muted: Option<bool>,
+    window: Option<&pc_account::ChannelMuteConfig>,
+) -> bool {
+    if muted != Some(true) {
+        return false;
+    }
+    window
+        .and_then(|w| w.end_time.as_deref())
+        .and_then(|end| {
+            time::OffsetDateTime::parse(end, &time::format_description::well_known::Rfc3339).ok()
+        })
+        .is_none_or(|end| end > time::OffsetDateTime::now_utc())
+}
+
+fn guild_allows_desktop_notification(
+    context: &pc_account::GuildNotificationContext<'_>,
+    personal: bool,
+    broadcast: bool,
+    role: bool,
+) -> bool {
+    use pc_account::NotificationLevel;
+    let Some(settings) = context.guild else {
+        return true;
+    };
+    let overrides = [context.channel, context.category].into_iter().flatten();
+    if overrides
+        .clone()
+        .any(|c| notification_mute_active(c.muted, c.mute_config.as_ref()))
+    {
+        return false;
+    }
+    let broadcast_ping = broadcast
+        && settings.suppress_everyone != Some(true)
+        && !overrides.clone().any(|c| c.suppress_everyone == Some(true));
+    let role_ping = role
+        && settings.suppress_roles != Some(true)
+        && !overrides.clone().any(|c| c.suppress_roles == Some(true));
+    if notification_mute_active(settings.muted, settings.mute_config.as_ref()) && !broadcast_ping {
+        return false;
+    }
+    let ping = personal || broadcast_ping || role_ping;
+    if (broadcast || role) && !ping {
+        return false;
+    }
+    let level = overrides
+        .filter_map(|c| c.message_notifications)
+        .find(|level| *level != NotificationLevel::Inherit)
+        .or(settings.message_notifications);
+    match level {
+        Some(NotificationLevel::Nothing) => false,
+        Some(NotificationLevel::Mentions) => ping,
+        _ => true,
+    }
+}
+
 fn notification_event(
+    account: &pc_account::AccountState,
     kind: &str,
     data: &serde_json::Value,
     own: Option<u64>,
@@ -7319,14 +7470,44 @@ fn notification_event(
         .filter(|c| !c.is_control())
         .take(80)
         .collect();
-    let mentions_me = data
+    let broadcast = data
         .get("mention_everyone")
         .and_then(serde_json::Value::as_bool)
-        == Some(true)
-        || data
-            .get("mentions")
+        == Some(true);
+    let personal = own.is_some_and(|me| {
+        data.get("mentions")
             .and_then(serde_json::Value::as_array)
-            .is_some_and(|users| users.iter().any(|user| id(user, "id") == own));
+            .is_some_and(|users| users.iter().any(|user| id(user, "id") == Some(me)))
+    });
+    let guild = id(data, "guild_id");
+    let (role, desktop_eligible) = if let Some(guild) = guild.filter(|_| !is_dm) {
+        let mentioned_roles = data
+            .get("mention_roles")
+            .and_then(serde_json::Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let recipient = own
+            .filter(|_| !mentioned_roles.is_empty())
+            .map(|id| id.to_string());
+        account.with_guild_notifications(
+            &guild.to_string(),
+            &channel.to_string(),
+            recipient.as_deref(),
+            |context| {
+                let role = context.mentions_recipient_role(
+                    mentioned_roles
+                        .iter()
+                        .filter_map(|value| value.as_str()?.parse().ok()),
+                );
+                (
+                    role,
+                    guild_allows_desktop_notification(&context, personal, broadcast, role),
+                )
+            },
+        )
+    } else {
+        (false, true)
+    };
     let content: String = pc_markdown::parse(
         data.get("content")
             .and_then(serde_json::Value::as_str)
@@ -7341,11 +7522,12 @@ fn notification_event(
     Some(pc_store::Notification {
         channel,
         message,
-        guild: id(data, "guild_id"),
+        guild,
         author: author_id,
         author_name,
         content,
-        mentions_me,
+        mentions_me: personal || broadcast || role,
+        desktop_eligible,
         is_dm,
     })
 }
@@ -7653,6 +7835,7 @@ impl From<pc_http::ArchivedThreadsPage> for ArchivedThreadPageView {
 pub struct AccountChannel {
     pub thread_archived: Option<bool>,
     pub last_message_id: Option<u64>,
+    pub message_count: Option<u32>,
     pub id: u64,
     pub guild_id: Option<u64>,
     pub name: String,
@@ -7660,6 +7843,7 @@ pub struct AccountChannel {
     pub parent_id: Option<u64>,
     pub position: i32,
     pub topic: Option<String>,
+    pub nsfw: Option<bool>,
     /// Per-user send cooldown in seconds. Zero means slowmode is off.
     pub slowmode: u32,
     pub recipients: Vec<AccountUser>,
@@ -7670,12 +7854,19 @@ pub struct AccountChannel {
     pub rtc_region: Option<String>,
     /// Whether the signed-in account is a member of this thread.
     pub is_thread_member: bool,
+    /// A one-to-one DM waiting for current-account consent.
+    #[uniffi(default = false)]
+    pub is_message_request: bool,
+    /// The group's custom icon, when one is set.
+    #[uniffi(default = None)]
+    pub icon_url: Option<String>,
 }
 impl From<pc_model::Channel> for AccountChannel {
     fn from(v: pc_model::Channel) -> Self {
         Self {
             thread_archived: v.thread_metadata.and_then(|m| m.archived),
-            last_message_id: None,
+            last_message_id: v.last_message_id.map(|id| id.0),
+            message_count: v.message_count,
             id: v.id.0,
             guild_id: v.guild_id.map(|v| v.0),
             name: v.name.unwrap_or_default(),
@@ -7683,11 +7874,20 @@ impl From<pc_model::Channel> for AccountChannel {
             parent_id: v.parent_id.map(|v| v.0),
             position: v.position,
             topic: v.topic,
+            nsfw: v.nsfw,
             slowmode: v.rate_limit_per_user,
             recipients: v.recipients.into_iter().map(Into::into).collect(),
             applied_tags: v.applied_tags.into_iter().map(|t| t.0).collect(),
             rtc_region: v.rtc_region,
             is_thread_member: v.member.is_some(),
+            is_message_request: v.guild_id.is_none()
+                && v.kind == pc_model::ChannelType::Dm
+                && v.is_message_request == Some(true),
+            icon_url: if v.guild_id.is_none() && v.kind == pc_model::ChannelType::GroupDm {
+                group_dm_icon_url(v.id.0, v.icon.as_deref())
+            } else {
+                None
+            },
         }
     }
 }
@@ -7935,16 +8135,19 @@ fn project_account(snapshot: &pc_account::AccountSnapshot) -> AccountProjection 
         .private_channels
         .iter()
         .filter_map(|c| {
+            let id = c.id.parse().ok()?;
             Some(AccountChannel {
                 thread_archived: None,
                 last_message_id: c.last_message_id.as_ref().and_then(|id| id.parse().ok()),
-                id: c.id.parse().ok()?,
+                message_count: None,
+                id,
                 guild_id: None,
                 name: c.name.clone().unwrap_or_default(),
                 kind: c.kind.unwrap_or(1) as u8,
                 parent_id: None,
                 position: 0,
                 topic: None,
+                nsfw: None,
                 slowmode: 0,
                 recipients: c
                     .recipient_ids
@@ -7954,6 +8157,12 @@ fn project_account(snapshot: &pc_account::AccountSnapshot) -> AccountProjection 
                 applied_tags: Vec::new(),
                 rtc_region: None,
                 is_thread_member: false,
+                is_message_request: c.kind == Some(1) && c.is_message_request,
+                icon_url: if c.kind == Some(3) {
+                    group_dm_icon_url(id, c.icon.as_deref())
+                } else {
+                    None
+                },
             })
         })
         .collect();
@@ -8070,6 +8279,39 @@ mod tests {
         assert_eq!(absent.slop, None);
     }
     #[test]
+    fn guild_profile_artwork_uses_the_requested_server_without_a_guild_object() {
+        let wire: pc_http::UserProfileResponse = serde_json::from_value(serde_json::json!({
+            "user":{"id":"2","username":"two"},
+            "user_profile":{"bio":"global","banner":"global_hash","pronouns":"global pronouns"},
+            "guild_member":{"avatar":"server_avatar"},
+            "guild_member_profile":{"guild_id":"5","bio":"server","banner":"server_hash","pronouns":"server pronouns"}
+        })).unwrap();
+        let global = project_profile(wire.clone(), None);
+        assert!(
+            global
+                .banner_url
+                .unwrap()
+                .contains("/banners/2/global_hash.webp")
+        );
+        assert!(global.guild_avatar_url.is_none());
+        let server = project_profile(wire, Some(5));
+        assert!(
+            server
+                .banner_url
+                .unwrap()
+                .contains("/guilds/5/users/2/banners/server_hash.webp")
+        );
+        assert!(
+            server
+                .guild_avatar_url
+                .unwrap()
+                .contains("/guilds/5/users/2/avatars/server_avatar.webp")
+        );
+        assert_eq!(server.guild_bio.as_deref(), Some("server"));
+        assert_eq!(server.pronouns.as_deref(), Some("server pronouns"));
+    }
+
+    #[test]
     fn invite_profile_and_member_projections_keep_optional_data_explicit() {
         let user = |id: u64, name: &str| pc_model::User {
             id: pc_model::Snowflake(id),
@@ -8111,55 +8353,59 @@ mod tests {
         );
         assert_eq!(invite.inviter.as_ref().unwrap().id, 7);
         assert_eq!(invite.presence_count, None);
-        let profile = project_profile(pc_http::UserProfileResponse {
-            user: user(2, "two"),
-            user_profile: Some(pc_http::UserProfileDetails {
-                bio: Some("bio".into()),
-                pronouns: Some("they/them".into()),
-                accent_color: Some(0x123456),
-                banner: Some("banner_hash".into()),
-                theme_colors: None,
-            }),
-            guild_member: Some(pc_http::ProfileGuildMember {
-                nick: Some("nick".into()),
-                avatar: Some("guild_hash".into()),
-                banner: None,
-                bio: Some("server bio".into()),
-                roles: vec![pc_model::Snowflake(7)],
-                joined_at: None,
-            }),
-            guild: Some(pc_http::InviteGuild {
-                id: pc_model::Snowflake(5),
-                name: "Server".into(),
-                icon: None,
-                description: None,
-            }),
-            mutual_guilds: Some(vec![pc_http::MutualGuild {
-                id: pc_model::Snowflake(5),
-                nick: Some("there".into()),
-            }]),
-            mutual_friends: Some(vec![user(3, "three")]),
-            mutual_friends_count: Some(1),
-            connected_accounts: Some(vec![pc_http::ConnectedAccount {
-                kind: "github".into(),
-                id: "x".into(),
-                name: Some("x".into()),
-                verified: true,
-            }]),
-            collectibles: Some(vec![
-                pc_http::ProfileCollectible {
-                    sku_id: pc_model::Snowflake(20),
-                    kind: pc_http::PROFILE_EFFECT_KIND,
-                    expires_at: None,
-                },
-                pc_http::ProfileCollectible {
-                    sku_id: pc_model::Snowflake(30),
-                    kind: pc_http::PROFILE_FRAME_KIND,
-                    expires_at: None,
-                },
-            ]),
-            profile_effect: None,
-        });
+        let profile = project_profile(
+            pc_http::UserProfileResponse {
+                user: user(2, "two"),
+                user_profile: Some(pc_http::UserProfileDetails {
+                    bio: Some("bio".into()),
+                    pronouns: Some("they/them".into()),
+                    accent_color: Some(0x123456),
+                    banner: Some("banner_hash".into()),
+                    theme_colors: None,
+                }),
+                guild_member_profile: None,
+                guild_member: Some(pc_http::ProfileGuildMember {
+                    nick: Some("nick".into()),
+                    avatar: Some("guild_hash".into()),
+                    banner: None,
+                    bio: Some("server bio".into()),
+                    roles: vec![pc_model::Snowflake(7)],
+                    joined_at: None,
+                }),
+                guild: Some(pc_http::InviteGuild {
+                    id: pc_model::Snowflake(5),
+                    name: "Server".into(),
+                    icon: None,
+                    description: None,
+                }),
+                mutual_guilds: Some(vec![pc_http::MutualGuild {
+                    id: pc_model::Snowflake(5),
+                    nick: Some("there".into()),
+                }]),
+                mutual_friends: Some(vec![user(3, "three")]),
+                mutual_friends_count: Some(1),
+                connected_accounts: Some(vec![pc_http::ConnectedAccount {
+                    kind: "github".into(),
+                    id: "x".into(),
+                    name: Some("x".into()),
+                    verified: true,
+                }]),
+                collectibles: Some(vec![
+                    pc_http::ProfileCollectible {
+                        sku_id: pc_model::Snowflake(20),
+                        kind: pc_http::PROFILE_EFFECT_KIND,
+                        expires_at: None,
+                    },
+                    pc_http::ProfileCollectible {
+                        sku_id: pc_model::Snowflake(30),
+                        kind: pc_http::PROFILE_FRAME_KIND,
+                        expires_at: None,
+                    },
+                ]),
+                profile_effect: None,
+            },
+            Some(5),
+        );
         assert_eq!(profile.user.id, 2);
         assert_eq!(profile.profile_effect_sku, Some(20));
         assert_eq!(profile.profile_frame_sku, Some(30));
@@ -8229,13 +8475,18 @@ mod tests {
         );
         let payload = private_channel_payload(&pc_model::Channel {
             thread_metadata: None,
+            last_message_id: None,
+            message_count: None,
             id: pc_model::Snowflake(9),
             kind: pc_model::ChannelType::GroupDm,
+            is_message_request: None,
             name: Some("Group".into()),
+            icon: None,
             guild_id: None,
             parent_id: None,
             position: 0,
             topic: None,
+            nsfw: None,
             rate_limit_per_user: 0,
             recipients: vec![user(2, "two")],
             applied_tags: Vec::new(),
@@ -8246,6 +8497,23 @@ mod tests {
         assert_eq!(payload["type"], 3);
         assert_eq!(payload["name"], "Group");
         assert_eq!(payload["recipients"][0]["id"], 2);
+    }
+    #[test]
+    fn rest_channel_preserves_age_restriction() {
+        for expected in [Some(true), Some(false), None] {
+            let mut payload = serde_json::json!({"id": "42", "type": 15, "name": "forum"});
+            if let Some(nsfw) = expected {
+                payload["nsfw"] = serde_json::json!(nsfw);
+            }
+            let rest_channel: pc_model::Channel = serde_json::from_value(payload).unwrap();
+            let patch = serde_json::to_value(&rest_channel).unwrap();
+            assert_eq!(
+                patch.get("nsfw").and_then(serde_json::Value::as_bool),
+                expected
+            );
+            assert_eq!(patch.get("nsfw").is_some(), expected.is_some());
+            assert_eq!(AccountChannel::from(rest_channel).nsfw, expected);
+        }
     }
     #[test]
     fn read_state_projection_and_event_classification() {
@@ -8294,13 +8562,19 @@ mod tests {
             )
         );
     }
-    struct ControlledSocket(tokio::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<WsFrame>>);
+    struct ControlledSocket {
+        frames: tokio::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<WsFrame>>,
+        sent: Option<tokio::sync::mpsc::UnboundedSender<WsFrame>>,
+    }
     #[async_trait::async_trait]
     impl WsConnection for ControlledSocket {
         async fn receive(&self) -> Result<WsFrame, TransportError> {
-            Ok(self.0.lock().await.recv().await.unwrap())
+            Ok(self.frames.lock().await.recv().await.unwrap())
         }
-        async fn send(&self, _: WsFrame) -> Result<(), TransportError> {
+        async fn send(&self, frame: WsFrame) -> Result<(), TransportError> {
+            if let Some(sent) = &self.sent {
+                let _ = sent.send(frame);
+            }
             Ok(())
         }
         fn close(&self, _: u16, _: String) {}
@@ -8317,6 +8591,71 @@ mod tests {
             Ok(WsConnectionHandle::new(self.0.clone()))
         }
     }
+    #[tokio::test]
+    async fn detected_game_uses_existing_gateway_and_clears_on_exit() {
+        let (frames, receiver) = tokio::sync::mpsc::unbounded_channel();
+        let (out, mut sent) = tokio::sync::mpsc::unbounded_channel();
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: String::new(),
+            },
+            Arc::new(Http),
+            Arc::new(ControlledTransport(Arc::new(ControlledSocket {
+                frames: tokio::sync::Mutex::new(receiver),
+                sent: Some(out),
+            }))),
+        );
+        let emit = |value: serde_json::Value| {
+            frames
+                .send(WsFrame::Text {
+                    text: value.to_string(),
+                })
+                .unwrap()
+        };
+        emit(serde_json::json!({"op":10,"d":{"heartbeat_interval":41250}}));
+        emit(
+            serde_json::json!({"op":0,"s":1,"t":"READY","d":{"session_id":"fixture","user":{"id":"1"},"guilds":[],"user_settings":{"status":"idle","show_current_game":true,"custom_status":{"text":"Busy"}}}}),
+        );
+        client.start("fixture-token".into()).unwrap();
+        async fn presence(
+            sent: &mut tokio::sync::mpsc::UnboundedReceiver<WsFrame>,
+        ) -> serde_json::Value {
+            tokio::time::timeout(std::time::Duration::from_secs(3), async {
+                loop {
+                    if let Some(WsFrame::Text { text }) = sent.recv().await {
+                        let frame: serde_json::Value = serde_json::from_str(&text).unwrap();
+                        if frame["op"] == 3 {
+                            return frame["d"].clone();
+                        }
+                    }
+                }
+            })
+            .await
+            .unwrap()
+        }
+        client.set_detected_game(1, Some("Chess".into())).unwrap();
+        let game = serde_json::json!({"name":"Chess","type":0});
+        let custom = serde_json::json!({"name":"Custom Status","type":4,"state":"Busy"});
+        let first = presence(&mut sent).await;
+        assert_eq!(first["status"], "idle");
+        assert_eq!(first["activities"], serde_json::json!([game, custom]));
+        client
+            .set_presence("dnd".into(), Some("Quiet".into()))
+            .unwrap();
+        let second = presence(&mut sent).await;
+        assert_eq!(second["status"], "dnd");
+        assert_eq!(second["activities"][0], game);
+        client.set_detected_game(1, None).unwrap();
+        let cleared = presence(&mut sent).await;
+        assert_eq!(cleared["status"], "dnd");
+        assert_eq!(
+            cleared["activities"],
+            serde_json::json!([{"name":"Custom Status","type":4,"state":"Quiet"}])
+        );
+        client.shutdown(false).await;
+        assert!(client.set_detected_game(1, Some("Chess".into())).is_err());
+    }
     struct HistoryGate {
         entered: tokio::sync::Notify,
         request: Mutex<Option<HttpRequest>>,
@@ -8327,8 +8666,10 @@ mod tests {
         async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
             if !request.url.contains("/messages")
                 && !request.url.contains("/threads/archived/")
+                && !request.url.contains("/threads/search?")
                 && !request.url.contains("/relationships/")
                 && !request.url.contains("/thread-members/@me")
+                && !request.url.ends_with("/recipients/@me")
                 && !request.url.ends_with("/users/@me/channels")
             {
                 return Ok(HttpResponse {
@@ -8362,9 +8703,10 @@ mod tests {
                 cache_dir: "".into(),
             },
             http.clone(),
-            Arc::new(ControlledTransport(Arc::new(ControlledSocket(
-                tokio::sync::Mutex::new(receiver),
-            )))),
+            Arc::new(ControlledTransport(Arc::new(ControlledSocket {
+                frames: tokio::sync::Mutex::new(receiver),
+                sent: None,
+            }))),
         );
         let emit = |value: serde_json::Value| {
             frames
@@ -8486,6 +8828,189 @@ mod tests {
             "fixture-token".into(),
         )));
         (client, http, release)
+    }
+
+    #[tokio::test]
+    async fn message_request_consent_is_scoped_and_fences_stale_completions() {
+        for (remove, reset) in [(false, false), (true, false), (false, true)] {
+            let (client, http, release) = gated_client();
+            client
+                .account
+                .apply_ready(serde_json::json!({"user":{"id":"1"},"private_channels":[
+                    {"id":"20","type":1,"is_message_request":true},
+                    {"id":"21","type":1},{"id":"22","type":3,"is_message_request":true},
+                ]}))
+                .unwrap();
+            assert!(matches!(
+                client.accept_message_request(20).await,
+                Err(CoreError::InvalidState { .. })
+            ));
+            client.navigation.restore(pc_store::NavigationSnapshot {
+                epoch: 1,
+                user_id: Some(1),
+                ..Default::default()
+            });
+            for other in [0, 21, 22, 23] {
+                assert!(matches!(
+                    client.accept_message_request(other).await,
+                    Err(CoreError::InvalidState { .. })
+                ));
+            }
+            assert!(http.request.lock().unwrap().is_none());
+            let caller = client.clone();
+            let request = tokio::spawn(async move { caller.accept_message_request(20).await });
+            tokio::time::timeout(std::time::Duration::from_secs(2), http.entered.notified())
+                .await
+                .unwrap();
+            assert!(
+                client
+                    .account
+                    .private_channel("20")
+                    .unwrap()
+                    .is_message_request
+            );
+            {
+                let held = http.request.lock().unwrap();
+                let request = held.as_ref().unwrap();
+                assert_eq!(request.method, "PUT");
+                assert!(request.url.ends_with("/channels/20/recipients/@me"));
+            }
+            if remove {
+                client
+                    .account
+                    .apply_dispatch("CHANNEL_DELETE", serde_json::json!({"id":"20"}))
+                    .unwrap();
+            }
+            if reset {
+                client.navigation.restore(pc_store::NavigationSnapshot {
+                    epoch: 2,
+                    user_id: Some(1),
+                    ..Default::default()
+                });
+            }
+            release.send(Vec::new()).unwrap();
+            let result = request.await.unwrap();
+            if reset {
+                assert!(matches!(result, Err(CoreError::Cancelled)));
+                assert!(
+                    client
+                        .account
+                        .private_channel("20")
+                        .unwrap()
+                        .is_message_request
+                );
+            } else {
+                result.unwrap();
+                if remove {
+                    assert!(client.account.private_channel("20").is_none());
+                } else {
+                    assert!(
+                        !client
+                            .account
+                            .private_channel("20")
+                            .unwrap()
+                            .is_message_request
+                    );
+                    let change = tokio::time::timeout(
+                        std::time::Duration::from_secs(2),
+                        client.next_changes(),
+                    )
+                    .await
+                    .unwrap()
+                    .unwrap();
+                    assert!(change.changes.contains(&Change::PrivateChannelsChanged));
+                }
+            }
+            assert!(client.account.snapshot().relationships.is_empty());
+            client.shutdown(false).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn private_channel_metadata_survives_partial_rest_responses_and_clears_group_icon_on_request()
+     {
+        let http = Arc::new(FixedHttp {
+            status: 200,
+            body: br#"{"id":"22","type":3,"name":"Renamed"}"#,
+            calls: Default::default(),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: String::new(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        client
+            .account
+            .apply_ready(serde_json::json!({"user":{"id":"1"},"private_channels":[
+                {"id":"20","type":1,"is_message_request":true,"icon":"foreign_kind"},
+                {"id":"22","type":3,"icon":"a_safe_hash","is_message_request":true},
+                {"id":"23","type":3,"icon":"../unsafe"},
+            ]}))
+            .unwrap();
+        let projected = client.projected_private_channels();
+        let direct = projected.iter().find(|channel| channel.id == 20).unwrap();
+        assert!(direct.is_message_request);
+        assert!(direct.icon_url.is_none());
+        let group = projected.iter().find(|channel| channel.id == 22).unwrap();
+        assert!(!group.is_message_request);
+        let expected = Some("https://cdn.discordapp.com/channel-icons/22/a_safe_hash.png");
+        assert_eq!(group.icon_url.as_deref(), expected);
+        assert!(
+            projected
+                .iter()
+                .find(|channel| channel.id == 23)
+                .unwrap()
+                .icon_url
+                .is_none()
+        );
+
+        let partial_dm: pc_model::Channel =
+            serde_json::from_value(serde_json::json!({"id":"20","type":1})).unwrap();
+        assert!(
+            private_channel_payload(&partial_dm)
+                .get("is_message_request")
+                .is_none()
+        );
+        assert!(private_channel_response(partial_dm, &client.account).is_message_request);
+        let renamed = client
+            .edit_group_dm(22, Some("Renamed".into()), false, None, false)
+            .await
+            .unwrap();
+        assert_eq!(renamed.icon_url.as_deref(), expected);
+        let unconfirmed = client
+            .edit_group_dm(
+                22,
+                None,
+                false,
+                Some("data:image/png;base64,AAA".into()),
+                false,
+            )
+            .await;
+        assert!(matches!(unconfirmed, Err(CoreError::InvalidState { .. })));
+        assert_eq!(
+            client
+                .account
+                .private_channel("22")
+                .unwrap()
+                .icon
+                .as_deref(),
+            Some("a_safe_hash")
+        );
+        let cleared = client
+            .edit_group_dm(22, None, false, None, true)
+            .await
+            .unwrap();
+        assert!(cleared.icon_url.is_none());
+        assert!(client.account.private_channel("22").unwrap().icon.is_none());
+        assert_eq!(http.calls.load(std::sync::atomic::Ordering::SeqCst), 3);
+        client.shutdown(false).await;
     }
     #[tokio::test]
     async fn opened_dm_is_projected_and_old_epoch_is_rejected() {
@@ -9008,6 +9533,88 @@ mod tests {
         }
     }
     #[tokio::test]
+    async fn active_forum_posts_bridge_checks_scope_and_projects_metadata() {
+        let (client, http, release) = gated_client();
+        client
+            .account
+            .apply_ready(serde_json::json!({
+                "user": {"id": "1"},
+                "guilds": [
+                    {"id": "10", "channels": [{"id": "20", "type": 15}, {"id": "21", "type": 0}]},
+                    {"id": "11", "channels": []}
+                ]
+            }))
+            .unwrap();
+        for (guild, parent, offset) in [(11, 20, 0), (10, 21, 0), (10, 20, 200)] {
+            assert!(matches!(
+                client.active_forum_posts(guild, parent, offset).await,
+                Err(CoreError::InvalidState { .. })
+            ));
+        }
+        assert!(http.request.lock().unwrap().is_none());
+
+        let caller = client.clone();
+        let request = tokio::spawn(async move { caller.active_forum_posts(10, 20, 4).await });
+        tokio::time::timeout(std::time::Duration::from_secs(2), http.entered.notified())
+            .await
+            .unwrap();
+        {
+            let held = http.request.lock().unwrap();
+            let request = held.as_ref().unwrap();
+            assert_eq!(request.method, "GET");
+            assert!(request.url.ends_with("/channels/20/threads/search?archived=false&sort_by=last_message_time&sort_order=desc&limit=25&offset=4"));
+        }
+        release.send(serde_json::to_vec(&serde_json::json!({
+            "threads": [{"id": "30", "parent_id": "20", "name": "first", "type": 11,
+                         "last_message_id": "45", "message_count": 0, "applied_tags": ["60"]}],
+            "members": [{"id": "30", "user_id": "1"}], "has_more": true,
+        })).unwrap()).unwrap();
+        let page = request.await.unwrap().unwrap();
+        assert_eq!(page.next_offset, Some(5));
+        let [post] = page.threads.as_slice() else {
+            panic!("expected one forum post")
+        };
+        assert_eq!(post.id, 30);
+        assert_eq!(post.guild_id, Some(10));
+        assert_eq!(post.parent_id, Some(20));
+        assert_eq!(post.last_message_id, Some(45));
+        assert_eq!(post.message_count, Some(0));
+        assert_eq!(post.applied_tags, [60]);
+        assert!(post.is_thread_member);
+        client.shutdown(false).await;
+    }
+    #[tokio::test]
+    async fn active_forum_posts_bridge_rejects_unconfirmed_parent_before_searching() {
+        for body in [
+            &br#"{"id":"20","guild_id":"11","type":15}"#[..],
+            &br#"{"id":"20","guild_id":"10","type":0}"#[..],
+        ] {
+            let http = Arc::new(FixedHttp {
+                status: 200,
+                body,
+                calls: Default::default(),
+            });
+            let client = PaneClient::new(
+                ClientConfig {
+                    locale: "en".into(),
+                    cache_dir: String::new(),
+                },
+                http.clone(),
+                Arc::new(Ws),
+            );
+            *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+                client.http.clone(),
+                "fixture-token".into(),
+            )));
+            assert!(matches!(
+                client.active_forum_posts(10, 20, 0).await,
+                Err(CoreError::InvalidState { .. })
+            ));
+            assert_eq!(http.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+            client.shutdown(false).await;
+        }
+    }
+    #[tokio::test]
     async fn archived_thread_bridge_preserves_order_metadata_and_routes() {
         for private in [false, true] {
             let (client, http, release) = gated_client();
@@ -9042,9 +9649,10 @@ mod tests {
                 );
             }
             release.send(serde_json::to_vec(&serde_json::json!({"threads":[
-                {"id":"80","type":11,"name":"first","parent_id":"3","thread_metadata":{"archive_timestamp":"2026-01-01T00:00:00Z"}},
-                {"id":"70","type":11,"name":"second","parent_id":"3"}
-            ],"has_more":true})).unwrap()).unwrap();
+                {"id":"80","type":11,"name":"first","parent_id":"3","last_message_id":"99","message_count":6,"thread_metadata":{"archive_timestamp":"2026-01-01T00:00:00Z"}},
+                {"id":"70","type":11,"name":"second","parent_id":"3","message_count":0},
+                {"id":"60","type":11,"name":"third","parent_id":"3"}
+            ],"members":[{"id":"80","user_id":"1"}],"has_more":true})).unwrap()).unwrap();
             let page = request.await.unwrap().unwrap();
             assert!(page.has_more);
             assert_eq!(
@@ -9052,13 +9660,20 @@ mod tests {
                     .iter()
                     .map(|t| t.channel.id)
                     .collect::<Vec<_>>(),
-                vec![80, 70]
+                vec![80, 70, 60]
             );
             assert_eq!(
                 page.threads[0].archive_timestamp.as_deref(),
                 Some("2026-01-01T00:00:00Z")
             );
             assert_eq!(page.threads[1].archive_timestamp, None);
+            assert_eq!(page.threads[0].channel.last_message_id, Some(99));
+            assert_eq!(page.threads[1].channel.last_message_id, None);
+            assert_eq!(page.threads[0].channel.message_count, Some(6));
+            assert_eq!(page.threads[1].channel.message_count, Some(0));
+            assert_eq!(page.threads[2].channel.message_count, None);
+            assert!(page.threads[0].channel.is_thread_member);
+            assert!(!page.threads[1].channel.is_thread_member);
             client.shutdown(false).await;
         }
     }
@@ -9240,14 +9855,247 @@ mod tests {
     }
 
     #[test]
+    fn gateway_notifications_use_ready_settings_and_confirmed_updates() {
+        let account = pc_account::AccountState::default();
+        let event = |channel: &str, personal: bool, broadcast: bool, is_dm: bool| {
+            let mentions = if personal {
+                serde_json::json!([{"id":"1"}])
+            } else {
+                serde_json::json!([])
+            };
+            let data = serde_json::json!({"guild_id":"10","channel_id":channel,"id":"30","author":{"id":"2"},
+                                          "mentions":mentions, "mention_everyone":broadcast});
+            notification_event(&account, "MESSAGE_CREATE", &data, Some(1), is_dm).unwrap()
+        };
+        assert!(event("20", false, false, false).desktop_eligible);
+        account
+            .apply_ready(serde_json::json!({"user_guild_settings":{"entries":[{
+                "guild_id":"10", "message_notifications":1, "channel_overrides":[
+                    {"channel_id":"20","message_notifications":0},
+                    {"channel_id":"21","message_notifications":2},
+                    {"channel_id":"22","message_notifications":3},
+                    {"channel_id":"23","message_notifications":99},
+                    {"channel_id":"24","muted":true}
+                ]
+            }]}}))
+            .unwrap();
+        assert!(event("20", false, false, false).desktop_eligible);
+        assert!(!event("21", true, false, false).desktop_eligible);
+        assert!(!event("22", false, false, false).desktop_eligible);
+        assert!(event("22", true, false, false).desktop_eligible);
+        assert!(event("23", false, false, false).desktop_eligible);
+        assert!(!event("24", true, true, false).desktop_eligible);
+        account
+            .apply_dispatch(
+                "USER_GUILD_SETTINGS_UPDATE",
+                serde_json::json!({
+                    "guild_id":"10", "muted":true
+                }),
+            )
+            .unwrap();
+        assert!(!event("20", false, false, false).desktop_eligible);
+        assert!(!event("22", true, false, false).desktop_eligible);
+        assert!(event("22", false, true, false).desktop_eligible);
+        assert!(event("24", true, false, true).desktop_eligible);
+        account
+            .apply_dispatch(
+                "USER_GUILD_SETTINGS_UPDATE",
+                serde_json::json!({
+                    "guild_id":"10", "suppress_everyone":true
+                }),
+            )
+            .unwrap();
+        let suppressed = event("22", false, true, false);
+        assert!(!suppressed.desktop_eligible);
+        assert!(suppressed.mentions_me);
+        account
+            .apply_dispatch(
+                "USER_GUILD_SETTINGS_UPDATE",
+                serde_json::json!({
+                    "guild_id":"10", "muted":false
+                }),
+            )
+            .unwrap();
+        assert!(event("22", true, true, false).desktop_eligible);
+    }
+
+    #[test]
+    fn gateway_notifications_match_own_guild_roles_before_desktop_suppression() {
+        use serde_json::json;
+        let account = pc_account::AccountState::default();
+        account
+            .apply_ready(json!({
+                "user":{"id":"1"},
+                "guilds":[{"id":"10","channels":[{"id":"50","type":4},
+                    {"id":"20","type":0,"parent_id":"50"}]},{"id":"11"}],
+                "merged_members":[
+                    [{"user_id":"1","roles":["40"]},{"user_id":"2","roles":["41"]}],
+                    [{"user_id":"1","roles":["42"]}]
+                ],
+                "user_guild_settings":{"entries":[{"guild_id":"10","message_notifications":1}]}
+            }))
+            .unwrap();
+        let event = |roles, personal, broadcast| {
+            let data = json!({
+                "guild_id":"10","channel_id":"20","id":"30","author":{"id":"2"},
+                "mention_roles":roles,"mentions":if personal { json!([{"id":"1"}]) } else { json!([]) },
+                "mention_everyone":broadcast
+            });
+            let event =
+                notification_event(&account, "MESSAGE_CREATE", &data, Some(1), false).unwrap();
+            (event.mentions_me, event.desktop_eligible)
+        };
+        assert_eq!(event(json!(["41", "42"]), false, false), (false, false));
+        assert_eq!(event(json!(["41", "40"]), false, false), (true, true));
+
+        account
+            .apply_dispatch(
+                "USER_GUILD_SETTINGS_UPDATE",
+                json!({
+                    "guild_id":"10", "suppress_roles":true
+                }),
+            )
+            .unwrap();
+        assert_eq!(event(json!(["40"]), false, false), (true, false));
+        assert_eq!(event(json!(["40"]), true, false), (true, true));
+        assert_eq!(event(json!(["40"]), false, true), (true, true));
+
+        account
+            .apply_dispatch(
+                "USER_GUILD_SETTINGS_UPDATE",
+                json!({
+                    "guild_id":"10", "suppress_roles":false, "suppress_everyone":true,
+                    "channel_overrides":[{"channel_id":"20","suppress_roles":true}]
+                }),
+            )
+            .unwrap();
+        assert_eq!(event(json!(["40"]), false, true), (true, false));
+        account
+            .apply_dispatch(
+                "USER_GUILD_SETTINGS_UPDATE",
+                json!({
+                    "guild_id":"10","channel_overrides":[{"channel_id":"20","suppress_roles":false}]
+                }),
+            )
+            .unwrap();
+        assert_eq!(event(json!(["40"]), false, true), (true, true));
+
+        for roles in [json!(null), json!(["40"]), json!([]), json!(["40"])] {
+            account
+                .apply_dispatch(
+                    "GUILD_MEMBER_UPDATE",
+                    json!({
+                        "guild_id":"10","user":{"id":"1"},"roles":roles
+                    }),
+                )
+                .unwrap();
+            let matches = roles == json!(["40"]);
+            assert_eq!(event(json!(["40"]), false, false), (matches, matches));
+        }
+        account
+            .apply_dispatch(
+                "USER_GUILD_SETTINGS_UPDATE",
+                json!({
+                    "guild_id":"10","message_notifications":0,
+                    "channel_overrides":[{"channel_id":"50","suppress_roles":true}]
+                }),
+            )
+            .unwrap();
+        assert_eq!(event(json!(["40"]), false, false), (true, false));
+        assert_eq!(event(json!(["42"]), false, false), (false, true));
+        assert_eq!(event(json!(["40"]), true, false), (true, true));
+    }
+
+    #[test]
+    fn gateway_notifications_inherit_only_from_a_known_category_in_the_same_guild() {
+        use serde_json::json;
+        let account = pc_account::AccountState::default();
+        account
+            .apply_ready(json!({
+                "guilds":[{"id":"10","channels":[{"id":"50","type":4},
+                    {"id":"20","type":0,"parent_id":"50"},{"id":"21","type":0,"parent_id":"50"},
+                    {"id":"22","type":0,"parent_id":"50"},{"id":"23","type":0,"parent_id":"51"}],
+                    "threads":[{"id":"24","type":11,"parent_id":"20"}]},
+                    {"id":"11","channels":[{"id":"51","type":4}]}],
+                "user_guild_settings":{"entries":[{"guild_id":"10","message_notifications":2,
+                    "channel_overrides":[{"channel_id":"50","message_notifications":0},
+                        {"channel_id":"20","message_notifications":1},
+                        {"channel_id":"21","message_notifications":3},
+                        {"channel_id":"51","message_notifications":0}]}]}
+            }))
+            .unwrap();
+        let eligible = |channel: &str, personal: bool| {
+            let data = json!({
+                "guild_id":"10","channel_id":channel,"id":"30","author":{"id":"2"},
+                "mentions":if personal { json!([{"id":"1"}]) } else { json!([]) }
+            });
+            notification_event(&account, "MESSAGE_CREATE", &data, Some(1), false)
+                .unwrap()
+                .desktop_eligible
+        };
+        assert!(!eligible("20", false));
+        assert!(eligible("20", true));
+        assert!(eligible("21", false));
+        assert!(eligible("22", false));
+        assert!(!eligible("23", true));
+        assert!(!eligible("24", true));
+
+        account
+            .apply_dispatch(
+                "USER_GUILD_SETTINGS_UPDATE",
+                json!({
+                    "guild_id":"10","channel_overrides":[{"channel_id":"50","muted":true}]
+                }),
+            )
+            .unwrap();
+        assert!(!eligible("20", true));
+        account.apply_dispatch("USER_GUILD_SETTINGS_UPDATE", json!({
+            "guild_id":"10","channel_overrides":[{"channel_id":"50","muted":true,
+                "mute_config":{"selected_time_window":3600,"end_time":"2000-01-01T10:00:00Z"}}]
+        })).unwrap();
+        assert!(eligible("20", true));
+        account
+            .apply_dispatch(
+                "CHANNEL_UPDATE",
+                json!({
+                    "guild_id":"10","id":"21","parent_id":null
+                }),
+            )
+            .unwrap();
+        assert!(!eligible("21", true));
+    }
+
+    #[test]
+    fn notification_mutes_end_at_the_server_deadline() {
+        let window = |end: &str| pc_account::ChannelMuteConfig {
+            selected_time_window: 3600,
+            end_time: Some(end.into()),
+        };
+        assert!(!notification_mute_active(
+            Some(true),
+            Some(&window("2000-01-01T10:00:00Z"))
+        ));
+        assert!(notification_mute_active(
+            Some(true),
+            Some(&window("2999-01-01T10:00:00Z"))
+        ));
+        assert!(notification_mute_active(Some(true), None));
+        assert!(!notification_mute_active(
+            Some(false),
+            Some(&window("2999-01-01T10:00:00Z"))
+        ));
+    }
+
+    #[test]
     fn notification_events_skip_self_and_track_dm_and_mentions() {
+        let account = pc_account::AccountState::default();
         let base = serde_json::json!({
             "id":"10","channel_id":"20","guild_id":"30",
             "author":{"id":"2","username":"two"},
             "content":"hello\nworld",
             "mentions":[]
         });
-        let event = notification_event("MESSAGE_CREATE", &base, Some(1), false).unwrap();
+        let event = notification_event(&account, "MESSAGE_CREATE", &base, Some(1), false).unwrap();
         assert_eq!(
             (event.channel, event.message, event.guild),
             (20, 10, Some(30))
@@ -9260,26 +10108,26 @@ mod tests {
         let mut mention = base.clone();
         mention["mentions"] = serde_json::json!([{"id":"1"}]);
         assert!(
-            notification_event("MESSAGE_CREATE", &mention, Some(1), true)
+            notification_event(&account, "MESSAGE_CREATE", &mention, Some(1), true)
                 .unwrap()
                 .mentions_me
         );
         assert!(
-            notification_event("MESSAGE_CREATE", &mention, Some(1), true)
+            notification_event(&account, "MESSAGE_CREATE", &mention, Some(1), true)
                 .unwrap()
                 .is_dm
         );
         let mut everyone = base.clone();
         everyone["mention_everyone"] = serde_json::json!(true);
         assert!(
-            notification_event("MESSAGE_CREATE", &everyone, Some(1), false)
+            notification_event(&account, "MESSAGE_CREATE", &everyone, Some(1), false)
                 .unwrap()
                 .mentions_me
         );
         let mut own = base.clone();
         own["author"]["id"] = serde_json::json!("1");
-        assert!(notification_event("MESSAGE_CREATE", &own, Some(1), false).is_none());
-        assert!(notification_event("MESSAGE_UPDATE", &base, Some(1), false).is_none());
+        assert!(notification_event(&account, "MESSAGE_CREATE", &own, Some(1), false).is_none());
+        assert!(notification_event(&account, "MESSAGE_UPDATE", &base, Some(1), false).is_none());
     }
 
     #[test]
@@ -11263,6 +12111,141 @@ mod tests {
         assert_eq!(ops.last(), Some(&MessageOp::Remove { id: 10 }));
         client.shutdown(false).await;
     }
+
+    #[tokio::test]
+    async fn gateway_forum_activity_follows_member_list_selection() {
+        use serde_json::json;
+        let (frames, receiver) = tokio::sync::mpsc::unbounded_channel();
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: String::new(),
+            },
+            Arc::new(Http),
+            Arc::new(ControlledTransport(Arc::new(ControlledSocket {
+                frames: tokio::sync::Mutex::new(receiver),
+                sent: None,
+            }))),
+        );
+        let emit = |value: serde_json::Value| {
+            frames
+                .send(WsFrame::Text {
+                    text: value.to_string(),
+                })
+                .unwrap();
+        };
+        let dispatch = |sequence, event, data| {
+            emit(json!({"op": 0, "s": sequence, "t": event, "d": data}));
+        };
+        async fn until_marker(client: &PaneClient) -> Vec<Change> {
+            tokio::time::timeout(std::time::Duration::from_secs(3), async {
+                let mut changes = vec![];
+                loop {
+                    changes.extend(client.next_changes().await.unwrap().changes);
+                    if changes.contains(&Change::ScheduledEventsChanged { guild: 2 }) {
+                        return changes;
+                    }
+                }
+            })
+            .await
+            .expect("gateway marker was not projected")
+        }
+
+        client.select_member_list(2, 3);
+        client.open_channel(30);
+        client.start("fixture-token".into()).unwrap();
+        emit(json!({"op": 10, "d": {"heartbeat_interval": 41250}}));
+        dispatch(
+            1,
+            "READY",
+            json!({
+                "session_id": "forum-fixture", "user": {"id": "1"}, "guilds": [{
+                    "id": "2", "channels": [
+                        {"id": "3", "type": 15}, {"id": "4", "type": 0}, {"id": "9", "type": 15}
+                    ], "threads": [
+                        {"id": "30", "parent_id": "3", "type": 11,
+                         "thread_metadata": {"archived": true}},
+                        {"id": "31", "parent_id": "9", "type": 11}
+                    ]
+                }]
+            }),
+        );
+        dispatch(
+            2,
+            "THREAD_UPDATE",
+            json!({"id": "30", "thread_metadata": {"archived": false}, "message_count": 0}),
+        );
+        dispatch(
+            3,
+            "MESSAGE_CREATE",
+            json!({"id": "50", "channel_id": "31", "guild_id": "2"}),
+        );
+        dispatch(
+            4,
+            "MESSAGE_CREATE",
+            json!({"id": "51", "channel_id": "30", "guild_id": "2", "author": {"id": "7"},
+                   "content": "reply", "timestamp": "2026-11-09T10:00:00Z"}),
+        );
+        dispatch(5, "THREAD_DELETE", json!({"id": "30"}));
+        dispatch(6, "GUILD_SCHEDULED_EVENT_CREATE", json!({"guild_id": "2"}));
+
+        let changes = until_marker(&client).await;
+        assert!(changes.contains(&Change::ChannelsChanged { guild: 2 }));
+        assert!(changes.iter().any(|change| matches!(
+            change,
+            Change::Messages { channel: 30, ops } if ops.iter().any(|op| matches!(
+                op, MessageOp::Upsert { message } if message.id == 51
+            ))
+        )));
+        let activities: Vec<_> = changes
+            .iter()
+            .filter_map(|change| match change {
+                Change::ForumPostActivity { activity } => Some(activity),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(activities.len(), 3);
+        assert!(
+            activities.iter().all(|activity| {
+                (activity.guild, activity.forum, activity.thread) == (2, 3, 30)
+            })
+        );
+        assert_eq!(activities[0].reply_count, Some(0));
+        assert_eq!(activities[0].archived, Some(false));
+        assert!(activities[0].may_insert && activities[0].needs_refresh);
+        assert_eq!(activities[1].latest_message, Some(51));
+        assert!(activities[1].needs_refresh && !activities[1].may_insert);
+        assert!(activities[2].removed);
+
+        client.select_member_list(2, 4);
+        dispatch(
+            7,
+            "MESSAGE_CREATE",
+            json!({"id": "52", "channel_id": "32", "guild_id": "2"}),
+        );
+        dispatch(8, "GUILD_SCHEDULED_EVENT_CREATE", json!({"guild_id": "2"}));
+        assert!(
+            !until_marker(&client)
+                .await
+                .iter()
+                .any(|change| matches!(change, Change::ForumPostActivity { .. }))
+        );
+        client.clear_member_list();
+        dispatch(
+            9,
+            "THREAD_CREATE",
+            json!({"id": "32", "guild_id": "2", "parent_id": "3", "type": 11}),
+        );
+        dispatch(10, "GUILD_SCHEDULED_EVENT_CREATE", json!({"guild_id": "2"}));
+        assert!(
+            !until_marker(&client)
+                .await
+                .iter()
+                .any(|change| matches!(change, Change::ForumPostActivity { .. }))
+        );
+        client.shutdown(false).await;
+    }
+
     #[test]
     fn narrow_delta_classifies_synthetic_events() {
         use serde_json::json;
@@ -12603,7 +13586,7 @@ mod tests {
         assert_eq!(requests[0].body, None);
     }
 
-    const DETECTABLE_APP: &str = r#"{"id":"42","name":"Watch Together","icon":"hash","description":"Watch videos together","summary":"","bot_public":true}"#;
+    const EMBEDDED_APP: &str = r#"{"id":"42","name":"Watch Together","icon":"hash","description":"Watch videos together","summary":"","bot_public":true}"#;
     const ACTIVITY_INVITE: &str = r#"{"code":"activity-code","type":2,"target_type":2,"target_application":{"id":"42","name":"Watch Together"}}"#;
     struct ActivityHttp {
         requests: std::sync::Mutex<Vec<HttpRequest>>,
@@ -12612,7 +13595,9 @@ mod tests {
     impl HttpTransport for ActivityHttp {
         async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
             let body = match request.url.as_str() {
-                url if url.ends_with("/applications/detectable") => format!("[{DETECTABLE_APP}]"),
+                url if url.ends_with("/activities/shelf") => {
+                    format!(r#"{{"applications":[{EMBEDDED_APP}]}}"#)
+                }
                 url if url.ends_with("/channels/10/invites") => ACTIVITY_INVITE.to_string(),
                 _ => "{}".to_string(),
             };
@@ -12643,12 +13628,12 @@ mod tests {
         (client, http)
     }
     #[tokio::test]
-    async fn activities_project_the_detectable_list_and_the_created_invite() {
+    async fn activities_project_the_shelf_and_the_created_invite() {
         let (client, http) = activity_client();
-        let apps = client.detectable_applications().await.unwrap();
+        let apps = client.embedded_applications(None).await.unwrap();
         assert_eq!(
             apps,
-            vec![DetectableApplicationView {
+            vec![EmbeddedApplicationView {
                 id: 42,
                 name: "Watch Together".into(),
                 icon: Some("hash".into()),
@@ -12685,7 +13670,7 @@ mod tests {
         assert_eq!(requests[0].method, "GET");
         assert_eq!(
             requests[0].url,
-            "https://discord.com/api/v9/applications/detectable"
+            "https://discord.com/api/v9/activities/shelf"
         );
         assert_eq!(requests[0].body, None);
         assert_eq!(requests[1].method, "POST");
@@ -13933,7 +14918,7 @@ mod tests {
             Ok(HttpResponse {
                 status: 200,
                 headers: vec![],
-                body: br#"{"badges":[{"badge_id":1,"name":"Staff","owned":true,"simple_icon_url":"https://cdn.example/staff.svg","rarity":4},{"badge_id":2,"name":"Beta","is_earnable":true,"current_tier":"gold"}]}"#
+                body: br#"{"badges":[{"badge_id":1,"name":"Staff","owned":true,"simple_icon_url":"https://cdn.example/staff.svg","rarity":5},{"badge_id":2,"name":"Beta","is_earnable":true,"current_tier":"gold"}]}"#
                     .to_vec(),
             })
         }
@@ -13960,11 +14945,8 @@ mod tests {
         assert_eq!(badges[0].badge_id, 1);
         assert_eq!(badges[0].name.as_deref(), Some("Staff"));
         assert!(badges[0].owned);
-        assert_eq!(badges[0].rarity, Some(4));
-        assert_eq!(
-            badges[0].icon_url.as_deref(),
-            Some("https://cdn.example/staff.svg")
-        );
+        assert_eq!(badges[0].rarity, Some(5));
+        assert!(badges[0].icon_url.is_none());
         assert!(badges[1].is_earnable);
         assert_eq!(badges[1].current_tier.as_deref(), Some("gold"));
         assert_eq!(
@@ -15796,6 +16778,7 @@ fn convert_change(v: pc_store::Change, p: &Projector<'_>) -> Change {
                 content: event.content,
                 mentions_me: event.mentions_me,
                 is_dm: event.is_dm,
+                desktop_eligible: event.desktop_eligible,
             },
         },
         pc_store::Change::GuildEmojisChanged { guild } => Change::GuildEmojisChanged { guild },
@@ -15810,6 +16793,9 @@ fn convert_change(v: pc_store::Change, p: &Projector<'_>) -> Change {
                 sound_id: effect.sound_id,
                 sound_volume: effect.sound_volume,
             },
+        },
+        pc_store::Change::ForumPostActivity { activity } => Change::ForumPostActivity {
+            activity: activity.into(),
         },
         pc_store::Change::ScheduledEventsChanged { guild } => {
             Change::ScheduledEventsChanged { guild }

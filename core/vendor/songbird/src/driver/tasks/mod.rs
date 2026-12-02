@@ -207,6 +207,7 @@ async fn runner(mut config: Config, rx: Receiver<CoreMessage>, tx: Sender<CoreMe
             CoreMessage::FullReconnect =>
                 if let Some(conn) = connection.take() {
                     let info = conn.info.clone();
+                    drop(conn);
 
                     connection = ConnectionRetryData::reconnect(info, &mut attempt_idx)
                         .attempt(&mut retrying, &interconnect, &config)

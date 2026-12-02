@@ -7,6 +7,8 @@ use crate::guild_folders::{MAX_SETTINGS_RESPONSE, fields, message, varint, write
 use crate::{Error, HttpClient};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 
+pub(crate) const FRECENCY_SETTINGS_ROUTE: &str = "/users/@me/settings-proto/2";
+
 /// Ranked keys handed to the client. The picker shows far fewer.
 pub const MAX_FREQUENT_EMOJI: usize = 32;
 /// Longest emoji key accepted: a custom emoji id or a unicode emoji's Discord name.
@@ -238,7 +240,7 @@ impl HttpClient {
     /// `out_of_date` flag and the size cap applies to the envelope.
     async fn frecency_blob(&self, method: &str, body: Option<Vec<u8>>) -> Result<Vec<u8>, Error> {
         let value: serde_json::Value = self
-            .request(method, "/users/@me/settings-proto/2".into(), body)
+            .request(method, FRECENCY_SETTINGS_ROUTE.into(), body)
             .await?;
         let bytes = value.to_string().into_bytes();
         if bytes.len() > MAX_SETTINGS_RESPONSE {
@@ -413,7 +415,7 @@ mod tests {
         reactions: &[(&str, u32, &[u64], i32)],
     ) -> String {
         let mut wire = vec![10, 2, 24, version as u8];
-        message(3, &[10, 3, b'g', b'i', b'f'], &mut wire);
+        message(2, &[10, 3, b'g', b'i', b'f'], &mut wire);
         message(6, &subtree(messages), &mut wire);
         message(13, &subtree(reactions), &mut wire);
         STANDARD.encode(&wire)

@@ -32,6 +32,11 @@ use std::time::Duration;
 #[derivative(Debug)]
 #[non_exhaustive]
 pub struct Config {
+    #[cfg(all(feature = "driver", feature = "panecord-require-dave"))]
+    #[derivative(Debug = "ignore")]
+    /// Enables PaneCord H.264 camera negotiation on the voice connection.
+    pub camera: Option<std::sync::Arc<crate::driver::camera::Camera>>,
+
     #[cfg(feature = "driver")]
     /// Selected tagging mode for voice packet encryption.
     ///
@@ -209,6 +214,8 @@ impl Default for Config {
         Self {
             #[cfg(feature = "driver")]
             crypto_mode: CryptoMode::Aes256Gcm,
+            #[cfg(all(feature = "driver", feature = "panecord-require-dave"))]
+            camera: None,
             #[cfg(all(feature = "driver", feature = "receive"))]
             decode_mode: DecodeMode::Decrypt,
             #[cfg(all(feature = "driver", feature = "receive"))]

@@ -1,6 +1,11 @@
 //! Authenticated Discord REST client over an injected transport.
+pub mod account_profile;
 pub mod connections;
 pub mod emoji_frecency;
+pub mod forum_posts;
+pub mod game_catalog;
+pub mod gif_favorites;
+pub mod gif_search;
 pub mod guild_folders;
 pub mod guild_notifications;
 pub mod guild_preview;
@@ -53,6 +58,8 @@ pub enum Error {
     Transport,
     #[error("invalid response")]
     InvalidResponse,
+    #[error("response exceeds the local size limit")]
+    ResponseTooLarge,
     #[error("invalid or self-targeted user ID")]
     InvalidUserId,
     #[error("limit must be between 1 and 100")]
@@ -111,6 +118,10 @@ pub enum Error {
     VoiceSettingsChanged,
     #[error("voice settings are unavailable or unsupported")]
     UnsupportedVoiceSettings,
+    #[error("GIF favorites changed or Discord did not confirm the save")]
+    GifFavoritesChanged,
+    #[error("GIF favorite data is unsupported")]
+    UnsupportedGifFavorites,
     #[error("invalid emoji frecency entry")]
     InvalidEmojiFrecency,
     #[error("emoji frecency changed elsewhere; refresh and try again")]
@@ -398,6 +409,37 @@ pub struct ArchivedThreadsPage {
     pub has_more: bool,
 }
 
+#[derive(serde::Deserialize)]
+struct ListedThreadMember {
+    id: pc_model::Snowflake,
+    #[serde(flatten)]
+    member: pc_model::ChannelThreadMember,
+}
+
+#[derive(serde::Deserialize)]
+struct ArchivedThreadsResponse {
+    #[serde(flatten)]
+    page: ArchivedThreadsPage,
+    #[serde(default, deserialize_with = "pc_model::lenient::vec")]
+    members: Vec<ListedThreadMember>,
+}
+
+fn attach_listed_thread_members<'a>(
+    threads: impl Iterator<Item = &'a mut pc_model::Channel>,
+    members: Vec<ListedThreadMember>,
+) {
+    // A REST listing may send the signed-in account's memberships alongside the threads.
+    let mut by_thread: HashMap<_, _> = members
+        .into_iter()
+        .map(|entry| (entry.id, entry.member))
+        .collect();
+    for thread in threads {
+        if thread.member.is_none() {
+            thread.member = by_thread.remove(&thread.id);
+        }
+    }
+}
+
 /// A resolved invite. Counts and inviter are optional because Discord omits them
 /// for expired or partially visible invites.
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -682,6 +724,8 @@ pub struct UserProfileResponse {
     pub user_profile: Option<UserProfileDetails>,
     #[serde(default)]
     pub guild_member: Option<ProfileGuildMember>,
+    #[serde(default)]
+    pub guild_member_profile: Option<GuildMemberProfile>,
     #[serde(default)]
     pub guild: Option<InviteGuild>,
     #[serde(default)]
@@ -1142,6 +1186,14 @@ pub struct UserProfileDetails {
 }
 
 #[derive(Debug, Clone, Default, serde::Deserialize)]
+pub struct GuildMemberProfile {
+    #[serde(default)]
+    pub guild_id: Option<pc_model::Snowflake>,
+    #[serde(flatten)]
+    pub details: UserProfileDetails,
+}
+
+#[derive(Debug, Clone, Default, serde::Deserialize)]
 pub struct ProfileGuildMember {
     #[serde(default)]
     pub nick: Option<String>,
@@ -1556,7 +1608,7 @@ pub struct AuthorizedApplication {
 
 /// One application the client can launch as an embedded activity.
 #[derive(Debug, Clone, serde::Deserialize)]
-pub struct DetectableApplication {
+pub struct EmbeddedApplication {
     pub id: pc_model::Snowflake,
     #[serde(default)]
     pub name: String,
@@ -2514,7 +2566,7 @@ pub struct UserBadge {
     /// The first usable artwork URL, in the order Discord prefers them.
     #[serde(default)]
     pub icon_url: Option<String>,
-    /// 1 common through 4 legendary. Absent on a badge that declares no rarity.
+    /// Catalog rarity code (1 common, 2 rare, 3 epic, 5 mythic).
     #[serde(default)]
     pub rarity: Option<u8>,
     #[serde(default)]
@@ -2540,12 +2592,17 @@ fn user_badge(value: &serde_json::Value) -> Option<UserBadge> {
     let flag = |key: &str| value.get(key).and_then(|v| v.as_bool()).unwrap_or(false);
     // Discord sends the artwork under three names; take the first that is a usable URL.
     let icon_url = [
-        "simple_icon_url",
         "simple_icon_raster_url",
         "complex_icon_static_url",
+        "simple_icon_url",
     ]
     .iter()
-    .find_map(|key| text(key).filter(|url| url.starts_with("https://")));
+    .find_map(|key| {
+        text(key).filter(|url| {
+            let path = url.split(['?', '#']).next().unwrap_or(url);
+            url.starts_with("https://") && !path.to_ascii_lowercase().ends_with(".svg")
+        })
+    });
     Some(UserBadge {
         badge_id,
         name: text("name"),
@@ -2558,7 +2615,7 @@ fn user_badge(value: &serde_json::Value) -> Option<UserBadge> {
             .get("rarity")
             .and_then(|v| v.as_u64())
             .and_then(|v| u8::try_from(v).ok())
-            .filter(|v| (1..=4).contains(v)),
+            .filter(|v| matches!(v, 1 | 2 | 3 | 5)),
         current_tier: text("current_tier"),
         next_tier: text("next_tier"),
         info_label: text("info_label"),
@@ -2946,6 +3003,19 @@ impl UserSettingsPatch {
     }
 }
 
+#[derive(Clone, Copy)]
+enum RequestIdentity {
+    Account(Option<pc_identity::MessageContext>),
+    Anonymous,
+}
+
+#[derive(Clone, Copy)]
+enum ResponsePolicy {
+    RetryRateLimit,
+    Once,
+    BoundedOnce(usize),
+}
+
 pub struct HttpClient {
     transport: Arc<dyn Http>,
     token: String,
@@ -3041,9 +3111,23 @@ impl HttpClient {
         Ok(())
     }
     /// Every application the client can launch as an embedded activity.
-    pub async fn detectable_applications(&self) -> Result<Vec<DetectableApplication>, Error> {
-        self.request("GET", "/applications/detectable".into(), None)
-            .await
+    pub async fn embedded_applications(
+        &self,
+        guild: Option<u64>,
+    ) -> Result<Vec<EmbeddedApplication>, Error> {
+        #[derive(serde::Deserialize)]
+        struct Shelf {
+            applications: Vec<EmbeddedApplication>,
+        }
+        let path = match guild {
+            Some(id) => {
+                validate_id(id)?;
+                format!("/activities/shelf?guild_id={id}")
+            }
+            None => "/activities/shelf".into(),
+        };
+        let shelf: Shelf = self.request("GET", path, None).await?;
+        Ok(shelf.applications)
     }
     /// Create the invite that launches one embedded activity in a channel.
     /// `target_type` 2 is `EMBEDDED_APPLICATION`.
@@ -3061,12 +3145,21 @@ impl HttpClient {
             "target_type": 2,
             "target_application_id": application.to_string(),
         });
-        self.request(
-            "POST",
-            format!("/channels/{channel}/invites"),
-            Some(body.to_string().into_bytes()),
-        )
-        .await
+        let invite: ActivityInvite = self
+            .request(
+                "POST",
+                format!("/channels/{channel}/invites"),
+                Some(body.to_string().into_bytes()),
+            )
+            .await?;
+        if validate_invite_code(&invite.code).is_err()
+            || invite
+                .target_application_id()
+                .is_some_and(|id| id != application)
+        {
+            return Err(Error::InvalidResponse);
+        }
+        Ok(invite)
     }
     /// Modify the authenticated user's profile. Only the supplied fields change.
     pub async fn modify_current_user(
@@ -3225,6 +3318,50 @@ impl HttpClient {
         Ok(user_badges(&body))
     }
 
+    /// Reordering replaces the entire visible/hidden set. Require complete, distinct
+    /// ownership records before offering edits; public profile reads remain tolerant.
+    pub async fn editable_badges(&self) -> Result<Vec<UserBadge>, Error> {
+        let body: serde_json::Value = self
+            .request("GET", "/users/@me/badges".to_owned(), None)
+            .await?;
+        let entries = body
+            .get("badges")
+            .and_then(|v| v.as_array())
+            .ok_or(Error::InvalidResponse)?;
+        if entries.len() > MAX_USER_BADGES {
+            return Err(Error::InvalidResponse);
+        }
+        let mut owned = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for entry in entries {
+            let is_owned = match entry.get("owned") {
+                None => false,
+                Some(flag) => flag.as_bool().ok_or(Error::InvalidResponse)?,
+            };
+            if !is_owned {
+                continue;
+            }
+            let badge = user_badge(entry).ok_or(Error::InvalidResponse)?;
+            if badge.badge_id == 0
+                || !seen.insert(badge.badge_id)
+                || entry.get("hidden").is_some_and(|v| !v.is_boolean())
+                || (badge.hidden && !hideable_badge(badge.badge_id))
+            {
+                return Err(Error::InvalidResponse);
+            }
+            owned.push(badge);
+        }
+        if owned
+            .iter()
+            .filter(|badge| badge.badge_id != PINNED_BADGE)
+            .count()
+            > MAX_BADGE_SETTINGS
+        {
+            return Err(Error::InvalidResponse);
+        }
+        Ok(owned)
+    }
+
     /// Ring the other side of a direct-message call. `recipient` names one member of a group
     /// conversation; `None` rings everyone in it. The route is unofficial, so a failure is
     /// reported rather than retried — a repeated ring would ring twice.
@@ -3234,7 +3371,7 @@ impl HttpClient {
             validate_id(recipient)?;
         }
         let body = match recipient {
-            Some(recipient) => serde_json::json!({ "recipients": [recipient] }),
+            Some(recipient) => serde_json::json!({ "recipients": [recipient.to_string()] }),
             None => serde_json::json!({ "recipients": null }),
         };
         let _: serde_json::Value = self
@@ -3750,15 +3887,18 @@ impl HttpClient {
         #[derive(serde::Deserialize)]
         struct Response {
             threads: Vec<pc_model::Channel>,
+            #[serde(default, deserialize_with = "pc_model::lenient::vec")]
+            members: Vec<ListedThreadMember>,
         }
-        let response: Response = self
+        let Response {
+            mut threads,
+            members,
+        } = self
             .request("GET", format!("/guilds/{guild}/threads/active"), None)
             .await?;
-        Ok(response
-            .threads
-            .into_iter()
-            .filter(|thread| thread.parent_id.map(|id| id.0) == Some(parent))
-            .collect())
+        threads.retain(|thread| thread.parent_id.map(|id| id.0) == Some(parent));
+        attach_listed_thread_members(threads.iter_mut(), members);
+        Ok(threads)
     }
     /// Fetch one public archived page. `before` is an ISO8601 archive timestamp.
     pub async fn public_archived_threads(
@@ -3774,7 +3914,7 @@ impl HttpClient {
         if let Some(timestamp) = before {
             path.push_str(&format!("&before={}", encode_query(timestamp)));
         }
-        self.request("GET", path, None).await
+        self.archived_threads_page(path).await
     }
 
     /// Fetch one joined-private archived page. `before` is a thread snowflake.
@@ -3792,7 +3932,16 @@ impl HttpClient {
         if let Some(id) = before {
             path.push_str(&format!("&before={id}"));
         }
-        self.request("GET", path, None).await
+        self.archived_threads_page(path).await
+    }
+
+    async fn archived_threads_page(&self, path: String) -> Result<ArchivedThreadsPage, Error> {
+        let ArchivedThreadsResponse { mut page, members } = self.request("GET", path, None).await?;
+        attach_listed_thread_members(
+            page.threads.iter_mut().map(|thread| &mut thread.channel),
+            members,
+        );
+        Ok(page)
     }
     pub async fn messages(
         &self,
@@ -4023,6 +4172,23 @@ impl HttpClient {
         silent: bool,
         tts: bool,
     ) -> Result<pc_model::Message, Error> {
+        self.send_message_with_attachment_progress(
+            channel, content, nonce, reply_to, files, silent, tts, None,
+        )
+        .await
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub async fn send_message_with_attachment_progress(
+        &self,
+        channel: u64,
+        content: String,
+        nonce: String,
+        reply_to: Option<u64>,
+        files: Vec<UploadAttachment>,
+        silent: bool,
+        tts: bool,
+        progress: Option<upload::UploadObserver>,
+    ) -> Result<pc_model::Message, Error> {
         if *self.cancelled.borrow() {
             return Err(Error::Cancelled);
         }
@@ -4032,8 +4198,9 @@ impl HttpClient {
             format!("/channels/{channel}/messages"),
             Some(body),
             &content_type,
-            true,
-            Some(pc_identity::MessageContext::ChatInput),
+            ResponsePolicy::RetryRateLimit,
+            RequestIdentity::Account(Some(pc_identity::MessageContext::ChatInput)),
+            progress,
         )
         .await
     }
@@ -5169,7 +5336,20 @@ impl HttpClient {
             validate_id(guild)?;
             path.push_str(&format!("&guild_id={guild}"));
         }
-        self.request("GET", path, None).await
+        let profile: UserProfileResponse = self.request("GET", path, None).await?;
+        if profile.user.id.0 != user
+            || guild.is_some_and(|expected| {
+                profile.guild.as_ref().is_some_and(|g| g.id.0 != expected)
+                    || profile
+                        .guild_member_profile
+                        .as_ref()
+                        .and_then(|m| m.guild_id)
+                        .is_some_and(|g| g.0 != expected)
+            })
+        {
+            return Err(Error::InvalidResponse);
+        }
+        Ok(profile)
     }
 
     /// The catalog product sold as `sku`, or `None` when the catalog has no usable effect for it.
@@ -5267,17 +5447,17 @@ impl HttpClient {
         if body.is_empty() {
             return Err(Error::InvalidGroupDm);
         }
-        let channel: pc_model::Channel = self
+        let updated: pc_model::Channel = self
             .request(
                 "PATCH",
                 format!("/channels/{channel}"),
                 Some(serde_json::Value::Object(body).to_string().into_bytes()),
             )
             .await?;
-        if channel.id.0 == 0 || channel.kind != pc_model::ChannelType::GroupDm {
+        if updated.id.0 != channel || updated.kind != pc_model::ChannelType::GroupDm {
             return Err(Error::InvalidGroupDm);
         }
-        Ok(channel)
+        Ok(updated)
     }
 
     /// Add one recipient to a group DM.
@@ -5329,6 +5509,19 @@ impl HttpClient {
                 "DELETE",
                 format!("/channels/{channel}/recipients/@me"),
                 None,
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Accept an existing direct-message request without changing relationships.
+    pub async fn accept_message_request(&self, channel: u64) -> Result<(), Error> {
+        validate_id(channel)?;
+        let _: serde_json::Value = self
+            .request_once(
+                "PUT",
+                format!("/channels/{channel}/recipients/@me"),
+                Some(br#"{"consent_status":2}"#.to_vec()),
             )
             .await?;
         Ok(())
@@ -6660,8 +6853,16 @@ impl HttpClient {
         body: Option<Vec<u8>>,
         content_type: &str,
     ) -> Result<T, Error> {
-        self.request_with_retry_policy(method, path, body, content_type, true, None)
-            .await
+        self.request_with_retry_policy(
+            method,
+            path,
+            body,
+            content_type,
+            ResponsePolicy::RetryRateLimit,
+            RequestIdentity::Account(None),
+            None,
+        )
+        .await
     }
     /// A request that says where in the interface it started. Only a message create has a
     /// context, so every other request passes `None`.
@@ -6672,8 +6873,16 @@ impl HttpClient {
         body: Option<Vec<u8>>,
         context: pc_identity::MessageContext,
     ) -> Result<T, Error> {
-        self.request_with_retry_policy(method, path, body, "application/json", true, Some(context))
-            .await
+        self.request_with_retry_policy(
+            method,
+            path,
+            body,
+            "application/json",
+            ResponsePolicy::RetryRateLimit,
+            RequestIdentity::Account(Some(context)),
+            None,
+        )
+        .await
     }
     async fn request_once<T: DeserializeOwned>(
         &self,
@@ -6681,17 +6890,27 @@ impl HttpClient {
         path: String,
         body: Option<Vec<u8>>,
     ) -> Result<T, Error> {
-        self.request_with_retry_policy(method, path, body, "application/json", false, None)
-            .await
+        self.request_with_retry_policy(
+            method,
+            path,
+            body,
+            "application/json",
+            ResponsePolicy::Once,
+            RequestIdentity::Account(None),
+            None,
+        )
+        .await
     }
+    #[allow(clippy::too_many_arguments)]
     async fn request_with_retry_policy<T: DeserializeOwned>(
         &self,
         method: &str,
         path: String,
         body: Option<Vec<u8>>,
         content_type: &str,
-        retry_rate_limit: bool,
-        context: Option<pc_identity::MessageContext>,
+        policy: ResponsePolicy,
+        identity: RequestIdentity,
+        progress: Option<upload::UploadObserver>,
     ) -> Result<T, Error> {
         let mut cancelled = self.cancelled.subscribe();
         if *cancelled.borrow() {
@@ -6700,17 +6919,19 @@ impl HttpClient {
         tokio::select! {
             biased;
             _ = cancelled.wait_for(|cancelled| *cancelled) => Err(Error::Cancelled),
-            result = self.request_active(method,path,body,content_type,retry_rate_limit,context) => result,
+            result = self.request_active(method,path,body,content_type,policy,identity,progress) => result,
         }
     }
+    #[allow(clippy::too_many_arguments)]
     async fn request_active<T: DeserializeOwned>(
         &self,
         method: &str,
         path: String,
         body: Option<Vec<u8>>,
         content_type: &str,
-        retry_rate_limit: bool,
-        context: Option<pc_identity::MessageContext>,
+        policy: ResponsePolicy,
+        identity: RequestIdentity,
+        progress: Option<upload::UploadObserver>,
     ) -> Result<T, Error> {
         let route = route_key(method, &path);
         let major = major_resource(&path);
@@ -6740,10 +6961,9 @@ impl HttpClient {
                     None => break gate,
                 }
             };
-            let req = HttpRequest {
-                method: method.into(),
-                url: format!("https://discord.com/api/v9{path}"),
-                headers: vec![
+            let headers = match identity {
+                RequestIdentity::Anonymous => Vec::new(),
+                RequestIdentity::Account(context) => vec![
                     HttpHeader {
                         name: "Authorization".into(),
                         value: self.token.clone(),
@@ -6767,16 +6987,40 @@ impl HttpClient {
                     value: context.header(),
                 }))
                 .collect(),
+            };
+            let req = HttpRequest {
+                method: method.into(),
+                url: format!("https://discord.com/api/v9{path}"),
+                headers,
                 body: body.clone(),
                 timeout_ms: Some(30_000),
             };
-            let response = self
-                .transport
-                .send(req)
-                .await
-                .map_err(|_| Error::Transport)?;
+            let mut response = self
+                .send_upload_request(req, attempt, progress.as_ref())
+                .await?;
+            let oversized =
+                matches!(policy, ResponsePolicy::BoundedOnce(max) if response.body.len() > max);
+            if oversized {
+                // Rate headers remain useful, but a bounded response must not be decoded.
+                response.body.clear();
+            }
             self.rates.lock().await.observe(&route, &major, &response);
-            if response.status == 429 && attempt < 3 && retry_rate_limit {
+            if oversized {
+                return Err(Error::ResponseTooLarge);
+            }
+            if path == game_catalog::ROUTE && response.body.len() > game_catalog::MAX_BYTES {
+                return Err(Error::InvalidResponse);
+            }
+            if (path == emoji_frecency::FRECENCY_SETTINGS_ROUTE
+                && response.body.len() > guild_folders::MAX_SETTINGS_RESPONSE)
+                || account_profile::exceeds_response_limit(&path, response.body.len())
+            {
+                return Err(Error::InvalidResponse);
+            }
+            if response.status == 429
+                && attempt < 3
+                && matches!(policy, ResponsePolicy::RetryRateLimit)
+            {
                 let delay = retry_delay(&response).unwrap_or(Duration::from_secs(1));
                 if delay <= Duration::from_secs(10) {
                     continue;
@@ -6822,7 +7066,7 @@ impl HttpClient {
                     .take(512)
                     .collect();
                 return Err(match response.status {
-                    401 => Error::AuthInvalid {
+                    401 if matches!(identity, RequestIdentity::Account(_)) => Error::AuthInvalid {
                         status: response.status,
                         code,
                         message,
@@ -7464,7 +7708,7 @@ mod tests {
             json!({"badges": [
                 {"badge_id": 1, "name": "Staff", "description": "Works here", "owned": true,
                  "simple_icon_url": "https://cdn.example/staff.svg",
-                 "complex_icon_static_url": "https://cdn.example/staff.png", "rarity": 4},
+                 "complex_icon_static_url": "https://cdn.example/staff.png", "rarity": 5},
                 {"badge_id": 2, "name": "Beta", "is_earnable": true,
                  "simple_icon_url": "", "simple_icon_raster_url": "https://cdn.example/beta.png",
                  "current_tier": "gold", "next_tier": "diamond", "info_label": "Beta tester"},
@@ -7476,11 +7720,11 @@ mod tests {
         assert_eq!(badges.len(), 3);
         assert_eq!(badges[0].badge_id, 1);
         assert!(badges[0].owned);
-        assert_eq!(badges[0].rarity, Some(4));
+        assert_eq!(badges[0].rarity, Some(5));
         assert_eq!(
             badges[0].icon_url.as_deref(),
-            Some("https://cdn.example/staff.svg"),
-            "the first usable artwork wins"
+            Some("https://cdn.example/staff.png"),
+            "prefer displayable raster artwork"
         );
         assert_eq!(
             badges[1].icon_url.as_deref(),
@@ -7497,12 +7741,59 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn editing_reads_owned_badges_without_writing_or_dropping_hidden_entries() {
+        let (client, fake) = client(vec![
+            response(
+                200,
+                json!({"badges":[{"badge_id":3,"owned":false},{"badge_id":2,"owned":true,"hidden":true},{"badge_id":1,"owned":true}]}),
+                &[],
+            ),
+            response(
+                200,
+                json!({"badges":[{"badge_id":2,"owned":true},{"badge_id":2,"owned":true}]}),
+                &[],
+            ),
+            response(
+                200,
+                json!({"badges":[{"badge_id":2,"owned":"invalid"}]}),
+                &[],
+            ),
+        ]);
+        let owned = client.editable_badges().await.unwrap();
+        assert_eq!(
+            owned
+                .iter()
+                .map(|b| (b.badge_id, b.hidden))
+                .collect::<Vec<_>>(),
+            vec![(2, true), (1, false)]
+        );
+        assert!(matches!(
+            client.editable_badges().await,
+            Err(Error::InvalidResponse)
+        ));
+        assert!(matches!(
+            client.editable_badges().await,
+            Err(Error::InvalidResponse)
+        ));
+        assert!(
+            fake.requests
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|(_, req)| req.method == "GET" && req.url.ends_with("/users/@me/badges"))
+        );
+    }
+
+    #[tokio::test]
     async fn ringing_a_direct_message_call_names_the_recipient() {
         let (client, fake) = client(vec![
             response(200, json!({}), &[]),
             response(200, json!({}), &[]),
         ]);
-        client.ring_call(5, Some(9)).await.unwrap();
+        client
+            .ring_call(5, Some(12_345_678_901_234_567))
+            .await
+            .unwrap();
         client.ring_call(5, None).await.unwrap();
         let requests = fake.requests.lock().unwrap();
         assert_eq!(requests[0].1.method, "POST");
@@ -7512,7 +7803,7 @@ mod tests {
         );
         let body: serde_json::Value =
             serde_json::from_slice(requests[0].1.body.as_deref().unwrap()).unwrap();
-        assert_eq!(body, json!({"recipients": [9]}));
+        assert_eq!(body, json!({"recipients": ["12345678901234567"]}));
         assert_eq!(
             requests[1].1.url,
             "https://discord.com/api/v9/channels/5/call/ring"
@@ -8745,14 +9036,20 @@ mod tests {
         let (client, fake) = client(vec![response(
             200,
             json!({"threads":[
-            {"id":"1","type":11,"parent_id":"10","name":"First"},
-            {"id":"2","type":11,"parent_id":"11","name":"Other"}
+            {"id":"1","type":11,"parent_id":"10","name":"First","last_message_id":"99","message_count":6},
+            {"id":"2","type":11,"parent_id":"11","name":"Other","last_message_id":"unavailable"},
+            {"id":"3","type":11,"parent_id":"10","name":"Third","last_message_id":"unavailable","message_count":-1}
         ],"members":[]}),
             &[],
         )]);
         let threads = client.active_threads(5, 10).await.unwrap();
-        assert_eq!(threads.len(), 1);
+        assert_eq!(threads.len(), 2);
         assert_eq!(threads[0].id.0, 1);
+        assert_eq!(threads[0].last_message_id.map(|id| id.0), Some(99));
+        assert_eq!(threads[0].message_count, Some(6));
+        assert_eq!(threads[1].id.0, 3);
+        assert_eq!(threads[1].last_message_id, None);
+        assert_eq!(threads[1].message_count, None);
         assert!(
             fake.requests.lock().unwrap()[0]
                 .1
@@ -8767,12 +9064,15 @@ mod tests {
             json!({"threads":[
                 {"id":"1","type":11,"parent_id":"10","name":"Joined",
                  "member":{"id":"1","user_id":"7","join_timestamp":"2026-01-01T00:00:00Z","flags":1}},
-                {"id":"2","type":11,"parent_id":"10","name":"Not joined"}
-            ],"members":[]}),
+                {"id":"2","type":11,"parent_id":"10","name":"Joined via sibling membership"},
+                {"id":"3","type":11,"parent_id":"10","name":"Not joined"}
+            ],"members":[{"id":"1","user_id":"7","flags":8},
+                {"id":"2","user_id":"7","flags":2}, {"id":"3","flags":"bad"},
+                {"id":"4","user_id":"7","flags":1}]}),
             &[],
         )]);
         let threads = client.active_threads(5, 10).await.unwrap();
-        assert_eq!(threads.len(), 2);
+        assert_eq!(threads.len(), 3);
         let joined = threads.iter().find(|t| t.id.0 == 1).unwrap();
         let member = joined.member.as_ref().unwrap();
         assert_eq!(member.user_id.map(|id| id.0), Some(7));
@@ -8781,10 +9081,14 @@ mod tests {
             Some("2026-01-01T00:00:00Z")
         );
         assert_eq!(member.flags, Some(1));
+        assert_eq!(
+            threads[1].member.as_ref().and_then(|member| member.flags),
+            Some(2)
+        );
         assert!(
             threads
                 .iter()
-                .find(|t| t.id.0 == 2)
+                .find(|t| t.id.0 == 3)
                 .unwrap()
                 .member
                 .is_none()
@@ -8795,12 +9099,12 @@ mod tests {
         let (client, fake) = client(vec![
             response(
                 200,
-                json!({"threads":[{"id":"22","type":11,"parent_id":"10","thread_metadata":{"archive_timestamp":"2026-01-02T10:00:00+00:00"}}],"members":[],"has_more":true}),
+                json!({"threads":[{"id":"22","type":11,"parent_id":"10","thread_metadata":{"archive_timestamp":"2026-01-02T10:00:00+00:00"}}],"members":[{"id":"22","user_id":"7"}],"has_more":true}),
                 &[],
             ),
             response(
                 200,
-                json!({"threads":[{"id":"21","type":12,"parent_id":"10"}],"members":[],"has_more":false}),
+                json!({"threads":[{"id":"21","type":12,"parent_id":"10"}],"members":[{"id":"21","user_id":"7"}],"has_more":false}),
                 &[],
             ),
         ]);
@@ -8810,6 +9114,7 @@ mod tests {
             .unwrap();
         assert!(public.has_more);
         assert_eq!(public.threads[0].channel.id.0, 22);
+        assert!(public.threads[0].channel.member.is_some());
         assert_eq!(
             public.threads[0]
                 .thread_metadata
@@ -8825,6 +9130,7 @@ mod tests {
             .unwrap();
         assert!(!private.has_more);
         assert_eq!(private.threads[0].channel.id.0, 21);
+        assert!(private.threads[0].channel.member.is_some());
         assert!(private.threads[0].thread_metadata.is_none());
         let requests = fake.requests.lock().unwrap();
         assert_eq!(
@@ -10226,6 +10532,31 @@ mod cancellation_tests {
         }
     }
     #[tokio::test]
+    async fn logout_cancels_the_active_storage_upload() {
+        let transport = Arc::new(Blocking {
+            started: tokio::sync::Notify::new(),
+            count: 0.into(),
+        });
+        let client = Arc::new(HttpClient::new(transport.clone(), "fixture".into()));
+        let request = client.clone();
+        let task = tokio::spawn(async move {
+            let slot = upload::StagedAttachment {
+                id: 0,
+                upload_filename: "0/file".into(),
+                upload_url: "https://discord-attachments-uploads-prd.storage.googleapis.com/file"
+                    .into(),
+            };
+            request.upload_staged(&slot, &[1, 2]).await
+        });
+        transport.started.notified().await;
+        client.cancel();
+        let result = tokio::time::timeout(std::time::Duration::from_secs(1), task)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(result, Err(Error::Cancelled)));
+    }
+    #[tokio::test]
     async fn relationship_write_cancels_inflight_without_retry() {
         let transport = Arc::new(Blocking {
             started: tokio::sync::Notify::new(),
@@ -10997,10 +11328,10 @@ mod protection_tests {
     }
 
     #[tokio::test]
-    async fn detectable_applications_parse_the_list_response() {
+    async fn embedded_applications_parse_the_list_response() {
         let (client, fake) = client(vec![response(
             200,
-            json!([
+            json!({"activities": [], "applications": [
                 {
                     "id":"42",
                     "name":"Watch Together",
@@ -11010,10 +11341,10 @@ mod protection_tests {
                     "bot_public":true
                 },
                 {"id":"43","name":"Sketch Heads"}
-            ]),
+            ]}),
             &[],
         )]);
-        let apps = client.detectable_applications().await.unwrap();
+        let apps = client.embedded_applications(Some(7)).await.unwrap();
         assert_eq!(apps.len(), 2);
         assert_eq!(apps[0].id.0, 42);
         assert_eq!(apps[0].name, "Watch Together");
@@ -11030,7 +11361,7 @@ mod protection_tests {
         assert_eq!(requests[0].1.method, "GET");
         assert_eq!(
             requests[0].1.url,
-            "https://discord.com/api/v9/applications/detectable"
+            "https://discord.com/api/v9/activities/shelf?guild_id=7"
         );
         assert!(requests[0].1.body.is_none());
     }
@@ -11071,6 +11402,24 @@ mod protection_tests {
                 "target_application_id":"42"
             })
         );
+    }
+
+    #[tokio::test]
+    async fn activity_invite_requires_a_usable_code_and_the_requested_app() {
+        let (client, _) = client(vec![
+            response(
+                200,
+                json!({"code":"activity","target_application":{"id":"3"}}),
+                &[],
+            ),
+            response(200, json!({"code":"not/a/code"}), &[]),
+        ]);
+        for _ in 0..2 {
+            assert!(matches!(
+                client.create_activity_invite(10, 42, 600, 0).await,
+                Err(Error::InvalidResponse)
+            ));
+        }
     }
 
     #[tokio::test]
@@ -11213,6 +11562,51 @@ mod protection_tests {
             client.edit_group_dm(9, None, None).await,
             Err(Error::InvalidGroupDm)
         ));
+    }
+
+    #[tokio::test]
+    async fn message_request_consent_uses_one_authenticated_scoped_put() {
+        let (client, http) = client(vec![
+            Ok(HttpResponse {
+                status: 204,
+                body: Vec::new(),
+                headers: Vec::new(),
+            }),
+            response(429, json!({"retry_after": 1.5}), &[]),
+        ]);
+        assert!(matches!(
+            client.accept_message_request(0).await,
+            Err(Error::InvalidId)
+        ));
+        client.accept_message_request(21).await.unwrap();
+        assert!(matches!(
+            client.accept_message_request(22).await,
+            Err(Error::RateLimited {
+                retry_after_ms: 1500,
+                ..
+            })
+        ));
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        for ((_, request), id) in requests.iter().zip([21, 22]) {
+            assert_eq!(request.method, "PUT");
+            assert!(
+                request
+                    .url
+                    .ends_with(&format!("/channels/{id}/recipients/@me"))
+            );
+            assert!(
+                request
+                    .headers
+                    .iter()
+                    .any(|header| header.name == "Authorization" && header.value == "secret-token")
+            );
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(request.body.as_deref().unwrap())
+                    .unwrap(),
+                json!({"consent_status": 2})
+            );
+        }
     }
 
     #[tokio::test]

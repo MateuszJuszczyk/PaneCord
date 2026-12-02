@@ -6,8 +6,10 @@ struct UserProfileButton: View {
     var user: User
     var member: Member? = nil
     var size: CGFloat
+    let developerMode: Bool
     var showsStatus = false
     var statusRing: Color = .clear
+    var animatesDecoration = true
     var loadProfile: (() async -> UserProfile?)? = nil
     /// The note the account keeps about this user, or nil when it has none.
     var note: String? = nil
@@ -23,7 +25,8 @@ struct UserProfileButton: View {
         Button {
             isPresented.toggle()
         } label: {
-            AvatarView(user: user, size: size, showsStatus: showsStatus, statusRing: statusRing)
+            AvatarView(user: user, size: size, showsStatus: showsStatus, statusRing: statusRing,
+                       animatesDecoration: animatesDecoration)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(member.map {
@@ -31,9 +34,10 @@ struct UserProfileButton: View {
         } ?? LocalizedString.string("profile.showFor", user.displayName))
         .help(LocalizedString.string("profile.showHelp"))
         .popover(isPresented: $isPresented, arrowEdge: .trailing) {
-            UserProfileView(user: user, member: member, loadProfile: loadProfile, note: note,
-                            saveNote: saveNote, loadBadges: loadBadges,
-                            loadProfileEffect: loadProfileEffect)
+            UserProfileView(user: user, member: member, developerMode: developerMode,
+                            animatesDecoration: animatesDecoration,
+                            loadProfile: loadProfile, note: note, saveNote: saveNote,
+                            loadBadges: loadBadges, loadProfileEffect: loadProfileEffect)
         }
         .onChange(of: user.id) { _, _ in isPresented = false }
     }
@@ -42,6 +46,8 @@ struct UserProfileButton: View {
 struct UserProfileView: View {
     var user: User
     var member: Member? = nil
+    let developerMode: Bool
+    var animatesDecoration = true
     var loadProfile: (() async -> UserProfile?)? = nil
     var note: String? = nil
     var saveNote: ((String) async -> Bool)? = nil
@@ -51,7 +57,9 @@ struct UserProfileView: View {
     var loadProfileEffect: ((Snowflake) async -> ProfileEffect?)? = nil
     @State private var badges: [UserBadge] = []
     @State private var profileEffect: ProfileEffect?
-    @State private var profile: UserProfile?
+    var initialProfile: UserProfile? = nil
+    @State private var fetchedProfile: UserProfile?
+    private var profile: UserProfile? { initialProfile ?? fetchedProfile }
     @State private var isLoading = false
     @State private var loadError: String?
     @State private var noteDraft = ""
@@ -60,16 +68,45 @@ struct UserProfileView: View {
     @State private var noteFailure: String?
 
     var body: some View {
+        ViewThatFits(in: .vertical) {
+            profileContent.fixedSize(horizontal: false, vertical: true)
+            ScrollView { profileContent }
+        }
+        .frame(width: 300)
+        .frame(maxHeight: 560)
+        .fixedSize(horizontal: false, vertical: true)
+        .background {
+            if let profileEffect { ProfileEffectBackdrop(effect: profileEffect) }
+        }
+        .environment(\.openURL, ExternalURLRouter.shared.action())
+        .task(id: user.id) { await load() }
+        .task(id: user.id) {
+            if let loadBadges {
+                let loaded = await loadBadges()
+                if !Task.isCancelled { badges = UserBadge.profileBadges(loaded) }
+            }
+        }
+        .task(id: profile?.profileEffectSKU) { await loadEffect() }
+    }
+
+    private var profileContent: some View {
         VStack(alignment: .leading, spacing: 16) {
+            if let profile, profile.bannerURL != nil || profile.accentColor != nil {
+                RemoteImage(request: profile.bannerURL.map { MediaRequest(url: $0, maxPixel: 600, animated: false) },
+                            cornerRadius: 9, placeholder: profile.accentColor.map { Color(rgb: $0) } ?? .secondary.opacity(0.12))
+                    .frame(height: 76)
+                    .accessibilityHidden(true)
+            }
             HStack(alignment: .top, spacing: 12) {
-                AvatarView(user: user, size: 56, showsStatus: true)
+                AvatarView(user: profileAvatar, size: 56, showsStatus: true, animatesDecoration: animatesDecoration)
                 VStack(alignment: .leading, spacing: 3) {
-                    StyledName(text: displayName, style: user.nameStyle,
+                    StyledName(text: displayName, style: profile?.user.nameStyle ?? user.nameStyle,
                                fallback: member?.colorRole?.color.map { Color(rgb: $0) } ?? .primary)
                         .font(.headline)
                         .textSelection(.enabled)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .background {
                             if let nameplate = activeNameplate {
                                 NameplateBackdrop(nameplate: nameplate)
@@ -85,7 +122,6 @@ struct UserProfileView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                Spacer(minLength: 0)
             }
 
             if !badges.isEmpty {
@@ -102,7 +138,7 @@ struct UserProfileView: View {
             if let profile, let pronouns = profile.pronouns, !pronouns.isEmpty {
                 Text(pronouns).font(.callout).foregroundStyle(.secondary)
             }
-            if let profile, let bio = profile.bio, !bio.isEmpty {
+            if let bio = profile?.displayBio {
                 Text(bio).font(.callout).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             } else if isLoading {
@@ -150,20 +186,7 @@ struct UserProfileView: View {
             }
 
             if let profile {
-                if !profile.mutualGuilds.isEmpty || (profile.mutualFriendsCount ?? 0) > 0 {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(LocalizedString.string("profile.mutualsSection")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                        if let count = profile.mutualFriendsCount, count > 0 {
-                            Text(count == 1
-                                 ? LocalizedString.string("profile.mutualFriends.one")
-                                 : LocalizedString.string("profile.mutualFriends.other", count)).font(.callout)
-                        }
-                        ForEach(profile.mutualGuilds.prefix(5), id: \.id) { guild in
-                            Text(guild.name ?? LocalizedString.string("profile.serverFallback", String(guild.id)))
-                                .font(.callout).foregroundStyle(.secondary)
-                        }
-                    }
-                }
+                ProfileMutualsView(profile: profile)
                 if !profile.connectedAccounts.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(LocalizedString.string("profile.connectionsSection")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
@@ -179,24 +202,25 @@ struct UserProfileView: View {
                 }
             }
 
-            Divider()
+            if saveNote != nil || developerMode { Divider() }
             if saveNote != nil { noteSection }
-            Button(LocalizedString.string("profile.copyUserID"), systemImage: "doc.on.doc") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(String(user.id), forType: .string)
+            if developerMode {
+                Button(LocalizedString.string("profile.copyUserID"), systemImage: "doc.on.doc") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(String(user.id), forType: .string)
+                }
+                .controlSize(.small)
             }
-            .controlSize(.small)
         }
         .padding(16)
-        .frame(width: 280, alignment: .leading)
-        .background {
-            if let profileEffect {
-                ProfileEffectBackdrop(effect: profileEffect)
-            }
-        }
-        .environment(\.openURL, ExternalURLRouter.shared.action())
-        .task { await load() }
-        .task(id: profile?.profileEffectSKU) { await loadEffect() }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var profileAvatar: User {
+        var avatar = user
+        avatar.avatarURL = profile?.guildAvatarURL ?? profile?.user.avatarURL ?? user.avatarURL
+        avatar.avatarDecoration = profile?.user.avatarDecoration ?? user.avatarDecoration
+        return avatar
     }
 
     /// The account's private note about this user, editable in place. Only the account
@@ -277,7 +301,7 @@ struct UserProfileView: View {
 
     /// The nameplate to draw, or nil when the user has none or the rental ran out.
     private var activeNameplate: Nameplate? {
-        guard let nameplate = user.nameplate, nameplate.isActive() else { return nil }
+        guard let nameplate = profile?.user.nameplate ?? user.nameplate, nameplate.isActive() else { return nil }
         return nameplate
     }
 
@@ -299,16 +323,13 @@ struct UserProfileView: View {
     }
 
     private func load() async {
-        if let loadBadges, badges.isEmpty {
-            let loaded = await loadBadges()
-            if !Task.isCancelled { badges = loaded }
-        }
         guard let loadProfile, profile == nil, !isLoading else { return }
         isLoading = true
         loadError = nil
         let value = await loadProfile()
         isLoading = false
-        if let value { profile = value }
+        guard !Task.isCancelled else { return }
+        if let value, value.user.id == user.id { fetchedProfile = value }
         else { loadError = LocalizedString.string("profile.unavailable") }
     }
 }
@@ -320,9 +341,9 @@ private struct BadgeChip: View {
 
     private var tint: Color {
         switch badge.rarity {
-        case .legendary: .orange
-        case .rare: .purple
-        case .uncommon: .blue
+        case .mythic: .orange
+        case .epic: .purple
+        case .rare: .blue
         case .common, nil: .secondary
         }
     }

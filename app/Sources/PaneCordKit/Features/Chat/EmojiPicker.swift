@@ -182,18 +182,37 @@ struct EmojiPickerView: View {
     @Environment(\.dismiss) private var dismiss
     var guild: Snowflake?
     var onEmoji: (CustomEmoji) -> Void
-    var onSticker: (Sticker) -> Void
+    var onSticker: ((Sticker) -> Void)?
     /// Unicode emoji insert their character at the caret, the way a custom emoji inserts its token.
     var onUnicodeEmoji: (String) -> Void
     /// Keeps the existing draft-only emoji-link conversion reachable from the same button.
     var onConvertLinks: (() -> Void)? = nil
     var canConvertLinks = true
-    @State private var picker = EmojiPickerModel()
+    @State private var picker: EmojiPickerModel
     @State private var packModel = StickerPackModel()
     @State private var query = ""
     @State private var tab = Tab.emoji
     @State private var scope = Scope.server
     @State private var sending: Snowflake?
+
+    init(guild: Snowflake?, onEmoji: @escaping (CustomEmoji) -> Void,
+         onSticker: ((Sticker) -> Void)? = nil, onUnicodeEmoji: @escaping (String) -> Void,
+         onConvertLinks: (() -> Void)? = nil, canConvertLinks: Bool = true) {
+        self.guild = guild
+        self.onEmoji = onEmoji
+        self.onSticker = onSticker
+        self.onUnicodeEmoji = onUnicodeEmoji
+        self.onConvertLinks = onConvertLinks
+        self.canConvertLinks = canConvertLinks
+        if onSticker == nil {
+            _picker = State(initialValue: EmojiPickerModel(fetch: { guild, service in
+                EmojiPickerContents(emojis: try await service.guildEmojis(guild: guild))
+            }))
+        } else {
+            _picker = State(initialValue: EmojiPickerModel())
+        }
+        _scope = State(initialValue: guild == nil ? .unicode(.smileysAndPeople) : .server)
+    }
 
     enum Tab: Hashable { case emoji, stickers }
 
@@ -218,7 +237,8 @@ struct EmojiPickerView: View {
     /// shortcode, and a key this build cannot draw is skipped rather than shown blank.
     private var frequentEmojis: [FrequentEmoji] {
         guard let ranking = model.emojiFrecency else { return [] }
-        return ranking.displayKeys.compactMap { key in
+        let keys = onSticker == nil ? Array(ranking.reactions.prefix(EmojiFrecency.displayLimit)) : ranking.displayKeys
+        return keys.compactMap { key in
             if let id = Snowflake(key), let emoji = picker.emojis.first(where: { $0.id == id }) {
                 return .custom(emoji)
             }
@@ -249,12 +269,14 @@ struct EmojiPickerView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Picker("Kind", selection: $tab) {
-                Text(LocalizedString.string("chat.emoji.tabEmoji")).tag(Tab.emoji)
-                Text(LocalizedString.string("chat.emoji.tabStickers")).tag(Tab.stickers)
+            if onSticker != nil {
+                Picker("Kind", selection: $tab) {
+                    Text(LocalizedString.string("chat.emoji.tabEmoji")).tag(Tab.emoji)
+                    Text(LocalizedString.string("chat.emoji.tabStickers")).tag(Tab.stickers)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
             TextField(LocalizedString.string("common.search"), text: $query)
                 .textFieldStyle(.roundedBorder)
             content
@@ -277,7 +299,7 @@ struct EmojiPickerView: View {
                         service: model.service,
                         revision: guild.map { model.emojiRevisions[$0] ?? 0 } ?? 0)
         }
-        .task { packModel.load(service: model.service) }
+        .task { if onSticker != nil { packModel.load(service: model.service) } }
         .task { await model.loadEmojiFrecency() }
         .onDisappear {
             picker.cancel()
@@ -305,7 +327,7 @@ struct EmojiPickerView: View {
     private var categoryStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 2) {
-                categoryButton(.server, title: "Server", systemImage: "person.2")
+                if guild != nil { categoryButton(.server, title: LocalizedString.string("chat.emoji.server"), systemImage: "person.2") }
                 if !frequentEmojis.isEmpty {
                     categoryButton(.frequent,
                                    title: LocalizedString.string("chat.emoji.frequent"),
@@ -451,7 +473,7 @@ struct EmojiPickerView: View {
     private func customEmojiButton(_ emoji: CustomEmoji) -> some View {
         Button {
             onEmoji(emoji)
-            Task { await model.recordEmojiUse(emoji.id.description, reaction: false) }
+            if onSticker != nil { Task { await model.recordEmojiUse(emoji.id.description, reaction: false) } }
         } label: { EmojiCell(emoji: emoji) }
             .buttonStyle(.plain)
             .disabled(!emoji.available)
@@ -462,7 +484,7 @@ struct EmojiPickerView: View {
     private func unicodeEmojiButton(_ entry: UnicodeEmoji.Entry) -> some View {
         Button {
             onUnicodeEmoji(entry.character)
-            Task { await model.recordEmojiUse(entry.name, reaction: false) }
+            if onSticker != nil { Task { await model.recordEmojiUse(entry.name, reaction: false) } }
         } label: { UnicodeEmojiCell(character: entry.character) }
             .buttonStyle(.plain)
             .help(":\(entry.name):")
@@ -478,7 +500,7 @@ struct EmojiPickerView: View {
     }
 
     private func send(_ sticker: Sticker) {
-        guard sending == nil else { return }
+        guard sending == nil, let onSticker else { return }
         sending = sticker.id
         onSticker(sticker)
         sending = nil
