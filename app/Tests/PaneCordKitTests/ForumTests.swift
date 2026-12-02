@@ -139,6 +139,9 @@ private actor HeldForumService: DiscordClientService, ForumClientService {
     private var heldOffset: UInt32?
     private var pageRelease: CheckedContinuation<Void, Never>?
     private var pageEntered: CheckedContinuation<Void, Never>?
+    private var holdDetails = false
+    private var detailsRelease: CheckedContinuation<Void, Never>?
+    private var detailsEntered: CheckedContinuation<Void, Never>?
     private var postRelease: CheckedContinuation<ForumPostMetadata, any Error>?
     private var postEntered: CheckedContinuation<Void, Never>?
     private(set) var postReads: [Snowflake] = []
@@ -154,6 +157,11 @@ private actor HeldForumService: DiscordClientService, ForumClientService {
         if pageRelease == nil { await withCheckedContinuation { pageEntered = $0 } }
     }
     func releasePage() { pageRelease?.resume(); pageRelease = nil }
+    func holdNextDetails() { holdDetails = true }
+    func waitForDetails() async {
+        if detailsRelease == nil { await withCheckedContinuation { detailsEntered = $0 } }
+    }
+    func releaseDetails() { detailsRelease?.resume(); detailsRelease = nil }
     func waitForPostRead() async {
         if postRelease == nil { await withCheckedContinuation { postEntered = $0 } }
     }
@@ -189,7 +197,17 @@ private actor HeldForumService: DiscordClientService, ForumClientService {
         updated.appliedTags = tags.sorted()
         return updated
     }
-    func forumDetails(guild: UInt64, channel: UInt64) async throws -> ForumDetails { try await base.forumDetails(guild: guild, channel: channel) }
+    func forumDetails(guild: UInt64, channel: UInt64) async throws -> ForumDetails {
+        if holdDetails {
+            holdDetails = false
+            await withCheckedContinuation {
+                detailsRelease = $0
+                detailsEntered?.resume()
+                detailsEntered = nil
+            }
+        }
+        return try await base.forumDetails(guild: guild, channel: channel)
+    }
     func createForumPost(parent: Channel, title: String, content: String, tags: Set<UInt64>) async throws -> Channel {
         calls += 1
         await withCheckedContinuation { releaseCall = $0; entered?.resume(); entered = nil }
@@ -272,13 +290,51 @@ extension ForumTests {
         #expect(await service.postReads.isEmpty)
     }
 
-    @Test(.timeLimit(.minutes(1))) func restoredPostWaitsForConfirmationBeforeAcceptingStalePage() async throws {
+    @Test(.timeLimit(.minutes(1))) func supersededPaginationLeavesConfirmationWithCurrentRefresh() async throws {
         let service = HeldForumService()
         let guild = try #require(try await service.guilds().first?.allGuilds.first)
         let parent = try #require(try await service.channels(guild: guild.id).first { $0.kind == .forum })
         let forum = ForumModel(parent: parent, service: service)
         let post = Channel(id: 31, guildID: parent.guildID, name: "Post", kind: .text,
                            parentID: parent.id, position: 0, threadKind: .public)
+        let metadata = ForumPostMetadata(channel: post, pinned: nil)
+        await service.setActivePages([
+            0: ActiveForumPostPage(threads: [post], nextOffset: 4),
+            4: ActiveForumPostPage(threads: [post], nextOffset: nil),
+        ])
+        await forum.load(.active)
+        await service.holdPage(at: 4)
+        let pagination = Task { await forum.loadMore(in: .active) }
+        await service.waitForPage()
+        var event = ForumActivity(guildID: parent.guildID, forumID: parent.id, threadID: 31, visible: false)
+        forum.receiveActivity(event)
+        event.visible = true
+        forum.receiveActivity(event)
+        await service.waitForPostRead()
+        await service.holdNextDetails()
+        let refresh = Task { await forum.load(.active) }
+        await service.waitForDetails()
+        await service.releasePostRead(metadata)
+        await service.releasePage()
+        await pagination.value
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(await service.postReads == [31])
+        #expect(forum.visibleThreads.isEmpty)
+        await service.releaseDetails()
+        await refresh.value
+        await service.waitForPostRead()
+        #expect(await service.postReads == [31, 31])
+        await service.releasePostRead(metadata)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func restoredPostWaitsForConfirmationBeforeAcceptingStalePage() async throws {
+        let service = HeldForumService()
+        let guild = try #require(try await service.guilds().first?.allGuilds.first)
+        let parent = try #require(try await service.channels(guild: guild.id).first { $0.kind == .forum })
+        let forum = ForumModel(parent: parent, service: service)
+        var post = Channel(id: 31, guildID: parent.guildID, name: "Post", kind: .text,
+                           parentID: parent.id, position: 0, threadKind: .public)
+        post.latestMessageID = 50
         let starter = Message(id: 31, channelID: 31, author: try await service.currentUser(),
                               content: "Before revocation", timestamp: Date())
         await service.setActivePages([0: ActiveForumPostPage(threads: [post], nextOffset: nil,
@@ -289,6 +345,7 @@ extension ForumTests {
         var event = ForumActivity(guildID: parent.guildID, forumID: parent.id, threadID: 31, visible: false)
         forum.receiveActivity(event)
         event.visible = true
+        event.latestMessageID = 80
         forum.receiveActivity(event)
         await service.waitForPostRead()
         await service.releasePage()
@@ -298,6 +355,8 @@ extension ForumTests {
         await service.holdPage(at: 0)
         let refreshing = Task { await forum.load(.active) }
         await service.waitForPage()
+        forum.receiveActivity(ForumActivity(guildID: parent.guildID, forumID: parent.id, threadID: 31,
+                                            needsRefresh: true))
         await service.releasePostRead(ForumPostMetadata(channel: post, pinned: nil))
         await service.releasePage()
         await refreshing.value
@@ -310,6 +369,7 @@ extension ForumTests {
             try await Task.sleep(for: .milliseconds(5))
         }
         #expect(forum.visibleThreads.map(\.id) == [31])
+        #expect(forum.visibleThreads.first?.latestMessageID == 50)
         #expect(forum.list.starterMessages.isEmpty)
     }
 

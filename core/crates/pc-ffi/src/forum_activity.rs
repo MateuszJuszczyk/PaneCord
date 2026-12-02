@@ -288,8 +288,17 @@ mod tests {
                 }),
             )
             .unwrap();
+        account
+            .apply_dispatch(
+                "THREAD_UPDATE",
+                json!({
+                    "guild_id": "2", "id": "41", "flags": OBFUSCATED_CHANNEL
+                }),
+            )
+            .unwrap();
         let restored = json!({"guild_id": "2", "threads": [
-            {"id": "30", "parent_id": "3", "type": 11}
+            {"id": "30", "parent_id": "3", "type": 11},
+            {"id": "41", "parent_id": "3", "type": 11}
         ]});
         let change = visibility_changes(&account, Some((2, 3)), &restored)
             .next()
@@ -304,6 +313,15 @@ mod tests {
                 Some((2, 3)),
                 "MESSAGE_CREATE",
                 &json!({"channel_id": "30", "id": "91"})
+            )
+            .is_some()
+        );
+        assert!(
+            from_dispatch(
+                &account,
+                Some((2, 3)),
+                "MESSAGE_CREATE",
+                &json!({"channel_id": "41", "id": "92"})
             )
             .is_some()
         );

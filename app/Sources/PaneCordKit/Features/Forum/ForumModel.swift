@@ -64,6 +64,7 @@ import Observation
             details = d
             filter.prune(available: d.tags)
             await list.load()
+            guard ticket == id, loadTicket == loadID else { return }
             reconcileLoadedPosts()
         } catch {
             guard ticket == id, loadTicket == loadID else { return }
@@ -80,20 +81,23 @@ import Observation
         let restoresAccess = activity.visible == true && list.isVisibilityRevoked(threadID)
         let advancesActivity = list.applyForumActivity(activity)
         let reading = currentRefresh?.threadID == threadID ? currentRefresh : nil
+        let pendingIndex = pendingRefreshes.firstIndex { $0.threadID == threadID }
+        let deferred = deferredReconciliations[threadID]
         if list.isHiddenForumPost(threadID), !restoresAccess {
-            guard activity.visible == false || activity.removed || activity.archived == true else { return }
-            deferredReconciliations.removeValue(forKey: threadID)
-            pendingRefreshes.removeAll { $0.threadID == threadID }
-            if reading != nil { currentRefresh = nil }
-            return
+            if activity.visible == false || activity.removed || activity.archived == true {
+                deferredReconciliations.removeValue(forKey: threadID)
+                pendingRefreshes.removeAll { $0.threadID == threadID }
+                if reading != nil { currentRefresh = nil }
+                return
+            }
+            let confirming = pendingIndex.map { pendingRefreshes[$0] } ?? reading ?? deferred
+            guard confirming?.confirmsVisibility == true, activity.needsRefresh else { return }
         }
         // Message creates have a unique ID, so a replay cannot move a card or repeat its read.
         if activity.latestMessageID != nil, !advancesActivity, !activity.mayInsert, !restoresAccess,
            activity.replyCount == nil, activity.pinned == nil, activity.archived == nil { return }
 
-        let pendingIndex = pendingRefreshes.firstIndex { $0.threadID == threadID }
         let loaded = list.threads.contains { $0.id == threadID }
-        let deferred = deferredReconciliations[threadID]
         guard pendingIndex != nil || reading != nil || deferred != nil ||
               activity.mayInsert || restoresAccess ||
               (activity.needsRefresh && (loaded || activity.latestMessageID == nil)),
@@ -109,7 +113,8 @@ import Observation
             // A deletion can make the latest message older than a preceding create.
             request.latestMessageID = nil
         }
-        if !loaded, !request.mayInsert, pendingIndex == nil, reading == nil {
+        if pendingIndex == nil, reading == nil,
+           (!loaded && !request.mayInsert) || (deferred?.confirmsVisibility == true && !resuming && (loading || list.loading)) {
             if deferred != nil || deferredReconciliations.count < 64 { deferredReconciliations[threadID] = request }
             return
         }
@@ -163,7 +168,9 @@ import Observation
 
     func loadMore(in kind: ThreadListKind) async {
         guard !loading, !creating, list.kind == kind, list.canLoadMore else { return }
+        let loadID = loadTicket, id = ticket
         await list.load()
+        guard loadTicket == loadID, ticket == id, !loading else { return }
         reconcileLoadedPosts()
     }
 
@@ -205,7 +212,13 @@ import Observation
             created = post
             if list.kind == .active {
                 deferActivityReads()
+                let loadID = UUID()
+                loadTicket = loadID
                 await list.reload(.active, preservingForumChanges: true)
+                guard ticket == id, loadTicket == loadID else {
+                    if ticket == id { creating = false }
+                    return
+                }
                 reconcileLoadedPosts()
             }
         } catch {
