@@ -356,7 +356,7 @@ public final class AppSession {
                 model.receiveForumActivity(ForumActivity(
                     guildID: activity.guild, forumID: activity.forum, threadID: activity.thread,
                     latestMessageID: activity.latestMessage, replyCount: activity.replyCount,
-                    pinned: activity.pinned, archived: activity.archived, removed: activity.removed,
+                    pinned: activity.pinned, archived: activity.archived, removed: activity.removed, visible: activity.visible,
                     mayInsert: activity.mayInsert, needsRefresh: activity.needsRefresh
                 ))
             case .membersChanged(let guild, let complete):

@@ -272,6 +272,32 @@ extension ForumTests {
         #expect(await service.postReads.isEmpty)
     }
 
+    @Test(.timeLimit(.minutes(1))) func forumRestoresVisibilityWithoutReversingDeletion() async throws {
+        let service = HeldForumService()
+        let guild = try #require(try await service.guilds().first?.allGuilds.first)
+        let parent = try #require(try await service.channels(guild: guild.id).first { $0.kind == .forum })
+        let list = ThreadListModel(service: service, guild: parent.guildID, parent: parent.id, usesForumPages: true)
+        let post = Channel(id: 31, guildID: parent.guildID, name: "Post", kind: .text,
+                           parentID: parent.id, position: 0, threadKind: .public)
+        let metadata = ForumPostMetadata(channel: post, pinned: nil)
+        var activity = ForumActivity(guildID: parent.guildID, forumID: parent.id, threadID: 31, visible: false)
+        _ = list.applyForumActivity(activity)
+        list.mergeForumPost(metadata, mayInsert: true, latestMessageID: nil)
+        #expect(list.threads.isEmpty)
+        activity.visible = true
+        _ = list.applyForumActivity(activity)
+        list.mergeForumPost(metadata, mayInsert: true, latestMessageID: nil)
+        #expect(list.threads.map(\.id) == [31])
+        activity.removed = true
+        activity.visible = nil
+        _ = list.applyForumActivity(activity)
+        activity.removed = false
+        activity.visible = true
+        _ = list.applyForumActivity(activity)
+        list.mergeForumPost(metadata, mayInsert: true, latestMessageID: nil)
+        #expect(list.threads.isEmpty)
+    }
+
     @Test(.timeLimit(.minutes(1))) func deletionDuringFirstPageReconcilesLoadedPost() async throws {
         let service = HeldForumService()
         let guild = try #require(try await service.guilds().first?.allGuilds.first)

@@ -1597,8 +1597,8 @@ impl PaneClient {
                             // Sparse thread updates/deletes and unarchives depend on prior state.
                             let selected = *forum_selection.borrow();
                             let forum_activity = forum_activity::from_dispatch(&account, selected, kind, &payload.d);
-                            let revocations = if kind == "THREAD_LIST_SYNC" {
-                                forum_activity::visibility_revocations(&account, selected, &payload.d).collect::<Vec<_>>()
+                            let visibility_changes = if kind == "THREAD_LIST_SYNC" {
+                                forum_activity::visibility_changes(&account, selected, &payload.d).collect::<Vec<_>>()
                             } else {
                                 Vec::new()
                             };
@@ -1615,7 +1615,7 @@ impl PaneClient {
                                 for change in narrow { hub.push(change); }
                                 let selection = forum_selection.borrow();
                                 if *selection == selected {
-                                    for activity in forum_activity.into_iter().chain(revocations) {
+                                    for activity in forum_activity.into_iter().chain(visibility_changes) {
                                         hub.push(pc_store::Change::ForumPostActivity { activity });
                                     }
                                 }

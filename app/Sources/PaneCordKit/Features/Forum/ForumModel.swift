@@ -75,6 +75,7 @@ import Observation
         guard receivesActivity, list.kind == .active, activity.guildID == parent.guildID,
               activity.forumID == parent.id, threadID != 0, threadID != parent.id else { return }
 
+        let restoresAccess = activity.visible == true && list.isVisibilityRevoked(threadID)
         let advancesActivity = list.applyForumActivity(activity)
         let reading = currentRefresh?.threadID == threadID ? currentRefresh : nil
         if list.isHiddenForumPost(threadID) {
@@ -84,7 +85,7 @@ import Observation
             return
         }
         // Message creates have a unique ID, so a replay cannot move a card or repeat its read.
-        if activity.latestMessageID != nil, !advancesActivity, !activity.mayInsert,
+        if activity.latestMessageID != nil, !advancesActivity, !activity.mayInsert, !restoresAccess,
            activity.replyCount == nil, activity.pinned == nil, activity.archived == nil { return }
 
         let pendingIndex = pendingRefreshes.firstIndex { $0.threadID == threadID }
@@ -93,13 +94,13 @@ import Observation
            pendingIndex == nil, reading == nil, !activity.mayInsert, deferredReconciliations.count < 64 {
             deferredReconciliations.insert(threadID)
         }
-        guard pendingIndex != nil || reading != nil || activity.mayInsert || (loaded && activity.needsRefresh),
+        guard pendingIndex != nil || reading != nil || activity.mayInsert || restoresAccess || (loaded && activity.needsRefresh),
               let forums = service as? any ForumClientService else { return }
         if reading != nil { currentRefresh = nil }
 
         var request = pendingIndex.map { pendingRefreshes[$0] } ?? reading ??
             PostRefresh(threadID: threadID, mayInsert: false, latestMessageID: nil)
-        request.mayInsert = request.mayInsert || activity.mayInsert
+        request.mayInsert = request.mayInsert || activity.mayInsert || restoresAccess
         if advancesActivity, let latest = activity.latestMessageID {
             request.latestMessageID = max(latest, request.latestMessageID ?? 0)
         } else if activity.needsRefresh && activity.latestMessageID == nil {
@@ -181,6 +182,7 @@ import Observation
             if list.kind == .active {
                 cancelActivityReads()
                 await list.reload(.active)
+                reconcileLoadedPosts()
             }
         } catch {
             guard ticket == id else { return }

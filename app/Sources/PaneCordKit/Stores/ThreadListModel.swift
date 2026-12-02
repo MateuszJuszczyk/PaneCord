@@ -40,8 +40,9 @@ public struct ActiveForumPostPage: Sendable {
         var pinned: Bool?
         var archived: Bool?
         var removed = false
+        var visible: Bool?
 
-        var hidesPost: Bool { removed || archived == true }
+        var hidesPost: Bool { removed || visible == false || archived == true }
 
         func apply(to channel: inout Channel) {
             if let latestMessageID, latestMessageID > (channel.latestMessageID ?? 0) {
@@ -93,11 +94,11 @@ public struct ActiveForumPostPage: Sendable {
 
     func applyForumActivity(_ activity: ForumActivity) -> Bool {
         guard activity.latestMessageID != nil || activity.replyCount != nil || activity.pinned != nil ||
-                activity.archived != nil || activity.removed else { return false }
+                activity.archived != nil || activity.removed || activity.visible != nil else { return false }
         let id = activity.threadID
         let index = threads.firstIndex { $0.id == id }
         guard index != nil || loading || forumOffset == 0 || activity.mayInsert ||
-                activity.removed || activity.archived != nil || forumChanges[id] != nil else { return false }
+                activity.removed || activity.visible == false || activity.archived != nil || forumChanges[id] != nil else { return false }
 
         var change = forumChanges[id] ?? ForumPostChange()
         let latest = activity.latestMessageID ?? 0
@@ -111,6 +112,7 @@ public struct ActiveForumPostPage: Sendable {
         change.pinned = activity.pinned ?? change.pinned
         change.archived = activity.archived ?? change.archived
         change.removed = change.removed || activity.removed
+        change.visible = activity.visible ?? change.visible
         rememberForumChange(change, for: id)
 
         if change.hidesPost {
@@ -123,6 +125,8 @@ public struct ActiveForumPostPage: Sendable {
         }
         return advancesActivity
     }
+
+    func isVisibilityRevoked(_ id: Snowflake) -> Bool { forumChanges[id]?.visible == false }
 
     func isHiddenForumPost(_ id: Snowflake) -> Bool { forumChanges[id]?.hidesPost == true }
 

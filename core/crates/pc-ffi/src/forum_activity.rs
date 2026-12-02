@@ -15,6 +15,7 @@ pub struct ForumPostActivity {
     pub pinned: Option<bool>,
     pub archived: Option<bool>,
     pub removed: bool,
+    pub visible: Option<bool>,
     pub may_insert: bool,
     pub needs_refresh: bool,
 }
@@ -30,13 +31,14 @@ impl From<pc_store::ForumPostActivity> for ForumPostActivity {
             pinned: activity.pinned,
             archived: activity.archived,
             removed: activity.removed,
+            visible: activity.visible,
             may_insert: activity.may_insert,
             needs_refresh: activity.needs_refresh,
         }
     }
 }
 
-pub(super) fn visibility_revocations(
+pub(super) fn visibility_changes(
     account: &AccountState,
     selection: Option<(u64, u64)>,
     data: &Value,
@@ -54,9 +56,19 @@ pub(super) fn visibility_revocations(
             {
                 return None;
             }
-            obfuscated(thread.get("flags").and_then(Value::as_u64))
-                .then(|| from_dispatch(account, selection, "THREAD_UPDATE", thread))
-                .flatten()
+            let guild = selection?.0;
+            let id = snowflake(thread.get("id")?)?;
+            let hidden = obfuscated(thread.get("flags").and_then(Value::as_u64));
+            if !hidden
+                && account
+                    .guild_channel(&guild.to_string(), &id.to_string())
+                    .is_some_and(|channel| !obfuscated(channel.flags))
+            {
+                return None;
+            }
+            let mut activity = from_dispatch(account, selection, "THREAD_UPDATE", thread)?;
+            activity.visible = Some(!hidden);
+            Some(activity)
         })
 }
 
@@ -124,9 +136,14 @@ pub(super) fn from_dispatch(
         if !matches!(kind, 10 | 11) || (known_parent.is_none() && data.get("parent_id").is_none()) {
             return None;
         }
-        if event == "THREAD_DELETE" || (event == "THREAD_UPDATE" && obfuscated(flags)) {
+        if event == "THREAD_DELETE" {
             activity.removed = true;
+        } else if event == "THREAD_UPDATE" && obfuscated(flags) {
+            activity.visible = Some(false);
         } else {
+            if flags.is_some_and(|flags| !obfuscated(Some(flags))) {
+                activity.visible = Some(true);
+            }
             if obfuscated(flags.or(known_flags)) {
                 return None;
             }
@@ -216,18 +233,19 @@ mod tests {
     }
 
     #[test]
-    fn explicit_visibility_revocations_remove_only_the_selected_forum_posts() {
+    fn explicit_visibility_changes_remove_only_the_selected_forum_posts() {
         let account = account();
         let hidden = json!({"id": "30", "flags": OBFUSCATED_CHANNEL});
         let update = from_dispatch(&account, Some((2, 3)), "THREAD_UPDATE", &hidden).unwrap();
-        assert!(update.removed);
+        assert_eq!(update.visible, Some(false));
         assert!(update.latest_message.is_none());
         let rest_only = json!({"id": "41", "guild_id": "2", "parent_id": "3", "type": 11,
                                "flags": OBFUSCATED_CHANNEL});
         assert!(
             from_dispatch(&account, Some((2, 3)), "THREAD_UPDATE", &rest_only)
                 .unwrap()
-                .removed
+                .visible
+                == Some(false)
         );
         let sync = json!({
             "guild_id": "2",
@@ -238,13 +256,20 @@ mod tests {
             ]
         });
         assert_eq!(
-            visibility_revocations(&account, Some((2, 3)), &sync).collect::<Vec<_>>(),
-            vec![update]
+            visibility_changes(&account, Some((2, 3)), &sync).collect::<Vec<_>>(),
+            vec![
+                update,
+                pc_store::ForumPostActivity {
+                    guild: 2,
+                    forum: 3,
+                    thread: 33,
+                    visible: Some(true),
+                    pinned: Some(false),
+                    ..Default::default()
+                }
+            ]
         );
-        assert_eq!(
-            visibility_revocations(&account, Some((8, 3)), &sync).count(),
-            0
-        );
+        assert_eq!(visibility_changes(&account, Some((8, 3)), &sync).count(), 0);
     }
 
     #[test]
@@ -264,6 +289,7 @@ mod tests {
                 latest_message: Some(80),
                 reply_count: Some(0),
                 pinned: Some(false),
+                visible: Some(true),
                 archived: Some(false),
                 may_insert: true,
                 needs_refresh: true,

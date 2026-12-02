@@ -185,6 +185,7 @@ struct ForumActivity: Sendable {
     var pinned: Bool?
     var archived: Bool?
     var removed = false
+    var visible: Bool?
     var mayInsert = false
     var needsRefresh = false
 }

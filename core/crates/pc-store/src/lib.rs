@@ -86,6 +86,7 @@ pub struct ForumPostActivity {
     pub pinned: Option<bool>,
     pub archived: Option<bool>,
     pub removed: bool,
+    pub visible: Option<bool>,
     pub may_insert: bool,
     pub needs_refresh: bool,
 }
