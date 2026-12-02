@@ -295,6 +295,15 @@ extension ForumTests {
         await loading.value
         #expect(forum.visibleThreads.isEmpty)
         #expect(forum.list.starterMessages.isEmpty)
+        await service.holdPage(at: 0)
+        let refreshing = Task { await forum.load(.active) }
+        await service.waitForPage()
+        await service.releasePostRead(ForumPostMetadata(channel: post, pinned: nil))
+        await service.releasePage()
+        await refreshing.value
+        #expect(forum.visibleThreads.isEmpty)
+        #expect(forum.list.starterMessages.isEmpty)
+        await service.waitForPostRead()
         await service.releasePostRead(ForumPostMetadata(channel: post, pinned: nil))
         for _ in 0..<100 {
             if !forum.visibleThreads.isEmpty { break }

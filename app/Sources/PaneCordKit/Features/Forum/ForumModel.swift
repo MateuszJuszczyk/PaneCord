@@ -18,7 +18,7 @@ import Observation
     @ObservationIgnored private var activityTask: Task<Void, Never>?
     @ObservationIgnored private var pendingRefreshes: [PostRefresh] = []
     @ObservationIgnored private var currentRefresh: PostRefresh?
-    @ObservationIgnored private var deferredReconciliations: Set<Snowflake> = []
+    @ObservationIgnored private var deferredReconciliations: [Snowflake: PostRefresh] = [:]
     private(set) var details: ForumDetails?
     private(set) var error: String?
     private(set) var loading = false
@@ -51,9 +51,10 @@ import Observation
         let id = ticket, loadID = UUID()
         loadTicket = loadID
         loading = true; error = nil
-        cancelActivityReads()
+        let preserveActivity = receivesActivity && list.kind == .active && kind == .active
+        if preserveActivity { deferActivityReads() } else { cancelActivityReads() }
         receivesActivity = kind == .active
-        list.reset(kind)
+        list.reset(kind, preservingForumChanges: preserveActivity)
         do {
             guard let forums = service as? any ForumClientService else { throw DiscordServiceError.unknownChannel }
             let d = try await forums.forumDetails(guild: parent.guildID, channel: parent.id)
@@ -71,7 +72,7 @@ import Observation
         if ticket == id, loadTicket == loadID { loading = false }
     }
 
-    func receiveActivity(_ activity: ForumActivity) {
+    func receiveActivity(_ activity: ForumActivity, resuming: Bool = false) {
         let threadID = activity.threadID
         guard receivesActivity, list.kind == .active, activity.guildID == parent.guildID,
               activity.forumID == parent.id, threadID != 0, threadID != parent.id else { return }
@@ -81,7 +82,7 @@ import Observation
         let reading = currentRefresh?.threadID == threadID ? currentRefresh : nil
         if list.isHiddenForumPost(threadID), !restoresAccess {
             guard activity.visible == false || activity.removed || activity.archived == true else { return }
-            deferredReconciliations.remove(threadID)
+            deferredReconciliations.removeValue(forKey: threadID)
             pendingRefreshes.removeAll { $0.threadID == threadID }
             if reading != nil { currentRefresh = nil }
             return
@@ -92,24 +93,28 @@ import Observation
 
         let pendingIndex = pendingRefreshes.firstIndex { $0.threadID == threadID }
         let loaded = list.threads.contains { $0.id == threadID }
-        if !loaded, activity.needsRefresh, activity.latestMessageID == nil,
-           pendingIndex == nil, reading == nil, !activity.mayInsert, deferredReconciliations.count < 64 {
-            deferredReconciliations.insert(threadID)
-        }
-        guard pendingIndex != nil || reading != nil || activity.mayInsert || restoresAccess || (loaded && activity.needsRefresh),
+        let deferred = deferredReconciliations[threadID]
+        guard pendingIndex != nil || reading != nil || deferred != nil ||
+              activity.mayInsert || restoresAccess ||
+              (activity.needsRefresh && (loaded || activity.latestMessageID == nil)),
               let forums = service as? any ForumClientService else { return }
-        if reading != nil { currentRefresh = nil }
 
-        var request = pendingIndex.map { pendingRefreshes[$0] } ?? reading ??
+        var request = pendingIndex.map { pendingRefreshes[$0] } ?? reading ?? deferred ??
             PostRefresh(threadID: threadID, mayInsert: false, latestMessageID: nil)
         request.mayInsert = request.mayInsert || activity.mayInsert || restoresAccess
         request.confirmsVisibility = request.confirmsVisibility || restoresAccess
         if advancesActivity, let latest = activity.latestMessageID {
             request.latestMessageID = max(latest, request.latestMessageID ?? 0)
-        } else if activity.needsRefresh && activity.latestMessageID == nil {
+        } else if !resuming && activity.needsRefresh && activity.latestMessageID == nil {
             // A deletion can make the latest message older than a preceding create.
             request.latestMessageID = nil
         }
+        if !loaded, !request.mayInsert, pendingIndex == nil, reading == nil {
+            if deferred != nil || deferredReconciliations.count < 64 { deferredReconciliations[threadID] = request }
+            return
+        }
+        deferredReconciliations.removeValue(forKey: threadID)
+        if reading != nil { currentRefresh = nil }
         if let pendingIndex {
             pendingRefreshes[pendingIndex] = request
         } else if pendingRefreshes.count < 64 {
@@ -162,9 +167,24 @@ import Observation
         reconcileLoadedPosts()
     }
 
+    private func deferActivityReads() {
+        let interrupted = pendingRefreshes + (currentRefresh.map { [$0] } ?? [])
+        let deferred = deferredReconciliations
+        cancelActivityReads()
+        deferredReconciliations = deferred
+        for request in interrupted {
+            deferredReconciliations[request.threadID] = request
+        }
+    }
+
     private func reconcileLoadedPosts() {
-        for post in list.threads where deferredReconciliations.remove(post.id) != nil {
-            receiveActivity(ForumActivity(guildID: parent.guildID, forumID: parent.id, threadID: post.id, needsRefresh: true))
+        let loaded = Set(list.threads.map(\.id))
+        for request in Array(deferredReconciliations.values)
+        where loaded.contains(request.threadID) || request.mayInsert {
+            receiveActivity(ForumActivity(
+                guildID: parent.guildID, forumID: parent.id, threadID: request.threadID,
+                visible: request.confirmsVisibility ? true : nil, mayInsert: request.mayInsert
+            ), resuming: true)
         }
     }
 
@@ -184,19 +204,7 @@ import Observation
             guard post.id != 0, post.parentID == parent.id, post.guildID == parent.guildID, post.threadKind == .public else { throw DiscordServiceError.unknownChannel }
             created = post
             if list.kind == .active {
-                let interrupted = pendingRefreshes + (currentRefresh.map { [$0] } ?? [])
-                let deferred = deferredReconciliations
-                cancelActivityReads()
-                deferredReconciliations = deferred
-                deferredReconciliations.formUnion(interrupted.filter { !$0.mayInsert }.map(\.threadID))
-                // Replay insertion and access checks before the page suspends so a newer
-                // revocation can cancel them through the normal activity path.
-                for request in interrupted where request.mayInsert {
-                    receiveActivity(ForumActivity(
-                        guildID: parent.guildID, forumID: parent.id, threadID: request.threadID,
-                        visible: request.confirmsVisibility ? true : nil, mayInsert: true, needsRefresh: true
-                    ))
-                }
+                deferActivityReads()
                 await list.reload(.active, preservingForumChanges: true)
                 reconcileLoadedPosts()
             }

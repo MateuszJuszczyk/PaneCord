@@ -280,6 +280,33 @@ mod tests {
             ]
         );
         assert_eq!(visibility_changes(&account, Some((8, 3)), &sync).count(), 0);
+        account
+            .apply_dispatch(
+                "THREAD_UPDATE",
+                json!({
+                    "guild_id": "2", "id": "30", "flags": OBFUSCATED_CHANNEL
+                }),
+            )
+            .unwrap();
+        let restored = json!({"guild_id": "2", "threads": [
+            {"id": "30", "parent_id": "3", "type": 11}
+        ]});
+        let change = visibility_changes(&account, Some((2, 3)), &restored)
+            .next()
+            .unwrap();
+        assert_eq!(change.visible, Some(true));
+        account
+            .apply_dispatch("THREAD_LIST_SYNC", restored)
+            .unwrap();
+        assert!(
+            from_dispatch(
+                &account,
+                Some((2, 3)),
+                "MESSAGE_CREATE",
+                &json!({"channel_id": "30", "id": "91"})
+            )
+            .is_some()
+        );
     }
 
     #[test]

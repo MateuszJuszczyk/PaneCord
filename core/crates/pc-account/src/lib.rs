@@ -1721,6 +1721,20 @@ fn thread_list_sync(s: &mut AccountSnapshot, v: &Value) {
             }
             continue;
         }
+        // A visible sync entry can omit flags. Clear only the stale visibility bit.
+        if thread.get("flags").and_then(Value::as_u64).is_none()
+            && let Some(flags) = s
+                .guild_channels
+                .get_mut(&guild)
+                .and_then(|channels| channels.get_mut(&id))
+                .filter(|channel| {
+                    channel.kind == thread.get("type").and_then(Value::as_u64)
+                        && channel.parent_id == field(thread, "parent_id")
+                })
+                .and_then(|channel| channel.flags.as_mut())
+        {
+            *flags &= !(1 << 17);
+        }
         guild_channel(s, &guild, thread);
     }
 }
