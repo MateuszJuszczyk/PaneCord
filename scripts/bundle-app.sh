@@ -40,6 +40,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </dict></array>
 <key>CFBundleDisplayName</key><string>PaneCord</string>
 <key>CFBundleExecutable</key><string>PaneCord</string>
+<key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>26.0</string>
 <key>NSHighResolutionCapable</key><true/>
@@ -51,6 +52,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 cp THIRD_PARTY_VOICE_NOTICES.txt "$app/Contents/Resources/"
+# Rendered from app/Icon/PaneCord.icon by scripts/build-icon.sh.
+cp app/Icon/AppIcon.icns "$app/Contents/Resources/"
 # Replace the executable atomically (new inode), so a running copy is never modified in place.
 cp "$bin_dir/PaneCord" "$app/Contents/MacOS/.PaneCord.new"
 mv -f "$app/Contents/MacOS/.PaneCord.new" "$app/Contents/MacOS/PaneCord"
