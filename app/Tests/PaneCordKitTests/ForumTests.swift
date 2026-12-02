@@ -272,6 +272,38 @@ extension ForumTests {
         #expect(await service.postReads.isEmpty)
     }
 
+    @Test(.timeLimit(.minutes(1))) func restoredPostWaitsForConfirmationBeforeAcceptingStalePage() async throws {
+        let service = HeldForumService()
+        let guild = try #require(try await service.guilds().first?.allGuilds.first)
+        let parent = try #require(try await service.channels(guild: guild.id).first { $0.kind == .forum })
+        let forum = ForumModel(parent: parent, service: service)
+        let post = Channel(id: 31, guildID: parent.guildID, name: "Post", kind: .text,
+                           parentID: parent.id, position: 0, threadKind: .public)
+        let starter = Message(id: 31, channelID: 31, author: try await service.currentUser(),
+                              content: "Before revocation", timestamp: Date())
+        await service.setActivePages([0: ActiveForumPostPage(threads: [post], nextOffset: nil,
+                                                            starterMessages: [31: starter])])
+        await service.holdPage(at: 0)
+        let loading = Task { await forum.load(.active) }
+        await service.waitForPage()
+        var event = ForumActivity(guildID: parent.guildID, forumID: parent.id, threadID: 31, visible: false)
+        forum.receiveActivity(event)
+        event.visible = true
+        forum.receiveActivity(event)
+        await service.waitForPostRead()
+        await service.releasePage()
+        await loading.value
+        #expect(forum.visibleThreads.isEmpty)
+        #expect(forum.list.starterMessages.isEmpty)
+        await service.releasePostRead(ForumPostMetadata(channel: post, pinned: nil))
+        for _ in 0..<100 {
+            if !forum.visibleThreads.isEmpty { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(forum.visibleThreads.map(\.id) == [31])
+        #expect(forum.list.starterMessages.isEmpty)
+    }
+
     @Test(.timeLimit(.minutes(1))) func forumRestoresVisibilityWithoutReversingDeletion() async throws {
         let service = HeldForumService()
         let guild = try #require(try await service.guilds().first?.allGuilds.first)
@@ -287,6 +319,8 @@ extension ForumTests {
         activity.visible = true
         _ = list.applyForumActivity(activity)
         list.mergeForumPost(metadata, mayInsert: true, latestMessageID: nil)
+        #expect(list.threads.isEmpty)
+        list.mergeForumPost(metadata, mayInsert: true, latestMessageID: nil, confirmsVisibility: true)
         #expect(list.threads.map(\.id) == [31])
         activity.removed = true
         activity.visible = nil
@@ -426,6 +460,32 @@ extension ForumTests {
         #expect(forum.visibleThreads.first?.appliedTags == [7])
         forum.cancel()
         await service.releasePostRead(ForumPostMetadata(channel: post(31), pinned: nil))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func creationReloadRepeatsInterruptedReconciliation() async throws {
+        let service = HeldForumService()
+        let guild = try #require(try await service.guilds().first?.allGuilds.first)
+        let parent = try #require(try await service.channels(guild: guild.id).first { $0.kind == .forum })
+        let forum = ForumModel(parent: parent, service: service)
+        let post = Channel(id: 31, guildID: parent.guildID, name: "Post", kind: .text,
+                           parentID: parent.id, position: 0, threadKind: .public)
+        let metadata = ForumPostMetadata(channel: post, pinned: nil)
+        await service.setActivePages([0: ActiveForumPostPage(threads: [post], nextOffset: nil)])
+        await forum.load(.active)
+        let creation = Task { await forum.create(title: "Topic", content: "First", tags: [1]) }
+        await service.waitForCreation()
+        forum.receiveActivity(ForumActivity(guildID: parent.guildID, forumID: parent.id, threadID: 31,
+                                            needsRefresh: true))
+        await service.waitForPostRead()
+        await service.holdPage(at: 0)
+        await service.release()
+        await service.waitForPage()
+        await service.releasePostRead(metadata)
+        await service.releasePage()
+        await creation.value
+        await service.waitForPostRead()
+        #expect(await service.postReads == [31, 31])
+        await service.releasePostRead(metadata)
     }
 
     @Test func pendingCreationDeduplicatesAndCancelRejectsLateResult() async throws {

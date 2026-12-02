@@ -73,15 +73,15 @@ public struct ActiveForumPostPage: Sendable {
         self.service = service; self.guild = guild; self.parent = parent
         self.usesForumPages = usesForumPages
     }
-    func reset(_ kind: ThreadListKind) {
+    func reset(_ kind: ThreadListKind, preservingForumChanges: Bool = false) {
         generation = UUID(); self.kind = kind; threads = []; cursor = nil
         pinnedThreadIDs = []; starterMessages = [:]
-        forumChanges.removeAll()
+        if !preservingForumChanges { forumChanges.removeAll() }
         forumOffset = 0
         canLoadMore = kind != .active; paginationNotice = nil; loading = false; error = nil
     }
-    func reload(_ kind: ThreadListKind) async {
-        reset(kind)
+    func reload(_ kind: ThreadListKind, preservingForumChanges: Bool = false) async {
+        reset(kind, preservingForumChanges: preservingForumChanges)
         await load()
     }
     func cancel() { generation = UUID(); loading = false }
@@ -112,7 +112,7 @@ public struct ActiveForumPostPage: Sendable {
         change.pinned = activity.pinned ?? change.pinned
         change.archived = activity.archived ?? change.archived
         change.removed = change.removed || activity.removed
-        change.visible = activity.visible ?? change.visible
+        if activity.visible == false { change.visible = false }
         rememberForumChange(change, for: id)
 
         if change.hidesPost {
@@ -130,12 +130,13 @@ public struct ActiveForumPostPage: Sendable {
 
     func isHiddenForumPost(_ id: Snowflake) -> Bool { forumChanges[id]?.hidesPost == true }
 
-    func mergeForumPost(_ metadata: ForumPostMetadata, mayInsert: Bool, latestMessageID: Snowflake?) {
+    func mergeForumPost(_ metadata: ForumPostMetadata, mayInsert: Bool, latestMessageID: Snowflake?, confirmsVisibility: Bool = false) {
         let channel = metadata.channel
         let id = channel.id
         guard channel.guildID == guild, channel.parentID == parent,
               channel.threadKind == .public || channel.threadKind == .announcement else { return }
         var change = forumChanges[id] ?? ForumPostChange()
+        if confirmsVisibility { change.visible = true }
         guard !change.hidesPost else { return }
         let index = threads.firstIndex { $0.id == id }
         guard index != nil || (mayInsert && threads.count < 500) else { return }

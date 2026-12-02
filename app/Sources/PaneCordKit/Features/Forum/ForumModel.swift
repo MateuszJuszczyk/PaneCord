@@ -5,6 +5,7 @@ import Observation
     private struct PostRefresh {
         let threadID: Snowflake
         var mayInsert: Bool
+        var confirmsVisibility = false
         var latestMessageID: Snowflake?
     }
 
@@ -78,7 +79,8 @@ import Observation
         let restoresAccess = activity.visible == true && list.isVisibilityRevoked(threadID)
         let advancesActivity = list.applyForumActivity(activity)
         let reading = currentRefresh?.threadID == threadID ? currentRefresh : nil
-        if list.isHiddenForumPost(threadID) {
+        if list.isHiddenForumPost(threadID), !restoresAccess {
+            guard activity.visible == false || activity.removed || activity.archived == true else { return }
             deferredReconciliations.remove(threadID)
             pendingRefreshes.removeAll { $0.threadID == threadID }
             if reading != nil { currentRefresh = nil }
@@ -101,6 +103,7 @@ import Observation
         var request = pendingIndex.map { pendingRefreshes[$0] } ?? reading ??
             PostRefresh(threadID: threadID, mayInsert: false, latestMessageID: nil)
         request.mayInsert = request.mayInsert || activity.mayInsert || restoresAccess
+        request.confirmsVisibility = request.confirmsVisibility || restoresAccess
         if advancesActivity, let latest = activity.latestMessageID {
             request.latestMessageID = max(latest, request.latestMessageID ?? 0)
         } else if activity.needsRefresh && activity.latestMessageID == nil {
@@ -141,7 +144,8 @@ import Observation
         guard currentRefresh?.threadID == request.threadID else { return }
         currentRefresh = nil
         guard let metadata, metadata.channel.id == request.threadID else { return }
-        list.mergeForumPost(metadata, mayInsert: request.mayInsert, latestMessageID: request.latestMessageID)
+        list.mergeForumPost(metadata, mayInsert: request.mayInsert, latestMessageID: request.latestMessageID,
+                            confirmsVisibility: request.confirmsVisibility)
     }
 
     private func cancelActivityReads() {
@@ -180,8 +184,20 @@ import Observation
             guard post.id != 0, post.parentID == parent.id, post.guildID == parent.guildID, post.threadKind == .public else { throw DiscordServiceError.unknownChannel }
             created = post
             if list.kind == .active {
+                let interrupted = pendingRefreshes + (currentRefresh.map { [$0] } ?? [])
+                let deferred = deferredReconciliations
                 cancelActivityReads()
-                await list.reload(.active)
+                deferredReconciliations = deferred
+                deferredReconciliations.formUnion(interrupted.filter { !$0.mayInsert }.map(\.threadID))
+                // Replay insertion and access checks before the page suspends so a newer
+                // revocation can cancel them through the normal activity path.
+                for request in interrupted where request.mayInsert {
+                    receiveActivity(ForumActivity(
+                        guildID: parent.guildID, forumID: parent.id, threadID: request.threadID,
+                        visible: request.confirmsVisibility ? true : nil, mayInsert: true, needsRefresh: true
+                    ))
+                }
+                await list.reload(.active, preservingForumChanges: true)
                 reconcileLoadedPosts()
             }
         } catch {

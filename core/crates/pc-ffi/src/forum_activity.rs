@@ -66,7 +66,7 @@ pub(super) fn visibility_changes(
             {
                 return None;
             }
-            let mut activity = from_dispatch(account, selection, "THREAD_UPDATE", thread)?;
+            let mut activity = scoped_activity(account, selection, "THREAD_UPDATE", thread, true)?;
             activity.visible = Some(!hidden);
             Some(activity)
         })
@@ -77,6 +77,16 @@ pub(super) fn from_dispatch(
     selection: Option<(u64, u64)>,
     event: &str,
     data: &Value,
+) -> Option<pc_store::ForumPostActivity> {
+    scoped_activity(account, selection, event, data, false)
+}
+
+fn scoped_activity(
+    account: &AccountState,
+    selection: Option<(u64, u64)>,
+    event: &str,
+    data: &Value,
+    from_sync: bool,
 ) -> Option<pc_store::ForumPostActivity> {
     let (guild, forum) = selection?;
     let is_thread_event = match event {
@@ -144,7 +154,7 @@ pub(super) fn from_dispatch(
             if flags.is_some_and(|flags| !obfuscated(Some(flags))) {
                 activity.visible = Some(true);
             }
-            if obfuscated(flags.or(known_flags)) {
+            if obfuscated(flags) || (!from_sync && flags.is_none() && obfuscated(known_flags)) {
                 return None;
             }
             activity.latest_message = data.get("last_message_id").and_then(snowflake);
