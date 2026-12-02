@@ -17,6 +17,7 @@ import Observation
     @ObservationIgnored private var activityTask: Task<Void, Never>?
     @ObservationIgnored private var pendingRefreshes: [PostRefresh] = []
     @ObservationIgnored private var currentRefresh: PostRefresh?
+    @ObservationIgnored private var deferredReconciliations: Set<Snowflake> = []
     private(set) var details: ForumDetails?
     private(set) var error: String?
     private(set) var loading = false
@@ -61,6 +62,7 @@ import Observation
             details = d
             filter.prune(available: d.tags)
             await list.load()
+            reconcileLoadedPosts()
         } catch {
             guard ticket == id, loadTicket == loadID else { return }
             if !Task.isCancelled { self.error = ServiceErrorMessage.text(error) }
@@ -76,6 +78,7 @@ import Observation
         let advancesActivity = list.applyForumActivity(activity)
         let reading = currentRefresh?.threadID == threadID ? currentRefresh : nil
         if list.isHiddenForumPost(threadID) {
+            deferredReconciliations.remove(threadID)
             pendingRefreshes.removeAll { $0.threadID == threadID }
             if reading != nil { currentRefresh = nil }
             return
@@ -86,6 +89,10 @@ import Observation
 
         let pendingIndex = pendingRefreshes.firstIndex { $0.threadID == threadID }
         let loaded = list.threads.contains { $0.id == threadID }
+        if !loaded, activity.needsRefresh, activity.latestMessageID == nil,
+           pendingIndex == nil, reading == nil, !activity.mayInsert, deferredReconciliations.count < 64 {
+            deferredReconciliations.insert(threadID)
+        }
         guard pendingIndex != nil || reading != nil || activity.mayInsert || (loaded && activity.needsRefresh),
               let forums = service as? any ForumClientService else { return }
         if reading != nil { currentRefresh = nil }
@@ -140,13 +147,22 @@ import Observation
         activityTask?.cancel()
         activityTask = nil
         pendingRefreshes.removeAll()
+        deferredReconciliations.removeAll()
         currentRefresh = nil
     }
 
     func loadMore(in kind: ThreadListKind) async {
         guard !loading, !creating, list.kind == kind, list.canLoadMore else { return }
         await list.load()
+        reconcileLoadedPosts()
     }
+
+    private func reconcileLoadedPosts() {
+        for post in list.threads where deferredReconciliations.remove(post.id) != nil {
+            receiveActivity(ForumActivity(guildID: parent.guildID, forumID: parent.id, threadID: post.id, needsRefresh: true))
+        }
+    }
+
     func create(title: String, content: String, tags: Set<UInt64>, files: [MessageUpload] = []) async {
         guard !creating, created == nil, let details,
               files.isEmpty

@@ -36,6 +36,30 @@ impl From<pc_store::ForumPostActivity> for ForumPostActivity {
     }
 }
 
+pub(super) fn visibility_revocations(
+    account: &AccountState,
+    selection: Option<(u64, u64)>,
+    data: &Value,
+) -> impl Iterator<Item = pc_store::ForumPostActivity> {
+    let selection =
+        selection.filter(|(guild, _)| data.get("guild_id").and_then(snowflake) == Some(*guild));
+    data.get("threads")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(move |thread| {
+            let (_, forum) = selection?;
+            if thread.get("parent_id").and_then(snowflake) != Some(forum)
+                || !matches!(thread.get("type").and_then(Value::as_u64), Some(10 | 11))
+            {
+                return None;
+            }
+            obfuscated(thread.get("flags").and_then(Value::as_u64))
+                .then(|| from_dispatch(account, selection, "THREAD_UPDATE", thread))
+                .flatten()
+        })
+}
+
 pub(super) fn from_dispatch(
     account: &AccountState,
     selection: Option<(u64, u64)>,
@@ -97,15 +121,15 @@ pub(super) fn from_dispatch(
             None => known_kind?,
         };
         let flags = data.get("flags").and_then(Value::as_u64);
-        if !matches!(kind, 10 | 11)
-            || (known_parent.is_none() && data.get("parent_id").is_none())
-            || obfuscated(flags.or(known_flags))
-        {
+        if !matches!(kind, 10 | 11) || (known_parent.is_none() && data.get("parent_id").is_none()) {
             return None;
         }
-        if event == "THREAD_DELETE" {
+        if event == "THREAD_DELETE" || (event == "THREAD_UPDATE" && obfuscated(flags)) {
             activity.removed = true;
         } else {
+            if obfuscated(flags.or(known_flags)) {
+                return None;
+            }
             activity.latest_message = data.get("last_message_id").and_then(snowflake);
             activity.reply_count = data.get("message_count").and_then(Value::as_u64);
             activity.pinned = flags.map(|flags| flags & PINNED_THREAD != 0);
@@ -189,6 +213,38 @@ mod tests {
             }))
             .unwrap();
         account
+    }
+
+    #[test]
+    fn explicit_visibility_revocations_remove_only_the_selected_forum_posts() {
+        let account = account();
+        let hidden = json!({"id": "30", "flags": OBFUSCATED_CHANNEL});
+        let update = from_dispatch(&account, Some((2, 3)), "THREAD_UPDATE", &hidden).unwrap();
+        assert!(update.removed);
+        assert!(update.latest_message.is_none());
+        let rest_only = json!({"id": "41", "guild_id": "2", "parent_id": "3", "type": 11,
+                               "flags": OBFUSCATED_CHANNEL});
+        assert!(
+            from_dispatch(&account, Some((2, 3)), "THREAD_UPDATE", &rest_only)
+                .unwrap()
+                .removed
+        );
+        let sync = json!({
+            "guild_id": "2",
+            "threads": [
+                {"id": "30", "parent_id": "3", "type": 11, "flags": OBFUSCATED_CHANNEL},
+                {"id": "31", "parent_id": "4", "type": 11, "flags": OBFUSCATED_CHANNEL},
+                {"id": "33", "parent_id": "3", "type": 11, "flags": 0}
+            ]
+        });
+        assert_eq!(
+            visibility_revocations(&account, Some((2, 3)), &sync).collect::<Vec<_>>(),
+            vec![update]
+        );
+        assert_eq!(
+            visibility_revocations(&account, Some((8, 3)), &sync).count(),
+            0
+        );
     }
 
     #[test]
@@ -308,8 +364,6 @@ mod tests {
             json!({"id": "40", "guild_id": "2", "parent_id": "3", "type": 11}),
             json!({"id": "41", "guild_id": "2", "type": 11}),
             json!({"id": "41", "guild_id": "2", "parent_id": "3"}),
-            json!({"id": "41", "guild_id": "2", "parent_id": "3", "type": 11,
-                   "flags": OBFUSCATED_CHANNEL}),
             json!({"id": "32"}),
         ] {
             assert!(

@@ -75,6 +75,8 @@ private actor RequestFixture: DiscordClientService {
     #expect(!MessageRequest.isRequest(ordinary, relationship: nil))
     #expect(!MessageRequest.isRequest(ordinary, relationship: relationship(3, 3)))
     #expect(MessageRequest.isRequest(dm, relationship: nil))
+    let unresolved = PrivateChannel(id: 13, recipients: [], isMessageRequest: true)
+    #expect(MessageRequest.isRequest(unresolved, relationship: nil))
     #expect(MessageRequest.isRequest(dm, relationship: relationship(3, 0)))
     #expect(MessageRequest.isRequest(dm, relationship: relationship(3, 3)))
     #expect(MessageRequest.isRequest(dm, relationship: relationship(3, 1)))

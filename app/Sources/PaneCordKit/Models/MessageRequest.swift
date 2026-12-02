@@ -12,7 +12,7 @@ public enum RelationshipKind: UInt64, Sendable {
 /// Discord marks an actual request on the DM independently of friendship.
 public enum MessageRequest {
     public static func isRequest(_ channel: PrivateChannel, relationship: RelationshipEntry?) -> Bool {
-        channel.isMessageRequest && !channel.isGroup && channel.recipients.count == 1
+        channel.isMessageRequest && !channel.isGroup
             && relationship?.kind != RelationshipKind.blocked.rawValue
     }
 }

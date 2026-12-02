@@ -409,7 +409,9 @@ private struct MessageRequestBar: View {
             }
             HStack(spacing: 8) {
                 Button(LocalizedString.string("chat.request.accept")) { accept() }
-                Button(LocalizedString.string("chat.request.block"), role: .destructive) { block() }
+                if model.selectedPrivateChannel?.recipients.count == 1 {
+                    Button(LocalizedString.string("chat.request.block"), role: .destructive) { block() }
+                }
                 if pending { ProgressView().controlSize(.small) }
                 Spacer()
             }

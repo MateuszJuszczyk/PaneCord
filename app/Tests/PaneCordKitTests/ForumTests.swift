@@ -272,6 +272,36 @@ extension ForumTests {
         #expect(await service.postReads.isEmpty)
     }
 
+    @Test(.timeLimit(.minutes(1))) func deletionDuringFirstPageReconcilesLoadedPost() async throws {
+        let service = HeldForumService()
+        let guild = try #require(try await service.guilds().first?.allGuilds.first)
+        let parent = try #require(try await service.channels(guild: guild.id).first { $0.kind == .forum })
+        let forum = ForumModel(parent: parent, service: service)
+        var post = Channel(id: 31, guildID: parent.guildID, name: "Post", kind: .text,
+                           parentID: parent.id, position: 0, threadKind: .public)
+        post.latestMessageID = 50
+        post.threadReplyCount = 1
+        await service.setActivePages([0: ActiveForumPostPage(threads: [post], nextOffset: nil)])
+        await service.holdPage(at: 0)
+        let loading = Task { await forum.load(.active) }
+        await service.waitForPage()
+        forum.receiveActivity(ForumActivity(guildID: parent.guildID, forumID: parent.id, threadID: 31,
+                                            latestMessageID: 51, needsRefresh: true))
+        forum.receiveActivity(ForumActivity(guildID: parent.guildID, forumID: parent.id, threadID: 31,
+                                            needsRefresh: true))
+        #expect(await service.postReads.isEmpty)
+        await service.releasePage()
+        await loading.value
+        await service.waitForPostRead()
+        #expect(await service.postReads == [31])
+        await service.releasePostRead(ForumPostMetadata(channel: post, pinned: nil))
+        for _ in 0..<100 {
+            if forum.visibleThreads.first?.latestMessageID == 50 { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(forum.visibleThreads.first?.latestMessageID == 50)
+    }
+
     @Test(.timeLimit(.minutes(1))) func refreshCoalescesCreatesAndRejectsLateMetadata() async throws {
         let service = HeldForumService()
         let guild = try #require(try await service.guilds().first?.allGuilds.first)
