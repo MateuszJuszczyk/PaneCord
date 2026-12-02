@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="0.35" y2="1"><stop offset="0" stop-color="#FF9420"/><stop offset="1" stop-color="#EE3F12"/></linearGradient></defs><path fill="url(#g)" d="M 476 250 H 596 Q 636 250 636 290 V 335 Q 636 375 596 375 H 390 Q 350 375 372 345 L 438 268 Q 452 250 476 250 Z"/>
+  <path fill="url(#g)" d="M 417 531 H 596 Q 636 531 636 571 V 604 Q 636 644 596 644 H 478 Q 463 644 451 654 L 286 776 C 258 798 236 784 244 756 L 255 724 C 260 702 270 683 286 663 L 374 552 Q 391 531 417 531 Z"/>
+</svg>
