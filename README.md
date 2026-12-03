@@ -1,70 +1,138 @@
-# PaneCord
+<p align="center">
+  <img src="docs/icon.png" width="128" alt="PaneCord icon">
+</p>
 
-A free, open-source, native Discord client for macOS, built with a Rust core and a SwiftUI/AppKit interface.
+<h1 align="center">PaneCord</h1>
 
-- **Rust core:** QR sign-in, gateway session, REST and rate limiting, exposed to Swift through UniFFI.
-- **Native UI:** SwiftUI and AppKit on macOS 26+, following the system's light/dark appearance.
-- **Free forever:** no paywall, no premium tier, no telemetry. GPL-3.0, so every fork stays open.
+<p align="center">
+  A free, open-source native macOS Discord client built with SwiftUI, AppKit, and a Rust protocol core.
+</p>
 
-> **Status: early development.** PaneCord can sign in to a real account with a QR code and load your servers, channels, DMs and text messages. It is **not** a complete Discord client: voice, macOS notifications and full account settings are missing. Friends lists, explicit relationship actions, opening DMs, attachment sending and normal reaction add/remove are integrated but await live-account verification. CDN inline video/gifv is implemented with synthetic lifetime tests; native playback still needs manual verification. Basic account actions now include outgoing typing, pin/unpin, forwarding, full profile cards, group DMs, invite join/leave, member search and channel/member management primitives. Unavailable controls are disabled with help. See [`docs/status.md`](docs/status.md) for the exact state (in Polish).
+---
 
-## What works today
+PaneCord pairs a native SwiftUI/AppKit interface for macOS 26+ with a Rust core (`pc-ffi`) bridged through UniFFI. Swift owns networking (`URLSession`), macOS Keychain storage, media capture, and the UI; Rust owns Discord protocol logic, rate limiting, gateway state, voice transport, and local caching. There is no paywall and no telemetry.
 
-- **QR sign-in** approved in the official Discord app on your phone. No password or token is entered into PaneCord.
-- The session is stored in the **macOS Keychain** and restored on the next launch.
-- Real servers, channels (loaded when you open a server), DMs and paginated text history; new messages arrive live in the open channel.
-- Sending, replying to, editing and deleting your own messages (covered by automated tests; not separately confirmed on a live account).
-- Typing indicators, pin/unpin, message forwarding, full profile cards, group DM create/rename/leave, invite-based server join, leaving servers and member search (offline tests; live-account comparison pending).
-- **Konto → Wyloguj się** removes the local session and attempts to end it on Discord's side.
+## Features
 
-**Integrated in the current build, awaiting live-account comparison:** server folders from account settings, DM ordering, presence/activity projections, CDN avatars and guild icons, plus native translucent Liquid Glass. Unknown presence stays unknown; missing images fall back to initials.
-
-Search and pinned messages can open a bounded, read-only context around a known destination; returning to latest restores normal composition after a successful refresh. Unknown destinations and missing targets report errors, and forward context pagination is unavailable. See [message navigation](docs/message-jump.md). Conservative unread indicators use known latest and acknowledged IDs; missing data remains unknown. Automatic acknowledgement is limited to a visible newest row in the active key window; complete mention automations remain unimplemented. See [unread integration](docs/unread-integration.md).
-
-Attachment sending is integrated through the native picker, bounded drafts and multipart transport, with exact retry payloads and a shared pending-file budget; live uploads remain unverified. See [attachment behavior and limits](docs/attachment-integration.md).
-
-Message batches, bounded timeline retention, incremental table updates and media/emoji budgets are implemented with synthetic offline coverage; manual scrolling, accessibility and live-account checks remain pending. See [performance scope](docs/performance.md) and [the current plan](docs/next-steps.md). The B7 Swift channel adapter uses local gateway listings with REST fallback. A conservative Rust VIEW_CHANNEL permission engine is implemented; navigation hides only known Denied channels and keeps Unknown decisions conservative.
+- **Authentication & sessions:** QR remote sign-in approved in the official Discord mobile app, email/password sign-in with MFA and SMS verification, macOS Keychain session persistence, and active session management.
+- **Chat & messaging:** Servers with folder grouping, text and announcement channels (including announcement following and age-restricted gates), paginated history backed by a bounded SQLite cache, replies, editing, deleting, bulk delete, message forwarding, pinned messages, reactions and reaction user lists, polls, slash commands with interactive components and modal forms, inline Discord markdown (code blocks, spoilers, live timestamps), file attachment staging and uploads, voice message playback, custom/Unicode emoji and sticker pickers, GIF search and favorite GIFs, `@` member and `#` channel autocomplete, typing indicators, and text-to-speech.
+- **Forums & threads:** Active and archived thread lists, thread creation and administration, and forum channels with tag filtering and tag management.
+- **Direct messages, friends & profiles:** Direct messages, group DM creation and recipient management, friends list and relationship actions, message requests, and user profile cards with mutuals, profile frames/effects, connected accounts, and rich activity/presence.
+- **Voice, video & screen share:** Voice channels, DM calls, and Stage channels with native Opus audio, DAVE end-to-end voice encryption, camera video capture and playback, screen sharing with system audio, push-to-talk, audio device selection and microphone test, per-user audio controls, soundboard, and voice channel statuses.
+- **Navigation, search & notifications:** Quick Switcher, message search with jump-to-context, toolbar mention inbox, unread indicators, customizable keyboard shortcuts, `panecord://` and `discord://` deep links, native macOS notifications, and dock badge controls.
+- **Moderation & server administration:** Member list, roles and role members, bans, AutoMod rules, audit log, member pruning, invites, webhooks, custom emoji/sticker/soundboard management, scheduled events, server settings, widgets, templates, welcome screen, membership screening, onboarding, join requests, and server discovery.
+- **Appearance & localization:** System, Light, and Dark modes; macOS Liquid Glass or opaque window backgrounds; monochrome or custom accent colors; Compact, Cozy, and Roomy message density; community themes gallery; and in-app localization in English (`en`), Polish (`pl`), and German (`de`).
 
 ## Requirements
 
-- Mac with Apple Silicon
-- macOS 26 or later
-- Swift 6.2 or later (Xcode, or the Command Line Tools)
-- Rust stable via [rustup](https://rustup.rs) (recent toolchain, 1.88+)
+- Mac with Apple Silicon (`aarch64-apple-darwin`)
+- macOS 26.0 or later
+- Swift 6.2 or later (Xcode or Command Line Tools)
+- Rust stable toolchain via [rustup](https://rustup.rs) (1.88+, Rust 2024 edition) with `rustfmt` and `clippy`
 
-## Build and run
+## Building and running
+
+All commands run from the repository root.
+
+### Build the `.app` bundle
 
 ```sh
-./scripts/bundle-app.sh debug
-open build/PaneCord.app
+./scripts/bundle-app.sh release build/release
+open build/release/PaneCord.app
 ```
 
-The script builds the Rust core, regenerates the Swift bindings, builds the app with `scripts/swiftw` and creates `build/PaneCord.app` with a **local ad-hoc signature**. Builds are not notarized or signed with a Developer ID; build from source on your own Mac.
+`scripts/bundle-app.sh [debug|release] [output-dir]` (defaults: `release` and `build`) builds the static Opus library and Rust core (`scripts/build-core.sh`), regenerates the UniFFI Swift bindings, compiles the app with `scripts/swiftw`, packages `PaneCord.app`, and applies a local ad-hoc code signature. To sign with an existing local certificate instead of ad-hoc signing, set `PANECORD_CODESIGN_IDENTITY`.
 
-Scan the QR code with Discord on your phone and confirm the login there. Never paste a Discord token into PaneCord, an issue, a log or an assistant.
+### Step-by-step build
 
-Step-by-step builds, tests, the Command Line Tools workaround and troubleshooting are in [`docs/development.md`](docs/development.md).
+```sh
+./scripts/build-core.sh
+./scripts/swiftw build --package-path app
+./scripts/swiftw run --package-path app PaneCord
+```
 
-## Documentation
+`scripts/swiftw` wraps `swift build|test|run` to handle SDK and Swift Testing macro-plugin paths on machines that have only the Command Line Tools installed (without full Xcode). Re-run `./scripts/build-core.sh` whenever Rust code exposed via `pc-ffi` changes.
 
-| Document | Contents |
-|---|---|
-| [`docs/development.md`](docs/development.md) | Prerequisites, build, tests, CI, troubleshooting |
-| [`docs/architecture.md`](docs/architecture.md) | How the code works today: crates, bridge, runtime, sign-in lifecycle |
-| [`docs/status.md`](docs/status.md) | What works, what is in progress, what is missing (PL) |
-| [`docs/basic-actions.md`](docs/basic-actions.md) | Typing, pins, forwarding, profiles, group DMs, invites, member search and management primitives |
-| [`docs/offline-cache.md`](docs/offline-cache.md) | Bounded SQLite cache, cold start, retention and clearing |
-| [`docs/emoji-stickers.md`](docs/emoji-stickers.md) | Server emoji and sticker picker, token insertion and sticker sending |
-| [`docs/composer-autocomplete.md`](docs/composer-autocomplete.md) | `@` member and `#` channel autocomplete, ranking and keyboard rules |
-| [`docs/mention-inbox.md`](docs/mention-inbox.md) | Toolbar mention inbox: candidacy, ordering, read state and backfill |
-| [`docs/plan.md`](docs/plan.md) | Long-term plan and design decisions (PL) |
-| [`docs/research.md`](docs/research.md) | Protocol and ecosystem research with sources (PL) |
-| [`CONTRIBUTING.md`](CONTRIBUTING.md) | How to contribute |
+### Mock mode (no account)
+
+Run the UI against `MockDiscordClient` with no network traffic, no Keychain access, and no persisted appearance changes:
+
+```sh
+PANECORD_MOCK=1 build/release/PaneCord.app/Contents/MacOS/PaneCord
+```
+
+You can also pass `-PaneCordMock YES` to the app binary or run `PANECORD_MOCK=1 ./scripts/swiftw run --package-path app PaneCord`.
+
+## Running tests
+
+Build the Rust core and generated Swift bindings once before running Swift tests:
+
+```sh
+./scripts/build-core.sh
+./scripts/swiftw test --package-path app
+./scripts/swiftw test --package-path app/PaneCordCore
+```
+
+Run Rust formatting, lint, and unit test checks:
+
+```sh
+(cd core && cargo fmt --check && cargo clippy --all-targets --all-features -- -D warnings && cargo test --all-features)
+```
+
+All default Swift and Rust test suites run offline using mock/fake transports and require no Discord account or token. See [`docs/development.md`](docs/development.md) for opt-in network checks and performance baseline tests.
+
+## Project structure
+
+```text
+.
+├── app/
+│   ├── Package.swift                 # Swift 6.2 package (macOS 26+): PaneCord + PaneCordKit
+│   ├── Icon/                         # AppIcon.icns and source .icon bundle
+│   ├── PaneCordCore/                 # Swift package wrapping generated UniFFI bindings and libpc_ffi.a
+│   ├── Sources/
+│   │   ├── PaneCord/                 # App entry point, menus, settings scene, keyboard shortcuts window
+│   │   └── PaneCordKit/              # UI features, DesignSystem, Models, Notifications, Services, Stores, Voice, Resources (en/pl/de)
+│   └── Tests/PaneCordKitTests/       # Swift Testing unit and UI-model tests
+├── core/
+│   ├── Cargo.toml                    # Rust 2024 workspace (unsafe_code forbidden)
+│   ├── crates/
+│   │   ├── pc-account/               # Account, presence, folder, and DM order projections
+│   │   ├── pc-auth/                  # QR remote auth and password/MFA login
+│   │   ├── pc-cache/                 # Bounded SQLite offline cache
+│   │   ├── pc-cli/                   # Developer protocol probe CLI
+│   │   ├── pc-ffi/                   # UniFFI surface and Tokio runtime
+│   │   ├── pc-gateway/               # Gateway WebSocket, zstd-stream, heartbeat, resume
+│   │   ├── pc-http/                  # REST client and per-bucket/global rate limiting
+│   │   ├── pc-identity/              # Client identity metadata
+│   │   ├── pc-markdown/              # Bounded Discord markdown parser
+│   │   ├── pc-model/                 # Protocol models and dispatch parsing
+│   │   ├── pc-store/                 # Change stream and navigation state
+│   │   ├── pc-transport/             # HTTP/WebSocket transport traits and socket pump
+│   │   ├── pc-voice/                 # Voice/video session, RTCP/NACK, AEAD, DAVE integration
+│   │   └── uniffi-bindgen/           # Swift binding generator
+│   └── vendor/songbird/              # Vendored Songbird voice crate
+├── native/
+│   ├── PaneCordAudio/                # Native Opus Swift package
+│   ├── PaneCordDave/                 # Native DAVE C/Swift wrapper package
+│   └── DaveSupportedBuild/           # DAVE build support files
+├── scripts/                          # Build, icon, Opus/DAVE, bundling, and Swift wrapper scripts
+└── docs/                             # Architecture, development, feature specs, and icon assets
+```
+
+## Contributing
+
+Contributions are welcome. Read [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`docs/development.md`](docs/development.md) before opening a pull request, and run the Rust and Swift test suites locally. Never commit or share Discord tokens, passwords, Keychain data, or raw gateway/HTTP captures from a real account.
+
+Additional documentation:
+
+- [`docs/development.md`](docs/development.md) — toolchain setup, signing, testing, and troubleshooting
+- [`docs/architecture.md`](docs/architecture.md) — crate responsibilities, UniFFI bridge, transport, and session lifecycle
+- [`docs/status.md`](docs/status.md) — detailed feature status (Polish)
 
 ## Disclaimer
 
-PaneCord is not affiliated with or endorsed by Discord Inc. Third-party clients are against Discord's Terms of Service, and using one may put your account at risk. PaneCord currently identifies itself honestly as PaneCord rather than imitating the official client. Use it at your own risk.
+PaneCord is an unofficial third-party client and is not affiliated with, endorsed by, or supported by Discord Inc. Using third-party clients may violate Discord's Terms of Service and could put your account at risk. PaneCord identifies itself honestly as PaneCord rather than spoofing the official client. Use at your own risk.
 
 ## License
 
-[GPL-3.0](LICENSE)
+PaneCord is licensed under the [GNU General Public License v3.0](LICENSE). Third-party voice library notices are in [`THIRD_PARTY_VOICE_NOTICES.txt`](THIRD_PARTY_VOICE_NOTICES.txt).
