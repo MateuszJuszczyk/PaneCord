@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UserNotifications
 @testable import PaneCordKit
 
 private let fixtureGuild: Snowflake = 100
@@ -17,6 +18,13 @@ private func payload(
 
 /// The mapping from a response to an intent, with no notification centre involved.
 struct NotificationActionTests {
+    @MainActor @Test func nativeBannerLeavesSoundToDeliveryPreferences() {
+        let event = IncomingNotification(channel: fixtureGeneral, message: fixtureMessage,
+                                         guild: fixtureGuild, authorID: 2, authorName: "Ada",
+                                         content: "Hi", mentionsMe: true, isDM: false)
+        #expect(NotificationService.request(for: event).content.sound == nil)
+    }
+
     @Test func everyActionMapsToItsIntent() {
         #expect(NotificationAction.intent(userInfo: payload(), action: NotificationAction.open)
                 == .open(channel: fixtureGeneral, message: fixtureMessage))

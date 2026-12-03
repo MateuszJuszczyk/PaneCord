@@ -45,8 +45,10 @@ import Testing
                 queue.read(left: l.baseAddress!, right: r.baseAddress!, frames: 3)
             }
         }
-        #expect(left == [3.0 / 32768, 5.0 / 32768, 0])
-        #expect(right == [4.0 / 32768, 6.0 / 32768, 0])
+        let expectedLeft: [Float] = [3.0 / 32768, 5.0 / 32768, 0]
+        let expectedRight: [Float] = [4.0 / 32768, 6.0 / 32768, 0]
+        #expect(left == expectedLeft)
+        #expect(right == expectedRight)
     }
 
     @Test func oversizedPlaybackKeepsNewestAndClearEmpties() {
@@ -59,8 +61,10 @@ import Testing
                 queue.read(left: l.baseAddress!, right: r.baseAddress!, frames: 2)
             }
         }
-        #expect(left == [3.0 / 32768, 5.0 / 32768])
-        #expect(right == [4.0 / 32768, 6.0 / 32768])
+        let expectedLeft: [Float] = [3.0 / 32768, 5.0 / 32768]
+        let expectedRight: [Float] = [4.0 / 32768, 6.0 / 32768]
+        #expect(left == expectedLeft)
+        #expect(right == expectedRight)
         queue.append([1, 2])
         queue.clear()
         left.withUnsafeMutableBufferPointer { l in

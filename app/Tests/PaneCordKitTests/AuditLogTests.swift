@@ -3,7 +3,7 @@ import Testing
 @testable import PaneCordKit
 
 @MainActor @Suite struct AuditLogTests {
-    private func guild(_ model: AppModel) -> Snowflake? {
+    private func firstGuildID(_ model: AppModel) -> Snowflake? {
         for node in model.guildNodes {
             if case .guild(let value) = node { return value.id }
         }
@@ -13,7 +13,7 @@ import Testing
     @Test func mockPageIsBoundedAndProjectsActors() async throws {
         let model = AppModel(service: MockDiscordClient(), persistsAppearance: false)
         await model.bootstrap()
-        let guild = try #require(guild(model))
+        let guild = try #require(firstGuildID(model))
         let page = try await model.service.guildAuditLog(guild: guild, limit: 100, filter: AuditLogFilter())
         #expect(!page.entries.isEmpty)
         #expect(page.entries.count <= 100)
@@ -26,7 +26,7 @@ import Testing
     @Test func limitIsHonoured() async throws {
         let model = AppModel(service: MockDiscordClient(), persistsAppearance: false)
         await model.bootstrap()
-        let guild = try #require(guild(model))
+        let guild = try #require(firstGuildID(model))
         let page = try await model.service.guildAuditLog(guild: guild, limit: 3, filter: AuditLogFilter())
         #expect(page.entries.count == 3)
     }
@@ -34,7 +34,7 @@ import Testing
     @Test func beforeCursorPagesBackwards() async throws {
         let model = AppModel(service: MockDiscordClient(), persistsAppearance: false)
         await model.bootstrap()
-        let guild = try #require(guild(model))
+        let guild = try #require(firstGuildID(model))
         let first = try await model.service.guildAuditLog(guild: guild, limit: 5, filter: AuditLogFilter())
         let last = try #require(first.entries.last?.id)
         let second = try await model.service.guildAuditLog(guild: guild, limit: 5, filter: AuditLogFilter(before: last))
@@ -46,7 +46,7 @@ import Testing
     @Test func theActorFilterNarrowsThePage() async throws {
         let model = AppModel(service: MockDiscordClient(), persistsAppearance: false)
         await model.bootstrap()
-        let guild = try #require(guild(model))
+        let guild = try #require(firstGuildID(model))
         let all = try await model.service.guildAuditLog(guild: guild, limit: 24, filter: AuditLogFilter())
         let actor = try #require(all.entries.first?.userID)
         let filtered = try await model.service.guildAuditLog(
@@ -59,7 +59,7 @@ import Testing
     @Test func theActionFilterNarrowsThePage() async throws {
         let model = AppModel(service: MockDiscordClient(), persistsAppearance: false)
         await model.bootstrap()
-        let guild = try #require(guild(model))
+        let guild = try #require(firstGuildID(model))
         let filtered = try await model.service.guildAuditLog(
             guild: guild, limit: 24, filter: AuditLogFilter(actionType: 25))
         #expect(!filtered.entries.isEmpty)
@@ -69,7 +69,7 @@ import Testing
     @Test func theAfterCursorKeepsOnlyNewerEntries() async throws {
         let model = AppModel(service: MockDiscordClient(), persistsAppearance: false)
         await model.bootstrap()
-        let guild = try #require(guild(model))
+        let guild = try #require(firstGuildID(model))
         let all = try await model.service.guildAuditLog(guild: guild, limit: 10, filter: AuditLogFilter())
         let cursor = try #require(all.entries.dropFirst(3).first?.id)
         let newer = try await model.service.guildAuditLog(

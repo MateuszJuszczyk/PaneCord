@@ -3,7 +3,7 @@ import Testing
 @testable import PaneCordKit
 
 @MainActor @Suite struct SlowmodeTests {
-    private func guild(_ model: AppModel) -> Snowflake? {
+    private func firstGuildID(_ model: AppModel) -> Snowflake? {
         for node in model.guildNodes {
             if case .guild(let value) = node { return value.id }
         }
@@ -17,7 +17,7 @@ import Testing
     @Test func mockChannelsCarrySlowmode() async throws {
         let model = AppModel(service: MockDiscordClient(), persistsAppearance: false)
         await model.bootstrap()
-        let guild = try #require(guild(model))
+        let guild = try #require(firstGuildID(model))
         let announcements = try #require(channel(model, guild: guild, named: "announcements"))
         let general = try #require(channel(model, guild: guild, named: "general"))
         #expect(announcements.slowmode == 5)
@@ -27,7 +27,7 @@ import Testing
     @Test func cooldownStartsOnlyForChannelsWithSlowmode() async throws {
         let model = AppModel(service: MockDiscordClient(), persistsAppearance: false)
         await model.bootstrap()
-        let guild = try #require(guild(model))
+        let guild = try #require(firstGuildID(model))
         let announcements = try #require(channel(model, guild: guild, named: "announcements"))
         let general = try #require(channel(model, guild: guild, named: "general"))
         await model.select(scope: .guild(guild))
@@ -55,7 +55,7 @@ import Testing
     @Test func editChannelAppliesSlowmodeAndRejectsOversize() async throws {
         let model = AppModel(service: MockDiscordClient(), persistsAppearance: false)
         await model.bootstrap()
-        let guild = try #require(guild(model))
+        let guild = try #require(firstGuildID(model))
         let general = try #require(channel(model, guild: guild, named: "general"))
         #expect(await model.editChannel(general, name: nil, topic: nil, clearTopic: false, slowmode: 30, nsfw: nil))
         let updated = try #require(channel(model, guild: guild, named: "general"))
