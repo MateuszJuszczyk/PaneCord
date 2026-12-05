@@ -37,18 +37,36 @@ public enum Timeline {
     }
 
     /// Builds rows with day separators and grouping flags. `messages` must be ascending.
+    /// Runs on every timeline commit, so the calendar is asked once per day rather than
+    /// twice per message: a message inside the current day's interval shares its day.
     public static func build(_ messages: [Message], calendar: Calendar = .current) -> [TimelineItem] {
         var items: [TimelineItem] = []
         items.reserveCapacity(messages.count + 8)
         var previous: Message?
+        var day: (start: Date, end: Date)?
         for message in messages {
-            if previous == nil || !calendar.isDate(previous!.timestamp, inSameDayAs: message.timestamp) {
-                items.append(.day(calendar.startOfDay(for: message.timestamp)))
+            let time = message.timestamp
+            var sameDay = false
+            if let current = day, time >= current.start, time < current.end {
+                sameDay = previous != nil
+            } else {
+                let start = calendar.startOfDay(for: time)
+                let interval = calendar.dateInterval(of: .day, for: time)
+                day = (start, interval?.end ?? start.addingTimeInterval(86_400))
+                items.append(.day(start))
             }
-            items.append(.message(message, groupStart: !continues(previous, message, calendar: calendar)))
+            items.append(.message(message, groupStart: !(sameDay && groups(previous, message))))
             previous = message
         }
         return items
+    }
+
+    /// `continues` without the calendar check, for callers that already know both
+    /// messages fall on the same day.
+    private static func groups(_ previous: Message?, _ current: Message) -> Bool {
+        guard let previous, current.reply == nil, previous.author.id == current.author.id else { return false }
+        let gap = current.timestamp.timeIntervalSince(previous.timestamp)
+        return gap >= 0 && gap <= groupingWindow
     }
 }
 

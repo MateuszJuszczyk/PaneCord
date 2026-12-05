@@ -13,7 +13,7 @@ an unknown or older version drops the disposable tables and recreates them.
 | Table | Contents | Bound |
 |---|---|---|
 | `meta` | account token hash (SHA-256, never the token) | 1 row |
-| `snapshots` | opaque `account` READY JSON and `navigation` JSON | 8 MiB per value |
+| `snapshots` | opaque `account` READY JSON and `navigation` JSON | 32 MiB per value |
 | `channels` | recently written channel IDs and timestamps | 16 channels |
 | `messages` | one JSON `pc_model::Message` per row | 1 500/channel, 64 KiB/message |
 

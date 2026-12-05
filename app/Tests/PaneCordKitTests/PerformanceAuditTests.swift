@@ -73,6 +73,30 @@ private struct LatencyService: DiscordClientService {
     func sendMessage(channel: Snowflake, draft: MessageDraft) async throws -> Message { throw DiscordServiceError.unknownChannel }
 }
 
+/// `Timeline.build` before the per-day interval change, kept to prove equal output.
+private func legacyBuild(_ messages: [Message], calendar: Calendar) -> [TimelineItem] {
+    var items: [TimelineItem] = []
+    var previous: Message?
+    for message in messages {
+        if previous == nil || !calendar.isDate(previous!.timestamp, inSameDayAs: message.timestamp) {
+            items.append(.day(calendar.startOfDay(for: message.timestamp)))
+        }
+        items.append(.message(message, groupStart: !Timeline.continues(previous, message, calendar: calendar)))
+        previous = message
+    }
+    return items
+}
+
+/// Messages every 1–9 minutes from a few authors, spanning many days and a DST change.
+private func spreadMessages(_ count: Int) -> [Message] {
+    var time = Date(timeIntervalSince1970: 1_711_000_000) // March 2024, before EU DST starts
+    return (0..<count).map { index in
+        time += TimeInterval(60 * (1 + (index * 7) % 9)) + (index % 97 == 0 ? 6 * 3600 : 0)
+        return Message(id: Snowflake(10_000 + index), channelID: 1, author: AuditFixture.authors[(index / 4) % 3],
+                       content: "m\(index)", timestamp: time)
+    }
+}
+
 @Suite(.serialized) @MainActor struct PerformanceAuditTests {
     private var enabled: Bool { ProcessInfo.processInfo.environment["PANECORD_PERF_BASELINE"] == "1" }
 
@@ -172,6 +196,58 @@ private struct LatencyService: DiscordClientService {
         func ms(_ d: Duration) -> Double { Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15 }
         print("AUDIT channelSelect simulatedRestLatency=120ms historyRequestedAfter=\(String(format: "%.1f", ms(requested)))ms historyLoadedAfter=\(String(format: "%.1f", ms(loaded)))ms")
         #expect(model.timeline(for: 2).messages.count == 50)
+    }
+
+    @Test func timelineBuildMatchesLegacyAcrossDaysAndDST() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Europe/Warsaw")!
+        let messages = spreadMessages(3_000)
+        #expect(Timeline.build(messages, calendar: calendar) == legacyBuild(messages, calendar: calendar))
+    }
+
+    @Test func timelineBuildTiming() {
+        guard enabled else { return }
+        let messages = spreadMessages(1_500)
+        func median(_ body: () -> Void) -> Double {
+            (0..<15).map { _ -> Double in
+                let start = ContinuousClock.now; body(); let d = start.duration(to: .now)
+                return Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15
+            }.sorted()[7]
+        }
+        let calendar = Calendar.current
+        let old = median { _ = legacyBuild(messages, calendar: calendar) }
+        let new = median { _ = Timeline.build(messages, calendar: calendar) }
+        print("AUDIT timelineBuild rows=1500 legacyMs=\(String(format: "%.2f", old)) newMs=\(String(format: "%.2f", new))")
+    }
+
+    @Test func markdownPrewarmMovesParsingOffMain() {
+        guard enabled else { return }
+        func ms(_ d: Duration) -> Double { Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15 }
+        // Distinct bodies so nothing is cached from earlier tests.
+        let messages = MockStress.messages().prefix(500).enumerated().map { index, message in
+            Message(id: message.id, channelID: 1, author: message.author,
+                    content: message.content + " **bold \(index)** `code` https://example.com/\(index)", timestamp: message.timestamp)
+        }
+        func renderAll() -> Duration {
+            let start = ContinuousClock.now
+            for message in messages {
+                _ = MessageContentRenderer.blocks(message.content, mentions: MessageContentRenderer.mentionTable(message),
+                                                  emoji: message.customEmoji, accent: .system)
+            }
+            return start.duration(to: .now)
+        }
+        let cold = renderAll() // first render: what the main thread paid before
+        let prewarm = ContinuousClock.now
+        let renamed = messages.map { Message(id: $0.id, channelID: 1, author: $0.author, content: $0.content + " ", timestamp: $0.timestamp) }
+        MessageContentRenderer.prewarm(renamed, accent: .system)
+        let prewarmed = prewarm.duration(to: .now)
+        let start = ContinuousClock.now
+        for message in renamed {
+            _ = MessageContentRenderer.blocks(message.content, mentions: MessageContentRenderer.mentionTable(message),
+                                              emoji: message.customEmoji, accent: .system)
+        }
+        let warm = start.duration(to: .now)
+        print("AUDIT markdownPrewarm messages=500 mainColdMs=\(String(format: "%.1f", ms(cold))) offMainPrewarmMs=\(String(format: "%.1f", ms(prewarmed))) mainAfterPrewarmMs=\(String(format: "%.1f", ms(warm)))")
     }
 }
 #endif

@@ -76,15 +76,21 @@ public final class AppSession {
     public func restore() {
         guard !restored else { return }
         restored = true
-        do {
-            if let token = try credentials.load() {
-                let generation = resetAttempt()
-                status = LocalizedString.string("session.status.restoring")
-                loginTask = Task { [weak self] in await self?.connect(token: token, generation: generation) }
-            } else { signIn() }
-        } catch {
-            self.error = error.localizedDescription
-            status = LocalizedString.string("session.status.unavailable")
+        let generation = resetAttempt()
+        status = LocalizedString.string("session.status.restoring")
+        // A Keychain read can block on securityd, so launch reads the token off the main thread.
+        let credentials = self.credentials
+        loginTask = Task { [weak self] in
+            let loaded = await Task.detached(priority: .userInitiated) { Result { try credentials.load() } }.value
+            guard let self, self.attempt == generation, !Task.isCancelled else { return }
+            switch loaded {
+            case .success(let token?): await self.connect(token: token, generation: generation)
+            case .success(nil): self.signIn()
+            case .failure(let error):
+                self.error = error.localizedDescription
+                self.isBusy = false
+                self.status = LocalizedString.string("session.status.unavailable")
+            }
         }
     }
 

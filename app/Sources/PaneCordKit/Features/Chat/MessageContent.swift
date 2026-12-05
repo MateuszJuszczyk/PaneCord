@@ -223,15 +223,36 @@ enum MessageBlock: Hashable {
 /// Minimal Discord-markdown renderer. The real parser is planned in Rust (`pc-markdown`, D9);
 /// this one handles code blocks, headings, `-#` subtext, quotes, inline markdown, links,
 /// mentions (`<@id>`, `<@&id>`, `<#id>`), custom emoji and `<t:…>` timestamps.
-@MainActor
+/// Not main-actor bound: history pages are parsed in the background (`prewarm`) so the row
+/// layout on the main thread finds the result cached. Only value types are produced; the
+/// cache is guarded by `lock`.
 enum MessageContentRenderer {
     /// Two generations: when the current one fills it becomes the previous one, so a full
     /// cache never drops every visible row's parse at once.
-    private static var cache: [CacheKey: [MessageBlock]] = [:]
-    private static var previousCache: [CacheKey: [MessageBlock]] = [:]
+    nonisolated(unsafe) private static var cache: [CacheKey: [MessageBlock]] = [:]
+    nonisolated(unsafe) private static var previousCache: [CacheKey: [MessageBlock]] = [:]
+    private static let lock = NSLock()
     private static let generationLimit = 2_000
     private struct CacheKey: Hashable { let raw: String; let mentions: [MentionRef]; let emoji: [CustomEmoji]; let accent: AccentChoice }
+    /// `NSDataDetector` is immutable after creation and safe to match from any thread.
     private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+
+    /// Parses the bodies of a fetched page off the main thread, with the same key the row
+    /// will use, so drawing the page does not parse Markdown on the main thread.
+    static func prewarm(_ messages: [Message], accent: AccentChoice) {
+        for message in messages where !message.usesComponentsV2 && !message.hideContent && !message.content.isEmpty
+            && !hasRelativeTimestamp(message.content) && jumbo(message.content, emoji: message.customEmoji) == nil {
+            _ = blocks(message.content, mentions: mentionTable(message), emoji: message.customEmoji, accent: accent)
+        }
+    }
+
+    private static func cached(_ key: CacheKey) -> [MessageBlock]? {
+        lock.lock(); defer { lock.unlock() }
+        if let hit = cache[key] { return hit }
+        guard let hit = previousCache[key] else { return nil }
+        insert(key, hit)
+        return hit
+    }
     static let bodySize: CGFloat = 14.5
 
     /// Mention table for a message: resolved refs from the core plus mock `mentions` users.
@@ -248,8 +269,7 @@ enum MessageContentRenderer {
         // A relative timestamp is worded against the current time, so a cached parse would
         // keep the first rendering's wording forever. Such a body is re-parsed on each tick.
         let live = hasRelativeTimestamp(raw)
-        if !live, let hit = cache[key] { return hit }
-        if !live, let hit = previousCache[key] { store(key, hit); return hit }
+        if !live, let hit = cached(key) { return hit }
         let spans = SpoilerParser.spans(raw)
         if spans.contains(where: { $0.concealed && ($0.text.contains("\n") || $0.text.contains("```")) }) {
             let result = spans.flatMap { span -> [MessageBlock] in
@@ -281,6 +301,12 @@ enum MessageContentRenderer {
     }
 
     private static func store(_ key: CacheKey, _ blocks: [MessageBlock]) {
+        lock.lock(); defer { lock.unlock() }
+        insert(key, blocks)
+    }
+
+    /// Caller holds `lock`.
+    private static func insert(_ key: CacheKey, _ blocks: [MessageBlock]) {
         if cache.count >= generationLimit {
             previousCache = cache
             cache = [:]

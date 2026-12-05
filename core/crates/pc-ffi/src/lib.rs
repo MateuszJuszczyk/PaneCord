@@ -1512,7 +1512,7 @@ impl PaneClient {
                             }
                             let changed_guild = channel_change_guild(&account, kind, &payload.d);
                             let narrow = account_delta(&account, kind, &payload.d);
-                            let applied = account.apply_dispatch(kind, payload.d.clone()).is_ok();
+                            let applied = account.apply_dispatch_ref(kind, &payload.d).is_ok();
                             let represented = applied && narrow_account.load(std::sync::atomic::Ordering::Relaxed)
                                 && narrow_event_fully_represented(kind, &narrow);
                             if applied {
@@ -1611,8 +1611,17 @@ impl PaneClient {
                         }
                         // Message events for open channels go through the cache, so partial
                         // updates (late embeds, reactions) reach the UI as full upserts.
+                        // Most message events belong to channels nobody has open; skip them
+                        // before the typed parse rather than after it.
+                        let closed_channel = payload
+                            .d
+                            .get("channel_id")
+                            .and_then(serde_json::Value::as_str)
+                            .and_then(|id| id.parse::<u64>().ok())
+                            .is_some_and(|id| !open_channels.lock().unwrap().contains_key(&id));
                         if let Some(kind) = payload.t.as_deref()
                             && kind.starts_with("MESSAGE_")
+                            && !closed_channel
                             && let Ok(event) =
                                 pc_model::GatewayEvent::from_dispatch(kind, payload.d)
                             && let Some(channel) = event.channel_id().map(|c| c.0)

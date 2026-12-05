@@ -2936,6 +2936,12 @@ public final class AppModel {
         timeline.emojiUsed = { [weak self] key, reaction in
             Task { await self?.recordEmojiUse(key, reaction: reaction) }
         }
+        timeline.prewarm = { [weak self] messages in
+            guard let accent = await self?.appearance.accent else { return }
+            await Task.detached(priority: .userInitiated) {
+                MessageContentRenderer.prewarm(messages, accent: accent)
+            }.value
+        }
         trimTimelines()
         return timeline
     }

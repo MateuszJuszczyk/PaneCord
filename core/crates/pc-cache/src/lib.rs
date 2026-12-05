@@ -11,7 +11,10 @@ use std::{
 };
 
 pub const SCHEMA_VERSION: i64 = 1;
-pub const MAX_SNAPSHOT_BYTES: usize = 8 * 1024 * 1024;
+/// Large accounts send READY payloads well above 8 MiB; a smaller bound silently disabled
+/// the cache-first start for exactly the accounts that need it most. Writes run on the
+/// cache writer thread, so the size does not stall the gateway.
+pub const MAX_SNAPSHOT_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 pub const MAX_MESSAGES_PER_CHANNEL: usize = 1_500;
 pub const MAX_CHANNELS: usize = 16;
@@ -315,6 +318,13 @@ mod tests {
             Some(r#"{"user":{"id":"1"}}"#)
         );
         assert_eq!(cache.get_snapshot("missing"), None);
+        // A large account's READY (above the old 8 MiB bound) is still cached.
+        let large = "x".repeat(12 * 1024 * 1024);
+        cache.put_snapshot("account", &large).unwrap();
+        assert_eq!(
+            cache.get_snapshot("account").map(|v| v.len()),
+            Some(large.len())
+        );
         let too_large = "x".repeat(MAX_SNAPSHOT_BYTES + 1);
         assert!(matches!(
             cache.put_snapshot("account", &too_large),
