@@ -172,7 +172,6 @@ struct PrivacyPane: View {
             }
         }
         .formStyle(.grouped)
-        .frame(height: 470)
         .task(id: model.userSettings) { load() }
         .task { await model.loadPrivacySettings() }
     }

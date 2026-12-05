@@ -89,7 +89,6 @@ struct VoiceVideoPane: View {
             }
         }
         .formStyle(.grouped)
-        .frame(height: 430)
         .onChange(of: settings) { settings.save() }
         .onChange(of: settings.inputUID) { microphoneTest.stop() }
         .onChange(of: settings.inputVolume) { microphoneTest.gain = settings.inputVolume }

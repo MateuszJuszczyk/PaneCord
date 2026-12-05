@@ -25,7 +25,7 @@ public struct SettingsView: View {
             detail(for: currentPane)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
-        .frame(minWidth: 778, minHeight: 510)
+        .frame(width: 780, height: 540)
         .tint(accent.tint(palette: palette, scheme: scheme))
         .onChange(of: availablePanes) { _, panes in
             if !panes.contains(selection) { selection = .account }
@@ -142,7 +142,7 @@ public struct SettingsView: View {
         switch pane {
         case .account:
             if model != nil { MyAccountPane() }
-            else { Text(LocalizedString.string("app.settings.signInRequired")).padding(32) }
+            else { Text(LocalizedString.string("app.settings.signInRequired")).padding(32).frame(maxWidth: .infinity, maxHeight: .infinity) }
         case .privacy: PrivacyPane()
         case .sessions: SessionsPane()
         case .appearance: AppearancePane()
@@ -224,7 +224,6 @@ private struct NotificationsPane: View {
             }
         }
         .formStyle(.grouped)
-        .frame(height: 420)
         // The badge is drawn by the dock, not by this pane, so the toggle redraws it here
         // rather than waiting for the next unread change.
         .onChange(of: showBadge) { _, _ in DockBadge.refreshPreference() }
@@ -297,7 +296,6 @@ private struct AboutPane: View {
                 .foregroundStyle(.tertiary)
                 .textSelection(.enabled)
         }
-        .frame(maxWidth: .infinity)
-        .frame(height: 260)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
