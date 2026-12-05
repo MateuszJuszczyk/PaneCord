@@ -45,3 +45,22 @@ struct ChannelHistoryTests {
         #expect(oldest == 11)
     }
 }
+
+@MainActor @Test func backFromFriendsReturnsToTheChannelJustLeft() async throws {
+    let service = MockDiscordClient()
+    let model = AppModel(service: service, persistsAppearance: false)
+    await model.bootstrap()
+    let guild = try #require(try await service.guilds().first?.allGuilds.first?.id)
+    await model.select(scope: .guild(guild))
+    let channels = try await service.channels(guild: guild).filter { $0.kind == .text }
+    let (a, b) = (channels[0].id, channels[1].id)
+    await model.select(channel: a, loadHistory: false)
+    await model.select(channel: b, loadHistory: false)
+    await model.selectFriends()
+    await model.goBack()
+    #expect(model.selectedChannelID == b)
+    await model.goBack()
+    #expect(model.selectedChannelID == a)
+    await model.goForward()
+    #expect(model.selectedChannelID == b)
+}

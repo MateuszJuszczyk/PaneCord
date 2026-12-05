@@ -3444,14 +3444,22 @@ public final class AppModel {
 
     /// Go ▸ Back: reopens the previously visited channel.
     public func goBack() async {
+        // Away from the current entry (Friends, or a channel that failed to open): return to it first.
+        if let current = channelHistory.current, selectedChannelID != current {
+            await open(channel: current)
+            return
+        }
         guard let id = channelHistory.back() else { return }
         await open(channel: id)
+        // A channel that no longer opens leaves the position where the window still is.
+        if selectedChannelID != id { _ = channelHistory.forward() }
     }
 
     /// Go ▸ Forward: reopens the channel left with Back.
     public func goForward() async {
         guard let id = channelHistory.forward() else { return }
         await open(channel: id)
+        if selectedChannelID != id { _ = channelHistory.back() }
     }
 
     /// Jumps to any channel (used by the quick switcher).
