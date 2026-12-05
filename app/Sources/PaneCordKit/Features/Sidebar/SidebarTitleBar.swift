@@ -1,31 +1,10 @@
 import AppKit
 import SwiftUI
 
-/// Server (or "Direct Messages") title in the sidebar's titlebar row, right after the traffic
-/// lights, with a glass "more options" menu just before the system sidebar toggle. Replaces
-/// the old in-list header row, so the finder field sits directly under the titlebar.
-///
-/// SwiftUI places toolbar items declared by the sidebar in the detail section on macOS, so
-/// this row is drawn by the sidebar itself inside the (transparent, full-size-content) titlebar
-/// band. Its slot is fixed: switching servers only crossfades the text.
-struct SidebarTitleBar: ViewModifier {
-    @State private var titlebarHeight: CGFloat = 52
-
-    func body(content: Content) -> some View {
-        content
-            .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { titlebarHeight = $0 }
-            .overlay(alignment: .top) {
-                SidebarTitleRow()
-                    .frame(height: max(titlebarHeight, 38))
-                    // Clear the traffic lights on the left and the system sidebar toggle on the right.
-                    .padding(.leading, LayoutMetrics.trafficLightsInset)
-                    .padding(.trailing, LayoutMetrics.sidebarToggleInset)
-                    .ignoresSafeArea(.container, edges: .top)
-            }
-    }
-}
-
-private struct SidebarTitleRow: View {
+/// Server (or "Direct Messages") header at the top of the channel column, under the
+/// titlebar, with the server menu at its trailing edge. It lays out inside the safe area, so
+/// the traffic lights, the sidebar toggle and full screen never overlap it.
+struct SidebarHeader: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
@@ -39,10 +18,6 @@ private struct SidebarTitleRow: View {
                 .animation(.easeInOut(duration: 0.18), value: title)
                 .help(title)
                 .accessibilityAddTraits(.isHeader)
-                // The row sits above the titlebar in hit-testing, so keep the window draggable here.
-                .contentShape(Rectangle())
-                .gesture(WindowDragGesture())
-                .allowsWindowActivationEvents(true)
             SidebarMoreMenu()
         }
     }
@@ -165,28 +140,39 @@ private struct SidebarMoreMenu: View {
                 }
                 .disabled(!model.canMarkScopeRead || !(model.channelsByGuild[id] ?? []).contains { $0.hasUnread })
                 scopeReadFeedback
-                Button(LocalizedString.string("sidebar.title.createChannel"), systemImage: "plus") { sheet = .channel(id) }
-                Button(LocalizedString.string("sidebar.title.bannedMembers"), systemImage: "hand.raised") { sheet = .bans(id) }
-                Button(LocalizedString.string("sidebar.title.auditLog"), systemImage: "list.bullet.rectangle") { sheet = .audit(id) }
-                Button(LocalizedString.string("sidebar.title.automod"), systemImage: "shield.checkerboard") { sheet = .automod(id) }
-                Button(LocalizedString.string("sidebar.title.events"), systemImage: "calendar") { sheet = .events(id) }
-                Button(LocalizedString.string("sidebar.title.welcomeScreen"), systemImage: "hand.wave") { sheet = .welcome(id) }
-                Button(LocalizedString.string("sidebar.title.roles"), systemImage: "shield.lefthalf.filled") { sheet = .roles(id) }
-                Button(LocalizedString.string("sidebar.title.emoji"), systemImage: "face.smiling") { sheet = .emoji(id) }
-                Button(LocalizedString.string("sidebar.title.stickers"), systemImage: "seal") { sheet = .stickers(id) }
-                Button(LocalizedString.string("sidebar.title.soundboard"), systemImage: "speaker.wave.2") { sheet = .soundboard(id) }
-                Button(LocalizedString.string("sidebar.title.discovery"), systemImage: "safari") { sheet = .discovery(id) }
-                Button(LocalizedString.string("sidebar.title.templates"), systemImage: "square.grid.2x2") { sheet = .templates(id) }
-                Button(LocalizedString.string("sidebar.title.webhooks"), systemImage: "link.badge.plus") { sheet = .webhooks(id) }
-                Button(LocalizedString.string("sidebar.title.onboarding"), systemImage: "sparkles") { sheet = .onboarding(id) }
-                Button(LocalizedString.string("sidebar.title.memberOnboarding"), systemImage: "hand.raised") { sheet = .memberOnboarding(id) }
-                Button(LocalizedString.string("sidebar.title.integrations"), systemImage: "puzzlepiece.extension") { sheet = .integrations(id) }
-                Button(LocalizedString.string("sidebar.title.screening"), systemImage: "checkmark.shield") { sheet = .screening(id) }
-                Button(LocalizedString.string("sidebar.title.joinRequests"), systemImage: "person.crop.circle.badge.questionmark") { sheet = .joinRequests(id) }
-                Button(LocalizedString.string("sidebar.title.prune"), systemImage: "person.badge.minus") { sheet = .prune(id) }
-                Button(LocalizedString.string("sidebar.title.widget"), systemImage: "square.on.square") { sheet = .widget(id) }
+                Divider()
                 Button(LocalizedString.string("sidebar.title.invitePeople"), systemImage: "person.badge.plus") { sheet = .invites(id) }
-                Button(LocalizedString.string("sidebar.title.invites"), systemImage: "link") { sheet = .guildInvites(id) }
+                Button(LocalizedString.string("sidebar.title.createChannel"), systemImage: "plus") { sheet = .channel(id) }
+                Button(LocalizedString.string("sidebar.title.events"), systemImage: "calendar") { sheet = .events(id) }
+                Divider()
+                Menu(LocalizedString.string("sidebar.title.moderation"), systemImage: "shield.lefthalf.filled") {
+                    Button(LocalizedString.string("sidebar.title.roles"), systemImage: "shield.lefthalf.filled") { sheet = .roles(id) }
+                    Button(LocalizedString.string("sidebar.title.bannedMembers"), systemImage: "hand.raised") { sheet = .bans(id) }
+                    Button(LocalizedString.string("sidebar.title.auditLog"), systemImage: "list.bullet.rectangle") { sheet = .audit(id) }
+                    Button(LocalizedString.string("sidebar.title.automod"), systemImage: "shield.checkerboard") { sheet = .automod(id) }
+                    Button(LocalizedString.string("sidebar.title.screening"), systemImage: "checkmark.shield") { sheet = .screening(id) }
+                    Button(LocalizedString.string("sidebar.title.joinRequests"), systemImage: "person.crop.circle.badge.questionmark") { sheet = .joinRequests(id) }
+                    Button(LocalizedString.string("sidebar.title.prune"), systemImage: "person.badge.minus") { sheet = .prune(id) }
+                }
+                Menu(LocalizedString.string("sidebar.title.community"), systemImage: "person.3") {
+                    Button(LocalizedString.string("sidebar.title.welcomeScreen"), systemImage: "hand.wave") { sheet = .welcome(id) }
+                    Button(LocalizedString.string("sidebar.title.onboarding"), systemImage: "sparkles") { sheet = .onboarding(id) }
+                    Button(LocalizedString.string("sidebar.title.memberOnboarding"), systemImage: "hand.raised") { sheet = .memberOnboarding(id) }
+                    Button(LocalizedString.string("sidebar.title.discovery"), systemImage: "safari") { sheet = .discovery(id) }
+                }
+                Menu(LocalizedString.string("sidebar.title.serverAssets"), systemImage: "face.smiling") {
+                    Button(LocalizedString.string("sidebar.title.emoji"), systemImage: "face.smiling") { sheet = .emoji(id) }
+                    Button(LocalizedString.string("sidebar.title.stickers"), systemImage: "seal") { sheet = .stickers(id) }
+                    Button(LocalizedString.string("sidebar.title.soundboard"), systemImage: "speaker.wave.2") { sheet = .soundboard(id) }
+                    Button(LocalizedString.string("sidebar.title.templates"), systemImage: "square.grid.2x2") { sheet = .templates(id) }
+                }
+                Menu(LocalizedString.string("sidebar.title.invitesIntegrations"), systemImage: "link") {
+                    Button(LocalizedString.string("sidebar.title.invites"), systemImage: "link") { sheet = .guildInvites(id) }
+                    Button(LocalizedString.string("sidebar.title.integrations"), systemImage: "puzzlepiece.extension") { sheet = .integrations(id) }
+                    Button(LocalizedString.string("sidebar.title.webhooks"), systemImage: "link.badge.plus") { sheet = .webhooks(id) }
+                    Button(LocalizedString.string("sidebar.title.widget"), systemImage: "square.on.square") { sheet = .widget(id) }
+                }
+                Divider()
                 Button(LocalizedString.string("sidebar.title.notificationSettings"), systemImage: "bell") { sheet = .notifications(id) }
                 Button(LocalizedString.string("sidebar.title.profile"), systemImage: "info.circle") { sheet = .profile(id) }
                 Button(LocalizedString.string("sidebar.title.serverSettings"), systemImage: "gearshape") { sheet = .settings(id) }
@@ -212,7 +198,7 @@ private struct SidebarMoreMenu: View {
             }
             .foregroundStyle(.primary.opacity(hovering ? 1 : 0.8))
             .padding(.horizontal, 11)
-            .frame(height: LayoutMetrics.titlebarControl)
+            .frame(height: LayoutMetrics.sidebarHeaderControl)
             .contentShape(Capsule())
         }
         .menuStyle(.button)
@@ -298,10 +284,6 @@ private struct SidebarMoreMenu: View {
 }
 
 extension LayoutMetrics {
-    /// Window edge → first content after the traffic lights.
-    static let trafficLightsInset: CGFloat = 84
-    /// Sidebar trailing edge → space kept free for the system sidebar toggle.
-    static let sidebarToggleInset: CGFloat = 52
-    /// Height of glass controls in the titlebar (matches the system toolbar buttons).
-    static let titlebarControl: CGFloat = 34
+    /// Height of the glass server menu button in the sidebar header.
+    static let sidebarHeaderControl: CGFloat = 28
 }

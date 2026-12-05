@@ -187,6 +187,12 @@ final class ComposerAutocompleteModel {
         selected = (selected + delta + suggestions.count) % suggestions.count
     }
 
+    /// Highlights one row, so a click accepts the row the user pressed.
+    func select(_ index: Int) {
+        guard suggestions.indices.contains(index) else { return }
+        selected = index
+    }
+
     /// The token to insert and the UTF-16 range it replaces. Clears the list. A trailing space
     /// keeps the next keystroke outside the token, matching Discord.
     func accept() -> (insert: String, start: Int, end: Int)? {

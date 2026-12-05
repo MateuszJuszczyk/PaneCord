@@ -132,6 +132,13 @@ private let settingsKeys = [
 /// Every key the chat surfaces use: the timeline, the composer, the message rows,
 /// their attachments and the polls.
 private let chatKeys = [
+    "chat.header.actions",
+    "chat.header.showTopic",
+    "root.inboxUnread",
+    "root.notificationsHelp",
+    "root.notificationsUnavailable",
+    "app.menu.back",
+    "app.menu.forward",
     "chat.common.cancel",
     "chat.common.save",
     "chat.common.retry",
@@ -309,6 +316,10 @@ private let chatKeys = [
 /// Every key the sidebar surfaces use: the finder field, the channel and DM lists,
 /// the user panel and the titlebar menu.
 private let sidebarKeys = [
+    "sidebar.title.moderation",
+    "sidebar.title.community",
+    "sidebar.title.serverAssets",
+    "sidebar.title.invitesIntegrations",
     "sidebar.common.cancel",
     "sidebar.common.save",
     "sidebar.common.deleteChannel",

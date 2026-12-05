@@ -56,7 +56,6 @@ struct NavigationShortcutsPane: View {
             }
         }
         .formStyle(.grouped)
-        .frame(height: 390)
         .onDisappear { recorder.stop() }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { notification in
             if let window = recorder.window, notification.object as? NSWindow === window {

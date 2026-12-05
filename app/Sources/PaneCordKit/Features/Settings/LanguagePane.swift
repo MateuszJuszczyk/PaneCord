@@ -23,6 +23,5 @@ struct LanguagePane: View {
             }
         }
         .formStyle(.grouped)
-        .frame(height: 200)
     }
 }

@@ -557,7 +557,6 @@ final class MediaViewer {
         guard item.request.url.scheme == MediaPipeline.mockScheme || MediaPipeline.shared.sessionID != nil else { return }
         let screen = NSScreen.main?.visibleFrame.size ?? CGSize(width: 1440, height: 900)
         let fitted = AspectFitLayout.fit(item.natural, in: CGSize(width: screen.width * 0.8, height: screen.height * 0.8), minSide: 200)
-        let root = ViewerContent(item: item, owner: MediaPipeline.shared.sessionID) { [weak self] in self?.window?.close() }
         let window = self.window ?? {
             let w = NSWindow(contentRect: NSRect(origin: .zero, size: fitted), styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
             w.isReleasedWhenClosed = false
@@ -565,6 +564,12 @@ final class MediaViewer {
             w.backgroundColor = .black
             return w
         }()
+        let root = ViewerContent(
+            item: item,
+            owner: MediaPipeline.shared.sessionID,
+            window: { [weak window] in window },
+            close: { [weak window] in window?.close() }
+        )
         window.title = item.title
         window.contentView = NSHostingView(rootView: root)
         window.setContentSize(fitted)
@@ -577,6 +582,7 @@ final class MediaViewer {
 private struct ViewerContent: View {
     var item: ViewerItem
     var owner: UUID?
+    var window: () -> NSWindow?
     var close: () -> Void
     var body: some View {
         RemoteImage(request: item.request, fill: false, placeholder: .black)
@@ -587,7 +593,7 @@ private struct ViewerContent: View {
                     ToolbarItemGroup {
                         Button { ExternalURLRouter.shared.open(original) } label: { Label(LocalizedString.string("chat.media.openInBrowser"), systemImage: "safari") }
                         Button { AttachmentActions.copy(original, owner: owner) } label: { Label(LocalizedString.string("chat.media.copyImage"), systemImage: "doc.on.doc") }
-                        Button { AttachmentActions.save(original, filename: item.title, owner: owner) } label: { Label(LocalizedString.string("chat.media.save"), systemImage: "square.and.arrow.down") }
+                        Button { AttachmentActions.save(original, filename: item.title, owner: owner, window: window()) } label: { Label(LocalizedString.string("chat.media.save"), systemImage: "square.and.arrow.down") }
                     }
                 }
             }
@@ -602,19 +608,26 @@ enum AttachmentActions {
         MediaPipeline.allowed(url) && (url.scheme == MediaPipeline.mockScheme || MediaPipeline.shared.isCurrent(owner))
     }
 
-    static func save(_ url: URL, filename: String, owner: UUID?) {
+    static func save(_ url: URL, filename: String, owner: UUID?, window: NSWindow? = nil) {
         guard canAccess(url, owner: owner) else { return }
         let panel = NSSavePanel()
         panel.nameFieldStringValue = (filename as NSString).lastPathComponent
-        guard panel.runModal() == .OK, let target = panel.url else { return }
-        Task {
-            guard canAccess(url, owner: owner) else { return }
-            let bytes = await MediaPipeline.shared.originalData(for: url)
-            guard canAccess(url, owner: owner) else { return }
-            guard let bytes else { report("chat.media.saveFailed"); return }
-            do {
-                try await Task.detached(priority: .userInitiated) { try bytes.write(to: target, options: .atomic) }.value
-            } catch { report("chat.media.saveFailed") }
+        let completion: @MainActor (NSApplication.ModalResponse) -> Void = { response in
+            guard response == .OK, let target = panel.url else { return }
+            Task {
+                guard canAccess(url, owner: owner) else { return }
+                let bytes = await MediaPipeline.shared.originalData(for: url)
+                guard canAccess(url, owner: owner) else { return }
+                guard let bytes else { report("chat.media.saveFailed"); return }
+                do {
+                    try await Task.detached(priority: .userInitiated) { try bytes.write(to: target, options: .atomic) }.value
+                } catch { report("chat.media.saveFailed") }
+            }
+        }
+        if let parent = window ?? NSApp.keyWindow {
+            panel.beginSheetModal(for: parent, completionHandler: completion)
+        } else {
+            panel.begin(completionHandler: completion)
         }
     }
 

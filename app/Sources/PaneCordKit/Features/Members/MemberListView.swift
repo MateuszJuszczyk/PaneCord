@@ -28,16 +28,12 @@ struct MemberListView: View {
         let sections = Self.sections(members)
         VStack(spacing: 0) {
             HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(.secondary)
-                TextField(LocalizedString.string("members.list.searchPlaceholder"), text: $query)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12))
+                ToolbarSearchField(
+                    text: $query,
+                    prompt: LocalizedString.string("members.list.searchPlaceholder"),
+                    controlSize: .small
+                )
                 if searching { ProgressView().controlSize(.mini) }
-                if !query.isEmpty {
-                    Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
-                        .buttonStyle(.plain).foregroundStyle(.secondary)
-                        .accessibilityLabel(LocalizedString.string("members.list.clearSearch"))
-                }
                 if canSelect {
                     Button {
                         selecting.toggle()
@@ -51,9 +47,6 @@ struct MemberListView: View {
                     .accessibilityLabel(LocalizedString.string(selecting ? "members.list.endSelection" : "members.list.startSelection"))
                 }
             }
-            .padding(.horizontal, 10)
-            .frame(height: 28)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(.primary.opacity(0.06)))
             .padding(.horizontal, 8)
             .padding(.vertical, 8)
             if selecting { bulkBar }
@@ -81,7 +74,7 @@ struct MemberListView: View {
                     ForEach(sections, id: \.title) { section in
                         Text(LocalizedString.string("members.list.sectionHeader",
                                                     section.title.uppercased(), section.members.count))
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.subheadline.weight(.semibold))
                             .tracking(0.4)
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 10)
@@ -383,6 +376,7 @@ private struct MemberRow: View {
     var isSelected: Bool = false
     var onToggleSelection: () -> Void = {}
     @State private var hovering = false
+    @State private var showingProfile = false
     @State private var renaming = false
     @State private var nickname = ""
     @State private var confirmingKick = false
@@ -392,78 +386,88 @@ private struct MemberRow: View {
     @State private var timeoutNotice: String?
 
     var body: some View {
-        HStack(spacing: 8) {
+        Button {
             if selecting {
-                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 13))
-                    .foregroundStyle(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-                    .accessibilityHidden(true)
+                onToggleSelection()
+            } else {
+                showingProfile.toggle()
             }
-            UserProfileButton(user: member.user, member: member, size: LayoutMetrics.sidebarAvatar,
-                              developerMode: model.developerMode, showsStatus: !offline, statusRing: .clear,
-                              loadProfile: { await model.loadProfile(user: member.user.id) },
-                              note: model.note(for: member.user.id),
-                              saveNote: { await model.setUserNote(member.user.id, note: $0) },
-                              loadBadges: { await model.loadUserBadges(member.user.id) },
-                              loadProfileEffect: { await model.loadProfileEffect($0) })
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 4) {
-                    StyledName(text: member.displayName, style: member.user.nameStyle,
-                               fallback: member.colorRole?.color.map { Color(rgb: $0) } ?? .primary)
-                        .font(.system(size: 13.5, weight: .medium))
-                        .lineLimit(1)
-                    if member.user.isBot {
-                        Text(LocalizedString.string("members.list.botBadge"))
-                            .font(.system(size: 8.5, weight: .bold))
-                            .foregroundStyle(model.appearance.accent.contrastingForeground)
-                            .padding(.horizontal, 3).padding(.vertical, 1)
-                            .background(RoundedRectangle(cornerRadius: 3).fill(model.appearance.accent == .monochrome ? Color.primary.opacity(0.16) : model.appearance.accent.color))
+        } label: {
+            HStack(spacing: 8) {
+                if selecting {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.body)
+                        .foregroundStyle(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                        .accessibilityHidden(true)
+                }
+                AvatarView(user: member.user, size: LayoutMetrics.sidebarAvatar,
+                           showsStatus: !offline, statusRing: .clear)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 4) {
+                        StyledName(text: member.displayName, style: member.user.nameStyle,
+                                   fallback: member.colorRole?.color.map { Color(rgb: $0) } ?? .primary)
+                            .font(.body.weight(.medium))
+                            .lineLimit(1)
+                        if member.user.isBot {
+                            Text(LocalizedString.string("members.list.botBadge"))
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(model.appearance.accent.contrastingForeground)
+                                .padding(.horizontal, 3).padding(.vertical, 1)
+                                .background(RoundedRectangle(cornerRadius: 3).fill(model.appearance.accent == .monochrome ? Color.primary.opacity(0.16) : model.appearance.accent.color))
+                        }
+                    }
+                    if member.user.status == .dnd {
+                        Text(member.user.status.label).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    if let activity = member.user.richActivities.first?.name, !activity.isEmpty {
+                        Text(activity).font(.subheadline).foregroundStyle(.secondary)
+                            .lineLimit(1).truncationMode(.tail)
+                    }
+                    if let notice = timeoutNotice {
+                        Text(notice).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    } else if let until = member.timeoutUntil, until > Date() {
+                        Text(LocalizedString.string("members.list.timedOutUntil",
+                                                    until.formatted(date: .abbreviated, time: .shortened)))
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
-                if member.user.status == .dnd {
-                    Text(member.user.status.label).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                Spacer(minLength: 0)
+                if member.isServerMuted {
+                    Image(systemName: "mic.slash.fill")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .help(LocalizedString.string("members.list.serverMuted"))
                 }
-                if let activity = member.user.richActivities.first?.name, !activity.isEmpty {
-                    Text(activity).font(.system(size: 11)).foregroundStyle(.secondary)
-                        .lineLimit(1).truncationMode(.tail)
-                }
-                if let notice = timeoutNotice {
-                    Text(notice).font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1)
-                } else if let until = member.timeoutUntil, until > Date() {
-                    Text(LocalizedString.string("members.list.timedOutUntil",
-                                                until.formatted(date: .abbreviated, time: .shortened)))
-                        .font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1)
+                if member.isServerDeafened {
+                    Image(systemName: "ear.badge.waveform")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .help(LocalizedString.string("members.list.serverDeafened"))
                 }
             }
-            Spacer(minLength: 0)
-            if member.isServerMuted {
-                Image(systemName: "mic.slash.fill")
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(.secondary)
-                    .help(LocalizedString.string("members.list.serverMuted"))
-            }
-            if member.isServerDeafened {
-                Image(systemName: "ear.badge.waveform")
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(.secondary)
-                    .help(LocalizedString.string("members.list.serverDeafened"))
+            .opacity(offline && !hovering ? 0.7 : 1)
+            .padding(.horizontal, 8)
+            .frame(height: LayoutMetrics.sidebarRow)
+            .hoverHighlight(cornerRadius: LayoutMetrics.rowRadius, isSelected: isSelected) { hovering = $0 }
+            .background {
+                if let nameplate = member.user.nameplate, nameplate.isActive() {
+                    NameplateBackdrop(nameplate: nameplate, cornerRadius: LayoutMetrics.rowRadius,
+                                      isHovered: hovering)
+                        .opacity(offline && !hovering ? 0.2 : 1)
+                }
             }
         }
-        .opacity(offline && !hovering ? 0.7 : 1)
-        .padding(.horizontal, 8)
-        .frame(height: LayoutMetrics.sidebarRow)
-        .background(RoundedRectangle(cornerRadius: LayoutMetrics.rowRadius, style: .continuous)
-            .fill(.primary.opacity(isSelected ? 0.10 : (hovering ? 0.06 : 0))))
-        .background {
-            if let nameplate = member.user.nameplate, nameplate.isActive() {
-                NameplateBackdrop(nameplate: nameplate, cornerRadius: LayoutMetrics.rowRadius,
-                                  isHovered: hovering)
-                    .opacity(offline && !hovering ? 0.2 : 1)
-            }
+        .buttonStyle(.plain)
+        .popover(isPresented: $showingProfile, arrowEdge: .trailing) {
+            UserProfileView(user: member.user, member: member, developerMode: model.developerMode,
+                            loadProfile: { await model.loadProfile(user: member.user.id) },
+                            note: model.note(for: member.user.id),
+                            saveNote: { await model.setUserNote(member.user.id, note: $0) },
+                            loadBadges: { await model.loadUserBadges(member.user.id) },
+                            loadProfileEffect: { await model.loadProfileEffect($0) })
         }
-        .contentShape(Rectangle())
-        .onHover { hovering = $0 }
-        .onTapGesture { if selecting { onToggleSelection() } }
+        .onChange(of: member.user.id) { _, _ in showingProfile = false }
+        .onChange(of: selecting) { _, active in if active { showingProfile = false } }
         .contextMenu {
             if selecting {
                 Button(LocalizedString.string(isSelected ? "members.list.deselect" : "members.list.select"),
@@ -591,7 +595,8 @@ private struct MemberRow: View {
         } message: {
             Text(LocalizedString.string("members.list.serverDeafenDetail"))
         }
-        .accessibilityElement(children: .contain)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private var guildID: Snowflake {

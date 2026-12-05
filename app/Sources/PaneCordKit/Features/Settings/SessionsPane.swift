@@ -55,7 +55,6 @@ struct SessionsPane: View {
             }
         }
         .formStyle(.grouped)
-        .frame(height: 470)
         .task { await model.loadSessions() }
         .confirmationDialog(
             confirming.map { LocalizedString.string("sessions.revokeTitle", $0.name) }

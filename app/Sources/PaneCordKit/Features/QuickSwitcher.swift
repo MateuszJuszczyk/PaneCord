@@ -16,10 +16,10 @@ struct QuickSwitcher: View {
         let entries = index.matches(query)
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass").font(.system(size: 18)).foregroundStyle(.secondary)
+                Image(systemName: "magnifyingglass").font(.title2).foregroundStyle(.secondary)
                 TextField(LocalizedString.string("switcher.placeholder"), text: $query)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 20, weight: .medium))
+                    .font(.title2.weight(.medium))
                     .focused($focused)
                     .onSubmit { open(entries) }
                     .onKeyPress(.downArrow) { highlighted = min(highlighted + 1, max(entries.count - 1, 0)); return .handled }
@@ -34,7 +34,7 @@ struct QuickSwitcher: View {
                         Text(query.isEmpty
                              ? LocalizedString.string("switcher.sectionRecent")
                              : LocalizedString.string("switcher.sectionResults"))
-                            .font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.secondary)
+                            .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                             .padding(.horizontal, 10).padding(.vertical, 6)
                         if index.isLoading {
                             ProgressView(LocalizedString.string("switcher.preparing")).padding(10)
@@ -56,15 +56,17 @@ struct QuickSwitcher: View {
                                 HStack(spacing: 10) {
                                     Image(systemName: entry.isDM ? "at" : entry.kind?.symbol ?? "number")
                                         .frame(width: 18).foregroundStyle(.secondary)
-                                    Text(entry.title).lineLimit(1).font(.system(size: 14, weight: entry.hasUnread ? .semibold : .regular))
+                                    Text(entry.title).lineLimit(1).font(.body.weight(entry.hasUnread ? .semibold : .regular))
                                     Spacer()
-                                    Text(entry.subtitle).lineLimit(1).font(.system(size: 12)).foregroundStyle(.secondary)
+                                    Text(entry.subtitle).lineLimit(1).font(.callout).foregroundStyle(.secondary)
                                 }
                                 .padding(.horizontal, 10)
                                 .frame(height: 34)
-                                .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(index == highlighted ? model.appearance.accent.selectionFill : .clear))
-                                .contentShape(Rectangle())
+                                .hoverHighlight(
+                                    cornerRadius: LayoutMetrics.rowRadius,
+                                    isSelected: index == highlighted,
+                                    selectedFill: model.appearance.accent.selectionFill
+                                )
                             }
                             .buttonStyle(.plain)
                             .id(index)
@@ -80,7 +82,7 @@ struct QuickSwitcher: View {
                 Label(LocalizedString.string("switcher.hint.open"), systemImage: "return")
                 Label(LocalizedString.string("switcher.hint.close"), systemImage: "escape")
             }
-            .font(.system(size: 11)).foregroundStyle(.secondary)
+            .font(.subheadline).foregroundStyle(.secondary)
             .padding(10)
         }
         .frame(width: 560)

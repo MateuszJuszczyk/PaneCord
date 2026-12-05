@@ -114,7 +114,7 @@ struct BehindWindowMaterial: NSViewRepresentable {
 /// Inline error with a retry action, floating as Liquid Glass under the toolbar.
 struct GlassStatusBanner: View {
     var message: String
-    var retryTitle = "Ponów"
+    var retryTitle = LocalizedString.string("common.retry")
     var isRetryDisabled = false
     var selectable = false
     var retry: () -> Void

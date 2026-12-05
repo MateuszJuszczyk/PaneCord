@@ -351,8 +351,7 @@ struct EmojiPickerView: View {
                 .font(.system(size: 13))
                 .foregroundStyle(selected ? Color.primary : Color.secondary)
                 .frame(width: 28, height: 22)
-                .background(selected ? Color.secondary.opacity(0.18) : Color.clear, in: .rect(cornerRadius: 5))
-                .contentShape(Rectangle())
+                .hoverHighlight(cornerRadius: 5, isSelected: selected, selectedFill: Color.secondary.opacity(0.18))
         }
         .buttonStyle(.plain)
         .help(title)
@@ -527,7 +526,7 @@ private struct EmojiCell: View {
         }
         .frame(width: 34, height: 34)
         .opacity(emoji.available ? 1 : 0.35)
-        .contentShape(Rectangle())
+        .hoverHighlight(cornerRadius: 6)
     }
 }
 
@@ -537,7 +536,7 @@ private struct UnicodeEmojiCell: View {
         Text(character)
             .font(.system(size: 22))
             .frame(width: 34, height: 34)
-            .contentShape(Rectangle())
+            .hoverHighlight(cornerRadius: 6)
     }
 }
 
@@ -557,6 +556,6 @@ private struct StickerCell: View {
         .overlay {
             if sending { ProgressView().controlSize(.small) }
         }
-        .contentShape(Rectangle())
+        .hoverHighlight(cornerRadius: LayoutMetrics.rowRadius)
     }
 }

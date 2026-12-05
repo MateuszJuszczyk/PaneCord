@@ -38,17 +38,13 @@ public struct RootView: View {
                 ChatView()
             }
             .toolbar {
-                ToolbarItem(placement: .navigation) {
-                    ChannelHeader()
-                }
-                .sharedBackgroundVisibility(.hidden)
-                ToolbarSpacer(.flexible)
                 ToolbarItemGroup(placement: .primaryAction) {
                     if let dm = model.selectedPrivateChannel, !model.isMessageRequest(dm.id) {
                         ConversationCallButton(channel: dm)
                     }
+                    ChannelActionsMenu()
                     Button(LocalizedString.string("chat.inbox.title"), systemImage: "tray") { showingInbox = true }
-                        .help(model.inbox.unreadCount > 0 ? "Inbox (\(model.inbox.unreadCount) unread mentions)" : "Inbox")
+                        .help(model.inbox.unreadCount > 0 ? LocalizedString.string("root.inboxUnread", model.inbox.unreadCount) : LocalizedString.string("chat.inbox.title"))
                         .overlay(alignment: .topTrailing) {
                             if model.inbox.unreadCount > 0 {
                                 MentionBadge(count: model.inbox.unreadCount)
@@ -58,6 +54,7 @@ public struct RootView: View {
                         }
                         .popover(isPresented: $showingInbox, arrowEdge: .bottom) { MentionInboxView() }
                     Button(LocalizedString.string("chat.threads.title"), systemImage: "number.square") { showingThreads = true }
+                        .help(LocalizedString.string("chat.threads.title"))
                         .disabled(model.selectedChannel == nil || model.selectedChannel?.parentID.flatMap { parent in model.channelsByGuild[model.selectedChannel!.guildID]?.first { $0.id == parent && $0.kind != .category } } != nil)
                         .popover(isPresented: $showingThreads, arrowEdge: .bottom) {
                             if let channel = model.selectedChannel {
@@ -66,7 +63,7 @@ public struct RootView: View {
                         }
                     Button(LocalizedString.string("root.notifications"), systemImage: "bell") { showingNotifications = true }
                         .disabled(model.selectedChannel == nil)
-                        .help(model.selectedChannel == nil ? "Notifications are available for server channels only" : "Channel notification settings")
+                        .help(LocalizedString.string(model.selectedChannel == nil ? "root.notificationsUnavailable" : "root.notificationsHelp"))
                         .popover(isPresented: $showingNotifications, arrowEdge: .bottom) {
                             if let channel = model.selectedChannel {
                                 ChannelNotificationsView(guild: channel.guildID, channel: channel.id, service: model.service)
@@ -74,6 +71,7 @@ public struct RootView: View {
                             }
                         }
                     Button(LocalizedString.string("chat.pins.title"), systemImage: "pin") { showingPins = true }
+                        .help(LocalizedString.string("chat.pins.title"))
                         .disabled(model.selectedChannelID == nil || model.selectedChannel?.kind == .forum)
                         .popover(isPresented: $showingPins, arrowEdge: .bottom) {
                             if let channel = model.selectedChannelID {
@@ -82,14 +80,7 @@ public struct RootView: View {
                             }
                         }
                     Button(LocalizedString.string("root.memberList"), systemImage: "person.2") {
-                        withAnimation(panelAnimation) {
-                            if search.isPanelVisible {
-                                search.close()
-                                model.isMemberListVisible = true
-                            } else {
-                                model.isMemberListVisible.toggle()
-                            }
-                        }
+                        withAnimation(panelAnimation) { model.toggleMemberList() }
                     }
                     .disabled(model.showingFriends)
                     .help(LocalizedString.string("root.showMemberList"))
@@ -200,7 +191,6 @@ public struct RootView: View {
         HStack(spacing: 0) {
             if isSearchExpanded {
                 HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                     ToolbarSearchField(text: $search.text, focused: $isSearchFocused,
                                        prompt: model.messageSearchPrompt,
                                        submit: runSearch, escape: collapseSearch)
@@ -284,7 +274,7 @@ public struct RootView: View {
     }
 
     private var title: String {
-        if model.showingFriends { return "Friends" }
+        if model.showingFriends { return LocalizedString.string("friends.title") }
         if let channel = model.selectedChannel { return channel.name }
         if let dm = model.selectedPrivateChannel { return dm.displayName }
         return "PaneCord"
@@ -292,7 +282,7 @@ public struct RootView: View {
 
     private var subtitle: String {
         if let channel = model.selectedChannel { return channel.topic ?? model.selectedGuild?.name ?? "" }
-        if let dm = model.selectedPrivateChannel { return dm.isGroup ? "\(dm.recipients.count + 1) members" : dm.recipients.first?.status.label ?? "" }
+        if let dm = model.selectedPrivateChannel { return dm.isGroup ? LocalizedString.string("chat.header.memberCount", dm.recipients.count + 1) : dm.recipients.first?.status.label ?? "" }
         return ""
     }
 }

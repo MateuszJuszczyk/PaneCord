@@ -247,7 +247,6 @@ struct MyAccountPane: View {
             }
         }
         .formStyle(.grouped)
-        .frame(height: 470)
         .sheet(item: $profileEditorScope) { scope in
             AccountProfileEditor(scope: scope)
         }

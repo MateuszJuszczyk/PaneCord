@@ -308,7 +308,6 @@ struct ChatView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .toolbar(removing: .title)
         // Reading surface: translucent, but much less so than the sidebar.
         .surface(.content)
         .sheet(item: $creatingThread) { message in ThreadCreationView(message: message) }
@@ -510,8 +509,6 @@ struct Composer: View {
                         .buttonStyle(.plain).help(LocalizedString.string("chat.composer.cancelReply")).accessibilityLabel(LocalizedString.string("chat.composer.cancelReply"))
                 }.padding(.horizontal, 14)
             }
-            if autocomplete.isVisible { suggestionList }
-            if slash.isVisible { slashCommandList }
             if let notice = model.interactionNotice, notice.channel == channelID { noticeBanner(notice) }
             slowmodeHint
         GlassEffectContainer(spacing: 8) {
@@ -618,6 +615,15 @@ struct Composer: View {
             }
             .animation(.smooth(duration: 0.25), value: canSend)
         }
+        }
+        // Suggestions float above the composer instead of growing it, so the message list's
+        // height (and its scroll position) stays put while the list opens and narrows.
+        .overlay(alignment: .topLeading) {
+            Group {
+                if slash.isVisible { slashCommandList }
+                else if autocomplete.isVisible { suggestionList }
+            }
+            .alignmentGuide(.top) { $0[.bottom] + 6 }
         }
         .overlay {
             if isDropTarget && acceptsAttachments {
@@ -1085,7 +1091,10 @@ struct Composer: View {
     private var suggestionList: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(autocomplete.suggestions.enumerated()), id: \.element.id) { index, suggestion in
-                Button { acceptSuggestion() } label: {
+                Button {
+                    autocomplete.select(index)
+                    acceptSuggestion()
+                } label: {
                     HStack(spacing: 8) {
                         if suggestion.kind == .member {
                             AvatarView(user: User(id: 0, username: suggestion.title, displayName: suggestion.title,
@@ -1230,8 +1239,9 @@ private struct TypingDots: View {
     }
 }
 
-/// Channel title and topic, or the direct conversation's avatar and status.
-struct ChannelHeader: View {
+/// Channel actions (topic, call, group, follow, activities) behind a visible toolbar menu.
+/// The window title and subtitle carry the channel name and topic.
+struct ChannelActionsMenu: View {
     @Environment(AppModel.self) private var model
     @State private var showsTopic = false
     @State private var renamingGroup = false
@@ -1245,18 +1255,18 @@ struct ChannelHeader: View {
     @State private var updatingGroupIcon = false
     @State private var groupIconError: String?
 
+    /// False when the menu would be empty (Friends, a voice channel without a topic).
+    private var hasActions: Bool {
+        if model.selectedPrivateChannel != nil || topic != nil { return true }
+        return model.selectedChannel?.kind.isMessageable == true
+    }
+
     var body: some View {
-        ZStack(alignment: .leading) {
-            content
-                .id(model.selectedChannelID)
-                .transition(.opacity)
-        }
-        .animation(.smooth(duration: 0.22), value: model.selectedChannelID)
-        .frame(maxWidth: 420, alignment: .leading)
-        .fixedSize(horizontal: false, vertical: true)
-        .contentShape(Rectangle())
-        .onTapGesture { if topic != nil { showsTopic = true } }
-        .contextMenu {
+        Menu {
+            if topic != nil {
+                Button(LocalizedString.string("chat.header.showTopic"), systemImage: "text.alignleft") { showsTopic = true }
+                Divider()
+            }
             if let dm = model.selectedPrivateChannel {
                 if model.isRinging(dm.id) {
                     Button(LocalizedString.string("chat.header.stopRinging"), systemImage: "phone.down") {
@@ -1302,7 +1312,11 @@ struct ChannelHeader: View {
                     showingActivities = true
                 }
             }
+        } label: {
+            Label(LocalizedString.string("chat.header.actions"), systemImage: "ellipsis.circle")
         }
+        .disabled(!hasActions)
+        .help(LocalizedString.string("chat.header.actions"))
         .sheet(item: $following) { channel in FollowAnnouncementView(channel: channel) }
         .sheet(item: $managingRecipients) { target in GroupDMRecipientsView(channel: target.id) }
         .fileImporter(isPresented: $importingGroupIcon, allowedContentTypes: [.png, .jpeg, .gif], allowsMultipleSelection: false) { result in
@@ -1360,9 +1374,6 @@ struct ChannelHeader: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .help(topic ?? "")
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
     }
 
     private func saveGroupName() {
@@ -1395,33 +1406,6 @@ struct ChannelHeader: View {
 
     private var topic: String? {
         model.selectedChannel?.topic.flatMap { $0.isEmpty ? nil : $0 }
-    }
-
-    @ViewBuilder private var content: some View {
-        if let channel = model.selectedChannel {
-            HStack(spacing: 8) {
-                Image(systemName: channel.kind.symbol)
-                    .font(.headline)
-                    .foregroundStyle(.secondary)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(channel.name).font(.title3.weight(.semibold)).lineLimit(1)
-                    if let topic {
-                        Text(topic).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                }
-            }
-        } else if let dm = model.selectedPrivateChannel {
-            HStack(spacing: 8) {
-                PrivateChannelAvatar(channel: dm, size: 28, showsStatus: true)
-                VStack(alignment: .leading, spacing: 2) {
-                    PrivateChannelName(channel: dm).font(.title3.weight(.semibold)).lineLimit(1)
-                    Text(dm.isGroup ? LocalizedString.string("chat.header.memberCount", dm.recipients.count + 1) : (dm.recipients.first?.status.label ?? ""))
-                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
-            }
-        } else {
-            Text("PaneCord").font(.title3.weight(.semibold))
-        }
     }
 }
 
