@@ -2313,6 +2313,10 @@ impl AccountState {
             .selected_member_list = None;
     }
     pub fn apply_ready(&self, v: Value) -> Result<(), String> {
+        self.apply_ready_ref(&v)
+    }
+    /// Same as `apply_ready`, reading the payload in place so a caller can keep it.
+    pub fn apply_ready_ref(&self, v: &Value) -> Result<(), String> {
         let mut s = AccountSnapshot::default();
         if let Some(entries) = v
             .get("read_state")
@@ -2839,6 +2843,11 @@ impl AccountState {
     }
     pub fn snapshot(&self) -> AccountSnapshot {
         self.inner.read().expect("account lock poisoned").clone()
+    }
+    /// Reads the projection under the read lock without cloning it. Keep `f` short:
+    /// gateway writes wait for it.
+    pub fn with_snapshot<R>(&self, f: impl FnOnce(&AccountSnapshot) -> R) -> R {
+        f(&self.inner.read().expect("account lock poisoned"))
     }
     /// Replaces the projection from a validated cache snapshot. No change is emitted.
     pub fn restore(&self, snapshot: AccountSnapshot) {

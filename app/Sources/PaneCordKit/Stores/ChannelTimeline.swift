@@ -159,12 +159,26 @@ public final class ChannelTimeline {
         defer { if ticket == generation { isLoadingInitial = false } }
         beginSnapshot()
         defer { endSnapshot() }
+        // Cache first: show the page kept on disk at once, then replace it with the live one.
+        var shownFromCache: Set<Snowflake> = []
+        if messages.isEmpty {
+            let cached = await service.cachedMessages(channel: channelID, limit: min(pageSize, messageLimit))
+            if ticket == generation, messages.isEmpty, !cached.isEmpty {
+                shownFromCache = Set(cached.map(\.id))
+                commit(cached, change: .reload)
+            }
+        }
         let baseline = Dictionary(uniqueKeysWithValues: messages.map { ($0.id, $0) })
         do {
             let page = try await service.messages(channel: channelID, before: nil, limit: min(pageSize, messageLimit))
             guard ticket == generation else { return }
             isLoaded = true
             hasMoreOlder = page.count == min(pageSize, messageLimit)
+            // Cached rows the gateway has not touched since give way to the live page, so a
+            // row deleted while away does not survive and no gap is left below the page.
+            if !shownFromCache.isEmpty {
+                messages = messages.filter { !shownFromCache.contains($0.id) || baseline[$0.id] != $0 }
+            }
             commit(merge(page: page, baseline: baseline), change: .reload)
         } catch {
             if ticket == generation { lastError = ServiceErrorMessage.text(error) }
@@ -610,6 +624,12 @@ public final class ChannelTimeline {
             let current = updated[index].author
             if !current.displayName.isEmpty { user.displayName = current.displayName }
             if let avatar = current.avatarURL { user.avatarURL = avatar }
+            // Rows do not draw presence. A status or activity change alone would reload and
+            // re-measure every row by this author, so it leaves the row as drawn; the profile
+            // card reads live presence through `RowActions.liveAuthor`.
+            user.status = current.status
+            user.activities = current.activities
+            user.richActivities = current.richActivities
             if user != current { updated[index].author = user; changed = true }
         }
         if changed { commit(updated, change: .update) }

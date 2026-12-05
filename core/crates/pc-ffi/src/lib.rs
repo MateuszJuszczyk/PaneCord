@@ -14,6 +14,7 @@ fn rt() -> &'static tokio::runtime::Runtime {
 uniffi::setup_scaffolding!();
 
 mod connections;
+mod disk;
 mod guild_preview;
 mod messages;
 mod voice;
@@ -387,6 +388,10 @@ pub enum Change {
         guild: u64,
         complete: bool,
     },
+    /// The selected channel's member list (opcode 14 slots) changed.
+    MemberListChanged {
+        guild: u64,
+    },
     /// A guild's emoji or stickers changed, so a picker that cached the old list is stale.
     GuildEmojisChanged {
         guild: u64,
@@ -654,6 +659,7 @@ pub struct PaneClient {
     gateway_ready: Arc<std::sync::atomic::AtomicBool>,
     member_nonce: std::sync::atomic::AtomicU64,
     cache: Option<Arc<pc_cache::CacheStore>>,
+    disk: Option<disk::DiskWriter>,
     cached_startup: bool,
 }
 #[derive(Default)]
@@ -1303,7 +1309,8 @@ impl PaneClient {
                 let _ = account.apply_ready(value);
             }
         }
-        let cached_startup = navigation.snapshot().user_id.is_some();
+        let cached_startup = navigation.user_id().is_some();
+        let disk = cache.clone().map(disk::DiskWriter::start);
         Arc::new(Self {
             _config: config,
             hub: Arc::new(pc_store::ChangeHub::default()),
@@ -1325,6 +1332,7 @@ impl PaneClient {
             gateway_ready: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             member_nonce: std::sync::atomic::AtomicU64::new(1),
             cache,
+            disk,
             cached_startup,
         })
     }
@@ -1363,7 +1371,7 @@ impl PaneClient {
         let open_channels = self.open_channels.clone();
         let message_cache = self.messages.clone();
         let narrow_account = self.narrow_account.clone();
-        let cache = self.cache.clone();
+        let disk = self.disk.clone();
         let session_rest = self.rest.lock().unwrap().clone().unwrap();
         let mut settings_stop = receiver.clone();
         let (voice_commands, voice_receiver) = tokio::sync::mpsc::channel(16);
@@ -1440,33 +1448,32 @@ impl PaneClient {
                         let projection = account.clone();
                         let barrier = projection_barrier.clone();
                         let ready_messages = message_cache.clone();
-                        let ready_cache = cache.clone();
-                        let ready_json = payload.d.clone();
+                        let ready_disk = disk.clone();
                         match rt()
                             .spawn_blocking(move || {
                                 let _barrier = barrier.lock().unwrap();
-                                projection.apply_ready(payload.d.clone())?;
+                                // Both projections read READY in place; the payload then moves to
+                                // the cache writer instead of being cloned.
+                                projection.apply_ready_ref(&payload.d)?;
                                 let mut messages = ready_messages.lock().unwrap();
                                 messages.reset();
-                                store
-                                    .apply_ready(payload.d, &changes)
-                                    .map_err(|_| "Invalid READY navigation".to_owned())
+                                let snapshot = store
+                                    .apply_ready_ref(&payload.d, &changes)
+                                    .map_err(|_| "Invalid READY navigation".to_owned())?;
+                                drop(messages);
+                                if let Some(disk) = &ready_disk
+                                    && let Ok(navigation) = serde_json::to_string(&snapshot)
+                                {
+                                    disk.submit(disk::DiskOp::Ready { account: payload.d, navigation });
+                                }
+                                Ok::<_, String>(())
                             })
                             .await
                         {
-                            Ok(Ok(_)) => {
+                            Ok(Ok(())) => {
                                 projection_valid = true;
-                                if let Some(cache) = &ready_cache {
-                                    if let Ok(json) = serde_json::to_string(&ready_json) {
-                                        let _ = cache.put_snapshot("account", &json);
-                                    }
-                                    if let Ok(json) = serde_json::to_string(&navigation.snapshot()) {
-                                        let _ = cache.put_snapshot("navigation", &json);
-                                    }
-                                }
                                 if let Some(task) = settings_task.take() { task.abort(); }
-                                let snapshot = account.snapshot();
-                                if snapshot.guild_folders.is_empty() && !snapshot.guilds.is_empty() {
+                                if account.with_snapshot(|s| s.guild_folders.is_empty() && !s.guilds.is_empty()) {
                                     let rest = session_rest.clone();
                                     let results = settings_tx.clone();
                                     let epoch = navigation.snapshot().epoch;
@@ -1539,6 +1546,15 @@ impl PaneClient {
                             {
                                 hub.push(pc_store::Change::ScheduledEventsChanged { guild });
                             }
+                            if kind == "GUILD_MEMBER_LIST_UPDATE"
+                                && let Some(guild) = payload
+                                    .d
+                                    .get("guild_id")
+                                    .and_then(serde_json::Value::as_str)
+                                    .and_then(|id| id.parse::<u64>().ok())
+                            {
+                                hub.push(pc_store::Change::MemberListChanged { guild });
+                            }
                             if kind == "GUILD_MEMBERS_CHUNK"
                                 && let Some(guild) = payload
                                     .d
@@ -1608,24 +1624,21 @@ impl PaneClient {
                                 .unwrap()
                                 .apply(event, navigation.user_id());
                             if !ops.is_empty() {
-                                if let Some(cache) = &cache {
+                                if let Some(disk) = &disk {
+                                    let mut upserts = Vec::new();
+                                    let mut removes = Vec::new();
                                     for op in &ops {
                                         match op {
                                             pc_store::MessageOp::Upsert { message } => {
                                                 if let Ok(json) = serde_json::to_string(message.as_ref()) {
-                                                    let _ = cache.upsert_message(
-                                                        channel,
-                                                        message.id.0,
-                                                        &json,
-                                                    );
+                                                    upserts.push((message.id.0, json));
                                                 }
                                             }
-                                            pc_store::MessageOp::Remove { id } => {
-                                                let _ = cache.delete_message(channel, *id);
-                                            }
+                                            pc_store::MessageOp::Remove { id } => removes.push(*id),
                                             _ => {}
                                         }
                                     }
+                                    disk.submit(disk::DiskOp::Messages { channel, upserts, removes });
                                 }
                                 hub.push(pc_store::Change::Messages { channel, ops });
                                 if let Some(message) = poll_message
@@ -1672,7 +1685,8 @@ impl PaneClient {
         self.account
             .select_member_list(&guild_id.to_string(), &channel_id.to_string());
         self.selection.send_replace(Some((guild_id, channel_id)));
-        self.hub.push(pc_store::Change::AccountInvalidated);
+        self.hub
+            .push(pc_store::Change::MemberListChanged { guild: guild_id });
     }
     pub fn clear_member_list(&self) {
         let _guard = self.selection_lock.lock().unwrap();
@@ -1767,44 +1781,32 @@ impl PaneClient {
         Ok(())
     }
     pub fn guild_members(&self, guild_id: u64) -> GuildMembersSnapshot {
-        let s = self.account.snapshot();
-        let complete = s
-            .member_syncs
-            .get(&guild_id.to_string())
-            .is_some_and(|sync| sync.complete && !sync.truncated);
-        GuildMembersSnapshot {
-            guild_id,
-            partial: !complete,
-            known_members: s
-                .members
+        self.account.with_snapshot(|s| {
+            let complete = s
+                .member_syncs
                 .get(&guild_id.to_string())
-                .into_iter()
-                .flat_map(|m| m.keys())
-                .filter_map(|id| project_member(&s, guild_id, id))
-                .collect(),
-            roles: s
-                .guilds
-                .get(&guild_id.to_string())
-                .and_then(|g| g.roles.as_ref())
-                .map(|rs| {
-                    rs.iter()
-                        .filter_map(|r| {
-                            Some(MemberRole {
-                                id: r.id.parse().ok()?,
-                                name: r.name.clone(),
-                                color: r.color,
-                                position: r.position,
-                                hoist: r.hoist,
-                                mentionable: r.mentionable,
-                                managed: r.managed,
-                            })
-                        })
-                        .collect()
-                }),
-        }
+                .is_some_and(|sync| sync.complete && !sync.truncated);
+            GuildMembersSnapshot {
+                guild_id,
+                partial: !complete,
+                known_members: s
+                    .members
+                    .get(&guild_id.to_string())
+                    .into_iter()
+                    .flat_map(|m| m.keys())
+                    .filter_map(|id| project_member(s, guild_id, id))
+                    .collect(),
+                roles: project_guild_roles(s, guild_id),
+            }
+        })
+    }
+    /// One guild's roles, without projecting its members.
+    pub fn guild_roles(&self, guild_id: u64) -> Option<Vec<MemberRole>> {
+        self.account
+            .with_snapshot(|s| project_guild_roles(s, guild_id))
     }
     pub fn account_projection(&self) -> AccountProjection {
-        project_account(&self.account.snapshot())
+        self.account.with_snapshot(project_account)
     }
     pub fn projected_guild_channels(&self, guild: u64) -> Option<GuildChannelListing> {
         let (channels, list_received) = self.account.guild_channel_listing(&guild.to_string())?;
@@ -2125,11 +2127,7 @@ impl PaneClient {
         let _rest = self.rest_client()?;
         let account = self.account.clone();
         rt().spawn(async move {
-            Ok(project_channel_notifications(
-                &account.snapshot(),
-                guild,
-                channel,
-            ))
+            Ok(account.with_snapshot(|s| project_channel_notifications(s, guild, channel)))
         })
         .await
         .map_err(|_| CoreError::Cancelled)?
@@ -2184,11 +2182,7 @@ impl PaneClient {
                     message: "invalid guild settings response".into(),
                 })?;
             changes.push(pc_store::Change::AccountInvalidated);
-            Ok(project_channel_notifications(
-                &account.snapshot(),
-                guild,
-                channel,
-            ))
+            Ok(account.with_snapshot(|s| project_channel_notifications(s, guild, channel)))
         })
         .await
         .map_err(|_| CoreError::Cancelled)?
@@ -4900,6 +4894,28 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// The newest cached page for a channel, read from disk without any network request.
+    /// Empty when nothing is cached. Callers show it, then reconcile with `channel_messages`.
+    pub async fn cached_channel_messages(&self, channel: u64, limit: u32) -> Vec<MessageView> {
+        let Some(disk) = self.cache.clone() else {
+            return Vec::new();
+        };
+        let navigation = self.navigation.clone();
+        let account = self.account.clone();
+        rt().spawn_blocking(move || {
+            let projector = Projector {
+                navigation: &navigation,
+                account: &account,
+            };
+            disk.messages(channel, limit as usize)
+                .into_iter()
+                .filter_map(|(_, json)| serde_json::from_str::<pc_model::Message>(&json).ok())
+                .map(|m| projector.project(&m))
+                .collect()
+        })
+        .await
+        .unwrap_or_default()
+    }
     pub async fn channel_messages(
         &self,
         channel: u64,
@@ -5324,7 +5340,7 @@ impl PaneClient {
             .store(false, std::sync::atomic::Ordering::Release);
         self.voice.reset();
         let hub = self.hub.clone();
-        let cache = self.cache.clone();
+        let disk = self.disk.clone();
         let _ = rt()
             .spawn(async move {
                 if let Some(session) = session {
@@ -5335,8 +5351,9 @@ impl PaneClient {
                     if let Some(rest) = rest {
                         rest.logout().await;
                     }
-                    if let Some(cache) = &cache {
-                        let _ = cache.clear();
+                    // Ordered after every queued write, so none can land after the clear.
+                    if let Some(disk) = disk {
+                        let _ = tokio::task::spawn_blocking(move || disk.clear_blocking()).await;
                     }
                 }
                 hub.shutdown();
@@ -5395,8 +5412,12 @@ impl PaneClient {
         env!("CARGO_PKG_VERSION").to_owned()
     }
     /// True when this client restored account/navigation data from the cache.
+    /// Also false once `start` discarded a cache that belonged to another account, and when
+    /// the cached account projection has no current user.
     pub fn has_cached_startup(&self) -> bool {
         self.cached_startup
+            && self.navigation.user_id().is_some()
+            && self.account.with_snapshot(|s| s.current_user().is_some())
     }
     pub async fn debug_gateway_hello(&self) -> Result<u64, CoreError> {
         let ws = self.ws.clone();
@@ -5681,6 +5702,7 @@ impl PaneClient {
         let changes = self.hub.clone();
         let cache = self.messages.clone();
         let disk_cache = self.cache.clone();
+        let disk = self.disk.clone();
         let navigation = self.navigation.clone();
         let account = self.account.clone();
         let open_channels = self.open_channels.clone();
@@ -5714,12 +5736,16 @@ impl PaneClient {
                 }
                 Err(error) => return Err(rest_error(error, &changes)),
             };
-            if let Some(disk) = &disk_cache {
-                for message in &page {
-                    if let Ok(json) = serde_json::to_string(message) {
-                        let _ = disk.upsert_message(channel, message.id.0, &json);
-                    }
-                }
+            if let Some(disk) = &disk {
+                let upserts = page
+                    .iter()
+                    .filter_map(|m| serde_json::to_string(m).ok().map(|json| (m.id.0, json)))
+                    .collect();
+                disk.submit(disk::DiskOp::Messages {
+                    channel,
+                    upserts,
+                    removes: vec![],
+                });
             }
             // Match close_channel lock order; keep membership stable through merge.
             let open = open_channels.lock().unwrap();
@@ -7190,6 +7216,13 @@ impl From<pc_model::User> for AccountUser {
 // Only suppress the legacy fallback when every account-facing effect is represented.
 fn narrow_event_fully_represented(kind: &str, changes: &[pc_store::Change]) -> bool {
     match kind {
+        // Slot changes reach Swift as MemberListChanged; users as UsersChanged.
+        "GUILD_MEMBER_LIST_UPDATE" => changes
+            .iter()
+            .any(|c| matches!(c, pc_store::Change::UsersChanged { .. })),
+        "MESSAGE_ACK" => changes
+            .iter()
+            .any(|c| matches!(c, pc_store::Change::ReadStatesChanged { .. })),
         "PRESENCE_UPDATE" | "USER_UPDATE" => changes
             .iter()
             .any(|c| matches!(c, pc_store::Change::UsersChanged { all: false, .. })),
@@ -7884,6 +7917,26 @@ fn project_user_settings(settings: &pc_account::UserSettings) -> UserSettingsVie
         stream_notifications_enabled: settings.stream_notifications_enabled,
         show_current_game: settings.show_current_game,
     }
+}
+fn project_guild_roles(s: &pc_account::AccountSnapshot, guild_id: u64) -> Option<Vec<MemberRole>> {
+    s.guilds
+        .get(&guild_id.to_string())
+        .and_then(|g| g.roles.as_ref())
+        .map(|rs| {
+            rs.iter()
+                .filter_map(|r| {
+                    Some(MemberRole {
+                        id: r.id.parse().ok()?,
+                        name: r.name.clone(),
+                        color: r.color,
+                        position: r.position,
+                        hoist: r.hoist,
+                        mentionable: r.mentionable,
+                        managed: r.managed,
+                    })
+                })
+                .collect()
+        })
 }
 fn project_account(snapshot: &pc_account::AccountSnapshot) -> AccountProjection {
     let guilds =
@@ -11127,6 +11180,8 @@ mod tests {
         })
         .await
         .unwrap();
+        // Cache writes are asynchronous; wait for the writer to drain.
+        client.disk.as_ref().unwrap().flush();
         let cache = client.cache.as_ref().unwrap();
         assert!(cache.get_snapshot("account").is_some());
         assert!(cache.get_snapshot("navigation").is_some());
@@ -15760,6 +15815,7 @@ fn convert_change(v: pc_store::Change, p: &Projector<'_>) -> Change {
         pc_store::Change::MembersChanged { guild, complete } => {
             Change::MembersChanged { guild, complete }
         }
+        pc_store::Change::MemberListChanged { guild } => Change::MemberListChanged { guild },
         pc_store::Change::ChannelListInvalidated { guild } => {
             Change::ChannelListInvalidated { guild }
         }

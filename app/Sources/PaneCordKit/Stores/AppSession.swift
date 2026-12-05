@@ -19,6 +19,19 @@ public enum SignInMethod: Equatable, Sendable {
     case password
 }
 
+/// Account projection reads requested by change batches, merged while one is running.
+struct AccountRefresh: Equatable, Sendable {
+    var ids: Set<Snowflake>
+    var all: Bool
+    var privateChanged: Bool
+    var broad: Bool
+
+    func merged(with other: AccountRefresh) -> AccountRefresh {
+        AccountRefresh(ids: ids.union(other.ids), all: all || other.all,
+                       privateChanged: privateChanged || other.privateChanged, broad: broad || other.broad)
+    }
+}
+
 @MainActor @Observable
 public final class AppSession {
     public private(set) var model: AppModel?
@@ -47,6 +60,7 @@ public final class AppSession {
     @ObservationIgnored private var loginTask: Task<Void, Never>?
     @ObservationIgnored private var changesTask: Task<Void, Never>?
     @ObservationIgnored private var projectionTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingAccountRefresh: AccountRefresh?
     @ObservationIgnored private var changeEpoch: UInt32?
     @ObservationIgnored private var attempt = UUID()
     @ObservationIgnored private var restored = false
@@ -234,6 +248,7 @@ public final class AppSession {
         changesTask?.cancel()
         projectionTask?.cancel()
         projectionTask = nil
+        pendingAccountRefresh = nil
         qrLogin?.cancel()
         qrLogin = nil
         if let client {
@@ -251,7 +266,11 @@ public final class AppSession {
     private func connect(token: String, generation: UUID) async {
         guard attempt == generation, !Task.isCancelled else { return }
         status = LocalizedString.string("session.status.loadingAccount")
-        let core = clientFactory?() ?? Self.makeClient()
+        // Opening the SQLite cache and restoring the cached projection is synchronous Rust
+        // work proportional to the account size, so it runs off the main thread.
+        let factory = clientFactory
+        let core = await Task.detached(priority: .userInitiated) { factory?() ?? Self.makeClient() }.value
+        guard attempt == generation, !Task.isCancelled else { await core.shutdown(logout: false); return }
         client = core
         // Shutdown also wakes a blocked nextChanges call; no detached long-poll is left behind.
         let timeout = Task {
@@ -261,11 +280,15 @@ public final class AppSession {
         }
         defer { timeout.cancel() }
         do {
-            try core.start(token: token)
+            let cachedStartup = try await Task.detached(priority: .userInitiated) {
+                try core.start(token: token)
+                return core.hasCachedStartup()
+            }.value
+            guard attempt == generation, !Task.isCancelled else { await core.shutdown(logout: false); return }
             sessionToken = token
             lifecycle.start { [weak core] event in core?.systemEvent(event: event) }
             // A validated cache can render the account before the gateway reaches READY.
-            if core.hasCachedStartup(), core.accountProjection().user != nil {
+            if cachedStartup {
                 startMedia(core: core)
                 install(core: core, generation: generation, offline: true)
                 return
@@ -304,6 +327,7 @@ public final class AppSession {
         if reset {
             projectionTask?.cancel()
             projectionTask = nil
+            pendingAccountRefresh = nil
             model.handleSessionReset()
             if let token = sessionToken {
                 do { try credentials.save(token) }
@@ -341,6 +365,8 @@ public final class AppSession {
                 model.receiveVoiceChannelEffect(CoreDiscordClient.voiceChannelEffect(effect))
             case .channelsChanged(let guild):
                 Task { await model.refreshProjectedChannels(guild: guild) }
+            case .memberListChanged(let guild):
+                Task { await model.handleMemberListChanged(guild: guild) }
             case .membersChanged(let guild, let complete):
                 Task { await model.handleMembersChanged(guild: guild, complete: complete) }
             case .guildEmojisChanged(let guild):
@@ -387,12 +413,21 @@ public final class AppSession {
         }
         if broad || allUsers || !userIDs.isEmpty { model.scheduleFriendsRefresh() }
         if broad || allUsers || privateChanged || !userIDs.isEmpty {
-            let previous = projectionTask
-            projectionTask = Task {
-                await previous?.value
-                guard !Task.isCancelled else { return }
-                await model.refreshAccountChanges(ids: userIDs, all: allUsers, privateChanged: privateChanged, broad: broad)
+            scheduleAccountRefresh(AccountRefresh(ids: userIDs, all: allUsers, privateChanged: privateChanged, broad: broad), model: model)
+        }
+    }
+
+    /// One account refresh runs at a time. Requests that arrive meanwhile merge into a
+    /// single pending refresh instead of queueing one full refresh per change batch.
+    private func scheduleAccountRefresh(_ request: AccountRefresh, model: AppModel) {
+        pendingAccountRefresh = pendingAccountRefresh.map { $0.merged(with: request) } ?? request
+        guard projectionTask == nil else { return }
+        projectionTask = Task { [weak self] in
+            while let self, !Task.isCancelled, let next = self.pendingAccountRefresh {
+                self.pendingAccountRefresh = nil
+                await model.refreshAccountChanges(ids: next.ids, all: next.all, privateChanged: next.privateChanged, broad: next.broad)
             }
+            if !Task.isCancelled { self?.projectionTask = nil }
         }
     }
 
@@ -452,7 +487,7 @@ public final class AppSession {
             }
         }
     }
-    private static func makeClient() -> PaneClient {
+    nonisolated private static func makeClient() -> PaneClient {
         let cacheDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
             .appendingPathComponent("app.panecord.PaneCord/Core-v1", isDirectory: true).path ?? ""
         return PaneClient(config: ClientConfig(locale: Locale.current.identifier, cacheDir: cacheDir),

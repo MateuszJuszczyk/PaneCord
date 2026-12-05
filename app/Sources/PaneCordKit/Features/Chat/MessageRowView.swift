@@ -20,6 +20,22 @@ struct RowContext: Equatable {
 
     /// Only these fields change row height.
     var layoutKey: RowLayoutKey { RowLayoutKey(density: density, display: display) }
+
+    /// Equality covers what every row draws. The per-person name and colour tables are
+    /// compared separately (`peopleChanged`), so a member-list update reloads only the rows
+    /// of people whose name or colour changed instead of re-measuring the whole list.
+    static func == (lhs: RowContext, rhs: RowContext) -> Bool {
+        lhs.density == rhs.density && lhs.accent == rhs.accent && lhs.meID == rhs.meID
+            && lhs.display == rhs.display && lhs.developerMode == rhs.developerMode
+    }
+
+    /// People whose display name or role colour differs between two contexts.
+    func peopleChanged(from old: RowContext) -> Set<Snowflake> {
+        var changed: Set<Snowflake> = []
+        for id in Set(displayNames.keys).union(old.displayNames.keys) where displayNames[id] != old.displayNames[id] { changed.insert(id) }
+        for id in Set(roleColors.keys).union(old.roleColors.keys) where roleColors[id] != old.roleColors[id] { changed.insert(id) }
+        return changed
+    }
 }
 
 @MainActor @Observable
@@ -49,6 +65,9 @@ final class RowActions {
     /// Whether the current user may delete another member's message here.
     var canModerate: (Message) -> Bool = { _ in false }
     var loadProfile: ((Snowflake) async -> UserProfile?)?
+    /// The author's current presence. Rows keep the author they were drawn with, so the
+    /// profile card reads status and activities here when it opens.
+    var liveAuthor: ((Snowflake) -> User?)?
     /// The account's private note about one author, or nil when it has none.
     var note: ((Snowflake) -> String?)?
     /// Saves one author's note. Nil hides the note editor in the profile card.
@@ -325,6 +344,7 @@ private struct MessageRow: View {
     @ViewBuilder private var gutter: some View {
         if groupStart {
             UserProfileButton(user: message.author, size: metrics.avatar,
+                              liveUser: actions?.liveAuthor.map { live in { live(message.author.id) } },
                               loadProfile: actions?.loadProfile.map { load in { await load(message.author.id) } },
                               note: actions?.note?(message.author.id),
                               saveNote: actions?.saveNote.map { save in { await save(message.author.id, $0) } },

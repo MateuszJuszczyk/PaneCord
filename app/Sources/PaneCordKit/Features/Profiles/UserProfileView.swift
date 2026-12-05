@@ -8,6 +8,8 @@ struct UserProfileButton: View {
     var size: CGFloat
     var showsStatus = false
     var statusRing: Color = .clear
+    /// Current presence for a user drawn from older data; read when the card opens.
+    var liveUser: (() -> User?)? = nil
     var loadProfile: (() async -> UserProfile?)? = nil
     /// The note the account keeps about this user, or nil when it has none.
     var note: String? = nil
@@ -31,11 +33,20 @@ struct UserProfileButton: View {
         } ?? LocalizedString.string("profile.showFor", user.displayName))
         .help(LocalizedString.string("profile.showHelp"))
         .popover(isPresented: $isPresented, arrowEdge: .trailing) {
-            UserProfileView(user: user, member: member, loadProfile: loadProfile, note: note,
+            UserProfileView(user: presentedUser, member: member, loadProfile: loadProfile, note: note,
                             saveNote: saveNote, loadBadges: loadBadges,
                             loadProfileEffect: loadProfileEffect)
         }
         .onChange(of: user.id) { _, _ in isPresented = false }
+    }
+
+    private var presentedUser: User {
+        guard let live = liveUser?(), live.id == user.id else { return user }
+        var merged = user
+        merged.status = live.status
+        merged.activities = live.activities
+        merged.richActivities = live.richActivities
+        return merged
     }
 }
 

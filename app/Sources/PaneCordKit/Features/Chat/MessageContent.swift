@@ -225,7 +225,11 @@ enum MessageBlock: Hashable {
 /// mentions (`<@id>`, `<@&id>`, `<#id>`), custom emoji and `<t:…>` timestamps.
 @MainActor
 enum MessageContentRenderer {
+    /// Two generations: when the current one fills it becomes the previous one, so a full
+    /// cache never drops every visible row's parse at once.
     private static var cache: [CacheKey: [MessageBlock]] = [:]
+    private static var previousCache: [CacheKey: [MessageBlock]] = [:]
+    private static let generationLimit = 2_000
     private struct CacheKey: Hashable { let raw: String; let mentions: [MentionRef]; let emoji: [CustomEmoji]; let accent: AccentChoice }
     private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
     static let bodySize: CGFloat = 14.5
@@ -245,14 +249,14 @@ enum MessageContentRenderer {
         // keep the first rendering's wording forever. Such a body is re-parsed on each tick.
         let live = hasRelativeTimestamp(raw)
         if !live, let hit = cache[key] { return hit }
-        if cache.count > 4_000 { cache.removeAll(keepingCapacity: true) }
+        if !live, let hit = previousCache[key] { store(key, hit); return hit }
         let spans = SpoilerParser.spans(raw)
         if spans.contains(where: { $0.concealed && ($0.text.contains("\n") || $0.text.contains("```")) }) {
             let result = spans.flatMap { span -> [MessageBlock] in
                 let inner = blocks(span.text, mentions: mentions, emoji: emoji, accent: accent)
                 return span.concealed ? [.spoiler(inner)] : inner
             }
-            if !live { cache[key] = result }
+            if !live { store(key, result) }
             return result
         }
         var result: [MessageBlock] = []
@@ -272,8 +276,17 @@ enum MessageContentRenderer {
                 result.append(.listItem(rich(text, mentions, emoji, accent), marker: marker, depth: depth))
             }
         }
-        if !live { cache[key] = result }
+        if !live { store(key, result) }
         return result
+    }
+
+    private static func store(_ key: CacheKey, _ blocks: [MessageBlock]) {
+        if cache.count >= generationLimit {
+            previousCache = cache
+            cache = [:]
+            cache.reserveCapacity(generationLimit)
+        }
+        cache[key] = blocks
     }
 
     /// True when the content carries a `<t:…:R>` token, whose text is worded against the
