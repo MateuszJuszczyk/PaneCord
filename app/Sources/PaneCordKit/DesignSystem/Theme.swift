@@ -100,10 +100,10 @@ extension Color {
 extension PresenceStatus {
     var color: Color {
         switch self {
-        case .online: Color(red: 0.14, green: 0.65, blue: 0.35)
-        case .idle: Color(red: 0.94, green: 0.70, blue: 0.20)
-        case .dnd: Color(red: 0.95, green: 0.25, blue: 0.26)
-        case .offline, .unknown: Color.gray
+        case .online: Color(nsColor: .systemGreen)
+        case .idle: Color(nsColor: .systemYellow)
+        case .dnd: Color(nsColor: .systemRed)
+        case .offline, .unknown: Color(nsColor: .systemGray)
         }
     }
     var label: String {
@@ -479,7 +479,7 @@ struct MentionBadge: View {
             .padding(.horizontal, 4)
             .frame(minWidth: 16, minHeight: 16)
             .fixedSize()
-            .background(Capsule().fill(Color(red: 0.93, green: 0.26, blue: 0.27)))
+            .background(Capsule().fill(Color(nsColor: .systemRed)))
             .accessibilityLabel("\(count) mentions")
     }
 }
