@@ -100,6 +100,10 @@ pub enum Change {
         guild: u64,
         complete: bool,
     },
+    /// The selected channel's member list (opcode 14 slots) changed.
+    MemberListChanged {
+        guild: u64,
+    },
     /// A guild's emoji or stickers changed, so a picker that cached the old list is stale.
     GuildEmojisChanged {
         guild: u64,
@@ -257,6 +261,7 @@ impl ChangeHub {
             Change::ChannelListInvalidated { .. }
             | Change::ChannelsChanged { .. }
             | Change::MembersChanged { .. }
+            | Change::MemberListChanged { .. }
             | Change::GuildEmojisChanged { .. }
             | Change::ScheduledEventsChanged { .. } => {
                 if !s.pending.contains(&change) {
@@ -562,6 +567,14 @@ impl NavigationStore {
         data: serde_json::Value,
         hub: &ChangeHub,
     ) -> Result<NavigationSnapshot, serde_json::Error> {
+        self.apply_ready_ref(&data, hub)
+    }
+    /// Same as `apply_ready`, reading the payload in place so a caller can keep it.
+    pub fn apply_ready_ref(
+        &self,
+        data: &serde_json::Value,
+        hub: &ChangeHub,
+    ) -> Result<NavigationSnapshot, serde_json::Error> {
         use pc_model::{Channel, Snowflake, User};
         use serde::Deserialize;
         #[derive(Deserialize)]
@@ -596,7 +609,7 @@ impl NavigationStore {
             #[serde(default)]
             private_channels: Vec<Channel>,
         }
-        let ready: Ready = serde_json::from_value(data)?;
+        let ready = Ready::deserialize(data)?;
         let mut next = NavigationSnapshot {
             user_id: Some(ready.user.id.0),
             ..Default::default()

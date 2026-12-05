@@ -49,7 +49,7 @@ struct ChatView: View {
                             Composer(channelID: channelID, placeholder: placeholder, replyState: replyState, editState: editState)
                                 .disabled(timeline.contextTarget != nil)
                                 .overlay(alignment: .topLeading) {
-                                    TypingIndicator(users: model.typingUsers[channelID] ?? [])
+                                    ChannelTypingIndicator(channelID: channelID)
                                         .padding(.leading, 12)
                                         .offset(y: -LayoutMetrics.typingIndicatorHeight - 4)
                                 }
@@ -193,6 +193,7 @@ struct ChatView: View {
                         Task { await model.crosspostMessage(message) }
                     }
                     actions.loadProfile = { id in await model.loadProfile(user: id) }
+                    actions.liveAuthor = { [weak model] id in model?.liveAuthor(id) }
                     actions.loadBadges = { id in await model.loadUserBadges(id) }
                     actions.loadProfileEffect = { sku in await model.loadProfileEffect(sku) }
                     actions.note = { [weak model] id in model?.note(for: id) }
@@ -269,6 +270,7 @@ struct ChatView: View {
                         Task { await model.crosspostMessage(message) }
                     }
                     actions.loadProfile = { id in await model.loadProfile(user: id) }
+                    actions.liveAuthor = { [weak model] id in model?.liveAuthor(id) }
                     actions.loadBadges = { id in await model.loadUserBadges(id) }
                     actions.loadProfileEffect = { sku in await model.loadProfileEffect(sku) }
                     actions.note = { [weak model] id in model?.note(for: id) }
@@ -318,6 +320,14 @@ struct ChatView: View {
         return RowContext(density: model.appearance.density, accent: model.appearance.accent, meID: model.currentUser?.id, roleColors: colors, displayNames: names,
                           display: MessageDisplayPreferences(model.userSettings), developerMode: model.developerMode)
     }
+}
+
+/// Reads typing state in its own body, so a typing event redraws only the indicator and
+/// not the chat view that rebuilds the row context and feeds the message table.
+private struct ChannelTypingIndicator: View {
+    @Environment(AppModel.self) private var model
+    var channelID: Snowflake
+    var body: some View { TypingIndicator(users: model.typingUsers[channelID] ?? []) }
 }
 
 /// Stands in for the composer while a one-to-one DM is still a message request: the

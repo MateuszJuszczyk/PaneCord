@@ -17,6 +17,8 @@ public final class ChannelTimeline {
     public var isHistoryCapped: Bool { hasMoreOlder && messages.lazy.filter { $0.delivery == .sent }.count >= messageLimit }
     var preventsEviction: Bool { outstandingSnapshots > 0 || messages.contains { $0.delivery != .sent } }
     @ObservationIgnored var retentionDidChange: (() -> Void)?
+    /// Parses a fetched page's Markdown off the main thread before it is committed.
+    @ObservationIgnored var prewarm: (@Sendable ([Message]) async -> Void)?
     /// Called with the ranking key and `true` after a reaction this account added is
     /// accepted, so the account's reaction ranking fills from this device too.
     @ObservationIgnored var emojiUsed: ((String, Bool) -> Void)?
@@ -159,12 +161,28 @@ public final class ChannelTimeline {
         defer { if ticket == generation { isLoadingInitial = false } }
         beginSnapshot()
         defer { endSnapshot() }
+        // Cache first: show the page kept on disk at once, then replace it with the live one.
+        var shownFromCache: Set<Snowflake> = []
+        if messages.isEmpty {
+            let cached = await service.cachedMessages(channel: channelID, limit: min(pageSize, messageLimit))
+            await prewarm?(cached)
+            if ticket == generation, messages.isEmpty, !cached.isEmpty {
+                shownFromCache = Set(cached.map(\.id))
+                commit(cached, change: .reload)
+            }
+        }
         let baseline = Dictionary(uniqueKeysWithValues: messages.map { ($0.id, $0) })
         do {
             let page = try await service.messages(channel: channelID, before: nil, limit: min(pageSize, messageLimit))
+            await prewarm?(page)
             guard ticket == generation else { return }
             isLoaded = true
             hasMoreOlder = page.count == min(pageSize, messageLimit)
+            // Cached rows the gateway has not touched since give way to the live page, so a
+            // row deleted while away does not survive and no gap is left below the page.
+            if !shownFromCache.isEmpty {
+                messages = messages.filter { !shownFromCache.contains($0.id) || baseline[$0.id] != $0 }
+            }
             commit(merge(page: page, baseline: baseline), change: .reload)
         } catch {
             if ticket == generation { lastError = ServiceErrorMessage.text(error) }
@@ -207,6 +225,7 @@ public final class ChannelTimeline {
         let baseline = Dictionary(uniqueKeysWithValues: messages.map { ($0.id, $0) })
         do {
             let page = try await service.messages(channel: channelID, before: nil, limit: min(pageSize, messageLimit))
+            await prewarm?(page)
             guard ticket == generation else { return }
             let newestKnown = baseline.values.filter { $0.delivery == .sent }.map(\.id).max()
             let gap = page.isEmpty || page.map(\.id).min().map { oldest in newestKnown.map { oldest > $0 } ?? true } ?? false
@@ -262,6 +281,7 @@ public final class ChannelTimeline {
         defer { if ticket == generation { isLoadingOlder = false }; endSnapshot() }
         do {
             let page = try await service.messages(channel: channelID, before: oldest.id, limit: requestLimit)
+            await prewarm?(page)
             guard ticket == generation else { return }
             hasMoreOlder = page.count == requestLimit
             let known = Set(messages.map(\.id))
@@ -284,6 +304,7 @@ public final class ChannelTimeline {
         defer { if ticket == generation { isLoadingNewer = false }; endSnapshot() }
         do {
             let page = try await service.messages(channel: channelID, after: newest.id, limit: requestLimit)
+            await prewarm?(page)
             guard ticket == generation else { return }
             mergeWindow(page.filter { $0.channelID == channelID })
         } catch {
@@ -610,6 +631,12 @@ public final class ChannelTimeline {
             let current = updated[index].author
             if !current.displayName.isEmpty { user.displayName = current.displayName }
             if let avatar = current.avatarURL { user.avatarURL = avatar }
+            // Rows do not draw presence. A status or activity change alone would reload and
+            // re-measure every row by this author, so it leaves the row as drawn; the profile
+            // card reads live presence through `RowActions.liveAuthor`.
+            user.status = current.status
+            user.activities = current.activities
+            user.richActivities = current.richActivities
             if user != current { updated[index].author = user; changed = true }
         }
         if changed { commit(updated, change: .update) }

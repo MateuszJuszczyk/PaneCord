@@ -256,6 +256,7 @@ private func seededForm() -> MembershipScreening {
     let other = try #require(guilds.dropFirst().first?.id)
     let model = AppModel(service: service, persistsAppearance: false)
     await model.bootstrap()
+    await model.select(scope: .guild(other))
     await model.checkScreeningPrompt(guild: other)
     #expect(model.screeningPromptGuild == nil)
     #expect(model.screeningByGuild[other]?.fields.isEmpty == true)
@@ -339,4 +340,37 @@ private func seededForm() -> MembershipScreening {
     #expect(await model.submitScreening(submission, guild: guild) == false)
     #expect(model.screeningSubmitError != nil)
     #expect(model.isSubmittingScreening == false)
+}
+
+/// Returns a screening form with a required field for every guild.
+private actor ScreeningFormService: DiscordClientService {
+    private let base = MockDiscordClient()
+
+    func currentUser() async throws -> User { try await base.currentUser() }
+    func guilds() async throws -> [GuildNode] { try await base.guilds() }
+    func channels(guild: Snowflake) async throws -> [Channel] { try await base.channels(guild: guild) }
+    func privateChannels() async throws -> [PrivateChannel] { try await base.privateChannels() }
+    func messages(channel: Snowflake, before: Snowflake?, limit: Int) async throws -> [Message] {
+        try await base.messages(channel: channel, before: before, limit: limit)
+    }
+    func members(guild: Snowflake) async throws -> [Member] { [] }
+    func sendMessage(channel: Snowflake, draft: MessageDraft) async throws -> Message {
+        try await base.sendMessage(channel: channel, draft: draft)
+    }
+    func membershipScreening(guild: Snowflake) async throws -> MembershipScreening { seededForm() }
+}
+
+@MainActor @Test func aScreeningReadFinishingAfterLeavingTheGuildDoesNotPrompt() async throws {
+    let service = ScreeningFormService()
+    let guild = try await firstGuild(service)
+    let model = AppModel(service: service, persistsAppearance: false)
+    model.scope = .guild(guild)
+    await model.checkScreeningPrompt(guild: guild)
+    #expect(model.screeningPromptGuild == guild)
+
+    // The same read, but the user has moved on to Home before it answers.
+    let left = AppModel(service: service, persistsAppearance: false)
+    left.scope = .home
+    await left.checkScreeningPrompt(guild: guild)
+    #expect(left.screeningPromptGuild == nil)
 }

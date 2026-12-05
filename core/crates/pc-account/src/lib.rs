@@ -2313,6 +2313,10 @@ impl AccountState {
             .selected_member_list = None;
     }
     pub fn apply_ready(&self, v: Value) -> Result<(), String> {
+        self.apply_ready_ref(&v)
+    }
+    /// Same as `apply_ready`, reading the payload in place so a caller can keep it.
+    pub fn apply_ready_ref(&self, v: &Value) -> Result<(), String> {
         let mut s = AccountSnapshot::default();
         if let Some(entries) = v
             .get("read_state")
@@ -2441,11 +2445,16 @@ impl AccountState {
         Ok(())
     }
     pub fn apply_dispatch(&self, name: &str, v: Value) -> Result<(), String> {
+        self.apply_dispatch_ref(name, &v)
+    }
+    /// Same as `apply_dispatch`, reading the payload in place so the gateway loop does not
+    /// clone every dispatch before projecting it.
+    pub fn apply_dispatch_ref(&self, name: &str, v: &Value) -> Result<(), String> {
         let mut s = self.inner.write().map_err(|e| e.to_string())?;
         match name {
             "READY" => {
                 drop(s);
-                return self.apply_ready(v);
+                return self.apply_ready_ref(v);
             }
             "READY_SUPPLEMENTAL" => {
                 if let Some(p) = v.get("merged_presences") {
@@ -2470,51 +2479,49 @@ impl AccountState {
                     }
                 }
             }
-            "PRESENCE_UPDATE" => presence(&mut s, &v),
-            "VOICE_STATE_UPDATE" => voice_state(&mut s, None, &v),
-            "SPEAKING" => speaking(&mut s, &v),
-            "RELATIONSHIP_ADD" | "RELATIONSHIP_UPDATE" => project_relationship(&mut s, &v),
+            "PRESENCE_UPDATE" => presence(&mut s, v),
+            "VOICE_STATE_UPDATE" => voice_state(&mut s, None, v),
+            "SPEAKING" => speaking(&mut s, v),
+            "RELATIONSHIP_ADD" | "RELATIONSHIP_UPDATE" => project_relationship(&mut s, v),
             "RELATIONSHIP_REMOVE" => {
                 if let Some(id) =
-                    field(&v, "id").or_else(|| v.get("user").and_then(|u| field(u, "id")))
+                    field(v, "id").or_else(|| v.get("user").and_then(|u| field(u, "id")))
                 {
                     s.relationships.remove(&id);
                 }
             }
-            "GUILD_MEMBER_LIST_UPDATE" => member_list_update(&mut s, &v),
-            "GUILD_MEMBERS_CHUNK" => member_chunk(&mut s, &v),
+            "GUILD_MEMBER_LIST_UPDATE" => member_list_update(&mut s, v),
+            "GUILD_MEMBERS_CHUNK" => member_chunk(&mut s, v),
             "GUILD_MEMBER_ADD" | "GUILD_MEMBER_UPDATE" => {
-                if let Some(guild) = field(&v, "guild_id") {
-                    member(&mut s, &guild, &v);
+                if let Some(guild) = field(v, "guild_id") {
+                    member(&mut s, &guild, v);
                 }
             }
             "GUILD_MEMBER_REMOVE" => {
                 if let (Some(g), Some(id)) = (
-                    field(&v, "guild_id"),
+                    field(v, "guild_id"),
                     v.get("user").and_then(|u| field(u, "id")),
                 ) && let Some(m) = s.members.get_mut(&g)
                 {
                     m.remove(&id);
                 }
             }
-            "SESSIONS_REPLACE" => own_sessions(&mut s, &v),
+            "SESSIONS_REPLACE" => own_sessions(&mut s, v),
             "MESSAGE_CREATE" => {
                 if let Some(author) = v.get("author") {
                     user(&mut s, author);
                 }
-                if let Some(channel) = field(&v, "channel_id")
+                if let Some(channel) = field(v, "channel_id")
                     && let Some(c) = s.private_channels.iter_mut().find(|c| c.id == channel)
                 {
-                    c.last_message_id = field(&v, "id");
+                    c.last_message_id = field(v, "id");
                 }
-                if let (Some(guild), Some(channel), Some(message)) = (
-                    field(&v, "guild_id"),
-                    field(&v, "channel_id"),
-                    field(&v, "id"),
-                ) && let Some(c) = s
-                    .guild_channels
-                    .get_mut(&guild)
-                    .and_then(|channels| channels.get_mut(&channel))
+                if let (Some(guild), Some(channel), Some(message)) =
+                    (field(v, "guild_id"), field(v, "channel_id"), field(v, "id"))
+                    && let Some(c) = s
+                        .guild_channels
+                        .get_mut(&guild)
+                        .and_then(|channels| channels.get_mut(&channel))
                     && let Ok(new_id) = message.parse::<u64>()
                     && c.last_message_id
                         .as_ref()
@@ -2525,47 +2532,47 @@ impl AccountState {
                 }
             }
             "GUILD_CREATE" | "GUILD_UPDATE" => {
-                if let Some(id) = field(&v, "id") {
+                if let Some(id) = field(v, "id") {
                     let guild = s.guilds.entry(id.clone()).or_insert_with(|| Guild {
                         id: id.clone(),
                         ..Default::default()
                     });
-                    let properties = v.get("properties").unwrap_or(&v);
+                    let properties = v.get("properties").unwrap_or(v);
                     assign(&mut guild.name, properties, "name");
                     assign(&mut guild.icon, properties, "icon");
                     assign(&mut guild.owner_id, properties, "owner_id");
-                    if properties != &v {
-                        assign(&mut guild.owner_id, &v, "owner_id");
+                    if properties != v {
+                        assign(&mut guild.owner_id, v, "owner_id");
                     }
                     if v.get("unavailable").is_some() || name == "GUILD_CREATE" {
                         guild.unavailable =
                             v.get("unavailable").and_then(Value::as_bool) == Some(true);
                     }
                     if v.get("roles").is_some() {
-                        guild.roles = roles(&v);
+                        guild.roles = roles(v);
                     } else if properties.get("roles").is_some() {
                         guild.roles = roles(properties);
                     }
                     guild_settings(guild, properties);
-                    if properties != &v {
-                        guild_settings(guild, &v);
+                    if properties != v {
+                        guild_settings(guild, v);
                     }
-                    guild_channel_lists(&mut s, &id, &v);
-                    guild_members(&mut s, &id, &v);
+                    guild_channel_lists(&mut s, &id, v);
+                    guild_members(&mut s, &id, v);
                 }
             }
             "GUILD_ROLE_CREATE" | "GUILD_ROLE_UPDATE" | "GUILD_ROLE_DELETE" => {
-                permissions::role_dispatch(&mut s, name, &v);
+                permissions::role_dispatch(&mut s, name, v);
             }
             "GUILD_DELETE" => {
-                if let Some(id) = field(&v, "id")
+                if let Some(id) = field(v, "id")
                     && let Some(g) = s.guilds.get_mut(&id)
                     && v.get("unavailable").and_then(Value::as_bool) == Some(true)
                 {
                     g.unavailable = true;
                 }
                 if v.get("unavailable").and_then(Value::as_bool) != Some(true)
-                    && let Some(id) = field(&v, "id")
+                    && let Some(id) = field(v, "id")
                 {
                     s.guilds.remove(&id);
                     s.members.remove(&id);
@@ -2579,21 +2586,21 @@ impl AccountState {
                 }
             }
 
-            "USER_GUILD_SETTINGS_UPDATE" => guild_notification(&mut s, &v),
+            "USER_GUILD_SETTINGS_UPDATE" => guild_notification(&mut s, v),
             "APPLICATION_COMMAND_INDEX_UPDATE"
             | "GUILD_APPLICATION_COMMAND_INDEX_UPDATE"
             | "GUILD_APPLICATION_COMMAND_UPDATE"
             | "GUILD_APPLICATION_COMMAND_CREATE"
             | "GUILD_APPLICATION_COMMAND_DELETE"
             | "APPLICATION_COMMAND_PERMISSIONS_UPDATE" => {
-                application_id(&mut s, &v, "application_id")
+                application_id(&mut s, v, "application_id")
             }
-            "USER_UPDATE" => user(&mut s, &v),
+            "USER_UPDATE" => user(&mut s, v),
             // A note update names the user it is about and carries the new text; an
             // empty note means the note was cleared.
             "USER_NOTE_UPDATE" => {
-                if let Some(id) = field(&v, "id") {
-                    match field(&v, "note").filter(|n| !n.is_empty()) {
+                if let Some(id) = field(v, "id") {
+                    match field(v, "note").filter(|n| !n.is_empty()) {
                         Some(note) => {
                             s.notes.insert(id, note);
                         }
@@ -2603,7 +2610,7 @@ impl AccountState {
                     }
                 }
             }
-            "USER_SETTINGS_UPDATE" => legacy(&mut s, &v),
+            "USER_SETTINGS_UPDATE" => legacy(&mut s, v),
             "USER_SETTINGS_PROTO_UPDATE" => {
                 if let Some(x) = v.get("settings")
                     && x.get("type").and_then(Value::as_u64).unwrap_or(1) == 1
@@ -2611,28 +2618,28 @@ impl AccountState {
                     settings(&mut s, x)?;
                 }
             }
-            "THREAD_LIST_SYNC" => thread_list_sync(&mut s, &v),
-            "THREAD_MEMBERS_UPDATE" => thread_members_update(&mut s, &v),
-            "THREAD_MEMBER_UPDATE" => thread_member_update(&mut s, &v),
-            "THREAD_MEMBER_LIST_UPDATE" => thread_member_list_update(&mut s, &v),
-            "STREAM_CREATE" => stream_lifecycle(&mut s, &v, true),
-            "STREAM_DELETE" => stream_lifecycle(&mut s, &v, false),
-            "STREAM_UPDATE" => stream_update(&mut s, &v),
-            "VOICE_CHANNEL_START_TIME_UPDATE" => voice_start_time(&mut s, &v),
-            "VOICE_CHANNEL_STATUS_UPDATE" => voice_status(&mut s, &v),
-            "CHANNEL_INFO" => channel_info(&mut s, &v),
-            "CALL_CREATE" | "CALL_UPDATE" => call_lifecycle(&mut s, &v, false),
-            "CALL_DELETE" => call_lifecycle(&mut s, &v, true),
+            "THREAD_LIST_SYNC" => thread_list_sync(&mut s, v),
+            "THREAD_MEMBERS_UPDATE" => thread_members_update(&mut s, v),
+            "THREAD_MEMBER_UPDATE" => thread_member_update(&mut s, v),
+            "THREAD_MEMBER_LIST_UPDATE" => thread_member_list_update(&mut s, v),
+            "STREAM_CREATE" => stream_lifecycle(&mut s, v, true),
+            "STREAM_DELETE" => stream_lifecycle(&mut s, v, false),
+            "STREAM_UPDATE" => stream_update(&mut s, v),
+            "VOICE_CHANNEL_START_TIME_UPDATE" => voice_start_time(&mut s, v),
+            "VOICE_CHANNEL_STATUS_UPDATE" => voice_status(&mut s, v),
+            "CHANNEL_INFO" => channel_info(&mut s, v),
+            "CALL_CREATE" | "CALL_UPDATE" => call_lifecycle(&mut s, v, false),
+            "CALL_DELETE" => call_lifecycle(&mut s, v, true),
             "CHANNEL_CREATE" | "CHANNEL_UPDATE" | "THREAD_CREATE" | "THREAD_UPDATE" => {
-                let guild = field(&v, "guild_id").or_else(|| {
-                    let id = field(&v, "id")?;
+                let guild = field(v, "guild_id").or_else(|| {
+                    let id = field(v, "id")?;
                     s.guild_channels
                         .iter()
                         .find(|(_, channels)| channels.contains_key(&id))
                         .map(|(guild, _)| guild.clone())
                 });
                 if let Some(guild) = guild {
-                    guild_channel(&mut s, &guild, &v);
+                    guild_channel(&mut s, &guild, v);
                 } else if v.get("guild_id").is_none_or(Value::is_null)
                     && (s
                         .private_channels
@@ -2640,11 +2647,11 @@ impl AccountState {
                         .any(|c| Some(c.id.as_str()) == v.get("id").and_then(Value::as_str))
                         || matches!(v.get("type").and_then(Value::as_u64), Some(1 | 3)))
                 {
-                    channel(&mut s, &v);
+                    channel(&mut s, v);
                 }
             }
             "CHANNEL_RECIPIENT_ADD" | "CHANNEL_RECIPIENT_REMOVE" => {
-                if let Some(channel_id) = field(&v, "channel_id")
+                if let Some(channel_id) = field(v, "channel_id")
                     && let Some(recipient) = v.get("user")
                 {
                     user(&mut s, recipient);
@@ -2663,13 +2670,13 @@ impl AccountState {
             }
             "MESSAGE_ACK" => {
                 if v.get("ack_type").is_none_or(|t| t.as_u64() == Some(0))
-                    && let Some(id) = field(&v, "channel_id")
+                    && let Some(id) = field(v, "channel_id")
                 {
-                    update_read_state(&mut s.read_states, id, &v, true);
+                    update_read_state(&mut s.read_states, id, v, true);
                 }
             }
             "CHANNEL_DELETE" | "THREAD_DELETE" => {
-                if let Some(id) = field(&v, "id") {
+                if let Some(id) = field(v, "id") {
                     s.read_states.remove(&id);
                     s.private_channels.retain(|c| c.id != id);
                     for channels in s.guild_channels.values_mut() {
@@ -2839,6 +2846,11 @@ impl AccountState {
     }
     pub fn snapshot(&self) -> AccountSnapshot {
         self.inner.read().expect("account lock poisoned").clone()
+    }
+    /// Reads the projection under the read lock without cloning it. Keep `f` short:
+    /// gateway writes wait for it.
+    pub fn with_snapshot<R>(&self, f: impl FnOnce(&AccountSnapshot) -> R) -> R {
+        f(&self.inner.read().expect("account lock poisoned"))
     }
     /// Replaces the projection from a validated cache snapshot. No change is emitted.
     pub fn restore(&self, snapshot: AccountSnapshot) {

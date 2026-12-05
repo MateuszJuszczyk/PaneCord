@@ -125,7 +125,8 @@ impl PaneClient {
     /// The server settings the account already knows, or nil for a guild it has never
     /// seen. This reads the projection, so it never touches the network.
     pub fn guild_settings(&self, guild: u64) -> Option<GuildSettingsView> {
-        project_guild_settings(&self.account.snapshot(), guild)
+        self.account
+            .with_snapshot(|s| project_guild_settings(s, guild))
     }
 }
 
@@ -151,9 +152,11 @@ impl PaneClient {
                     message: "invalid guild settings response".into(),
                 })?;
             changes.push(pc_store::Change::AccountInvalidated);
-            project_guild_settings(&account.snapshot(), guild).ok_or(CoreError::InvalidState {
-                message: "invalid guild settings response".into(),
-            })
+            account
+                .with_snapshot(|s| project_guild_settings(s, guild))
+                .ok_or(CoreError::InvalidState {
+                    message: "invalid guild settings response".into(),
+                })
         })
         .await
         .map_err(|_| CoreError::Cancelled)?
