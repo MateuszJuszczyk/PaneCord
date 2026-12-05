@@ -191,7 +191,6 @@ public struct RootView: View {
         HStack(spacing: 0) {
             if isSearchExpanded {
                 HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                     ToolbarSearchField(text: $search.text, focused: $isSearchFocused,
                                        prompt: model.messageSearchPrompt,
                                        submit: runSearch, escape: collapseSearch)
