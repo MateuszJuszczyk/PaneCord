@@ -31,8 +31,8 @@ enum SurfaceLevel {
         let increased = contrast == .increased
         switch self {
         case .sidebar: return increased ? 0.50 : 0
-        case .panel: return increased ? 0.80 : (scheme == .dark ? 0.18 : 0.12)
-        case .content: return increased ? 0.92 : (scheme == .dark ? 0.30 : 0.28)
+        case .panel: return increased ? 0.80 : (scheme == .dark ? 0.08 : 0.10)
+        case .content: return increased ? 0.92 : (scheme == .dark ? 0.12 : 0.22)
         }
     }
 }
@@ -91,7 +91,8 @@ struct BehindWindowMaterial: NSViewRepresentable {
     /// `.hudWindow` 0.29; dark `.sidebar` 0.40. Light mode therefore uses `.hudWindow` so the
     /// desktop tints the window as much as `.sidebar` does in dark mode.
     static func window(for scheme: ColorScheme) -> NSVisualEffectView.Material {
-        scheme == .dark ? .sidebar : .hudWindow
+        // Dark `.sidebar` reads as a light grey slab; `.hudWindow` is darker and more see-through.
+        .hudWindow
     }
 
     func makeNSView(context: Context) -> NSVisualEffectView {

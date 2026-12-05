@@ -33,17 +33,71 @@ public struct RootView: View {
                 .navigationSplitViewColumnWidth(min: 300, ideal: 316, max: 420)
         } detail: {
             VStack(spacing: 0) {
-                channelTitlebar
-                    .frame(height: 52)
-                    .padding(.leading, channelTitlebarLeadingInset)
-                    .padding(.trailing, LayoutMetrics.columnInset)
-                    .background { SurfaceVeil(level: .content) }
                 Divider()
                 connectionBanners
                 ChatView()
             }
-            // Use the transparent window titlebar. Chat still starts below the header in the stack.
-            .ignoresSafeArea(.container, edges: .top)
+            .toolbar {
+                ToolbarItem(placement: .navigation) {
+                    ChannelHeader()
+                }
+                .sharedBackgroundVisibility(.hidden)
+                ToolbarSpacer(.flexible)
+                ToolbarItemGroup(placement: .primaryAction) {
+                    if let dm = model.selectedPrivateChannel, !model.isMessageRequest(dm.id) {
+                        ConversationCallButton(channel: dm)
+                    }
+                    Button(LocalizedString.string("chat.inbox.title"), systemImage: "tray") { showingInbox = true }
+                        .help(model.inbox.unreadCount > 0 ? "Inbox (\(model.inbox.unreadCount) unread mentions)" : "Inbox")
+                        .overlay(alignment: .topTrailing) {
+                            if model.inbox.unreadCount > 0 {
+                                MentionBadge(count: model.inbox.unreadCount)
+                                    .offset(x: 2, y: -1)
+                                    .allowsHitTesting(false)
+                            }
+                        }
+                        .popover(isPresented: $showingInbox, arrowEdge: .bottom) { MentionInboxView() }
+                    Button(LocalizedString.string("chat.threads.title"), systemImage: "number.square") { showingThreads = true }
+                        .disabled(model.selectedChannel == nil || model.selectedChannel?.parentID.flatMap { parent in model.channelsByGuild[model.selectedChannel!.guildID]?.first { $0.id == parent && $0.kind != .category } } != nil)
+                        .popover(isPresented: $showingThreads, arrowEdge: .bottom) {
+                            if let channel = model.selectedChannel {
+                                ThreadsView(guild: channel.guildID, parent: channel.id, service: model.service, isPresented: $showingThreads).id(channel.id)
+                            }
+                        }
+                    Button(LocalizedString.string("root.notifications"), systemImage: "bell") { showingNotifications = true }
+                        .disabled(model.selectedChannel == nil)
+                        .help(model.selectedChannel == nil ? "Notifications are available for server channels only" : "Channel notification settings")
+                        .popover(isPresented: $showingNotifications, arrowEdge: .bottom) {
+                            if let channel = model.selectedChannel {
+                                ChannelNotificationsView(guild: channel.guildID, channel: channel.id, service: model.service)
+                                    .id(channel.id)
+                            }
+                        }
+                    Button(LocalizedString.string("chat.pins.title"), systemImage: "pin") { showingPins = true }
+                        .disabled(model.selectedChannelID == nil || model.selectedChannel?.kind == .forum)
+                        .popover(isPresented: $showingPins, arrowEdge: .bottom) {
+                            if let channel = model.selectedChannelID {
+                                PinnedMessagesView(channel: channel)
+                                    .id(channel)
+                            }
+                        }
+                    Button(LocalizedString.string("root.memberList"), systemImage: "person.2") {
+                        withAnimation(panelAnimation) {
+                            if search.isPanelVisible {
+                                search.close()
+                                model.isMemberListVisible = true
+                            } else {
+                                model.isMemberListVisible.toggle()
+                            }
+                        }
+                    }
+                    .disabled(model.showingFriends)
+                    .help(LocalizedString.string("root.showMemberList"))
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    channelSearchToolbarItem
+                }
+            }
             .inspector(isPresented: inspectorBinding) {
                 // One column for both panels: swapping members ↔ search keeps its width,
                 // so the chat column (and the AppKit message list) never re-lays out.
@@ -141,135 +195,49 @@ public struct RootView: View {
         }
     }
 
-    private var channelTitlebarLeadingInset: CGFloat {
-        // When the sidebar is hidden, the native titlebar controls sit over the detail column.
-        splitVisibility == .detailOnly
-            ? LayoutMetrics.trafficLightsInset + LayoutMetrics.sidebarToggleInset
-            : LayoutMetrics.columnInset
-    }
-
-    private var channelTitlebar: some View {
-        GeometryReader { geometry in
-            HStack(spacing: 8) {
-                ChannelHeader()
-                    .layoutPriority(1)
-                Spacer(minLength: 0)
-                    .frame(maxHeight: .infinity)
-                    .contentShape(Rectangle())
-                    .gesture(WindowDragGesture())
-                    .allowsWindowActivationEvents(true)
-                channelActions(searchWidth: max(94, min(220, geometry.size.width - 350)))
-                    .layoutPriority(2)
-            }
-            .frame(height: geometry.size.height)
-        }
-    }
-
-    private func channelActions(searchWidth: CGFloat) -> some View {
+    @ViewBuilder private var channelSearchToolbarItem: some View {
         @Bindable var search = model.search
-        return HStack(spacing: 12) {
-            if let dm = model.selectedPrivateChannel, !model.isMessageRequest(dm.id) {
-                ConversationCallButton(channel: dm)
-                    .buttonStyle(.borderless)
-                    .font(.system(size: 16))
-            }
-            channelToolbarButton("chat.inbox.title", systemImage: "tray") { showingInbox = true }
-                .help(model.inbox.unreadCount > 0 ? "Inbox (\(model.inbox.unreadCount) unread mentions)" : "Inbox")
-                .overlay(alignment: .topTrailing) {
-                    if model.inbox.unreadCount > 0 {
-                        MentionBadge(count: model.inbox.unreadCount).offset(x: 8, y: -6)
-                    }
+        HStack(spacing: 0) {
+            if isSearchExpanded {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    ToolbarSearchField(text: $search.text, focused: $isSearchFocused,
+                                       prompt: model.messageSearchPrompt,
+                                       submit: runSearch, escape: collapseSearch)
                 }
-                .popover(isPresented: $showingInbox, arrowEdge: .bottom) { MentionInboxView() }
-            channelToolbarButton("chat.threads.title", systemImage: "number.square") { showingThreads = true }
-                .disabled(model.selectedChannel == nil || model.selectedChannel?.parentID.flatMap { parent in model.channelsByGuild[model.selectedChannel!.guildID]?.first { $0.id == parent && $0.kind != .category } } != nil)
-                .popover(isPresented: $showingThreads, arrowEdge: .bottom) {
-                    if let channel = model.selectedChannel {
-                        ThreadsView(guild: channel.guildID, parent: channel.id, service: model.service, isPresented: $showingThreads).id(channel.id)
-                    }
-                }
-            channelToolbarButton("root.notifications", systemImage: "bell") { showingNotifications = true }
-                .disabled(model.selectedChannel == nil)
-                .help(model.selectedChannel == nil ? "Notifications are available for server channels only" : "Channel notification settings")
-                .popover(isPresented: $showingNotifications, arrowEdge: .bottom) {
-                    if let channel = model.selectedChannel {
-                        ChannelNotificationsView(guild: channel.guildID, channel: channel.id, service: model.service)
-                            .id(channel.id)
-                    }
-                }
-            channelToolbarButton("chat.pins.title", systemImage: "pin") { showingPins = true }
-                .disabled(model.selectedChannelID == nil || model.selectedChannel?.kind == .forum)
-                .popover(isPresented: $showingPins, arrowEdge: .bottom) {
-                    if let channel = model.selectedChannelID {
-                        PinnedMessagesView(channel: channel)
-                            .id(channel)
-                    }
-                }
-            channelToolbarButton("root.memberList", systemImage: "person.2") {
-                withAnimation(panelAnimation) {
-                    if search.isPanelVisible {
-                        search.close()
-                        model.isMemberListVisible = true
-                    } else {
-                        model.isMemberListVisible.toggle()
-                    }
-                }
-            }
-            .disabled(model.showingFriends)
-            .help(LocalizedString.string("root.showMemberList"))
-            HStack(spacing: 0) {
-                if isSearchExpanded {
-                    HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                        ToolbarSearchField(text: $search.text, focused: $isSearchFocused,
-                                           prompt: model.messageSearchPrompt,
-                                           submit: runSearch, escape: collapseSearch)
-                    }
-                    .frame(width: searchWidth)
-                    .transition(.opacity)
-                    .popover(isPresented: Binding(
-                        get: { isSearchFocused && !searchSuggestions.isEmpty },
-                        set: { _ in }
-                    ), arrowEdge: .bottom) {
-                        VStack(alignment: .leading, spacing: 0) {
-                            ForEach(searchSuggestions) { suggestion in
-                                Button {
-                                    search.text = suggestion.completion
-                                    isSearchFocused = true
-                                } label: {
-                                    Label {
-                                        Text("\(suggestion.title)  \(Text(suggestion.detail).foregroundStyle(.secondary))")
-                                    } icon: { Image(systemName: suggestion.symbol) }
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                }
-                                .buttonStyle(.plain)
-                                .padding(6)
+                .frame(width: 200)
+                .padding(.horizontal, 8)
+                .transition(.opacity)
+                .popover(isPresented: Binding(
+                    get: { isSearchFocused && !searchSuggestions.isEmpty },
+                    set: { _ in }
+                ), arrowEdge: .bottom) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(searchSuggestions) { suggestion in
+                            Button {
+                                search.text = suggestion.completion
+                                isSearchFocused = true
+                            } label: {
+                                Label {
+                                    Text("\(suggestion.title)  \(Text(suggestion.detail).foregroundStyle(.secondary))")
+                                } icon: { Image(systemName: suggestion.symbol) }
+                                .frame(maxWidth: .infinity, alignment: .leading)
                             }
+                            .buttonStyle(.plain)
+                            .padding(6)
                         }
-                        .padding(6)
-                        .frame(width: 240)
                     }
-                } else {
-                    channelToolbarButton("common.search", systemImage: "magnifyingglass") { expandSearch() }
-                        .help(LocalizedString.string("root.searchHint"))
-                        .accessibilityIdentifier("channel-toolbar-search")
-                        .transition(.opacity)
+                    .padding(6)
+                    .frame(width: 240)
                 }
+            } else {
+                Button(LocalizedString.string("common.search"), systemImage: "magnifyingglass") { expandSearch() }
+                    .help(LocalizedString.string("root.searchHint"))
+                    .accessibilityIdentifier("channel-toolbar-search")
+                    .transition(.opacity)
             }
-            .animation(searchAnimation, value: isSearchExpanded)
         }
-        .padding(.horizontal, 10)
-        .frame(height: LayoutMetrics.titlebarControl)
-        .glassEffect(.regular, in: .capsule)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("channel-toolbar-actions")
-    }
-
-    private func channelToolbarButton(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
-        Button(LocalizedString.string(title), systemImage: systemImage, action: action)
-            .labelStyle(.iconOnly)
-            .buttonStyle(.borderless)
-            .font(.system(size: 16))
+        .animation(searchAnimation, value: isSearchExpanded)
     }
 
     private func expandSearch() {

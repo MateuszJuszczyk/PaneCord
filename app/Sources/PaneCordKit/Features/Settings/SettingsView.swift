@@ -3,6 +3,8 @@ import SwiftUI
 
 public struct SettingsView: View {
     @Environment(AppModel.self) private var model: AppModel?
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
     @State private var selection: Pane = .account
     @State private var query = ""
     @FocusState private var isSearchFocused: Bool
@@ -13,6 +15,8 @@ public struct SettingsView: View {
     }
 
     public var body: some View {
+        let palette = model?.appearance.communityTheme?.palette(for: scheme, contrast: contrast)
+        let accent = model?.appearance.accent ?? .monochrome
         HStack(spacing: 0) {
             sidebar.frame(width: 218)
 
@@ -22,6 +26,7 @@ public struct SettingsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .frame(minWidth: 778, minHeight: 510)
+        .tint(accent.tint(palette: palette, scheme: scheme))
         .onChange(of: availablePanes) { _, panes in
             if !panes.contains(selection) { selection = .account }
         }
@@ -273,7 +278,14 @@ private struct AppearancePane: View {
 private struct AboutPane: View {
     var body: some View {
         VStack(spacing: 10) {
-            Image(systemName: "square.stack.3d.up.fill").font(.system(size: 44)).foregroundStyle(.tint)
+            if let icon = AppIcon.image() {
+                Image(nsImage: icon)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 64, height: 64)
+            } else {
+                Image(systemName: "square.stack.3d.up.fill").font(.system(size: 44)).foregroundStyle(.tint)
+            }
             Text("PaneCord").font(.title.bold())
             Text(BuildInfo(bundle: .main).displayString)
                 .font(.callout)

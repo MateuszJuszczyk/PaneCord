@@ -95,13 +95,13 @@ import Testing
     }
 
     @Test func rowContextDerivesItsKeyFromDensityAndDisplay() {
-        let context = RowContext(density: .compact, accent: .system, meID: nil, roleColors: [:], displayNames: [:],
+        let context = RowContext(density: .compact, accent: .monochrome, meID: nil, roleColors: [:], displayNames: [:],
                                  display: MessageDisplayPreferences(showsEmbeds: false))
         #expect(context.layoutKey == RowLayoutKey(density: .compact, showsEmbeds: false, showsInlineMedia: true))
     }
 
     @Test func rowContextDefaultsToShowingEverything() {
-        let context = RowContext(density: .cozy, accent: .system, meID: nil, roleColors: [:], displayNames: [:])
+        let context = RowContext(density: .cozy, accent: .monochrome, meID: nil, roleColors: [:], displayNames: [:])
         #expect(context.display == MessageDisplayPreferences())
         #expect(context.layoutKey == RowLayoutKey(density: .cozy))
     }

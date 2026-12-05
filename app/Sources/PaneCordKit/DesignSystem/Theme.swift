@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 // MARK: - Tokens
@@ -21,15 +22,50 @@ enum LayoutMetrics {
 }
 
 
+public enum AppIcon {
+    /// Loads the bundled application icon, falling back to `PaneCordKit`'s resource bundle
+    /// so unbundled runs and Dock refreshes show the current artwork.
+    public static func image() -> NSImage? {
+        let url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns")
+            ?? Bundle.module.url(forResource: "AppIcon", withExtension: "icns")
+        return url.flatMap { NSImage(contentsOf: $0) }
+    }
+}
+
 public extension AccentChoice {
-    /// System colors adapt to the current appearance and accessibility settings.
+    /// Foreground accent color; monochrome uses the adaptive primary label color.
     var color: Color {
         switch self {
-        case .system: .accentColor
-        case .blue: Color(nsColor: .systemBlue)
-        case .purple: Color(nsColor: .systemPurple)
-        case .green: Color(nsColor: .systemGreen)
+        case .monochrome: .primary
+        case .custom(let rgb): Color(rgb: rgb & 0xFF_FF_FF)
         }
+    }
+
+    /// Subtle background highlight for selected rows and list items.
+    var selectionFill: Color {
+        switch self {
+        case .monochrome: .primary.opacity(0.12)
+        case .custom(let rgb): Color(rgb: rgb & 0xFF_FF_FF).opacity(0.22)
+        }
+    }
+
+    /// Legible foreground drawn on top of a solid `color` fill.
+    var contrastingForeground: Color {
+        guard case .custom(let rgb) = self else { return .primary }
+        let luminance = ThemePalette.luminance(rgb & 0xFF_FF_FF) ?? 0
+        return luminance > 0.42 ? .black : .white
+    }
+
+    /// Neutral graphite tint for system controls (toggles, prominent buttons) when monochrome is active.
+    static func monochromeTint(for scheme: ColorScheme) -> Color {
+        Color(white: scheme == .dark ? 0.42 : 0.36)
+    }
+
+    /// Converts a SwiftUI color picked by the user into a 24-bit sRGB integer.
+    static func rgb(from color: Color) -> UInt32? {
+        guard let srgb = NSColor(color).usingColorSpace(.sRGB) else { return nil }
+        func byte(_ component: CGFloat) -> UInt32 { UInt32((min(1, max(0, component)) * 255).rounded()) }
+        return (byte(srgb.redComponent) << 16) | (byte(srgb.greenComponent) << 8) | byte(srgb.blueComponent)
     }
 }
 
@@ -437,11 +473,12 @@ struct MentionBadge: View {
     var count: Int
     var body: some View {
         Text(count > 99 ? "99+" : "\(count)")
-            .font(.system(size: 11, weight: .bold, design: .rounded))
+            .font(.system(size: 10, weight: .bold, design: .rounded))
             .monospacedDigit()
             .foregroundStyle(.white)
-            .padding(.horizontal, 5)
-            .frame(minWidth: 18, minHeight: 18)
+            .padding(.horizontal, 4)
+            .frame(minWidth: 16, minHeight: 16)
+            .fixedSize()
             .background(Capsule().fill(Color(red: 0.93, green: 0.26, blue: 0.27)))
             .accessibilityLabel("\(count) mentions")
     }

@@ -28,6 +28,7 @@ private let settingsKeys = [
     "settings.appearance.section",
     "settings.appearance.mode",
     "settings.appearance.accent",
+    "settings.appearance.accentMonochrome",
     "settings.appearance.background",
     "settings.appearance.contrastNote",
     "settings.appearance.layoutSection",

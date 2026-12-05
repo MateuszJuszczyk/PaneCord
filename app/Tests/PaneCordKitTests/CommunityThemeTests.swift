@@ -66,7 +66,7 @@ struct CommunityThemeTests {
         var original = AppearanceSettings()
         original.mode = .dark
         original.background = .opaque
-        original.accent = .green
+        original.accent = .custom(0x34_C7_59)
         original.density = .compact
         var themed = original
         themed.communityTheme = theme
@@ -77,7 +77,7 @@ struct CommunityThemeTests {
         #expect(restored.communityTheme?.palette(for: .light, contrast: .standard)?.chat == 0xF5_F7_FF)
         #expect(restored.communityTheme?.palette(for: .dark, contrast: .standard)?.chat == 0x20_24_38)
         #expect(restored.communityTheme?.palette(for: .dark, contrast: .increased) == nil)
-        #expect(AccentChoice.green.tint(palette: theme.dark, scheme: .dark) == AccentChoice.green.color)
+        #expect(AccentChoice.custom(0x34_C7_59).tint(palette: theme.dark, scheme: .dark) == AccentChoice.custom(0x34_C7_59).color)
         #expect(ThemePalette.surface(0x20_24_38, for: .light) == nil)
         #expect(ThemePalette.surface(0xF5_F7_FF, for: .dark) == nil)
         #expect(ThemePalette.surface(0x20_24_38, for: .dark) != nil)

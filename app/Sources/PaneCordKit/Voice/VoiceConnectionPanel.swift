@@ -330,7 +330,7 @@ private struct CallWorkspace: View {
         VStack(spacing: 9) {
             Image(systemName: participant.selfMuted || participant.muted ? "mic.slash.circle.fill" : "person.circle.fill")
                 .font(.system(size: 36))
-                .foregroundStyle(participant.speaking ? Color.accentColor : .secondary)
+                .foregroundStyle(participant.speaking ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
             Text(name(participant.user)).font(.callout).lineLimit(1)
         }
         .frame(maxWidth: .infinity)
@@ -606,12 +606,12 @@ private struct VoiceParticipantRow: View {
     /// The speaking ring is drawn outside the name's bounds, so a row keeps its height as people
     /// start and stop talking.
     private var speakingRing: some View {
-        Capsule().strokeBorder(Color.accentColor, lineWidth: 1).padding(-3)
+        Capsule().strokeBorder(.tint, lineWidth: 1).padding(-3)
             .accessibilityElement().accessibilityLabel(LocalizedString.string("voice.panel.speaking"))
     }
     private func flag(_ symbol: String, _ label: String, accent: Bool = false) -> some View {
         Image(systemName: symbol).font(.system(size: 10))
-            .foregroundStyle(accent ? Color.accentColor : Color.secondary)
+            .foregroundStyle(accent ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
             .help(label).accessibilityHidden(true)
     }
 }

@@ -68,7 +68,7 @@ struct ConversationCallView: View {
                             let name = displayName(participant.user)
                             Label(name, systemImage: participant.selfMuted || participant.muted ? "mic.slash" : "person.circle.fill")
                                 .font(.caption)
-                                .foregroundStyle(participant.speaking ? Color.accentColor : .secondary)
+                                .foregroundStyle(participant.speaking ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
                                 .lineLimit(1)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 4)

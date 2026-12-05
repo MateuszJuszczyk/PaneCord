@@ -123,74 +123,31 @@ struct AppearanceAccentPicker: View {
         }
     }
 
-    var body: some View {
+    private var pickerColor: Binding<Color> {
         let palette = communityTheme?.palette(for: scheme, contrast: contrast)
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title).accessibilityHidden(true)
-            HStack(alignment: .top, spacing: 8) {
-                ForEach(AccentChoice.allCases) { choice in
-                    let label = choice == .system && communityTheme != nil
-                        ? LocalizedString.string("settings.themes.automaticAccent") : choice.title
-                    AccentSwatchButton(title: label, color: choice.tint(palette: palette, scheme: scheme), isAutomatic: choice == .system,
-                                       isSelected: choice == selection) { selection = choice }
-                }
+        return Binding(
+            get: { selection.tint(palette: palette, scheme: scheme) },
+            set: { value in
+                guard let rgb = AccentChoice.rgb(from: value) else { return }
+                selection = .custom(rgb)
             }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(title)
+        )
     }
-}
-
-private struct AccentSwatchButton: View {
-    let title: String
-    let color: Color
-    let isAutomatic: Bool
-    let isSelected: Bool
-    let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            VStack(spacing: 4) {
-                Circle()
-                    .fill(color)
-                    .overlay { Circle().strokeBorder(.primary.opacity(0.17), lineWidth: 1) }
-                    .overlay {
-                        if isAutomatic {
-                            Image(systemName: "laptopcomputer")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.white)
-                                .padding(3)
-                                .background(.black.opacity(0.68), in: .circle)
-                        } else if isSelected {
-                            checkmark
-                        }
-                    }
-                    .padding(3)
-                    .overlay { Circle().strokeBorder(.primary.opacity(isSelected ? 0.72 : 0), lineWidth: 1.5) }
-                    .frame(width: 34, height: 34)
-                    .overlay(alignment: .bottomTrailing) {
-                        if isAutomatic && isSelected { checkmark }
-                    }
-                    .accessibilityHidden(true)
-
-                Text(title)
+        HStack(spacing: 10) {
+            ColorPicker(title, selection: pickerColor, supportsOpacity: false)
+            if case .custom = selection {
+                Button(LocalizedString.string("settings.appearance.accentMonochrome")) {
+                    selection = .monochrome
+                }
+            } else {
+                Text(LocalizedString.string(communityTheme != nil
+                                            ? "settings.themes.automaticAccent"
+                                            : "settings.appearance.accentMonochrome"))
                     .font(.caption)
-                    .foregroundStyle(isSelected ? .primary : .secondary)
-                    .multilineTextAlignment(.center)
+                    .foregroundStyle(.secondary)
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 3)
-            .contentShape(.rect)
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-
-    private var checkmark: some View {
-        Image(systemName: "checkmark")
-            .font(.system(size: 8, weight: .bold))
-            .foregroundStyle(.white)
-            .padding(3)
-            .background(.black.opacity(0.68), in: .circle)
     }
 }

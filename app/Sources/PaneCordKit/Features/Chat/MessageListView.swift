@@ -460,7 +460,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         let selected = hasKeyboardFocus ? tableView.selectedRow : -1
         for row in [ringRow ?? -1, selected] where row >= 0 {
             guard let rowView = tableView.rowView(atRow: row, makeIfNecessary: false) as? MessageRowBackground else { continue }
-            rowView.accent = NSColor(rowContext?.accent.color ?? AccentChoice.system.color)
+            rowView.accent = NSColor(rowContext?.accent.color ?? AccentChoice.monochrome.color)
             rowView.showsFocusRing = row == selected
         }
         ringRow = selected >= 0 ? selected : nil
@@ -721,7 +721,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
 
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
         let rowView = MessageRowBackground()
-        rowView.accent = NSColor(rowContext?.accent.color ?? AccentChoice.system.color)
+        rowView.accent = NSColor(rowContext?.accent.color ?? AccentChoice.monochrome.color)
         rowView.showsFocusRing = hasKeyboardFocus && row == tableView.selectedRow
         return rowView
     }

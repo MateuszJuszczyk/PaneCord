@@ -57,7 +57,7 @@ private struct StressService: DiscordClientService {
         let timeline = ChannelTimeline(channelID: MockStress.channelID, service: StressService(), pageSize: 10_000, calendar: calendar, messageLimit: 10_000)
         await timeline.loadInitial()
         let controller = MessageListController()
-        let context = RowContext(density: .cozy, accent: .system, meID: nil, roleColors: [:], displayNames: [:])
+        let context = RowContext(density: .cozy, accent: .monochrome, meID: nil, roleColors: [:], displayNames: [:])
         func update() {
             controller.update(channelID: MockStress.channelID, items: timeline.items, revision: timeline.revision,
                               change: timeline.lastChange, rowContext: context, topInset: 0, bottomInset: 0)

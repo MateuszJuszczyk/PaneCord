@@ -72,6 +72,7 @@
 "settings.appearance.section" = "Darstellung";
 "settings.appearance.mode" = "Darstellung";
 "settings.appearance.accent" = "Akzentfarbe";
+"settings.appearance.accentMonochrome" = "Monochrom";
 "settings.appearance.background" = "Hintergrund";
 "settings.appearance.contrastNote" = "„Transparenz reduzieren“ und „Kontrast erhöhen“ haben Vorrang vor der gewählten Hintergrundfarbe.";
 "settings.appearance.layoutSection" = "Layout";

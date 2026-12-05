@@ -147,7 +147,7 @@ struct SidebarRowChrome: ViewModifier {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
                 RoundedRectangle(cornerRadius: LayoutMetrics.rowRadius, style: .continuous)
-                    .fill(selected ? AnyShapeStyle(model.appearance.accent.color.opacity(0.22)) : AnyShapeStyle(.primary.opacity(hovering ? 0.07 : 0)))
+                    .fill(selected ? AnyShapeStyle(model.appearance.accent.selectionFill) : AnyShapeStyle(.primary.opacity(hovering ? 0.07 : 0)))
             }
             .contentShape(Rectangle())
             .onHover { hovering = $0 }

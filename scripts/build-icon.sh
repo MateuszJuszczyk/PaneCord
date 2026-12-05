@@ -26,6 +26,7 @@ for size in 16 32 128 256 512; do
   done
 done
 iconutil -c icns "$iconset" -o app/Icon/AppIcon.icns
+cp app/Icon/AppIcon.icns app/Sources/PaneCordKit/Resources/AppIcon.icns
 echo "Wrote app/Icon/AppIcon.icns"
 
 rail_icon=app/Sources/PaneCordKit/Resources/DirectMessagesIcon.png

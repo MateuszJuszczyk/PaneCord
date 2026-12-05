@@ -587,15 +587,19 @@ struct Composer: View {
                 .glassEffectID("field", in: glass)
 
                 if canSend {
+                    let accent = model.appearance.accent
+                    let sendGlass: Glass = accent == .monochrome
+                        ? .regular.interactive()
+                        : .regular.tint(accent.color).interactive()
                     Button(action: send) {
                         Image(systemName: "arrow.up")
                             .font(.system(size: 16, weight: .bold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(accent.contrastingForeground)
                             .frame(width: LayoutMetrics.bottomBarHeight, height: LayoutMetrics.bottomBarHeight)
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
-                    .glassEffect(.regular.tint(model.appearance.accent.color).interactive(), in: .circle)
+                    .glassEffect(sendGlass, in: .circle)
                     .glassEffectID("send", in: glass)
                     .help(LocalizedString.string("chat.composer.sendHelp"))
                     .accessibilityLabel(LocalizedString.string("chat.composer.sendLabel"))
@@ -1040,7 +1044,7 @@ struct Composer: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(index == slash.selected ? Color.accentColor.opacity(0.18) : .clear)
+                    .background(index == slash.selected ? model.appearance.accent.selectionFill : .clear)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -1102,7 +1106,7 @@ struct Composer: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(index == autocomplete.selected ? Color.accentColor.opacity(0.18) : .clear)
+                    .background(index == autocomplete.selected ? model.appearance.accent.selectionFill : .clear)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -1239,6 +1243,7 @@ struct ChannelHeader: View {
         }
         .animation(.smooth(duration: 0.22), value: model.selectedChannelID)
         .frame(maxWidth: 420, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
         .contentShape(Rectangle())
         .onTapGesture { if topic != nil { showsTopic = true } }
         .contextMenu {

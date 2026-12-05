@@ -88,7 +88,7 @@ struct MemberOnboardingSheet: View {
         } label: {
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: symbol(prompt, picked: picked))
-                    .foregroundStyle(picked ? Color.accentColor : Color.secondary)
+                    .foregroundStyle(picked ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
                 VStack(alignment: .leading, spacing: 1) {
                     Text(option.title)
                     if !option.description.isEmpty {

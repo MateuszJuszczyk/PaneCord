@@ -32,7 +32,7 @@ import Testing
 
     @Test func aRelativeBodyStillRendersItsWording() {
         let past = 1_700_000_000
-        let blocks = MessageContentRenderer.blocks("<t:\(past):R>", mentions: [], emoji: [], accent: .blue)
+        let blocks = MessageContentRenderer.blocks("<t:\(past):R>", mentions: [], emoji: [], accent: .monochrome)
         let expected = Date(timeIntervalSince1970: TimeInterval(past)).formatted(.relative(presentation: .named))
         #expect(blocks.count == 1)
         guard case .paragraph(let rich) = blocks[0] else {
@@ -44,7 +44,7 @@ import Testing
 
     @Test func anAbsoluteBodyRendersItsAbsoluteWording() {
         let stamp = 1_700_000_000
-        let blocks = MessageContentRenderer.blocks("<t:\(stamp):d>", mentions: [], emoji: [], accent: .blue)
+        let blocks = MessageContentRenderer.blocks("<t:\(stamp):d>", mentions: [], emoji: [], accent: .monochrome)
         let expected = Date(timeIntervalSince1970: TimeInterval(stamp)).formatted(date: .numeric, time: .omitted)
         guard case .paragraph(let rich) = blocks.first else {
             Issue.record("expected a paragraph")

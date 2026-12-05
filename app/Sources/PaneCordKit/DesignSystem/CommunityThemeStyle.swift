@@ -36,7 +36,7 @@ extension ThemePalette {
         return Color(rgb: accent)
     }
 
-    private static func luminance(_ rgb: UInt32) -> Double? {
+    static func luminance(_ rgb: UInt32) -> Double? {
         guard rgb <= 0xFF_FF_FF else { return nil }
         func linearComponent(_ shift: Int) -> Double {
             let component = Double((rgb >> shift) & 0xFF) / 255
@@ -48,7 +48,11 @@ extension ThemePalette {
 
 extension AccentChoice {
     func tint(palette: ThemePalette?, scheme: ColorScheme) -> Color {
-        if self == .system, let tint = palette?.tint(for: scheme) { return tint }
-        return color
+        switch self {
+        case .monochrome:
+            palette?.tint(for: scheme) ?? Self.monochromeTint(for: scheme)
+        case .custom(let rgb):
+            Color(rgb: rgb & 0xFF_FF_FF)
+        }
     }
 }

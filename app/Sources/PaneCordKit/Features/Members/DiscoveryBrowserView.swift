@@ -111,7 +111,7 @@ struct DiscoveryBrowserView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(
                             RoundedRectangle(cornerRadius: 6)
-                                .fill(selected == category.id ? Color.accentColor.opacity(0.18) : .clear)
+                                .fill(selected == category.id ? AnyShapeStyle(.tint.opacity(0.18)) : AnyShapeStyle(.clear))
                         )
                         .contentShape(Rectangle())
                     }

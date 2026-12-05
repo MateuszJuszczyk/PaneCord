@@ -7,12 +7,12 @@ import Testing
 @Suite struct DiscordInlineMarkdownTests {
     /// The plain text of a rendered message, with the delimiters the renderer consumed.
     private func plain(_ raw: String) -> String {
-        MessageContentRenderer.rich(raw, [], [], .blue).parts.map { String($0.characters) }.joined()
+        MessageContentRenderer.rich(raw, [], [], .monochrome).parts.map { String($0.characters) }.joined()
     }
 
     /// The decoration each run carries, as a compact string, so a test can assert on it.
     private func decorations(_ raw: String) -> [String] {
-        let parts = MessageContentRenderer.rich(raw, [], [], .blue).parts
+        let parts = MessageContentRenderer.rich(raw, [], [], .monochrome).parts
         var result: [String] = []
         for part in parts {
             for run in part.runs {
@@ -184,7 +184,7 @@ import Testing
     @Test func aSpoilerStillWinsOverADecoration() {
         // A spoiler is split before the inline parse, so the concealed segment keeps its own
         // rendering and the decoration applies inside it.
-        let rich = MessageContentRenderer.rich("||~~hidden~~||", [], [], .blue)
+        let rich = MessageContentRenderer.rich("||~~hidden~~||", [], [], .monochrome)
         #expect(rich.segments.count == 1)
         #expect(rich.segments.first?.concealed == true)
         #expect(rich.segments.first?.text.parts.map { String($0.characters) }.joined() == "hidden")
@@ -195,7 +195,7 @@ import Testing
         // to its text rather than being rendered as an image. The message must still read
         // correctly and the emoji count must stay consistent with the parts.
         let emoji = CustomEmoji(id: 7, name: "wave", animated: false, url: nil)
-        let rich = MessageContentRenderer.rich("~~<:wave:7>~~", [], [emoji], .blue)
+        let rich = MessageContentRenderer.rich("~~<:wave:7>~~", [], [emoji], .monochrome)
         #expect(rich.parts.count == rich.emoji.count + 1)
         #expect(rich.parts.map { String($0.characters) }.joined().contains("wave"))
     }

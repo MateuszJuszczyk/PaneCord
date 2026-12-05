@@ -46,7 +46,7 @@ struct MemberListView: View {
                         Image(systemName: selecting ? "checkmark.circle.fill" : "checkmark.circle")
                     }
                     .buttonStyle(.plain)
-                    .foregroundStyle(selecting ? Color.accentColor : .secondary)
+                    .foregroundStyle(selecting ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
                     .help(LocalizedString.string(selecting ? "members.list.endSelection" : "members.list.startSelection"))
                     .accessibilityLabel(LocalizedString.string(selecting ? "members.list.endSelection" : "members.list.startSelection"))
                 }
@@ -396,7 +396,7 @@ private struct MemberRow: View {
             if selecting {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 13))
-                    .foregroundStyle(isSelected ? Color.accentColor : .secondary)
+                    .foregroundStyle(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
                     .accessibilityHidden(true)
             }
             UserProfileButton(user: member.user, member: member, size: LayoutMetrics.sidebarAvatar,
@@ -414,9 +414,10 @@ private struct MemberRow: View {
                         .lineLimit(1)
                     if member.user.isBot {
                         Text(LocalizedString.string("members.list.botBadge"))
-                            .font(.system(size: 8.5, weight: .bold)).foregroundStyle(.white)
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundStyle(model.appearance.accent.contrastingForeground)
                             .padding(.horizontal, 3).padding(.vertical, 1)
-                            .background(RoundedRectangle(cornerRadius: 3).fill(Color.accentColor))
+                            .background(RoundedRectangle(cornerRadius: 3).fill(model.appearance.accent == .monochrome ? Color.primary.opacity(0.16) : model.appearance.accent.color))
                     }
                 }
                 if member.user.status == .dnd {

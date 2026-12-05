@@ -118,7 +118,7 @@ struct FavoriteGIFPicker: View {
             }
         }
         .padding(14)
-        .frame(width: 380)
+        .frame(width: 440)
         .task(id: account) { await store.open(account: account) }
         .task(id: searchRequest) {
             guard let request = searchRequest, !Task.isCancelled else { return }
@@ -169,7 +169,7 @@ struct FavoriteGIFPicker: View {
                         }
                     }
                 }
-                .frame(maxHeight: 228)
+                .frame(minHeight: 360, maxHeight: 420)
             }
         }
     }
@@ -198,7 +198,7 @@ struct FavoriteGIFPicker: View {
                         }
                     }
                 }
-                .frame(maxHeight: 228)
+                .frame(minHeight: 360, maxHeight: 420)
             }
         }
     }

@@ -129,8 +129,8 @@ struct ForumView: View {
                         ForumTagChip(tag: tag)
                             .font(.caption)
                             .padding(.horizontal, 9).padding(.vertical, 4)
-                            .background(on ? Color.accentColor.opacity(0.22) : Color.secondary.opacity(0.12), in: Capsule())
-                            .overlay(Capsule().strokeBorder(on ? Color.accentColor : Color.clear, lineWidth: 1))
+                            .background(on ? AnyShapeStyle(.tint.opacity(0.22)) : AnyShapeStyle(.secondary.opacity(0.12)), in: Capsule())
+                            .overlay(Capsule().strokeBorder(on ? AnyShapeStyle(.tint) : AnyShapeStyle(.clear), lineWidth: 1))
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(tag.name)

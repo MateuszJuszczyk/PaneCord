@@ -6,7 +6,7 @@ import Testing
     private func message(_ id: Snowflake, time: Double = 0) -> Message {
         Message(id: id, channelID: 9, author: User(id: 1, username: "synthetic", displayName: "Synthetic", avatarHue: 0), content: "row", timestamp: Date(timeIntervalSince1970: 1_700_000_000 + time))
     }
-    private var context: RowContext { RowContext(density: .cozy, accent: .system, meID: nil, roleColors: [:], displayNames: [:]) }
+    private var context: RowContext { RowContext(density: .cozy, accent: .monochrome, meID: nil, roleColors: [:], displayNames: [:]) }
 
     @Test func deleteKeyOpensTheExistingActionForTheSelectedMessage() throws {
         let controller = MessageListController()

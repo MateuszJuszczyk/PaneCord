@@ -20,12 +20,12 @@ import Testing
     }
 
     @Test func theRowHidesTheCopyEntryByDefault() {
-        let context = RowContext(density: .cozy, accent: .system, meID: nil, roleColors: [:], displayNames: [:])
+        let context = RowContext(density: .cozy, accent: .monochrome, meID: nil, roleColors: [:], displayNames: [:])
         #expect(!context.developerMode)
     }
 
     @Test func togglingDeveloperModeChangesTheRowContextWithoutChangingItsLayoutKey() {
-        let standard = RowContext(density: .cozy, accent: .system, meID: nil, roleColors: [:], displayNames: [:])
+        let standard = RowContext(density: .cozy, accent: .monochrome, meID: nil, roleColors: [:], displayNames: [:])
         var developer = standard
         developer.developerMode = true
 

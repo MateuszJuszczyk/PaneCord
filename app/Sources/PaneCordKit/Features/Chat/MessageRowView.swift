@@ -111,7 +111,7 @@ enum MessageAnnouncement {
         let mentions = MessageContentRenderer.mentionTable(message)
         let key = BodyKey(content: message.content, emoji: message.customEmoji, mentions: mentions)
         if let hit = bodyCache[key] { return hit }
-        let rich = MessageContentRenderer.rich(message.content, mentions, message.customEmoji, .system).presentation(revealed: [])
+        let rich = MessageContentRenderer.rich(message.content, mentions, message.customEmoji, .monochrome).presentation(revealed: [])
         var text = ""
         for (index, part) in rich.parts.enumerated() {
             text += String(part.characters)
@@ -392,9 +392,11 @@ private struct MessageRow: View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             authorName
             if message.author.isBot {
-                Text(LocalizedString.string("chat.row.botBadge")).font(.system(size: 9.5, weight: .bold)).foregroundStyle(.white)
+                Text(LocalizedString.string("chat.row.botBadge"))
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundStyle(context.accent.contrastingForeground)
                     .padding(.horizontal, 4).padding(.vertical, 1)
-                    .background(RoundedRectangle(cornerRadius: 4).fill(context.accent.color))
+                    .background(RoundedRectangle(cornerRadius: 4).fill(context.accent == .monochrome ? Color.primary.opacity(0.16) : context.accent.color))
             }
             Text(timestampLabel)
                 .font(.system(size: 11.5))

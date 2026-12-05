@@ -454,6 +454,9 @@ enum MessageContentRenderer {
                 attributed[run.range].link = nil
             } else {
                 attributed[run.range].foregroundColor = accent.color
+                if accent == .monochrome {
+                    attributed[run.range].underlineStyle = .single
+                }
             }
         }
         for (index, substitution) in substitutions.enumerated() {

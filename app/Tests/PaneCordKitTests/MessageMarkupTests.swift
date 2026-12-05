@@ -4,7 +4,7 @@ import Testing
 @Suite(.serialized) @MainActor
 struct MessageMarkupTests {
     @Test func codeAndEscapesDoNotActivateTokens() {
-        let result = MessageContentRenderer.rich(#"`<@1> <:wave:9> https://example.com` \<@1> <@1>"#, [], [], .system)
+        let result = MessageContentRenderer.rich(#"`<@1> <:wave:9> https://example.com` \<@1> <@1>"#, [], [], .monochrome)
         #expect(result.emoji.isEmpty)
         let text = result.parts.map { String($0.characters) }.joined()
         #expect(text.contains("<@1> <:wave:9> https://example.com"))
@@ -19,7 +19,7 @@ struct MessageMarkupTests {
     }
 
     @Test func listsAndHeadingsAreRendered() {
-        let blocks = MessageContentRenderer.blocks("# Title\n- one\n  * **two**\n1. three", mentions: [], emoji: [], accent: .system)
+        let blocks = MessageContentRenderer.blocks("# Title\n- one\n  * **two**\n1. three", mentions: [], emoji: [], accent: .monochrome)
         guard blocks.count == 4 else {
             Issue.record("Expected a heading and three list items, got \(blocks.count) blocks"); return
         }

@@ -61,7 +61,7 @@ import Testing
         let wave = CustomEmoji(id: 9, name: "wave", animated: false, url: nil)
         let refs = [MentionRef(kind: .user, id: 1, name: "Ali_ce"), MentionRef(kind: .role, id: 2, name: "Mods", color: 0x23A55A),
                     MentionRef(kind: .channel, id: 3, name: "general")]
-        let text = MessageContentRenderer.rich("hi <@1> <@&2> in <#3> <:wave:9> **bold**", refs, [wave], .system)
+        let text = MessageContentRenderer.rich("hi <@1> <@&2> in <#3> <:wave:9> **bold**", refs, [wave], .monochrome)
         #expect(text.emoji == [wave])
         #expect(text.parts.count == 2)
         let plain = String(text.parts[0].characters)
@@ -81,7 +81,7 @@ import Testing
     }
 
     @Test func blocksSplitHeadingsQuotesAndCode() {
-        let blocks = MessageContentRenderer.blocks("# Title\n> quoted\ntext\n```swift\nlet a = 1\n```\n-# small", mentions: [], emoji: [], accent: .system)
+        let blocks = MessageContentRenderer.blocks("# Title\n> quoted\ntext\n```swift\nlet a = 1\n```\n-# small", mentions: [], emoji: [], accent: .monochrome)
         #expect(blocks.count == 5)
         if case .heading(_, let level) = blocks[0] { #expect(level == 1) } else { Issue.record("heading") }
         if case .quote = blocks[1] {} else { Issue.record("quote") }

@@ -77,3 +77,9 @@ if printf '%s\n' "$requirements" | /usr/bin/grep -Eq '^(# )?designated => identi
   echo "Refusing identifier-only designated requirement" >&2
   exit 1
 fi
+# Refresh bundle timestamp and LaunchServices so Finder and Dock pick up updated icons.
+touch "$app"
+lsregister="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+if [[ -x "$lsregister" ]]; then
+  "$lsregister" -f "$app" >/dev/null 2>&1 || true
+fi

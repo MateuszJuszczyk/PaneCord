@@ -72,6 +72,7 @@
 "settings.appearance.section" = "Wygląd";
 "settings.appearance.mode" = "Wygląd";
 "settings.appearance.accent" = "Kolor akcentu";
+"settings.appearance.accentMonochrome" = "Monochromatyczny";
 "settings.appearance.background" = "Tło";
 "settings.appearance.contrastNote" = "Opcje „Ogranicz przezroczystość” i „Zwiększ kontrast” mają pierwszeństwo przed wybranym tłem.";
 "settings.appearance.layoutSection" = "Układ";

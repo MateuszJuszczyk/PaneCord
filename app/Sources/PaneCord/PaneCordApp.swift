@@ -5,6 +5,10 @@ import SwiftUI
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
+        if Bundle.main.object(forInfoDictionaryKey: "CFBundleIconName") == nil,
+           let icon = AppIcon.image() {
+            NSApp.applicationIconImage = icon
+        }
         NSApp.activate()
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }

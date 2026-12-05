@@ -136,7 +136,7 @@ struct VoiceMessageView: View {
                 let rect = CGRect(x: CGFloat(index) * step + 1, y: (size.height - height) / 2,
                                   width: max(1.5, step - 2), height: height)
                 let played = Double(index) / Double(count) < progress
-                context.fill(Path(roundedRect: rect, cornerRadius: 1.5), with: .color(played ? .accentColor : .secondary))
+                context.fill(Path(roundedRect: rect, cornerRadius: 1.5), with: .style(played ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary)))
             }
         }
         .accessibilityHidden(true)

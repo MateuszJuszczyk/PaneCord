@@ -175,7 +175,7 @@ private actor JumpService: DiscordClientService {
         let controller = MessageListController()
         let messages = [jumpMessage(9), jumpMessage(10), jumpMessage(11)]
         controller.update(channelID: 3, items: Timeline.build(messages), revision: 1, change: .reload,
-                          rowContext: RowContext(density: .cozy, accent: .system, meID: nil, roleColors: [:], displayNames: [:]), topInset: 0, bottomInset: 0)
+                          rowContext: RowContext(density: .cozy, accent: .monochrome, meID: nil, roleColors: [:], displayNames: [:]), topInset: 0, bottomInset: 0)
         controller.focusMessage(ChannelTimeline.Focus(id: 10, token: UUID()))
         #expect(controller.tableView.selectedRow == 2)
         #expect(!controller.pinnedToBottom)

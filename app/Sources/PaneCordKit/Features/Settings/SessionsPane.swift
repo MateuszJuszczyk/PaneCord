@@ -139,11 +139,12 @@ struct SessionsPane: View {
     }
 
     private func badge(_ text: String) -> some View {
-        Text(text)
+        let accent = model.appearance.accent
+        return Text(text)
             .font(.system(size: 8.5, weight: .bold))
-            .foregroundStyle(.white)
+            .foregroundStyle(accent.contrastingForeground)
             .padding(.horizontal, 3).padding(.vertical, 1)
-            .background(RoundedRectangle(cornerRadius: 3).fill(Color.accentColor))
+            .background(RoundedRectangle(cornerRadius: 3).fill(accent == .monochrome ? Color.primary.opacity(0.16) : accent.color))
     }
 
     /// A platform Discord reports, or a generic device when it reports none.
