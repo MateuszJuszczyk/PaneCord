@@ -37,6 +37,8 @@
 "app.menu.quickSwitcher" = "Szybkie przełączanie…";
 "app.menu.searchMessages" = "Szukaj wiadomości…";
 "app.menu.memberList" = "Lista członków";
+"app.menu.forward" = "Dalej";
+"app.menu.back" = "Wstecz";
 "app.settings.signInRequired" = "Zaloguj się, aby otworzyć ustawienia konta.";
 "settings.language.section" = "Język interfejsu";
 "settings.language.picker" = "Język";
@@ -366,6 +368,8 @@
 "chat.header.leaveGroupTitle" = "Opuścić tę grupę?";
 "chat.header.leaveGroupDetail" = "Przestaniesz otrzymywać wiadomości z tej grupy.";
 "chat.header.memberCount" = "%lld członków";
+"chat.header.showTopic" = "Pokaż temat";
+"chat.header.actions" = "Akcje kanału";
 
 /* Chat: message row */
 "chat.row.edited" = "Edytowano";
@@ -597,6 +601,10 @@
 "sidebar.title.invitePeople" = "Zaproś osoby";
 "sidebar.title.notificationSettings" = "Ustawienia powiadomień";
 "sidebar.title.serverSettings" = "Ustawienia serwera…";
+"sidebar.title.invitesIntegrations" = "Zaproszenia i integracje";
+"sidebar.title.serverAssets" = "Zasoby serwera";
+"sidebar.title.community" = "Społeczność";
+"sidebar.title.moderation" = "Moderacja";
 "sidebar.title.profile" = "Profil serwera";
 "guildProfile.title" = "Profil serwera";
 "guildProfile.done" = "Gotowe";
@@ -2049,6 +2057,9 @@
 "root.notifications" = "Powiadomienia";
 "root.memberList" = "Lista członków";
 "root.showMemberList" = "Pokaż listę członków";
+"root.notificationsUnavailable" = "Powiadomienia są dostępne tylko dla kanałów serwera";
+"root.notificationsHelp" = "Ustawienia powiadomień kanału";
+"root.inboxUnread" = "Skrzynka (nieprzeczytane wzmianki: %lld)";
 "root.searchHint" = "Szukaj wiadomości (⌘F)";
 "search.sort" = "Sortuj wyniki";
 "search.removeFilter" = "Usuń filtr %@";

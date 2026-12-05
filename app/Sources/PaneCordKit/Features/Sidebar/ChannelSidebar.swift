@@ -10,6 +10,10 @@ struct SidebarView: View {
             GuildRail()
             Rectangle().fill(.primary.opacity(0.08)).frame(width: 1).padding(.vertical, 8)
             VStack(spacing: 0) {
+                SidebarHeader()
+                    .padding(.leading, 12)
+                    .padding(.trailing, 8)
+                    .padding(.top, 2)
                 // Stays put across Home/server switches, so the column below never shifts it.
                 SidebarFinderField()
                     .padding(.horizontal, 8)
@@ -23,7 +27,6 @@ struct SidebarView: View {
                 UserPanel().padding(8)
             }
         }
-        .modifier(SidebarTitleBar())
         .coordinateSpace(.named(RailTooltipModel.coordinateSpace))
         .overlay { RailTooltipOverlay(tooltip: tooltip) }
         .environment(tooltip)

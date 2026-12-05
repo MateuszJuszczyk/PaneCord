@@ -382,6 +382,8 @@ public final class AppModel {
         }
     }
     public private(set) var selectedChannelID: Snowflake?
+    /// Channels visited in this window, for Go ▸ Back and Forward.
+    public private(set) var channelHistory = ChannelHistory()
     public private(set) var navigationIntent = UUID()
     @discardableResult func beginNavigationIntent() -> UUID {
         let intent = UUID()
@@ -3289,6 +3291,7 @@ public final class AppModel {
             }
         }
         selectedChannelID = id
+        channelHistory.record(id)
         inbox.markRead(channel: id)
         await service.activate(channel: id)
         guard selectionGeneration == generation else { return }
@@ -3423,6 +3426,32 @@ public final class AppModel {
     /// roster event carries other members; the channel object names the account alone.
     public func threadRoster(thread: Snowflake) async -> ThreadRoster? {
         await service.threadRoster(thread: thread)
+    }
+
+    /// The member list is showing (the inspector holds it rather than the search results).
+    public var isMemberListShown: Bool { isMemberListVisible && !search.isPanelVisible }
+
+    /// View ▸ Member List and the toolbar button: from the search results it switches the
+    /// inspector back to members instead of closing it.
+    public func toggleMemberList() {
+        if search.isPanelVisible {
+            search.close()
+            isMemberListVisible = true
+        } else {
+            isMemberListVisible.toggle()
+        }
+    }
+
+    /// Go ▸ Back: reopens the previously visited channel.
+    public func goBack() async {
+        guard let id = channelHistory.back() else { return }
+        await open(channel: id)
+    }
+
+    /// Go ▸ Forward: reopens the channel left with Back.
+    public func goForward() async {
+        guard let id = channelHistory.forward() else { return }
+        await open(channel: id)
     }
 
     /// Jumps to any channel (used by the quick switcher).
@@ -5163,5 +5192,40 @@ public final class AppModel {
                 try? await Task.sleep(for: .seconds(Double(rng.int(3...9))))
             }
         }
+    }
+}
+
+/// Back/forward stack of visited channels. Selecting the current entry again records
+/// nothing, so a back or forward step does not rewrite its own history.
+public struct ChannelHistory: Equatable, Sendable {
+    public static let limit = 50
+    private(set) var entries: [Snowflake] = []
+    private(set) var index = -1
+
+    public init() {}
+
+    public var current: Snowflake? { entries.indices.contains(index) ? entries[index] : nil }
+    public var canGoBack: Bool { index > 0 }
+    public var canGoForward: Bool { index + 1 < entries.count }
+
+    /// A new selection drops the forward entries and keeps at most `limit` entries.
+    public mutating func record(_ id: Snowflake) {
+        guard current != id else { return }
+        entries.removeSubrange((index + 1)...)
+        entries.append(id)
+        if entries.count > Self.limit { entries.removeFirst(entries.count - Self.limit) }
+        index = entries.count - 1
+    }
+
+    public mutating func back() -> Snowflake? {
+        guard canGoBack else { return nil }
+        index -= 1
+        return entries[index]
+    }
+
+    public mutating func forward() -> Snowflake? {
+        guard canGoForward else { return nil }
+        index += 1
+        return entries[index]
     }
 }

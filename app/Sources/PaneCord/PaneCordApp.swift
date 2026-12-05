@@ -84,13 +84,27 @@ struct PaneCordApp: App {
                 Button(LocalizedString.string("app.menu.signOut")) { session.signOut() }
                     .disabled(session.model == nil || mockModel != nil)
             }
+            SidebarCommands()
+            CommandGroup(after: .sidebar) {
+                Toggle(NavigationCommand.memberList.title, isOn: Binding(
+                    get: { activeModel?.isMemberListShown ?? false },
+                    set: { _ in activeModel?.toggleMemberList() }
+                ))
+                .keyboardShortcut(menuShortcuts[.memberList])
+                .disabled(activeModel == nil || activeModel?.showingFriends == true)
+            }
             CommandMenu(LocalizedString.string("app.menu.go")) {
+                Button(LocalizedString.string("app.menu.back")) { Task { await activeModel?.goBack() } }
+                    .keyboardShortcut("[", modifiers: .command)
+                    .disabled(activeModel?.channelHistory.canGoBack != true)
+                Button(LocalizedString.string("app.menu.forward")) { Task { await activeModel?.goForward() } }
+                    .keyboardShortcut("]", modifiers: .command)
+                    .disabled(activeModel?.channelHistory.canGoForward != true)
+                Divider()
                 Button(NavigationCommand.quickSwitcher.title) { activeModel?.isQuickSwitcherPresented = true }
                     .keyboardShortcut(menuShortcuts[.quickSwitcher]).disabled(activeModel == nil)
                 Button(NavigationCommand.searchMessages.title) { activeModel?.search.requestFocus() }
                     .keyboardShortcut(menuShortcuts[.searchMessages]).disabled(activeModel == nil)
-                Button(NavigationCommand.memberList.title) { activeModel?.isMemberListVisible.toggle() }
-                    .keyboardShortcut(menuShortcuts[.memberList]).disabled(activeModel == nil)
                 if let model = activeModel, case .guild(let guild) = model.scope {
                     Divider()
                     Button(NavigationCommand.markServerRead.title) {
