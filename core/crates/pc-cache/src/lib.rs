@@ -11,7 +11,10 @@ use std::{
 };
 
 pub const SCHEMA_VERSION: i64 = 1;
-pub const MAX_SNAPSHOT_BYTES: usize = 8 * 1024 * 1024;
+/// Large accounts send READY payloads well above 8 MiB; a smaller bound silently disabled
+/// the cache-first start for exactly the accounts that need it most. Writes run on the
+/// cache writer thread, so the size does not stall the gateway.
+pub const MAX_SNAPSHOT_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 pub const MAX_MESSAGES_PER_CHANNEL: usize = 1_500;
 pub const MAX_CHANNELS: usize = 16;
@@ -112,37 +115,69 @@ impl CacheStore {
 
     /// Best-effort upsert of one message. Oversized payloads are skipped.
     pub fn upsert_message(&self, channel: u64, id: u64, payload: &str) -> Result<(), Error> {
-        if payload.len() > MAX_MESSAGE_BYTES {
-            return Ok(());
-        }
-        let conn = self.conn.lock().map_err(|_| Error::SnapshotTooLarge)?;
-        conn.execute(
-            "INSERT INTO messages(channel_id, message_id, payload) VALUES(?1, ?2, ?3)
-             ON CONFLICT(channel_id, message_id) DO UPDATE SET payload = excluded.payload",
-            params![channel, id, payload],
-        )?;
-        conn.execute(
-            "INSERT INTO channels(id, updated_at) VALUES(?1, ?2)
-             ON CONFLICT(id) DO UPDATE SET updated_at = excluded.updated_at",
-            params![channel, now()],
-        )?;
-        conn.execute(
-            "DELETE FROM messages WHERE channel_id = ?1 AND message_id NOT IN (
-                 SELECT message_id FROM messages WHERE channel_id = ?1
-                 ORDER BY message_id DESC LIMIT ?2
-             )",
-            params![channel, MAX_MESSAGES_PER_CHANNEL as i64],
-        )?;
-        prune_channels(&conn)?;
-        Ok(())
+        self.write_messages(channel, &[(id, payload)], &[])
+    }
+
+    /// Best-effort upsert of a page of messages in one transaction.
+    pub fn upsert_messages<S: AsRef<str>>(
+        &self,
+        channel: u64,
+        page: &[(u64, S)],
+    ) -> Result<(), Error> {
+        let page: Vec<(u64, &str)> = page.iter().map(|(id, json)| (*id, json.as_ref())).collect();
+        self.write_messages(channel, &page, &[])
     }
 
     pub fn delete_message(&self, channel: u64, id: u64) -> Result<(), Error> {
-        let conn = self.conn.lock().map_err(|_| Error::SnapshotTooLarge)?;
-        conn.execute(
-            "DELETE FROM messages WHERE channel_id = ?1 AND message_id = ?2",
-            params![channel, id],
-        )?;
+        self.write_messages(channel, &[], &[id])
+    }
+
+    /// Applies upserts, then removals, for one channel in a single transaction. The
+    /// per-channel and channel-count bounds are enforced once per call, not per row.
+    pub fn write_messages(
+        &self,
+        channel: u64,
+        upserts: &[(u64, &str)],
+        removes: &[u64],
+    ) -> Result<(), Error> {
+        let mut conn = self.conn.lock().map_err(|_| Error::SnapshotTooLarge)?;
+        let tx = conn.transaction()?;
+        let mut wrote = false;
+        {
+            let mut upsert = tx.prepare_cached(
+                "INSERT INTO messages(channel_id, message_id, payload) VALUES(?1, ?2, ?3)
+                 ON CONFLICT(channel_id, message_id) DO UPDATE SET payload = excluded.payload",
+            )?;
+            for (id, payload) in upserts {
+                if payload.len() > MAX_MESSAGE_BYTES {
+                    continue;
+                }
+                upsert.execute(params![channel, id, payload])?;
+                wrote = true;
+            }
+            let mut delete = tx
+                .prepare_cached("DELETE FROM messages WHERE channel_id = ?1 AND message_id = ?2")?;
+            for id in removes {
+                delete.execute(params![channel, id])?;
+            }
+        }
+        if wrote {
+            tx.execute(
+                "INSERT INTO channels(id, updated_at) VALUES(?1, ?2)
+                 ON CONFLICT(id) DO UPDATE SET updated_at = excluded.updated_at",
+                params![channel, now()],
+            )?;
+            // Keep the newest rows: everything below the N-th newest ID goes.
+            tx.execute(
+                "DELETE FROM messages WHERE channel_id = ?1 AND message_id < (
+                     SELECT message_id FROM messages WHERE channel_id = ?1
+                     ORDER BY message_id DESC LIMIT 1 OFFSET ?2
+                 )",
+                params![channel, (MAX_MESSAGES_PER_CHANNEL - 1) as i64],
+            )?;
+            prune_channels(&tx)?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -185,6 +220,11 @@ fn now() -> i64 {
 }
 
 fn prune_channels(conn: &Connection) -> Result<(), Error> {
+    // Counting the small channels table avoids scanning every cached message per write.
+    let channels: i64 = conn.query_row("SELECT COUNT(*) FROM channels", [], |row| row.get(0))?;
+    if channels <= MAX_CHANNELS as i64 {
+        return Ok(());
+    }
     conn.execute(
         "DELETE FROM messages WHERE channel_id NOT IN (
              SELECT id FROM channels ORDER BY updated_at DESC LIMIT ?1
@@ -238,8 +278,8 @@ fn migrate(conn: &mut Connection) -> Result<(), Error> {
              payload TEXT NOT NULL,
              PRIMARY KEY(channel_id, message_id)
          );
-         CREATE INDEX IF NOT EXISTS messages_channel
-             ON messages(channel_id, message_id);",
+         -- The primary key already orders rows by (channel_id, message_id).
+         DROP INDEX IF EXISTS messages_channel;",
     )?;
     conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     Ok(())
@@ -278,6 +318,13 @@ mod tests {
             Some(r#"{"user":{"id":"1"}}"#)
         );
         assert_eq!(cache.get_snapshot("missing"), None);
+        // A large account's READY (above the old 8 MiB bound) is still cached.
+        let large = "x".repeat(12 * 1024 * 1024);
+        cache.put_snapshot("account", &large).unwrap();
+        assert_eq!(
+            cache.get_snapshot("account").map(|v| v.len()),
+            Some(large.len())
+        );
         let too_large = "x".repeat(MAX_SNAPSHOT_BYTES + 1);
         assert!(matches!(
             cache.put_snapshot("account", &too_large),
@@ -319,6 +366,26 @@ mod tests {
         assert!(channels <= MAX_CHANNELS as i64);
         assert!(messages <= (MAX_CHANNELS * MAX_MESSAGES_PER_CHANNEL) as i64);
         drop(conn);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_page_is_written_in_one_call_and_still_bounded() {
+        let dir = temp_dir();
+        let cache = CacheStore::open(dir.to_str().unwrap()).unwrap();
+        let page: Vec<(u64, String)> = (0..(MAX_MESSAGES_PER_CHANNEL as u64 + 10))
+            .map(|id| (id, format!(r#"{{"id":"{id}"}}"#)))
+            .collect();
+        cache.upsert_messages(7, &page).unwrap();
+        let rows = cache.messages(7, MAX_MESSAGES_PER_CHANNEL + 10);
+        assert_eq!(rows.len(), MAX_MESSAGES_PER_CHANNEL);
+        assert_eq!(rows.first().unwrap().0, 10);
+        cache
+            .write_messages(7, &[(5_000, r#"{"id":"5000"}"#)], &[10, 11])
+            .unwrap();
+        let rows = cache.messages(7, MAX_MESSAGES_PER_CHANNEL);
+        assert_eq!(rows.last().unwrap().0, 5_000);
+        assert!(rows.iter().all(|(id, _)| *id != 10 && *id != 11));
         let _ = std::fs::remove_dir_all(dir);
     }
 

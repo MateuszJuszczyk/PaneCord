@@ -436,6 +436,11 @@ public final class AppModel {
     @ObservationIgnored private var typingBackoffUntil: Date?
     @ObservationIgnored private var memberSearchGeneration: UInt64 = 0
     @ObservationIgnored private var memberSyncRequests: Set<Snowflake> = []
+    @ObservationIgnored private var liveAuthors: [Snowflake: User] = [:]
+    @ObservationIgnored private var memberListRefreshRunning = false
+    @ObservationIgnored private var memberListRefreshPending = false
+    /// Guilds whose screening read failed this session; a failure means no prompt.
+    @ObservationIgnored private var screeningUnavailable: Set<Snowflake> = []
     @ObservationIgnored private var drafts: [Snowflake: String] = [:]
     @ObservationIgnored private let persistsDrafts: Bool
     private static let draftsKey = "PaneCordDraftsV1"
@@ -890,9 +895,10 @@ public final class AppModel {
         accountRefreshGeneration += 1
         let generation = accountRefreshGeneration
         guard let presentation = await service.accountPresentation(), accountRefreshGeneration == generation else { return }
-        if let user = presentation.user { currentUser = user }
-        guildNodes = presentation.guilds
-        privateChannels = presentation.privateChannels
+        if let user = presentation.user, user != currentUser { currentUser = user }
+        // Observation fires on every assignment, so unchanged lists are not reassigned.
+        if guildNodes != presentation.guilds { guildNodes = presentation.guilds }
+        if privateChannels != presentation.privateChannels { privateChannels = presentation.privateChannels }
         // The rail layout lives in the settings blob, not in the gateway payload, so it is
         // read once per session rather than on every account refresh.
         if folderLayout == nil { await loadGuildFolders() }
@@ -905,6 +911,7 @@ public final class AppModel {
         let users = await service.knownUsers(ids: Array(ids))
         guard accountRefreshGeneration == generation else { return }
         let byID = Dictionary(uniqueKeysWithValues: users.map { ($0.id, $0) })
+        liveAuthors = byID
         for timeline in timelines.values { timeline.updateUsers(byID) }
         await refreshMembers()
     }
@@ -922,7 +929,8 @@ public final class AppModel {
         let users = requested.isEmpty ? [] : await service.knownUsers(ids: Array(requested))
         guard generation == accountRefreshGeneration else { return }
         let byID = Dictionary(users.map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
-        if let id = currentUser?.id, let user = byID[id] { currentUser = user }
+        if let id = currentUser?.id, let user = byID[id], user != currentUser { currentUser = user }
+        liveAuthors.merge(byID) { _, new in new }
         for timeline in timelines.values { timeline.updateUsers(byID) }
         for guild in Array(membersByGuild.keys) {
             for index in membersByGuild[guild, default: []].indices {
@@ -951,6 +959,23 @@ public final class AppModel {
     /// its ringing list arrive only through the call event.
     public func refreshDMCalls() async {
         dmCalls = await service.dmCalls()
+    }
+
+    /// The newest projected presence for a message author. Rows keep the author they were
+    /// drawn with; a presence-only change does not redraw them, so the profile card reads here.
+    public func liveAuthor(_ id: Snowflake) -> User? { liveAuthors[id] }
+
+    /// Re-reads the member list after its slots changed. One read runs at a time; changes
+    /// that arrive meanwhile collapse into one more read.
+    public func handleMemberListChanged(guild: Snowflake) async {
+        guard case .guild(let selected) = scope, selected == guild else { return }
+        if memberListRefreshRunning { memberListRefreshPending = true; return }
+        memberListRefreshRunning = true
+        defer { memberListRefreshRunning = false }
+        repeat {
+            memberListRefreshPending = false
+            await refreshMembers()
+        } while memberListRefreshPending
     }
 
     public func dmCall(channel: Snowflake) -> DiscordCall? {
@@ -2337,14 +2362,23 @@ public final class AppModel {
             screeningPromptGuild = nil
             return
         }
+        // The form is read once per guild per session; switching channels never refetches it.
+        if let form = screeningByGuild[guild] {
+            screeningPromptGuild = form.fields.isEmpty ? nil : guild
+            return
+        }
+        guard !screeningUnavailable.contains(guild) else { screeningPromptGuild = nil; return }
         do {
             let form = try await service.membershipScreening(guild: guild)
             screeningByGuild[guild] = form
+            // The read is not cancelled by a later selection; never prompt for a guild left meanwhile.
+            guard scope == .guild(guild) else { return }
             screeningPromptGuild = form.fields.isEmpty ? nil : guild
         } catch {
             // A guild that never configured screening answers with an error on some
             // accounts, so a failed read means no prompt rather than a blocking one.
-            screeningPromptGuild = nil
+            if !Task.isCancelled { screeningUnavailable.insert(guild) }
+            if scope == .guild(guild) { screeningPromptGuild = nil }
         }
     }
 
@@ -2980,6 +3014,12 @@ public final class AppModel {
         timeline.emojiUsed = { [weak self] key, reaction in
             Task { await self?.recordEmojiUse(key, reaction: reaction) }
         }
+        timeline.prewarm = { [weak self] messages in
+            guard let accent = await self?.appearance.accent else { return }
+            await Task.detached(priority: .userInitiated) {
+                MessageContentRenderer.prewarm(messages, accent: accent)
+            }.value
+        }
         trimTimelines()
         return timeline
     }
@@ -3009,6 +3049,8 @@ public final class AppModel {
         voice.stop()
         resetFriends()
         memberSyncRequests.removeAll()
+        screeningUnavailable.removeAll()
+        liveAuthors.removeAll()
         beginNavigationIntent()
         stopAutoRead()
         readStates.reset()
@@ -3253,13 +3295,21 @@ public final class AppModel {
         typingSelectionReady = true
         memberLoadError = nil
         memberPresentation = nil
+        // History is what the user waits for, so its request starts before the member,
+        // role and screening reads instead of after them.
+        let isForum = selectedChannel?.kind == .forum
+        let timeline = isForum ? nil : timeline(for: id)
+        let history: Task<Void, Never>? = timeline.flatMap { timeline in
+            guard loadHistory else { return nil }
+            let refresh = timeline.isLoaded && service.loadsChannelsOnDemand
+            return Task { if refresh { await timeline.refreshLatest() } else { await timeline.loadInitial() } }
+        }
         switch scope {
         case .guild(let guild):
-            membersByGuild[guild] = []
             await service.selectMembers(guild: guild, channel: id)
             await requestMemberSync(guild: guild)
             await loadRoles(guild: guild)
-            await checkScreeningPrompt(guild: guild)
+            Task { await checkScreeningPrompt(guild: guild) }
         case .home: await service.selectMembers(guild: nil, channel: nil)
         }
         guard selectionGeneration == generation else { return }
@@ -3268,12 +3318,10 @@ public final class AppModel {
         lastChannelByScope[scope] = id
         if case .guild(let guild) = scope { selectionDidChange?(ChannelSelection(guild: guild, channel: id)) }
         if !service.supportsReadStates { markRead(id) }
-        guard selectedChannel?.kind != .forum else { return }
+        guard let timeline else { return }
         startTypingSimulation(channel: id)
-        let timeline = timeline(for: id)
-        guard loadHistory else { return }
-        if timeline.isLoaded && service.loadsChannelsOnDemand { await timeline.refreshLatest() }
-        else { await timeline.loadInitial() }
+        guard let history else { return }
+        await history.value
         guard selectionGeneration == generation, case .guild(let guild) = scope else { return }
         inbox.backfill(timeline.messages, channel: id, guild: guild)
     }

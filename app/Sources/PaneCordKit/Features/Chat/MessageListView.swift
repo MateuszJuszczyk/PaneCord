@@ -228,8 +228,11 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     func update(channelID newChannel: Snowflake, items newItems: [TimelineItem], revision newRevision: Int, change: TimelineChange, rowContext newContext: RowContext, topInset newTop: CGFloat, bottomInset newInset: CGFloat, lastReadID: Snowflake? = nil, hasUnread: Bool = false) {
         let trace = PerformanceTrace.begin(.tableUpdate)
         defer { PerformanceTrace.end(.tableUpdate, trace) }
-        let contextChanged = rowContext != newContext
+        let contextChanged = rowContext.map { !$0.sharesRows(with: newContext) } ?? true
         let layoutChanged = rowContext?.layoutKey != newContext.layoutKey
+        let people = rowContext.map { newContext.peopleChanged(from: $0) } ?? []
+        // Before the spoiler table is pruned to the next channel, so revealed rows are known.
+        if let channelID, channelID != newChannel { saveHeights(channel: channelID) }
         rowContext = newContext
         let divider = MessageListPlan.unreadDividerIndex(items: newItems, lastRead: lastReadID, hasUnread: hasUnread)
         let dividerChanged = divider != dividerIndex
@@ -254,6 +257,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
             rowVersions = Dictionary(newItems.map { ($0.id, 0) }, uniquingKeysWith: { first, _ in first })
             heights.removeAll()
             staleHeights.removeAll()
+            restoreHeights(channel: newChannel, context: newContext)
             reloadTable()
             clearSelection()
             applyInsets()
@@ -283,10 +287,11 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
                 refreshFocusRing()
                 applyInsets()
                 if atBottom { scrollToBottom(animated: false) } else { restore(anchor) }
-            } else if dividerChanged {
+            } else if dividerChanged || !people.isEmpty {
                 let atBottom = pinnedToBottom
                 let anchor = captureAnchor()
-                setDivider(divider)
+                if dividerChanged { setDivider(divider) }
+                reloadRows(for: people)
                 applyInsets()
                 if atBottom { scrollToBottom(animated: false) } else { restore(anchor) }
             }
@@ -342,6 +347,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
             reloadTable()
         }
         if dividerChanged { setDivider(divider) }
+        if !contextChanged { reloadRows(for: people) }
         syncSelection()
         refreshFocusRing()
         applyInsets()
@@ -356,6 +362,61 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         case .prepend:
             restore(anchor)
         }
+    }
+
+    /// Heights of recently shown channels, so returning to one does not re-measure every row.
+    private struct SavedHeights {
+        var width: CGFloat
+        var context: RowContext
+        var rows: [TimelineItem.ID: (hash: Int, divider: Bool, height: CGFloat)]
+    }
+    private var savedHeights: [Snowflake: SavedHeights] = [:]
+    private var savedOrder: [Snowflake] = []
+    private static let savedChannelLimit = 8
+
+    private func saveHeights(channel: Snowflake) {
+        guard let rowContext, !heights.isEmpty else { return }
+        // A revealed spoiler is hidden again on return, so its measured height is not reusable.
+        let revealed = Set(actions.spoilers.revealed.map(\.message.messageID))
+        var rows: [TimelineItem.ID: (hash: Int, divider: Bool, height: CGFloat)] = [:]
+        for item in items {
+            guard let entry = heights[item.id], entry.key.revision == rowVersions[item.id],
+                  entry.key.layout == rowContext.layoutKey, entry.key.width == measuredWidth else { continue }
+            if case .message(let message, _) = item, revealed.contains(message.id) { continue }
+            rows[item.id] = (item.hashValue, entry.key.divider, entry.height)
+        }
+        savedHeights[channel] = SavedHeights(width: measuredWidth, context: rowContext, rows: rows)
+        savedOrder.removeAll { $0 == channel }
+        savedOrder.append(channel)
+        while savedOrder.count > Self.savedChannelLimit { savedHeights.removeValue(forKey: savedOrder.removeFirst()) }
+    }
+
+    /// Reuses a saved height only for a row whose content, divider, width, layout and
+    /// author naming are unchanged since it was measured.
+    private func restoreHeights(channel: Snowflake, context: RowContext) {
+        guard let saved = savedHeights[channel], saved.width == measuredWidth,
+              saved.context.layoutKey == context.layoutKey else { return }
+        let people = context.peopleChanged(from: saved.context)
+        for (index, item) in items.enumerated() {
+            guard let row = saved.rows[item.id], row.divider == (index == dividerIndex), row.hash == item.hashValue else { continue }
+            if case .message(let message, _) = item,
+               people.contains(message.author.id) || message.reply.map({ people.contains($0.author.id) }) == true { continue }
+            heights[item.id] = (HeightKey(id: item.id, revision: 0, layout: context.layoutKey, width: saved.width, divider: row.divider), row.height)
+        }
+    }
+
+    /// Reloads and re-measures only the rows that show one of these people as author or
+    /// reply author. Every other row keeps its cell and cached height.
+    private func reloadRows(for people: Set<Snowflake>) {
+        guard !people.isEmpty else { return }
+        let rows = IndexSet(items.indices.filter { index in
+            guard case .message(let message, _) = items[index] else { return false }
+            return people.contains(message.author.id) || message.reply.map { people.contains($0.author.id) } == true
+        })
+        guard !rows.isEmpty else { return }
+        for row in rows { heights.removeValue(forKey: items[row].id) }
+        tableView.reloadData(forRowIndexes: rows, columnIndexes: IndexSet(integer: 0))
+        tableView.noteHeightOfRows(withIndexesChanged: rows)
     }
 
     private func reloadTable() {

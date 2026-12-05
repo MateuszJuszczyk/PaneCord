@@ -77,7 +77,7 @@ impl PaneClient {
                     message: "invalid guild settings response".into(),
                 })?;
             changes.push(pc_store::Change::AccountInvalidated);
-            Ok(project_guild_notifications(&account.snapshot(), guild))
+            Ok(account.with_snapshot(|s| project_guild_notifications(s, guild)))
         })
         .await
         .map_err(|_| CoreError::Cancelled)?
@@ -132,7 +132,7 @@ impl PaneClient {
                     message: "invalid guild settings response".into(),
                 })?;
             changes.push(pc_store::Change::AccountInvalidated);
-            Ok(project_guild_notifications(&account.snapshot(), guild))
+            Ok(account.with_snapshot(|s| project_guild_notifications(s, guild)))
         })
         .await
         .map_err(|_| CoreError::Cancelled)?

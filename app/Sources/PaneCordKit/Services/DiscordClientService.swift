@@ -5,6 +5,9 @@ import Foundation
 public protocol DiscordClientService: Sendable {
     var loadsChannelsOnDemand: Bool { get }
     var supportsReadStates: Bool { get }
+    /// The newest page kept on disk from an earlier fetch, without a network request.
+    /// Shown while the live page loads; empty when nothing is cached.
+    func cachedMessages(channel: Snowflake, limit: Int) async -> [Message]
     func readStates(ids: [Snowflake]) async throws -> [ChannelReadState]
     func acknowledge(channel: Snowflake, message: Snowflake) async throws
     /// Acknowledge several channels in one request, so "mark all as read" reaches Discord
@@ -507,6 +510,7 @@ public extension DiscordClientService {
     func knownUsers(ids: [Snowflake]) async -> [User] { [] }
     var loadsChannelsOnDemand: Bool { false }
     var supportsReadStates: Bool { false }
+    func cachedMessages(channel: Snowflake, limit: Int) async -> [Message] { [] }
     func readStates(ids: [Snowflake]) async throws -> [ChannelReadState] { [] }
     func acknowledge(channel: Snowflake, message: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func acknowledgeBulk(_ states: [(channel: Snowflake, message: Snowflake)]) async throws -> Int { 0 }

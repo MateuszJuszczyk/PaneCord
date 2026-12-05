@@ -217,6 +217,9 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
                            slowmode: Int(c.slowmode), appliedTags: c.appliedTags, rtcRegion: c.rtcRegion)
         }
     }
+    public func cachedMessages(channel: Snowflake, limit: Int) async -> [Message] {
+        await client.cachedChannelMessages(channel: channel, limit: UInt32(clamping: limit)).map(Self.message)
+    }
     public func messagesAround(channel: Snowflake, message: Snowflake, limit: Int) async throws -> [Message] {
         try await client.channelMessagesAround(channel: channel, around: message, limit: UInt32(clamping: limit)).map(Self.message)
     }
@@ -509,7 +512,7 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
                           uniquingKeysWith: { first, _ in first })
     }
     public func guildRoles(guild: Snowflake) async throws -> [Role] {
-        (client.guildMembers(guildId: guild).roles ?? []).compactMap { role in
+        (client.guildRoles(guildId: guild) ?? []).compactMap { role in
             guard let name = role.name else { return nil }
             return Role(id: role.id, name: name, color: role.color.map(UInt32.init(clamping:)),
                         position: Int(clamping: role.position ?? 0), isHoisted: role.hoist ?? false,

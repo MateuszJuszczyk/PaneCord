@@ -92,6 +92,7 @@ What is actually emitted today:
 | `Reset` | READY applied atomically to `NavigationStore` (new epoch) |
 | `AccountInvalidated` | Coalesced invalidation after settings, presence, profile, guild and DM updates. Swift refreshes metadata without rebuilding navigation selection. |
 | `GuildListInvalidated` | after READY |
+| `MemberListChanged { guild }` | `GUILD_MEMBER_LIST_UPDATE` and member-list selection; Swift re-reads the member list (one read in flight, later changes collapse into one more) instead of a full account refresh |
 | `ChannelsChanged { guild }` | Guild channel/thread projection invalidation consumed by the Swift adapter with local rereads and REST fallback |
 | `Messages { channel, ops }` | Full `Upsert` after create/update/reaction events and `Remove` after deletes for currently open channels |
 | `Notification { event }` | Incoming message candidate with desktop eligibility computed from cached guild and channel settings. Swift records inbox entries and applies local delivery preferences. [Delivery rules](notifications.md) |

@@ -55,7 +55,7 @@ struct ChatView: View {
                             MessageRequestBar(channelID: channelID)
                         } else {
                             // Reserve the same row while the indicator fades in or out.
-                            TypingIndicator(users: model.typingUsers[channelID] ?? [])
+                            ChannelTypingIndicator(channelID: channelID)
                                 .frame(height: LayoutMetrics.typingIndicatorHeight, alignment: .leading)
                             Composer(channelID: channelID, placeholder: placeholder, replyState: replyState, editState: editState)
                                 .disabled(timeline.contextTarget != nil)
@@ -215,6 +215,7 @@ struct ChatView: View {
                     }
                     actions.gifFavorites = model.gifFavorites
                     actions.loadProfile = { id in await model.loadProfile(user: id) }
+                    actions.liveAuthor = { [weak model] id in model?.liveAuthor(id) }
                     actions.loadBadges = { id in await model.loadUserBadges(id) }
                     actions.loadProfileEffect = { sku in await model.loadProfileEffect(sku) }
                     actions.note = { [weak model] id in model?.note(for: id) }
@@ -296,6 +297,7 @@ struct ChatView: View {
                         Task { await model.crosspostMessage(message) }
                     }
                     actions.loadProfile = { id in await model.loadProfile(user: id) }
+                    actions.liveAuthor = { [weak model] id in model?.liveAuthor(id) }
                     actions.loadBadges = { id in await model.loadUserBadges(id) }
                     actions.loadProfileEffect = { sku in await model.loadProfileEffect(sku) }
                     actions.note = { [weak model] id in model?.note(for: id) }
@@ -391,6 +393,14 @@ private struct EmptyChannelIntro: View {
         .padding(.bottom, 16)
         .allowsHitTesting(false)
     }
+}
+
+/// Reads typing state in its own body, so a typing event redraws only the indicator and
+/// not the chat view that rebuilds the row context and feeds the message table.
+private struct ChannelTypingIndicator: View {
+    @Environment(AppModel.self) private var model
+    var channelID: Snowflake
+    var body: some View { TypingIndicator(users: model.typingUsers[channelID] ?? []) }
 }
 
 /// Stands in for the composer while a one-to-one DM is still a message request: the
