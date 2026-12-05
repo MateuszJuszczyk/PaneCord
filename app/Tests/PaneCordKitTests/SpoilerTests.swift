@@ -19,7 +19,7 @@ import Testing
     }
 
     @Test func publicLinksRemainActiveAndDisclosuresAreIndependent() {
-        let parsed = MessageContentRenderer.rich("https://example.com/public ||https://example.com/secret|| ||second||", [], [], .system)
+        let parsed = MessageContentRenderer.rich("https://example.com/public ||https://example.com/secret|| ||second||", [], [], .monochrome)
         let hidden = parsed.presentation(revealed: [])
         #expect(hidden.linkLabels[URL(string: "https://example.com/public")!] != nil)
         #expect(hidden.linkLabels[URL(string: "https://example.com/secret")!] == nil)
@@ -34,7 +34,7 @@ import Testing
     @Test func hiddenPresentationContainsNoSecretLinksEmojiOrCopyText() throws {
         let secret = "||secret [masked](https://example.com/private) <:secret:9>|| public"
         let emoji = CustomEmoji(id: 9, name: "secret", animated: false, url: URL(string: "https://cdn.discordapp.com/emojis/9.png"))
-        let parsed = MessageContentRenderer.rich(secret, [], [emoji], .system)
+        let parsed = MessageContentRenderer.rich(secret, [], [emoji], .monochrome)
         let hidden = parsed.presentation(revealed: [])
         #expect(hidden.parts.map { String($0.characters) }.joined() == "[Reveal spoiler] public")
         #expect(hidden.emoji.isEmpty)
@@ -47,7 +47,7 @@ import Testing
     }
 
     @Test func spoilerInsideLinkLabelHidesWholeLinkAndRestoresDestination() {
-        let parsed = MessageContentRenderer.rich("[public ||secret|| label](https://example.com/private)", [], [], .system)
+        let parsed = MessageContentRenderer.rich("[public ||secret|| label](https://example.com/private)", [], [], .monochrome)
         let hidden = parsed.presentation(revealed: [])
         #expect(hidden.parts.map { String($0.characters) }.joined() == "[Reveal spoiler]")
         #expect(hidden.linkLabels.keys.allSatisfy { $0.scheme == "panecord-spoiler" })
@@ -56,7 +56,7 @@ import Testing
     }
 
     @Test func multilineSpoilerIsGatedBeforeBlockParsing() throws {
-        let blocks = MessageContentRenderer.blocks("||hidden\n# heading\n```swift\nsecret\n```\nhttps://example.com||", mentions: [], emoji: [], accent: .system)
+        let blocks = MessageContentRenderer.blocks("||hidden\n# heading\n```swift\nsecret\n```\nhttps://example.com||", mentions: [], emoji: [], accent: .monochrome)
         #expect(blocks.count == 1)
         guard case .spoiler(let concealed) = try #require(blocks.first) else { Issue.record("missing gate"); return }
         #expect(concealed.count > 1)

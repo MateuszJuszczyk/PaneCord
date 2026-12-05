@@ -15,13 +15,13 @@ use std::{
 };
 
 /// Largest encoded frame accepted, in bytes.
-pub const MAX_FRAME_SIZE: usize = 65_536;
+pub const MAX_FRAME_SIZE: usize = 256 * 1024;
 /// Largest RTP payload written for one packet, in bytes.
 pub const MAX_FRAGMENT_SIZE: usize = 1_200;
 /// Smallest usable payload ceiling: one indicator, one fragment header, one byte.
 pub const MIN_FRAGMENT_SIZE: usize = 3;
 /// Largest number of packets one frame may become.
-pub const MAX_PACKETS: usize = 48;
+pub const MAX_PACKETS: usize = 216;
 /// 90 kHz video clock at 30 frames per second.
 pub const DEFAULT_TIMESTAMP_STEP: u32 = 3_000;
 /// Largest number of fragments one frame may be reassembled from.
@@ -589,7 +589,7 @@ pub fn is_video(datagram: &[u8], ssrc: u32) -> bool {
 /// is the aggregation payload header, which the units follow. A unit that runs
 /// past the payload, a zero length or a frame over the ceiling is refused rather
 /// than truncated.
-fn aggregate(payload: &[u8], header: usize) -> Option<Vec<u8>> {
+pub(crate) fn aggregate(payload: &[u8], header: usize) -> Option<Vec<u8>> {
     let mut at = header;
     let mut frame = Vec::new();
     let mut units = 0usize;

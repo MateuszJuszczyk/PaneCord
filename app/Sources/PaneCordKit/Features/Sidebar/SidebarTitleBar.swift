@@ -150,7 +150,7 @@ private struct SidebarMoreMenu: View {
             switch model.scope {
             case .home:
                 Button(LocalizedString.string("sidebar.title.markAllRead"), systemImage: "envelope.open") {
-                    Task { await model.markScopeRead() }
+                    Task { await model.markScopeRead(in: .home) }
                 }
                 .disabled(!model.canMarkScopeRead || !model.privateChannels.contains { $0.hasUnread })
                 scopeReadFeedback
@@ -161,7 +161,7 @@ private struct SidebarMoreMenu: View {
                     Text(LocalizedString.string("sidebar.title.onlineCount", online))
                 }
                 Button(LocalizedString.string("sidebar.title.markScopeRead"), systemImage: "envelope.open") {
-                    Task { await model.markScopeRead() }
+                    Task { await model.markScopeRead(in: .guild(id)) }
                 }
                 .disabled(!model.canMarkScopeRead || !(model.channelsByGuild[id] ?? []).contains { $0.hasUnread })
                 scopeReadFeedback
@@ -190,10 +190,12 @@ private struct SidebarMoreMenu: View {
                 Button(LocalizedString.string("sidebar.title.notificationSettings"), systemImage: "bell") { sheet = .notifications(id) }
                 Button(LocalizedString.string("sidebar.title.profile"), systemImage: "info.circle") { sheet = .profile(id) }
                 Button(LocalizedString.string("sidebar.title.serverSettings"), systemImage: "gearshape") { sheet = .settings(id) }
-                Divider()
-                Button(LocalizedString.string("sidebar.title.copyServerID"), systemImage: "number") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(String(id), forType: .string)
+                if model.developerMode {
+                    Divider()
+                    Button(LocalizedString.string("sidebar.title.copyServerID"), systemImage: "number") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(String(id), forType: .string)
+                    }
                 }
                 Divider()
                 Button(LocalizedString.string("sidebar.title.leaveServer"), systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {

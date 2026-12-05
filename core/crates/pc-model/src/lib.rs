@@ -158,11 +158,37 @@ pub struct Guild {
 pub struct Channel {
     #[serde(default)]
     pub thread_metadata: Option<ChannelThreadMetadata>,
+    #[serde(
+        default,
+        deserialize_with = "lenient::opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub last_message_id: Option<Snowflake>,
+    /// Messages in a thread excluding the starter and deleted messages. Zero differs from absent.
+    #[serde(
+        default,
+        deserialize_with = "lenient::opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub message_count: Option<u32>,
     pub id: Snowflake,
     #[serde(rename = "type")]
     pub kind: ChannelType,
+    /// Omitted channel responses must not erase a known message-request state.
+    #[serde(
+        default,
+        deserialize_with = "lenient::opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub is_message_request: Option<bool>,
     #[serde(default)]
     pub name: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "lenient::opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub icon: Option<String>,
     #[serde(default)]
     pub guild_id: Option<Snowflake>,
     #[serde(default)]
@@ -171,6 +197,8 @@ pub struct Channel {
     pub position: i32,
     #[serde(default)]
     pub topic: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nsfw: Option<bool>,
     /// Per-user send cooldown in seconds. Zero means slowmode is off.
     #[serde(default)]
     pub rate_limit_per_user: u32,
@@ -976,6 +1004,10 @@ pub struct Message {
     pub channel_id: Snowflake,
     #[serde(default)]
     pub guild_id: Option<Snowflake>,
+    #[serde(default)]
+    pub application_id: Option<Snowflake>,
+    #[serde(default)]
+    pub webhook_id: Option<Snowflake>,
     pub author: User,
     #[serde(default, deserialize_with = "lenient::opt")]
     pub member: Option<PartialMember>,
@@ -1053,6 +1085,10 @@ pub struct MessageUpdate {
     pub channel_id: Snowflake,
     #[serde(default)]
     pub guild_id: Option<Snowflake>,
+    #[serde(default)]
+    pub application_id: Option<Snowflake>,
+    #[serde(default)]
+    pub webhook_id: Option<Snowflake>,
     #[serde(default, deserialize_with = "lenient::opt")]
     pub author: Option<User>,
     #[serde(default, deserialize_with = "lenient::opt")]
@@ -1142,6 +1178,12 @@ impl Message {
                 (_, incoming) => self.poll = incoming,
             }
         }
+        if u.application_id.is_some() {
+            self.application_id = u.application_id;
+        }
+        if u.webhook_id.is_some() {
+            self.webhook_id = u.webhook_id;
+        }
         if u.member.is_some() {
             self.member = u.member;
         }
@@ -1216,6 +1258,8 @@ impl MessageUpdate {
             id: self.id,
             channel_id: self.channel_id,
             guild_id: None,
+            application_id: None,
+            webhook_id: None,
             author,
             member: None,
             content: String::new(),

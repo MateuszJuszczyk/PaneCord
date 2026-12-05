@@ -53,7 +53,7 @@ struct NewGroupDMView: View {
                                     }
                                     Spacer(minLength: 0)
                                     Image(systemName: selected.contains(user.id) ? "checkmark.circle.fill" : "circle")
-                                        .foregroundStyle(selected.contains(user.id) ? Color.accentColor : Color.secondary)
+                                        .foregroundStyle(selected.contains(user.id) ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
                                 }
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 5)

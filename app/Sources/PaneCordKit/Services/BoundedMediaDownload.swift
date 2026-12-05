@@ -5,6 +5,7 @@ final class BoundedMediaDownload: NSObject, URLSessionDataDelegate, @unchecked S
     enum Result { case data(Data), expired, failed }
     private let lock = NSLock()
     private let limit: Int
+    private let allowsURL: @Sendable (URL) -> Bool
     private var buffer = Data()
     private var continuation: CheckedContinuation<Result, Never>?
     private var task: URLSessionDataTask?
@@ -12,11 +13,15 @@ final class BoundedMediaDownload: NSObject, URLSessionDataDelegate, @unchecked S
     private var finished = false
     private var responseAccepted = false
 
-    init(limit: Int) { self.limit = limit }
+    init(limit: Int, allowsURL: @escaping @Sendable (URL) -> Bool = MediaPipeline.allowed) {
+        self.limit = limit
+        self.allowsURL = allowsURL
+    }
 
-    static func fetch(_ url: URL, limit: Int, configuration: URLSessionConfiguration) async -> Result {
-        guard limit >= 0, MediaPipeline.allowed(url), !Task.isCancelled else { return .failed }
-        let transfer = BoundedMediaDownload(limit: limit)
+    static func fetch(_ url: URL, limit: Int, configuration: URLSessionConfiguration,
+                      allowsURL: @escaping @Sendable (URL) -> Bool = MediaPipeline.allowed) async -> Result {
+        guard limit >= 0, allowsURL(url), !Task.isCancelled else { return .failed }
+        let transfer = BoundedMediaDownload(limit: limit, allowsURL: allowsURL)
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 transfer.start(url, configuration: configuration, continuation: continuation)
@@ -55,7 +60,7 @@ final class BoundedMediaDownload: NSObject, URLSessionDataDelegate, @unchecked S
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        guard let url = request.url, MediaPipeline.allowed(url) else {
+        guard let url = request.url, allowsURL(url) else {
             completionHandler(nil)
             finish(.failed)
             return
@@ -65,7 +70,7 @@ final class BoundedMediaDownload: NSObject, URLSessionDataDelegate, @unchecked S
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
-        guard let http = response as? HTTPURLResponse, let url = http.url, MediaPipeline.allowed(url) else {
+        guard let http = response as? HTTPURLResponse, let url = http.url, allowsURL(url) else {
             completionHandler(.cancel); finish(.failed); return
         }
         if http.statusCode == 403 || http.statusCode == 404 {

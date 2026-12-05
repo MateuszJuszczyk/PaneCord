@@ -1,5 +1,22 @@
 import Foundation
 
+// UniFFI omits these conformances for a record containing a callback handle.
+// Request equality continues to describe the wire request.
+extension HttpRequest: Hashable {
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.method == rhs.method && lhs.url == rhs.url && lhs.headers == rhs.headers
+            && lhs.body == rhs.body && lhs.timeoutMs == rhs.timeoutMs
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(method)
+        hasher.combine(url)
+        hasher.combine(headers)
+        hasher.combine(body)
+        hasher.combine(timeoutMs)
+    }
+}
+
 /// Native transport. HTTP statuses are passed through; retry policy belongs to Rust.
 public final class URLSessionHttpTransport: HttpTransport, @unchecked Sendable {
     private let session: URLSession
@@ -12,11 +29,16 @@ public final class URLSessionHttpTransport: HttpTransport, @unchecked Sendable {
         }
         var native = URLRequest(url: url)
         native.httpMethod = request.method
-        native.httpBody = request.body
         if let timeout = request.timeoutMs { native.timeoutInterval = Double(timeout) / 1000 }
         for header in request.headers { native.addValue(header.value, forHTTPHeaderField: header.name) }
         do {
-            let (data, response) = try await session.data(for: native)
+            let (data, response): (Data, URLResponse)
+            if let progress = request.uploadProgress, let body = request.body {
+                (data, response) = try await session.upload(for: native, from: body, delegate: BodyProgressDelegate(progress))
+            } else {
+                native.httpBody = request.body
+                (data, response) = try await session.data(for: native)
+            }
             guard let response = response as? HTTPURLResponse else {
                 throw TransportError.Network(message: "Expected HTTP response")
             }
@@ -24,6 +46,17 @@ public final class URLSessionHttpTransport: HttpTransport, @unchecked Sendable {
                 HttpHeader(name: String(describing: $0.key), value: String(describing: $0.value))
             }, body: data)
         } catch { throw transportError(error) }
+    }
+}
+
+private final class BodyProgressDelegate: NSObject, URLSessionTaskDelegate {
+    let progress: UploadBodyProgress
+    init(_ progress: UploadBodyProgress) { self.progress = progress }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64,
+                    totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+        guard bytesSent > 0, totalBytesSent >= 0 else { return }
+        progress.report(sent: UInt64(totalBytesSent))
     }
 }
 

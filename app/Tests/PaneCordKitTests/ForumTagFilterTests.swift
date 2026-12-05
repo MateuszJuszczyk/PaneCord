@@ -124,4 +124,39 @@ struct ForumModelTagFilterTests {
         model.clearTags()
         #expect(model.visibleThreads.count == all.count)
     }
+
+    @Test func activePostsUseRecentActivityAndArchivesKeepTheirOrder() async throws {
+        let service = MockDiscordClient()
+        let model = try await forum(service)
+        var first = try await service.createForumPost(parent: model.parent, title: "First", content: "Post", tags: [1], files: [])
+        var second = try await service.createForumPost(parent: model.parent, title: "Second", content: "Post", tags: [1], files: [])
+        var third = try await service.createForumPost(parent: model.parent, title: "Third", content: "Post", tags: [1], files: [])
+        let created = Set([first.id, second.id, third.id])
+        await model.load(.active)
+
+        first.latestMessageID = third.id + 1
+        second.latestMessageID = first.latestMessageID
+        first.threadReplyCount = 0
+        second.threadReplyCount = 4
+        third.appliedTags = []
+        for post in [first, second, third] { model.list.replace(post) }
+        #expect(model.list.threads.map(\.id).filter { created.contains($0) } == [third.id, second.id, first.id])
+        #expect(model.visibleThreads.map(\.id).filter { created.contains($0) } == [second.id, first.id, third.id])
+
+        model.toggleTag(1)
+        #expect(model.visibleThreads.map(\.id).filter { created.contains($0) } == [second.id, first.id])
+        model.clearTags()
+
+        #expect(await model.setTags(first, tags: []))
+        #expect(await model.setTags(second, tags: [1]))
+        #expect(await model.setTags(third, tags: []))
+        #expect(model.visibleThreads.map(\.id).filter { created.contains($0) } == [second.id, first.id, third.id])
+        #expect(model.visibleThreads.filter { created.contains($0.id) }.map(\.threadReplyCount) == [4, 0, nil])
+
+        for post in [first, second, third] {
+            _ = try await service.editThread(post, parent: model.parent.id, guild: model.parent.guildID, name: nil, archived: true)
+        }
+        await model.load(.publicArchive)
+        #expect(model.visibleThreads.map(\.id).filter { created.contains($0) } == [first.id, second.id, third.id])
+    }
 }

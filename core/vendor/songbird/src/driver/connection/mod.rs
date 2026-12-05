@@ -32,10 +32,18 @@ use tokio::{net::UdpSocket, spawn, time::timeout};
 use tracing::{debug, info, instrument};
 use url::Url;
 
+const MAX_BUFFERED_EVENTS: usize = 256;
+
 pub(crate) struct Connection {
     pub(crate) info: ConnectionInfo,
     pub(crate) ssrc: u32,
     pub(crate) ws: Sender<WsMessage>,
+    #[cfg(feature = "receive")]
+    ssrc_tracker: Arc<SsrcTracker>,
+    #[cfg(feature = "panecord-require-dave")]
+    camera: Option<Arc<super::camera::CameraMedia>>,
+    #[cfg(feature = "panecord-require-dave")]
+    sequence: Option<Arc<std::sync::atomic::AtomicI64>>,
 }
 
 impl Connection {
@@ -62,7 +70,20 @@ impl Connection {
         config: &Config,
         idx: usize,
     ) -> Result<Connection> {
-        let url = generate_url(&info.endpoint)?;
+        #[cfg(feature = "panecord-require-dave")]
+        let screen = config
+            .camera
+            .as_ref()
+            .and_then(|camera| camera.screen_mode());
+        #[cfg(feature = "panecord-require-dave")]
+        let version = if config.camera.is_some() {
+            8
+        } else {
+            VOICE_GATEWAY_VERSION
+        };
+        #[cfg(not(feature = "panecord-require-dave"))]
+        let version = VOICE_GATEWAY_VERSION;
+        let url = generate_url(&info.endpoint, version)?;
 
         let mut client = WsStream::connect(url).await?;
         let (ws_msg_tx, ws_msg_rx) = flume::unbounded();
@@ -70,15 +91,40 @@ impl Connection {
         let mut hello = None;
         let mut ready = None;
 
-        client
-            .send_json(&GatewayEvent::from(Identify {
-                server_id: info.guild_id.into(),
-                session_id: info.session_id.clone(),
-                token: info.token.clone(),
-                user_id: info.user_id.into(),
-                max_dave_protocol_version: Some(davey::DAVE_PROTOCOL_VERSION),
-            }))
-            .await?;
+        #[cfg(feature = "panecord-require-dave")]
+        {
+            client.1 = config
+                .camera
+                .as_ref()
+                .map(|_| Arc::new(super::camera::CameraMedia::new(screen)));
+            client.2 = client
+                .1
+                .as_ref()
+                .map(|_| Arc::new(std::sync::atomic::AtomicI64::new(-1)));
+        }
+
+        let identify = GatewayEvent::from(Identify {
+            server_id: info.guild_id.into(),
+            session_id: info.session_id.clone(),
+            token: info.token.clone(),
+            user_id: info.user_id.into(),
+            max_dave_protocol_version: Some(davey::DAVE_PROTOCOL_VERSION),
+        });
+        #[cfg(feature = "panecord-require-dave")]
+        if let Some(camera) = client.camera() {
+            let mut data = serde_json::to_value(&identify).expect("voice identify serializes");
+            data["d"]["video"] = true.into();
+            data["d"]["streams"] = if camera.sends_video() {
+                serde_json::json!([{"type":"video","rid":"100","quality":100}])
+            } else {
+                serde_json::json!([])
+            };
+            client.send_value(&data).await?;
+        } else {
+            client.send_json(&identify).await?;
+        }
+        #[cfg(not(feature = "panecord-require-dave"))]
+        client.send_json(&identify).await?;
 
         loop {
             let Some(value) = client.recv_event().await? else {
@@ -93,6 +139,7 @@ impl Connection {
                     }
                 },
                 GatewayEvent::Hello(h) => {
+                    validate_heartbeat(h.heartbeat_interval)?;
                     hello = Some(h);
                     if ready.is_some() {
                         break;
@@ -103,7 +150,7 @@ impl Connection {
                     // There's no guarantee that will remain the case, so buffer it like all
                     // subsequent steps where we know they *do* send these packets.
                     debug!("Expected ready/hello; got: {:?}", other);
-                    ws_msg_tx.send(WsMessage::Deliver(other))?;
+                    buffer_event(&ws_msg_tx, other)?;
                 },
             }
         }
@@ -112,6 +159,19 @@ impl Connection {
             hello.expect("Hello packet expected in connection initialisation, but not found.");
         let ready =
             ready.expect("Ready packet expected in connection initialisation, but not found.");
+        if ready.ssrc == 0 || ready.port == 0 {
+            return Err(Error::IllegalDiscoveryResponse);
+        }
+
+        #[cfg(feature = "panecord-require-dave")]
+        if let Some(camera) = client.camera() {
+            if screen == Some(true) && camera.status().0.is_none() {
+                return Err(Error::IllegalVideoNegotiation);
+            }
+            if camera.receives_video() {
+                client.send_value(&camera.announcement(false)).await?;
+            }
+        }
 
         let chosen_crypto = CryptoMode::negotiate(&ready.modes, Some(config.crypto_mode))?;
 
@@ -120,7 +180,12 @@ impl Connection {
             config.crypto_mode, chosen_crypto, ready.modes
         );
 
-        let udp = UdpSocket::bind("0.0.0.0:0").await?;
+        let udp = UdpSocket::bind(if ready.ip.is_ipv4() {
+            "0.0.0.0:0"
+        } else {
+            "[::]:0"
+        })
+        .await?;
 
         // Optimisation for non-receive case: set rx buffer size to zero.
         let udp = if cfg!(feature = "receive") {
@@ -138,9 +203,10 @@ impl Connection {
         udp.connect((ready.ip, ready.port)).await?;
 
         // Follow Discord's IP Discovery procedures, in case NAT tunnelling is needed.
-        let mut bytes = [0; IpDiscoveryPacket::const_packet_size()];
+        const DISCOVERY_SIZE: usize = IpDiscoveryPacket::const_packet_size();
+        let mut bytes = [0; DISCOVERY_SIZE + 1];
         {
-            let mut view = MutableIpDiscoveryPacket::new(&mut bytes[..]).expect(
+            let mut view = MutableIpDiscoveryPacket::new(&mut bytes[..DISCOVERY_SIZE]).expect(
                 "Too few bytes in 'bytes' for IPDiscovery packet.\
                     (Blame: IpDiscoveryPacket::const_packet_size()?)",
             );
@@ -149,14 +215,21 @@ impl Connection {
             view.set_ssrc(ready.ssrc);
         }
 
-        udp.send(&bytes).await?;
+        udp.send(&bytes[..DISCOVERY_SIZE]).await?;
 
         let (len, _addr) = udp.recv_from(&mut bytes).await?;
         {
+            if len != DISCOVERY_SIZE {
+                return Err(Error::IllegalDiscoveryResponse);
+            }
             let view =
                 IpDiscoveryPacket::new(&bytes[..len]).ok_or(Error::IllegalDiscoveryResponse)?;
 
-            if view.get_pkt_type() != IpDiscoveryType::Response {
+            if view.get_pkt_type() != IpDiscoveryType::Response
+                || view.get_length() != 70
+                || view.get_ssrc() != ready.ssrc
+                || view.get_port() == 0
+            {
                 return Err(Error::IllegalDiscoveryResponse);
             }
 
@@ -174,16 +247,28 @@ impl Connection {
 
             let address = IpAddr::from_str(address_str).map_err(|_| Error::IllegalIp)?;
 
-            client
-                .send_json(&GatewayEvent::from(SelectProtocol {
-                    protocol: "udp".into(),
-                    data: ProtocolData {
-                        address,
-                        mode: chosen_crypto.to_request_str().into(),
-                        port: view.get_port(),
-                    },
-                }))
-                .await?;
+            let select = GatewayEvent::from(SelectProtocol {
+                protocol: "udp".into(),
+                data: ProtocolData {
+                    address,
+                    mode: chosen_crypto.to_request_str().into(),
+                    port: view.get_port(),
+                },
+            });
+            #[cfg(feature = "panecord-require-dave")]
+            if let Some(camera) = client.camera() {
+                let mut data =
+                    serde_json::to_value(&select).expect("voice protocol selection serializes");
+                data["d"]["codecs"] = serde_json::json!([
+                    {"name":"opus","type":"audio","priority":1000,"payload_type":120},
+                    {"name":"H264","type":"video","priority":1000,"payload_type":101,"rtx_payload_type":102,"encode":camera.sends_video(),"decode":camera.receives_video()}
+                ]);
+                client.send_value(&data).await?;
+            } else {
+                client.send_json(&select).await?;
+            }
+            #[cfg(not(feature = "panecord-require-dave"))]
+            client.send_json(&select).await?;
         }
 
         let (cipher, dave_session, dave_protocol_version) =
@@ -216,6 +301,23 @@ impl Connection {
 
         let ssrc = ready.ssrc;
 
+        let nonce = Arc::new(std::sync::Mutex::new(chosen_crypto.into()));
+        #[cfg(feature = "panecord-require-dave")]
+        let camera = client.camera().cloned();
+        #[cfg(feature = "panecord-require-dave")]
+        let sequence = client.2.clone();
+        #[cfg(feature = "panecord-require-dave")]
+        if let Some(camera) = &camera {
+            camera.install(super::camera::CameraTransport {
+                socket: udp_tx.try_clone()?,
+                cipher: cipher.clone(),
+                nonce: nonce.clone(),
+                dave: dave_session.clone(),
+                version: dave_protocol_version.clone(),
+                ws: ws_msg_tx.downgrade(),
+            });
+        }
+
         let mix_conn = MixerConnection {
             #[cfg(feature = "receive")]
             cipher: cipher.clone(),
@@ -223,7 +325,9 @@ impl Connection {
             cipher,
             dave_session: dave_session.clone(),
             dave_protocol_version: dave_protocol_version.clone(),
-            crypto_state: chosen_crypto.into(),
+            #[cfg(feature = "panecord-require-dave")]
+            screen_publisher: camera.clone().filter(|camera| camera.publishes_screen()),
+            crypto_state: nonce,
             #[cfg(feature = "receive")]
             udp_rx: udp_receiver_msg_tx,
             udp_tx,
@@ -236,6 +340,11 @@ impl Connection {
         interconnect
             .mixer
             .send(MixerMessage::SetConn(mix_conn, ready.ssrc))?;
+
+        #[cfg(feature = "panecord-require-dave")]
+        if let (Some(handle), Some(camera)) = (&config.camera, &camera) {
+            handle.attach(camera.clone());
+        }
 
         #[cfg(feature = "receive")]
         let ssrc_tracker = Arc::new(SsrcTracker::default());
@@ -269,15 +378,23 @@ impl Connection {
             chosen_crypto,
             config.clone(),
             udp_rx,
-            ssrc_tracker,
+            ssrc_tracker.clone(),
             dave_session,
             dave_protocol_version,
+            #[cfg(feature = "panecord-require-dave")]
+            camera.clone(),
         ));
 
         Ok(Connection {
             info,
             ssrc,
             ws: ws_msg_tx,
+            #[cfg(feature = "receive")]
+            ssrc_tracker,
+            #[cfg(feature = "panecord-require-dave")]
+            camera,
+            #[cfg(feature = "panecord-require-dave")]
+            sequence,
         })
     }
 
@@ -292,22 +409,47 @@ impl Connection {
 
     #[instrument(skip(self))]
     pub async fn reconnect_inner(&mut self) -> Result<()> {
-        let url = generate_url(&self.info.endpoint)?;
+        #[cfg(feature = "panecord-require-dave")]
+        if let Some(camera) = &self.camera {
+            camera.pause(true);
+        }
+        #[cfg(feature = "panecord-require-dave")]
+        let version = if self.sequence.is_some() {
+            8
+        } else {
+            VOICE_GATEWAY_VERSION
+        };
+        #[cfg(not(feature = "panecord-require-dave"))]
+        let version = VOICE_GATEWAY_VERSION;
+        let url = generate_url(&self.info.endpoint, version)?;
 
         // Thread may have died, we want to send to prompt a clean exit
         // (if at all possible) and then proceed as normal.
         let mut client = WsStream::connect(url).await?;
-
-        client
-            .send_json(&GatewayEvent::from(Resume {
-                server_id: self.info.guild_id.into(),
-                session_id: self.info.session_id.clone(),
-                token: self.info.token.clone(),
-            }))
-            .await?;
+        #[cfg(feature = "panecord-require-dave")]
+        {
+            client.1 = self.camera.clone();
+            client.2 = self.sequence.clone();
+        }
+        let resume = GatewayEvent::from(Resume {
+            server_id: self.info.guild_id.into(),
+            session_id: self.info.session_id.clone(),
+            token: self.info.token.clone(),
+        });
+        #[cfg(feature = "panecord-require-dave")]
+        if let Some(seq) = &self.sequence {
+            let mut payload = serde_json::to_value(&resume).expect("voice resume serializes");
+            payload["d"]["seq_ack"] = seq.load(std::sync::atomic::Ordering::Acquire).into();
+            client.send_value(&payload).await?;
+        } else {
+            client.send_json(&resume).await?;
+        }
+        #[cfg(not(feature = "panecord-require-dave"))]
+        client.send_json(&resume).await?;
 
         let mut hello = None;
         let mut resumed = None;
+        let mut buffered = Vec::new();
 
         loop {
             let Some(value) = client.recv_event().await? else {
@@ -322,13 +464,18 @@ impl Connection {
                     }
                 },
                 GatewayEvent::Hello(h) => {
+                    validate_heartbeat(h.heartbeat_interval)?;
                     hello = Some(h);
                     if resumed.is_some() {
                         break;
                     }
                 },
                 other => {
-                    self.ws.send(WsMessage::Deliver(other))?;
+                    // Replay can include MLS messages that require a reply on the new socket.
+                    if buffered.len() == MAX_BUFFERED_EVENTS {
+                        return Err(Error::AttemptDiscarded);
+                    }
+                    buffered.push(other);
                 },
             }
         }
@@ -338,7 +485,7 @@ impl Connection {
 
         self.ws
             .send(WsMessage::SetKeepalive(hello.heartbeat_interval))?;
-        self.ws.send(WsMessage::Ws(Box::new(client)))?;
+        self.ws.send(WsMessage::Ws(Box::new(client), buffered))?;
 
         info!("Reconnected to: {}", &self.info.endpoint);
         Ok(())
@@ -347,12 +494,37 @@ impl Connection {
 
 impl Drop for Connection {
     fn drop(&mut self) {
+        #[cfg(feature = "receive")]
+        self.ssrc_tracker.close();
+        #[cfg(feature = "panecord-require-dave")]
+        if let Some(camera) = &self.camera {
+            camera.close();
+        }
         info!("Disconnected");
     }
 }
 
-fn generate_url(endpoint: &str) -> Result<Url> {
-    Url::parse(&format!("wss://{endpoint}/?v={VOICE_GATEWAY_VERSION}")).or(Err(Error::EndpointUrl))
+fn generate_url(endpoint: &str, version: u8) -> Result<Url> {
+    Url::parse(&format!("wss://{endpoint}/?v={version}")).or(Err(Error::EndpointUrl))
+}
+
+fn validate_heartbeat(milliseconds: f64) -> Result<()> {
+    if (100.0..=120_000.0).contains(&milliseconds) {
+        Ok(())
+    } else {
+        Err(Error::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "Invalid voice heartbeat interval",
+        )))
+    }
+}
+
+fn buffer_event(tx: &Sender<WsMessage>, event: GatewayEvent) -> Result<()> {
+    if tx.len() >= MAX_BUFFERED_EVENTS {
+        return Err(Error::AttemptDiscarded);
+    }
+    tx.send(WsMessage::Deliver(event))?;
+    Ok(())
 }
 
 #[inline]
@@ -369,6 +541,13 @@ async fn init_cipher(
 
         match value {
             GatewayEvent::SessionDescription(desc) => {
+                #[cfg(feature = "panecord-require-dave")]
+                if client
+                    .camera()
+                    .is_some_and(|camera| !camera.supported_session())
+                {
+                    return Err(Error::IllegalVideoNegotiation);
+                }
                 if desc.mode != mode.to_request_str() {
                     return Err(Error::CryptoModeInvalid);
                 }
@@ -411,7 +590,7 @@ async fn init_cipher(
             other => {
                 // Discord can and will send user-specific payload packets during this time
                 // which are needed to map SSRCs to `UserId`s.
-                tx.send(WsMessage::Deliver(other))?;
+                buffer_event(tx, other)?;
             },
         }
     }

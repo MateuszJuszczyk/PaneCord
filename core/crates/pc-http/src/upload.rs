@@ -88,9 +88,7 @@ fn validate_upload_url(value: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// Read the staging answer. Discord returns one entry per requested file, in the same order,
-/// and an entry that cannot be used rejects the whole batch: a partial upload would leave the
-/// message naming a file that was never stored.
+/// Correlate staging slots with the submitted file IDs before uploading any bytes.
 fn staged_attachments(
     body: &serde_json::Value,
     expected: usize,
@@ -103,7 +101,7 @@ fn staged_attachments(
         return Err(Error::InvalidResponse);
     }
     let mut staged = Vec::with_capacity(expected);
-    for (index, entry) in entries.iter().enumerate() {
+    for entry in entries {
         let upload_url = entry
             .get("upload_url")
             .and_then(|value| value.as_str())
@@ -118,7 +116,8 @@ fn staged_attachments(
         let id = match entry.get("id") {
             Some(serde_json::Value::String(text)) => text.parse::<u32>().ok(),
             Some(value) => value.as_u64().and_then(|value| u32::try_from(value).ok()),
-            None => Some(index as u32),
+            None if expected == 1 => Some(0),
+            None => None,
         }
         .ok_or(Error::InvalidResponse)?;
         staged.push(StagedAttachment {
@@ -127,10 +126,50 @@ fn staged_attachments(
             upload_filename: upload_filename.to_owned(),
         });
     }
+    staged.sort_unstable_by_key(|slot| slot.id);
+    if staged
+        .iter()
+        .enumerate()
+        .any(|(index, slot)| slot.id as usize != index)
+    {
+        return Err(Error::InvalidResponse);
+    }
     Ok(staged)
 }
 
+/// Transport attempt, cumulative body bytes written, and encoded body length.
+pub type UploadObserver = std::sync::Arc<dyn Fn(u32, u64, u64) + Send + Sync>;
+
 impl HttpClient {
+    pub(crate) async fn send_upload_request(
+        &self,
+        request: HttpRequest,
+        attempt: u32,
+        observer: Option<&UploadObserver>,
+    ) -> Result<pc_transport::HttpResponse, Error> {
+        let response = if let Some(observer) = observer {
+            let observer = observer.clone();
+            let total = request.body.as_ref().map_or(0, |body| body.len() as u64);
+            // A rate-limit replay starts a fresh body, even if the previous one was fully written.
+            if attempt > 0 {
+                observer(attempt, 0, total);
+            }
+            self.transport
+                .send_upload(
+                    request,
+                    std::sync::Arc::new(move |sent| {
+                        if sent <= total {
+                            observer(attempt, sent, total);
+                        }
+                    }),
+                )
+                .await
+        } else {
+            self.transport.send(request).await
+        };
+        response.map_err(|_| Error::Transport)
+    }
+
     /// Ask Discord where to put each file. Nothing is uploaded yet; the answer names one
     /// storage address per file.
     pub async fn stage_attachments(
@@ -174,21 +213,30 @@ impl HttpClient {
 
     /// PUT one file's bytes to the address the staging answer named. The storage host takes no
     /// authorization header, so this bypasses the authenticated request path.
-    pub async fn upload_staged(
+    pub async fn upload_staged<'a>(
         &self,
         staged: &StagedAttachment,
-        bytes: &[u8],
+        bytes: impl Into<std::borrow::Cow<'a, [u8]>>,
+    ) -> Result<(), Error> {
+        self.upload_staged_with_progress(staged, bytes, None).await
+    }
+    pub async fn upload_staged_with_progress<'a>(
+        &self,
+        staged: &StagedAttachment,
+        bytes: impl Into<std::borrow::Cow<'a, [u8]>>,
+        progress: Option<UploadObserver>,
     ) -> Result<(), Error> {
         validate_upload_url(&staged.upload_url)?;
+        let bytes = bytes.into();
         if bytes.len() > MAX_STAGED_BYTES {
             return Err(Error::AttachmentTooLarge);
         }
-        if *self.cancelled.borrow() {
+        let mut cancelled = self.cancelled.subscribe();
+        if *cancelled.borrow() {
             return Err(Error::Cancelled);
         }
-        let response = self
-            .transport
-            .send(HttpRequest {
+        let transfer = self.send_upload_request(
+            HttpRequest {
                 method: "PUT".into(),
                 url: staged.upload_url.clone(),
                 headers: vec![
@@ -201,11 +249,17 @@ impl HttpClient {
                         value: bytes.len().to_string(),
                     },
                 ],
-                body: Some(bytes.to_vec()),
+                body: Some(bytes.into_owned()),
                 timeout_ms: Some(UPLOAD_TIMEOUT_MS),
-            })
-            .await
-            .map_err(|_| Error::Transport)?;
+            },
+            0,
+            progress.as_ref(),
+        );
+        let response = tokio::select! {
+            biased;
+            _ = cancelled.wait_for(|cancelled| *cancelled) => return Err(Error::Cancelled),
+            result = transfer => result?,
+        };
         if !(200..300).contains(&response.status) {
             return Err(Error::UploadRejected);
         }
@@ -315,6 +369,23 @@ mod tests {
         );
     }
 
+    #[test]
+    fn reversed_slots_are_matched_to_files_and_ambiguous_ids_fail() {
+        let slot = |id: u32| {
+            json!({"id": id, "upload_filename": format!("{id}/file"),
+            "upload_url": format!("https://{UPLOAD_HOST}/{id}")})
+        };
+        let slots = staged_attachments(&json!({"attachments": [slot(1), slot(0)]}), 2).unwrap();
+        assert_eq!(slots[0].upload_filename, "0/file");
+        assert_eq!(slots[1].upload_filename, "1/file");
+        for bad in [vec![slot(0), slot(0)], vec![slot(0), slot(2)]] {
+            assert!(matches!(
+                staged_attachments(&json!({"attachments": bad}), 2),
+                Err(Error::InvalidResponse)
+            ));
+        }
+    }
+
     #[tokio::test]
     async fn staging_rejects_a_short_or_foreign_answer() {
         for answer in [
@@ -394,11 +465,17 @@ mod tests {
                 .into(),
             upload_filename: "0/a.png".into(),
         };
-        client.upload_staged(&staged, b"bytes").await.unwrap();
+        let bytes = b"bytes".to_vec();
+        let allocation = bytes.as_ptr() as usize;
+        client.upload_staged(&staged, bytes).await.unwrap();
         let requests = fake.requests.lock().unwrap();
         assert_eq!(requests[0].1.method, "PUT");
         assert_eq!(requests[0].1.url, staged.upload_url);
         assert_eq!(requests[0].1.body.as_deref(), Some(&b"bytes"[..]));
+        assert_eq!(
+            requests[0].1.body.as_ref().unwrap().as_ptr() as usize,
+            allocation
+        );
         assert!(
             requests[0]
                 .1

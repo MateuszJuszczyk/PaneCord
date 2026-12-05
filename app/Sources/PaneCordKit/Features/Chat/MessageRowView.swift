@@ -15,8 +15,9 @@ struct RowContext: Equatable {
     var displayNames: [Snowflake: String]
     /// The account's message-display choices, applied to the body.
     var display = MessageDisplayPreferences()
-    /// Whether the account asked for developer mode, which reveals the copy-id entry.
+    /// Whether the account enables Copy ID actions in the row and its author profile.
     var developerMode = false
+    var scope: SidebarScope?
 
     /// Only these fields change row height.
     var layoutKey: RowLayoutKey { RowLayoutKey(density: density, display: display) }
@@ -41,7 +42,9 @@ struct RowContext: Equatable {
 
 @MainActor @Observable
 final class RowActions {
+    var gifFavorites: AccountGIFFavoriteStore?
     let spoilers = SpoilerRevealState()
+    var chooseReaction: ((Message) -> Void)?
     var react: ((Message, Reaction) -> Void)?
     var reactionPending: (Message, Reaction) -> Bool = { _, _ in false }
     /// One page of the users behind a reaction, read from `after`. Nil hides the "Who
@@ -128,7 +131,7 @@ enum MessageAnnouncement {
         let mentions = MessageContentRenderer.mentionTable(message)
         let key = BodyKey(content: message.content, emoji: message.customEmoji, mentions: mentions)
         if let hit = bodyCache[key] { return hit }
-        let rich = MessageContentRenderer.rich(message.content, mentions, message.customEmoji, .system).presentation(revealed: [])
+        let rich = MessageContentRenderer.rich(message.content, mentions, message.customEmoji, .monochrome).presentation(revealed: [])
         var text = ""
         for (index, part) in rich.parts.enumerated() {
             text += String(part.characters)
@@ -199,8 +202,8 @@ struct MessageRowView: View {
             switch item {
             case .day(let date): DaySeparator(date: date)
             case .message(let message, let groupStart):
-                if let text = message.systemText {
-                    SystemMessageRow(message: message, text: text, context: context)
+                if message.systemText != nil {
+                    SystemMessageRow(message: message, context: context, actions: actions)
                 } else {
                     // A caller that parses the payload itself wins; otherwise the rows come
                     // from the component tree the core already projected.
@@ -246,6 +249,7 @@ private struct MessageRow: View {
     var actions: RowActions?
     var components: MessageComponents
     var selectOptions: MessageSelectOptions = .none
+    @State private var mentionedUser: MentionProfileTarget?
     @State private var hovering = false
 
     private var metrics: DensityMetrics { DensityMetrics(context.density) }
@@ -265,6 +269,14 @@ private struct MessageRow: View {
                     if groupStart { header.accessibilityHidden(true) }
                     MessageBody(message: message, context: context, actions: actions, components: components,
                                 selectOptions: selectOptions)
+                        .environment(\.openMentionProfile, { id in
+                            if actions?.loadProfile != nil { mentionedUser = MentionProfileTarget(id: id) }
+                        })
+                        .popover(item: $mentionedUser) { target in
+                            if let actions {
+                                MentionProfilePopover(id: target.id, actions: actions, developerMode: context.developerMode)
+                            }
+                        }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -285,9 +297,22 @@ private struct MessageRow: View {
         .onHover { hovering = $0 }
         .contextMenu {
             if message.delivery == .sent {
+                if let account = context.meID, let favorite = FavoriteGIF(messageContent: message.content, embeds: message.embeds) {
+                    MessageGIFFavoriteButton(favorite, account: account, store: actions?.gifFavorites)
+                }
+                if let url = message.permalink(in: context.scope) {
+                    Button(LocalizedString.string("chat.row.copyMessageLink"), systemImage: "link") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(url.absoluteString, forType: .string)
+                    }
+                }
                 Menu(LocalizedString.string("chat.row.react")) {
                     ForEach(["👍", "❤️", "😂", "🎉", "😮"], id: \.self) { emoji in
                         Button(emoji) { actions?.react?(message, Reaction(emoji: emoji, count: 0, me: false)) }
+                    }
+                    if let choose = actions?.chooseReaction {
+                        Divider()
+                        Button(LocalizedString.string("chat.row.moreReactions")) { choose(message) }
                     }
                 }.disabled(actions?.react == nil)
                 Button(LocalizedString.string("chat.row.createThread"), systemImage: "number.square") { actions?.createThread?(message) }
@@ -310,7 +335,7 @@ private struct MessageRow: View {
                 }
             }
             if message.author.id == context.meID {
-                if message.delivery == .sent && !message.content.isEmpty {
+                if message.isEditable(by: context.meID) {
                     Button(LocalizedString.string("chat.row.edit"), systemImage: "pencil") { actions?.edit(message) }
                     .disabled(actions == nil)
                     .help(actions == nil ? LocalizedString.string("chat.common.notAvailableInThisView") : "")
@@ -344,7 +369,8 @@ private struct MessageRow: View {
 
     @ViewBuilder private var gutter: some View {
         if groupStart {
-            UserProfileButton(user: message.author, size: metrics.avatar,
+            UserProfileButton(user: message.author, size: metrics.avatar, developerMode: context.developerMode,
+                              animatesDecoration: context.display.playsGIFs,
                               liveUser: actions?.liveAuthor.map { live in { live(message.author.id) } },
                               loadProfile: actions?.loadProfile.map { load in { await load(message.author.id) } },
                               note: actions?.note?(message.author.id),
@@ -373,7 +399,11 @@ private struct MessageRow: View {
             name
                 .padding(.horizontal, 6)
                 .padding(.vertical, 1)
-                .background { NameplateBackdrop(nameplate: nameplate, cornerRadius: 4) }
+                .frame(minWidth: 100, alignment: .leading)
+                .background {
+                    NameplateBackdrop(nameplate: nameplate, cornerRadius: 4,
+                                      isHovered: hovering, animates: context.display.playsGIFs)
+                }
         } else {
             name
         }
@@ -383,9 +413,11 @@ private struct MessageRow: View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             authorName
             if message.author.isBot {
-                Text(LocalizedString.string("chat.row.botBadge")).font(.system(size: 9.5, weight: .bold)).foregroundStyle(.white)
+                Text(LocalizedString.string("chat.row.botBadge"))
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundStyle(context.accent.contrastingForeground)
                     .padding(.horizontal, 4).padding(.vertical, 1)
-                    .background(RoundedRectangle(cornerRadius: 4).fill(context.accent.color))
+                    .background(RoundedRectangle(cornerRadius: 4).fill(context.accent == .monochrome ? Color.primary.opacity(0.16) : context.accent.color))
             }
             Text(timestampLabel)
                 .font(.system(size: 11.5))
@@ -467,7 +499,7 @@ private struct MessageBody: View {
         let accent = context.accent
         VStack(alignment: .leading, spacing: 6) {
             if message.usesComponentsV2 {
-                ComponentsView(message: message, accent: accent)
+                ComponentsView(message: message, accent: accent, options: selectOptions, send: actions?.componentInteraction)
             } else {
                 if message.tts && !message.hideContent && !message.content.isEmpty {
                     Text(LocalizedString.string("chat.row.tts"))
@@ -492,7 +524,22 @@ private struct MessageBody: View {
                     }
                 }
                 if !message.pendingUploadNames.isEmpty {
-                    if message.delivery == .sending { ProgressView(LocalizedString.string("chat.row.uploadingAttachments")).controlSize(.small) }
+                    if message.delivery == .sending {
+                        if let counts = message.uploadProgress?.counts, counts.total > 0 {
+                            let detail = LocalizedString.string("chat.row.uploadBytes", counts.sent.formatted(), counts.total.formatted())
+                            ProgressView(value: Double(counts.sent), total: Double(counts.total)) {
+                                HStack {
+                                    Text(LocalizedString.string("chat.row.uploadingAttachments"))
+                                    Text(detail).monospacedDigit().foregroundStyle(.secondary)
+                                }
+                            }
+                            .controlSize(.small)
+                            .accessibilityLabel(LocalizedString.string("chat.row.uploadingAttachments"))
+                            .accessibilityValue(detail)
+                        } else {
+                            ProgressView(LocalizedString.string("chat.row.uploadingAttachments")).controlSize(.small)
+                        }
+                    }
                     ForEach(Array(message.pendingUploadNames.enumerated()), id: \.offset) { _, name in
                         Label(name, systemImage: "doc").font(.callout).foregroundStyle(.secondary)
                     }
@@ -538,7 +585,7 @@ private struct MessageBody: View {
         MarkdownBlocks(blocks: MessageContentRenderer.blocks(message.content, mentions: mentions, emoji: message.customEmoji, accent: accent),
                        lineSpacing: DensityMetrics(context.density).lineSpacing, suffix: editedSuffix, dimmed: message.delivery == .sending)
             .tint(accent.color)
-            .accessibilityHidden(true)
+            .accessibilityHidden(!message.content.contains("<@"))
     }
 }
 
@@ -566,25 +613,40 @@ private struct JumboEmoji: View {
 /// Join, pin, boost and similar system messages: icon, templated text and time.
 private struct SystemMessageRow: View {
     var message: Message
-    var text: String
     var context: RowContext
+    var actions: RowActions?
+    @State private var member: MentionProfileTarget?
     private var metrics: DensityMetrics { DensityMetrics(context.density) }
 
     var body: some View {
+        let notice = Text(SystemMessageNotice.text(message, names: context.displayNames, links: actions?.loadProfile != nil))
+            .font(.system(size: 14)).foregroundStyle(.secondary)
+        let time = Text(message.timestamp.formatted(date: .omitted, time: .shortened))
+            .font(.system(size: 11)).foregroundStyle(.tertiary)
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Image(systemName: symbol)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(tint)
                 .frame(width: metrics.avatar)
-            Text(text).font(.system(size: 14)).foregroundStyle(.secondary)
-                + Text("  " + message.timestamp.formatted(date: .omitted, time: .shortened)).font(.system(size: 11)).foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
+            Text("\(notice)  \(time)")
+                .environment(\.openURL, OpenURLAction { url in
+                    for id in [message.author.id, message.systemRecipient?.id].compactMap({ $0 })
+                        where url == SystemMessageNotice.profileURL(id) && actions?.loadProfile != nil {
+                        member = MentionProfileTarget(id: id)
+                        return .handled
+                    }
+                    return .discarded
+                })
+                .popover(item: $member) { target in
+                    if let actions { MentionProfilePopover(id: target.id, actions: actions, developerMode: context.developerMode) }
+                }
         }
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.leading, LayoutMetrics.columnInset)
         .padding(.trailing, 24)
         .padding(.vertical, metrics.rowVertical + 4)
-        .accessibilityElement(children: .combine)
     }
     private var symbol: String {
         switch message.kind {

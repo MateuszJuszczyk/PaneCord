@@ -75,6 +75,38 @@ import Testing
         #expect(left == [0, 0])
         #expect(right == [0, 0])
     }
+
+    @Test func screenPlaybackMixesWithCallAndClearsIndependently() {
+        let playback = VoicePlayback()
+        var left = [Float](repeating: 0, count: 2)
+        var right = [Float](repeating: 0, count: 2)
+
+        func render() {
+            left.withUnsafeMutableBufferPointer { l in
+                right.withUnsafeMutableBufferPointer { r in
+                    playback.read(left: l.baseAddress!, right: r.baseAddress!, frames: l.count)
+                }
+            }
+        }
+
+        playback.call.append([30_000, -30_000, 1_024, -2_048, 4_096, -8_192])
+        playback.screen.append([20_000, -20_000, 4_096, 8_192, 16_384, 16_384])
+        render()
+        #expect(left == [1, 0.15625])
+        #expect(right == [-1, 0.1875])
+
+        playback.screen.clear()
+        render()
+        #expect(left == [0.125, 0])
+        #expect(right == [-0.25, 0])
+
+        playback.call.append([4_096, 8_192])
+        playback.screen.append([8_192, 4_096])
+        playback.clear()
+        render()
+        #expect(left == [0, 0])
+        #expect(right == [0, 0])
+    }
 }
 
 private final class CapturedVoiceFrames: @unchecked Sendable {

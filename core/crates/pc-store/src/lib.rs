@@ -53,6 +53,8 @@ pub struct Notification {
     pub author_name: String,
     pub content: String,
     pub mentions_me: bool,
+    /// Whether the account’s guild and channel settings permit a desktop alert.
+    pub desktop_eligible: bool,
     pub is_dm: bool,
 }
 
@@ -71,6 +73,22 @@ pub struct VoiceChannelEffect {
     /// The soundboard sound the burst carried, if any.
     pub sound_id: Option<u64>,
     pub sound_volume: Option<f64>,
+}
+
+/// Activity for a post in the selected forum. Optional metadata comes from the dispatch.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ForumPostActivity {
+    pub guild: u64,
+    pub forum: u64,
+    pub thread: u64,
+    pub latest_message: Option<u64>,
+    pub reply_count: Option<u64>,
+    pub pinned: Option<bool>,
+    pub archived: Option<bool>,
+    pub removed: bool,
+    pub visible: Option<bool>,
+    pub may_insert: bool,
+    pub needs_refresh: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -146,6 +164,9 @@ pub enum Change {
         reason: String,
     },
     AuthInvalid,
+    ForumPostActivity {
+        activity: ForumPostActivity,
+    },
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChangeBatch {
@@ -258,6 +279,8 @@ impl ChangeHub {
             }
             // A burst is drawn once, so two bursts are two changes and never merge.
             Change::VoiceChannelEffect { .. } => s.pending.push(change),
+            // Deliver post activity in dispatch order, including removals.
+            Change::ForumPostActivity { .. } => s.pending.push(change),
             Change::ChannelListInvalidated { .. }
             | Change::ChannelsChanged { .. }
             | Change::MembersChanged { .. }
@@ -842,6 +865,7 @@ mod typing_state_tests {
                     author_name: "two".into(),
                     content: "hi".into(),
                     mentions_me: true,
+                    desktop_eligible: true,
                     is_dm: true,
                 },
             });

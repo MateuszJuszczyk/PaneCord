@@ -13,8 +13,8 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     public var failCommands = false
     /// When true, `sendComponentInteraction` throws.
     public var failComponentInteractions = false
-    /// When true, `detectableApplications` throws.
-    public var failDetectableApplications = false
+    /// When true, `embeddedApplications` throws.
+    public var failEmbeddedApplications = false
     /// When true, `saveBadgeSettings` throws.
     public var failBadgeSettings = false
     /// Catalog artwork per profile effect SKU. A SKU with no entry has no effect.
@@ -144,7 +144,7 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     public func setFailSends(_ value: Bool) { failSends = value }
     public func setFailCommands(_ value: Bool) { failCommands = value }
     public func setFailComponentInteractions(_ value: Bool) { failComponentInteractions = value }
-    public func setFailDetectableApplications(_ value: Bool) { failDetectableApplications = value }
+    public func setFailEmbeddedApplications(_ value: Bool) { failEmbeddedApplications = value }
     public func setFailBadgeSettings(_ value: Bool) { failBadgeSettings = value }
     public func setLatency(_ value: Duration) { latency = value }
     /// Seeds the catalog artwork for one effect SKU.
@@ -180,6 +180,7 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         }
         if let presenceOverride { user.status = presenceOverride }
         if let customStatusOverride {
+            user.customStatusText = customStatusOverride.isEmpty ? nil : customStatusOverride
             user.activities = customStatusOverride.isEmpty ? [] : [customStatusOverride]
         }
         return user
@@ -403,12 +404,13 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
                 : []
             return Channel(id: id, guildID: guild, name: threadNames[id] ?? name, kind: .text, parentID: parent, position: 0,
                            threadKind: kind, threadArchived: threadArchives[id] ?? archived,
-                           appliedTags: threadTags[id] ?? tags)
+                           appliedTags: tags)
         }
         return (baseline + createdThreads.values.filter { $0.guildID == guild && $0.parentID == parent }.sorted { $0.id < $1.id }).map { channel in
             var channel = channel
             channel.name = threadNames[channel.id] ?? channel.name
             channel.threadArchived = threadArchives[channel.id] ?? channel.threadArchived
+            channel.appliedTags = threadTags[channel.id] ?? channel.appliedTags
             // The seeded private thread is one the account is already in; everything else
             // follows whatever the join and leave calls recorded.
             channel.isThreadMember = threadMemberships[channel.id] ?? (channel.threadKind == .private)
@@ -435,6 +437,18 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     public func activeThreads(guild: Snowflake, parent: Snowflake) async throws -> [Channel] {
         try await delay()
         return mockThreads(guild: guild, parent: parent).filter { $0.threadArchived == false }
+    }
+    public func activeForumPosts(guild: Snowflake, parent: Snowflake, offset: UInt32) async throws -> ActiveForumPostPage {
+        guard world.channels[guild]?.contains(where: { $0.id == parent && $0.kind == .forum }) == true else {
+            throw DiscordServiceError.unknownChannel
+        }
+        let posts = try await activeThreads(guild: guild, parent: parent)
+            .filter { $0.threadKind == .public }
+            .sorted { (max($0.id, $0.latestMessageID ?? $0.id), $0.id) > (max($1.id, $1.latestMessageID ?? $1.id), $1.id) }
+            .prefix(200)
+        let first = min(Int(offset), posts.count)
+        let end = min(first + 25, posts.count)
+        return ActiveForumPostPage(threads: Array(posts[first..<end]), nextOffset: end < posts.count ? UInt32(end) : nil)
     }
 
     public func forumDetails(guild: UInt64, channel: UInt64) async throws -> ForumDetails {
@@ -770,6 +784,14 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         return (world.dms + groupDMs)
             .filter { !leftDMs.contains($0.id) }
             .map { dmOverrides[$0.id] ?? $0 }
+    }
+
+    public func acceptMessageRequest(channel: Snowflake) async throws {
+        guard var request = try await privateChannels().first(where: { $0.id == channel && $0.isMessageRequest }) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        request.isMessageRequest = false
+        dmOverrides[channel] = request
     }
 
     /// Live direct-message calls, keyed by channel. A test seeds one to reach the banner.
@@ -1161,13 +1183,13 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
             let owned = [
                 UserBadge(badgeID: 1, name: LocalizedString.string("mock.badges.staff"),
                           description: LocalizedString.string("mock.badges.staffDetail"),
-                          owned: true, iconURL: nil, rarity: .legendary),
+                          owned: true, iconURL: nil, rarity: .mythic),
                 UserBadge(badgeID: 2, name: LocalizedString.string("mock.badges.beta"),
                           owned: true, isEarnable: true, currentTier: "gold", nextTier: "diamond"),
             ]
             // The catalog reflects the settings written in this session, in their order.
             let order = badgeSettings.displayOrder(owned: owned.map(\.badgeID))
-            return order.compactMap { id in
+            return (order + badgeSettings.hidden).compactMap { id in
                 owned.first { $0.badgeID == id }.map { badge in
                     var badge = badge
                     badge.hidden = badgeSettings.isHidden(id)
@@ -1195,6 +1217,10 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         try await delay()
         guard channel != 0 else { throw DiscordServiceError.unknownChannel }
         rings.removeAll { $0.channel == channel }
+    }
+
+    public func editableBadges() async throws -> [UserBadge] {
+        try await userBadges(user: nil).filter(\.owned)
     }
 
     /// Badge settings are session state: a write replaces them and the next read returns it.
@@ -2296,30 +2322,30 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
 
     /// The applications the mock offers as activities. Two have icons and one does not,
     /// so the row's fallback is reachable.
-    static let mockDetectableApplications: [DetectableApplication] = [
-        DetectableApplication(id: 0x0C00_0000_0000_0200, name: "Watch Together",
+    static let mockEmbeddedApplications: [EmbeddedApplication] = [
+        EmbeddedApplication(id: 0x0C00_0000_0000_0200, name: "Watch Together",
                               icon: "a_1f3a2b4c5d6e7f8091a2b3c4d5e6f708",
                               description: "Watch videos with friends in a voice channel.",
                               summary: "Watch videos together"),
-        DetectableApplication(id: 0x0C00_0000_0000_0201, name: "Sketch Heads",
+        EmbeddedApplication(id: 0x0C00_0000_0000_0201, name: "Sketch Heads",
                               icon: "b_2e4f6a8c0d1e3f5a7b9c1d3e5f7a9b0c",
                               description: "Draw and guess with the channel.",
                               summary: "Draw and guess"),
-        DetectableApplication(id: 0x0C00_0000_0000_0202, name: "Chess in the Park",
+        EmbeddedApplication(id: 0x0C00_0000_0000_0202, name: "Chess in the Park",
                               description: "Play chess in the channel.",
                               summary: ""),
     ]
 
-    public func detectableApplications() async throws -> [DetectableApplication] {
+    public func embeddedApplications(guild: Snowflake?) async throws -> [EmbeddedApplication] {
         try await delay()
-        guard !failDetectableApplications else { throw DiscordServiceError.sendFailed("activities unavailable") }
-        return Self.mockDetectableApplications
+        guard !failEmbeddedApplications else { throw DiscordServiceError.sendFailed("activities unavailable") }
+        return Self.mockEmbeddedApplications
     }
 
     public func createActivityInvite(channel: Snowflake, application: Snowflake, maxAge: Int, maxUses: Int) async throws -> ActivityInvite {
         try await delay()
         guard channel != 0, application != 0 else { throw DiscordServiceError.unknownChannel }
-        guard Self.mockDetectableApplications.contains(where: { $0.id == application }) else {
+        guard Self.mockEmbeddedApplications.contains(where: { $0.id == application }) else {
             throw DiscordServiceError.sendFailed("unknown activity")
         }
         guard ActivityInviteLimits.rejection(maxAge: maxAge, maxUses: maxUses) == nil else {
@@ -3366,7 +3392,8 @@ extension MockDiscordClient {
 
             var dms: [PrivateChannel] = []
             for (index, userIndex) in [0, 3, 6, 11, 17].enumerated() {
-                let dm = PrivateChannel(id: id(), recipients: [users[userIndex]], hasUnread: index < 2, mentionCount: index == 0 ? 2 : 0)
+                let dm = PrivateChannel(id: id(), recipients: [users[userIndex]], hasUnread: index < 2,
+                                        mentionCount: index == 0 ? 2 : 0, isMessageRequest: userIndex == 17)
                 dms.append(dm); messageable.insert(dm.id); participants[dm.id] = [me, users[userIndex]]
             }
             // The last seeded DM is an incoming request, so the split between accepted

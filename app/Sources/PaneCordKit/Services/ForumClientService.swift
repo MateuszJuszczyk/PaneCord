@@ -176,8 +176,33 @@ public struct ForumDetails: Sendable, Equatable {
         selected.allSatisfy { id in tags.contains { $0.id == id && !$0.moderated } }
     }
 }
+struct ForumActivity: Sendable {
+    let guildID: Snowflake
+    let forumID: Snowflake
+    let threadID: Snowflake
+    var latestMessageID: Snowflake?
+    var replyCount: UInt64?
+    var pinned: Bool?
+    var archived: Bool?
+    var removed = false
+    var visible: Bool?
+    var mayInsert = false
+    var needsRefresh = false
+}
+
+public struct ForumPostMetadata: Sendable {
+    public let channel: Channel
+    public let pinned: Bool?
+
+    public init(channel: Channel, pinned: Bool?) {
+        self.channel = channel
+        self.pinned = pinned
+    }
+}
+
 public protocol ForumClientService: Sendable {
     func forumDetails(guild: UInt64, channel: UInt64) async throws -> ForumDetails
+    func forumPost(guild: Snowflake, parent: Snowflake, thread: Snowflake) async throws -> ForumPostMetadata
     func createForumPost(parent: Channel, title: String, content: String, tags: Set<UInt64>) async throws -> Channel
     func createForumPost(parent: Channel, title: String, content: String, tags: Set<UInt64>,
                          files: [MessageUpload]) async throws -> Channel
@@ -187,6 +212,9 @@ public protocol ForumClientService: Sendable {
     func setForumTags(guild: UInt64, channel: UInt64, tags: [ForumTagDraft]) async throws -> [ForumTag]
 }
 extension ForumClientService {
+    public func forumPost(guild: Snowflake, parent: Snowflake, thread: Snowflake) async throws -> ForumPostMetadata {
+        throw MessageSearchError.notImplemented
+    }
     public func createForumPost(parent: Channel, title: String, content: String, tags: Set<UInt64>,
                                 files: [MessageUpload]) async throws -> Channel {
         guard files.isEmpty else { throw MessageSearchError.notImplemented }
@@ -206,11 +234,14 @@ extension CoreDiscordClient: ForumClientService {
                             tags: d.tags.map { ForumTag(id: $0.id, name: $0.name, moderated: $0.moderated,
                                              emojiID: $0.emojiId, emojiName: $0.emojiName) })
     }
+    public func forumPost(guild: Snowflake, parent: Snowflake, thread: Snowflake) async throws -> ForumPostMetadata {
+        let post = try await client.forumPost(guild: guild, parent: parent, thread: thread)
+        return ForumPostMetadata(channel: Self.listedThread(post.channel, guild: guild), pinned: post.pinned)
+    }
     public func createForumPost(parent: Channel, title: String, content: String, tags: Set<UInt64>) async throws -> Channel {
         guard parent.kind == .forum, parent.threadKind == nil else { throw DiscordServiceError.unknownChannel }
         let c = try await client.createForumPost(guild: parent.guildID, channel: parent.id, name: title, content: content, tags: tags.sorted())
-        return Channel(id: c.id, guildID: parent.guildID, name: c.name, kind: .text, parentID: parent.id, position: Int(c.position),
-                       topic: c.topic, threadKind: .public, threadArchived: c.threadArchived)
+        return Self.forumPost(c, guild: parent.guildID, parent: parent.id)
     }
     public func createForumPost(parent: Channel, title: String, content: String, tags: Set<UInt64>,
                                 files: [MessageUpload]) async throws -> Channel {
@@ -221,16 +252,20 @@ extension CoreDiscordClient: ForumClientService {
         let c = try await client.createForumPostWithAttachments(
             guild: parent.guildID, channel: parent.id, name: title, content: content,
             tags: tags.sorted(), files: uploads)
-        return Channel(id: c.id, guildID: parent.guildID, name: c.name, kind: .text, parentID: parent.id,
-                       position: Int(c.position), topic: c.topic, threadKind: .public,
-                       threadArchived: c.threadArchived, appliedTags: c.appliedTags)
+        return Self.forumPost(c, guild: parent.guildID, parent: parent.id)
     }
     public func setForumPostTags(_ post: Channel, guild: UInt64, tags: Set<UInt64>) async throws -> Channel {
         guard post.id != 0, post.threadKind == .public, tags.count <= 5 else { throw DiscordServiceError.unknownChannel }
         let c = try await client.setForumPostTags(guild: guild, channel: post.id, tags: tags.sorted())
-        return Channel(id: c.id, guildID: guild, name: c.name, kind: .text, parentID: c.parentId ?? post.parentID,
-                       position: Int(c.position), topic: c.topic, threadKind: .public,
-                       threadArchived: c.threadArchived, appliedTags: c.appliedTags)
+        return Self.forumPost(c, guild: guild, parent: c.parentId ?? post.parentID)
+    }
+    private nonisolated static func forumPost(_ c: AccountChannel, guild: UInt64, parent: UInt64?) -> Channel {
+        var post = Channel(id: c.id, guildID: guild, name: c.name, kind: .text, parentID: parent,
+                           position: Int(c.position), topic: c.topic, threadKind: .public,
+                           threadArchived: c.threadArchived, appliedTags: c.appliedTags)
+        post.latestMessageID = c.lastMessageId
+        post.threadReplyCount = c.messageCount
+        return post
     }
     public func setForumTags(guild: UInt64, channel: UInt64, tags: [ForumTagDraft]) async throws -> [ForumTag] {
         guard guild != 0, channel != 0 else { throw DiscordServiceError.unknownChannel }

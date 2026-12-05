@@ -6,7 +6,31 @@ import Testing
     private func message(_ id: Snowflake, time: Double = 0) -> Message {
         Message(id: id, channelID: 9, author: User(id: 1, username: "synthetic", displayName: "Synthetic", avatarHue: 0), content: "row", timestamp: Date(timeIntervalSince1970: 1_700_000_000 + time))
     }
-    private var context: RowContext { RowContext(density: .cozy, accent: .system, meID: nil, roleColors: [:], displayNames: [:]) }
+    private var context: RowContext { RowContext(density: .cozy, accent: .monochrome, meID: nil, roleColors: [:], displayNames: [:]) }
+
+    @Test func deleteKeyOpensTheExistingActionForTheSelectedMessage() throws {
+        let controller = MessageListController()
+        var row = context
+        row.meID = 1
+        let own = message(7)
+        var incoming = message(8)
+        incoming.author = User(id: 2, username: "other", displayName: "Other", avatarHue: 0)
+        controller.update(channelID: 9, items: [.message(own, groupStart: true), .message(incoming, groupStart: true)],
+                          revision: 1, change: .reload, rowContext: row, topInset: 0, bottomInset: 0)
+        var requests: [Snowflake] = []
+        controller.actions.delete = { requests.append($0.id) }
+        let table = controller.tableView
+        table.onFocusChange?(true)
+        let key = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                                timestamp: 0, windowNumber: 0, context: nil,
+                                                characters: "\u{7f}", charactersIgnoringModifiers: "\u{7f}",
+                                                isARepeat: false, keyCode: 51))
+        table.selectRowIndexes([0], byExtendingSelection: false)
+        table.keyDown(with: key)
+        table.selectRowIndexes([1], byExtendingSelection: false)
+        table.keyDown(with: key)
+        #expect(requests == [7])
+    }
 
     @Test func planGroupingAndFallbacks() throws {
         let a = message(1), b = message(2, time: 10)

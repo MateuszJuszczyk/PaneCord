@@ -9,6 +9,7 @@ struct ActivitiesView: View {
     @State private var retry = 0
     @State private var launching: Snowflake?
     @State private var invite: ActivityInvite?
+    @State private var inviteRequest: Task<Void, Never>?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -18,10 +19,10 @@ struct ActivitiesView: View {
                 Button(LocalizedString.string("activities.done")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
             Divider()
-            if model.isLoadingActivities && model.detectableApplications.isEmpty {
+            if model.isLoadingActivities && model.embeddedApplications.isEmpty {
                 ProgressView(LocalizedString.string("activities.loading"))
                     .frame(maxWidth: .infinity, alignment: .center)
-            } else if model.detectableApplications.isEmpty {
+            } else if model.embeddedApplications.isEmpty {
                 Text(model.activityError ?? LocalizedString.string("activities.empty"))
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -32,7 +33,7 @@ struct ActivitiesView: View {
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
-                        ForEach(model.detectableApplications) { application in
+                        ForEach(model.embeddedApplications) { application in
                             row(application)
                         }
                     }
@@ -52,10 +53,11 @@ struct ActivitiesView: View {
         }
         .padding(16)
         .frame(width: 460)
-        .task(id: retry) { await model.loadDetectableApplications(force: retry > 0) }
+        .onDisappear { inviteRequest?.cancel() }
+        .task(id: retry) { await model.loadEmbeddedApplications(guild: model.guild(owningChannel: channel), force: retry > 0) }
     }
 
-    private func row(_ application: DetectableApplication) -> some View {
+    private func row(_ application: EmbeddedApplication) -> some View {
         HStack(spacing: 8) {
             icon(application)
             VStack(alignment: .leading, spacing: 1) {
@@ -84,7 +86,7 @@ struct ActivitiesView: View {
     }
 
     @ViewBuilder
-    private func icon(_ application: DetectableApplication) -> some View {
+    private func icon(_ application: EmbeddedApplication) -> some View {
         if let url = application.iconURL {
             AsyncImage(url: url) { image in
                 image.resizable().scaledToFill()
@@ -115,6 +117,8 @@ struct ActivitiesView: View {
                     .lineLimit(1)
                 Spacer(minLength: 0)
                 if let url = invite.url {
+                    Button(LocalizedString.string("activities.openInDiscord")) { ExternalURLRouter.shared.open(url) }
+                        .controlSize(.small)
                     Button(LocalizedString.string("activities.copyLink")) {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(url.absoluteString, forType: .string)
@@ -129,10 +133,11 @@ struct ActivitiesView: View {
         }
     }
 
-    private func launch(_ application: DetectableApplication) {
+    private func launch(_ application: EmbeddedApplication) {
         guard launching == nil else { return }
         launching = application.id
-        Task {
+        invite = nil
+        inviteRequest = Task {
             let created = await model.launchActivity(application.id, channel: channel)
             if !Task.isCancelled { invite = created }
             launching = nil

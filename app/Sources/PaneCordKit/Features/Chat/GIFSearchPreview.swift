@@ -1,0 +1,62 @@
+import SwiftUI
+
+enum GIFSearchPreviewLoader {
+    static let klipyMediaHosts: Set<String> = ["static.klipy.com", "static1.klipy.com", "static2.klipy.com"]
+    private static let mediaHosts = klipyMediaHosts.union(["media.tenor.com", "c.tenor.com", "media.giphy.com"])
+
+    static func allowed(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "https", url.user == nil, url.password == nil,
+              url.port == nil || url.port == 443, let host = url.host?.lowercased() else { return false }
+        let format = url.pathExtension.lowercased()
+        return mediaHosts.contains(host) && ["gif", "webp", "png", "jpeg", "jpg"].contains(format)
+    }
+
+    /// Metadata retained for an account favorite. Only `allowed` image URLs enter the downloader.
+    static func favoriteSource(_ url: URL) -> Bool {
+        guard url.fragment == nil, url.scheme == "https", url.user == nil, url.password == nil,
+              url.port == nil || url.port == 443, let host = url.host?.lowercased() else { return false }
+        let discordMedia = ["cdn.discordapp.com", "media.discordapp.net", "images-ext-1.discordapp.net", "images-ext-2.discordapp.net"].contains(host)
+            && (url.path.hasPrefix("/attachments/") || url.path.hasPrefix("/external/"))
+        return (discordMedia || mediaHosts.contains(host))
+            && ["gif", "webp", "png", "jpg", "jpeg", "mp4", "webm", "mov"].contains(url.pathExtension.lowercased())
+    }
+
+    @concurrent static func load(_ url: URL) async -> CGImage? {
+        guard allowed(url) else { return nil }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
+        configuration.urlCredentialStorage = nil
+        configuration.urlCache = nil
+        configuration.timeoutIntervalForRequest = 10
+        configuration.timeoutIntervalForResource = 15
+        guard case .data(let data) = await BoundedMediaDownload.fetch(url, limit: 2 << 20,
+                                                                      configuration: configuration, allowsURL: allowed),
+              !Task.isCancelled else { return nil }
+        return MediaPipeline.decode(data, maxPixel: 192, animated: false)?.first
+    }
+}
+
+struct GIFSearchPreview: View {
+    let url: URL?
+    @State private var image: CGImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(decorative: image, scale: 1).resizable().scaledToFill()
+            } else {
+                Image(systemName: "photo").foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: 84, height: 50)
+        .background(.quaternary, in: .rect(cornerRadius: 5))
+        .clipShape(.rect(cornerRadius: 5))
+        .accessibilityHidden(true)
+        .task(id: url) {
+            image = nil
+            guard let url, let loaded = await GIFSearchPreviewLoader.load(url), !Task.isCancelled else { return }
+            image = loaded
+        }
+    }
+}

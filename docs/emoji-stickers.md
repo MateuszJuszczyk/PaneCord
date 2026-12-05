@@ -66,14 +66,19 @@ for an unavailable emoji, which keeps the picker from requesting a dead CDN asse
   it with the server copy. `retry(nonce:)` replays a failed sticker as a sticker
   instead of sending an empty message.
 
+The message menu’s **React → More Emoji…** opens the same searchable Unicode and
+server emoji picker for a reaction. It uses the reaction ranking and loads only
+emoji. Successful additions update that ranking through the timeline.
+
 The existing draft-only "convert typed custom emoji to image links" action moved
 into the picker footer, so one button owns both emoji tools.
 
 ## Known gaps
 
-- No Unicode emoji picker: the system Character Viewer still inserts them, and the
-  renderer already draws them.
-- No GIF picker (needs a Tenor key). Nitro-only stickers are not marked as such.
+- The composer's GIF picker shows trending KLIPY results and supports search. Selecting a result sends its link and keeps the text draft and staged attachments.
+- The **Discord Account** tab reads favorites when the picker opens. Starring a result or a shared GIF with media metadata changes one favorite on Discord. PaneCord checks the settings version and confirms the result. After a conflict or a failed save, use **Refresh from Discord**.
+- **On This Mac** keeps previously saved links and supports manual additions. These links remain local to the signed-in account on this Mac.
+- Nitro-only stickers are not marked as such.
 - Lottie stickers have no image and render as a name placeholder.
 - `sticker(_:)` and `streamPreview(key:)` are on the service protocol with no UI
   consumer yet: nothing in the app resolves a lone sticker id, and there is no live

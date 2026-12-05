@@ -348,11 +348,21 @@ impl Cipher {
         packet: &mut impl MutablePacket,
         payload_len: usize,
     ) -> Result<(), CryptoError> {
+        self.encrypt_pkt_with_clear_prefix(packet, payload_len, 0)
+    }
+
+    pub(crate) fn encrypt_pkt_with_clear_prefix(
+        &self,
+        packet: &mut impl MutablePacket,
+        payload_len: usize,
+        clear_payload_len: usize,
+    ) -> Result<(), CryptoError> {
         let mode = self.mode();
         let header_len = packet.packet().len() - packet.payload().len();
 
-        let (header, body) = packet.packet_mut().split_at_mut(header_len);
-        let (slice_to_use, body_remaining) = mode.nonce_slice(header, &mut body[..payload_len])?;
+        let (header, body) = packet.packet_mut().split_at_mut(header_len + clear_payload_len);
+        let (slice_to_use, body_remaining) =
+            mode.nonce_slice(header, &mut body[..payload_len - clear_payload_len])?;
 
         let tag_size = self.encryption_tag_len();
 

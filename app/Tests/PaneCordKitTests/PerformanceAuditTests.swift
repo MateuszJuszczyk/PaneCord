@@ -133,7 +133,7 @@ private func spreadMessages(_ count: Int) -> [Message] {
         PerformanceTrace.counts = [:]
         defer { PerformanceTrace.counts = nil }
         let timeline = await timeline(1_500)
-        let base = RowContext(density: .cozy, accent: .system, meID: nil, roleColors: [:], displayNames: [:])
+        let base = RowContext(density: .cozy, accent: .monochrome, meID: nil, roleColors: [:], displayNames: [:])
         let controller = loadedController(timeline, context: base)
         // A member the timeline does not show changes its nickname (typical op14 churn).
         var changed = base
@@ -151,7 +151,7 @@ private func spreadMessages(_ count: Int) -> [Message] {
         defer { PerformanceTrace.counts = nil }
         let a = await timeline(1_500)
         let b = await timeline(50, channel: AuditFixture.channelB)
-        let context = RowContext(density: .cozy, accent: .system, meID: nil, roleColors: [:], displayNames: [:])
+        let context = RowContext(density: .cozy, accent: .monochrome, meID: nil, roleColors: [:], displayNames: [:])
         let controller = loadedController(a, context: context)
         controller.update(channelID: b.channelID, items: b.items, revision: b.revision, change: b.lastChange, rowContext: context, topInset: 0, bottomInset: 0)
         measureAll(controller)
@@ -166,7 +166,7 @@ private func spreadMessages(_ count: Int) -> [Message] {
         PerformanceTrace.counts = [:]
         defer { PerformanceTrace.counts = nil }
         let timeline = await timeline(1_500)
-        let context = RowContext(density: .cozy, accent: .system, meID: nil, roleColors: [:], displayNames: [:])
+        let context = RowContext(density: .cozy, accent: .monochrome, meID: nil, roleColors: [:], displayNames: [:])
         let controller = loadedController(timeline, context: context)
         let revision = timeline.revision
         var users: [Snowflake: User] = [:]
@@ -232,19 +232,19 @@ private func spreadMessages(_ count: Int) -> [Message] {
             let start = ContinuousClock.now
             for message in messages {
                 _ = MessageContentRenderer.blocks(message.content, mentions: MessageContentRenderer.mentionTable(message),
-                                                  emoji: message.customEmoji, accent: .system)
+                                                  emoji: message.customEmoji, accent: .monochrome)
             }
             return start.duration(to: .now)
         }
         let cold = renderAll() // first render: what the main thread paid before
         let prewarm = ContinuousClock.now
         let renamed = messages.map { Message(id: $0.id, channelID: 1, author: $0.author, content: $0.content + " ", timestamp: $0.timestamp) }
-        MessageContentRenderer.prewarm(renamed, accent: .system)
+        MessageContentRenderer.prewarm(renamed, accent: .monochrome)
         let prewarmed = prewarm.duration(to: .now)
         let start = ContinuousClock.now
         for message in renamed {
             _ = MessageContentRenderer.blocks(message.content, mentions: MessageContentRenderer.mentionTable(message),
-                                              emoji: message.customEmoji, accent: .system)
+                                              emoji: message.customEmoji, accent: .monochrome)
         }
         let warm = start.duration(to: .now)
         print("AUDIT markdownPrewarm messages=500 mainColdMs=\(String(format: "%.1f", ms(cold))) offMainPrewarmMs=\(String(format: "%.1f", ms(prewarmed))) mainAfterPrewarmMs=\(String(format: "%.1f", ms(warm)))")

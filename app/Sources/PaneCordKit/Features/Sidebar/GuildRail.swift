@@ -1,9 +1,13 @@
+import AppKit
 import SwiftUI
 
 /// Vertical server list. Lives inside the most translucent part of the window (system sidebar
 /// glass over the behind-window material), so its items are plain neutral fills, not glass.
 struct GuildRail: View {
     @Environment(AppModel.self) private var model
+    private static let directMessagesIcon = Bundle.module
+        .url(forResource: "DirectMessagesIcon", withExtension: "png")
+        .flatMap { NSImage(contentsOf: $0) }
     /// The layout key of the row being dragged, so a drop can name its source.
     @State private var dragging: String?
 
@@ -12,16 +16,20 @@ struct GuildRail: View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(spacing: 8) {
                 RailItem(isSelected: model.scope == .home, hasUnread: model.privateChannels.contains { $0.hasUnread },
-                         mentions: model.privateChannels.reduce(0) { $0 + $1.mentionCount }, id: "home", help: "Direct Messages") {
+                         mentions: model.privateChannels.reduce(0) { $0 + $1.mentionCount }, id: "home",
+                         help: LocalizedString.string("sidebar.title.directMessages")) {
                     Task { await model.select(scope: .home) }
-                } icon: { selected in
-                    RoundedRectangle(cornerRadius: selected ? 14 : 22, style: .continuous)
-                        .fill(selected ? AnyShapeStyle(model.appearance.accent.color) : AnyShapeStyle(.primary.opacity(0.09)))
-                        .overlay {
-                            Image(systemName: "bubble.left.and.bubble.right.fill")
-                                .font(.system(size: 17, weight: .semibold))
-                                .foregroundStyle(selected ? AnyShapeStyle(.white) : AnyShapeStyle(.primary.opacity(0.75)))
-                        }
+                } icon: { _ in
+                    if let image = Self.directMessagesIcon {
+                        Image(nsImage: image)
+                            .renderingMode(.original)
+                            .resizable()
+                            .scaledToFit()
+                            .accessibilityHidden(true)
+                    } else {
+                        Image(systemName: "bubble.left.and.bubble.right.fill")
+                            .font(.system(size: 17, weight: .semibold))
+                    }
                 }
 
                 Capsule().fill(.primary.opacity(0.12)).frame(width: 28, height: 2).padding(.vertical, 2)

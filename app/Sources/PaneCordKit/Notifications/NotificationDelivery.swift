@@ -50,6 +50,7 @@ public struct NotificationDelivery {
         presence: PresenceStatus,
         preferences: NotificationPreferences
     ) -> NotificationDecision {
+        guard event.desktopEligible else { return .suppressed }
         let kind = NotificationKind(event)
         let decision = NotificationGate(presence: presence, preferences: preferences, kind: kind).decision
         guard decision.delivers, enabled() else { return decision }

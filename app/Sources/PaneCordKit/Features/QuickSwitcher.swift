@@ -63,7 +63,7 @@ struct QuickSwitcher: View {
                                 .padding(.horizontal, 10)
                                 .frame(height: 34)
                                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(index == highlighted ? model.appearance.accent.color.opacity(0.22) : .clear))
+                                    .fill(index == highlighted ? model.appearance.accent.selectionFill : .clear))
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)

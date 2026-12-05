@@ -1,8 +1,7 @@
 import Foundation
 
-/// The UI's only window into Discord. Today it is backed by `MockDiscordClient`;
-/// later by an adapter over the Rust `PaneClient` (UniFFI, see docs/plan.md D1/D3),
-/// which owns all state and hands Swift ready-made snapshots.
+/// Discord operations used by the native UI. Signed-in sessions use
+/// `CoreDiscordClient`, which calls the Rust `PaneClient` through UniFFI.
 public protocol DiscordClientService: Sendable {
     var loadsChannelsOnDemand: Bool { get }
     var supportsReadStates: Bool { get }
@@ -17,6 +16,7 @@ public protocol DiscordClientService: Sendable {
     func accountPresentation() async -> AccountPresentation?
     func relationships() async -> [RelationshipEntry]
     func relationshipAction(_ action: FriendAction, user: Snowflake) async throws
+    func acceptMessageRequest(channel: Snowflake) async throws
     func openDM(user: Snowflake) async throws -> PrivateChannel
     /// Set or clear the account's private note about one user. An empty note clears it.
     /// Returns the note the server stored.
@@ -71,6 +71,8 @@ public protocol DiscordClientService: Sendable {
     func currentUser() async throws -> User
     /// Rename the account and/or replace its avatar. `avatar` is a base64 data URI.
     func modifyCurrentUser(username: String?, globalName: String?, avatar: String?, clearAvatar: Bool) async throws -> User
+    /// Fetch global profile details, or apply and confirm an explicitly supplied patch.
+    func accountProfile(user: Snowflake, patch: AccountProfilePatch?) async throws -> AccountProfileDetails
     /// Modify only the supplied account settings.
     func modifyUserSettings(_ patch: AccountSettingsPatch) async throws
     /// The account preferences the core projects, or nil when it reports none.
@@ -99,6 +101,7 @@ public protocol DiscordClientService: Sendable {
     func messages(channel: Snowflake, around: Snowflake, limit: Int) async throws -> [Message]
     func archivedThreads(guild: Snowflake, parent: Snowflake, kind: ThreadListKind, before: String?, limit: Int) async throws -> ArchivedThreadPage
     func activeThreads(guild: Snowflake, parent: Snowflake) async throws -> [Channel]
+    func activeForumPosts(guild: Snowflake, parent: Snowflake, offset: UInt32) async throws -> ActiveForumPostPage
     func setThreadMembership(_ thread: Channel, parent: Snowflake, guild: Snowflake, join: Bool) async throws
     func editThread(_ thread: Channel, parent: Snowflake, guild: Snowflake, name: String?, archived: Bool?) async throws -> Channel
     func createThread(from message: Message, parent: Channel, name: String) async throws -> Channel
@@ -118,6 +121,7 @@ public protocol DiscordClientService: Sendable {
     func selectMembers(guild: Snowflake?, channel: Snowflake?) async
     func memberPresentation(guild: Snowflake, channel: Snowflake) async throws -> MemberPresentation
     func sendMessage(channel: Snowflake, draft: MessageDraft) async throws -> Message
+    func sendMessage(channel: Snowflake, draft: MessageDraft, progress: UploadProgressHandler?) async throws -> Message
     func editMessage(channel: Snowflake, message: Snowflake, content: String) async throws -> Message
     func deleteMessage(channel: Snowflake, message: Snowflake) async throws
     /// Delete several messages in one request. Discord accepts 2 to 100 distinct ids.
@@ -161,6 +165,9 @@ public protocol DiscordClientService: Sendable {
     func guildProfile(guild: Snowflake) async throws -> GuildProfile
     /// The badge catalog of one user, or of the signed-in account when `user` is nil.
     func userBadges(user: Snowflake?) async throws -> [UserBadge]
+    /// Complete owned catalog used to edit the account's display settings.
+    func editableBadges() async throws -> [UserBadge]
+    func searchGIFs(query: String?) async throws -> [GIFSearchResult]
     /// Write the account's own badge display settings.
     func saveBadgeSettings(_ settings: BadgeSettings) async throws -> BadgeSettings
     /// Ring the other side of a direct-message call. Nil rings everyone in a group.
@@ -387,7 +394,7 @@ public protocol DiscordClientService: Sendable {
     /// Submit one filled-in modal form and return the interaction response body.
     func submitModal(_ form: ModalForm, values: [ModalInputValue]) async throws -> String
     /// Applications the client can launch as an embedded activity.
-    func detectableApplications() async throws -> [DetectableApplication]
+    func embeddedApplications(guild: Snowflake?) async throws -> [EmbeddedApplication]
     /// Create an invite that launches an embedded activity in a channel.
     func createActivityInvite(channel: Snowflake, application: Snowflake, maxAge: Int, maxUses: Int) async throws -> ActivityInvite
     /// Every place the account is signed in.
@@ -419,9 +426,9 @@ public struct VoiceParticipant: Identifiable, Equatable, Sendable {
     public var speaking: Bool
     /// Soundboard activity reported by the gateway's speaking opcode.
     public var speakingSoundboard: Bool
-    /// Whether the member's camera is on. The flag is a presence signal; no video is received.
+    /// Whether the member's camera is on, as reported by Discord.
     public var cameraOn: Bool
-    /// Whether the member is screen sharing. The flag is a presence signal; no video is received.
+    /// Whether Discord reports a screen share that can be watched.
     public var streaming: Bool
     /// How many people are watching the member's stream, as the last stream update reported.
     /// Absent means Discord has not said, which is not the same as nobody watching.
@@ -450,6 +457,9 @@ public struct AccountPresentation: Sendable {
     public let privateChannels: [PrivateChannel]
 }
 public extension DiscordClientService {
+    func sendMessage(channel: Snowflake, draft: MessageDraft, progress: UploadProgressHandler?) async throws -> Message {
+        try await sendMessage(channel: channel, draft: draft)
+    }
     func setReaction(channel: Snowflake, message: Snowflake, reaction: Reaction, add: Bool) async throws { throw MessageSearchError.notImplemented }
     func reactionUsers(channel: Snowflake, message: Snowflake, reaction: Reaction,
                        after: Snowflake?, limit: Int) async throws -> [User] { throw MessageSearchError.notImplemented }
@@ -458,6 +468,10 @@ public extension DiscordClientService {
     func bulkDeleteMessages(channel: Snowflake, ids: [Snowflake]) async throws -> Int { throw MessageSearchError.notImplemented }
     func archivedThreads(guild: Snowflake, parent: Snowflake, kind: ThreadListKind, before: String?, limit: Int) async throws -> ArchivedThreadPage { throw MessageSearchError.notImplemented }
     func activeThreads(guild: Snowflake, parent: Snowflake) async throws -> [Channel] { [] }
+    func activeForumPosts(guild: Snowflake, parent: Snowflake, offset: UInt32) async throws -> ActiveForumPostPage {
+        guard offset == 0 else { throw MessageSearchError.notImplemented }
+        return ActiveForumPostPage(threads: try await activeThreads(guild: guild, parent: parent), nextOffset: nil)
+    }
     func setThreadMembership(_ thread: Channel, parent: Snowflake, guild: Snowflake, join: Bool) async throws { throw MessageSearchError.notImplemented }
     func editThread(_ thread: Channel, parent: Snowflake, guild: Snowflake, name: String?, archived: Bool?) async throws -> Channel { throw MessageSearchError.notImplemented }
     func createThread(from message: Message, parent: Channel, name: String) async throws -> Channel { throw MessageSearchError.notImplemented }
@@ -503,7 +517,7 @@ public extension DiscordClientService {
     func activate(channel: Snowflake?) async {}
     func sendComponentInteraction(_ interaction: ComponentInteraction) async throws -> String { throw MessageSearchError.notImplemented }
     func submitModal(_ form: ModalForm, values: [ModalInputValue]) async throws -> String { throw MessageSearchError.notImplemented }
-    func detectableApplications() async throws -> [DetectableApplication] { throw MessageSearchError.notImplemented }
+    func embeddedApplications(guild: Snowflake?) async throws -> [EmbeddedApplication] { throw MessageSearchError.notImplemented }
     func createActivityInvite(channel: Snowflake, application: Snowflake, maxAge: Int, maxUses: Int) async throws -> ActivityInvite { throw MessageSearchError.notImplemented }
     func dmCalls() async -> [DiscordCall] { [] }
     func dmCall(channel: Snowflake) async -> DiscordCall? { nil }
@@ -653,6 +667,7 @@ public enum FriendAction: Sendable {
 public extension DiscordClientService {
     func relationshipAction(_ action: FriendAction, user: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func openDM(user: Snowflake) async throws -> PrivateChannel { throw MessageSearchError.notImplemented }
+    func acceptMessageRequest(channel: Snowflake) async throws { throw MessageSearchError.notImplemented }
     /// Set or clear the account's private note about one user. An empty note clears it.
     /// Returns the note the server stored.
     func setUserNote(_ user: Snowflake, note: String) async throws -> String { throw MessageSearchError.notImplemented }
@@ -700,6 +715,8 @@ public extension DiscordClientService {
     func guildMember(guild: Snowflake, user: Snowflake) async throws -> Member? { throw MessageSearchError.notImplemented }
     func guildProfile(guild: Snowflake) async throws -> GuildProfile { throw MessageSearchError.notImplemented }
     func userBadges(user: Snowflake?) async throws -> [UserBadge] { throw MessageSearchError.notImplemented }
+    func searchGIFs(query: String?) async throws -> [GIFSearchResult] { throw MessageSearchError.notImplemented }
+    func editableBadges() async throws -> [UserBadge] { throw MessageSearchError.notImplemented }
     func saveBadgeSettings(_ settings: BadgeSettings) async throws -> BadgeSettings { throw MessageSearchError.notImplemented }
     func ringCall(channel: Snowflake, recipient: Snowflake?) async throws { throw MessageSearchError.notImplemented }
     func stopRinging(channel: Snowflake) async throws { throw MessageSearchError.notImplemented }
@@ -723,6 +740,7 @@ public extension DiscordClientService {
     func setVoiceChannelStatus(channel: Snowflake, status: String?) async throws { throw MessageSearchError.notImplemented }
     func setPresence(status: PresenceStatus, customStatus: String?) async throws { throw MessageSearchError.notImplemented }
     func modifyCurrentUser(username: String?, globalName: String?, avatar: String?, clearAvatar: Bool) async throws -> User { throw MessageSearchError.notImplemented }
+    func accountProfile(user: Snowflake, patch: AccountProfilePatch?) async throws -> AccountProfileDetails { throw MessageSearchError.notImplemented }
     func modifyUserSettings(_ patch: AccountSettingsPatch) async throws { throw MessageSearchError.notImplemented }
     func requestMembers(guild: Snowflake) async throws { }
     func guildEmojis(guild: Snowflake) async throws -> [CustomEmoji] { [] }

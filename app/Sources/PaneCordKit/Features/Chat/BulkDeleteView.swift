@@ -91,7 +91,7 @@ struct BulkDeleteView: View {
         } label: {
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: selected.contains(message.id) ? "checkmark.square.fill" : "square")
-                    .foregroundStyle(selected.contains(message.id) ? Color.accentColor : .secondary)
+                    .foregroundStyle(selected.contains(message.id) ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 6) {
                         Text(message.author.displayName).font(.caption.weight(.semibold))

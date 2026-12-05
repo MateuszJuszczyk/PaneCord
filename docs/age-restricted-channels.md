@@ -19,15 +19,18 @@ seen on screen — screen capture is unavailable in this environment.
 
 An unreported flag asks. That is the safe default: a settings payload that omits
 the field must not silently unlock age-restricted content.
+The same interstitial covers forums. The app also waits for acknowledgement
+before reading any text-to-speech message from the selected channel.
 
 ## Layers
 
 | Layer | Type | Behaviour |
 |---|---|---|
+| `pc-model`, `pc-ffi` | `Channel`, `AccountChannel` | preserve the age flag in REST listings and channel responses |
 | `PaneCordKit` | `AgeRestriction` | `allowsNSFW` from the account, `acknowledged` per session, `needsConfirmation(_:)` |
 | `AppModel` | `acknowledgedNSFWChannels: Set<Snowflake>` | session state, never written back |
 | `AppModel` | `needsAgeConfirmation(_:)`, `acknowledgeAgeRestriction(_:)` | the two calls the chat makes |
-| `ChatView` | `AgeRestrictedChannelView` | replaces the timeline, keeps the channel selected |
+| `ChatView` | `AgeRestrictedChannelView` | replaces the timeline or forum, keeps the channel selected |
 
 `AgeRestriction.acknowledging(_:)` returns the same value when the channel was
 already acknowledged, so a repeated tap does not churn the view.

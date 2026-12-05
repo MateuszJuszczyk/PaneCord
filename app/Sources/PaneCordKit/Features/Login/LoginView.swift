@@ -1,3 +1,4 @@
+import Accessibility
 import AppKit
 import SwiftUI
 
@@ -7,11 +8,14 @@ public struct LoginView: View {
     let status: String
     let error: String?
     let isBusy: Bool
+    let approvalUsername: String?
     let onRetry: () -> Void
     let onUsePassword: () -> Void
     @State private var hasShownQr = false
-    public init(qrCode: NSImage?, status: String, error: String?, isBusy: Bool, onRetry: @escaping () -> Void, onUsePassword: @escaping () -> Void) {
+    public init(qrCode: NSImage?, status: String, error: String?, isBusy: Bool, approvalUsername: String? = nil,
+                onRetry: @escaping () -> Void, onUsePassword: @escaping () -> Void) {
         self.qrCode = qrCode; self.status = status; self.error = error; self.isBusy = isBusy
+        self.approvalUsername = approvalUsername
         self.onRetry = onRetry; self.onUsePassword = onUsePassword
     }
     public var body: some View {
@@ -23,35 +27,47 @@ public struct LoginView: View {
                 .font(.title3).foregroundStyle(.secondary)
                 .padding(.bottom, 28)
             ZStack {
-                RoundedRectangle(cornerRadius: 16).fill(.white)
-                if let qrCode {
-                    Image(nsImage: qrCode).interpolation(.none).resizable()
-                        .scaledToFit().padding(18).accessibilityHidden(true)
-                } else if isBusy {
-                    ProgressView().controlSize(.large).tint(.black)
-                        .accessibilityLabel(LocalizedString.string("login.preparingQR"))
+                if let approvalUsername {
+                    ZStack {
+                        Circle().fill(.quaternary).frame(width: 108, height: 108)
+                        if let initial = approvalUsername.first {
+                            Text(String(initial).uppercased())
+                                .font(.system(size: 44, weight: .semibold))
+                        } else {
+                            Image(systemName: "person.fill").font(.system(size: 40))
+                        }
+                    }
+                    .accessibilityHidden(true)
                 } else {
-                    Image(systemName: "qrcode").font(.system(size: 80)).foregroundStyle(.gray)
-                        .accessibilityHidden(true)
+                    RoundedRectangle(cornerRadius: 16).fill(.white)
+                    if let qrCode {
+                        Image(nsImage: qrCode).interpolation(.none).resizable()
+                            .scaledToFit().padding(18).accessibilityHidden(true)
+                    } else if isBusy {
+                        ProgressView().controlSize(.large).tint(.black)
+                            .accessibilityLabel(LocalizedString.string("login.preparingQR"))
+                    } else {
+                        Image(systemName: "qrcode").font(.system(size: 80)).foregroundStyle(.gray)
+                            .accessibilityHidden(true)
+                    }
                 }
             }
             .frame(width: 240, height: 240)
             .padding(.bottom, 20)
-            Text(status).font(.headline).multilineTextAlignment(.center)
-                .accessibilityAddTraits(.updatesFrequently)
-                .padding(.bottom, 12)
-            Text(LocalizedString.string("login.instructions"))
-                .foregroundStyle(.secondary).multilineTextAlignment(.center)
-                .frame(maxWidth: 360).fixedSize(horizontal: false, vertical: true)
             if let error {
-                Text(error).foregroundStyle(.primary).font(.callout)
-                    .multilineTextAlignment(.center).textSelection(.enabled)
-                    .frame(maxWidth: 380).padding(.top, 16)
+                LoginFailureBanner(error: error)
+            } else {
+                Text(status).font(.headline).multilineTextAlignment(.center)
+                    .accessibilityAddTraits(.updatesFrequently)
+                    .padding(.bottom, 12)
+                Text(LocalizedString.string(approvalUsername == nil ? "login.instructions" : "login.approvalInstructions"))
+                    .foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    .frame(maxWidth: 360).fixedSize(horizontal: false, vertical: true)
             }
-            Button(LocalizedString.string("login.retry"), systemImage: "arrow.clockwise", action: onRetry)
+            Button(LocalizedString.string(approvalUsername == nil ? "login.retry" : "login.restartApproval"), systemImage: "arrow.clockwise", action: onRetry)
                 .buttonStyle(.glass).controlSize(.large)
                 .keyboardShortcut("r", modifiers: [.command])
-                .disabled(isBusy && qrCode == nil && error == nil && !hasShownQr)
+                .disabled(isBusy && qrCode == nil && approvalUsername == nil && error == nil && !hasShownQr)
                 .padding(.top, 24)
             Button(LocalizedString.string("signIn.usePassword"), action: onUsePassword)
                 .buttonStyle(.link)
@@ -63,5 +79,50 @@ public struct LoginView: View {
         .padding(48).frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: .windowBackgroundColor))
         .frame(minWidth: 580, minHeight: 680)
+    }
+}
+
+struct LoginFailureBanner: View {
+    let error: String
+    @State private var copied = false
+
+    var body: some View {
+        let details = SignInFailureMessage.safeText(error)
+        let copiedLabel = LocalizedString.string("login.failureDetailsCopied")
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(LocalizedString.string("session.status.failed"))
+                    .font(.callout.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                Text(details)
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                Button(copied ? copiedLabel : LocalizedString.string("login.copyFailureDetails"),
+                       systemImage: copied ? "checkmark" : "document.on.document") {
+                    let pasteboard = NSPasteboard.general
+                    pasteboard.clearContents()
+                    if pasteboard.setString(details, forType: .string) {
+                        copied = true
+                        AccessibilityNotification.Announcement(copiedLabel).post()
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .padding(.top, 2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(12)
+        .background(.quaternary, in: .rect(cornerRadius: 12))
+        .frame(maxWidth: 380)
+        .accessibilityElement(children: .contain)
+        .onChange(of: error, initial: true) {
+            copied = false
+            AccessibilityNotification.Announcement(details).post()
+        }
     }
 }

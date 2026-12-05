@@ -117,7 +117,7 @@ mod tests {
         reactions: &[(&str, u32, i32)],
     ) -> Vec<u8> {
         let mut wire = vec![10, 2, 24, version as u8];
-        message(3, &[10, 3, b'g', b'i', b'f'], &mut wire);
+        message(2, &[10, 3, b'g', b'i', b'f'], &mut wire);
         let mut subtree = Vec::new();
         for (key, total, score) in messages {
             message(1, &entry(key, *total, *score), &mut subtree);

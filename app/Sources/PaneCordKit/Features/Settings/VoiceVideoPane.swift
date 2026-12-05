@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct VoiceVideoPane: View {
@@ -6,6 +7,8 @@ struct VoiceVideoPane: View {
     @State private var inputs: [VoiceDevice] = []
     @State private var outputs: [VoiceDevice] = []
     @State private var loaded = false
+    @State private var microphoneTest = VoiceMicrophoneTest()
+    @State private var microphoneTestWindowNumber: Int?
     /// The account's idle timeout, seeded from the model once and saved explicitly. It is
     /// not part of `VoiceDeviceSettings`, which is local to this machine.
     @State private var idleSeconds: UInt32?
@@ -51,6 +54,7 @@ struct VoiceVideoPane: View {
                     }
                 }
             }
+            MicrophoneTestSection(test: microphoneTest, inCall: model.voice.isActive, start: startMicrophoneTest)
             Section(LocalizedString.string("settings.voice.inputModeSection")) {
                 Picker(LocalizedString.string("settings.voice.mode"), selection: $settings.inputMode) {
                     ForEach(VoiceInputMode.allCases) { Text($0.title).tag($0) }
@@ -87,6 +91,18 @@ struct VoiceVideoPane: View {
         .formStyle(.grouped)
         .frame(height: 430)
         .onChange(of: settings) { settings.save() }
+        .onChange(of: settings.inputUID) { microphoneTest.stop() }
+        .onChange(of: settings.inputVolume) { microphoneTest.gain = settings.inputVolume }
+        .onChange(of: model.voice.isActive) { _, inCall in
+            if inCall { microphoneTest.stop() }
+        }
+        .onDisappear { microphoneTest.stop() }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { notification in
+            if let window = notification.object as? NSWindow, window.windowNumber == microphoneTestWindowNumber {
+                microphoneTest.stop()
+                microphoneTestWindowNumber = nil
+            }
+        }
         .task {
             inputs = listing.inputDevices()
             outputs = listing.outputDevices()
@@ -94,6 +110,15 @@ struct VoiceVideoPane: View {
         }
         .task { await model.loadVoiceSettings() }
         .task(id: model.voiceSettings) { seedIdleTimeout() }
+    }
+
+    private func startMicrophoneTest() {
+        guard let window = NSApp.keyWindow else { return }
+        microphoneTestWindowNumber = window.windowNumber
+        microphoneTest.gain = settings.inputVolume
+        microphoneTest.start(inputUID: settings.inputUID) { [weak window, voice = model.voice] in
+            window?.isVisible == true && !voice.isActive
+        }
     }
 
     /// The standard minutes plus whatever the account already holds, so a value set on
@@ -126,5 +151,40 @@ struct VoiceVideoPane: View {
         if let uid = settings.inputUID, !inputs.contains(where: { $0.uid == uid }) { return true }
         if let uid = settings.outputUID, !outputs.contains(where: { $0.uid == uid }) { return true }
         return false
+    }
+}
+
+private struct MicrophoneTestSection: View {
+    let test: VoiceMicrophoneTest
+    let inCall: Bool
+    let start: () -> Void
+
+    var body: some View {
+        Section(LocalizedString.string("settings.voice.micTest.section")) {
+            if test.state == .running {
+                Gauge(value: test.level) {
+                    Text(LocalizedString.string("settings.voice.micTest.level"))
+                }
+                .gaugeStyle(.linearCapacity)
+            }
+            if test.isActive {
+                Button(LocalizedString.string("settings.voice.micTest.stop")) { test.stop() }
+            } else {
+                Button(LocalizedString.string("settings.voice.micTest.start"), action: start)
+                    .disabled(inCall)
+            }
+            if let message {
+                Text(message).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var message: String? {
+        if inCall { return LocalizedString.string("settings.voice.micTest.inCall") }
+        switch test.state {
+        case .permissionDenied: return LocalizedString.string("settings.voice.micTest.permission")
+        case .unavailable: return LocalizedString.string("settings.voice.micTest.unavailable")
+        default: return nil
+        }
     }
 }

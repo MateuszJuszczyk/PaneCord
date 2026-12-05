@@ -3,6 +3,23 @@ import Testing
 @testable import PaneCordKit
 
 @MainActor @Suite struct ComposerInputTests {
+    @Test func staleNativeSelectionOutsideTheReplacementBufferIsIgnored() {
+        var input = ComposerInput()
+        let old = "This was the previous draft 🫶"
+        input.select(TextSelection(insertionPoint: old.endIndex), in: "x", context: "compose")
+        #expect(input.caretOffset(in: "x", context: "compose") == nil)
+        #expect(input.selection(in: "x", context: "compose") == nil)
+    }
+
+    @Test func canonicallyEqualDraftsKeepTheirOwnUTF16Coordinates() {
+        let composed = "é"
+        let decomposed = "é"
+        var input = ComposerInput()
+        input.select(TextSelection(insertionPoint: decomposed.endIndex), in: decomposed, context: "compose")
+        #expect(input.caretOffset(in: decomposed, context: "compose") == 2)
+        #expect(input.caretOffset(in: composed, context: "compose") == nil)
+    }
+
     @Test func newlineReplacesSelectionInActiveBuffer() throws {
         for editing in [false, true] {
             for (original, lower, upper, expected, caret) in [

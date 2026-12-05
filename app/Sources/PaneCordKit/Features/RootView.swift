@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 public struct RootView: View {
@@ -8,99 +9,51 @@ public struct RootView: View {
 
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @State private var splitVisibility: NavigationSplitViewVisibility = .automatic
     @State private var isSearchFocused = false
     @State private var isSearchExpanded = false
     @State private var showingNotifications = false
     @State private var showingInbox = false
     @State private var showingPins = false
     @State private var showingThreads = false
-    public init() {}
+    private let connectionStatus: String?
+
+    public init(connectionStatus: String? = nil) {
+        self.connectionStatus = connectionStatus
+    }
 
     public var body: some View {
         @Bindable var model = model
         @Bindable var search = model.search
-        NavigationSplitView {
+        let palette = model.appearance.communityTheme?.palette(for: scheme, contrast: contrast)
+        NavigationSplitView(columnVisibility: $splitVisibility) {
             SidebarView()
                 .navigationSplitViewColumnWidth(min: 300, ideal: 316, max: 420)
         } detail: {
-            ChatView()
-                .inspector(isPresented: inspectorBinding) {
-                    // One column for both panels: swapping members ↔ search keeps its width,
-                    // so the chat column (and the AppKit message list) never re-lays out.
-                    ZStack {
-                        if search.isPanelVisible {
-                            MessageSearchPanel().transition(.opacity)
-                        } else {
-                            MemberListView().transition(.opacity)
-                        }
+            VStack(spacing: 0) {
+                Divider()
+                connectionBanners
+                ChatView()
+            }
+            .toolbar {
+                ToolbarItem(placement: .navigation) {
+                    ChannelHeader()
+                }
+                .sharedBackgroundVisibility(.hidden)
+                ToolbarSpacer(.flexible)
+                ToolbarItemGroup(placement: .primaryAction) {
+                    if let dm = model.selectedPrivateChannel, !model.isMessageRequest(dm.id) {
+                        ConversationCallButton(channel: dm)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .surface(.panel)
-                    .inspectorColumnWidth(min: 230, ideal: 300, max: 440)
-                }
-        }
-        .environment(\.backgroundStylePreference, model.appearance.background)
-        .environment(\.openURL, ExternalURLRouter.shared.action())
-        .onChange(of: search.text) { _, text in
-            if text.isEmpty {
-                if search.isPanelVisible { withAnimation(panelAnimation) { search.close() } }
-                if isSearchExpanded { collapseSearch() }
-            }
-        }
-        .onChange(of: search.isPanelVisible) { _, visible in
-            if !visible && !isSearchFocused { withAnimation(searchAnimation) { isSearchExpanded = false } }
-        }
-        .onChange(of: model.messageSearchScope) { _, _ in
-            if search.isPanelVisible { withAnimation(panelAnimation) { search.close() } }
-        }
-        .onExitCommand {
-            if isSearchExpanded || search.isPanelVisible { collapseSearch() }
-        }
-        .task {
-            NotificationService.shared.onAction = { intent in
-                Task { @MainActor in await model.performNotificationAction(intent) }
-            }
-        }
-        .onDisappear { NotificationService.shared.onAction = nil }
-        .onChange(of: search.focusRequest) { expandSearch() }
-        .onChange(of: isSearchFocused) { _, focused in
-            // Keep the query and results when focus moves to the conversation.
-            if !focused && !(search.isPanelVisible && !search.text.isEmpty) {
-                withAnimation(searchAnimation) { isSearchExpanded = false }
-            }
-        }
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if let error = model.loadError {
-                GlassStatusBanner(message: error, isRetryDisabled: model.isBootstrapping) {
-                    Task { await model.retryNavigation() }
-                }
-            } else if let error = model.deepLinkError {
-                GlassStatusBanner(message: error, retryTitle: LocalizedString.string("deeplink.dismiss")) {
-                    model.dismissDeepLinkError()
-                }
-            }
-        }
-        .overlay(alignment: .topTrailing) {
-            if let call = model.incomingCallChannel {
-                IncomingCallBanner(channel: call) {
-                    Task { await model.answerCall(call.id) }
-                } decline: {
-                    Task { await model.declineCall(call.id) }
-                }
-                .transition(.move(edge: .top).combined(with: .opacity))
-            }
-        }
-        .animation(.smooth(duration: 0.22), value: model.incomingCallChannel?.id)
-        .navigationTitle(title)
-        .navigationSubtitle(subtitle)
-        .toolbar {
-            ToolbarItem(id: "channelActions", placement: .primaryAction) {
-                HStack(spacing: 12) {
                     Button(LocalizedString.string("chat.inbox.title"), systemImage: "tray") { showingInbox = true }
                         .help(model.inbox.unreadCount > 0 ? "Inbox (\(model.inbox.unreadCount) unread mentions)" : "Inbox")
                         .overlay(alignment: .topTrailing) {
                             if model.inbox.unreadCount > 0 {
-                                MentionBadge(count: model.inbox.unreadCount).offset(x: 8, y: -6)
+                                MentionBadge(count: model.inbox.unreadCount)
+                                    .offset(x: 2, y: -1)
+                                    .allowsHitTesting(false)
                             }
                         }
                         .popover(isPresented: $showingInbox, arrowEdge: .bottom) { MentionInboxView() }
@@ -141,52 +94,71 @@ public struct RootView: View {
                     .disabled(model.showingFriends)
                     .help(LocalizedString.string("root.showMemberList"))
                 }
-                .background { ToolbarAlignment() }
+                ToolbarItem(placement: .primaryAction) {
+                    channelSearchToolbarItem
+                }
             }
-            ToolbarItem(id: "messageSearch", placement: .primaryAction) {
-                HStack(spacing: 0) {
-                    if isSearchExpanded {
-                        HStack(spacing: 6) {
-                            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                            ToolbarSearchField(text: $search.text, focused: $isSearchFocused,
-                                               prompt: model.messageSearchPrompt,
-                                               submit: runSearch, escape: collapseSearch)
-                        }
-                        .frame(width: 220)
-                        .transition(.opacity)
-                        .popover(isPresented: Binding(
-                            get: { isSearchFocused && !searchSuggestions.isEmpty },
-                            set: { _ in }
-                        ), arrowEdge: .bottom) {
-                            VStack(alignment: .leading, spacing: 0) {
-                                ForEach(searchSuggestions) { suggestion in
-                                    Button {
-                                        search.text = suggestion.completion
-                                        isSearchFocused = true
-                                    } label: {
-                                        Label {
-                                            Text("\(suggestion.title)  \(Text(suggestion.detail).foregroundStyle(.secondary))")
-                                        } icon: { Image(systemName: suggestion.symbol) }
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .padding(6)
-                                }
-                            }
-                            .padding(6)
-                            .frame(width: 240)
-                        }
+            .inspector(isPresented: inspectorBinding) {
+                // One column for both panels: swapping members ↔ search keeps its width,
+                // so the chat column (and the AppKit message list) never re-lays out.
+                ZStack {
+                    if search.isPanelVisible {
+                        MessageSearchPanel().transition(.opacity)
                     } else {
-                        Button(LocalizedString.string("common.search"), systemImage: "magnifyingglass") { expandSearch() }
-                            .help(LocalizedString.string("root.searchHint"))
-                            .transition(.opacity)
+                        MemberListView().transition(.opacity)
                     }
                 }
-                .animation(searchAnimation, value: isSearchExpanded)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .surface(.panel)
+                .inspectorColumnWidth(min: 230, ideal: 300, max: 440)
             }
         }
+        .environment(\.backgroundStylePreference, model.appearance.background)
+        .environment(\.openURL, ExternalURLRouter.shared.action())
+        .onChange(of: search.text) { _, text in
+            if text.isEmpty {
+                if search.isPanelVisible { withAnimation(panelAnimation) { search.close() } }
+                if isSearchExpanded { collapseSearch() }
+            }
+        }
+        .onChange(of: search.isPanelVisible) { _, visible in
+            if !visible && !isSearchFocused { withAnimation(searchAnimation) { isSearchExpanded = false } }
+        }
+        .onChange(of: model.messageSearchScope) { _, _ in
+            if search.isPanelVisible { withAnimation(panelAnimation) { search.close() } }
+        }
+        .onExitCommand {
+            if isSearchExpanded || search.isPanelVisible { collapseSearch() }
+        }
+        .task {
+            NotificationService.shared.onAction = { intent in
+                Task { @MainActor in await model.performNotificationAction(intent) }
+            }
+        }
+        .onDisappear { NotificationService.shared.onAction = nil }
+        .onChange(of: search.focusRequest) { expandSearch() }
+        .onChange(of: isSearchFocused) { _, focused in
+            // Keep the query and results when focus moves to the conversation.
+            if !focused && !(search.isPanelVisible && !search.text.isEmpty) {
+                withAnimation(searchAnimation) { isSearchExpanded = false }
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            IncomingCallOverlay()
+        }
+        .navigationTitle(title)
+        .navigationSubtitle(subtitle)
         // Behind-window material for the whole window (sidebar shows it through its glass).
         .background { WindowBackground(style: model.appearance.background) }
+        .background {
+            // The glass background already configures the native titlebar while attaching.
+            if model.appearance.background == .opaque {
+                FullSizeTitlebarHost()
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .environment(\.communityThemePalette, palette)
         .sheet(isPresented: $model.isQuickSwitcherPresented) { QuickSwitcher() }
         .sheet(item: Binding(
             get: { model.screeningPromptGuild.map(ScreeningPromptTarget.init) },
@@ -194,7 +166,7 @@ public struct RootView: View {
         )) { target in
             MembershipScreeningPrompt(guild: target.id)
         }
-        .tint(model.appearance.accent.color)
+        .tint(model.appearance.accent.tint(palette: palette, scheme: scheme))
         .task {
             await model.bootstrap()
             // Screenshot hook: `-PaneCordDebugSearch "query"` runs a message search after launch.
@@ -205,6 +177,67 @@ public struct RootView: View {
             }
         }
         .frame(minWidth: 940, minHeight: 600)
+    }
+
+    @ViewBuilder private var connectionBanners: some View {
+        if let connectionStatus {
+            Text(connectionStatus).font(.callout).frame(maxWidth: .infinity)
+                .padding(8).background(.bar)
+        }
+        if let error = model.loadError {
+            GlassStatusBanner(message: error, isRetryDisabled: model.isBootstrapping) {
+                Task { await model.retryNavigation() }
+            }
+        } else if let error = model.deepLinkError {
+            GlassStatusBanner(message: error, retryTitle: LocalizedString.string("deeplink.dismiss")) {
+                model.dismissDeepLinkError()
+            }
+        }
+    }
+
+    @ViewBuilder private var channelSearchToolbarItem: some View {
+        @Bindable var search = model.search
+        HStack(spacing: 0) {
+            if isSearchExpanded {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    ToolbarSearchField(text: $search.text, focused: $isSearchFocused,
+                                       prompt: model.messageSearchPrompt,
+                                       submit: runSearch, escape: collapseSearch)
+                }
+                .frame(width: 200)
+                .padding(.horizontal, 8)
+                .transition(.opacity)
+                .popover(isPresented: Binding(
+                    get: { isSearchFocused && !searchSuggestions.isEmpty },
+                    set: { _ in }
+                ), arrowEdge: .bottom) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(searchSuggestions) { suggestion in
+                            Button {
+                                search.text = suggestion.completion
+                                isSearchFocused = true
+                            } label: {
+                                Label {
+                                    Text("\(suggestion.title)  \(Text(suggestion.detail).foregroundStyle(.secondary))")
+                                } icon: { Image(systemName: suggestion.symbol) }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .buttonStyle(.plain)
+                            .padding(6)
+                        }
+                    }
+                    .padding(6)
+                    .frame(width: 240)
+                }
+            } else {
+                Button(LocalizedString.string("common.search"), systemImage: "magnifyingglass") { expandSearch() }
+                    .help(LocalizedString.string("root.searchHint"))
+                    .accessibilityIdentifier("channel-toolbar-search")
+                    .transition(.opacity)
+            }
+        }
+        .animation(searchAnimation, value: isSearchExpanded)
     }
 
     private func expandSearch() {
@@ -261,5 +294,43 @@ public struct RootView: View {
         if let channel = model.selectedChannel { return channel.topic ?? model.selectedGuild?.name ?? "" }
         if let dm = model.selectedPrivateChannel { return dm.isGroup ? "\(dm.recipients.count + 1) members" : dm.recipients.first?.status.label ?? "" }
         return ""
+    }
+}
+
+private struct FullSizeTitlebarHost: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { TitlebarView() }
+
+    func updateNSView(_: NSView, context: Context) {}
+
+    private final class TitlebarView: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window else { return }
+            window.titlebarAppearsTransparent = true
+            if !window.styleMask.contains(.fullSizeContentView) {
+                window.styleMask.insert(.fullSizeContentView)
+            }
+        }
+    }
+}
+
+private struct IncomingCallOverlay: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let call = model.incomingCallChannel
+        ZStack {
+            if let call {
+                IncomingCallBanner(channel: call) {
+                    Task { await model.answerCall(call.id) }
+                } decline: {
+                    Task { await model.declineCall(call.id) }
+                }
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        // Answering also updates the sidebar and chat. Only the overlay should animate.
+        .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: call?.id)
     }
 }

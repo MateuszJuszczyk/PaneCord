@@ -2,19 +2,199 @@ import PaneCordCore
 import SwiftUI
 
 public struct SettingsView: View {
-    public init() {}
+    @Environment(AppModel.self) private var model: AppModel?
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @State private var selection: Pane = .account
+    @State private var query = ""
+    @FocusState private var isSearchFocused: Bool
+    let shortcuts: NavigationShortcuts
+
+    public init(shortcuts: NavigationShortcuts = NavigationShortcuts()) {
+        self.shortcuts = shortcuts
+    }
+
     public var body: some View {
-        TabView {
-            Tab(LocalizedString.string("settings.tab.account"), systemImage: "person.crop.circle") { MyAccountPane() }
-            Tab(LocalizedString.string("settings.tab.privacy"), systemImage: "hand.raised") { PrivacyPane() }
-            Tab(LocalizedString.string("sessions.tab"), systemImage: "laptopcomputer.and.iphone") { SessionsPane() }
-            Tab(LocalizedString.string("settings.tab.appearance"), systemImage: "paintpalette") { AppearancePane() }
-            Tab(LocalizedString.string("settings.tab.notifications"), systemImage: "bell") { NotificationsPane() }
-            Tab(LocalizedString.string("settings.tab.voiceVideo"), systemImage: "waveform") { VoiceVideoPane() }
-            Tab(LocalizedString.string("settings.tab.language"), systemImage: "globe") { LanguagePane() }
-            Tab(LocalizedString.string("settings.tab.about"), systemImage: "info.circle") { AboutPane() }
+        let palette = model?.appearance.communityTheme?.palette(for: scheme, contrast: contrast)
+        let accent = model?.appearance.accent ?? .monochrome
+        HStack(spacing: 0) {
+            sidebar.frame(width: 218)
+
+            Divider()
+
+            detail(for: currentPane)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
-        .frame(width: 560)
+        .frame(minWidth: 778, minHeight: 510)
+        .tint(accent.tint(palette: palette, scheme: scheme))
+        .onChange(of: availablePanes) { _, panes in
+            if !panes.contains(selection) { selection = .account }
+        }
+    }
+
+    private var sidebar: some View {
+        let panesByGroup = Dictionary(grouping: matchingPanes, by: \.group)
+        let visibleGroups = PaneGroup.allCases.filter { panesByGroup[$0] != nil }
+        return VStack(spacing: 0) {
+            searchField.padding(.horizontal, 12).padding(.vertical, 10)
+
+            List(selection: sidebarSelection) {
+                ForEach(visibleGroups) { group in
+                    Section(group.title) {
+                        ForEach(panesByGroup[group, default: []]) { pane in
+                            Label(pane.title, systemImage: pane.symbol)
+                                .tag(pane)
+                        }
+                    }
+                }
+            }
+            .listStyle(.sidebar)
+            .accessibilityLabel(LocalizedString.string("sidebar.panel.settings"))
+            .overlay(alignment: .top) {
+                if visibleGroups.isEmpty {
+                    Text(LocalizedString.string("settings.sidebar.noResults"))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(12)
+                }
+            }
+        }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            TextField(LocalizedString.string("settings.sidebar.search"), text: $query)
+                .textFieldStyle(.plain)
+                .focused($isSearchFocused)
+                .onSubmit {
+                    let matches = matchingPanes
+                    if query.contains(where: { !$0.isWhitespace }), matches.count == 1, let match = matches.first {
+                        selection = match
+                    }
+                }
+                .onKeyPress(.escape) {
+                    guard !query.isEmpty else { return .ignored }
+                    query = ""
+                    return .handled
+                }
+            if !query.isEmpty {
+                let clearTitle = LocalizedString.string("settings.sidebar.clearSearch")
+                Button {
+                    query = ""
+                    isSearchFocused = true
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help(clearTitle)
+                .accessibilityLabel(clearTitle)
+            }
+        }
+        .font(.callout)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(.primary.opacity(0.055), in: .rect(cornerRadius: 7))
+        .hairline(cornerRadius: 7)
+        .overlay {
+            if isSearchFocused {
+                RoundedRectangle(cornerRadius: 7).strokeBorder(.tint, lineWidth: 1.5)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+
+    private var availablePanes: [Pane] {
+        model == nil ? [.account, .shortcuts] : Pane.allCases
+    }
+
+    private var matchingPanes: [Pane] {
+        // Localized matching folds accents but leaves letters like Polish ł intact.
+        let latinToASCII = StringTransform("Latin-ASCII")
+        let normalizedQuery = query.applyingTransform(latinToASCII, reverse: false) ?? query
+        let terms = normalizedQuery.split(whereSeparator: \.isWhitespace)
+        guard !terms.isEmpty else { return availablePanes }
+        return availablePanes.filter { pane in
+            let label = pane.title
+            let title = label.applyingTransform(latinToASCII, reverse: false) ?? label
+            return terms.allSatisfy { title.localizedStandardContains($0) }
+        }
+    }
+
+    private var sidebarSelection: Binding<Pane?> {
+        Binding {
+            matchingPanes.contains(currentPane) ? currentPane : nil
+        } set: { pane in
+            // Removing a filtered row can temporarily clear List's selection.
+            // Keep the detail pane open until the user picks a different row.
+            if let pane, matchingPanes.contains(pane) { selection = pane }
+        }
+    }
+
+    private var currentPane: Pane {
+        availablePanes.contains(selection) ? selection : .account
+    }
+
+    @ViewBuilder private func detail(for pane: Pane) -> some View {
+        switch pane {
+        case .account:
+            if model != nil { MyAccountPane() }
+            else { Text(LocalizedString.string("app.settings.signInRequired")).padding(32) }
+        case .privacy: PrivacyPane()
+        case .sessions: SessionsPane()
+        case .appearance: AppearancePane()
+        case .notifications: NotificationsPane()
+        case .voiceVideo: VoiceVideoPane()
+        case .shortcuts: NavigationShortcutsPane(shortcuts: shortcuts)
+        case .language: LanguagePane()
+        case .about: AboutPane()
+        }
+    }
+
+    private enum PaneGroup: CaseIterable, Identifiable {
+        case account, app
+
+        var id: Self { self }
+
+        var title: String {
+            switch self {
+            case .account: LocalizedString.string("settings.sidebar.group.account")
+            case .app: LocalizedString.string("settings.sidebar.group.app")
+            }
+        }
+    }
+
+    private enum Pane: CaseIterable, Identifiable {
+        case account, privacy, sessions, appearance, notifications, voiceVideo, shortcuts, language, about
+
+        var id: Self { self }
+
+        var group: PaneGroup {
+            switch self {
+            case .account, .privacy, .sessions: .account
+            case .appearance, .notifications, .voiceVideo, .shortcuts, .language, .about: .app
+            }
+        }
+
+        private var label: (key: String, symbol: String) {
+            switch self {
+            case .account: ("settings.tab.account", "person.crop.circle")
+            case .privacy: ("settings.tab.privacy", "hand.raised")
+            case .sessions: ("sessions.tab", "laptopcomputer.and.iphone")
+            case .appearance: ("settings.tab.appearance", "paintpalette")
+            case .notifications: ("settings.tab.notifications", "bell")
+            case .voiceVideo: ("settings.tab.voiceVideo", "waveform")
+            case .shortcuts: ("settings.tab.shortcuts", "keyboard")
+            case .language: ("settings.tab.language", "globe")
+            case .about: ("settings.tab.about", "info.circle")
+            }
+        }
+
+        var title: String { LocalizedString.string(label.key) }
+        var symbol: String { label.symbol }
     }
 }
 
@@ -53,24 +233,30 @@ private struct NotificationsPane: View {
 
 private struct AppearancePane: View {
     @Environment(AppModel.self) private var model
+    @State private var showingThemes = false
 
     var body: some View {
         @Bindable var model = model
         Form {
             Section(LocalizedString.string("settings.appearance.section")) {
-                Picker(LocalizedString.string("settings.appearance.mode"), selection: $model.appearance.mode) {
-                    ForEach(AppearanceMode.allCases) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                Picker(LocalizedString.string("settings.appearance.accent"), selection: $model.appearance.accent) {
-                    ForEach(AccentChoice.allCases) { Text($0.title).tag($0) }
-                }
+                AppearanceModePicker(selection: $model.appearance.mode)
+                AppearanceAccentPicker(selection: $model.appearance.accent, mode: model.appearance.mode,
+                                       communityTheme: model.appearance.communityTheme)
                 Picker(LocalizedString.string("settings.appearance.background"), selection: $model.appearance.background) {
                     ForEach(BackgroundStyle.allCases) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
                 Text(LocalizedString.string("settings.appearance.contrastNote"))
                     .font(.caption).foregroundStyle(.secondary)
+            }
+            Section(LocalizedString.string("settings.themes.title")) {
+                LabeledContent(LocalizedString.string("settings.themes.current")) {
+                    Text(model.appearance.communityTheme?.name ?? LocalizedString.string("settings.themes.builtIn"))
+                }
+                Button(LocalizedString.string("settings.themes.browse")) { showingThemes = true }
+                if model.appearance.communityTheme != nil {
+                    Button(LocalizedString.string("settings.themes.restore")) { model.appearance.communityTheme = nil }
+                }
             }
             Section(LocalizedString.string("settings.appearance.layoutSection")) {
                 Picker(LocalizedString.string("settings.appearance.density"), selection: $model.appearance.density) {
@@ -83,14 +269,23 @@ private struct AppearancePane: View {
             }
         }
         .formStyle(.grouped)
-        .frame(height: 390)
+        .sheet(isPresented: $showingThemes) {
+            CommunityThemeGallery()
+        }
     }
 }
 
 private struct AboutPane: View {
     var body: some View {
         VStack(spacing: 10) {
-            Image(systemName: "square.stack.3d.up.fill").font(.system(size: 44)).foregroundStyle(.tint)
+            if let icon = AppIcon.image() {
+                Image(nsImage: icon)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 64, height: 64)
+            } else {
+                Image(systemName: "square.stack.3d.up.fill").font(.system(size: 44)).foregroundStyle(.tint)
+            }
             Text("PaneCord").font(.title.bold())
             Text(BuildInfo(bundle: .main).displayString)
                 .font(.callout)

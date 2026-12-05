@@ -42,6 +42,8 @@ use tokio::{
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tracing::{debug, info, instrument, trace, warn};
 
+const SINK_WANTS_INTERVAL: Duration = Duration::from_secs(5);
+
 pub(crate) struct AuxNetwork {
     rx: Receiver<WsMessage>,
     ws_client: WsStream,
@@ -52,6 +54,8 @@ pub(crate) struct AuxNetwork {
 
     speaking: SpeakingState,
     last_heartbeat_nonce: Option<u64>,
+    #[cfg(feature = "panecord-require-dave")]
+    missed_heartbeats: u8,
 
     attempt_idx: usize,
     info: ConnectionInfo,
@@ -91,6 +95,8 @@ impl AuxNetwork {
 
             speaking: SpeakingState::empty(),
             last_heartbeat_nonce: None,
+            #[cfg(feature = "panecord-require-dave")]
+            missed_heartbeats: 0,
 
             attempt_idx,
             info,
@@ -108,10 +114,19 @@ impl AuxNetwork {
     #[instrument(skip(self))]
     async fn run(&mut self, interconnect: &mut Interconnect) {
         let mut next_heartbeat = Instant::now() + self.heartbeat_interval;
+        #[cfg(feature = "panecord-require-dave")]
+        let camera_receives = self
+            .ws_client
+            .camera()
+            .is_some_and(|camera| camera.receives_video());
+        #[cfg(not(feature = "panecord-require-dave"))]
+        let camera_receives = false;
+        let mut next_sink_wants = Instant::now();
 
         loop {
             let mut ws_error = false;
             let mut should_reconnect = false;
+            let mut needs_new_session = false;
             let mut ws_reason = None;
 
             let hb = sleep_until(next_heartbeat);
@@ -136,10 +151,26 @@ impl AuxNetwork {
                 }
                 inner_msg = self.rx.recv_async() => {
                     match inner_msg {
-                        Ok(WsMessage::Ws(data)) => {
+                        Ok(WsMessage::Ws(data, replayed)) => {
                             self.ws_client = *data;
                             next_heartbeat = self.next_heartbeat();
                             self.dont_send = false;
+                            self.last_heartbeat_nonce = None;
+                            let result = self.replay(interconnect, replayed).await;
+                            #[cfg(feature = "panecord-require-dave")]
+                            {
+                                self.missed_heartbeats = 0;
+                            }
+                            next_sink_wants = Instant::now();
+                            match result {
+                                Ok(()) => {},
+                                Err(e) => {
+                                    ws_error = true;
+                                    should_reconnect = ws_error_is_not_final(&e);
+                                    needs_new_session = true;
+                                    ws_reason = Some((&e).into());
+                                }
+                            }
                         },
                         Ok(WsMessage::ReplaceInterconnect(i)) => {
                             *interconnect = i;
@@ -149,6 +180,11 @@ impl AuxNetwork {
                             next_heartbeat = self.next_heartbeat();
                         },
                         Ok(WsMessage::Speaking(is_speaking)) => {
+                            #[cfg(feature = "panecord-require-dave")]
+                            if self.ws_client.camera().is_some_and(|camera| camera.publishes_screen()) {
+                                // The publisher's op 5 is sent with its active op 12 below.
+                                continue;
+                            }
                             if self.speaking.contains(SpeakingState::MICROPHONE) != is_speaking && !self.dont_send {
                                 self.speaking.set(SpeakingState::MICROPHONE, is_speaking);
                                 info!("Changing to {:?}", self.speaking);
@@ -172,10 +208,22 @@ impl AuxNetwork {
                                 }
                             }
                         },
+                        #[cfg(feature = "panecord-require-dave")]
+                        Ok(WsMessage::Camera) => {
+                            let camera = self.ws_client.camera().cloned().filter(|_| !self.dont_send);
+                            if let Some(camera) = camera {
+                                if let Err(e) = self.send_camera_announcement(&camera).await {
+                                    should_reconnect = ws_error_is_not_final(&e);
+                                    ws_reason = Some((&e).into());
+                                    ws_error = true;
+                                }
+                            }
+                        },
                         Ok(WsMessage::Deliver(msg)) => {
                             ws_error |= match self.process_ws(interconnect, msg).await {
                                 Err(e) => {
                                     should_reconnect = ws_error_is_not_final(&e);
+                                    needs_new_session = true;
                                     ws_reason = Some((&e).into());
                                     true
                                 }
@@ -187,7 +235,9 @@ impl AuxNetwork {
                         },
                     }
                 }
-                ws_msg = self.ws_client.recv_event_no_timeout(), if !self.dont_send => {
+                // Deliver events buffered during Identify before new socket reads.
+                // Otherwise a newer disconnect can be followed by an older SSRC binding.
+                ws_msg = self.ws_client.recv_event_no_timeout(), if !self.dont_send && self.rx.is_empty() => {
                     ws_error = match ws_msg {
                         Err(e) => {
                             should_reconnect = ws_error_is_not_final(&e);
@@ -198,6 +248,7 @@ impl AuxNetwork {
                             match self.process_ws(interconnect, msg).await {
                                 Err(e) => {
                                     should_reconnect = ws_error_is_not_final(&e);
+                                    needs_new_session = true;
                                     ws_reason = Some((&e).into());
                                     true
                                 },
@@ -207,12 +258,31 @@ impl AuxNetwork {
                         _ => false,
                     };
                 }
+                // This branch is disabled for callers without camera transport.
+                () = sleep_until(next_sink_wants), if camera_receives && !self.dont_send => {
+                    #[cfg(feature = "panecord-require-dave")]
+                    if let Err(e) = self.subscribe_to_video().await {
+                        ws_error = true;
+                        should_reconnect = ws_error_is_not_final(&e);
+                        ws_reason = Some((&e).into());
+                    }
+                    next_sink_wants = Instant::now() + SINK_WANTS_INTERVAL;
+                }
             }
 
             if ws_error {
                 self.dont_send = true;
+                #[cfg(feature = "panecord-require-dave")]
+                if let Some(camera) = self.ws_client.camera() {
+                    camera.pause(true);
+                }
 
                 if should_reconnect {
+                    if needs_new_session {
+                        // The sequence already includes the event whose reply failed.
+                        drop(interconnect.core.send(CoreMessage::FullReconnect));
+                        break;
+                    }
                     drop(interconnect.core.send(CoreMessage::Reconnect));
                 } else {
                     drop(interconnect.core.send(CoreMessage::SignalWsClosure(
@@ -231,6 +301,16 @@ impl AuxNetwork {
     }
 
     async fn send_heartbeat(&mut self) -> Result<(), WsError> {
+        if self.dont_send {
+            return Ok(());
+        }
+        #[cfg(feature = "panecord-require-dave")]
+        if self.ws_client.2.is_some() && self.last_heartbeat_nonce.is_some() {
+            self.missed_heartbeats += 1;
+            if self.missed_heartbeats >= 2 {
+                return Err(WsError::WsClosed(None));
+            }
+        }
         // Discord have suddenly, mysteriously, started rejecting
         // ints-as-strings. Keep JS happy here, I suppose...
         const JS_MAX_INT: u64 = (1u64 << 53) - 1;
@@ -241,12 +321,68 @@ impl AuxNetwork {
 
         trace!("Sent heartbeat {:?}", self.speaking);
 
-        if !self.dont_send {
+        #[cfg(feature = "panecord-require-dave")]
+        if let Some(seq) = &self.ws_client.2 {
+            let payload =
+                serde_json::json!({"op":3,"d":{"t":nonce,"seq_ack":seq.load(Ordering::Acquire)}});
+            return self.ws_client.send_value(&payload).await;
+        }
+        self.ws_client
+            .send_json(&GatewayEvent::from(Heartbeat { nonce }))
+            .await
+    }
+
+    async fn replay(
+        &mut self,
+        interconnect: &Interconnect,
+        replayed: Vec<GatewayEvent>,
+    ) -> Result<(), WsError> {
+        for event in replayed {
+            self.process_ws(interconnect, event).await?;
+        }
+        #[cfg(feature = "panecord-require-dave")]
+        if let Some(camera) = self.ws_client.camera().cloned() {
+            if camera.publishes_screen() {
+                camera.pause(false);
+                self.send_camera_announcement(&camera).await?;
+            } else {
+                self.send_camera_announcement(&camera).await?;
+                camera.pause(false);
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "panecord-require-dave")]
+    async fn subscribe_to_video(&mut self) -> Result<(), WsError> {
+        self.ws_client
+            .send_value(&serde_json::json!({"op":15,"d":{"any":100}}))
+            .await
+    }
+
+    #[cfg(feature = "panecord-require-dave")]
+    async fn send_camera_announcement(
+        &mut self,
+        camera: &crate::driver::camera::CameraMedia,
+    ) -> Result<(), WsError> {
+        let data = camera.announcement(
+            camera.announcing() && (!camera.publishes_screen() || camera.can_announce()),
+        );
+        let published = data["d"]["video_ssrc"].as_u64().unwrap_or(0) != 0;
+        if published && camera.publishes_screen() {
             self.ws_client
-                .send_json(&GatewayEvent::from(Heartbeat { nonce }))
+                .send_value(&serde_json::json!({
+                    "op": 5,
+                    "d": {
+                        "delay": 0,
+                        "speaking": SpeakingState::SOUNDSHARE.bits(),
+                        "ssrc": self.ssrc,
+                    },
+                }))
                 .await?;
         }
-
+        self.ws_client.send_value(&data).await?;
+        camera.record_announcement(published);
         Ok(())
     }
 
@@ -255,12 +391,28 @@ impl AuxNetwork {
         interconnect: &Interconnect,
         value: GatewayEvent,
     ) -> Result<(), WsError> {
+        #[cfg(feature = "panecord-require-dave")]
+        let transition_camera = if matches!(
+            &value,
+            GatewayEvent::DavePrepareTransition(_)
+                | GatewayEvent::DaveExecuteTransition(_)
+                | GatewayEvent::DavePrepareEpoch(_)
+                | GatewayEvent::DaveMlsAnnounceCommitTransition(_)
+                | GatewayEvent::DaveMlsWelcome(_)
+        ) {
+            self.ws_client.camera().cloned()
+        } else {
+            None
+        };
+        #[cfg(feature = "panecord-require-dave")]
+        if let Some(camera) = &transition_camera {
+            camera.transition(true);
+        }
         match value {
             GatewayEvent::Speaking(ev) => {
                 #[cfg(feature = "receive")]
-                if let Some(user_id) = &ev.user_id {
-                    self.ssrc_signalling.user_ssrc_map.insert(*user_id, ev.ssrc);
-                    self.ssrc_signalling.ssrc_user_map.insert(ev.ssrc, *user_id);
+                if let Some(user_id) = ev.user_id.filter(|&user| user != self.info.user_id.into()) {
+                    self.ssrc_signalling.bind(user_id, ev.ssrc);
                 }
 
                 drop(interconnect.events.send(EventMessage::FireCoreEvent(
@@ -268,13 +420,16 @@ impl AuxNetwork {
                 )));
             },
             GatewayEvent::ClientConnect(ev) => {
+                #[cfg(all(feature = "receive", feature = "panecord-require-dave"))]
+                if ev.user_id != self.info.user_id.into() {
+                    self.ssrc_signalling.bind(ev.user_id, ev.audio_ssrc);
+                }
+                #[cfg(not(all(feature = "receive", feature = "panecord-require-dave")))]
                 debug!("Received discontinued ClientConnect: {:?}", ev);
             },
             GatewayEvent::ClientDisconnect(ev) => {
                 #[cfg(feature = "receive")]
-                {
-                    self.ssrc_signalling.disconnected_users.insert(ev.user_id);
-                }
+                self.ssrc_signalling.unbind(ev.user_id);
 
                 self.recognized_user_ids.remove(&ev.user_id);
 
@@ -286,8 +441,13 @@ impl AuxNetwork {
                 self.recognized_user_ids.extend(&ev.user_ids);
             },
             GatewayEvent::HeartbeatAck(ev) => {
-                if let Some(nonce) = self.last_heartbeat_nonce.take() {
+                if let Some(nonce) = self.last_heartbeat_nonce {
                     if ev.nonce == nonce {
+                        self.last_heartbeat_nonce = None;
+                        #[cfg(feature = "panecord-require-dave")]
+                        {
+                            self.missed_heartbeats = 0;
+                        }
                         trace!("Heartbeat ACK received.");
                     } else {
                         warn!(
@@ -333,17 +493,21 @@ impl AuxNetwork {
                     self.dave_pending_transitions.clear();
                     return Err(WsError::DaveRequired);
                 }
-                if ev.epoch != 1 { return Ok(()); }
-                self.dave_protocol_version
-                    .store(ev.protocol_version, Ordering::Relaxed);
-                match self.reinit_dave_session().await {
-                    Err(DaveReinitError::Ws(e)) => return Err(e),
-                    Err(e) => {
-                        warn!(error = ?e, "failed to reinitialize DAVE session");
-                        #[cfg(feature = "panecord-require-dave")]
-                        { self.dave_protocol_version.store(0, Ordering::Release); return Err(WsError::DaveRequired); }
-                    },
-                    _ => {},
+                if ev.epoch == 1 {
+                    self.dave_protocol_version
+                        .store(ev.protocol_version, Ordering::Relaxed);
+                    match self.reinit_dave_session().await {
+                        Err(DaveReinitError::Ws(e)) => return Err(e),
+                        Err(e) => {
+                            warn!(error = ?e, "failed to reinitialize DAVE session");
+                            #[cfg(feature = "panecord-require-dave")]
+                            {
+                                self.dave_protocol_version.store(0, Ordering::Release);
+                                return Err(WsError::DaveRequired);
+                            }
+                        },
+                        _ => {},
+                    }
                 }
             },
             GatewayEvent::DaveMlsExternalSender(ev) => {
@@ -406,18 +570,7 @@ impl AuxNetwork {
                     },
                     Some(Err(e)) => {
                         warn!("MLS commit errored: {e:?}");
-                        self.ws_client
-                            .send_json(&GatewayEvent::from(DaveMlsInvalidCommitWelcome {
-                                transition_id: ev.transition_id,
-                            }))
-                            .await?;
-                        match self.reinit_dave_session().await {
-                            Err(DaveReinitError::Ws(e)) => return Err(e),
-                            Err(e) => {
-                                warn!(error = ?e, "failed to reinitialize DAVE session");
-                            },
-                            _ => {},
-                        }
+                        self.recover_dave(ev.transition_id).await?;
                     },
                     Some(Ok(())) | None => {},
                 }
@@ -438,18 +591,7 @@ impl AuxNetwork {
 
                 Some(Err(e)) => {
                     warn!("MLS welcome errored: {e:?}");
-                    self.ws_client
-                        .send_json(&GatewayEvent::from(DaveMlsInvalidCommitWelcome {
-                            transition_id: ev.transition_id,
-                        }))
-                        .await?;
-                    match self.reinit_dave_session().await {
-                        Err(DaveReinitError::Ws(e)) => return Err(e),
-                        Err(e) => {
-                            warn!(error = ?e, "failed to reinitialize DAVE session");
-                        },
-                        _ => {},
-                    }
+                    self.recover_dave(ev.transition_id).await?;
                 },
                 Some(Ok(())) | None => {},
             },
@@ -458,6 +600,13 @@ impl AuxNetwork {
             },
         }
 
+        #[cfg(feature = "panecord-require-dave")]
+        if let Some(camera) = transition_camera {
+            camera.transition(!self.dave_pending_transitions.is_empty());
+            if camera.announcing() && camera.can_announce() {
+                self.send_camera_announcement(&camera).await?;
+            }
+        }
         Ok(())
     }
 
@@ -479,6 +628,28 @@ impl AuxNetwork {
         let dave_session = (*dave_session_lock).as_mut()?;
 
         Some(dave_session.process_welcome(welcome))
+    }
+
+    async fn recover_dave(&mut self, transition_id: u16) -> Result<(), WsError> {
+        self.dave_pending_transitions.clear();
+        self.ws_client
+            .send_json(&GatewayEvent::from(DaveMlsInvalidCommitWelcome {
+                transition_id,
+            }))
+            .await?;
+        match self.reinit_dave_session().await {
+            Err(DaveReinitError::Ws(e)) => return Err(e),
+            Err(e) => {
+                warn!(error = ?e, "failed to reinitialize DAVE session");
+                #[cfg(feature = "panecord-require-dave")]
+                {
+                    self.dave_protocol_version.store(0, Ordering::Release);
+                    return Err(WsError::DaveRequired);
+                }
+            },
+            Ok(()) => {},
+        }
+        Ok(())
     }
 
     async fn reinit_dave_session(&mut self) -> Result<(), DaveReinitError> {
@@ -555,25 +726,30 @@ pub(crate) async fn runner(mut interconnect: Interconnect, mut aux: AuxNetwork) 
 fn ws_error_is_not_final(err: &WsError) -> bool {
     match err {
         #[cfg(feature = "panecord-require-dave")]
-        WsError::DaveRequired => false,
+        WsError::DaveRequired
+        | WsError::UnsupportedVideoCodec
+        | WsError::Binary(_)
+        | WsError::Json(_) => false,
         #[cfg(feature = "tungstenite")]
         WsError::WsClosed(Some(frame)) => match frame.code {
-            CloseCode::Library(l) =>
+            CloseCode::Library(l) => {
                 if let Some(code) = VoiceCloseCode::from_u16(l) {
                     code.should_resume()
                 } else {
                     true
-                },
+                }
+            },
             _ => true,
         },
         #[cfg(feature = "tws")]
         WsError::WsClosed(Some(code)) => match (*code).into() {
-            code @ 4000..=4999_u16 =>
+            code @ 4000..=4999_u16 => {
                 if let Some(code) = VoiceCloseCode::from_u16(code) {
                     code.should_resume()
                 } else {
                     true
-                },
+                }
+            },
             _ => true,
         },
         e => {
@@ -583,10 +759,15 @@ fn ws_error_is_not_final(err: &WsError) -> bool {
     }
 }
 
+#[cfg(all(test, feature = "panecord-require-dave", feature = "tungstenite"))]
+mod soundshare_tests;
+
 #[cfg(all(test, feature = "panecord-require-dave"))]
 mod panecord_tests {
     #[test]
     fn policy_rejection_is_terminal_not_a_resume_request() {
-        assert!(!super::ws_error_is_not_final(&crate::ws::Error::DaveRequired));
+        assert!(!super::ws_error_is_not_final(
+            &crate::ws::Error::DaveRequired
+        ));
     }
 }

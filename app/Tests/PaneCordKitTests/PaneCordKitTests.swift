@@ -303,7 +303,7 @@ private func firstTextChannel(_ client: MockDiscordClient) async throws -> Snowf
         let legacy = #"{"background":"aurora","accent":"pink","density":"roomy","surfaceOpacity":0.8}"#.data(using: .utf8)!
         let settings = try JSONDecoder().decode(AppearanceSettings.self, from: legacy)
         #expect(settings.background == .system)
-        #expect(settings.accent == .system)
+        #expect(settings.accent == .monochrome)
         #expect(settings.density == .roomy)
         #expect(settings.mode == .system)
     }

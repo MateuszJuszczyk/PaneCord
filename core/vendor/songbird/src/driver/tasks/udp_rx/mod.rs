@@ -46,6 +46,8 @@ struct UdpRx {
     udp_socket: UdpSocket,
     dave_session: Arc<RwLock<Option<davey::DaveSession>>>,
     dave_protocol_version: Arc<AtomicU16>,
+    #[cfg(feature = "panecord-require-dave")]
+    camera: Option<Arc<crate::driver::camera::CameraMedia>>,
 }
 
 impl UdpRx {
@@ -89,15 +91,18 @@ impl UdpRx {
                         silent: HashSet::new(),
                     };
 
+                    // A reused SSRC starts a fresh decoder, even when the previous
+                    // sender still has frames queued in its jitter buffer.
+                    self.decoder_map.retain(|&ssrc, state| {
+                        state.has_source(self.ssrc_signalling.source(ssrc).as_ref())
+                    });
                     for (ssrc, state) in &mut self.decoder_map {
                         match state.get_voice_tick(&self.config) {
                             Ok(Some(data)) => {
                                 tick.speaking.insert(*ssrc, data);
                             },
                             Ok(None) => {
-                                if !state.disconnected {
-                                    tick.silent.insert(*ssrc);
-                                }
+                                tick.silent.insert(*ssrc);
                             },
                             Err(e) => {
                                 warn!("Decode error for SSRC {ssrc}: {e:?}");
@@ -113,33 +118,6 @@ impl UdpRx {
                 () = tokio::time::sleep_until(cleanup_time) => {
                     // periodic cleanup.
                     let now = Instant::now();
-
-                    // check ssrc map to see if the WS task has informed us of any disconnects.
-                    loop {
-                        // This is structured in an odd way to prevent deadlocks.
-                        // while-let seemed to keep the dashmap iter() alive for block scope, rather than
-                        // just the initialiser.
-                        let id = {
-                            if let Some(id) = self.ssrc_signalling.disconnected_users.iter().next().map(|v| *v.key()) {
-                                id
-                            } else {
-                                break;
-                            }
-                        };
-
-                        _ = self.ssrc_signalling.disconnected_users.remove(&id);
-                        if let Some((_, ssrc)) = self.ssrc_signalling.user_ssrc_map.remove(&id) {
-                            let _ = self.ssrc_signalling.ssrc_user_map.remove(&ssrc);
-
-                            if let Some(state) = self.decoder_map.get_mut(&ssrc) {
-                                // don't cleanup immediately: leave for later cycle
-                                // this is key with reorder/jitter buffers where we may
-                                // still need to decode post disconnect for ~0.2s.
-                                state.prune_time = now + Duration::from_secs(1);
-                                state.disconnected = true;
-                            }
-                        }
-                    }
 
                     // now remove all dead ssrcs.
                     self.decoder_map.retain(|_, v| v.prune_time > now);
@@ -162,21 +140,63 @@ impl UdpRx {
 
         match demux::demux_mut(packet.as_mut()) {
             DemuxedMut::Rtp(mut rtp) => {
+                #[cfg(feature = "panecord-require-dave")]
+                if let discortp::rtp::RtpType::Dynamic(payload_type) = rtp.get_payload_type() {
+                    if rtp.get_version() == RTP_VERSION
+                        && crate::driver::camera::supports(payload_type)
+                    {
+                        let Some(camera) = &self.camera else {
+                            return;
+                        };
+                        let Ok((start, tail)) = self.cipher.decrypt_rtp_in_place(&mut rtp) else {
+                            return;
+                        };
+                        let payload = rtp.payload();
+                        let Some(body) = payload.get(start..payload.len().saturating_sub(tail))
+                        else {
+                            return;
+                        };
+                        let body = if rtp.get_padding() != 0 {
+                            let Some(padding) = body.last().copied().filter(|&n| n != 0) else {
+                                return;
+                            };
+                            let Some(end) = body.len().checked_sub(usize::from(padding)) else {
+                                return;
+                            };
+                            &body[..end]
+                        } else {
+                            body
+                        };
+                        if !body.is_empty() {
+                            camera.receive(
+                                payload_type,
+                                rtp.get_ssrc(),
+                                rtp.get_sequence().into(),
+                                rtp.get_timestamp().into(),
+                                rtp.get_marker() != 0,
+                                body,
+                            );
+                        }
+                        return;
+                    }
+                }
                 if !rtp_valid(&rtp.to_immutable()) {
                     error!("Illegal RTP message received.");
                     return;
                 }
 
+                let ssrc = rtp.get_ssrc();
+                let source = self.ssrc_signalling.source(ssrc);
                 let mut packet_data = if self.config.decode_mode.should_decrypt() {
-                    let out = self.cipher.decrypt_rtp_in_place(&mut rtp).map(|(s, t)| {
+                    let out = self.cipher.decrypt_rtp_in_place(&mut rtp).and_then(|(start, tail)| {
                         if rtp.get_padding() != 0 {
-                            let payload = rtp.payload();
-                            let payload_length = payload.len();
-                            let padding_count = payload[payload_length - t - 1] as usize;
-
-                            (s, t + padding_count, true)
+                            let body = rtp.payload().len().saturating_sub(tail);
+                            if body <= start {
+                                return Err(super::error::Error::IllegalVoicePacket);
+                            }
+                            Ok((start, tail + usize::from(rtp.payload()[body - 1])))
                         } else {
-                            (s, t, true)
+                            Ok((start, tail))
                         }
                     });
 
@@ -189,11 +209,16 @@ impl UdpRx {
                     None
                 };
 
-                if let Some((rtp_body_start, rtp_body_tail, decrypted)) = packet_data {
-                    let ssrc = rtp.get_ssrc();
+                #[cfg(feature = "panecord-require-dave")]
+                if self.config.decode_mode.should_decrypt() && (packet_data.is_none() || source.is_none()) {
+                    return;
+                }
+                if let Some((rtp_body_start, rtp_body_tail)) = packet_data {
                     let payload = rtp.payload_mut();
-                    let payload_length = payload.len();
-                    let body = &mut payload[rtp_body_start..payload_length - rtp_body_tail];
+                    let body_end = payload.len().saturating_sub(rtp_body_tail);
+                    let Some(body) = payload.get_mut(rtp_body_start..body_end) else {
+                        return;
+                    };
                     let body_length = body.len();
 
                     // If the packet is transport-decrypted, DAVE is enabled, and the packet
@@ -203,12 +228,11 @@ impl UdpRx {
                     // - 1 byte protocol supplemental data size
                     // - 2 byte magic marker
                     #[cfg(feature = "panecord-require-dave")]
-                    if !dave_frame_allowed(self.dave_protocol_version.load(Ordering::Acquire), decrypted, body)
+                    if !dave_frame_allowed(self.dave_protocol_version.load(Ordering::Acquire), true, body)
                     {
                         return;
                     }
-                    if decrypted
-                        && (cfg!(feature = "panecord-require-dave") || self.dave_protocol_version.load(Ordering::Relaxed) != 0)
+                    if (cfg!(feature = "panecord-require-dave") || self.dave_protocol_version.load(Ordering::Relaxed) != 0)
                         && body_length >= 11
                         && body[body_length - DAVE_MAGIC_MARKER.len()..body_length]
                             == DAVE_MAGIC_MARKER
@@ -216,7 +240,7 @@ impl UdpRx {
                         // Silently drop encrypted packets if it's not possible to decrypt them for
                         // one reason or another; otherwise there'd be error logs for trying to decode
                         // Opus
-                        let Some(user_id) = self.ssrc_signalling.ssrc_user_map.get(&ssrc) else {
+                        let Some(user_id) = source.as_ref() else {
                             return;
                         };
                         let Some(ref mut dave_session) = *self.dave_session.write().unwrap() else {
@@ -234,7 +258,6 @@ impl UdpRx {
                                 packet_data = Some((
                                     rtp_body_start,
                                     rtp_body_tail + (body.len() - decrypted_body.len()),
-                                    decrypted,
                                 ));
                                 body[..decrypted_body.len()].copy_from_slice(&decrypted_body);
                             },
@@ -256,18 +279,19 @@ impl UdpRx {
                 }
 
                 let rtp = rtp.to_immutable();
-                let (rtp_body_start, rtp_body_tail, decrypted) = packet_data.unwrap_or_else(|| {
+                let (rtp_body_start, rtp_body_tail) = packet_data.unwrap_or_else(|| {
                     (
                         crypto_mode.payload_prefix_len(),
                         crypto_mode.payload_suffix_len(),
-                        false,
                     )
                 });
 
-                let entry = self
-                    .decoder_map
-                    .entry(rtp.get_ssrc())
-                    .or_insert_with(|| SsrcState::new(&rtp, crypto_mode, &self.config));
+                let entry = self.decoder_map.entry(ssrc).or_insert_with(|| {
+                    SsrcState::new(&rtp, source.clone(), &self.config)
+                });
+                if !entry.has_source(source.as_ref()) {
+                    *entry = SsrcState::new(&rtp, source, &self.config);
+                }
 
                 // Only do this on RTP, rather than RTCP -- this pins decoder state liveness
                 // to *speech* rather than just presence.
@@ -275,7 +299,9 @@ impl UdpRx {
 
                 let store_pkt = StoredPacket {
                     packet: packet.freeze(),
-                    decrypted,
+                    decrypted: packet_data.is_some(),
+                    payload_offset: rtp_body_start,
+                    payload_end_pad: rtp_body_tail,
                 };
                 let packet = store_pkt.packet.clone();
                 entry.store_packet(store_pkt, &self.config);
@@ -326,7 +352,7 @@ impl UdpRx {
     }
 }
 
-#[instrument(skip(interconnect, rx, cipher))]
+#[instrument(skip(interconnect, rx, cipher, camera))]
 pub(crate) async fn runner(
     mut interconnect: Interconnect,
     rx: Receiver<UdpRxMessage>,
@@ -337,6 +363,9 @@ pub(crate) async fn runner(
     ssrc_signalling: Arc<SsrcTracker>,
     dave_session: Arc<RwLock<Option<davey::DaveSession>>>,
     dave_protocol_version: Arc<AtomicU16>,
+    #[cfg(feature = "panecord-require-dave")] camera: Option<
+        Arc<crate::driver::camera::CameraMedia>,
+    >,
 ) {
     trace!("UDP receive handle started.");
 
@@ -350,6 +379,8 @@ pub(crate) async fn runner(
         udp_socket,
         dave_session,
         dave_protocol_version,
+        #[cfg(feature = "panecord-require-dave")]
+        camera,
     };
 
     state.run(&mut interconnect).await;

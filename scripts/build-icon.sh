@@ -4,6 +4,7 @@
 # Icon Composer renderer (ictool). Needs Icon Composer in /Applications
 # (`brew install --cask icon-composer`). The .icns is the fallback icon for
 # builds without Xcode's actool; run this after editing the .icon document.
+# Also exports the neutral glass artwork used by the Direct Messages rail item.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ictool="${ICTOOL:-/Applications/Icon Composer.app/Contents/Executables/ictool}"
@@ -25,4 +26,13 @@ for size in 16 32 128 256 512; do
   done
 done
 iconutil -c icns "$iconset" -o app/Icon/AppIcon.icns
+cp app/Icon/AppIcon.icns app/Sources/PaneCordKit/Resources/AppIcon.icns
 echo "Wrote app/Icon/AppIcon.icns"
+
+rail_icon=app/Sources/PaneCordKit/Resources/DirectMessagesIcon.png
+"$ictool" app/Icon/PaneCord.icon --export-image --output-file "$work/rail.png" \
+  --platform macOS --rendition TintedLight --width 176 --height 176 --scale 1 \
+  --tint-color 0 --tint-strength 0 >/dev/null
+sips --matchTo '/System/Library/ColorSync/Profiles/Generic Gray Gamma 2.2 Profile.icc' \
+  "$work/rail.png" --out "$rail_icon" >/dev/null
+echo "Wrote $rail_icon"

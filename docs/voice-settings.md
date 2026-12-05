@@ -77,6 +77,11 @@ the edit optimistically and restoring the previous shape when the save is refuse
 rather than silently dropped, and its own save button because it is a separate route from
 the local device settings in the rest of the pane.
 
+The **Microphone Test** shows the input level for the selected device and reflects the input
+volume slider. Capture starts after an explicit click and microphone permission. Stopping the
+test, switching the input or settings section, closing the window, or joining a call releases
+capture. The meter is local and stores no audio.
+
 ## Tests
 
 | Crate / suite | Coverage |

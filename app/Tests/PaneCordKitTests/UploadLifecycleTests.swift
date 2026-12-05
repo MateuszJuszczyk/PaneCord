@@ -5,6 +5,11 @@ import Testing
 private func uploadUser() -> User { User(id: 1, username: "me", displayName: "Me", avatarHue: 0) }
 private actor UploadFixture: DiscordClientService {
     var drafts: [MessageDraft] = []
+    var observers: [UploadProgressHandler] = []
+    func sendMessage(channel: Snowflake, draft: MessageDraft, progress: UploadProgressHandler?) async throws -> Message {
+        if let progress { observers.append(progress) }
+        return try await sendMessage(channel: channel, draft: draft)
+    }
     var history: [Message] = []
     func setHistory(_ messages: [Message]) { history = messages }
     var fail = true
@@ -67,6 +72,38 @@ private actor UploadFixture: DiscordClientService {
         #expect(await second.send("", author: uploadUser(), files: [file]))
         #expect(budget.retainedBytes == 0)
     }
+    @Test func retryOwnsFreshByteCountsAndRejectsLateCallbacks() async throws {
+        let service = UploadFixture()
+        let timeline = ChannelTimeline(channelID: 3, service: service, uploadBudget: UploadRetentionBudget(limit: 3))
+        await service.configure(fail: true, hold: true)
+        let first = Task { await timeline.send("caption", author: uploadUser(), files: [file]) }
+        await service.waitForSend()
+        let old = try #require(await service.observers.first)
+        old(0, 0, 7, 100)
+        #expect(timeline.messages.first?.uploadProgress?.counts?.sent == 7)
+        await service.finish()
+        #expect(!(await first.value))
+        #expect(timeline.messages.first?.uploadProgress == nil)
+
+        await service.configure(fail: false, hold: true)
+        let nonce = try #require(timeline.messages.first?.nonce)
+        let retry = Task { await timeline.retry(nonce: nonce) }
+        await service.waitForSend()
+        old(0, 0, 99, 100)
+        let fresh = try #require(await service.observers.last)
+        #expect(timeline.messages.first?.uploadProgress?.counts == nil)
+        fresh(0, 0, 100, 100)
+        fresh(0, 1, 0, 100)
+        fresh(0, 0, 100, 100)
+        fresh(0, 1, 8, 100)
+        fresh(0, 1, 2, 100)
+        #expect(timeline.messages.first?.uploadProgress?.counts?.sent == 8)
+        await service.finish()
+        #expect(await retry.value)
+        fresh(0, 1, 100, 100)
+        #expect(timeline.messages.first?.uploadProgress == nil)
+    }
+
     @Test func echoKeepsBytesAccountedUntilHeldRequestFinishes() async {
         let service = UploadFixture()
         await service.configure(fail: true, hold: true)
@@ -77,7 +114,11 @@ private actor UploadFixture: DiscordClientService {
         let nonce = timeline.messages[0].nonce!
         var echo = Message(id: 100, channelID: 3, author: uploadUser(), content: "gateway edit", timestamp: Date(), nonce: nonce)
         echo.editedAt = Date()
+        let pending = timeline.messages[0].uploadProgress
+        let callback = await service.observers.first
         timeline.receive(echo)
+        callback?(0, 0, 3, 3)
+        #expect(pending?.counts == nil)
         #expect(budget.retainedBytes == 3)
         #expect(timeline.messages[0].pendingUploadNames.isEmpty)
         await service.finish()

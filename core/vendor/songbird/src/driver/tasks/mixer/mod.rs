@@ -51,6 +51,8 @@ use tracing::error;
 
 #[cfg(test)]
 use crate::driver::test_config::{OutputMessage, OutputMode};
+#[cfg(feature = "panecord-require-dave")]
+use crate::driver::camera::CameraMedia;
 #[cfg(test)]
 use discortp::Packet as _;
 
@@ -61,6 +63,8 @@ pub struct Mixer {
     pub deadline: Instant,
     pub disposer: DisposalThread,
     pub encoder: OpusEncoder,
+    #[cfg(feature = "panecord-require-dave")]
+    screen_audio_epoch: Option<u64>,
     pub interconnect: Interconnect,
     pub mix_rx: Receiver<MixerMessage>,
     pub muted: bool,
@@ -87,6 +91,17 @@ pub struct Mixer {
     #[cfg(test)]
     raw_msg: Option<OutputMessage>,
 }
+
+enum PacketAudio<'a> {
+    Tracks(&'a MixType),
+    #[cfg(feature = "panecord-require-dave")]
+    Soundshare(&'a [i16; STEREO_FRAME_SIZE]),
+}
+
+#[cfg(feature = "panecord-require-dave")]
+const SOUNDSHARE_PREAMBLE: [u8; 4] = [0xbe, 0xde, 0, 1];
+#[cfg(feature = "panecord-require-dave")]
+const SOUNDSHARE_EXTENSION: [u8; 4] = [0x90, 0x04, 0, 0];
 
 fn new_encoder(bitrate: Bitrate, mix_mode: MixMode) -> Result<OpusEncoder> {
     let mut encoder = OpusEncoder::new(SAMPLE_RATE, mix_mode.to_opus(), CodingMode::Audio)?;
@@ -148,6 +163,8 @@ impl Mixer {
             deadline,
             disposer,
             encoder,
+            #[cfg(feature = "panecord-require-dave")]
+            screen_audio_epoch: None,
             interconnect,
             mix_rx,
             muted: false,
@@ -508,7 +525,7 @@ impl Mixer {
     }
 
     pub fn crypto_mode(&self) -> CryptoMode {
-        let mode = self.conn_active.as_ref().map(|v| v.crypto_state.kind());
+        let mode = self.conn_active.as_ref().map(|v| v.crypto_state.lock().unwrap().kind());
         if cfg!(not(test)) {
             mode.expect("Shouldn't be mixing packets without access to a cipher + UDP dest.")
         } else {
@@ -516,8 +533,45 @@ impl Mixer {
         }
     }
 
+    pub(crate) fn has_media_source(&self) -> bool {
+        !self.tracks.is_empty() || self.is_screen_publisher()
+    }
+
+    pub(crate) fn is_screen_publisher(&self) -> bool {
+        #[cfg(feature = "panecord-require-dave")]
+        return self.screen_publisher().is_some();
+        #[cfg(not(feature = "panecord-require-dave"))]
+        false
+    }
+
+    #[cfg(feature = "panecord-require-dave")]
+    fn screen_publisher(&self) -> Option<&CameraMedia> {
+        self.conn_active.as_ref()?.screen_publisher.as_deref()
+    }
+
+    #[cfg(feature = "panecord-require-dave")]
+    fn mix_screen_audio(&mut self, packet: &mut [u8]) -> Result<usize> {
+        if self.muted || self.config.mix_mode != MixMode::Stereo {
+            return Ok(0);
+        }
+        let Some((epoch, frame)) = self.screen_publisher().and_then(CameraMedia::take_screen_audio)
+        else {
+            return Ok(0);
+        };
+        if self.screen_audio_epoch != Some(epoch) {
+            self.encoder.reset_state()?;
+            self.screen_audio_epoch = Some(epoch);
+        }
+        self.prep_packet(PacketAudio::Soundshare(&frame), packet)
+    }
+
     #[inline]
     pub fn mix_and_build_packet(&mut self, packet: &mut [u8]) -> Result<usize> {
+        #[cfg(feature = "panecord-require-dave")]
+        if self.screen_publisher().is_some() {
+            return self.mix_screen_audio(packet);
+        }
+
         // symph_mix is an `AudioBuffer` (planar format), we need to convert this
         // later into an interleaved `SampleBuffer` for libopus.
         self.symph_mix.clear();
@@ -599,11 +653,11 @@ impl Mixer {
 
             Ok(1)
         } else {
-            self.prep_packet(mix_len, packet)
+            self.prep_packet(PacketAudio::Tracks(&mix_len), packet)
         };
 
         #[cfg(not(test))]
-        let out = self.prep_packet(mix_len, packet);
+        let out = self.prep_packet(PacketAudio::Tracks(&mix_len), packet);
 
         // Zero out all planes of the mix buffer if any audio was written.
         if matches!(mix_len, MixType::MixedPcm(a) if a > 0) {
@@ -616,7 +670,7 @@ impl Mixer {
     }
 
     #[inline]
-    fn prep_packet(&mut self, mix_len: MixType, packet: &mut [u8]) -> Result<usize> {
+    fn prep_packet(&mut self, audio: PacketAudio<'_>, packet: &mut [u8]) -> Result<usize> {
         let send_buffer = self.sample_buffer.samples();
 
         let conn = self
@@ -629,17 +683,38 @@ impl Mixer {
                 (Blame: VOICE_PACKET_MAX?)",
         );
 
+        let (clear_prefix, rtp_prefix) = match &audio {
+            #[cfg(feature = "panecord-require-dave")]
+            PacketAudio::Soundshare(_) => {
+                rtp.set_extension(1);
+                let payload = rtp.payload_mut();
+                let preamble_len = SOUNDSHARE_PREAMBLE.len();
+                let extension_end = preamble_len + SOUNDSHARE_EXTENSION.len();
+                payload[..preamble_len].copy_from_slice(&SOUNDSHARE_PREAMBLE);
+                payload[preamble_len..extension_end].copy_from_slice(&SOUNDSHARE_EXTENSION);
+                (preamble_len, extension_end)
+            },
+            PacketAudio::Tracks(_) => {
+                rtp.set_extension(0);
+                (0, 0)
+            },
+        };
         let payload = rtp.payload_mut();
-        let crypto_mode = conn.crypto_state.kind();
-        let first_payload_byte = crypto_mode.payload_prefix_len();
+        let crypto_mode = conn.crypto_state.lock().unwrap().kind();
+        let first_payload_byte = rtp_prefix + crypto_mode.payload_prefix_len();
         let total_payload_space = payload.len() - crypto_mode.payload_suffix_len();
 
         // If passthrough, Opus payload in place already.
         // Else encode into buffer with space for AEAD encryption headers.
-        let mut payload_len = match mix_len {
-            MixType::Passthrough(opus_len) => opus_len,
-            MixType::MixedPcm(_samples) => self.encoder.encode_float(
+        let mut payload_len = match audio {
+            PacketAudio::Tracks(MixType::Passthrough(opus_len)) => *opus_len,
+            PacketAudio::Tracks(MixType::MixedPcm(_samples)) => self.encoder.encode_float(
                 &send_buffer[..self.config.mix_mode.sample_count_in_frame()],
+                &mut payload[first_payload_byte..total_payload_space],
+            )?,
+            #[cfg(feature = "panecord-require-dave")]
+            PacketAudio::Soundshare(samples) => self.encoder.encode(
+                samples,
                 &mut payload[first_payload_byte..total_payload_space],
             )?,
         };
@@ -666,6 +741,9 @@ impl Mixer {
                         .into_owned();
                     payload_len = encrypted.len();
 
+                    if first_payload_byte + payload_len > total_payload_space {
+                        return Err(Error::Other);
+                    }
                     payload[first_payload_byte..first_payload_byte + payload_len]
                         .copy_from_slice(&encrypted);
                 }
@@ -674,6 +752,7 @@ impl Mixer {
 
         let final_payload_size = conn
             .crypto_state
+            .lock().unwrap()
             .write_packet_nonce(&mut rtp, first_payload_byte + payload_len);
 
         // Packet encryption ignored in test modes.
@@ -683,8 +762,11 @@ impl Mixer {
         let encrypt = self.config.override_connection.is_none();
 
         if encrypt {
-            conn.cipher
-                .encrypt_pkt_in_place(&mut rtp, final_payload_size)?;
+            conn.cipher.encrypt_pkt_with_clear_prefix(
+                &mut rtp,
+                final_payload_size,
+                clear_prefix,
+            )?;
         }
 
         Ok(RtpPacket::minimum_packet_size() + final_payload_size)
@@ -717,6 +799,14 @@ impl Mixer {
             .as_ref()
             .expect("Shouldn't be mixing packets without access to a cipher + UDP dest.");
 
+        #[cfg(feature = "panecord-require-dave")]
+        if let Some(camera) = &conn.screen_publisher {
+            if let Some(epoch) = self.screen_audio_epoch {
+                camera.send_screen_audio(epoch, &conn.udp_tx, packet)?;
+            }
+            return Ok(());
+        }
+
         #[cfg(test)]
         if let Some(OutputMode::Rtp(tx)) = &self.config.override_connection {
             // Test mode: send unencrypted (compressed) packets to local receiver.
@@ -737,6 +827,14 @@ impl Mixer {
     #[inline]
     pub(crate) fn check_and_send_keepalive(&mut self, now: Option<Instant>) -> Result<()> {
         if let Some(conn) = self.conn_active.as_mut() {
+            #[cfg(feature = "panecord-require-dave")]
+            if conn
+                .screen_publisher
+                .as_ref()
+                .is_some_and(|camera| camera.screen_audio_epoch().is_none())
+            {
+                return Ok(());
+            }
             let now = now.unwrap_or_else(Instant::now);
             if now >= self.keepalive_deadline {
                 conn.udp_tx.send(&self.keepalive_packet)?;
@@ -903,12 +1001,12 @@ mod panecord_tests {
         let (mut mixer, _listeners) = Mixer::mock(tokio::runtime::Handle::current(), false);
         let mut packet = vec![0; 4096];
         // A newly created MLS session has no negotiated group and cannot send.
-        assert_eq!(mixer.prep_packet(MixType::Passthrough(3), &mut packet).unwrap(), 0);
+        assert_eq!(mixer.prep_packet(PacketAudio::Tracks(&MixType::Passthrough(3)), &mut packet).unwrap(), 0);
         *mixer.conn_active.as_mut().unwrap().dave_session.write().unwrap() = None;
-        assert_eq!(mixer.prep_packet(MixType::Passthrough(3), &mut packet).unwrap(), 0);
+        assert_eq!(mixer.prep_packet(PacketAudio::Tracks(&MixType::Passthrough(3)), &mut packet).unwrap(), 0);
         for version in [0, u16::MAX] {
             mixer.conn_active.as_ref().unwrap().dave_protocol_version.store(version, Ordering::Relaxed);
-            assert_eq!(mixer.prep_packet(MixType::Passthrough(3), &mut packet).unwrap(), 0);
+            assert_eq!(mixer.prep_packet(PacketAudio::Tracks(&MixType::Passthrough(3)), &mut packet).unwrap(), 0);
         }
     }
 }

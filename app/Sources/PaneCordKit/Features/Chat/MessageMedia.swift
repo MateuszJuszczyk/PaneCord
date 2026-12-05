@@ -1,6 +1,8 @@
 import AVFoundation
 import AVKit
 import AppKit
+import ImageIO
+import UniformTypeIdentifiers
 import SwiftUI
 
 // MARK: - Layer-backed image
@@ -584,23 +586,76 @@ private struct ViewerContent: View {
                 if let original = item.original {
                     ToolbarItemGroup {
                         Button { ExternalURLRouter.shared.open(original) } label: { Label(LocalizedString.string("chat.media.openInBrowser"), systemImage: "safari") }
-                        Button { save(original) } label: { Label(LocalizedString.string("chat.media.save"), systemImage: "square.and.arrow.down") }
+                        Button { AttachmentActions.copy(original, owner: owner) } label: { Label(LocalizedString.string("chat.media.copyImage"), systemImage: "doc.on.doc") }
+                        Button { AttachmentActions.save(original, filename: item.title, owner: owner) } label: { Label(LocalizedString.string("chat.media.save"), systemImage: "square.and.arrow.down") }
                     }
                 }
             }
             .environment(\.openURL, ExternalURLRouter.shared.action())
             .onExitCommand(perform: close)
     }
-    private func save(_ url: URL) {
-        guard url.scheme == MediaPipeline.mockScheme || MediaPipeline.shared.isCurrent(owner) else { return }
+}
+
+@MainActor
+enum AttachmentActions {
+    private static func canAccess(_ url: URL, owner: UUID?) -> Bool {
+        MediaPipeline.allowed(url) && (url.scheme == MediaPipeline.mockScheme || MediaPipeline.shared.isCurrent(owner))
+    }
+
+    static func save(_ url: URL, filename: String, owner: UUID?) {
+        guard canAccess(url, owner: owner) else { return }
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = item.title
+        panel.nameFieldStringValue = (filename as NSString).lastPathComponent
         guard panel.runModal() == .OK, let target = panel.url else { return }
         Task {
-            guard url.scheme == MediaPipeline.mockScheme || MediaPipeline.shared.isCurrent(owner) else { return }
-            guard let data = await MediaPipeline.shared.originalData(for: url),
-                  url.scheme == MediaPipeline.mockScheme || MediaPipeline.shared.isCurrent(owner) else { return }
-            try? data.write(to: target)
+            guard canAccess(url, owner: owner) else { return }
+            let bytes = await MediaPipeline.shared.originalData(for: url)
+            guard canAccess(url, owner: owner) else { return }
+            guard let bytes else { report("chat.media.saveFailed"); return }
+            do {
+                try await Task.detached(priority: .userInitiated) { try bytes.write(to: target, options: .atomic) }.value
+            } catch { report("chat.media.saveFailed") }
+        }
+    }
+
+    static func copy(_ url: URL, owner: UUID?) {
+        guard canAccess(url, owner: owner) else { return }
+        let pasteboard = NSPasteboard.general
+        let revision = pasteboard.changeCount
+        Task {
+            let bytes = await MediaPipeline.shared.originalData(for: url)
+            guard canAccess(url, owner: owner), pasteboard.changeCount == revision else { return }
+            guard let bytes else { report("chat.media.copyFailed"); return }
+            if let source = CGImageSourceCreateWithData(bytes as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+               let id = CGImageSourceGetType(source),
+               let type = UTType(id as String), [UTType.png, .jpeg, .gif, .tiff].contains(type) {
+                let item = NSPasteboardItem()
+                guard item.setData(bytes, forType: NSPasteboard.PasteboardType(type.identifier)) else {
+                    report("chat.media.copyFailed")
+                    return
+                }
+                pasteboard.clearContents()
+                if !pasteboard.writeObjects([item]) { report("chat.media.copyFailed") }
+                return
+            }
+            guard let decoded = await MediaPipeline.shared.decode(bytes, maxPixel: 4096, animated: false) else {
+                if canAccess(url, owner: owner) { report("chat.media.copyFailed") }
+                return
+            }
+            guard canAccess(url, owner: owner), pasteboard.changeCount == revision else { return }
+            let image = NSImage(cgImage: decoded.first, size: .zero)
+            pasteboard.clearContents()
+            if !pasteboard.writeObjects([image]) { report("chat.media.copyFailed") }
+        }
+    }
+
+    private static func report(_ key: String) {
+        let alert = NSAlert()
+        alert.messageText = LocalizedString.string(key)
+        if let window = NSApp.keyWindow {
+            alert.beginSheetModal(for: window)
+        } else {
+            alert.runModal()
         }
     }
 }

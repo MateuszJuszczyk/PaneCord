@@ -147,7 +147,7 @@ struct SidebarRowChrome: ViewModifier {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
                 RoundedRectangle(cornerRadius: LayoutMetrics.rowRadius, style: .continuous)
-                    .fill(selected ? AnyShapeStyle(model.appearance.accent.color.opacity(0.22)) : AnyShapeStyle(.primary.opacity(hovering ? 0.07 : 0)))
+                    .fill(selected ? AnyShapeStyle(model.appearance.accent.selectionFill) : AnyShapeStyle(.primary.opacity(hovering ? 0.07 : 0)))
             }
             .contentShape(Rectangle())
             .onHover { hovering = $0 }
@@ -296,14 +296,11 @@ struct DirectMessageList: View {
                         let call = model.dmCall(channel: dm.id)
                         Button { Task { await model.select(channel: dm.id) } } label: {
                             HStack(spacing: 8) {
-                                if dm.isGroup {
-                                    Circle().fill(.primary.opacity(0.1)).frame(width: LayoutMetrics.sidebarAvatar, height: LayoutMetrics.sidebarAvatar)
-                                        .overlay { Image(systemName: "person.3.fill").font(.system(size: 12)).foregroundStyle(.secondary) }
-                                } else if let user = dm.recipients.first {
-                                    AvatarView(user: user, size: LayoutMetrics.sidebarAvatar, showsStatus: true, statusRing: .clear)
-                                }
+                                PrivateChannelAvatar(channel: dm, size: LayoutMetrics.sidebarAvatar, showsStatus: true)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(dm.displayName).font(.system(size: 13.5, weight: dm.hasUnread || selected ? .semibold : .regular)).lineLimit(1)
+                                    PrivateChannelName(channel: dm)
+                                        .font(.system(size: 13.5, weight: dm.hasUnread || selected ? .semibold : .regular))
+                                        .lineLimit(1)
                                     let subtitle = call.map(Self.callSubtitle)
                                         ?? (dm.isGroup
                                             ? LocalizedString.string("sidebar.dm.memberCount", dm.recipients.count + 1)
@@ -335,11 +332,7 @@ struct DirectMessageList: View {
                                 .disabled(call.unavailable)
                             } else {
                                 Button(LocalizedString.string("chat.header.startCall"), systemImage: "phone") {
-                                    model.joinCall(dm.id)
-                                    Task {
-                                        await model.ringCall(dm.id,
-                                                              recipient: dm.isGroup ? nil : dm.recipients.first?.id)
-                                    }
+                                    model.startPrivateCall(dm)
                                 }
                             }
                         }
@@ -359,6 +352,64 @@ struct DirectMessageList: View {
         if call.unavailable { return LocalizedString.string("sidebar.dm.callUnavailable") }
         if !call.ringing.isEmpty { return LocalizedString.string("sidebar.dm.callIncoming") }
         return LocalizedString.string("sidebar.dm.callActive")
+    }
+}
+
+struct PrivateChannelName: View {
+    let channel: PrivateChannel
+
+    var body: some View {
+        StyledName(text: channel.displayName, style: channel.isGroup ? nil : channel.recipients.first?.nameStyle)
+    }
+}
+
+struct PrivateChannelAvatar: View {
+    let channel: PrivateChannel
+    let size: CGFloat
+    var showsStatus = false
+    @Environment(\.displayScale) private var displayScale
+
+    var body: some View {
+        Group {
+            if channel.isGroup {
+                groupAvatar
+            } else if let user = channel.recipients.first {
+                AvatarView(user: user, size: size, showsStatus: showsStatus)
+            } else {
+                placeholder
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+
+    private var groupAvatar: some View {
+        ZStack {
+            if channel.recipients.count >= 2 {
+                AvatarView(user: channel.recipients[0], size: size * 0.62)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                AvatarView(user: channel.recipients[1], size: size * 0.62)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            } else {
+                placeholder
+            }
+            if let url = channel.iconURL {
+                RemoteImage(request: MediaRequest(url: url, maxPixel: min(512, max(24, Int(size * displayScale))), animated: false),
+                            fill: true, placeholder: .clear)
+                    .frame(width: size, height: size)
+                    .clipShape(Circle())
+            }
+        }
+        .frame(width: size, height: size)
+    }
+
+    private var placeholder: some View {
+        Circle().fill(.quaternary)
+            .overlay {
+                Image(systemName: "person.2.fill")
+                    .font(.system(size: size * 0.39))
+                    .foregroundStyle(.secondary)
+            }
     }
 }
 
@@ -430,6 +481,7 @@ struct UserPanel: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openSettings) private var openSettings
     @State private var showingStatusEditor = false
+    @State private var showingStatusMenu = false
     @State private var customStatus = ""
 
     private static var statusOptions: [(String, PresenceStatus)] {
@@ -440,33 +492,31 @@ struct UserPanel: View {
     var body: some View {
         HStack(spacing: 8) {
             if let me = model.currentUser {
-                Menu {
-                    ForEach(Array(Self.statusOptions.enumerated()), id: \.offset) { _, option in
-                        Button(option.0) {
-                            Task { await model.setPresence(option.1, customStatus: nil) }
-                        }
-                    }
-                    Divider()
-                    Button(LocalizedString.string("sidebar.panel.setCustomStatus")) {
-                        customStatus = me.activities.first ?? ""
-                        showingStatusEditor = true
-                    }
-                    Button(LocalizedString.string("sidebar.panel.clearCustomStatus")) {
-                        Task { await model.setPresence(me.status, customStatus: nil) }
-                    }
+                Button {
+                    showingStatusMenu.toggle()
                 } label: {
                     HStack(spacing: 8) {
                         AvatarView(user: me, size: LayoutMetrics.sidebarAvatar, showsStatus: true, statusRing: .clear)
+                            .layoutPriority(1)
+                            .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(me.displayName).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                            StyledName(text: me.displayName, style: me.nameStyle)
+                                .font(.system(size: 13, weight: .semibold))
+                                .lineLimit(1)
                             Text(me.activities.first ?? me.status.label).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                         }
                     }
+                    .contentShape(Rectangle())
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
+                .buttonStyle(.plain)
                 .help(LocalizedString.string("sidebar.panel.setStatus"))
+                .layoutPriority(1)
+                .accessibilityLabel(me.displayName)
+                .accessibilityValue(me.status.label)
+                .accessibilityHint(LocalizedString.string("sidebar.panel.setStatus"))
+                .popover(isPresented: $showingStatusMenu, arrowEdge: .bottom) {
+                    statusMenu(for: me)
+                }
             }
             Spacer(minLength: 0)
             HStack(spacing: 0) {
@@ -498,6 +548,29 @@ struct UserPanel: View {
             .padding(18)
             .frame(width: 340)
         }
+    }
+
+    private func statusMenu(for me: User) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Self.statusOptions, id: \.1) { title, status in
+                Button(title) {
+                    showingStatusMenu = false
+                    Task { await model.setPresence(status, customStatus: nil) }
+                }
+            }
+            Divider()
+            Button(LocalizedString.string("sidebar.panel.setCustomStatus")) {
+                customStatus = me.customStatusText ?? ""
+                showingStatusMenu = false
+                showingStatusEditor = true
+            }
+            Button(LocalizedString.string("sidebar.panel.clearCustomStatus")) {
+                showingStatusMenu = false
+                Task { await model.setPresence(me.status, customStatus: nil) }
+            }
+        }
+        .buttonStyle(.borderless)
+        .padding(12)
     }
 
     private func saveCustomStatus() {

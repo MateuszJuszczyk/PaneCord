@@ -8,6 +8,7 @@ private actor GateVoiceService: VoiceClientService {
         state.guild = guild; state.channel = channel; state.phase = "connected"
     }
     func leaveVoice() async { state.channel = nil; state.phase = "idle" }
+    func replaceVoiceLeg() { state.generation += 1 }
     func setVoiceControls(muted: Bool, deafened: Bool) async throws { state.muted = muted; state.deafened = deafened }
     func voiceState() async -> VoiceSessionState { state }
     func submitVoicePCM(generation: UInt64, samples: [Int16]) async throws {}
@@ -18,7 +19,8 @@ private actor GateVoiceService: VoiceClientService {
     var deviceError: String?
     private(set) var gates: [PushToTalkGate] = []
     var lastGate: PushToTalkGate? { gates.last }
-    func start() throws {}
+    private(set) var openAtStart: Bool?
+    func start() throws { openAtStart = (lastGate ?? PushToTalkGate()).forwards }
     func stop() {}
     func clearPlayback() {}
     func enqueuePlayback(_ samples: [Int16]) {}
@@ -95,6 +97,7 @@ private actor GateVoiceService: VoiceClientService {
                                          defaults: store)
         controller.join(guild: 1, channel: 2, name: "General")
         for _ in 0..<100 where audio.gates.isEmpty { try await Task.sleep(for: .milliseconds(2)) }
+        #expect(audio.openAtStart == true)
         #expect(audio.lastGate?.forwards == true)
         controller.stop()
         #expect(audio.lastGate?.forwards == false)
@@ -108,17 +111,31 @@ private actor GateVoiceService: VoiceClientService {
         settings.inputMode = .pushToTalk
         settings.pushToTalkKey = "Hyper"
         store.set(try JSONEncoder().encode(settings), forKey: VoiceDeviceSettings.defaultsKey)
-        let audio = GatedAudio()
-        let controller = VoiceController(service: GateVoiceService(),
+        let service = GateVoiceService()
+        var devices: [GatedAudio] = []
+        let controller = VoiceController(service: service,
                                          permission: { true },
-                                         makeAudio: { _ in audio },
+                                         makeAudio: { _ in
+                                             let device = GatedAudio()
+                                             devices.append(device)
+                                             return device
+                                         },
                                          makeDeviceObserver: { _ in NoopDeviceObserver() },
                                          defaults: store)
+        defer { controller.stop() }
         controller.join(guild: 1, channel: 2, name: "General")
-        for _ in 0..<100 where audio.gates.isEmpty { try await Task.sleep(for: .milliseconds(2)) }
-        #expect(audio.lastGate == PushToTalkGate(mode: .pushToTalk, held: false))
-        #expect(audio.lastGate?.forwards == false)
+        for _ in 0..<100 where devices.isEmpty { try await Task.sleep(for: .milliseconds(2)) }
+        let initial = try #require(devices.first)
+        #expect(initial.openAtStart == false)
+        #expect(initial.lastGate == PushToTalkGate(mode: .pushToTalk, held: false))
         #expect(controller.error?.contains("Hyper") == true)
+
+        await service.replaceVoiceLeg()
+        for _ in 0..<100 where devices.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(devices.count == 2)
+        let replacement = devices[1]
+        #expect(replacement.openAtStart == false)
+        #expect(replacement.lastGate?.forwards == false)
     }
 
     @Test func missingInputDeviceFallsBackToTheSystemDefault() {

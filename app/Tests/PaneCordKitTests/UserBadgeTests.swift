@@ -16,7 +16,7 @@ import Testing
         #expect(badges.count == 2)
         #expect(badges.map(\.badgeID) == [1, 2])
         #expect(badges.allSatisfy { $0.owned })
-        #expect(badges[0].rarity == .legendary)
+        #expect(badges[0].rarity == .mythic)
         #expect(badges[1].rarity == nil)
         #expect(badges[1].currentTier == "gold")
         #expect(badges[1].nextTier == "diamond")
@@ -64,11 +64,11 @@ import Testing
 
     @Test func rarityCarriesTheWireValue() {
         #expect(BadgeRarity.common.rawValue == 1)
-        #expect(BadgeRarity.uncommon.rawValue == 2)
-        #expect(BadgeRarity.rare.rawValue == 3)
-        #expect(BadgeRarity.legendary.rawValue == 4)
+        #expect(BadgeRarity.epic.rawValue == 3)
+        #expect(BadgeRarity.rare.rawValue == 2)
+        #expect(BadgeRarity.mythic.rawValue == 5)
         #expect(BadgeRarity(rawValue: 0) == nil)
-        #expect(BadgeRarity(rawValue: 5) == nil)
+        #expect(BadgeRarity(rawValue: 4) == nil)
         #expect(BadgeRarity.allCases.count == 4)
     }
 

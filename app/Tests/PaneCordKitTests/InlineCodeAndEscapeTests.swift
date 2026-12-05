@@ -5,13 +5,13 @@ import Testing
 @Suite(.serialized) @MainActor
 struct InlineCodeAndEscapeTests {
     private func text(_ raw: String, emoji: [CustomEmoji] = []) -> String {
-        MessageContentRenderer.rich(raw, [], emoji, .system).parts.map { String($0.characters) }.joined()
+        MessageContentRenderer.rich(raw, [], emoji, .monochrome).parts.map { String($0.characters) }.joined()
     }
 
     /// Text of every run the renderer marks as inline code.
     private func codeRuns(_ raw: String) -> [String] {
         var result: [String] = []
-        for part in MessageContentRenderer.rich(raw, [], [], .system).parts {
+        for part in MessageContentRenderer.rich(raw, [], [], .monochrome).parts {
             for run in part.runs where run.inlinePresentationIntent?.contains(.code) == true {
                 result.append(String(part[run.range].characters))
             }
@@ -21,7 +21,7 @@ struct InlineCodeAndEscapeTests {
 
     private func emphasisRuns(_ raw: String) -> [String] {
         var result: [String] = []
-        for part in MessageContentRenderer.rich(raw, [], [], .system).parts {
+        for part in MessageContentRenderer.rich(raw, [], [], .monochrome).parts {
             for run in part.runs where run.inlinePresentationIntent != nil {
                 result.append(String(part[run.range].characters))
             }
@@ -54,7 +54,7 @@ struct InlineCodeAndEscapeTests {
 
     @Test func inlineCodeSuppressesBoldEmojiMentionAndLink() {
         let emoji = CustomEmoji(id: 9, name: "wave", animated: false, url: nil)
-        let rich = MessageContentRenderer.rich("`**bold** <:wave:9> <@1> [a](https://example.com)` <:wave:9>", [], [emoji], .system)
+        let rich = MessageContentRenderer.rich("`**bold** <:wave:9> <@1> [a](https://example.com)` <:wave:9>", [], [emoji], .monochrome)
         // Only the emoji outside the span is substituted.
         #expect(rich.emoji == [emoji])
         #expect(rich.parts.count == 2)
@@ -93,7 +93,7 @@ struct InlineCodeAndEscapeTests {
 
     @Test func escapesSurviveBlockParsing() {
         let blocks = MessageContentRenderer.blocks("\\# not a heading\n\\> not a quote\n\\- not a list",
-                                                  mentions: [], emoji: [], accent: .system)
+                                                  mentions: [], emoji: [], accent: .monochrome)
         guard blocks.count == 1, case .paragraph(let rich) = blocks[0] else {
             Issue.record("Expected one paragraph, got \(blocks)"); return
         }
@@ -107,10 +107,10 @@ struct InlineCodeAndEscapeTests {
     }
 
     @Test func fencedBlockStillRendersUnchanged() {
-        #expect(MessageContentRenderer.blocks("```swift\nlet a = `1`\n```", mentions: [], emoji: [], accent: .system)
+        #expect(MessageContentRenderer.blocks("```swift\nlet a = `1`\n```", mentions: [], emoji: [], accent: .monochrome)
                 == [.code(language: "swift", body: "let a = `1`")])
         // Escapes do not fire inside a fenced block.
-        #expect(MessageContentRenderer.blocks("```\n\\*a\\*\n```", mentions: [], emoji: [], accent: .system)
+        #expect(MessageContentRenderer.blocks("```\n\\*a\\*\n```", mentions: [], emoji: [], accent: .monochrome)
                 == [.code(language: "", body: #"\*a\*"#)])
     }
 }

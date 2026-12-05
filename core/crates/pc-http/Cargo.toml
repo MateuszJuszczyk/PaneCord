@@ -15,6 +15,7 @@ pc-model = { path = "../pc-model" }
 pc-transport = { path = "../pc-transport" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+url = "2"
 tokio = { version = "1", features = ["sync", "time"] }
 thiserror = "2"
 

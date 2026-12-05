@@ -17,6 +17,7 @@ private actor RequestFixture: DiscordClientService {
     /// Absent means the account has no relationship with that user.
     var kinds: [Snowflake: UInt64] = [2: 1, 3: 3]
     var failActions = false
+    var pending = true
     var actions: [(String, Snowflake)] = []
 
     func setKind(_ kind: UInt64?, user: Snowflake) { kinds[user] = kind }
@@ -48,11 +49,16 @@ private actor RequestFixture: DiscordClientService {
         case .ignore, .unignore: break
         }
     }
+    func acceptMessageRequest(channel: Snowflake) async throws {
+        actions.append(("accept-message", channel))
+        guard channel == 11, pending, !failActions else { throw DiscordServiceError.unknownChannel }
+        pending = false
+    }
     func currentUser() async throws -> User { me }
     func guilds() async throws -> [GuildNode] { [] }
     func privateChannels() async throws -> [PrivateChannel] {
         [PrivateChannel(id: 10, recipients: [friend]),
-         PrivateChannel(id: 11, recipients: [stranger]),
+         PrivateChannel(id: 11, recipients: [stranger], isMessageRequest: pending),
          PrivateChannel(id: 12, recipients: [friend, stranger], name: "Group")]
     }
     func channels(guild: Snowflake) async throws -> [Channel] { [] }
@@ -63,22 +69,29 @@ private actor RequestFixture: DiscordClientService {
     func sendMessage(channel: Snowflake, draft: MessageDraft) async throws -> Message { throw DiscordServiceError.unknownChannel }
 }
 
-@Test func classificationFollowsTheRelationshipKind() {
-    let dm = PrivateChannel(id: 10, recipients: [person(3, "Stranger")])
+@Test func classificationUsesTheDiscordFlagRegardlessOfFriendship() {
+    let ordinary = PrivateChannel(id: 9, recipients: [person(3, "Stranger")])
+    let dm = PrivateChannel(id: 10, recipients: [person(3, "Stranger")], isMessageRequest: true)
+    #expect(!MessageRequest.isRequest(ordinary, relationship: nil))
+    #expect(!MessageRequest.isRequest(ordinary, relationship: relationship(3, 3)))
     #expect(MessageRequest.isRequest(dm, relationship: nil))
+    let unresolved = PrivateChannel(id: 13, recipients: [], isMessageRequest: true)
+    #expect(MessageRequest.isRequest(unresolved, relationship: nil))
     #expect(MessageRequest.isRequest(dm, relationship: relationship(3, 0)))
     #expect(MessageRequest.isRequest(dm, relationship: relationship(3, 3)))
-    #expect(!MessageRequest.isRequest(dm, relationship: relationship(3, 1)))
+    #expect(MessageRequest.isRequest(dm, relationship: relationship(3, 1)))
     #expect(!MessageRequest.isRequest(dm, relationship: relationship(3, 2)))
-    #expect(!MessageRequest.isRequest(dm, relationship: relationship(3, 4)))
-    #expect(!MessageRequest.isRequest(dm, relationship: relationship(3, 99)))
-    #expect(!MessageRequest.isRequest(dm, relationship: relationship(3, nil)))
+    #expect(MessageRequest.isRequest(dm, relationship: relationship(3, 4)))
+    #expect(MessageRequest.isRequest(dm, relationship: relationship(3, 99)))
+    #expect(MessageRequest.isRequest(dm, relationship: relationship(3, nil)))
 }
 
 @Test func groupDMIsNeverARequest() {
     let group = PrivateChannel(id: 12, recipients: [person(2, "Friend"), person(3, "Stranger")], name: "Group")
     #expect(!MessageRequest.isRequest(group, relationship: nil))
     #expect(!MessageRequest.isRequest(group, relationship: relationship(2, 3)))
+    let groupWithOneRecipient = PrivateChannel(id: 14, recipients: [person(2, "Friend")], isGroup: true, isMessageRequest: true)
+    #expect(!MessageRequest.isRequest(groupWithOneRecipient, relationship: nil))
     #expect(!MessageRequest.isRequest(PrivateChannel(id: 13, recipients: []), relationship: nil))
 }
 
@@ -102,10 +115,10 @@ private actor RequestFixture: DiscordClientService {
     #expect(model.messageRequests.isEmpty)
     #expect(model.acceptedPrivateChannels.map(\.id) == [10, 11, 12])
     #expect(model.requestError == nil)
-    #expect(await service.recordedActions().map(\.0) == ["accept"])
+    #expect(await service.recordedActions().map(\.0) == ["accept-message"])
 }
 
-@Test @MainActor func acceptingWithoutARelationshipSendsAFriendRequest() async {
+@Test @MainActor func acceptingWithoutARelationshipKeepsThePersonOutsideFriends() async {
     let service = RequestFixture()
     let model = AppModel(service: service, persistsAppearance: false)
     await model.bootstrap()
@@ -113,7 +126,9 @@ private actor RequestFixture: DiscordClientService {
     await model.refreshRelationships()
     #expect(model.messageRequests.map(\.id) == [11])
     #expect(await model.acceptMessageRequest(11))
-    #expect(await service.recordedActions().map(\.0) == ["add"])
+    #expect(await service.recordedActions().map(\.0) == ["accept-message"])
+    #expect(await service.recordedActions().map(\.1) == [11])
+    #expect(await service.relationships().allSatisfy { $0.id != 3 })
     #expect(model.messageRequests.isEmpty)
 }
 

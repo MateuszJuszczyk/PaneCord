@@ -67,14 +67,16 @@ struct FriendsView: View {
                 List(entries) { entry in
                     HStack(spacing: 12) {
                         if let user = entry.user {
-                            UserProfileButton(user: user, size: 36, showsStatus: user.status != .unknown,
+                            UserProfileButton(user: user, size: 36, developerMode: model.developerMode,
+                                              showsStatus: user.status != .unknown,
                                               loadProfile: { await model.loadProfile(user: user.id) },
                                               note: model.note(for: user.id),
                                               saveNote: { await model.setUserNote(user.id, note: $0) },
                                               loadBadges: { await model.loadUserBadges(user.id) },
                                               loadProfileEffect: { await model.loadProfileEffect($0) })
                             VStack(alignment: .leading) {
-                                Text(entry.nickname ?? user.displayName).fontWeight(.medium)
+                                StyledName(text: entry.nickname ?? user.displayName, style: user.nameStyle)
+                                    .fontWeight(.medium)
                                 if user.status != .unknown { Text(user.status.label).font(.caption).foregroundStyle(.secondary) }
                             }
                         } else {
@@ -89,39 +91,7 @@ struct FriendsView: View {
                         }
                         Spacer()
                         if let status = model.friendActions[entry.id] { statusText(status) }
-                        Group {
-                        if entry.kind == 1 { Button(LocalizedString.string("friends.message")) { Task { await model.messageFriend(entry.id) } } }
-                        if entry.kind == 3 { Button(LocalizedString.string("friends.accept")) { Task { await model.performFriendAction(.accept, user: entry.id) } } }
-                        if let kind = entry.kind, [1, 2, 3, 4].contains(kind) {
-                            let label = kind == 1 ? LocalizedString.string("friends.remove")
-                                : kind == 2 ? LocalizedString.string("friends.unblock")
-                                : kind == 3 ? LocalizedString.string("friends.reject")
-                                : LocalizedString.string("friends.cancelRequest")
-                            Button(label) { confirmation = Confirmation(id: entry.id, action: .remove, label: label, kind: entry.kind) }
-                            if kind != 2 {
-                                Button(LocalizedString.string("friends.block")) {
-                                    confirmation = Confirmation(id: entry.id, action: .block,
-                                                                label: LocalizedString.string("friends.block"), kind: entry.kind)
-                                }
-                            }
-                            // Ignoring hides a user's messages without blocking them, so it
-                            // is offered for every relationship kind, blocked included.
-                            if entry.ignored {
-                                Button(LocalizedString.string("friends.unignore")) {
-                                    confirmation = Confirmation(id: entry.id, action: .unignore,
-                                                                label: LocalizedString.string("friends.unignore"), kind: entry.kind)
-                                }
-                            } else {
-                                Button(LocalizedString.string("friends.ignore")) {
-                                    confirmation = Confirmation(id: entry.id, action: .ignore,
-                                                                label: LocalizedString.string("friends.ignore"), kind: entry.kind)
-                                }
-                            }
-                        }
-                        }.disabled(model.friendActions[entry.id] == .pending || model.friendActions[entry.id] == .waiting)
-                        if model.developerMode {
-                            Button(LocalizedString.string("friends.copyID")) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(String(entry.id), forType: .string) }
-                        }
+                        rowActions(for: entry)
                     }
                     .padding(.vertical, 4)
                 }.listStyle(.plain)
@@ -132,6 +102,82 @@ struct FriendsView: View {
         } message: { item in Text(LocalizedString.string("friends.confirmDetail", item.label, String(item.id))) }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    @ViewBuilder private func rowActions(for entry: RelationshipEntry) -> some View {
+        let busy = model.friendActions[entry.id] == .pending || model.friendActions[entry.id] == .waiting
+        let kind = entry.kind.flatMap(RelationshipKind.init(rawValue:))
+        Group {
+            if kind == .friend {
+                Button(LocalizedString.string("friends.message"), systemImage: "bubble.left") {
+                    Task { await model.messageFriend(entry.id) }
+                }
+                .labelStyle(.iconOnly)
+                .help(LocalizedString.string("friends.message"))
+            } else if kind == .incoming {
+                Button(LocalizedString.string("friends.accept")) {
+                    Task { await model.performFriendAction(.accept, user: entry.id) }
+                }
+            }
+        }
+        .buttonStyle(.borderless)
+        .disabled(busy)
+
+        if kind != nil || model.developerMode {
+            Menu {
+                if let kind {
+                    Group {
+                        Button(LocalizedString.string(kind.removeKey), role: kind == .blocked ? nil : .destructive) {
+                            confirm(.remove, key: kind.removeKey, for: entry)
+                        }
+                        if kind != .blocked {
+                            Button(LocalizedString.string("friends.block"), role: .destructive) {
+                                confirm(.block, key: "friends.block", for: entry)
+                            }
+                        }
+                        if entry.ignored {
+                            Button(LocalizedString.string("friends.unignore")) {
+                                confirm(.unignore, key: "friends.unignore", for: entry)
+                            }
+                        } else {
+                            Button(LocalizedString.string("friends.ignore")) {
+                                confirm(.ignore, key: "friends.ignore", for: entry)
+                            }
+                        }
+                    }
+                    .disabled(busy)
+                }
+                if model.developerMode {
+                    Button(LocalizedString.string("friends.copyID")) {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(String(entry.id), forType: .string)
+                    }
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .accessibilityLabel(LocalizedString.string("friends.actions", entry.nickname ?? entry.user?.displayName ?? String(entry.id)))
+        }
+    }
+
+    private enum RelationshipKind: UInt64 {
+        case friend = 1, blocked, incoming, outgoing
+
+        var removeKey: String {
+            switch self {
+            case .friend: "friends.remove"
+            case .blocked: "friends.unblock"
+            case .incoming: "friends.reject"
+            case .outgoing: "friends.cancelRequest"
+            }
+        }
+    }
+
+    private func confirm(_ action: FriendAction, key: String, for entry: RelationshipEntry) {
+        confirmation = Confirmation(id: entry.id, action: action, label: LocalizedString.string(key), kind: entry.kind)
     }
     @ViewBuilder private func statusText(_ status: AppModel.FriendActionStatus) -> some View {
         switch status {

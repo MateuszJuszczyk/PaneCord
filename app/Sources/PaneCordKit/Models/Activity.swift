@@ -1,7 +1,7 @@
 import Foundation
 
 /// One application the client can launch as an embedded activity.
-public struct DetectableApplication: Identifiable, Hashable, Sendable {
+public struct EmbeddedApplication: Identifiable, Hashable, Sendable {
     public var id: Snowflake
     public var name: String
     /// The icon hash, not a URL. Nil when the application has no icon.

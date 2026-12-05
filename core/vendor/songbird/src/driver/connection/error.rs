@@ -41,6 +41,9 @@ pub enum Error {
     IllegalDiscoveryResponse,
     /// Could not parse Discord's view of our IP.
     IllegalIp,
+    /// Go Live did not negotiate the required video codec or SSRC.
+    #[cfg(feature = "panecord-require-dave")]
+    IllegalVideoNegotiation,
     /// Miscellaneous I/O error.
     Io(IoError),
     /// JSON (de)serialization error.
@@ -118,6 +121,8 @@ impl fmt::Display for Error {
             },
             Self::IllegalIp => write!(f, "IP discovery/NAT punching response had bad IP value"),
             Self::Io(e) => e.fmt(f),
+            #[cfg(feature = "panecord-require-dave")]
+            Self::IllegalVideoNegotiation => write!(f, "Go Live did not negotiate H.264 video"),
             Self::Json(e) => e.fmt(f),
             Self::InterconnectFailure(e) => write!(f, "failed to contact other task ({e:?})"),
             Self::Ws(e) => write!(f, "websocket issue ({e:?})."),
@@ -129,6 +134,8 @@ impl fmt::Display for Error {
 impl StdError for Error {
     fn source(&self) -> Option<&(dyn StdError + 'static)> {
         match self {
+            #[cfg(feature = "panecord-require-dave")]
+            Error::IllegalVideoNegotiation => None,
             Error::AttemptDiscarded
             | Error::Crypto(_)
             | Error::CryptoInvalidLength

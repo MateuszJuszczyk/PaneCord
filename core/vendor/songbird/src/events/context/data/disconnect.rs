@@ -99,6 +99,8 @@ impl From<&ConnectionError> for DisconnectReason {
             | ConnectionError::IllegalDiscoveryResponse
             | ConnectionError::IllegalIp
             | ConnectionError::Json(_) => Self::ProtocolViolation,
+            #[cfg(feature = "panecord-require-dave")]
+            ConnectionError::IllegalVideoNegotiation => Self::ProtocolViolation,
             ConnectionError::Io(_) => Self::Io,
             ConnectionError::Crypto(_) | ConnectionError::InterconnectFailure(_) => Self::Internal,
             ConnectionError::Ws(ws) => ws.into(),

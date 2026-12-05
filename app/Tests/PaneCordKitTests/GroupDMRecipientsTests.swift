@@ -138,3 +138,109 @@ import PaneCordCore
         }
     }
 }
+
+@MainActor @Suite struct GroupDMIconTests {
+    private let upload = "data:image/png;base64,AQID"
+
+    @Test func aConfirmedIconCanBeReplacedAndRemoved() async throws {
+        var replaced = GroupDMIconFixture.group
+        replaced.iconURL = GroupDMIconFixture.replacementIcon
+        var removed = replaced
+        removed.iconURL = nil
+        let fixture = GroupDMIconFixture(replies: [.success(replaced), .success(removed)])
+        let model = AppModel(service: fixture, persistsAppearance: false)
+        await model.bootstrap()
+        let group = try #require(model.privateChannels.first { $0.id == replaced.id })
+
+        #expect(!(await model.editGroupDM(GroupDMIconFixture.direct.id, icon: upload)))
+        #expect(await fixture.edits.isEmpty)
+        #expect(await model.editGroupDM(group.id, icon: upload))
+        #expect(model.privateChannels.first { $0.id == group.id }?.iconURL == replaced.iconURL)
+        #expect(await model.editGroupDM(group.id, clearIcon: true))
+        let updated = try #require(model.privateChannels.first { $0.id == group.id })
+        #expect(updated.iconURL == nil)
+        let expected: [GroupDMIconFixture.Edit] = [
+            .init(channel: group.id, name: nil, clearName: false, icon: upload, clearIcon: false),
+            .init(channel: group.id, name: nil, clearName: false, icon: nil, clearIcon: true),
+        ]
+        #expect(await fixture.edits == expected)
+    }
+
+    enum RejectedEdit: CaseIterable, Sendable {
+        case missingReplacement, unconfirmedRemoval, wrongChannel, wrongKind, failure
+
+        var reply: Result<PrivateChannel, DiscordServiceError> {
+            switch self {
+            case .missingReplacement:
+                var group = GroupDMIconFixture.group
+                group.iconURL = nil
+                return .success(group)
+            case .unconfirmedRemoval:
+                return .success(GroupDMIconFixture.group)
+            case .wrongChannel:
+                var other = GroupDMIconFixture.otherGroup
+                other.iconURL = GroupDMIconFixture.replacementIcon
+                return .success(other)
+            case .wrongKind:
+                return .success(PrivateChannel(id: GroupDMIconFixture.group.id,
+                                               recipients: GroupDMIconFixture.direct.recipients,
+                                               iconURL: GroupDMIconFixture.replacementIcon))
+            case .failure:
+                return .failure(.unknownChannel)
+            }
+        }
+    }
+
+    @Test(arguments: RejectedEdit.allCases)
+    func rejectedIconEditsPreserveCachedConversations(_ outcome: RejectedEdit) async throws {
+        let fixture = GroupDMIconFixture(replies: [outcome.reply])
+        let model = AppModel(service: fixture, persistsAppearance: false)
+        await model.bootstrap()
+        let group = try #require(model.privateChannels.first { $0.id == GroupDMIconFixture.group.id })
+        let before = model.privateChannels
+        let removing = outcome == .unconfirmedRemoval
+
+        #expect(!(await model.editGroupDM(group.id, icon: removing ? nil : upload, clearIcon: removing)))
+        #expect(model.privateChannels == before)
+        #expect(model.loadError != nil)
+        let expected = GroupDMIconFixture.Edit(channel: group.id, name: nil, clearName: false,
+                                               icon: removing ? nil : upload, clearIcon: removing)
+        #expect(await fixture.edits == [expected])
+    }
+}
+
+private actor GroupDMIconFixture: DiscordClientService {
+    private static let member = User(id: 2, username: "friend", displayName: "Friend", avatarHue: 0)
+    static let group = PrivateChannel(id: 30, recipients: [member], name: "Group",
+                                      isGroup: true, iconURL: URL(string: "https://example.test/old.png")!)
+    static let otherGroup = PrivateChannel(id: 31, recipients: [member], name: "Other", isGroup: true)
+    static let direct = PrivateChannel(id: 32, recipients: [member])
+    static let replacementIcon = URL(string: "https://example.test/new.png")!
+
+    struct Edit: Equatable, Sendable {
+        let channel: Snowflake
+        let name: String?
+        let clearName: Bool
+        let icon: String?
+        let clearIcon: Bool
+    }
+
+    private var replies: [Result<PrivateChannel, DiscordServiceError>]
+    private(set) var edits: [Edit] = []
+
+    init(replies: [Result<PrivateChannel, DiscordServiceError>]) { self.replies = replies }
+
+    func editGroupDM(channel: Snowflake, name: String?, clearName: Bool, icon: String?, clearIcon: Bool) async throws -> PrivateChannel {
+        edits.append(Edit(channel: channel, name: name, clearName: clearName, icon: icon, clearIcon: clearIcon))
+        guard !replies.isEmpty else { throw DiscordServiceError.unknownChannel }
+        return try replies.removeFirst().get()
+    }
+
+    func currentUser() async throws -> User { User(id: 1, username: "me", displayName: "Me", avatarHue: 0) }
+    func guilds() async throws -> [GuildNode] { [] }
+    func privateChannels() async throws -> [PrivateChannel] { [Self.group, Self.otherGroup, Self.direct] }
+    func channels(guild: Snowflake) async throws -> [Channel] { [] }
+    func members(guild: Snowflake) async throws -> [Member] { [] }
+    func messages(channel: Snowflake, before: Snowflake?, limit: Int) async throws -> [Message] { [] }
+    func sendMessage(channel: Snowflake, draft: MessageDraft) async throws -> Message { throw DiscordServiceError.unknownChannel }
+}

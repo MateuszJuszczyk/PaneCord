@@ -1,0 +1,38 @@
+import PaneCordKit
+import SwiftUI
+
+struct KeyboardShortcutsView: View {
+    let shortcuts: NavigationShortcuts
+
+    var body: some View {
+        Form {
+            Section(LocalizedString.string("app.menu.go")) {
+                ForEach(NavigationCommand.allCases.filter { $0 != .showShortcuts }) { command in
+                    shortcut(command.title, shortcuts[command].display)
+                }
+                shortcut(LocalizedString.string("shortcuts.deleteSelected"), "⌫")
+            }
+            Section(LocalizedString.string("shortcuts.help")) {
+                shortcut(NavigationCommand.showShortcuts.title, shortcuts[.showShortcuts].display)
+            }
+            Section(LocalizedString.string("shortcuts.composer")) {
+                shortcut(LocalizedString.string("shortcuts.send"), "↩")
+                shortcut(LocalizedString.string("shortcuts.newline"), "⇧ ↩")
+                shortcut(LocalizedString.string("shortcuts.editLast"), "↑")
+                shortcut(LocalizedString.string("shortcuts.acceptSuggestion"), "⇥")
+                shortcut(LocalizedString.string("shortcuts.cancel"), "esc")
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 420)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func shortcut(_ label: String, _ keys: String) -> some View {
+        LabeledContent(label) {
+            Text(keys)
+                .font(.system(.callout, design: .monospaced))
+                .foregroundStyle(.secondary)
+        }
+    }
+}

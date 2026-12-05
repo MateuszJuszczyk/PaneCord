@@ -1,8 +1,6 @@
 import Foundation
 
-/// The channels a member unlocks by answering a guild's onboarding prompts, grouped the way the
-/// sidebar groups them. Discord shows this list as the last step of onboarding, so a member sees
-/// what their picks actually open before they land in the server.
+/// A preview of currently visible channels that match a member's onboarding picks.
 ///
 /// The set is the guild's default channels plus the channels of every option the member picked.
 /// A prompt that is not shown during onboarding contributes nothing, and an option the member
@@ -21,8 +19,7 @@ public struct OnboardingChannelBrowser: Equatable, Sendable {
     }
 
     public var sections: [Section]
-    /// Every channel id the member unlocks, including ones the guild's channel list does not
-    /// resolve — a channel deleted since the form was written still counts as unlocked.
+    /// The candidate ids from the form, including ones absent from the visible channel list.
     public var unlockedChannelIDs: Set<Snowflake>
 
     public init(sections: [Section] = [], unlockedChannelIDs: Set<Snowflake> = []) {
@@ -32,11 +29,10 @@ public struct OnboardingChannelBrowser: Equatable, Sendable {
 
     public var isEmpty: Bool { sections.allSatisfy(\.channels.isEmpty) }
 
-    /// How many channels the member would see, counted from the resolved rows rather than from
-    /// `unlockedChannelIDs`, so a stale id is not promised to them.
+    /// The number of rows shown in the preview.
     public var channelCount: Int { sections.reduce(0) { $0 + $1.channels.count } }
 
-    /// The channel ids the member unlocks for the given selections.
+    /// The channel ids the form associates with the given selections and defaults.
     public static func unlockedChannelIDs(
         form: GuildOnboarding,
         selections: [Snowflake: Set<Snowflake>]
@@ -51,22 +47,26 @@ public struct OnboardingChannelBrowser: Equatable, Sendable {
         return unlocked
     }
 
-    /// Builds the browser from the form, the member's selections and the guild's channel list.
-    /// Categories are used for grouping only, so a category is never a row of its own, and a
-    /// category whose channels are all locked is dropped rather than shown empty.
+    /// Builds the preview using the guild's visibility-filtered channels and the age gate.
     public static func build(
         form: GuildOnboarding,
         selections: [Snowflake: Set<Snowflake>],
-        channels: [Channel]
+        channels: [Channel],
+        ageRestriction: AgeRestriction = AgeRestriction()
     ) -> OnboardingChannelBrowser {
         let unlocked = unlockedChannelIDs(form: form, selections: selections)
-        let rows = channels
+        let eligible = channels.filter { !ageRestriction.needsConfirmation($0) }
+        let rows = eligible
             .filter { unlocked.contains($0.id) && $0.kind != .category && $0.threadKind == nil }
             .sorted { $0.position < $1.position }
-        let categories = channels.filter { $0.kind == .category }.sorted { $0.position < $1.position }
+        let categories = eligible.filter { $0.kind == .category }.sorted { $0.position < $1.position }
+        let categoryIDs = Set(categories.map(\.id))
 
         var sections: [Section] = []
-        let loose = rows.filter { $0.parentID == nil }
+        let loose = rows.filter { channel in
+            guard let parent = channel.parentID else { return true }
+            return !categoryIDs.contains(parent)
+        }
         if !loose.isEmpty {
             sections.append(Section(id: nil,
                                     title: LocalizedString.string("members.onboarding.browse.uncategorised"),

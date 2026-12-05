@@ -63,7 +63,7 @@ import Testing
     }
 
     @Test @MainActor func markdownKeepsDestinationWhenLabelLooksLikeURL() {
-        let rich = MessageContentRenderer.rich("[https://trusted.example](https://actual.example)", [], [], .system)
+        let rich = MessageContentRenderer.rich("[https://trusted.example](https://actual.example)", [], [], .monochrome)
         let links = rich.parts.flatMap { part in part.runs.compactMap { $0.link } }
         let target = URL(string: "https://actual.example")!
         #expect(links == [target])

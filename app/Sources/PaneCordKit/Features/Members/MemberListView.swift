@@ -46,7 +46,7 @@ struct MemberListView: View {
                         Image(systemName: selecting ? "checkmark.circle.fill" : "checkmark.circle")
                     }
                     .buttonStyle(.plain)
-                    .foregroundStyle(selecting ? Color.accentColor : .secondary)
+                    .foregroundStyle(selecting ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
                     .help(LocalizedString.string(selecting ? "members.list.endSelection" : "members.list.startSelection"))
                     .accessibilityLabel(LocalizedString.string(selecting ? "members.list.endSelection" : "members.list.startSelection"))
                 }
@@ -391,33 +391,16 @@ private struct MemberRow: View {
     @State private var confirmingServerDeafen = false
     @State private var timeoutNotice: String?
 
-    /// The member's name, with their nameplate behind it when they have one. The padding exists
-    /// only for a nameplate, so a name without one keeps the row's original spacing.
-    @ViewBuilder private var memberName: some View {
-        let name = StyledName(text: member.displayName, style: member.user.nameStyle,
-                              fallback: member.colorRole?.color.map { Color(rgb: $0) } ?? .primary)
-            .font(.system(size: 13.5, weight: .medium))
-            .lineLimit(1)
-        if let nameplate = member.user.nameplate, nameplate.isActive() {
-            name
-                .padding(.horizontal, 5)
-                .padding(.vertical, 1)
-                .background { NameplateBackdrop(nameplate: nameplate, cornerRadius: 4) }
-        } else {
-            name
-        }
-    }
-
     var body: some View {
         HStack(spacing: 8) {
             if selecting {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 13))
-                    .foregroundStyle(isSelected ? Color.accentColor : .secondary)
+                    .foregroundStyle(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
                     .accessibilityHidden(true)
             }
             UserProfileButton(user: member.user, member: member, size: LayoutMetrics.sidebarAvatar,
-                              showsStatus: !offline, statusRing: .clear,
+                              developerMode: model.developerMode, showsStatus: !offline, statusRing: .clear,
                               loadProfile: { await model.loadProfile(user: member.user.id) },
                               note: model.note(for: member.user.id),
                               saveNote: { await model.setUserNote(member.user.id, note: $0) },
@@ -425,12 +408,16 @@ private struct MemberRow: View {
                               loadProfileEffect: { await model.loadProfileEffect($0) })
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
-                    memberName
+                    StyledName(text: member.displayName, style: member.user.nameStyle,
+                               fallback: member.colorRole?.color.map { Color(rgb: $0) } ?? .primary)
+                        .font(.system(size: 13.5, weight: .medium))
+                        .lineLimit(1)
                     if member.user.isBot {
                         Text(LocalizedString.string("members.list.botBadge"))
-                            .font(.system(size: 8.5, weight: .bold)).foregroundStyle(.white)
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundStyle(model.appearance.accent.contrastingForeground)
                             .padding(.horizontal, 3).padding(.vertical, 1)
-                            .background(RoundedRectangle(cornerRadius: 3).fill(Color.accentColor))
+                            .background(RoundedRectangle(cornerRadius: 3).fill(model.appearance.accent == .monochrome ? Color.primary.opacity(0.16) : model.appearance.accent.color))
                     }
                 }
                 if member.user.status == .dnd {
@@ -467,6 +454,13 @@ private struct MemberRow: View {
         .frame(height: LayoutMetrics.sidebarRow)
         .background(RoundedRectangle(cornerRadius: LayoutMetrics.rowRadius, style: .continuous)
             .fill(.primary.opacity(isSelected ? 0.10 : (hovering ? 0.06 : 0))))
+        .background {
+            if let nameplate = member.user.nameplate, nameplate.isActive() {
+                NameplateBackdrop(nameplate: nameplate, cornerRadius: LayoutMetrics.rowRadius,
+                                  isHovered: hovering)
+                    .opacity(offline && !hovering ? 0.2 : 1)
+            }
+        }
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .onTapGesture { if selecting { onToggleSelection() } }

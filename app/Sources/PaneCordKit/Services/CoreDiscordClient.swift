@@ -2,7 +2,7 @@ import Foundation
 import PaneCordCore
 
 /// UI projection of the account data owned and fetched by Rust.
-public actor CoreDiscordClient: DiscordClientService {
+public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService {
     public nonisolated let loadsChannelsOnDemand = true
     public nonisolated let supportsReadStates = true
     public func readStates(ids: [Snowflake]) async throws -> [ChannelReadState] {
@@ -35,6 +35,21 @@ public actor CoreDiscordClient: DiscordClientService {
         guard !(avatar != nil && clearAvatar) else { throw DiscordServiceError.sendFailed("avatar and clearAvatar") }
         return Self.user(try await client.modifyCurrentUser(username: username, globalName: globalName,
                                                             avatar: avatar, clearAvatar: clearAvatar))
+    }
+    public func accountProfile(user: Snowflake, patch: AccountProfilePatch?) async throws -> AccountProfileDetails {
+        let input = patch.map { patch in
+            AccountProfilePatchView(bio: patch.bio, pronouns: patch.pronouns,
+                                    accentColor: patch.accentColor.map { change in
+                switch change {
+                case .set(let rgb): .set(rgb: rgb)
+                case .clear: .clear
+                }
+            })
+        }
+        let result = try await client.accountProfile(user: user, patch: input)
+        return AccountProfileDetails(bio: result.bio, pronouns: result.pronouns,
+                                     accentColor: result.accentColor, canEditAccentColor: result.canEditAccentColor,
+                                     bannerURL: result.bannerUrl.flatMap(URL.init(string:)))
     }
     public func modifyUserSettings(_ patch: AccountSettingsPatch) async throws {
         guard !patch.isEmpty else { throw DiscordServiceError.sendFailed("empty settings patch") }
@@ -115,7 +130,9 @@ public actor CoreDiscordClient: DiscordClientService {
     }
     nonisolated static func privateChannels(_ channels: [AccountChannel]) -> [PrivateChannel] {
         channels.map { c in
-            var result = PrivateChannel(id: c.id, recipients: c.recipients.map(Self.user), name: c.name.isEmpty ? nil : c.name)
+            var result = PrivateChannel(id: c.id, recipients: c.recipients.map(Self.user), name: c.name.isEmpty ? nil : c.name,
+                                        isGroup: c.kind == 3, iconURL: c.iconUrl.flatMap(httpsURL),
+                                        isMessageRequest: c.isMessageRequest)
             result.latestMessageID = c.lastMessageId
             return result
         }
@@ -195,7 +212,9 @@ public actor CoreDiscordClient: DiscordClientService {
             default: return nil
             }
             // The REST channel object carries no start time; only the gateway projection does.
-            return Channel(id: c.id, guildID: guild, name: c.name, kind: kind, parentID: c.parentId, position: Int(c.position), topic: c.topic, slowmode: Int(c.slowmode), appliedTags: c.appliedTags, rtcRegion: c.rtcRegion)
+            return Channel(id: c.id, guildID: guild, name: c.name, kind: kind, parentID: c.parentId,
+                           position: Int(c.position), topic: c.topic, isNSFW: c.nsfw ?? false,
+                           slowmode: Int(c.slowmode), appliedTags: c.appliedTags, rtcRegion: c.rtcRegion)
         }
     }
     public func cachedMessages(channel: Snowflake, limit: Int) async -> [Message] {
@@ -215,10 +234,7 @@ public actor CoreDiscordClient: DiscordClientService {
             page = try await client.joinedPrivateArchivedThreads(parent: parent, before: before.flatMap(UInt64.init), limit: UInt32(clamping: limit))
         }
         return ArchivedThreadPage(threads: page.threads.map { entry in
-            let c = entry.channel
-            var channel = Channel(id: c.id, guildID: guild, name: c.name, kind: .text, parentID: c.parentId, position: Int(c.position), topic: c.topic, threadKind: ThreadChannelKind(rawValue: UInt32(c.kind)), threadArchived: c.threadArchived, appliedTags: c.appliedTags)
-            channel.isThreadMember = c.isThreadMember
-            return ArchivedThreadEntry(channel: channel, archiveTimestamp: entry.archiveTimestamp)
+            ArchivedThreadEntry(channel: Self.listedThread(entry.channel, guild: guild), archiveTimestamp: entry.archiveTimestamp)
         }, hasMore: page.hasMore)
     }
     public func createThread(from message: Message, parent: Channel, name: String) async throws -> Channel {
@@ -248,11 +264,29 @@ public actor CoreDiscordClient: DiscordClientService {
         try await client.threadMembership(thread: thread.id, kind: kind.rawValue, join: join)
     }
     public func activeThreads(guild: Snowflake, parent: Snowflake) async throws -> [Channel] {
-        try await client.activeThreads(guild: guild, parent: parent).map { c in
-            var channel = Channel(id: c.id, guildID: guild, name: c.name, kind: .text, parentID: c.parentId, position: Int(c.position), topic: c.topic, threadKind: ThreadChannelKind(rawValue: UInt32(c.kind)), threadArchived: c.threadArchived)
-            channel.isThreadMember = c.isThreadMember
-            return channel
-        }
+        try await client.activeThreads(guild: guild, parent: parent).map { Self.listedThread($0, guild: guild) }
+    }
+    public func activeForumPosts(guild: Snowflake, parent: Snowflake, offset: UInt32) async throws -> ActiveForumPostPage {
+        let page = try await client.activeForumPosts(guild: guild, parent: parent, offset: offset)
+        let starters = Dictionary(
+            page.starterMessages.map { ($0.channelId, Self.message($0)) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        return ActiveForumPostPage(
+            threads: page.threads.map { Self.listedThread($0, guild: guild) },
+            nextOffset: page.nextOffset,
+            pinnedThreadIDs: Set(page.pinnedThreadIds),
+            starterMessages: starters
+        )
+    }
+    nonisolated static func listedThread(_ c: AccountChannel, guild: Snowflake) -> Channel {
+        var channel = Channel(id: c.id, guildID: guild, name: c.name, kind: .text, parentID: c.parentId,
+                              position: Int(c.position), topic: c.topic, threadKind: ThreadChannelKind(rawValue: UInt32(c.kind)),
+                              threadArchived: c.threadArchived, appliedTags: c.appliedTags)
+        channel.isThreadMember = c.isThreadMember
+        channel.latestMessageID = c.lastMessageId
+        channel.threadReplyCount = c.messageCount
+        return channel
     }
     public func relationships() async -> [RelationshipEntry] {
         client.projectedRelationships().map {
@@ -275,6 +309,9 @@ public actor CoreDiscordClient: DiscordClientService {
     public func openDM(user: Snowflake) async throws -> PrivateChannel {
         let channel = try await client.openDm(userId: user)
         return Self.privateChannels([channel])[0]
+    }
+    public func acceptMessageRequest(channel: Snowflake) async throws {
+        try await client.acceptMessageRequest(channel: channel)
     }
     public func setUserNote(_ user: Snowflake, note: String) async throws -> String {
         try await client.setUserNote(userId: user, note: note)
@@ -522,16 +559,20 @@ public actor CoreDiscordClient: DiscordClientService {
         return formatter.date(from: value)
     }
     public func sendMessage(channel: Snowflake, draft: MessageDraft) async throws -> Message {
+        try await sendMessage(channel: channel, draft: draft, progress: nil)
+    }
+    public func sendMessage(channel: Snowflake, draft: MessageDraft, progress: UploadProgressHandler?) async throws -> Message {
         if draft.files.isEmpty {
             return Self.message(try await client.sendChatMessage(channel: channel, content: draft.content, nonce: draft.nonce, replyTo: draft.replyTo, silent: draft.silent, tts: draft.tts))
         }
         let files = draft.files.map { UploadFile(filename: $0.filename, bytes: $0.data) }
-        switch draft.uploadPath {
-        case .multipart:
-            return Self.message(try await client.sendChatMessageWithAttachments(channel: channel, content: draft.content, nonce: draft.nonce, replyTo: draft.replyTo, files: files, silent: draft.silent, tts: draft.tts))
-        case .staged:
-            return Self.message(try await client.sendChatMessageWithLargeAttachments(channel: channel, content: draft.content, nonce: draft.nonce, replyTo: draft.replyTo, files: files, silent: draft.silent, tts: draft.tts))
-        }
+        let transfer = progress.map { AttachmentTransfer(observer: ComposerUploadObserver(update: $0)) }
+        return try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            return Self.message(try await client.sendAttachmentBatch(channel: channel, content: draft.content,
+                nonce: draft.nonce, replyTo: draft.replyTo, files: files, silent: draft.silent, tts: draft.tts,
+                staged: draft.uploadPath == .staged, transfer: transfer))
+        } onCancel: { transfer?.cancel() }
     }
     public func editMessage(channel: Snowflake, message: Snowflake, content: String) async throws -> Message {
         Self.message(try await client.editChatMessage(channel: channel, message: message, content: content))
@@ -563,6 +604,7 @@ public actor CoreDiscordClient: DiscordClientService {
         User(id: value.id, username: value.username, displayName: value.displayName, avatarHue: 0,
              status: value.status.flatMap(PresenceStatus.init(rawValue:)) ?? (value.status == "invisible" ? .offline : .unknown),
              isBot: value.bot, avatarURL: value.avatarUrl.flatMap(URL.init(string:)), activities: value.activities,
+             customStatusText: value.activityViews.first { $0.kind == RichActivity.customStatusKind }?.state,
              richActivities: richActivities(value.activityViews),
              avatarDecoration: decoration(value.avatarDecoration),
              nameplate: nameplate(value.nameplate),
@@ -660,6 +702,7 @@ public actor CoreDiscordClient: DiscordClientService {
     nonisolated public static func message(_ value: MessageView) -> Message {
         let author = User(id: value.author.id, username: value.author.username, displayName: value.author.displayName, avatarHue: 0,
                           status: .unknown, isBot: value.author.bot, avatarURL: value.author.avatarUrl.flatMap(URL.init(string:)),
+                          avatarDecoration: decoration(value.author.avatarDecoration),
                           nameplate: nameplate(value.author.nameplate),
                           nameStyle: nameStyle(value.author.nameStyle))
         let reply = value.reply.map { r -> ReplyPreview in
@@ -713,6 +756,8 @@ public actor CoreDiscordClient: DiscordClientService {
                                  disabled: c.disabled)
             },
             pinned: value.pinned, guildID: value.guildId, tts: value.tts)
+        message.systemRecipient = value.systemRecipient.map { MentionRef(kind: .user, id: $0.id, name: $0.name) }
+        message.interactionApplicationID = value.interactionApplicationId
         message.poll = poll(value.pollJson)
         return message
     }
@@ -1017,14 +1062,37 @@ extension CoreDiscordClient {
     }
     public func userBadges(user: Snowflake?) async throws -> [UserBadge] {
         if let user, user == 0 { throw DiscordServiceError.unknownChannel }
-        return try await client.userBadges(user: user).map {
-            UserBadge(badgeID: $0.badgeId, name: $0.name, description: $0.description,
-                      owned: $0.owned, hidden: $0.hidden, isEarnable: $0.isEarnable,
-                      iconURL: $0.iconUrl.flatMap(URL.init(string:)),
-                      rarity: $0.rarity.flatMap(BadgeRarity.init(rawValue:)),
-                      currentTier: $0.currentTier, nextTier: $0.nextTier,
-                      infoLabel: $0.infoLabel)
+        return try await client.userBadges(user: user).map(Self.badge)
+    }
+    func accountGIFFavorites(account: Snowflake, change: AccountGIFFavoriteChange?) async throws -> AccountGIFFavorites {
+        let patch = change.map {
+            GifFavoriteChange(version: $0.version, item: GifFavoriteItem(url: $0.favorite.link,
+                source: $0.favorite.source?.absoluteString ?? "", width: $0.favorite.width, height: $0.favorite.height), saved: $0.saved)
         }
+        let result = try await client.accountGifFavorites(user: account, change: patch)
+        return AccountGIFFavorites(version: result.version, favorites: result.items.compactMap {
+            FavoriteGIF(accountLink: $0.url, source: $0.source, width: $0.width, height: $0.height)
+        })
+    }
+
+    public func searchGIFs(query: String?) async throws -> [GIFSearchResult] {
+        let locale = Locale.current.identifier(.bcp47)
+        return try await client.searchGifs(query: query, locale: locale).compactMap { row in
+            guard let url = URL(string: row.url) else { return nil }
+            return GIFSearchResult(id: row.id, title: row.title, url: url, previewURL: row.previewUrl.flatMap(URL.init(string:)),
+                                   source: row.source.flatMap(URL.init(string:)), width: row.width, height: row.height)
+        }
+    }
+    public func editableBadges() async throws -> [UserBadge] {
+        try await client.editableBadges().map(Self.badge)
+    }
+    nonisolated private static func badge(_ badge: UserBadgeView) -> UserBadge {
+        UserBadge(badgeID: badge.badgeId, name: badge.name, description: badge.description,
+                      owned: badge.owned, hidden: badge.hidden, isEarnable: badge.isEarnable,
+                      iconURL: badge.iconUrl.flatMap(URL.init(string:)),
+                      rarity: badge.rarity.flatMap(BadgeRarity.init(rawValue:)),
+                      currentTier: badge.currentTier, nextTier: badge.nextTier,
+                      infoLabel: badge.infoLabel)
     }
     public func saveBadgeSettings(_ settings: BadgeSettings) async throws -> BadgeSettings {
         let saved = try await client.saveBadgeSettings(
@@ -1339,7 +1407,7 @@ extension CoreDiscordClient {
         guard let kind = Self.channelKind(value.kind) else { throw DiscordServiceError.unknownChannel }
         return Channel(id: value.id, guildID: channel.guildID, name: value.name, kind: kind,
                        parentID: value.parentId, position: Int(value.position), topic: value.topic,
-                       isNSFW: channel.isNSFW, slowmode: Int(value.slowmode),
+                       isNSFW: value.nsfw ?? channel.isNSFW, slowmode: Int(value.slowmode),
                        threadKind: channel.threadKind, threadArchived: channel.threadArchived,
                        rtcRegion: value.rtcRegion)
     }
@@ -1357,7 +1425,7 @@ extension CoreDiscordClient {
         guard let resultKind = Self.channelKind(value.kind) else { throw DiscordServiceError.unknownChannel }
         return Channel(id: value.id, guildID: guild, name: value.name, kind: resultKind,
                        parentID: value.parentId, position: Int(value.position), topic: value.topic,
-                       slowmode: Int(value.slowmode), rtcRegion: value.rtcRegion)
+                       isNSFW: value.nsfw ?? false, slowmode: Int(value.slowmode), rtcRegion: value.rtcRegion)
     }
     public func deleteChannel(_ channel: Snowflake) async throws {
         guard channel != 0 else { throw DiscordServiceError.unknownChannel }
@@ -1383,7 +1451,7 @@ extension CoreDiscordClient {
         }
         return Channel(id: value.id, guildID: guild, name: value.name, kind: kind,
                        parentID: value.parentId, position: Int(value.position), topic: value.topic,
-                       slowmode: Int(value.slowmode), rtcRegion: value.rtcRegion)
+                       isNSFW: value.nsfw ?? false, slowmode: Int(value.slowmode), rtcRegion: value.rtcRegion)
     }
     public func setVoiceChannelStatus(channel: Snowflake, status: String?) async throws {
         guard channel != 0 else { throw DiscordServiceError.unknownChannel }
@@ -2193,8 +2261,8 @@ extension CoreDiscordClient {
     nonisolated static func applicationIDs(_ snapshot: AccountProjection) -> [UInt64] {
         snapshot.applicationIds.filter { $0 != 0 }
     }
-    public func detectableApplications() async throws -> [DetectableApplication] {
-        try await client.detectableApplications().map(Self.detectableApplication)
+    public func embeddedApplications(guild: Snowflake?) async throws -> [EmbeddedApplication] {
+        try await client.embeddedApplications(guild: guild).map(Self.embeddedApplication)
     }
     public func createActivityInvite(channel: Snowflake, application: Snowflake, maxAge: Int, maxUses: Int) async throws -> ActivityInvite {
         guard channel != 0, application != 0 else { throw DiscordServiceError.unknownChannel }
@@ -2203,8 +2271,8 @@ extension CoreDiscordClient {
                                                          maxUses: UInt32(clamping: maxUses))
         return ActivityInvite(code: view.code, applicationID: view.applicationId)
     }
-    nonisolated static func detectableApplication(_ view: DetectableApplicationView) -> DetectableApplication {
-        DetectableApplication(id: view.id, name: view.name, icon: view.icon,
+    nonisolated static func embeddedApplication(_ view: EmbeddedApplicationView) -> EmbeddedApplication {
+        EmbeddedApplication(id: view.id, name: view.name, icon: view.icon,
                               description: view.description, summary: view.summary,
                               isBotPublic: view.botPublic)
     }
@@ -2290,5 +2358,15 @@ extension CoreDiscordClient {
                       options: view.options.map(Self.commandOption),
                       choices: view.choices.map { CommandChoice(name: $0.name, value: $0.value) },
                       isAutocompletable: view.autocomplete)
+    }
+}
+
+
+private final class ComposerUploadObserver: AttachmentUploadObserver {
+    let handler: UploadProgressHandler
+    init(update: @escaping UploadProgressHandler) { handler = update }
+
+    func update(part: UInt32, attempt: UInt32, sent: UInt64, total: UInt64) {
+        Task { @MainActor in handler(part, attempt, sent, total) }
     }
 }
