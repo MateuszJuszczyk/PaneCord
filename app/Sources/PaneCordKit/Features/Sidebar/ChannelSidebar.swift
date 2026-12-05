@@ -46,15 +46,15 @@ struct SidebarFinderField: View {
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.callout.weight(.medium))
                 Text(LocalizedString.string("sidebar.finder.placeholder"))
-                    .font(.system(size: 12.5))
+                    .font(.callout)
                     .lineLimit(1)
                     .layoutPriority(1)
                 Spacer(minLength: 4)
                 // The shortcut hint yields first when the column is narrow.
                 ViewThatFits(in: .horizontal) {
-                    Text("⌘K").font(.system(size: 11, weight: .medium)).foregroundStyle(.tertiary).fixedSize()
+                    Text("⌘K").font(.subheadline.weight(.medium)).foregroundStyle(.tertiary).fixedSize()
                     Color.clear.frame(width: 0)
                 }
             }
@@ -113,10 +113,11 @@ private struct CategoryHeader: View {
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 8, weight: .heavy))
+                    .font(.caption2.weight(.bold))
+                    .imageScale(.small)
                     .rotationEffect(.degrees(collapsed ? -90 : 0))
                 Text(category.name.uppercased())
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.subheadline.weight(.semibold))
                     .tracking(0.4)
                 Spacer()
             }
@@ -164,7 +165,7 @@ private struct VoiceStatusLine: View {
 
     var body: some View {
         Text(status)
-            .font(.system(size: 11))
+            .font(.subheadline)
             .foregroundStyle(.secondary)
             .lineLimit(1)
             .truncationMode(.tail)
@@ -212,18 +213,18 @@ private struct ChannelRow: View {
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: channel.kind.symbol)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.body.weight(.medium))
                     .frame(width: 18)
                     .foregroundStyle(emphasized ? .primary : .secondary)
                 Text(channel.name)
-                    .font(.system(size: 13.5, weight: emphasized ? .semibold : .regular))
+                    .font(.body.weight(emphasized ? .semibold : .regular))
                     .foregroundStyle(emphasized ? .primary : .secondary)
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 if let start = channel.voiceStartTime {
                     TimelineView(.periodic(from: .now, by: 1)) { context in
                         Text(VoiceCallDuration.clock(since: start, now: context.date))
-                            .font(.system(size: 11, weight: .regular).monospacedDigit())
+                            .font(.subheadline.monospacedDigit())
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .accessibilityLabel(LocalizedString.string("sidebar.channel.callDuration",
@@ -302,7 +303,7 @@ struct DirectMessageList: View {
                                 PrivateChannelAvatar(channel: dm, size: LayoutMetrics.sidebarAvatar, showsStatus: true)
                                 VStack(alignment: .leading, spacing: 2) {
                                     PrivateChannelName(channel: dm)
-                                        .font(.system(size: 13.5, weight: dm.hasUnread || selected ? .semibold : .regular))
+                                        .font(.body.weight(dm.hasUnread || selected ? .semibold : .regular))
                                         .lineLimit(1)
                                     let subtitle = call.map(Self.callSubtitle)
                                         ?? (dm.isGroup
@@ -310,14 +311,14 @@ struct DirectMessageList: View {
                                             : dm.recipients.first?.activities.first ?? dm.recipients.first?.status.label ?? "")
                                     if !subtitle.isEmpty {
                                         Text(subtitle)
-                                            .font(.system(size: 11)).foregroundStyle(.secondary)
+                                            .font(.subheadline).foregroundStyle(.secondary)
                                             .lineLimit(1)
                                     }
                                 }
                                 Spacer(minLength: 4)
                                 if call != nil {
                                     Image(systemName: "phone.fill")
-                                        .font(.system(size: 11))
+                                        .font(.subheadline)
                                         .foregroundStyle(.green)
                                         .accessibilityLabel(LocalizedString.string("sidebar.dm.callActive"))
                                 }
@@ -429,14 +430,15 @@ private struct MessageRequestSection: View {
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 8, weight: .heavy))
+                        .font(.caption2.weight(.bold))
+                        .imageScale(.small)
                         .rotationEffect(.degrees(expanded ? 0 : -90))
                     Text(LocalizedString.string("sidebar.dm.requestsSection"))
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.subheadline.weight(.semibold))
                         .tracking(0.4)
                     Spacer()
                     Text("\(model.messageRequests.count)")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.subheadline.weight(.semibold))
                 }
                 .foregroundStyle(.secondary)
                 .padding(.leading, 4)
@@ -455,10 +457,10 @@ private struct MessageRequestSection: View {
                                 AvatarView(user: user, size: LayoutMetrics.sidebarAvatar, showsStatus: false, statusRing: .clear)
                             }
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(dm.displayName).font(.system(size: 13.5, weight: selected ? .semibold : .regular)).lineLimit(1)
+                                Text(dm.displayName).font(.body.weight(selected ? .semibold : .regular)).lineLimit(1)
                                 if let preview = model.requestPreviews[dm.id], !preview.isEmpty {
                                     Text(preview)
-                                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                                        .font(.subheadline).foregroundStyle(.secondary)
                                         .lineLimit(1)
                                 }
                             }
@@ -504,9 +506,9 @@ struct UserPanel: View {
                             .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 2) {
                             StyledName(text: me.displayName, style: me.nameStyle)
-                                .font(.system(size: 13, weight: .semibold))
+                                .font(.headline)
                                 .lineLimit(1)
-                            Text(me.activities.first ?? me.status.label).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                            Text(me.activities.first ?? me.status.label).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                         }
                     }
                     .contentShape(Rectangle())
@@ -596,7 +598,7 @@ private struct PanelButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 13, weight: .medium))
+                .font(.body.weight(.medium))
                 .foregroundStyle(active ? Color.red : Color.primary.opacity(0.8))
                 .frame(width: LayoutMetrics.control, height: LayoutMetrics.control)
                 .background(Circle().fill(.primary.opacity(hovering ? 0.1 : 0)))

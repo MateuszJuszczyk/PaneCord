@@ -4,7 +4,6 @@ import SwiftUI
 /// the member list (same width, one veil), so swapping the two never resizes the chat column.
 struct MessageSearchPanel: View {
     @Environment(AppModel.self) private var model
-    @Namespace private var chips
 
     var body: some View {
         let search = model.search
@@ -16,7 +15,7 @@ struct MessageSearchPanel: View {
             .padding(.horizontal, 12)
             .padding(.bottom, 8)
             if !search.query.filters.isEmpty {
-                FilterChips(filters: search.query.filters, namespace: chips) { filter in
+                FilterChips(filters: search.query.filters) { filter in
                     withAnimation(.smooth(duration: 0.25)) { _ = search.remove(filter) }
                     Task { await search.load() }
                 }
@@ -48,7 +47,7 @@ struct MessageSearchPanel: View {
     private func header(_ search: MessageSearchModel) -> some View {
         HStack(spacing: 8) {
             Text(title(search))
-                .font(.system(size: 13, weight: .semibold))
+                .font(.headline)
                 .contentTransition(.numericText())
                 .lineLimit(1)
             if search.phase == .loading && !search.results.isEmpty {
@@ -122,7 +121,7 @@ private struct ResultList: View {
                 ForEach(Array(search.results.enumerated()), id: \.element.id) { index, message in
                     if showsChannels, index == 0 || search.results[index - 1].channelID != message.channelID {
                         Label(model.channelName(message.channelID) ?? "unknown", systemImage: "number")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.secondary)
                             .labelStyle(ChannelLabelStyle())
                             .padding(.leading, 6)
@@ -177,22 +176,22 @@ private struct ResultRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(model.member(message.author.id)?.displayName ?? message.author.displayName)
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(.body.weight(.semibold))
                             .lineLimit(1)
                         Text(message.timestamp.formatted(date: .abbreviated, time: .shortened))
-                            .font(.system(size: 11))
+                            .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
                     if !message.content.isEmpty {
                         Text(Self.snippet(message, terms: terms, highlight: model.appearance.accent.color))
-                            .font(.system(size: 13))
+                            .font(.body)
                             .lineLimit(5)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if !message.attachments.isEmpty {
                         Label(SpoilerPresentation.attachmentSummary(message.attachments), systemImage: message.attachments.contains { $0.isImage } ? "photo" : "doc")
-                            .font(.system(size: 11.5))
+                            .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
@@ -242,7 +241,7 @@ private struct ResultRow: View {
             result += AttributedString(String(rest[..<range.lowerBound]))
             var match = AttributedString(String(rest[range]))
             match.backgroundColor = color.opacity(0.28)
-            match.font = .system(size: 13, weight: .semibold)
+            match.font = .body.weight(.semibold)
             result += match
             rest = rest[range.upperBound...]
         }
@@ -319,8 +318,8 @@ private struct FilterControls: View {
 
     private func pill(_ title: String, symbol: String, active: Bool) -> some View {
         HStack(spacing: 4) {
-            Image(systemName: symbol).font(.system(size: 9.5, weight: .semibold))
-            Text(title).font(.system(size: 11.5, weight: active ? .semibold : .regular)).lineLimit(1)
+            Image(systemName: symbol).font(.caption2.weight(.semibold))
+            Text(title).font(.subheadline.weight(active ? .semibold : .regular)).lineLimit(1)
         }
         .foregroundStyle(active ? .primary : .secondary)
         .padding(.horizontal, 9)
@@ -348,36 +347,35 @@ private extension SearchSortDirection {
     }
 }
 
-/// Parsed filters as removable glass chips. Removing one morphs its neighbours into place.
+/// Parsed filters as removable inline chips.
 private struct FilterChips: View {
     var filters: [SearchFilter]
-    var namespace: Namespace.ID
     var remove: (SearchFilter) -> Void
 
     var body: some View {
-        GlassEffectContainer(spacing: 6) {
-            ChipFlowLayout(spacing: 6) {
-                ForEach(filters, id: \.self) { filter in
-                    HStack(spacing: 4) {
-                        Text(filter.key + ":").foregroundStyle(.secondary)
-                        Text(filter.value).fontWeight(.medium).lineLimit(1)
-                        Button {
-                            remove(filter)
-                        } label: {
-                            Image(systemName: "xmark").font(.system(size: 8.5, weight: .bold)).foregroundStyle(.secondary)
-                                .frame(width: 16, height: 16)
-                                .contentShape(Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(LocalizedString.string("search.removeFilter", filter.token))
+        ChipFlowLayout(spacing: 6) {
+            ForEach(filters, id: \.self) { filter in
+                HStack(spacing: 4) {
+                    Text(filter.key + ":").foregroundStyle(.secondary)
+                    Text(filter.value).fontWeight(.medium).lineLimit(1)
+                    Button {
+                        remove(filter)
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption2.weight(.bold))
+                            .imageScale(.small)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 16, height: 16)
+                            .contentShape(Circle())
                     }
-                    .font(.system(size: 11.5))
-                    .padding(.leading, 10)
-                    .padding(.trailing, 4)
-                    .frame(height: 24)
-                    .glassEffect(.regular.interactive(), in: .capsule)
-                    .glassEffectID(filter, in: namespace)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(LocalizedString.string("search.removeFilter", filter.token))
                 }
+                .font(.subheadline)
+                .padding(.leading, 10)
+                .padding(.trailing, 4)
+                .frame(height: 24)
+                .background(Capsule().fill(.quaternary))
             }
         }
     }
@@ -389,7 +387,7 @@ private struct CloseButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: "xmark")
-                .font(.system(size: 11, weight: .semibold))
+                .font(.subheadline.weight(.semibold))
                 .foregroundStyle(hovering ? .primary : .secondary)
                 .frame(width: 26, height: 26)
                 .background(Circle().fill(.primary.opacity(hovering ? 0.08 : 0)))

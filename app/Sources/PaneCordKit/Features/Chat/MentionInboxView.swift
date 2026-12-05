@@ -58,47 +58,47 @@ struct MentionInboxView: View {
     }
 
     private func row(_ entry: MentionInboxEntry) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            AvatarView(user: user(for: entry), size: 26)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(entry.authorName)
-                        .font(.system(size: 12.5, weight: entry.isUnread ? .semibold : .regular))
-                        .lineLimit(1)
-                    Text(channelName(entry))
-                        .font(.system(size: 11))
+        Button { open(entry) } label: {
+            HStack(alignment: .top, spacing: 8) {
+                AvatarView(user: user(for: entry), size: 26)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(entry.authorName)
+                            .font(.callout.weight(entry.isUnread ? .semibold : .regular))
+                            .lineLimit(1)
+                        Text(channelName(entry))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                        Text(entry.timestamp.formatted(.relative(presentation: .named)))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Text(entry.preview.isEmpty ? "Sent an attachment" : entry.preview)
+                        .font(.callout)
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
-                    Text(entry.timestamp.formatted(.relative(presentation: .named)))
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
                 }
-                Text(entry.preview.isEmpty ? "Sent an attachment" : entry.preview)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
+                if entry.isUnread {
+                    Circle()
+                        .fill(model.appearance.accent.color)
+                        .frame(width: 6, height: 6)
+                        .padding(.top, 5)
+                        .accessibilityLabel(LocalizedString.string("chat.inbox.unread"))
+                }
             }
-            if entry.isUnread {
-                Circle()
-                    .fill(model.appearance.accent.color)
-                    .frame(width: 6, height: 6)
-                    .padding(.top, 5)
-                    .accessibilityLabel(LocalizedString.string("chat.inbox.unread"))
-            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .hoverHighlight(cornerRadius: LayoutMetrics.rowRadius)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.clear))
-        .contentShape(Rectangle())
-        .onTapGesture { open(entry) }
+        .buttonStyle(.plain)
         .contextMenu {
             Button(LocalizedString.string("common.open")) { open(entry) }
             Button(LocalizedString.string("common.dismiss"), role: .destructive) { model.inbox.dismiss(entry.message) }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
     }
 
     private func open(_ entry: MentionInboxEntry) {
