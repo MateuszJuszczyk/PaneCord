@@ -76,50 +76,46 @@ struct GuildSettingsSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(LocalizedString.string("members.settings.title")).font(.headline)
-                Spacer()
-                Button(LocalizedString.string("members.settings.done")) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-            }
+        VStack(alignment: .leading, spacing: 0) {
+            Text(LocalizedString.string("members.settings.title"))
+                .font(.headline)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
             Divider()
             if loading {
                 ProgressView(LocalizedString.string("members.settings.loading"))
-                    .frame(maxWidth: .infinity, alignment: .center)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        identity
-                        Divider()
-                        moderation
-                        Divider()
-                        channels
-                        Divider()
-                        advanced
-                        Divider()
-                        vanity
+                Form {
+                    identity
+                    moderation
+                    channels
+                    advanced
+                    vanity
+                    if let error = model.guildSettingsError {
+                        Section {
+                            Text(error).font(.caption).foregroundStyle(.secondary)
+                        }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(height: 340)
-                if let error = model.guildSettingsError {
-                    Text(error).font(.caption).foregroundStyle(.secondary)
-                }
+                .formStyle(.grouped)
             }
             Divider()
-            HStack {
+            HStack(spacing: 8) {
                 if let imageError {
                     Text(imageError).font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
+                Button(LocalizedString.string("common.cancel")) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
                 Button(LocalizedString.string("members.settings.save")) { Task { await save() } }
                     .keyboardShortcut(.defaultAction)
                     .disabled(loading || model.isSavingGuildSettings || !canSave)
             }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
         }
-        .padding(16)
-        .frame(width: 520)
+        .frame(width: 520, height: 540)
         .task { await load() }
         .fileImporter(isPresented: Binding(get: { importing != nil },
                                            set: { if !$0 { importing = nil } }),
@@ -161,8 +157,7 @@ struct GuildSettingsSheet: View {
     }
 
     private var identity: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(LocalizedString.string("members.settings.identitySection")).font(.callout.bold())
+        Section(LocalizedString.string("members.settings.identitySection")) {
             TextField(LocalizedString.string("members.settings.nameField"), text: $name)
             if let error = GuildSettingsValidation.nameError(name) {
                 Text(error).font(.caption).foregroundStyle(.secondary)
@@ -181,26 +176,25 @@ struct GuildSettingsSheet: View {
     }
 
     private func imageRow(_ title: String, slot: ImageSlot, hasImage: Bool, cleared: Bool) -> some View {
-        HStack(spacing: 8) {
-            Text(title).font(.callout)
-            Button(LocalizedString.string("members.settings.chooseImage")) { importing = slot }
-                .controlSize(.small)
-            Button(LocalizedString.string("members.settings.clearImage")) {
-                switch slot {
-                case .icon: clearIcon = true; icon = nil
-                case .banner: clearBanner = true; banner = nil
-                case .splash: clearSplash = true; splash = nil
+        LabeledContent(title) {
+            HStack(spacing: 8) {
+                Button(LocalizedString.string("members.settings.chooseImage")) { importing = slot }
+                    .controlSize(.small)
+                Button(LocalizedString.string("members.settings.clearImage")) {
+                    switch slot {
+                    case .icon: clearIcon = true; icon = nil
+                    case .banner: clearBanner = true; banner = nil
+                    case .splash: clearSplash = true; splash = nil
+                    }
                 }
+                .controlSize(.small)
+                .disabled(!hasImage || cleared)
             }
-            .controlSize(.small)
-            .disabled(!hasImage || cleared)
-            Spacer(minLength: 0)
         }
     }
 
     private var moderation: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(LocalizedString.string("members.settings.moderationSection")).font(.callout.bold())
+        Section(LocalizedString.string("members.settings.moderationSection")) {
             Picker(LocalizedString.string("members.settings.verificationLevel"), selection: $verificationLevel) {
                 Text(LocalizedString.string("members.settings.verification.none")).tag(UInt8(0))
                 Text(LocalizedString.string("members.settings.verification.low")).tag(UInt8(1))
@@ -221,36 +215,31 @@ struct GuildSettingsSheet: View {
     }
 
     private var channels: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(LocalizedString.string("members.settings.channelsSection")).font(.callout.bold())
+        Section(LocalizedString.string("members.settings.channelsSection")) {
             Picker(LocalizedString.string("members.settings.defaultNotifications"),
                    selection: $defaultNotifications) {
                 Text(LocalizedString.string("members.settings.notifications.all")).tag(UInt8(0))
                 Text(LocalizedString.string("members.settings.notifications.mentions")).tag(UInt8(1))
             }
-            HStack(spacing: 8) {
-                Text(LocalizedString.string("members.settings.systemChannel")).font(.callout)
-                Menu(channelName(systemChannel)) {
-                    Button(LocalizedString.string("members.settings.noChannel")) { systemChannel = nil }
-                    ForEach(textChannels, id: \.id) { channel in
-                        Button("#\(channel.name)") { systemChannel = channel.id }
-                    }
+            Picker(LocalizedString.string("members.settings.systemChannel"), selection: $systemChannel) {
+                Text(LocalizedString.string("members.settings.noChannel")).tag(Snowflake?.none)
+                ForEach(textChannels, id: \.id) { channel in
+                    Text("#\(channel.name)").tag(Snowflake?.some(channel.id))
                 }
-                .controlSize(.small)
-                Spacer(minLength: 0)
+                if let id = systemChannel, !textChannels.contains(where: { $0.id == id }) {
+                    Text(LocalizedString.string("members.settings.unknownChannel")).tag(Snowflake?.some(id))
+                }
             }
             Toggle(LocalizedString.string("members.settings.suppressJoins"), isOn: $suppressJoins)
             Toggle(LocalizedString.string("members.settings.suppressBoosts"), isOn: $suppressBoosts)
-            HStack(spacing: 8) {
-                Text(LocalizedString.string("members.settings.afkChannel")).font(.callout)
-                Menu(channelName(afkChannel)) {
-                    Button(LocalizedString.string("members.settings.noChannel")) { afkChannel = nil }
-                    ForEach(voiceChannels, id: \.id) { channel in
-                        Button(channel.name) { afkChannel = channel.id }
-                    }
+            Picker(LocalizedString.string("members.settings.afkChannel"), selection: $afkChannel) {
+                Text(LocalizedString.string("members.settings.noChannel")).tag(Snowflake?.none)
+                ForEach(voiceChannels, id: \.id) { channel in
+                    Text(channel.name).tag(Snowflake?.some(channel.id))
                 }
-                .controlSize(.small)
-                Spacer(minLength: 0)
+                if let id = afkChannel, !voiceChannels.contains(where: { $0.id == id }) {
+                    Text(LocalizedString.string("members.settings.unknownChannel")).tag(Snowflake?.some(id))
+                }
             }
             Picker(LocalizedString.string("members.settings.afkTimeout"), selection: $afkTimeout) {
                 ForEach(GuildSettingsValidation.afkTimeouts, id: \.self) { seconds in
@@ -261,8 +250,7 @@ struct GuildSettingsSheet: View {
     }
 
     private var advanced: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(LocalizedString.string("members.settings.advancedSection")).font(.callout.bold())
+        Section(LocalizedString.string("members.settings.advancedSection")) {
             TextField(LocalizedString.string("members.settings.localeField"), text: $locale)
             Text(LocalizedString.string("members.settings.localeHint"))
                 .font(.caption).foregroundStyle(.secondary)
@@ -276,11 +264,9 @@ struct GuildSettingsSheet: View {
     /// The vanity invite is a separate endpoint from the rest of the sheet, so it has its own
     /// field and its own button rather than riding on the main Save.
     private var vanity: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(LocalizedString.string("members.settings.vanitySection")).font(.callout.bold())
+        Section(LocalizedString.string("members.settings.vanitySection")) {
             HStack(spacing: 8) {
                 TextField(LocalizedString.string("members.settings.vanityField"), text: $vanityCode)
-                    .textFieldStyle(.roundedBorder)
                     .autocorrectionDisabled()
                     .onChange(of: vanityCode) { _, value in
                         let lowered = value.lowercased()
@@ -314,13 +300,6 @@ struct GuildSettingsSheet: View {
                 Text(error).font(.caption).foregroundStyle(.secondary)
             }
         }
-    }
-
-    private func channelName(_ id: Snowflake?) -> String {
-        guard let id else { return LocalizedString.string("members.settings.noChannel") }
-        let all = (model.channelsByGuild[guild] ?? [])
-        return all.first { $0.id == id }.map { $0.kind == .text || $0.kind == .announcement ? "#\($0.name)" : $0.name }
-            ?? LocalizedString.string("members.settings.unknownChannel")
     }
 
     private func load() async {
