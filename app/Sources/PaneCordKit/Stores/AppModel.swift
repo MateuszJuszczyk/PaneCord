@@ -2321,12 +2321,14 @@ public final class AppModel {
         do {
             let form = try await service.membershipScreening(guild: guild)
             screeningByGuild[guild] = form
+            // The read is not cancelled by a later selection; never prompt for a guild left meanwhile.
+            guard scope == .guild(guild) else { return }
             screeningPromptGuild = form.fields.isEmpty ? nil : guild
         } catch {
             // A guild that never configured screening answers with an error on some
             // accounts, so a failed read means no prompt rather than a blocking one.
             if !Task.isCancelled { screeningUnavailable.insert(guild) }
-            screeningPromptGuild = nil
+            if scope == .guild(guild) { screeningPromptGuild = nil }
         }
     }
 

@@ -7229,9 +7229,6 @@ fn narrow_event_fully_represented(kind: &str, changes: &[pc_store::Change]) -> b
         "GUILD_MEMBER_LIST_UPDATE" => changes
             .iter()
             .any(|c| matches!(c, pc_store::Change::UsersChanged { .. })),
-        "MESSAGE_ACK" => changes
-            .iter()
-            .any(|c| matches!(c, pc_store::Change::ReadStatesChanged { .. })),
         "PRESENCE_UPDATE" | "USER_UPDATE" => changes
             .iter()
             .any(|c| matches!(c, pc_store::Change::UsersChanged { all: false, .. })),

@@ -21,12 +21,13 @@ struct RowContext: Equatable {
     /// Only these fields change row height.
     var layoutKey: RowLayoutKey { RowLayoutKey(density: density, display: display) }
 
-    /// Equality covers what every row draws. The per-person name and colour tables are
-    /// compared separately (`peopleChanged`), so a member-list update reloads only the rows
-    /// of people whose name or colour changed instead of re-measuring the whole list.
-    static func == (lhs: RowContext, rhs: RowContext) -> Bool {
-        lhs.density == rhs.density && lhs.accent == rhs.accent && lhs.meID == rhs.meID
-            && lhs.display == rhs.display && lhs.developerMode == rhs.developerMode
+    /// What every row draws. The per-person name and colour tables are compared separately
+    /// (`peopleChanged`), so a member-list update reloads only the rows of people whose name
+    /// or colour changed instead of re-measuring the whole list. `==` stays synthesized so
+    /// SwiftUI still sees those table changes.
+    func sharesRows(with other: RowContext) -> Bool {
+        density == other.density && accent == other.accent && meID == other.meID
+            && display == other.display && developerMode == other.developerMode
     }
 
     /// People whose display name or role colour differs between two contexts.

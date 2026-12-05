@@ -224,7 +224,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     func update(channelID newChannel: Snowflake, items newItems: [TimelineItem], revision newRevision: Int, change: TimelineChange, rowContext newContext: RowContext, topInset newTop: CGFloat, bottomInset newInset: CGFloat, lastReadID: Snowflake? = nil, hasUnread: Bool = false) {
         let trace = PerformanceTrace.begin(.tableUpdate)
         defer { PerformanceTrace.end(.tableUpdate, trace) }
-        let contextChanged = rowContext != newContext
+        let contextChanged = rowContext.map { !$0.sharesRows(with: newContext) } ?? true
         let layoutChanged = rowContext?.layoutKey != newContext.layoutKey
         let people = rowContext.map { newContext.peopleChanged(from: $0) } ?? []
         // Before the spoiler table is pruned to the next channel, so revealed rows are known.
