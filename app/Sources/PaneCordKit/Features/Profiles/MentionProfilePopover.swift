@@ -10,6 +10,7 @@ struct MentionProfilePopover: View {
     let id: Snowflake
     let actions: RowActions
     let developerMode: Bool
+    var canMessage = true
     @State private var profile: UserProfile?
     @State private var unavailable = false
 
@@ -21,6 +22,7 @@ struct MentionProfilePopover: View {
                                 saveNote: actions.saveNote.map { save in { await save(id, $0) } },
                                 loadBadges: actions.loadBadges.map { load in { await load(id) } },
                                 loadProfileEffect: actions.loadProfileEffect,
+                                sendMessage: canMessage ? actions.messageUser.map { send in { await send(id, $0) } } : nil,
                                 initialProfile: profile)
             } else if unavailable {
                 Text(LocalizedString.string("profile.unavailable")).padding()

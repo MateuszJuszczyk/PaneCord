@@ -18,6 +18,12 @@ public struct RootView: View {
     @State private var showingInbox = false
     @State private var showingPins = false
     @State private var showingThreads = false
+    /// The trailing panel (members or search results) as drawn, which lags `wantsPanel` while it slides out.
+    @State private var panelShown = false
+    /// Width the chat column leaves free for the panel. It changes in one step, never per frame,
+    /// so the message table re-lays out once instead of on every frame of the slide.
+    @State private var panelReserve: CGFloat = 0
+    @AppStorage("memberPanelWidth") private var panelWidth: Double = 300
     private let connectionStatus: String?
 
     public init(connectionStatus: String? = nil) {
@@ -37,6 +43,15 @@ public struct RootView: View {
                 connectionBanners
                 ChatView()
             }
+            .padding(.trailing, panelReserve)
+            .overlay(alignment: .trailing) {
+                if panelShown { trailingPanel.transition(.move(edge: .trailing)) }
+            }
+            .onAppear {
+                panelShown = wantsPanel
+                panelReserve = wantsPanel ? panelWidth : 0
+            }
+            .onChange(of: wantsPanel) { _, wants in setPanel(wants) }
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
                     if let dm = model.selectedPrivateChannel, !model.isMessageRequest(dm.id) {
@@ -88,20 +103,6 @@ public struct RootView: View {
                 ToolbarItem(placement: .primaryAction) {
                     channelSearchToolbarItem
                 }
-            }
-            .inspector(isPresented: inspectorBinding) {
-                // One column for both panels: swapping members ↔ search keeps its width,
-                // so the chat column (and the AppKit message list) never re-lays out.
-                ZStack {
-                    if search.isPanelVisible {
-                        MessageSearchPanel().transition(.opacity)
-                    } else {
-                        MemberListView().transition(.opacity)
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .surface(.panel)
-                .inspectorColumnWidth(min: 230, ideal: 300, max: 440)
             }
         }
         .environment(\.backgroundStylePreference, model.appearance.background)
@@ -246,15 +247,44 @@ public struct RootView: View {
 
     private var panelAnimation: Animation { .smooth(duration: 0.3) }
 
-    /// The inspector shows while either panel is wanted; closing it (drag) dismisses both.
-    private var inspectorBinding: Binding<Bool> {
-        Binding {
-            !model.showingFriends && (model.isMemberListVisible || model.search.isPanelVisible)
-        } set: { visible in
-            guard !visible, !model.showingFriends else { return }
-            model.isMemberListVisible = false
-            model.search.close()
+    /// The trailing panel shows while either the member list or search results are wanted.
+    private var wantsPanel: Bool {
+        !model.showingFriends && (model.isMemberListVisible || model.search.isPanelVisible)
+    }
+
+    /// Show: the chat narrows in one layout pass, then the panel slides in over the freed space.
+    /// Hide: the panel slides out, then the chat widens once. Only the panel moves during the
+    /// animation, which the compositor does at the display's full refresh rate.
+    private func setPanel(_ wants: Bool) {
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        if wants {
+            withTransaction(instant) { panelReserve = panelWidth }
+            withAnimation(panelSlide) { panelShown = true }
+        } else {
+            withAnimation(panelSlide, completionCriteria: .removed) { panelShown = false } completion: {
+                guard !wantsPanel else { return }
+                withTransaction(instant) { panelReserve = 0 }
+            }
         }
+    }
+
+    private var panelSlide: Animation? { reduceMotion ? nil : .smooth(duration: 0.28) }
+
+    /// One column for both panels: swapping members ↔ search keeps its width,
+    /// so the chat column (and the AppKit message list) never re-lays out.
+    private var trailingPanel: some View {
+        ZStack {
+            if model.search.isPanelVisible {
+                MessageSearchPanel().transition(.opacity)
+            } else {
+                MemberListView().transition(.opacity)
+            }
+        }
+        .frame(width: panelWidth)
+        .frame(maxHeight: .infinity)
+        .surface(.panel)
+        .overlay(alignment: .leading) { PanelResizeHandle(width: $panelWidth, reserve: $panelReserve) }
     }
 
     private var searchSuggestions: [SearchSuggestion] {
@@ -322,5 +352,37 @@ private struct IncomingCallOverlay: View {
         }
         // Answering also updates the sidebar and chat. Only the overlay should animate.
         .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: call?.id)
+    }
+}
+
+
+/// The panel's leading edge: a hairline that resizes the panel when dragged, like a split view divider.
+private struct PanelResizeHandle: View {
+    @Binding var width: Double
+    @Binding var reserve: CGFloat
+    @State private var dragStart: Double?
+
+    var body: some View {
+        Rectangle()
+            .fill(.separator)
+            .frame(width: 1)
+            .frame(maxHeight: .infinity)
+            .ignoresSafeArea()
+            .overlay {
+                Color.clear
+                    .frame(width: 8)
+                    .contentShape(.rect)
+                    .pointerStyle(.frameResize(position: .leading))
+                    .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                        .onChanged { drag in
+                            let start = dragStart ?? width
+                            dragStart = start
+                            let next = min(440, max(230, start - drag.translation.width))
+                            var instant = Transaction()
+                            instant.disablesAnimations = true
+                            withTransaction(instant) { width = next; reserve = next }
+                        }
+                        .onEnded { _ in dragStart = nil })
+            }
     }
 }

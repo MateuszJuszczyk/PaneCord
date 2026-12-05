@@ -73,7 +73,8 @@ struct FriendsView: View {
                                               note: model.note(for: user.id),
                                               saveNote: { await model.setUserNote(user.id, note: $0) },
                                               loadBadges: { await model.loadUserBadges(user.id) },
-                                              loadProfileEffect: { await model.loadProfileEffect($0) })
+                                              loadProfileEffect: { await model.loadProfileEffect($0) },
+                                              sendMessage: { await model.sendDirectMessage(to: user.id, text: $0) })
                             VStack(alignment: .leading) {
                                 StyledName(text: entry.nickname ?? user.displayName, style: user.nameStyle)
                                     .fontWeight(.medium)
@@ -94,7 +95,10 @@ struct FriendsView: View {
                         rowActions(for: entry)
                     }
                     .padding(.vertical, 4)
-                }.listStyle(.plain)
+                }
+                .listStyle(.plain)
+                // Let the window material show through, like the chat column.
+                .scrollContentBackground(.hidden)
             }
         }
         .confirmationDialog(confirmation?.label ?? LocalizedString.string("friends.confirm"), isPresented: Binding(get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }), presenting: confirmation) { item in

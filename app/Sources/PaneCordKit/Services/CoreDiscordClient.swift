@@ -932,7 +932,8 @@ extension CoreDiscordClient {
                 ConnectedAccount(kind: $0.kind, id: $0.id, name: $0.name, verified: $0.verified)
             },
             profileEffectSKU: value.profileEffectSku,
-            profileFrameSKU: value.profileFrameSku)
+            profileFrameSKU: value.profileFrameSku,
+            themeColors: value.themeColors.compactMap { UInt32(exactly: $0) })
     }
     public func profileEffect(sku: Snowflake) async throws -> ProfileEffect? {
         guard sku != 0 else { return nil }

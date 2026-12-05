@@ -395,6 +395,7 @@
 "chat.row.today" = "Today";
 "chat.row.yesterday" = "Yesterday";
 "chat.row.moreReactions" = "More Emoji…";
+"chat.row.addReaction" = "Add Reaction";
 "chat.emoji.server" = "Server emoji";
 "chat.row.react" = "React";
 "chat.row.createThread" = "Create thread…";
@@ -1456,6 +1457,11 @@
 "profile.mutualFriendFallback" = "User %@";
 "profile.mutualFriends.one" = "1 mutual friend";
 "profile.mutualFriends.other" = "%lld mutual friends";
+"profile.messagePlaceholder" = "Message @%@";
+"profile.mutualServers.one" = "1 mutual server";
+"profile.mutualServers.other" = "%lld mutual servers";
+"profile.showDetails" = "Show mutuals, connections and note";
+"profile.hideDetails" = "Hide details";
 "profile.serverFallback" = "Server %@";
 "profile.connectionsSection" = "Connections";
 "profile.copyUserID" = "Copy User ID";

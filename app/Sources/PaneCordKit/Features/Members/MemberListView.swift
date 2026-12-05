@@ -464,7 +464,9 @@ private struct MemberRow: View {
                             note: model.note(for: member.user.id),
                             saveNote: { await model.setUserNote(member.user.id, note: $0) },
                             loadBadges: { await model.loadUserBadges(member.user.id) },
-                            loadProfileEffect: { await model.loadProfileEffect($0) })
+                            loadProfileEffect: { await model.loadProfileEffect($0) },
+                            sendMessage: member.user.id == model.currentUser?.id ? nil
+                                : { await model.sendDirectMessage(to: member.user.id, text: $0) })
         }
         .onChange(of: member.user.id) { _, _ in showingProfile = false }
         .onChange(of: selecting) { _, active in if active { showingProfile = false } }

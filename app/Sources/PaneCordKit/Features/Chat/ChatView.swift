@@ -220,6 +220,7 @@ struct ChatView: View {
                     actions.loadProfileEffect = { sku in await model.loadProfileEffect(sku) }
                     actions.note = { [weak model] id in model?.note(for: id) }
                     actions.saveNote = { [weak model] id, text in await model?.setUserNote(id, note: text) ?? false }
+                    actions.messageUser = { [weak model] id, text in await model?.sendDirectMessage(to: id, text: text) ?? false }
                 }
                 .onChange(of: channelID) {
                     replyState.switchChannel(channelID)
@@ -302,6 +303,7 @@ struct ChatView: View {
                     actions.loadProfileEffect = { sku in await model.loadProfileEffect(sku) }
                     actions.note = { [weak model] id in model?.note(for: id) }
                     actions.saveNote = { [weak model] id, text in await model?.setUserNote(id, note: text) ?? false }
+                    actions.messageUser = { [weak model] id, text in await model?.sendDirectMessage(to: id, text: text) ?? false }
                 }
             } else {
                 ContentUnavailableView(LocalizedString.string("chat.timeline.noChannelTitle"), systemImage: "bubble.left.and.bubble.right", description: Text(LocalizedString.string("chat.timeline.noChannelDetail")))
@@ -478,7 +480,6 @@ struct Composer: View {
     /// Server emoji for `:name:` autocomplete. The picker popover owns its own instance.
     @State private var emojiAutocomplete = EmojiPickerModel()
     @FocusState private var focused: Bool
-    @Namespace private var glass
 
     private var canSend: Bool {
         // Slowmode gates new messages only; editing an existing message is not rate limited.
@@ -511,7 +512,9 @@ struct Composer: View {
             }
             if let notice = model.interactionNotice, notice.channel == channelID { noticeBanner(notice) }
             slowmodeHint
-        GlassEffectContainer(spacing: 8) {
+        // Spacing 0: the field and the send button never melt together, so showing the button
+        // costs a fade, not a per-frame shape merge.
+        GlassEffectContainer(spacing: 0) {
             HStack(alignment: .bottom, spacing: 8) {
                 HStack(alignment: .bottom, spacing: 10) {
                     insertionTools
@@ -520,7 +523,8 @@ struct Composer: View {
                         .font(.system(size: 14.5))
                         .lineLimit(1...6)
                         .focused($focused)
-                        .disabled(editState.saving || isEnqueuing)
+                        // Never disabled while sending: a disabled field resigns first responder and
+                        // the next message would need a click. `canSend` already blocks a double send.
                         .padding(.vertical, 6)
                         .frame(minHeight: LayoutMetrics.control)
                         .accessibilityLabel(placeholder)
@@ -591,7 +595,6 @@ struct Composer: View {
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
-                .glassEffectID("field", in: glass)
 
                 if canSend {
                     let accent = model.appearance.accent
@@ -607,13 +610,14 @@ struct Composer: View {
                     }
                     .buttonStyle(.plain)
                     .glassEffect(sendGlass, in: .circle)
-                    .glassEffectID("send", in: glass)
+                    // Scale and fade are compositor-only; a glass morph re-renders both shapes every frame.
+                    .transition(.scale(scale: 0.6).combined(with: .opacity))
                     .help(LocalizedString.string("chat.composer.sendHelp"))
                     .accessibilityLabel(LocalizedString.string("chat.composer.sendLabel"))
                     .accessibilityHint(LocalizedString.string("chat.composer.sendHint"))
                 }
             }
-            .animation(.smooth(duration: 0.25), value: canSend)
+            .animation(.smooth(duration: 0.18), value: canSend)
         }
         }
         // Suggestions float above the composer instead of growing it, so the message list's
@@ -1315,6 +1319,8 @@ struct ChannelActionsMenu: View {
         } label: {
             Label(LocalizedString.string("chat.header.actions"), systemImage: "ellipsis.circle")
         }
+        // Without the chevron the menu sizes its glyph like the toolbar buttons beside it.
+        .menuIndicator(.hidden)
         .disabled(!hasActions)
         .help(LocalizedString.string("chat.header.actions"))
         .sheet(item: $following) { channel in FollowAnnouncementView(channel: channel) }
