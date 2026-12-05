@@ -1,12 +1,13 @@
-# Webhooki serwera
+# Server webhooks
 
-Webhook dało się wcześniej utworzyć i usunąć tylko w kanale, w którym powstał. Nie było
-listy webhooków całego serwera ani sposobu, żeby zmienić nazwę albo przenieść webhook do
-innego kanału — jedynym wyjściem było usunięcie i utworzenie od nowa, co zmieniało token.
+A webhook could previously be created and deleted only in the channel where it was made.
+There was no list of a whole server's webhooks and no way to rename a webhook or move it
+to another channel; the only option was to delete it and create it again, which changed
+the token.
 
-Ta partia dodaje dwie brakujące trasy Discorda i arkusz serwera nad nimi.
+This batch adds the two missing Discord routes and a server sheet on top of them.
 
-## Rdzeń (`pc-http`)
+## Core (`pc-http`)
 
 ```rust
 pub struct Webhook {
@@ -31,27 +32,27 @@ pub async fn modify_webhook(
 ) -> Result<Webhook, Error>
 ```
 
-`guild_webhooks` to `GET /guilds/{guild}/webhooks`. `modify_webhook` to
-`PATCH /webhooks/{webhook}` i wysyła wyłącznie pola, które podano — brak pola znaczy
-„zostaw bez zmian”, a nie „wyczyść”. `channel_id` jedzie jako string, bo Discord tak
-przyjmuje identyfikatory w tym ciele.
+`guild_webhooks` is `GET /guilds/{guild}/webhooks`. `modify_webhook` is
+`PATCH /webhooks/{webhook}` and sends only the fields that were given; a missing field
+means "leave unchanged", not "clear". `channel_id` goes as a string, because that is how
+Discord accepts identifiers in this body.
 
-Walidacja przed transportem:
+Validation before transport:
 
-| Wejście | Wynik |
+| Input | Result |
 |---|---|
 | `guild == 0` | `Error::InvalidId` |
 | `webhook == 0` | `Error::InvalidId` |
 | `channel == Some(0)` | `Error::InvalidId` |
-| `name == Some("")` po przycięciu | `Error::InvalidName` |
-| `name` dłuższe niż 80 znaków | `Error::InvalidName` |
+| `name == Some("")` after trimming | `Error::InvalidName` |
+| `name` longer than 80 characters | `Error::InvalidName` |
 | `avatar == Some("")` | `Error::InvalidImage` |
-| wszystkie trzy pola puste | `Error::InvalidName` |
+| all three fields empty | `Error::InvalidName` |
 
-Ostatni wiersz jest po to, żeby `PATCH` z pustym ciałem nie poleciał: Discord odpowiada na
-niego błędem, a klient nie ma czego pokazać.
+The last row exists so that a `PATCH` with an empty body is never sent: Discord answers it
+with an error, and the client would have nothing to show.
 
-## Mostek (`pc-ffi`)
+## Bridge (`pc-ffi`)
 
 ```rust
 pub struct WebhookView {
@@ -75,10 +76,10 @@ pub async fn modify_webhook(
 ) -> Result<WebhookView, CoreError>
 ```
 
-`project_webhook` wypełnia `guild_id` z `Webhook::guild_id`, więc lista serwera i lista
-kanału różnią się tylko tym polem.
+`project_webhook` fills `guild_id` from `Webhook::guild_id`, so the server list and the
+channel list differ only in that field.
 
-## Aplikacja
+## App
 
 ```swift
 // DiscordClientService
@@ -92,41 +93,43 @@ public func modifyWebhook(_ webhook: Snowflake, guild: Snowflake, name: String?,
                           channel: Snowflake?, avatar: String?) async
 ```
 
-`Webhook` niesie `guildID: Snowflake?`. Obie metody usługi mają domyślne implementacje
-rzucające `MessageSearchError.notImplemented`, więc każdy inny konformans działa bez zmian.
+`Webhook` carries `guildID: Snowflake?`. Both service methods have default implementations
+that throw `MessageSearchError.notImplemented`, so every other conformance keeps working
+unchanged.
 
-`AppModel.modifyWebhook` podmienia wiersz w `guildWebhooksByGuild` na odpowiedź rdzenia i
-czyści cały `webhooksByChannel`, bo przeniesienie unieważnia listę i starego, i nowego
-kanału. Czyszczenie jest grubsze niż potrzebne, ale arkusz kanału i tak czyta listę przy
-każdym otwarciu.
+`AppModel.modifyWebhook` replaces the row in `guildWebhooksByGuild` with the core's
+response and clears the whole `webhooksByChannel`, because a move invalidates the lists of
+both the old and the new channel. The clearing is broader than needed, but the channel
+sheet reads the list on every open anyway.
 
-`MockDiscordClient` składa listę serwera z list wszystkich kanałów i wypełnia `guildID`.
-`modifyWebhook` przenosi webhook między kanałami, odrzuca nieznany kanał, zerowe ID i pustą
-nazwę.
+`MockDiscordClient` builds the server list from the lists of all channels and fills
+`guildID`. `modifyWebhook` moves a webhook between channels and rejects an unknown channel,
+a zero ID and an empty name.
 
 ## UI
 
-Nowy arkusz **Webhooks…** w menu serwera (`GuildWebhooksView`) listuje webhooki wszystkich
-kanałów z nazwą kanału pod nazwą webhooka. Każdy wiersz ma ołówek otwierający
-`GuildWebhookEditView` (nazwa + picker kanału docelowego) i kosz z potwierdzeniem. Token
-jest zamaskowany do ostatnich czterech znaków, z kontrolką odsłonięcia.
+The new **Webhooks…** sheet in the server menu (`GuildWebhooksView`) lists the webhooks of
+all channels, with the channel name under the webhook name. Each row has a pencil that
+opens `GuildWebhookEditView` (name plus a target-channel picker) and a trash button with a
+confirmation. The token is masked down to its last four characters, with a reveal control.
 
-Pole nazwy w arkuszu edycji przechodzi przez `WebhookDraft.validate`, więc pusta nazwa i
-nazwa dłuższa niż 80 znaków są odrzucane przed wywołaniem usługi. Zapis bez zmiany wysyła
-`nil` w obu polach, czyli żądanie bez ciała, którego rdzeń i tak by nie wysłał.
+The name field in the edit sheet goes through `WebhookDraft.validate`, so an empty name and
+a name longer than 80 characters are rejected before the service is called. Saving with no
+change sends `nil` in both fields, which is a request with no body that the core would not
+send anyway.
 
-## Czego nie ma
+## What is missing
 
-- **Nic nie sprawdzono na żywym koncie.** Trasy, projekcja i mapowanie błędów są
-  przećwiczone wyłącznie na atrapie transportu i na mocku.
-- **UI nie jest zweryfikowane wizualnie.** Zrzuty ekranu są w tym środowisku zablokowane,
-  więc układ arkusza, szerokości i picker kanału są niepotwierdzone poza kompilacją.
-- **Brak wyboru avatara.** `modify_webhook` przyjmuje `avatar` jako data URI, ale arkusz
-  nigdy go nie wysyła — nie ma pickera obrazu.
-- **Token jest poświadczeniem.** Jest przenoszony, żeby UI mogło zbudować URL webhooka, i
-  nigdy nie trafia do logu ani do komunikatu błędu; w wierszu jest domyślnie zamaskowany.
-- **Kanały docelowe to tekst, ogłoszenia i forum.** Wątki i kanały głosowe nie są
-  oferowane, bo Discord nie przyjmuje tam webhooka.
-- **Brak tworzenia z poziomu serwera.** Arkusz serwera tylko listuje, edytuje i usuwa;
-  nowy webhook nadal powstaje w arkuszu kanału, bo trasa tworzenia jest przypisana do
-  kanału.
+- **Nothing was checked on a live account.** The routes, the projection and the error
+  mapping are exercised only against a transport stub and the mock.
+- **The UI is not verified visually.** Screenshots are blocked in this environment, so the
+  sheet layout, the widths and the channel picker are unconfirmed beyond compilation.
+- **No avatar picker.** `modify_webhook` accepts `avatar` as a data URI, but the sheet never
+  sends it; there is no image picker.
+- **The token is a credential.** It is carried so the UI can build the webhook URL, and it
+  never reaches a log or an error message; it is masked by default in the row.
+- **Target channels are text, announcement and forum channels.** Threads and voice
+  channels are not offered, because Discord does not accept a webhook there.
+- **No creation from the server level.** The server sheet only lists, edits and deletes; a
+  new webhook is still created in the channel sheet, because the create route is tied to a
+  channel.

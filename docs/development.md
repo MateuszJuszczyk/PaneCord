@@ -68,7 +68,7 @@ With Xcode installed, `swiftw` passes everything straight through to `swift`. If
 1. Open `build/PaneCord.app`.
 2. Scan the QR code with the **official Discord mobile app** (already signed in) and approve the login on the phone.
 3. After READY, the session is saved in the macOS Keychain and restored on the next launch without a QR code.
-4. **Konto → Wyloguj się** signs out: it removes the local session and attempts a remote logout.
+4. **Account → Sign Out** signs out: it removes the local session and attempts a remote logout.
 
 The app never asks for a password or a pasted token. Do not paste tokens into the app, issues, logs or assistants. See [`architecture.md`](architecture.md#qr-sign-in-and-session-lifecycle) for the full lifecycle, including revocation and Keychain failures.
 

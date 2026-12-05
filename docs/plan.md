@@ -1,57 +1,57 @@
-# PaneCord: plan budowy
+# PaneCord: build plan
 
-Plan opisuje kolejność prac bez dat. Każda faza kończy się działającym, testowalnym stanem. Szczegóły protokołu i źródła są w [`research.md`](research.md).
+The plan describes the order of work without dates. Each phase ends in a working, testable state. Protocol details and sources are in [`research.md`](research.md).
 
-> **Jak czytać ten plan.** To jest plan **docelowy** i historia decyzji, a nie opis tego, co działa. Faktyczny stan kodu opisują [`status.md`](status.md) i [`architecture.md`](architecture.md) (EN). Adnotacje **Stan (2026-11-09)** przy decyzjach i fazach mówią, na ile dany punkt jest zrealizowany. Gdy plan i kod się różnią, kod opisuje `architecture.md`, a plan pozostaje zamiarem, o ile adnotacja nie mówi, że decyzję zmieniono.
+> **How to read this plan.** This is the **target** plan and a history of decisions, not a description of what works. The actual state of the code is described by [`status.md`](status.md) and [`architecture.md`](architecture.md) (EN). The **Status (2026-11-09)** annotations on decisions and phases say how far a given item has been realised. Where the plan and the code differ, `architecture.md` describes the code, and the plan remains the intent unless an annotation says the decision was changed.
 
-**B5 (2026-11-12):** lokalnie wdrożono politykę URL (H10), prywatność cache mediów (M12), spoilery tekstu/załączników/komponentów z lazy reveal (M15) i wyłączenie martwych kontrolek (M17). Szczegóły, testy i ograniczenia parsera: `status.md` / `architecture.md`. B5 pozostaje częściowe: L04 (wstawianie Shift/Option-Return w pozycji kursora aktywnej edycji) oraz ręczne sprawdzenie light/dark, VoiceOver i Full Keyboard Access nadal otwarte; bez żywego konta.
+**B5 (2026-11-12):** locally implemented the URL policy (H10), media cache privacy (M12), text/attachment/component spoilers with lazy reveal (M15) and disabling dead controls (M17). Details, tests and parser limitations: `status.md` / `architecture.md`. B5 remains partial: L04 (inserting Shift/Option-Return at the cursor position of an active edit) and manual checks of light/dark, VoiceOver and Full Keyboard Access are still open; no live account.
 
-### Stan faz w skrócie (2026-11-09)
+### Phase status at a glance (2026-11-09)
 
-| Faza | Stan |
+| Phase | Status |
 |---|---|
-| 0: fundament | Zrobiona z odstępstwami: SwiftPM zamiast projektu Xcode, statyczna biblioteka zamiast XCFramework, brak `CONTRIBUTING.md` w fazie 0 (dodany później). Szkielet UI na mockach istnieje. |
-| 1: logowanie i połączenie | Częściowo: QR remote auth, sesja w pęku kluczy, gateway (zstd, heartbeat, resume, reconnect), REST z rate limiterem, READY → migawka nawigacji. Brak: hasło/MFA/CAPTCHA, READY_SUPPLEMENTAL w aplikacji, SQLite, `client_state`, capabilities, fixtures i replay w `pc-cli`. |
-| 2: nawigacja | Początek: prawdziwe serwery, kanały i DM-y, kategorie, ⌘K. Foldery, kolejność DM, obecność i ikony są zintegrowane (`pc-account`, `MediaPipeline`); aktualizacje konta trafiają do UI. Brak uprawnień, unread, wyciszeń. |
-| 3: wiadomości | Początek: historia tekstowa, nowe wiadomości z gatewaya, wysyłanie tekstu z nonce, lista na `NSTableView`. Brak markdownu w Rust, embedów, załączników, reakcji, edycji, usuwania, read states, listy członków. |
-| 4, 5, v1.0, v1.x | Nie rozpoczęte (poza wyglądem jasny/ciemny/systemowy z fazy 5). |
+| 0: foundation | Done with deviations: SwiftPM instead of an Xcode project, a static library instead of an XCFramework, no `CONTRIBUTING.md` in phase 0 (added later). A UI skeleton on mocks exists. |
+| 1: login and connection | Partial: QR remote auth, session in the keychain, gateway (zstd, heartbeat, resume, reconnect), REST with a rate limiter, READY → navigation snapshot. Missing: password/MFA/CAPTCHA, READY_SUPPLEMENTAL in the app, SQLite, `client_state`, capabilities, fixtures and replay in `pc-cli`. |
+| 2: navigation | Started: real servers, channels and DMs, categories, ⌘K. Folders, DM order, presence and icons are integrated (`pc-account`, `MediaPipeline`); account updates reach the UI. Missing: permissions, unread, mutes. |
+| 3: messages | Started: text history, new messages from the gateway, sending text with a nonce, a list on `NSTableView`. Missing: markdown in Rust, embeds, attachments, reactions, editing, deleting, read states, member list. |
+| 4, 5, v1.0, v1.x | Not started (apart from the light/dark/system appearance from phase 5). |
 
 ---
 
-## Cele produktu
+## Product goals
 
-1. **Kompletny klient tekstowy już w MVP.** Wszystko, czego używa się na co dzień, poza voice i video.
-2. **Natywny Liquid Glass** zgodny z HIG: glass w nawigacji, czysta treść.
-3. **Wydajność lepsza niż Swiftcord:** < 225 MB RAM na dużym koncie i szybki start z cache.
-4. **Na zawsze za darmo i otwarty:** GPL-3.0, bez telemetrii, bez paywalla.
+1. **A complete text client already in the MVP.** Everything used day to day, apart from voice and video.
+2. **Native Liquid Glass** compliant with the HIG: glass in navigation, clean content.
+3. **Better performance than Swiftcord:** < 225 MB RAM on a large account and a fast start from cache.
+4. **Free and open forever:** GPL-3.0, no telemetry, no paywall.
 
-Poza MVP: voice (v1.0), video i screen share (v1.x), motywy rozszerzone i pluginy (później).
+Outside the MVP: voice (v1.0), video and screen share (v1.x), extended themes and plugins (later).
 
 ---
 
-## Kluczowe decyzje
+## Key decisions
 
-| # | Decyzja | Uzasadnienie | Stan (2026-11-09) |
+| # | Decision | Rationale | Status (2026-11-09) |
 |---|---|---|---|
-| D1 | **Rust core + SwiftUI/AppKit UI**, most przez **UniFFI 0.32** (proc-macro) | Wydajny, przenośny rdzeń i w 100% natywny glass | Zrealizowane |
-| D2 | **macOS 26+, tylko Apple Silicon** | Liquid Glass wymaga 26. Prostszy build (jeden target `aarch64-apple-darwin`). Teza „macOS 27 i tak nie wspiera Intela” pochodzi z research i jest **niezweryfikowana [?]**; nie jest potrzebna do uzasadnienia decyzji | Zrealizowane (minimum 26.0 w pakietach i bundle) |
-| D3 | **Rdzeń jest właścicielem stanu.** Swift dostaje snapshoty i diffy, niczego nie parsuje | Jedno źródło prawdy, łatwe testy w Rust, UI nie blokuje się na JSON | Częściowo: Swift niczego nie parsuje, ale okna wiadomości, wysyłki optymistyczne i dopasowanie nonce trzyma na razie Swift (`ChannelTimeline`) |
-| D4 | **Transport sieciowy wstrzykiwany do rdzenia** (trait `HttpTransport` / `WsTransport`). Na macOS implementacja w Swift przez `URLSession`, fallback `reqwest` + `tokio-tungstenite` do testów | Hipoteza: fingerprint TLS i HTTP/2 byłby wtedy taki jak w Safari, więc spójny z deklarowanym klientem webowym. Discordo robi to samo (spoofing TLS). **Niezmierzone [?]** (pytanie 9 w research) | Transport zrealizowany (Swift `URLSession`, natywny fallback w `pc-cli`). Zgodność TLS z Safari nadal niesprawdzona |
-| D5 | **Identyfikujemy się jako klient webowy Discorda w Safari** (spójne `User-Agent`, `X-Super-Properties`, IDENTIFY) | Najmniej odstające od normy. Abaddon stosuje to samo podejście | **Nie zrealizowane.** Obecnie jawna tożsamość PaneCord w IDENTIFY i `User-Agent`, bez `X-Super-Properties` |
-| D6 | **Własne modele danych** (serde), `twilight-model` tylko jako inspiracja | User API ma pola i eventy, których brak w bibliotekach dla botów | Zrealizowane (`pc-model`, `pc-account`) |
-| D7 | **Cache w SQLite** (rusqlite) w rdzeniu + `client_state` w IDENTIFY | Natychmiastowy start z ostatnim stanem i lżejszy READY | Nie rozpoczęte |
-| D8 | **Lista wiadomości: `NSCollectionView`** z diffable data source. Komórki najpierw jako `NSHostingView` (SwiftUI), po profilowaniu ewentualnie czysty AppKit + TextKit 2 | Precyzyjne kotwiczenie scrolla przy doładowywaniu historii i zmiennej wysokości wierszy | **Zmienione w implementacji:** `NSTableView` z jawnie cache'owanymi wysokościami i wierszami w `NSHostingView` |
-| D9 | **Parser markdown Discorda w Rust** (AST), renderowanie w Swift (`AttributedString`) | Logikę da się testować i przenieść na inne platformy. Swift tylko rysuje | Nie rozpoczęte (`pc-markdown` pusty, tymczasowy renderer w Swift) |
-| D10 | **Media (obrazy, GIF, WebP, wideo) obsługuje Swift**: własny pipeline z cache pamięć + dysk i limitem współbieżności | Dekodowanie obrazów jest natywne dla platformy. Kolejne klienty mają tu bugi, więc to priorytet jakości | W toku: `MediaPipeline` tylko dla avatarów i ikon, cache wyłącznie w pamięci, zintegrowany dla avatarów i ikon |
-| D11 | **Token w Keychain** (Security.framework, przez Swift) | Unikamy problemów z keyringiem, jakie mają discordo i Abaddon | Zrealizowane; B1: migracja ACL w runtime i fallback pamięciowy, testy fake backendu; bez walidacji żywego Keychaina |
-| D12 | **Dystrybucja: DMG podpisany Developer ID i notaryzowany, Sparkle (auto-update), Homebrew cask.** Bez Mac App Store | Pełna kontrola, brak recenzji Apple przy kliencie łamiącym ToS Discorda | Nie rozpoczęte (tylko lokalny podpis ad hoc) |
-| D13 | **Licencja GPL-3.0, zero kodu ze Swiftcorda.** Kod Abaddona i discordo (GPL-3.0) możemy czytać i adaptować z atrybucją | Zgodność licencji i czysta historia | Obowiązuje |
+| D1 | **Rust core + SwiftUI/AppKit UI**, bridge through **UniFFI 0.32** (proc-macro) | A fast, portable core and 100% native glass | Done |
+| D2 | **macOS 26+, Apple Silicon only** | Liquid Glass requires 26. A simpler build (one `aarch64-apple-darwin` target). The claim "macOS 27 does not support Intel anyway" comes from the research and is **unverified [?]**; it is not needed to justify the decision | Done (minimum 26.0 in the packages and the bundle) |
+| D3 | **The core owns the state.** Swift receives snapshots and diffs, and parses nothing | One source of truth, easy tests in Rust, the UI does not block on JSON | Partial: Swift parses nothing, but for now it holds the message windows, optimistic sends and nonce matching (`ChannelTimeline`) |
+| D4 | **Network transport injected into the core** (`HttpTransport` / `WsTransport` traits). On macOS the implementation is in Swift over `URLSession`, with a `reqwest` + `tokio-tungstenite` fallback for tests | Hypothesis: the TLS and HTTP/2 fingerprint would then match Safari, so it is consistent with the claimed web client. Discordo does the same (TLS spoofing). **Unmeasured [?]** (question 9 in the research) | Transport done (Swift `URLSession`, a native fallback in `pc-cli`). TLS match with Safari still unchecked |
+| D5 | **We identify as the Discord web client in Safari** (consistent `User-Agent`, `X-Super-Properties`, IDENTIFY) | The least deviation from the norm. Abaddon takes the same approach | **Not done.** Currently an explicit PaneCord identity in IDENTIFY and `User-Agent`, without `X-Super-Properties` |
+| D6 | **Our own data models** (serde), `twilight-model` only as inspiration | The user API has fields and events that bot libraries lack | Done (`pc-model`, `pc-account`) |
+| D7 | **SQLite cache** (rusqlite) in the core + `client_state` in IDENTIFY | An instant start with the last state and a lighter READY | Not started |
+| D8 | **Message list: `NSCollectionView`** with a diffable data source. Cells first as `NSHostingView` (SwiftUI), after profiling possibly pure AppKit + TextKit 2 | Precise scroll anchoring when loading history and with variable row heights | **Changed in the implementation:** `NSTableView` with explicitly cached heights and rows in `NSHostingView` |
+| D9 | **Discord markdown parser in Rust** (AST), rendering in Swift (`AttributedString`) | The logic can be tested and moved to other platforms. Swift only draws | Not started (`pc-markdown` is empty, a temporary renderer in Swift) |
+| D10 | **Media (images, GIF, WebP, video) is handled by Swift**: our own pipeline with a memory + disk cache and a concurrency limit | Image decoding is native to the platform. Other clients have bugs here, so it is a quality priority | In progress: `MediaPipeline` only for avatars and icons, memory-only cache, integrated for avatars and icons |
+| D11 | **Token in the Keychain** (Security.framework, through Swift) | We avoid the keyring problems that discordo and Abaddon have | Done; B1: runtime ACL migration and a memory fallback, fake backend tests; no validation against the live Keychain |
+| D12 | **Distribution: a DMG signed with Developer ID and notarised, Sparkle (auto-update), Homebrew cask.** No Mac App Store | Full control, no Apple review for a client that violates Discord's ToS | Not started (only local ad hoc signing) |
+| D13 | **GPL-3.0 licence, zero code from Swiftcord.** We may read and adapt Abaddon and discordo code (GPL-3.0) with attribution | Licence compatibility and a clean history | In force |
 
 ---
 
-## Architektura docelowa
+## Target architecture
 
-> Poniższy schemat, szkic API i struktura repo to stan **docelowy** z początku projektu. Faktyczną architekturę (np. `NSTableView`, brak projektu Xcode i XCFramework, crate'y `pc-auth`, `pc-transport` i `pc-account`) opisuje [`architecture.md`](architecture.md).
+> The diagram, the API sketch and the repo structure below are the **target** state from the start of the project. The actual architecture (e.g. `NSTableView`, no Xcode project and XCFramework, the `pc-auth`, `pc-transport` and `pc-account` crates) is described in [`architecture.md`](architecture.md).
 
 ```
 ┌──────────────────────── PaneCord.app (Swift) ────────────────────────┐
@@ -60,7 +60,7 @@ Poza MVP: voice (v1.0), video i screen share (v1.x), motywy rozszerzone i plugin
 │  AppKit: MessageListController (NSCollectionView)                    │
 │  Services: Keychain · Notifications · MediaPipeline · URLSession     │
 │                 ▲ @Observable stores (MainActor)                     │
-│                 │ diffy / eventy                                     │
+│                 │ diffs / events                                     │
 ├─────────────────┼──────────── UniFFI ────────────────────────────────┤
 │                 │                                                    │
 │  pc-ffi:  PaneClient (async API)  ·  EventSink (foreign trait)       │
@@ -68,22 +68,22 @@ Poza MVP: voice (v1.0), video i screen share (v1.x), motywy rozszerzone i plugin
 ├──────────────────────────── Rust core ───────────────────────────────┤
 │  pc-gateway   WS, zstd-stream, heartbeat/QoS, resume, dispatch       │
 │  pc-http      endpoints, rate limiter (bucket/global/shared), retry  │
-│  pc-store     stan w pamięci + SQLite, read states, mention counter  │
-│  pc-markdown  parser Discord markdown → AST                          │
-│  pc-model     typy (serde), snowflake, permissions                   │
+│  pc-store     in-memory state + SQLite, read states, mention counter │
+│  pc-markdown  Discord markdown parser → AST                          │
+│  pc-model     types (serde), snowflake, permissions                  │
 │  pc-voice     (v1.0) voice WS, UDP, Opus, AEAD, DAVE                 │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
-### Przepływ danych
-1. Gateway odbiera event, dekompresuje go i parsuje do `pc-model`.
-2. `pc-store` aplikuje event: aktualizuje stan, SQLite (zapisy wsadowe) i liczniki unread.
-3. Store emituje **diff** (`StoreChange`, np. `MessagesInserted{channel, ids}` albo `GuildUpdated{id}`) do `EventSink`.
-4. Swift przeskakuje na `@MainActor`, dociąga potrzebne dane z rdzenia (`client.messages(channel, range)`) i aktualizuje `@Observable`.
-5. Akcje UI (wyślij, edytuj, ack) wywołują `async fn` rdzenia, który robi optymistyczny update w store, a potem request HTTP.
+### Data flow
+1. The gateway receives an event, decompresses it and parses it into `pc-model`.
+2. `pc-store` applies the event: it updates the state, SQLite (batched writes) and the unread counters.
+3. The store emits a **diff** (`StoreChange`, e.g. `MessagesInserted{channel, ids}` or `GuildUpdated{id}`) to `EventSink`.
+4. Swift hops to `@MainActor`, pulls the data it needs from the core (`client.messages(channel, range)`) and updates `@Observable`.
+5. UI actions (send, edit, ack) call a core `async fn`, which makes an optimistic update in the store and then the HTTP request.
 
-### Szkic API FFI
-Szkic historyczny; zastąpiony przez „Kontrakt rdzenia v2” na końcu dokumentu (np. zamiast `EventSink` jest `next_changes()`).
+### FFI API sketch
+A historical sketch; replaced by "Core contract v2" at the end of the document (e.g. instead of `EventSink` there is `next_changes()`).
 ```rust
 #[uniffi::export(foreign)]
 pub trait EventSink: Send + Sync { fn on_change(&self, change: StoreChange); }
@@ -110,8 +110,8 @@ impl PaneClient {
 }
 ```
 
-### Struktura repo (docelowa)
-Obecnie: `app/Package.swift` (SwiftPM, cele `PaneCordKit` i `PaneCord`) zamiast `PaneCord.xcodeproj`, `app/PaneCordCore` ze statyczną `libpc_ffi.a` zamiast XCFramework, brak katalogu `fixtures/`.
+### Repo structure (target)
+Currently: `app/Package.swift` (SwiftPM, targets `PaneCordKit` and `PaneCord`) instead of `PaneCord.xcodeproj`, `app/PaneCordCore` with a static `libpc_ffi.a` instead of an XCFramework, no `fixtures/` directory.
 ```
 PaneCord/
 ├─ core/                     Cargo workspace
@@ -121,174 +121,174 @@ PaneCord/
 │  ├─ crates/pc-store
 │  ├─ crates/pc-markdown
 │  ├─ crates/pc-ffi          cdylib/staticlib + UniFFI
-│  └─ crates/pc-cli          debug CLI (login, dump eventów, replay)
+│  └─ crates/pc-cli          debug CLI (login, event dump, replay)
 ├─ app/
 │  ├─ PaneCord.xcodeproj
 │  ├─ PaneCord/              App, Features/, DesignSystem/, Services/
-│  └─ PaneCordCore/          Swift package: wygenerowane bindingi + XCFramework
+│  └─ PaneCordCore/          Swift package: generated bindings + XCFramework
 ├─ scripts/build-core.sh     cargo build + uniffi-bindgen-swift + xcframework
-├─ fixtures/                 zanonimizowane nagrania eventów gateway do testów
+├─ fixtures/                 anonymised gateway event recordings for tests
 └─ docs/
 ```
 
 ---
 
-## Bezpieczeństwo konta
+## Account security
 
-Klienty firm trzecich łamią ToS Discorda. Celem jest wyglądać jak zwykły klient webowy i nigdy nie generować podejrzanego ruchu.
+Third-party clients violate Discord's ToS. The goal is to look like an ordinary web client and never generate suspicious traffic.
 
-1. Spójna tożsamość: `User-Agent` = `browser_user_agent` = Safari z systemu. `X-Super-Properties` z kompletem pól. Fingerprint TLS z `URLSession` (D4, D5).
-2. **Rate limiter bez wyjątków:** buckety, global, `retry_after`, obsługa `shared`. Twardy bezpiecznik: gdy liczba 4xx rośnie, wstrzymujemy requesty (próg ban IP to 10 000 w 10 minut).
-3. Zachowanie jak oficjalny klient: lazy subskrypcje dopiero przy otwarciu kanału, brak masowego pobierania członków i historii, brak automatyzacji.
-4. Reconnect z backoffem i kodem zamknięcia ≠ 1000/1001. Resume zamiast ponownego IDENTIFY, gdy to możliwe.
-5. Logowanie w pierwszej kolejności przez QR remote auth albo hasło + MFA z obsługą captchy w `WKWebView`. Bez ręcznego wklejania tokena jako ścieżki domyślnej.
-6. Jasne ostrzeżenie w README i przy pierwszym uruchomieniu.
+1. Consistent identity: `User-Agent` = `browser_user_agent` = Safari from the system. `X-Super-Properties` with the full set of fields. TLS fingerprint from `URLSession` (D4, D5).
+2. **A rate limiter with no exceptions:** buckets, global, `retry_after`, `shared` handling. A hard safety stop: when the number of 4xx responses grows, we pause requests (the IP ban threshold is 10,000 in 10 minutes).
+3. Behaviour like the official client: lazy subscriptions only when a channel is opened, no mass fetching of members and history, no automation.
+4. Reconnect with backoff and a close code ≠ 1000/1001. Resume instead of a fresh IDENTIFY when possible.
+5. Login primarily through QR remote auth, or password + MFA with captcha handled in `WKWebView`. No manual token pasting as the default path.
+6. A clear warning in the README and on first launch.
 
-**Stan (2026-11-09):** punkt 1 nie jest zrealizowany (jawna tożsamość PaneCord zamiast Safari, TLS niezmierzony). Punkt 2 częściowo: buckety, global i `retry_after` działają, twardego bezpiecznika 4xx nie ma. Punkt 3: subskrypcji gildii jeszcze nie wysyłamy, historia jest pobierana stronami tylko przy otwarciu kanału. Punkt 4: backoff z jitterem i resume działają, a zamknięcie przy reconnect nie używa 1000/1001. Punkt 5: tylko QR. Punkt 6: ostrzeżenie jest w README, w aplikacji jeszcze nie.
+**Status (2026-11-09):** item 1 is not done (an explicit PaneCord identity instead of Safari, TLS unmeasured). Item 2 partial: buckets, global and `retry_after` work, there is no hard 4xx safety stop. Item 3: we do not send guild subscriptions yet, history is fetched in pages only when a channel is opened. Item 4: backoff with jitter and resume work, and the close on reconnect does not use 1000/1001. Item 5: QR only. Item 6: the warning is in the README, not yet in the app.
 
 ---
 
-## Fazy
+## Phases
 
-### Faza 0: fundament
-- Cargo workspace i puste crate'y, projekt Xcode, Swift package `PaneCordCore`.
-- `scripts/build-core.sh`: build Rust, bindingi, XCFramework. Aplikacja woła `PaneClient.version()`.
-- Foreign traits `HttpTransport` i `WsTransport` zaimplementowane na `URLSession`, test round-trip.
-- CI na GitHub Actions (runner macOS): `cargo fmt/clippy/test`, build aplikacji.
-- **Szkielet UI z glassem na mockach:**
-  - `NavigationSplitView`: kolumna gildii, kanały, czat, panel członków,
-  - pływające pole wiadomości (`glassEffect`),
+### Phase 0: foundation
+- Cargo workspace and empty crates, Xcode project, Swift package `PaneCordCore`.
+- `scripts/build-core.sh`: Rust build, bindings, XCFramework. The app calls `PaneClient.version()`.
+- Foreign traits `HttpTransport` and `WsTransport` implemented on `URLSession`, with a round-trip test.
+- CI on GitHub Actions (macOS runner): `cargo fmt/clippy/test`, app build.
+- **A UI skeleton with glass on mocks:**
+  - `NavigationSplitView`: guild column, channels, chat, member panel,
+  - a floating message field (`glassEffect`),
   - toolbar,
-  - tło okna.
-- Zasady projektu (`CONTRIBUTING.md`): styl kodu, konwencja commitów, polityka AI.
+  - window background.
+- Project rules (`CONTRIBUTING.md`): code style, commit convention, AI policy.
 
-**Gotowe, gdy:** `xcodebuild` buduje aplikację z rdzeniem, a mockowy UI wygląda jak docelowy.
+**Done when:** `xcodebuild` builds the app with the core, and the mock UI looks like the target.
 
-**Stan (2026-11-09):** zrobione w wariancie SwiftPM: `scripts/build-core.sh` + `scripts/swiftw` + `scripts/bundle-app.sh`, statyczna biblioteka zamiast XCFramework, CI dla Rust i obu pakietów Swift. `CONTRIBUTING.md` istnieje, bez reguł konwencji commitów i polityki AI.
+**Status (2026-11-09):** done in the SwiftPM variant: `scripts/build-core.sh` + `scripts/swiftw` + `scripts/bundle-app.sh`, a static library instead of an XCFramework, CI for Rust and both Swift packages. `CONTRIBUTING.md` exists, without rules on the commit convention and the AI policy.
 
-### Faza 1: logowanie i połączenie
-- `pc-http`: klient, nagłówki (Super Properties), rate limiter, retry, mapowanie błędów (w tym `40333`, `10008`).
-- Logowanie: `/auth/login`, MFA (TOTP, SMS, backup), autoryzacja nowej lokalizacji, captcha w `WKWebView`, QR remote auth. Token w Keychain i wylogowanie.
-- `pc-gateway`: zstd-stream, Hello i heartbeat (z jitterem i QoS), IDENTIFY z capabilities i `client_state`, READY + READY_SUPPLEMENTAL, resume i reconnect, obsługa wszystkich close codes.
-- `pc-store`: przyjęcie READY (gildie, kanały, role, użytkownicy, DM-y, relacje, read states, ustawienia). SQLite i start z cache.
-- `pc-cli`: login i zrzut eventów do `fixtures/` (anonimizowany), replay w testach.
+### Phase 1: login and connection
+- `pc-http`: client, headers (Super Properties), rate limiter, retry, error mapping (including `40333`, `10008`).
+- Login: `/auth/login`, MFA (TOTP, SMS, backup), new-location authorisation, captcha in `WKWebView`, QR remote auth. Token in the Keychain and logout.
+- `pc-gateway`: zstd-stream, Hello and heartbeat (with jitter and QoS), IDENTIFY with capabilities and `client_state`, READY + READY_SUPPLEMENTAL, resume and reconnect, handling of all close codes.
+- `pc-store`: accepting READY (guilds, channels, roles, users, DMs, relationships, read states, settings). SQLite and starting from cache.
+- `pc-cli`: login and an event dump to `fixtures/` (anonymised), replay in tests.
 
-**Gotowe, gdy:** logujemy się (w tym z 2FA i captchą), połączenie wytrzymuje uśpienie Maca, zmianę sieci i reconnect, a ponowny start pokazuje dane z cache, zanim gateway skończy READY.
+**Done when:** we log in (including with 2FA and captcha), the connection survives Mac sleep, a network change and reconnect, and a restart shows data from the cache before the gateway finishes READY.
 
-**Stan (2026-11-09):** częściowo. Zrobione: QR remote auth (potwierdzone na prawdziwym koncie), token w Keychain, wylogowanie (lokalne + próba zdalnego), `pc-http` z rate limiterem i mapowaniem 401/429, `pc-gateway` z zstd-stream, heartbeatem z jitterem, resume, reconnect i kodami zamknięcia, READY → atomowa migawka nawigacji. Brak: `/auth/login`, MFA, autoryzacji nowej lokalizacji, CAPTCHA w `WKWebView`, `X-Super-Properties`, capabilities i `client_state` w IDENTIFY, obsługi QoS (op 40), reakcji na uśpienie i zmianę sieci, SQLite, fixtures i replay w `pc-cli` (CLI ma tylko sondy). READY_SUPPLEMENTAL obsługuje zintegrowany `pc-account`.
+**Status (2026-11-09):** partial. Done: QR remote auth (confirmed on a real account), token in the Keychain, logout (local + a remote attempt), `pc-http` with a rate limiter and 401/429 mapping, `pc-gateway` with zstd-stream, a jittered heartbeat, resume, reconnect and close codes, READY → an atomic navigation snapshot. Missing: `/auth/login`, MFA, new-location authorisation, CAPTCHA in `WKWebView`, `X-Super-Properties`, capabilities and `client_state` in IDENTIFY, QoS handling (op 40), reaction to sleep and network change, SQLite, fixtures and replay in `pc-cli` (the CLI has only probes). READY_SUPPLEMENTAL is handled by the integrated `pc-account`.
 
-### Faza 2: nawigacja
-- Lista gildii (foldery, kolejność, ikony, animowane ikony), DM-y i grupy, ikony unread i mention.
-- Lista kanałów: kategorie, typy (tekst, ogłoszenia, forum, media, voice jako placeholder), **uprawnienia** (wyliczanie widoczności w Rust), wyciszenia, zwijanie kategorii.
-- Nagłówek kanału, temat, przypięte. Przełącznik szybki (⌘K).
-- Stan nawigacji i przywracanie okna, wiele okien i pop-out kanału.
+### Phase 2: navigation
+- Guild list (folders, order, icons, animated icons), DMs and groups, unread and mention icons.
+- Channel list: categories, types (text, announcements, forum, media, voice as a placeholder), **permissions** (visibility computed in Rust), mutes, category collapsing.
+- Channel header, topic, pins. Quick switcher (⌘K).
+- Navigation state and window restoration, multiple windows and a channel pop-out.
 
-**Gotowe, gdy:** nawigacja odpowiada oficjalnemu klientowi, a unready zgadzają się z rzeczywistością.
+**Done when:** navigation matches the official client, and the unread indicators agree with reality.
 
-**Stan (2026-11-09):** początek. Prawdziwe serwery (z READY), kanały (REST przy otwarciu serwera, filtrowane tylko po typie), DM-y, kategorie i ich zwijanie, ⌘K. Zintegrowane: foldery, kolejność DM-ów, obecność, ikony i avatary (`pc-account`, `MediaPipeline`); zgodność z pełnym kontem wymaga porównania po uruchomieniu nowego buildu. Brak uprawnień, unread i wzmianek, wyciszeń, przypiętych, wielu okien.
+**Status (2026-11-09):** started. Real servers (from READY), channels (REST when a server is opened, filtered only by type), DMs, categories and collapsing them, ⌘K. Integrated: folders, DM order, presence, icons and avatars (`pc-account`, `MediaPipeline`); matching a full account needs a comparison after launching a new build. Missing: permissions, unread and mentions, mutes, pins, multiple windows.
 
-### Faza 3: wiadomości (rdzeń MVP)
-- `MessageListController` (`NSCollectionView`): historia w obie strony, kotwiczenie scrolla, skok do wiadomości, grupowanie po autorze i czasie, separatory dni, „nowe wiadomości”.
-- `pc-markdown`: pełny markdown Discorda (formatowanie, nagłówki, listy, cytaty, bloki kodu z podświetlaniem, spoilery, wzmianki, kanały, emoji, timestampy `<t:…>`).
-- Embedy (rich, obrazy, wideo, linki), załączniki (obrazy, wideo, pliki, wiadomości głosowe z odtwarzaniem), naklejki, reakcje (dodawanie i lista), odpowiedzi, forwardy (snapshoty), ankiety (głosowanie), wiadomości systemowe.
-- Wysyłanie: kompozytor (pływający glass) z autouzupełnianiem wzmianek, kanałów i emoji, odpowiedź, edycja (↑), usuwanie, wiadomości optymistyczne i retry, wskaźnik „pisze…”.
-- Ack i read states, liczniki wzmianek (logika w rdzeniu).
-- Lista członków: lazy (`GUILD_MEMBER_LIST_UPDATE`), role, statusy, profil użytkownika (popover).
-- `MediaPipeline`: cache, downsampling, animacje, limit współbieżności.
+### Phase 3: messages (the MVP core)
+- `MessageListController` (`NSCollectionView`): history in both directions, scroll anchoring, jump to a message, grouping by author and time, day separators, "new messages".
+- `pc-markdown`: full Discord markdown (formatting, headings, lists, quotes, code blocks with highlighting, spoilers, mentions, channels, emoji, `<t:…>` timestamps).
+- Embeds (rich, images, video, links), attachments (images, video, files, voice messages with playback), stickers, reactions (adding and a list), replies, forwards (snapshots), polls (voting), system messages.
+- Sending: a composer (floating glass) with autocomplete for mentions, channels and emoji, reply, edit (↑), delete, optimistic messages and retry, a "typing…" indicator.
+- Ack and read states, mention counters (logic in the core).
+- Member list: lazy (`GUILD_MEMBER_LIST_UPDATE`), roles, statuses, user profile (popover).
+- `MediaPipeline`: cache, downsampling, animations, concurrency limit.
 
-**Gotowe, gdy:** płynny scroll (120 Hz) na długim, ciężkim kanale, a profilowanie RAM i CPU mieści się w budżecie (patrz „Jakość”).
+**Done when:** smooth scrolling (120 Hz) on a long, heavy channel, and RAM and CPU profiling fits the budget (see "Quality").
 
-**Stan (2026-11-09):** początek. `MessageListController` istnieje, ale na `NSTableView` (patrz D8): historia wstecz z kotwiczeniem scrolla, grupowanie po autorze i czasie, separatory dni. Wysyłanie tekstu z nonce, wiadomości optymistyczne i retry. `MESSAGE_CREATE` na żywo dla otwartego kanału. Reakcje, załączniki, lista członków i „pisze…” są widoczne tylko na danych mock. Brak `pc-markdown`, embedów, edycji, usuwania, read states i ack. Profilowania nie wykonano.
+**Status (2026-11-09):** started. `MessageListController` exists, but on `NSTableView` (see D8): history backwards with scroll anchoring, grouping by author and time, day separators. Sending text with a nonce, optimistic messages and retry. Live `MESSAGE_CREATE` for the open channel. Reactions, attachments, the member list and "typing…" are visible only on mock data. Missing: `pc-markdown`, embeds, editing, deleting, read states and ack. Profiling was not done.
 
-### Faza 4: kompletny klient tekstowy
-- Wątki (lista, dołączanie, archiwa, tworzenie), **fora i kanały media** (lista postów, tagi, sortowanie, tworzenie postu).
-- Upload załączników (cloud upload, drag & drop, wklejanie, postęp, spoiler), emoji picker, sticker picker, GIF (wyszukiwarka Discorda).
-- Wyszukiwarka wiadomości (filtry `from:`, `in:`, `has:`…), skrzynka wzmianek.
-- Powiadomienia macOS (`UNUserNotificationCenter`) zgodne z `user_guild_settings`, Focus, badge w Docku. Ustawienia powiadomień per serwer i kanał.
-- Znajomi i relacje (dodawanie, prośby, blokowanie), status i custom status, edycja profilu (podstawowa).
-- Zaproszenia (dołączanie, tworzenie), podstawowa moderacja (kick, ban, timeout, usuwanie wiadomości).
-- Ustawienia aplikacji i konta: wygląd, powiadomienia, prywatność, skróty klawiszowe.
-- Multi-account (przełączanie).
+### Phase 4: a complete text client
+- Threads (list, joining, archives, creation), **forums and media channels** (post list, tags, sorting, post creation).
+- Attachment upload (cloud upload, drag & drop, pasting, progress, spoiler), emoji picker, sticker picker, GIF (Discord's search).
+- Message search (filters `from:`, `in:`, `has:`…), mention inbox.
+- macOS notifications (`UNUserNotificationCenter`) consistent with `user_guild_settings`, Focus, Dock badge. Notification settings per server and channel.
+- Friends and relationships (adding, requests, blocking), status and custom status, profile editing (basic).
+- Invites (joining, creating), basic moderation (kick, ban, timeout, deleting messages).
+- App and account settings: appearance, notifications, privacy, keyboard shortcuts.
+- Multi-account (switching).
 
-**Gotowe, gdy:** zwykły użytkownik może używać PaneCord jako jedynego klienta, nie licząc voice.
+**Done when:** an ordinary user can use PaneCord as their only client, voice aside.
 
-### Faza 5: motywy, dopracowanie, wydanie MVP
-- **Motywy:** na start tylko czysty jasny i ciemny motyw Liquid Glass (zgodnie z systemem, z opcjonalnym wyborem Jasny/Ciemny/Systemowy). Bez kolorowych tapet i gradientów. Rozszerzony silnik motywów (akcent, tła, gęstość, import i eksport) przychodzi później.
-- Dostępność: VoiceOver, Reduce Transparency/Motion, Increase Contrast, „show borders”, Dynamic Type tam, gdzie to możliwe.
-- Lokalizacja (EN, PL na start).
-- Crash reporting **lokalnie** (opt-in, bez telemetrii), log diagnostyczny do eksportu.
-- Podpisywanie, notaryzacja, Sparkle, Homebrew cask, strona projektu, decyzja o upublicznieniu repo.
+### Phase 5: themes, polish, MVP release
+- **Themes:** at the start only a clean light and dark Liquid Glass theme (following the system, with an optional Light/Dark/System choice). No coloured wallpapers or gradients. The extended theme engine (accent, backgrounds, density, import and export) comes later.
+- Accessibility: VoiceOver, Reduce Transparency/Motion, Increase Contrast, "show borders", Dynamic Type where possible.
+- Localisation (EN, PL at the start).
+- Crash reporting **local** (opt-in, no telemetry), a diagnostic log for export.
+- Signing, notarisation, Sparkle, Homebrew cask, a project site, a decision on making the repo public.
 
-**Gotowe (MVP):** publiczne wydanie 1.0-beta.
+**Done (MVP):** a public 1.0-beta release.
 
-**Stan (2026-11-09):** jest tylko wybór wyglądu Jasny/Ciemny/Systemowy i gęstość wiadomości. Półprzezroczysty interfejs Liquid Glass z obsługą Reduce Transparency i Increase Contrast jest w toku, zintegrowany dla avatarów i ikon. Reszta fazy nie jest rozpoczęta.
+**Status (2026-11-09):** there is only the Light/Dark/System appearance choice and message density. A translucent Liquid Glass interface with Reduce Transparency and Increase Contrast support is in progress, integrated for avatars and icons. The rest of the phase is not started.
 
 ### v1.0: voice
-- Weryfikacja Rust DAVE (`davey`, `dave-e2ee`) albo FFI do `libdave` (C++, MIT).
-- `pc-voice`: voice WS v8/v9, UDP i IP discovery, `aead_aes256_gcm_rtpsize` / `aead_xchacha20_poly1305_rtpsize`, Opus, jitter buffer, **DAVE** (bez niego dostaniemy 4017).
-- Audio w Swift (AVAudioEngine / Core Audio, wybór urządzeń, push-to-talk, VAD, redukcja szumów, głośność per użytkownik).
-- UI: kanały głosowe, lista mówiących, pływający panel połączenia (glass), rozmowy w DM-ach.
+- Verification of Rust DAVE (`davey`, `dave-e2ee`) or FFI to `libdave` (C++, MIT).
+- `pc-voice`: voice WS v8/v9, UDP and IP discovery, `aead_aes256_gcm_rtpsize` / `aead_xchacha20_poly1305_rtpsize`, Opus, jitter buffer, **DAVE** (without it we get 4017).
+- Audio in Swift (AVAudioEngine / Core Audio, device selection, push-to-talk, VAD, noise reduction, per-user volume).
+- UI: voice channels, speaker list, a floating call panel (glass), calls in DMs.
 
-### v1.x: video i screen share
-- Kamera (VideoToolbox, H264/H265/AV1), simulcast, odbiór wielu strumieni.
-- Go Live przez ScreenCaptureKit (z dźwiękiem aplikacji, czyli dokładnie to, czego brakuje w Vesktop na macOS).
+### v1.x: video and screen share
+- Camera (VideoToolbox, H264/H265/AV1), simulcast, receiving multiple streams.
+- Go Live through ScreenCaptureKit (with application audio, which is exactly what Vesktop lacks on macOS).
 
-### Później
-Pluginy (API + sandbox), rozszerzone motywy, fake emoji, iOS i iPadOS (ten sam rdzeń), Linux i Windows (rdzeń + inne UI).
+### Later
+Plugins (API + sandbox), extended themes, fake emoji, iOS and iPadOS (the same core), Linux and Windows (core + other UI).
 
 ---
 
-## Jakość i budżety
+## Quality and budgets
 
-| Metryka | Cel |
+| Metric | Target |
 |---|---|
-| RAM, duże konto (100+ serwerów), po 10 minutach przeglądania | **< 200 MB** |
-| Zimny start do UI z cache | **< 1 s** |
-| Scroll długiego kanału z mediami | bez gubienia klatek na 120 Hz |
-| Czas od wysłania do pojawienia się wiadomości (optymistycznie) | natychmiast |
+| RAM, large account (100+ servers), after 10 minutes of browsing | **< 200 MB** |
+| Cold start to a UI from cache | **< 1 s** |
+| Scrolling a long channel with media | no dropped frames at 120 Hz |
+| Time from sending to the message appearing (optimistically) | instant |
 
-- **Testy:** unit testy w Rust (parser, store, rate limiter), testy replay na nagranych fixturach gateway, snapshot testy markdown, testy UI dla krytycznych ścieżek (logowanie, wysyłanie).
-- **Profilowanie** w każdej fazie od 3: Instruments (SwiftUI, Allocations, Time Profiler).
-- **Code review** każdego PR, CI musi być zielone.
+- **Tests:** unit tests in Rust (parser, store, rate limiter), replay tests on recorded gateway fixtures, markdown snapshot tests, UI tests for critical paths (login, sending).
+- **Profiling** in every phase from 3: Instruments (SwiftUI, Allocations, Time Profiler).
+- **Code review** of every PR, CI must be green.
 
 ---
 
-## Kontrakt rdzenia v2 (po council, 2026-11-09)
+## Core contract v2 (after the council, 2026-11-09)
 
-Council (Opus 5.5 high: 6/10, GPT-6.1 Sol high: 6/10) zgodnie wskazał, że kontrakt z fazy 0 nie wytrzyma prawdziwego gatewaya. Przed fazą 1 obowiązują poniższe zasady. Mają pierwszeństwo przed szkicem API wyżej.
+The council (Opus 5.5 high: 6/10, GPT-6.1 Sol high: 6/10) agreed that the phase 0 contract would not survive a real gateway. Before phase 1 the rules below apply. They take precedence over the API sketch above.
 
-**Transport (pull, w kolejności, z limitami):**
-- `WsConnection::receive() -> Result<WsFrame, TransportError>` jest pull-based i odzwierciedla `URLSessionWebSocketTask.receive()`. Woła go **wyłącznie** jedno dedykowane zadanie czytające w Rust, które przekazuje ramki do **ograniczonej** kolejki (ok. 256 wpisów). `receive()` nigdy nie trafia bezpośrednio do `select!`.
-- `send()` wywołuje jedno zadanie piszące, sekwencyjnie. Wywołanie kończy się po faktycznym wysłaniu, a błędy są propagowane.
-- `connect(url, headers, max_message_bytes)` przyjmuje limit rozmiaru wiadomości. W URLSession ustawiamy `maximumMessageSize` na ok. 64 MiB, bo domyślny 1 MiB nie wystarcza na duży READY.
-- Kod zamknięcia z serwera (np. 4004) zwracamy jako `TransportError::Closed { code, reason }`. `close(code)` jest idempotentne. Nigdy nie zamykamy kodem 1000/1001, chyba że przy wylogowaniu.
-- `WsListener` (push do nieograniczonego kanału) usuwamy. Ten sam kształt dostają wewnętrzne traity w `pc-transport` i natywny fallback.
-- Błędy są strukturalne: `TransportError { Network, Timeout, Cancelled, Closed{code,reason}, TooLarge }`. `CoreError { Http{status,code,message}, RateLimited{retry_after_ms,global}, CaptchaRequired{...}, AuthInvalid, Network, Cancelled, InvalidState, NotImplemented }`. Anulowania i timeouty nie liczą się do progu banów 4xx.
-- `HttpRequest` ma `timeout_ms`. Statusy HTTP, także 429, wracają jako odpowiedzi; retry i rate limiting robi Rust. Transport nie ponawia operacji nieidempotentnych.
+**Transport (pull, ordered, bounded):**
+- `WsConnection::receive() -> Result<WsFrame, TransportError>` is pull-based and mirrors `URLSessionWebSocketTask.receive()`. It is called **only** by one dedicated reader task in Rust, which passes frames to a **bounded** queue (about 256 entries). `receive()` never goes directly into `select!`.
+- `send()` is called by one writer task, sequentially. The call finishes after the frame has actually been sent, and errors are propagated.
+- `connect(url, headers, max_message_bytes)` takes a message size limit. In URLSession we set `maximumMessageSize` to about 64 MiB, because the default 1 MiB is not enough for a large READY.
+- A close code from the server (e.g. 4004) is returned as `TransportError::Closed { code, reason }`. `close(code)` is idempotent. We never close with 1000/1001 except on logout.
+- `WsListener` (push into an unbounded channel) is removed. The internal traits in `pc-transport` and the native fallback get the same shape.
+- Errors are structured: `TransportError { Network, Timeout, Cancelled, Closed{code,reason}, TooLarge }`. `CoreError { Http{status,code,message}, RateLimited{retry_after_ms,global}, CaptchaRequired{...}, AuthInvalid, Network, Cancelled, InvalidState, NotImplemented }`. Cancellations and timeouts do not count toward the 4xx ban threshold.
+- `HttpRequest` has `timeout_ms`. HTTP statuses, including 429, come back as responses; retry and rate limiting are done by Rust. The transport does not retry non-idempotent operations.
 
 **Runtime:**
-- Jeden proces ma jeden `static RT: OnceLock<tokio::runtime::Runtime>` (multi-thread, 2–4 nazwane workery, `enable_all`), który nigdy nie jest zwalniany. Każda eksportowana funkcja async wykonuje `RT.spawn(praca).await` i poza tym jest cienka. Wszędzie `RT.handle().spawn`, nigdy otoczeniowy `tokio::spawn`. Praca CPU nie może się wykonywać na wątkach Swifta.
+- One process has one `static RT: OnceLock<tokio::runtime::Runtime>` (multi-thread, 2–4 named workers, `enable_all`), which is never dropped. Every exported async function runs `RT.spawn(work).await` and is otherwise thin. Everywhere `RT.handle().spawn`, never an ambient `tokio::spawn`. CPU work must not run on Swift threads.
 
-**Zmiany stanu (Swift pobiera je pull):**
-- `async fn next_changes() -> Option<ChangeBatch>` zwraca `ChangeBatch { epoch, seq, changes }`. Rust akumuluje i scala zmiany: unieważnienia jako zbiory, badge według zasady „ostatni wygrywa”, operacje na otwartych kanałach w kolejności. Gdy UI jest zajęty, paczki po prostu rosną, więc mamy backpressure za darmo i bez cykli referencji. Po `shutdown` zwraca `None`.
-- `Change`: `Reset` (READY, ponowny IDENTIFY, zmiana konta), `Connection{state}`, `GuildListInvalidated`, `ChannelListInvalidated{guild}`, `Badges{entries}`, `Messages{channel, ops: Vec<MessageOp>}` (tylko otwarte kanały), `Typing`, `MemberList`, `TokenRefreshed{token}`, `SessionInvalid{reason}`.
+**State changes (Swift pulls them):**
+- `async fn next_changes() -> Option<ChangeBatch>` returns `ChangeBatch { epoch, seq, changes }`. Rust accumulates and merges changes: invalidations as sets, badges by a "last wins" rule, operations on open channels in order. When the UI is busy, batches simply grow, so we get backpressure for free and without reference cycles. After `shutdown` it returns `None`.
+- `Change`: `Reset` (READY, a fresh IDENTIFY, an account change), `Connection{state}`, `GuildListInvalidated`, `ChannelListInvalidated{guild}`, `Badges{entries}`, `Messages{channel, ops: Vec<MessageOp>}` (open channels only), `Typing`, `MemberList`, `TokenRefreshed{token}`, `SessionInvalid{reason}`.
 - `MessageOp`: `Upsert`, `Remove`, `PendingResolved{nonce, message}`, `PendingFailed{nonce, error}`, `WindowReplaced{snapshot}`.
-- Szybkie ścieżki (wiadomości, badge, typing, członkowie) niosą dane w paczce. Rzadko zmieniane struktury (lista gildii i kanałów) przychodzą jako unieważnienie, po którym Swift odpytuje synchroniczne zapytania w pamięci. Każda migawka niesie `seq`, a Swift ignoruje deltę z `seq <= snapshot.seq`.
-- Logi nie idą kanałem stanu. Używamy `tracing` z zapisem do pliku w `cache_dir`.
+- The fast paths (messages, badges, typing, members) carry the data in the batch. Rarely changing structures (the guild and channel list) arrive as an invalidation, after which Swift calls synchronous in-memory queries. Every snapshot carries `seq`, and Swift ignores a delta with `seq <= snapshot.seq`.
+- Logs do not go through the state channel. We use `tracing` writing to a file in `cache_dir`.
 
-**Własność stanu:**
-- Rdzeń jest właścicielem okna wiadomości kanału, łącznie z wiadomościami oczekującymi i dopasowaniem po `nonce` (`send_message` zwraca nonce, a wynik przychodzi jako `MessageOp`). Swift tylko wyświetla projekcję. Otwarcie i zamknięcie kanału (`open_channel`/`close_channel`) steruje subskrypcjami gildii.
-- Store ma jedno zadanie piszące (jedyny autorytet mutacji). Odczyty idą przez `RwLock` z krótkimi blokadami. READY parsujemy w `spawn_blocking`, a nowy stan podmieniamy atomowo i emitujemy `Reset`. Heartbeat działa w osobnym zadaniu.
-- SQLite: osobny wątek zapisu (WAL, transakcje wsadowe). **Wersje `client_state` są zapisywane w tej samej transakcji co dane, które opisują.** Cache jest kluczowany po user id, a `PRAGMA user_version` steruje migracjami.
-- Modele tolerują nieznane wartości: nieznane typy kanałów i wiadomości to `Unknown(n)`, nieznane eventy są ignorowane, a aktualizacje częściowe mają osobne modele, np. `MESSAGE_UPDATE` nie jest pełnym `Message`.
-- ID to `u64` przez `uniffi::custom_type!(Snowflake, u64)`, czyli `UInt64` w Swifcie. Dane przekazujemy jako Recordy, nigdy jako obiekty per wiadomość.
+**State ownership:**
+- The core owns a channel's message window, including pending messages and matching by `nonce` (`send_message` returns the nonce, and the result arrives as a `MessageOp`). Swift only displays a projection. Opening and closing a channel (`open_channel`/`close_channel`) drives the guild subscriptions.
+- The store has one writer task (the only authority over mutation). Reads go through an `RwLock` with short locks. We parse READY in `spawn_blocking`, swap the new state in atomically and emit `Reset`. The heartbeat runs in a separate task.
+- SQLite: a separate writer thread (WAL, batched transactions). **`client_state` versions are written in the same transaction as the data they describe.** The cache is keyed by user id, and `PRAGMA user_version` drives migrations.
+- Models tolerate unknown values: unknown channel and message types are `Unknown(n)`, unknown events are ignored, and partial updates have their own models, e.g. `MESSAGE_UPDATE` is not a full `Message`.
+- IDs are `u64` through `uniffi::custom_type!(Snowflake, u64)`, that is `UInt64` in Swift. We pass data as Records, never as per-message objects.
 
-**Cykl życia:** `start(token)`, `shutdown(logout)`, `system_event(DidWake | WillSleep | NetworkChanged | AppActive)`. Obiekty Swift przekazane do Rusta nigdy nie trzymają silnej referencji do właściciela `PaneClient`.
+**Lifecycle:** `start(token)`, `shutdown(logout)`, `system_event(DidWake | WillSleep | NetworkChanged | AppActive)`. Swift objects passed to Rust never hold a strong reference to the owner of `PaneClient`.
 
-**D4 to hipoteza, nie gwarancja:** URLSession zostaje transportem na macOS, ale zgodności fingerprintu z Safari jeszcze nie zmierzyliśmy. Wymagany jest test integracyjny z prawdziwym HELLO przez `compress=zstd-stream`.
+**D4 is a hypothesis, not a guarantee:** URLSession stays as the transport on macOS, but we have not yet measured the fingerprint match with Safari. An integration test with a real HELLO over `compress=zstd-stream` is required.
 
-### Stan kontraktu v2 (2026-11-09)
+### Contract v2 status (2026-11-09)
 
-- **Zrealizowane:** pull-based `receive()` z jednym zadaniem czytającym i ograniczoną kolejką 256 ramek, jedno zadanie piszące, `max_message_bytes` (64 MiB dla gatewaya), `TransportError::Closed{code,reason}`, usunięty `WsListener`, strukturalne `TransportError` i `CoreError`, `HttpRequest.timeout_ms`, retry i rate limiting w Rust, globalny runtime (3 nazwane workery), `next_changes()` z `ChangeBatch{epoch,seq,changes}` i scalaniem, `Reset` po atomowej podmianie READY w `spawn_blocking`, `open_channel`/`close_channel`, recordy i ID `u64`, `start`/`shutdown(logout)`, tolerancja nieznanych enumów i częściowy `MESSAGE_UPDATE` w modelach. Test integracyjny HELLO przez `zstd-stream` istnieje jako test opt-in.
-- **Odstępstwa:** okno wiadomości, wiadomości oczekujące i dopasowanie nonce są w Swifcie, a `send_chat_message` zwraca wiadomość bezpośrednio, zamiast `PendingResolved`. `open_channel` filtruje tylko dostarczanie `MESSAGE_CREATE` i nie steruje subskrypcjami gildii. ID są zwykłym `u64`, bez `custom_type!(Snowflake)`. Logi idą przez `tracing`, ale aplikacja nie włącza `init_logging`.
-- **Niezrealizowane:** emisja `Badges`, `Typing`, `TokenRefreshed`, `ChannelListInvalidated`, `MemberList`; operacje `Remove`, `Pending*`, `WindowReplaced`; SQLite z `client_state` i `user_version`; jedno zadanie piszące store; reakcja na `system_event`; nieliczenie anulowań do progu 4xx (sam próg nie istnieje).
+- **Done:** pull-based `receive()` with one reader task and a bounded queue of 256 frames, one writer task, `max_message_bytes` (64 MiB for the gateway), `TransportError::Closed{code,reason}`, `WsListener` removed, structured `TransportError` and `CoreError`, `HttpRequest.timeout_ms`, retry and rate limiting in Rust, a global runtime (3 named workers), `next_changes()` with `ChangeBatch{epoch,seq,changes}` and merging, `Reset` after an atomic READY swap in `spawn_blocking`, `open_channel`/`close_channel`, records and `u64` IDs, `start`/`shutdown(logout)`, tolerance of unknown enums and a partial `MESSAGE_UPDATE` in the models. An integration test of HELLO over `zstd-stream` exists as an opt-in test.
+- **Deviations:** the message window, pending messages and nonce matching are in Swift, and `send_chat_message` returns the message directly instead of `PendingResolved`. `open_channel` only filters `MESSAGE_CREATE` delivery and does not drive guild subscriptions. IDs are a plain `u64`, without `custom_type!(Snowflake)`. Logs go through `tracing`, but the app does not enable `init_logging`.
+- **Not done:** emitting `Badges`, `Typing`, `TokenRefreshed`, `ChannelListInvalidated`, `MemberList`; the `Remove`, `Pending*` and `WindowReplaced` operations; SQLite with `client_state` and `user_version`; a single writer task for the store; reacting to `system_event`; excluding cancellations from the 4xx threshold (the threshold itself does not exist).

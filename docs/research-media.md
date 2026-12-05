@@ -1,6 +1,6 @@
-# Media w wiadomościach: research
+# Media in messages: research
 
-Stan na 2026-11-09. Źródła:
+As of 2026-11-09. Sources:
 - [message](https://docs.discord.food/resources/message)
 - [reference](https://docs.discord.food/reference)
 - [sticker](https://docs.discord.food/resources/sticker)
@@ -8,14 +8,14 @@ Stan na 2026-11-09. Źródła:
 - [cloud-uploads](https://docs.discord.food/topics/cloud-uploads)
 - [components](https://docs.discord.food/resources/components)
 
-Oznaczenia: **[U]** = nieudokumentowane; zachowanie trzeba zmierzyć w oficjalnym kliencie albo na prawdziwych payloadach. **[S]** = pochodzi ze streszczenia strony; zweryfikować przed użyciem.
+Markers: **[U]** = undocumented; the behaviour has to be measured in the official client or on real payloads. **[S]** = comes from a page summary; verify before use.
 
-## Załączniki
-- Pola: `id`, `filename`, `title?`, `description?` (alt), `content_type?`, `size`, `url`, `proxy_url`, `width?`, `height?`, `placeholder?` (thumbhash), `placeholder_version?`, `duration_secs?`, `waveform?` (base64), `flags?`.
-- `proxy_url` działa tylko dla obrazów i wideo z określonymi `width`/`height`. W pozostałych przypadkach zwraca 415.
-- Flagi:
+## Attachments
+- Fields: `id`, `filename`, `title?`, `description?` (alt), `content_type?`, `size`, `url`, `proxy_url`, `width?`, `height?`, `placeholder?` (thumbhash), `placeholder_version?`, `duration_secs?`, `waveform?` (base64), `flags?`.
+- `proxy_url` works only for images and video with known `width`/`height`. Otherwise it returns 415.
+- Flags:
 
-  | Flaga | Bit |
+  | Flag | Bit |
   |---|---|
   | `IS_CLIP` | 1<<0 |
   | `IS_THUMBNAIL` | 1<<1 |
@@ -23,76 +23,76 @@ Oznaczenia: **[U]** = nieudokumentowane; zachowanie trzeba zmierzyć w oficjalny
   | **`IS_SPOILER`** | **1<<3** |
   | `CONTAINS_EXPLICIT_MEDIA` | 1<<4 |
   | **`IS_ANIMATED`** | **1<<5** |
-- Spoiler rozpoznajemy po fladze. Prefiks `SPOILER_` w nazwie pliku jest **[U]**.
+- A spoiler is recognised by the flag. The `SPOILER_` filename prefix is **[U]**.
 
-## CDN i media proxy
-- Hosty:
-  - `cdn.discordapp.com`: oryginał,
-  - `media.discordapp.net`: te same ścieżki, z transformacjami `width`, `height`, `format`, `quality`,
-  - `images-ext-*.discordapp.net`: proxy obrazów z zewnętrznych embedów.
-- **Podpisane URL-e:** parametry `ex` (wygaśnięcie, hex), `is` (wystawienie) i `hm` (podpis), ważne ok. 14 dni. Dotyczą tylko załączników. Awatary, emoji i naklejki nie wygasają.
-- **Odświeżanie:** `POST /api/v9/attachments/refresh-urls` z `{"attachment_urls": [...]}` (1–50 URL-i) zwraca `{"refreshed_urls": [{"original","refreshed"}]}`. Używamy przy odpowiedzi 403 lub po wygaśnięciu.
-- **Obrazy statyczne** (awatar, ikona, emoji): parametry `size` (potęga dwójki 16–4096), `quality` (`lossless`/`high`/`low`), `animated=true` (WebP). Hash zaczynający się od `a_` oznacza wersję animowaną. **[S]**
+## CDN and media proxy
+- Hosts:
+  - `cdn.discordapp.com`: the original,
+  - `media.discordapp.net`: the same paths, with `width`, `height`, `format`, `quality` transformations,
+  - `images-ext-*.discordapp.net`: image proxy for external embeds.
+- **Signed URLs:** the `ex` (expiry, hex), `is` (issued) and `hm` (signature) parameters, valid for about 14 days. They apply only to attachments. Avatars, emoji and stickers do not expire.
+- **Refreshing:** `POST /api/v9/attachments/refresh-urls` with `{"attachment_urls": [...]}` (1–50 URLs) returns `{"refreshed_urls": [{"original","refreshed"}]}`. We use it on a 403 response or after expiry.
+- **Static images** (avatar, icon, emoji): parameters `size` (power of two, 16–4096), `quality` (`lossless`/`high`/`low`), `animated=true` (WebP). A hash starting with `a_` means an animated version. **[S]**
 
-## Emoji i naklejki
-- Emoji w treści: `<:nazwa:id>` (statyczne), `<a:nazwa:id>` (animowane).
-- URL emoji: `https://cdn.discordapp.com/emojis/{id}.webp?size=48`, dla animowanych dodatkowo `&animated=true`.
-- Unicode emoji: oficjalny desktop rysuje Twemoji. My na macOS używamy systemowych.
-- Naklejki: `sticker_items` (`id`, `name`, `format_type`).
+## Emoji and stickers
+- Emoji in content: `<:name:id>` (static), `<a:name:id>` (animated).
+- Emoji URL: `https://cdn.discordapp.com/emojis/{id}.webp?size=48`, with an extra `&animated=true` for animated ones.
+- Unicode emoji: the official desktop client draws Twemoji. On macOS we use the system ones.
+- Stickers: `sticker_items` (`id`, `name`, `format_type`).
 
-  | Format | Wartość | URL |
+  | Format | Value | URL |
   |---|---|---|
   | PNG | 1 | `cdn…/stickers/{id}.png` |
   | APNG | 2 | `cdn…/stickers/{id}.png` |
-  | LOTTIE | 3 | JSON, renderujemy później |
+  | LOTTIE | 3 | JSON, we render it later |
   | GIF | 4 | `media.discordapp.net/stickers/{id}.gif` |
 
-## Embedy
-- Pola:
+## Embeds
+- Fields:
   - `title`, `type`, `description` (markdown), `url`, `timestamp`, `color`,
   - `footer{text, icon_url, proxy_icon_url}`,
-  - `image` / `thumbnail` / `video` jako `{url, proxy_url, width, height, content_type, placeholder}`,
+  - `image` / `thumbnail` / `video` as `{url, proxy_url, width, height, content_type, placeholder}`,
   - `provider{name, url}`, `author{name, url, icon_url, proxy_icon_url}`,
   - `fields[{name, value, inline}]` (max 25).
-- **Renderujemy według obecnych pól, nie według `type`.** Dokumentacja wprost mówi, że typy są luźno zdefiniowane.
-- Typy: `rich`, `image`, `video`, `gifv` (animowany GIF jako wideo: `video.url`, zapętlone bez dźwięku), `link`, `article`, `poll_result`, `auto_moderation_message`.
-- Embedy o tym samym `url` są deduplikowane. Dodatkowe obrazy z duplikatów tworzą siatkę w pierwszym embedzie.
-- **Embedy linków przychodzą zwykle w `MESSAGE_UPDATE`** już po `MESSAGE_CREATE`. Wynika to z tego, że proxy rozwija link asynchronicznie. Dlatego `MESSAGE_UPDATE` musi aktualizować widok.
-- Flaga wiadomości `SUPPRESS_EMBEDS` (1<<2) wyłącza embedy.
-- **[U] Reguły oficjalnego klienta,** przyjęte przez nas jako założenia:
-  - pasek koloru z lewej,
-  - wiadomość będąca samym URL-em z embedem typu `image` lub `gifv` pokazuje tylko media, bez tekstu,
-  - wideo z miniaturą (YouTube) pokazuje miniaturę z przyciskiem odtwarzania, który otwiera link,
-  - maksymalne rozmiary: około 400×300 dla obrazów w embedach i 550×350 dla podglądu załączników,
-  - miniatura `thumbnail` przy embedach typu `rich`/`article`/`link` wyświetla się w prawym górnym rogu (około 80×80).
+- **We render by the fields present, not by `type`.** The documentation explicitly says the types are loosely defined.
+- Types: `rich`, `image`, `video`, `gifv` (an animated GIF as video: `video.url`, looped without sound), `link`, `article`, `poll_result`, `auto_moderation_message`.
+- Embeds with the same `url` are deduplicated. Extra images from the duplicates form a grid in the first embed.
+- **Link embeds usually arrive in `MESSAGE_UPDATE`** after `MESSAGE_CREATE`. This is because the proxy expands the link asynchronously. That is why `MESSAGE_UPDATE` has to update the view.
+- The message flag `SUPPRESS_EMBEDS` (1<<2) turns embeds off.
+- **[U] Rules of the official client,** adopted by us as assumptions:
+  - a colour bar on the left,
+  - a message that is just a URL with an embed of type `image` or `gifv` shows only the media, without text,
+  - a video with a thumbnail (YouTube) shows the thumbnail with a play button that opens the link,
+  - maximum sizes: about 400×300 for images in embeds and 550×350 for attachment previews,
+  - the `thumbnail` of `rich`/`article`/`link` embeds is displayed in the top right corner (about 80×80).
 
-## Reakcje, odpowiedzi, forwardy
-- Reakcja: `count`, `count_details{normal, burst}`, `me`, `me_burst`, `emoji{id?, name?, animated?}`, `burst_colors`.
-- Odpowiedź: `message_reference.type = 0`. Stan `referenced_message` rozróżniamy tak:
-  - obecny: pokazujemy cytat,
-  - `null`: oryginał usunięty,
-  - brak pola: stan nieznany.
+## Reactions, replies, forwards
+- Reaction: `count`, `count_details{normal, burst}`, `me`, `me_burst`, `emoji{id?, name?, animated?}`, `burst_colors`.
+- Reply: `message_reference.type = 0`. We distinguish the state of `referenced_message` like this:
+  - present: we show the quote,
+  - `null`: the original was deleted,
+  - field missing: unknown state.
 - Forward: `message_reference.type = 1` + `message_snapshots[0].message` (`content`, `attachments`, `embeds`, `sticker_items`, `timestamp`).
 
-## Wiadomości systemowe i specjalne
-- Typ 7 USER_JOIN: tekst wybierany jest z 13 wariantów według `timestamp_ms % 13`.
-- Typy 24 (automod) i 46 (wynik ankiety): renderujemy `embeds[0]`.
-- **Wiadomości głosowe:** flaga `IS_VOICE_MESSAGE` (1<<13) i jeden załącznik `audio/ogg` (Opus) z `duration_secs` i `waveform`. AVFoundation nie dekoduje Opusa, więc odtwarzanie dodamy później. Na razie pokazujemy waveform i czas.
-- **Components v2:** flaga 1<<15 sprawia, że `content` i `embeds` nie działają. Typy:
+## System and special messages
+- Type 7 USER_JOIN: the text is chosen from 13 variants by `timestamp_ms % 13`.
+- Types 24 (automod) and 46 (poll result): we render `embeds[0]`.
+- **Voice messages:** the `IS_VOICE_MESSAGE` flag (1<<13) and a single `audio/ogg` (Opus) attachment with `duration_secs` and `waveform`. AVFoundation does not decode Opus, so playback will be added later. For now we show the waveform and the duration.
+- **Components v2:** flag 1<<15 makes `content` and `embeds` stop working. Types:
 
-  | Typ | Komponent |
+  | Type | Component |
   |---|---|
   | 17 | CONTAINER (`accent_color`) |
   | 10 | TEXT_DISPLAY (markdown) |
   | 9 | SECTION (+ `accessory`) |
   | 11 | THUMBNAIL |
   | 12 | MEDIA_GALLERY |
-  | 13 | FILE (`attachment://nazwa`) |
+  | 13 | FILE (`attachment://name`) |
   | 14 | SEPARATOR |
   | 1 | ACTION_ROW |
   | 2 | BUTTON |
 
-  Nieznane typy pomijamy.
+  Unknown types are skipped.
 
-## Do zmierzenia na prawdziwych payloadach
-Zachowanie embedów dla linków Tenor i YouTube, gołego URL-a obrazka i wiadomości będącej samym linkiem. Do tego to, czy `gifv.video.url` jest zawsze w formacie MP4.
+## To measure on real payloads
+The behaviour of embeds for Tenor and YouTube links, a bare image URL, and a message that is only a link. Also whether `gifv.video.url` is always MP4.

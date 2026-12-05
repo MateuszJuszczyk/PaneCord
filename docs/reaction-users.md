@@ -1,11 +1,11 @@
-# Lista reagujących
+# Reaction user list
 
-Reakcja niosła tylko licznik i flagę „to moja”. Nie było sposobu, żeby zobaczyć, kto się
-pod nią kryje — Discord ma na to osobną trasę, której rdzeń nie miał.
+A reaction carried only a count and a "mine" flag. There was no way to see who is behind
+it. Discord has a separate route for this, which the core did not have.
 
-Ta partia dodaje odczyt listy reagujących.
+This batch adds reading the list of users who reacted.
 
-## Rdzeń (`pc-http`)
+## Core (`pc-http`)
 
 ```rust
 pub async fn reaction_users(
@@ -19,17 +19,17 @@ pub async fn reaction_users(
 ```
 
 `GET /channels/{channel}/messages/{message}/reactions/{emoji}?limit={limit}` plus
-`&after={after}`, gdy podano kursor. Discord zwraca najnowszych pierwszych, więc `after`
-stronicuje w głąb listy.
+`&after={after}` when a cursor is given. Discord returns the newest first, so `after`
+pages deeper into the list.
 
-Kodowanie emoji było wcześniej wklejone w `set_reaction`; teraz obie trasy wołają wspólne
-`encode_emoji`, bo zapis i odczyt muszą kodować identycznie. Surowe Unicode i `name:id`
-przechodzą tę samą regułę.
+Emoji encoding used to be inlined in `set_reaction`; now both routes call the shared
+`encode_emoji`, because writing and reading must encode identically. Raw Unicode and
+`name:id` go through the same rule.
 
-Walidacja przed transportem: zerowy kanał, zerowa wiadomość, puste emoji, `limit` poza
-`1..=100` i `after == Some(0)` to `Error::InvalidId`.
+Validation before transport: a zero channel, a zero message, an empty emoji, a `limit`
+outside `1..=100` and `after == Some(0)` are `Error::InvalidId`.
 
-## Mostek (`pc-ffi`)
+## Bridge (`pc-ffi`)
 
 ```rust
 pub async fn reaction_users(
@@ -42,11 +42,11 @@ pub async fn reaction_users(
 ) -> Result<Vec<AccountUser>, CoreError>
 ```
 
-Rzutowanie to `AccountUser::from`, czyli ten sam kształt, którego używa projekcja konta:
-`display_name` spada do `username`, gdy Discord nie podał nazwy globalnej, a avatar jest
-liczony z hasha.
+The cast is `AccountUser::from`, the same shape the account projection uses:
+`display_name` falls back to `username` when Discord gave no global name, and the avatar
+is computed from the hash.
 
-## Aplikacja
+## App
 
 ```swift
 // DiscordClientService
@@ -58,39 +58,40 @@ public func reactionUsers(message id: Snowflake, reaction: Reaction,
                           after: Snowflake? = nil, limit: Int = 100) async -> [User]
 ```
 
-`CoreDiscordClient` powtarza walidację i składa emoji tak samo jak `setReaction`, więc
-reakcja własna i reakcja custom idą tą samą drogą. `ChannelTimeline.reactionUsers` zeruje
-`lastError` przed żądaniem i ustawia go po porażce, zwracając pustą listę — arkusz pokazuje
-wtedy komunikat zamiast kręcić spinnerem.
+`CoreDiscordClient` repeats the validation and builds the emoji the same way as
+`setReaction`, so your own reaction and a custom reaction take the same path.
+`ChannelTimeline.reactionUsers` clears `lastError` before the request and sets it after a
+failure, returning an empty list, so the sheet shows a message instead of spinning forever.
 
-`MockDiscordClient` nie ma członkostwa per reakcja, więc odpowiada kontem, gdy reakcja jest
-własna, i autorem wiadomości w przeciwnym razie. To wystarcza, żeby przećwiczyć stany
-pusty, jednowierszowy i stronicowanie.
+`MockDiscordClient` has no per-reaction membership, so it answers with the account when the
+reaction is the user's own, and with the message author otherwise. That is enough to
+exercise the empty and single-row states and paging.
 
 ## UI
 
-Pigułka reakcji ma w menu kontekstowym pozycję **Kto zareagował…**, która otwiera popover
-przypięty do pigułki: emoji w nagłówku, lista nazw, znacznik bota jako ikona z podpowiedzią
-i znacznik **Ty** przy własnym wierszu. Kliknięcie pigułki nadal przełącza reakcję — lista
-jest osobną pozycją, bo przełączanie jest znacznie częstsze.
+The reaction pill has a **Who reacted…** item in its context menu, which opens a popover
+anchored to the pill: the emoji in the header, a list of names, a bot marker as an icon
+with a tooltip, and a **you** marker on your own row. Clicking the pill still toggles the
+reaction; the list is a separate item because toggling is far more frequent.
 
-Popover stronicuje. `ReactionUserPage` czyta jedną odpowiedź: pełna strona (100 wpisów)
-znaczy, że może być następna, krótsza jest ostatnia, a kursorem jest **ostatni** wiersz
-strony, nie największy identyfikator. Przycisk **Wczytaj więcej** dociąga kolejną stronę od
-tego kursora i dokleja ją do listy, pomijając użytkownika, którego lista już ma — Discord
-potrafi powtórzyć osobę między stronami, gdy reakcja zmieni się w trakcie czytania, a
-powtórzony identyfikator zepsułby tożsamość wierszy.
+The popover pages. `ReactionUserPage` reads one response: a full page (100 entries) means
+there may be a next one, a shorter one is the last, and the cursor is the **last** row of
+the page, not the largest identifier. The **Load more** button fetches the next page from
+that cursor and appends it to the list, skipping a user the list already has. Discord can
+repeat a person across pages when the reaction changes while reading, and a repeated
+identifier would break row identity.
 
-## Czego nie ma
+## What is missing
 
-- **Nic nie sprawdzono na żywym koncie.** Trasa, projekcja i mapowanie błędów są
-  przećwiczone wyłącznie na atrapie transportu i na mocku.
-- **UI nie jest zweryfikowane wizualnie.** Zrzuty ekranu są w tym środowisku zablokowane,
-  więc popover, jego szerokość i zachowanie w wierszu tabeli są niepotwierdzone poza
-  kompilacją.
-- **Znacznik „Ty” pochodzi z lokalnego konta, nie z odpowiedzi.** Discord nie mówi na tej
-  liście, kto jest kim; popover porównuje identyfikatory z zalogowanym członkiem.
-- **Stronicowanie idzie tylko w jedną stronę.** Nie ma powrotu do poprzedniej strony ani
-  skoku na koniec; lista rośnie w dół.
-- **Mock nie modeluje prawdziwego członkostwa.** Lista z mocka to konto plus autor, nie
-  zbiór osób, które faktycznie kliknęły.
+- **Nothing was checked on a live account.** The route, the projection and the error
+  mapping are exercised only against a transport stub and the mock.
+- **The UI is not verified visually.** Screenshots are blocked in this environment, so the
+  popover, its width and its behaviour inside a table row are unconfirmed beyond
+  compilation.
+- **The "you" marker comes from the local account, not from the response.** Discord does
+  not say in this list who is who; the popover compares identifiers with the signed-in
+  member.
+- **Paging goes in one direction only.** There is no way back to the previous page or a
+  jump to the end; the list grows downward.
+- **The mock does not model real membership.** The mock's list is the account plus the
+  author, not the set of people who actually clicked.
