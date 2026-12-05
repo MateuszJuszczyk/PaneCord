@@ -149,7 +149,7 @@ struct PrivacyPane: View {
             if let games = model.localGames {
                 Section {
                     Toggle(LocalizedString.string("settings.privacy.localGameDetection"),
-                           isOn: Binding(get: { games.enabled }, set: games.setEnabled))
+                           isOn: Binding(get: { games.enabled }, set: { games.setEnabled($0) }))
                         .disabled(model.currentUser == nil)
                     Text(LocalizedString.string("settings.privacy.localGameNote"))
                         .font(.caption).foregroundStyle(.secondary)
