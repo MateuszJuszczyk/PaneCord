@@ -75,9 +75,9 @@ public enum LocalizedString {
     /// it cannot read, so the parser is the same one the tests use.
     private static func table(for language: String?) -> [String: String] {
         if let cached, cached.language == language { return cached.table }
-        let catalog = language.map { catalog(for: [$0]) } ?? resolvedCatalog
+        let bundle = language.map { Self.catalog(for: [$0]) } ?? resolvedCatalog
         let table: [String: String] = {
-            guard let url = catalog.resourceURL?.appendingPathComponent("Localizable.strings"),
+            guard let url = bundle.resourceURL?.appendingPathComponent("Localizable.strings"),
                   let data = try? Data(contentsOf: url),
                   let parsed = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil),
                   let entries = parsed as? [String: String] else { return [:] }
