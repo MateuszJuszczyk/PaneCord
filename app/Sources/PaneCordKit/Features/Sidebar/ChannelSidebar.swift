@@ -11,14 +11,9 @@ struct SidebarView: View {
             Rectangle().fill(.primary.opacity(0.08)).frame(width: 1).padding(.vertical, 8)
             VStack(spacing: 0) {
                 SidebarHeader()
-                    .padding(.leading, 12)
-                    .padding(.trailing, 8)
+                    .padding(.horizontal, 6)
                     .padding(.top, 2)
-                // Stays put across Home/server switches, so the column below never shifts it.
-                SidebarFinderField()
-                    .padding(.horizontal, 8)
-                    .padding(.top, 6)
-                    .padding(.bottom, 2)
+                    .padding(.bottom, 4)
                 switch model.scope {
                 case .home: DirectMessageList()
                 case .guild(let id): ChannelList(guildID: id)
@@ -31,43 +26,6 @@ struct SidebarView: View {
         .overlay { RailTooltipOverlay(tooltip: tooltip) }
         .environment(tooltip)
         .surface(.sidebar)
-    }
-}
-
-/// "Find or start a conversation": opens the quick switcher (⌘K). A button styled as a glass
-/// search capsule rather than a live text field, so focusing it can never shift the sidebar;
-/// typing happens in the switcher.
-struct SidebarFinderField: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        Button {
-            model.isQuickSwitcherPresented = true
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass")
-                    .font(.callout.weight(.medium))
-                Text(LocalizedString.string("sidebar.finder.placeholder"))
-                    .font(.callout)
-                    .lineLimit(1)
-                    .layoutPriority(1)
-                Spacer(minLength: 4)
-                // The shortcut hint yields first when the column is narrow.
-                ViewThatFits(in: .horizontal) {
-                    Text("⌘K").font(.subheadline.weight(.medium)).foregroundStyle(.tertiary).fixedSize()
-                    Color.clear.frame(width: 0)
-                }
-            }
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 12)
-            .frame(height: 30)
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .capsule)
-        .help(LocalizedString.string("sidebar.finder.help"))
-        .accessibilityLabel(LocalizedString.string("sidebar.finder.placeholder"))
-        .accessibilityHint(LocalizedString.string("sidebar.finder.hint"))
     }
 }
 
@@ -524,18 +482,16 @@ struct UserPanel: View {
                 }
             }
             Spacer(minLength: 0)
-            HStack(spacing: 0) {
-                if model.voice.isActive {
-                    PanelButton(symbol: model.micMuted ? "mic.slash.fill" : "mic.fill", active: model.micMuted,
-                                help: LocalizedString.string(model.micMuted ? "sidebar.panel.unmute" : "sidebar.panel.mute")) { model.voice.setControls(muted: !model.micMuted, deafened: model.deafened) }
-                    PanelButton(symbol: model.deafened ? "headphones.slash" : "headphones", active: model.deafened,
-                                help: LocalizedString.string(model.deafened ? "sidebar.panel.undeafen" : "sidebar.panel.deafen")) { model.voice.setControls(muted: model.micMuted, deafened: !model.deafened) }
-                }
+            HStack(spacing: 1) {
+                PanelButton(symbol: model.micMuted ? "mic.slash.fill" : "mic.fill", active: model.micMuted,
+                            help: LocalizedString.string(model.micMuted ? "sidebar.panel.unmute" : "sidebar.panel.mute")) { model.voice.setControls(muted: !model.micMuted, deafened: model.deafened) }.disabled(!model.voice.isActive)
+                PanelButton(symbol: model.deafened ? "headphones.slash" : "headphones", active: model.deafened,
+                            help: LocalizedString.string(model.deafened ? "sidebar.panel.undeafen" : "sidebar.panel.deafen")) { model.voice.setControls(muted: model.micMuted, deafened: !model.deafened) }.disabled(!model.voice.isActive)
                 PanelButton(symbol: "gearshape.fill", active: false, help: LocalizedString.string("sidebar.panel.settings")) { openSettings() }
             }
         }
         .padding(.leading, 8)
-        .padding(.trailing, 4)
+        .padding(.trailing, 6)
         // Same single-line height as the chat composer (LayoutMetrics.bottomBarHeight).
         .frame(height: LayoutMetrics.bottomBarHeight)
         .background(Capsule(style: .continuous).fill(.primary.opacity(0.07)))
@@ -600,9 +556,9 @@ private struct PanelButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.body.weight(.medium))
+                .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(active ? Color.red : Color.primary.opacity(0.8))
-                .frame(width: LayoutMetrics.control, height: LayoutMetrics.control)
+                .frame(width: 26, height: 26)
                 .background(Circle().fill(.primary.opacity(hovering ? 0.1 : 0)))
                 .contentTransition(.symbolEffect(.replace))
         }

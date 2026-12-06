@@ -43,6 +43,9 @@ public struct RootView: View {
                 ChatView()
             }
             .padding(.trailing, panelReserve)
+            // One continuous reading surface under both chat and the reserved panel slot,
+            // so sliding the trailing panel out never exposes raw behind-window wallpaper.
+            .surface(.content)
             .overlay(alignment: .trailing) {
                 if panelShown { trailingPanel.transition(.move(edge: .trailing)) }
             }
@@ -81,16 +84,22 @@ public struct RootView: View {
                                     .id(channel)
                             }
                         }
-                    Button(LocalizedString.string("chat.inbox.title"), systemImage: "tray") { showingInbox = true }
-                        .help(model.inbox.unreadCount > 0 ? LocalizedString.string("root.inboxUnread", model.inbox.unreadCount) : LocalizedString.string("chat.inbox.title"))
-                        .overlay(alignment: .topTrailing) {
-                            if model.inbox.unreadCount > 0 {
-                                MentionBadge(count: model.inbox.unreadCount)
-                                    .offset(x: 2, y: -1)
-                                    .allowsHitTesting(false)
+                    Button {
+                        showingInbox = true
+                    } label: {
+                        Image(systemName: "tray")
+                            .overlay(alignment: .topTrailing) {
+                                if model.inbox.unreadCount > 0 {
+                                    MentionBadge(count: model.inbox.unreadCount)
+                                        .scaleEffect(0.85, anchor: .topTrailing)
+                                        .offset(x: 6, y: -5)
+                                        .allowsHitTesting(false)
+                                }
                             }
-                        }
-                        .popover(isPresented: $showingInbox, arrowEdge: .bottom) { MentionInboxView() }
+                            .accessibilityLabel(LocalizedString.string("chat.inbox.title"))
+                    }
+                    .help(model.inbox.unreadCount > 0 ? LocalizedString.string("root.inboxUnread", model.inbox.unreadCount) : LocalizedString.string("chat.inbox.title"))
+                    .popover(isPresented: $showingInbox, arrowEdge: .bottom) { MentionInboxView() }
                 }
                 ToolbarSpacer(.fixed, placement: .primaryAction)
                 ToolbarItemGroup(placement: .primaryAction) {
@@ -260,7 +269,7 @@ public struct RootView: View {
             withTransaction(instant) { panelReserve = panelWidth }
             withAnimation(panelSlide) { panelShown = true }
         } else {
-            withAnimation(panelSlide, completionCriteria: .removed) { panelShown = false } completion: {
+            withAnimation(panelSlide, completionCriteria: .logicallyComplete) { panelShown = false } completion: {
                 guard !wantsPanel else { return }
                 withTransaction(instant) { panelReserve = 0 }
             }

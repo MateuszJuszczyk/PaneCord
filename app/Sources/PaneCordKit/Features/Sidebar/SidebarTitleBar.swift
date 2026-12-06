@@ -6,19 +6,26 @@ import SwiftUI
 /// the traffic lights, the sidebar toggle and full screen never overlap it.
 struct SidebarHeader: View {
     @Environment(AppModel.self) private var model
+    @State private var finderHover = false
 
     var body: some View {
-        HStack(spacing: 8) {
-            Text(title)
-                .font(.system(size: 13.5, weight: .bold))
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .contentTransition(.opacity)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .animation(.easeInOut(duration: 0.18), value: title)
-                .help(title)
-                .accessibilityAddTraits(.isHeader)
-            SidebarMoreMenu()
+        HStack(spacing: 4) {
+            SidebarMoreMenu(title: title)
+            Button {
+                model.isQuickSwitcherPresented = true
+            } label: {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(finderHover ? .primary : .secondary)
+                    .frame(width: 26, height: 26)
+                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(.primary.opacity(finderHover ? 0.08 : 0)))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { finderHover = $0 }
+            .help(LocalizedString.string("sidebar.finder.help"))
+            .accessibilityLabel(LocalizedString.string("sidebar.finder.placeholder"))
+            .accessibilityHint(LocalizedString.string("sidebar.finder.hint"))
         }
     }
 
@@ -32,6 +39,7 @@ struct SidebarHeader: View {
 
 /// Server actions (or DM actions at Home). Actions the core cannot perform yet are disabled.
 private struct SidebarMoreMenu: View {
+    var title: String
     @Environment(AppModel.self) private var model
     @State private var hovering = false
     @State private var confirmingLeave = false
@@ -189,25 +197,30 @@ private struct SidebarMoreMenu: View {
                 }
             }
         } label: {
-            HStack(spacing: 3) {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 13, weight: .semibold))
+            HStack(spacing: 5) {
+                Text(title)
+                    .font(.system(size: 13.5, weight: .bold))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .contentTransition(.opacity)
+                    .animation(.easeInOut(duration: 0.18), value: title)
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 8, weight: .bold))
+                    .font(.system(size: 9, weight: .bold))
                     .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
             }
-            .foregroundStyle(.primary.opacity(hovering ? 1 : 0.8))
-            .padding(.horizontal, 11)
-            .frame(height: LayoutMetrics.sidebarHeaderControl)
-            .contentShape(Capsule())
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 6)
+            .frame(height: 26)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(.primary.opacity(hovering ? 0.08 : 0)))
+            .contentShape(Rectangle())
+            .accessibilityAddTraits(.isHeader)
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
-        .fixedSize()
-        .glassEffect(.regular.interactive(), in: .capsule)
         .onHover { hovering = $0 }
-        .help(LocalizedString.string(model.scope == .home ? "sidebar.title.dmOptions" : "sidebar.title.serverOptions"))
+        .help(title)
         .accessibilityLabel(LocalizedString.string(model.scope == .home ? "sidebar.title.dmOptions" : "sidebar.title.serverOptions"))
         .confirmationDialog(LocalizedString.string("sidebar.title.leaveServerTitle"), isPresented: $confirmingLeave, titleVisibility: .visible) {
             if case .guild(let id) = model.scope {

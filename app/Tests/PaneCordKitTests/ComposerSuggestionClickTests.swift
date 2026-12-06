@@ -45,8 +45,11 @@ extension MessageListTests {
         // `hitTest` takes a point in the receiver's superview, which for the content view is window space.
         let frameView = try #require(host.superview)
         func hit(_ point: NSPoint) -> NSView? { frameView.hitTest(frameView.convert(point, from: nil)) }
-        // The bottom strip of the message list: the suggestions open over it.
-        let band = stride(from: tableFrame.minY + 2, through: tableFrame.minY + 40, by: 4).map { NSPoint(x: tableFrame.minX + 60, y: $0) }
+        // The strip of the message list right above the floating composer's bottom inset:
+        // suggestions open over it (above the composer + typing indicator).
+        let fieldFrame = field.convert(field.bounds, to: nil)
+        let aboveComposer = max(tableFrame.minY + 2, fieldFrame.maxY + 56)
+        let band = stride(from: aboveComposer, through: aboveComposer + 56, by: 4).map { NSPoint(x: tableFrame.minX + 60, y: $0) }
         #expect(band.allSatisfy { hitsTable(hit($0)) })
 
         window.makeFirstResponder(field)

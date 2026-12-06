@@ -46,13 +46,24 @@ struct MemberListView: View {
                     }
                     .buttonStyle(.plain)
                 } else {
-                    Spacer(minLength: 0)
+                    if model.memberPresentation?.isPartial == true && results == nil {
+                        Text(model.memberPresentation?.isLoading == true
+                             ? LocalizedString.string("members.list.loadingFullDirectory")
+                             : LocalizedString.string("members.list.partialDirectory"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    Spacer(minLength: 4)
                     Button {
                         withAnimation(.smooth(duration: 0.18)) { isSearching = true }
                     } label: {
                         Image(systemName: "magnifyingglass")
                             .font(.callout)
                             .foregroundStyle(.secondary)
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .help(LocalizedString.string("members.list.searchPlaceholder"))
@@ -64,6 +75,9 @@ struct MemberListView: View {
                         if !selecting { selection = []; bulkResult = nil; moderationResult = nil }
                     } label: {
                         Image(systemName: selecting ? "checkmark.circle.fill" : "checkmark.circle")
+                            .font(.callout)
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(selecting ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
@@ -71,9 +85,9 @@ struct MemberListView: View {
                     .accessibilityLabel(LocalizedString.string(selecting ? "members.list.endSelection" : "members.list.startSelection"))
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.top, 8)
-            .padding(.bottom, isSearching || !query.isEmpty ? 6 : 2)
+            .padding(.horizontal, 10)
+            .padding(.top, 6)
+            .padding(.bottom, 2)
             if selecting { bulkBar }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 1, pinnedViews: []) {
@@ -84,26 +98,20 @@ struct MemberListView: View {
                         HStack { ProgressView().controlSize(.small); Text(LocalizedString.string("members.list.loading")).font(.caption) }
                             .padding(10)
                     }
-                    if model.memberPresentation?.isPartial == true && results == nil {
-                        Text(model.memberPresentation?.isLoading == true
-                             ? LocalizedString.string("members.list.loadingFullDirectory")
-                             : LocalizedString.string("members.list.partialDirectory"))
-                            .font(.caption).foregroundStyle(.secondary).padding(10)
-                    }
                     if sections.isEmpty && model.memberPresentation?.isLoading == false && model.memberLoadError == nil {
                         Text(results == nil
                              ? LocalizedString.string("members.list.empty")
                              : LocalizedString.string("members.list.noMatches"))
                             .font(.caption).foregroundStyle(.secondary).padding(10)
                     }
-                    ForEach(sections, id: \.title) { section in
+                    ForEach(Array(sections.enumerated()), id: \.element.title) { index, section in
                         Text(LocalizedString.string("members.list.sectionHeader",
                                                     section.title.uppercased(), section.members.count))
                             .font(.caption.weight(.semibold))
                             .tracking(0.4)
                             .foregroundStyle(section.color.map { Color.roleColor($0, for: colorScheme).opacity(0.9) } ?? .secondary)
                             .padding(.horizontal, 10)
-                            .padding(.top, 14)
+                            .padding(.top, index == 0 ? 6 : 14)
                             .padding(.bottom, 4)
                         ForEach(section.members) { member in
                             MemberRow(member: member, offline: section.isOffline,
