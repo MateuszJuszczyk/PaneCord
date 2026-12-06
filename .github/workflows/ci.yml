@@ -1,14 +1,19 @@
 name: CI
 
+# Manual only: macOS runners bill 10x and the account's Actions minutes ran out.
+# CI runs locally before every push with scripts/ci-local.sh.
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   core:
     # Use the latest macOS runner until macos-26 is available.
     runs-on: macos-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - run: brew install opus pkg-config
@@ -33,6 +38,7 @@ jobs:
 
   app:
     runs-on: macos-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - run: brew install opus pkg-config

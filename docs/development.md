@@ -82,6 +82,9 @@ build/PaneCord.app/Contents/MacOS/PaneCord -PaneCordMock YES -PaneCordAppearance
 
 ## Tests and checks
 
+`./scripts/ci-local.sh` runs everything below in CI order, with timeouts, and is the
+check to run before every push. GitHub Actions runs only when started by hand.
+
 ### Rust (same as CI)
 
 ```sh

@@ -65,6 +65,19 @@ You can also pass `-PaneCordMock YES` to the app binary or run `PANECORD_MOCK=1 
 
 ## Running tests
 
+CI runs locally, not on GitHub Actions (the workflow is manual-only because macOS runner
+minutes are billed 10x). Before every push, run the same checks CI ran:
+
+```sh
+./scripts/ci-local.sh
+```
+
+It runs the Rust checks, builds the core and bindings, then builds and tests both Swift
+packages, killing the app test step if it runs past 15 minutes (`APP_TEST_TIMEOUT` overrides).
+Put its result (pass/fail and time) in the PR description.
+
+To run pieces by hand:
+
 Build the Rust core and generated Swift bindings once before running Swift tests:
 
 ```sh

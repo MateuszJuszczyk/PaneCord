@@ -44,13 +44,11 @@ extension MessageListTests {
         }
         try await pump(until: { allViews(host).contains { ($0 as? NSTextField)?.placeholderString?.hasPrefix("Message") == true } })
         let field = try #require(allViews(host).compactMap { $0 as? NSTextField }.first { $0.placeholderString?.hasPrefix("Message") == true })
-        // Focus it the way a person does, so SwiftUI's focus state (which routes Return) follows.
-        let center = field.convert(NSPoint(x: field.bounds.midX, y: field.bounds.midY), to: nil)
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            window.sendEvent(NSEvent.mouseEvent(with: type, location: center, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
-        }
+        // Opening a channel focuses the composer on its own, so no synthesized click: a
+        // text field's mouse-down runs AppKit's tracking loop, which on CI (no physical mouse)
+        // never sees the button go up and hangs the whole main actor.
         try await pump(until: { (window.firstResponder as? NSText)?.delegate as? NSTextField === field })
+        #expect((window.firstResponder as? NSText)?.delegate as? NSTextField === field)
         for (character, code) in [("h", UInt16(4)), ("i", UInt16(34))] { key(character, code) }
         try await pump(until: { model.draft(for: channel) == "hi" })
         #expect(model.draft(for: channel) == "hi")
