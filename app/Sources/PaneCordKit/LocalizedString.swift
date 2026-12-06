@@ -65,8 +65,8 @@ public enum LocalizedString {
         return supportedLanguages.contains(where: { $0.code == stored }) ? stored : defaultLanguage
     }
 
-    /// The last table built, and the language it was built for. A language switch drops it.
-    nonisolated(unsafe) private static var cached: (language: String?, table: [String: String])?
+    /// Cached catalog tables by language key, always read and written under `lock`.
+    nonisolated(unsafe) private static var tables: [String?: [String: String]] = [:]
     private static let lock = NSLock()
 
     /// Read once per language. `NSLocalizedString` searches the bundle's preferred
@@ -74,7 +74,7 @@ public enum LocalizedString {
     /// table is loaded by path instead. `NSDictionary(contentsOf:)` stops at the first entry
     /// it cannot read, so the parser is the same one the tests use.
     private static func table(for language: String?) -> [String: String] {
-        if let cached, cached.language == language { return cached.table }
+        if let hit = lock.withLock({ tables[language] }) { return hit }
         let bundle = language.map { Self.catalog(for: [$0]) } ?? resolvedCatalog
         let table: [String: String] = {
             guard let url = bundle.resourceURL?.appendingPathComponent("Localizable.strings"),
@@ -83,7 +83,7 @@ public enum LocalizedString {
                   let entries = parsed as? [String: String] else { return [:] }
             return entries
         }()
-        lock.withLock { cached = (language, table) }
+        lock.withLock { tables[language] = table }
         return table
     }
 

@@ -993,6 +993,9 @@ pub struct UserProfileView {
     /// The profile frame SKU this profile has equipped, if any. Its artwork is fetched
     /// separately, from the same catalog route as the effect.
     pub profile_frame_sku: Option<u64>,
+    /// Nitro profile theme: primary (top) and accent (bottom) card colours as 0xRRGGBB.
+    /// Empty when the user has no theme.
+    pub theme_colors: Vec<u64>,
 }
 fn project_invite(value: pc_http::InviteInfo) -> InvitePreview {
     InvitePreview {
@@ -1073,6 +1076,11 @@ fn project_profile(
         bio: details.bio,
         pronouns: guild_details.pronouns.filter(|s| !s.trim().is_empty()).or(details.pronouns),
         accent_color: guild_details.accent_color.or(details.accent_color),
+        theme_colors: guild_details
+            .theme_colors
+            .filter(|colors| colors.len() >= 2)
+            .or_else(|| details.theme_colors.filter(|colors| colors.len() >= 2))
+            .unwrap_or_default(),
         banner_url: server_banner.or_else(|| details
             .banner
             .as_deref()
@@ -8373,6 +8381,24 @@ mod tests {
         );
         assert_eq!(server.guild_bio.as_deref(), Some("server"));
         assert_eq!(server.pronouns.as_deref(), Some("server pronouns"));
+    }
+
+    #[test]
+    fn profile_theme_colors_prefer_the_server_theme_and_need_both_colors() {
+        let wire: pc_http::UserProfileResponse = serde_json::from_value(serde_json::json!({
+            "user":{"id":"2","username":"two"},
+            "user_profile":{"theme_colors":[1, 2]},
+            "guild_member_profile":{"guild_id":"5","theme_colors":[3, 4]}
+        }))
+        .unwrap();
+        assert_eq!(project_profile(wire.clone(), None).theme_colors, vec![1, 2]);
+        assert_eq!(project_profile(wire, Some(5)).theme_colors, vec![3, 4]);
+        let partial: pc_http::UserProfileResponse = serde_json::from_value(serde_json::json!({
+            "user":{"id":"2","username":"two"},
+            "user_profile":{"theme_colors":[1]}
+        }))
+        .unwrap();
+        assert!(project_profile(partial, None).theme_colors.is_empty());
     }
 
     #[test]

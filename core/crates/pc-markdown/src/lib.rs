@@ -172,13 +172,15 @@ pub fn parse(input: &str) -> Document {
 fn parse_blocks(lines: &[&str], depth: usize) -> Vec<Block> {
     let mut out = Vec::new();
     let mut i = 0;
+    let mut no_closing_fence = false;
     while i < lines.len() {
         let line = lines[i];
         if line.trim().is_empty() {
             i += 1;
             continue;
         }
-        if let Some((block, next)) = try_fence(lines, i) {
+        if !no_closing_fence && let Some((block, next)) = try_fence(lines, i, &mut no_closing_fence)
+        {
             out.push(block);
             i = next;
             continue;
@@ -228,7 +230,10 @@ fn parse_blocks(lines: &[&str], depth: usize) -> Vec<Block> {
         }
         let start = i;
         i += 1;
-        while i < lines.len() && !lines[i].trim().is_empty() && !starts_block(lines, i, depth) {
+        while i < lines.len()
+            && !lines[i].trim().is_empty()
+            && !starts_block(lines, i, depth, &mut no_closing_fence)
+        {
             i += 1;
         }
         let text = lines[start..i].join("\n");
@@ -237,13 +242,13 @@ fn parse_blocks(lines: &[&str], depth: usize) -> Vec<Block> {
     out
 }
 
-fn starts_block(lines: &[&str], i: usize, depth: usize) -> bool {
+fn starts_block(lines: &[&str], i: usize, depth: usize, no_closing_fence: &mut bool) -> bool {
     let l = lines[i];
     heading(l).is_some()
         || is_rule(l)
         || list_marker(l).is_some()
         || (depth < MAX_BLOCK_DEPTH && (quote_line(l).is_some() || multi_quote(l).is_some()))
-        || try_fence(lines, i).is_some()
+        || (!*no_closing_fence && has_closing_fence(lines, i, no_closing_fence))
 }
 
 fn heading(line: &str) -> Option<(u8, &str)> {
@@ -295,7 +300,24 @@ fn list_marker(line: &str) -> Option<(ListKind, &str)> {
     None
 }
 
-fn try_fence(lines: &[&str], i: usize) -> Option<(Block, usize)> {
+fn has_closing_fence(lines: &[&str], i: usize, no_closing_fence: &mut bool) -> bool {
+    let Some(rest) = lines[i].trim_start().strip_prefix("```") else {
+        return false;
+    };
+    if rest.contains("```") {
+        return false;
+    }
+    if lines[i + 1..]
+        .iter()
+        .any(|line| line.trim_end().ends_with("```"))
+    {
+        return true;
+    }
+    *no_closing_fence = true;
+    false
+}
+
+fn try_fence(lines: &[&str], i: usize, no_closing_fence: &mut bool) -> Option<(Block, usize)> {
     let rest = lines[i].trim_start().strip_prefix("```")?;
     if rest.contains("```") {
         return None; // single-line ```code``` is an inline code span
@@ -329,6 +351,7 @@ fn try_fence(lines: &[&str], i: usize) -> Option<(Block, usize)> {
         }
         code.push(line);
     }
+    *no_closing_fence = true;
     None
 }
 
@@ -565,15 +588,26 @@ impl InlineParser<'_> {
         let mut end = rest
             .find(|c: char| c.is_whitespace() || c == '<')
             .unwrap_or(rest.len());
-        loop {
-            let u = &rest[..end];
-            let trailing_punct = u.ends_with(['.', ',', ':', ';', '!', '?', '"', '\'']);
-            let unbalanced_paren =
-                u.ends_with(')') && u.matches(')').count() > u.matches('(').count();
-            if !(trailing_punct || unbalanced_paren) {
+        let mut open_parens = 0usize;
+        let mut close_parens = 0usize;
+        for &byte in &rest.as_bytes()[..end] {
+            if byte == b'(' {
+                open_parens += 1;
+            } else if byte == b')' {
+                close_parens += 1;
+            }
+        }
+        let bytes = rest.as_bytes();
+        while end > 0 {
+            let last = bytes[end - 1];
+            if matches!(last, b'.' | b',' | b':' | b';' | b'!' | b'?' | b'"' | b'\'') {
+                end -= 1;
+            } else if last == b')' && close_parens > open_parens {
+                close_parens -= 1;
+                end -= 1;
+            } else {
                 break;
             }
-            end -= 1;
         }
         let url = &rest[..end];
         if !is_http(url) {

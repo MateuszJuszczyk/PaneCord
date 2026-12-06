@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Runs the same checks as .github/workflows/ci.yml on this Mac. Run it before every push;
+# GitHub Actions is manual-only (macOS runner minutes are billed 10x).
+# Usage: scripts/ci-local.sh            (APP_TEST_TIMEOUT=seconds overrides the 900 s app test limit)
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+swiftw="$root/scripts/swiftw"
+start=$SECONDS
+
+step() { printf '\n==> %s\n' "$*"; }
+
+# Runs a command in its own process group and kills the whole group after a limit, so a hung
+# test (and the helpers swift test spawns) can't wedge the run.
+with_timeout() {
+  local limit=$1; shift
+  set -m
+  "$@" &
+  local pid=$!
+  set +m
+  ( sleep "$limit"; echo "!! timed out after ${limit}s: $*" >&2; kill -TERM -"$pid" 2>/dev/null; sleep 5; kill -KILL -"$pid" 2>/dev/null ) &
+  local watchdog=$!
+  local status=0
+  wait "$pid" || status=$?
+  kill "$watchdog" 2>/dev/null || true
+  wait "$watchdog" 2>/dev/null || true
+  return "$status"
+}
+
+step "core: cargo fmt --check"
+(cd "$root/core" && cargo fmt --check)
+step "core: cargo clippy"
+(cd "$root/core" && cargo clippy --all-targets --all-features -- -D warnings)
+step "core: cargo test"
+(cd "$root/core" && with_timeout 900 cargo test --all-features)
+
+step "swift toolchain"
+"$swiftw" --version
+step "build-core.sh"
+"$root/scripts/build-core.sh"
+step "PaneCordCore: build + test"
+(cd "$root/app/PaneCordCore" && "$swiftw" build && with_timeout 600 "$swiftw" test)
+
+step "app: build"
+"$swiftw" build --package-path "$root/app"
+step "app: test"
+with_timeout "${APP_TEST_TIMEOUT:-900}" "$swiftw" test --package-path "$root/app"
+
+printf '\nci-local: PASS in %ss\n' "$((SECONDS - start))"

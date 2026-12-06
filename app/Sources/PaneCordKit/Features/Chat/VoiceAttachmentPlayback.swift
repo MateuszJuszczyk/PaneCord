@@ -35,8 +35,17 @@ final class VoiceAttachmentPlayback {
     @ObservationIgnored private var playbackNotifications: AnyCancellable?
     @ObservationIgnored private lazy var ownership = makeOwnership()
 
+    @ObservationIgnored private var accountEnded: AnyCancellable?
+
     init(pipeline: MediaPipeline = .shared) {
         self.pipeline = pipeline
+        accountEnded = NotificationCenter.default.publisher(for: MediaPipeline.accountDidEnd, object: pipeline)
+            .sink { @Sendable [weak self] _ in
+                Task { @MainActor in
+                    guard let self, self.owner != nil, !self.pipeline.isCurrent(self.owner) else { return }
+                    self.stop()
+                }
+            }
     }
 
     isolated deinit { detachPlayer() }

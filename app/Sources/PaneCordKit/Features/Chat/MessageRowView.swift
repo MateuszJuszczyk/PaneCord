@@ -76,6 +76,10 @@ final class RowActions {
     var note: ((Snowflake) -> String?)?
     /// Saves one author's note. Nil hides the note editor in the profile card.
     var saveNote: ((Snowflake, String) async -> Bool)?
+    /// Opens a DM with the user and sends text there (the profile card's message field).
+    var messageUser: ((Snowflake, String) async -> Bool)?
+    /// Pointer entered or left a sent message's row; the list floats its action bar.
+    var hover: ((Message, Bool) -> Void)?
     /// One author's badge catalog. Nil hides the badge row in the profile card.
     var loadBadges: ((Snowflake) async -> [UserBadge])?
     /// One author's profile effect artwork. Nil hides the effect in the profile card.
@@ -249,12 +253,13 @@ private struct MessageRow: View {
     var actions: RowActions?
     var components: MessageComponents
     var selectOptions: MessageSelectOptions = .none
+    @Environment(\.colorScheme) private var colorScheme
     @State private var mentionedUser: MentionProfileTarget?
     @State private var hovering = false
 
     private var metrics: DensityMetrics { DensityMetrics(context.density) }
     private var nameColor: Color {
-        context.roleColors[message.author.id].map { Color(rgb: $0) } ?? .primary
+        context.roleColors[message.author.id].map { Color.roleColor($0, for: colorScheme) } ?? .primary
     }
 
     var body: some View {
@@ -274,7 +279,7 @@ private struct MessageRow: View {
                         })
                         .popover(item: $mentionedUser) { target in
                             if let actions {
-                                MentionProfilePopover(id: target.id, actions: actions, developerMode: context.developerMode)
+                                MentionProfilePopover(id: target.id, actions: actions, developerMode: context.developerMode, canMessage: target.id != context.meID)
                             }
                         }
                 }
@@ -294,7 +299,11 @@ private struct MessageRow: View {
             }
         }
         .padding(.top, groupStart ? metrics.groupSpacing / 2 : 0)
-        .onHover { hovering = $0 }
+        .onHover { inside in
+            hovering = inside
+            // The action bar floats above the whole list (rows clip their own content).
+            if message.delivery == .sent { actions?.hover?(message, inside) }
+        }
         .contextMenu {
             if message.delivery == .sent {
                 if let account = context.meID, let favorite = FavoriteGIF(messageContent: message.content, embeds: message.embeds) {
@@ -376,7 +385,9 @@ private struct MessageRow: View {
                               note: actions?.note?(message.author.id),
                               saveNote: actions?.saveNote.map { save in { await save(message.author.id, $0) } },
                               loadBadges: actions?.loadBadges.map { load in { await load(message.author.id) } },
-                              loadProfileEffect: actions?.loadProfileEffect)
+                              loadProfileEffect: actions?.loadProfileEffect,
+                              sendMessage: message.author.id == context.meID ? nil
+                                : actions?.messageUser.map { send in { await send(message.author.id, $0) } })
         } else {
             Text(message.timestamp.formatted(date: .omitted, time: .shortened))
                 .font(.system(size: 10, weight: .medium))
@@ -436,6 +447,7 @@ private struct ReplyLine: View {
     var reply: ReplyPreview
     var context: RowContext
     var avatar: CGFloat
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         HStack(spacing: 6) {
@@ -450,7 +462,7 @@ private struct ReplyLine: View {
                 AvatarView(user: reply.author, size: 16)
                 Text("@" + (context.displayNames[reply.author.id] ?? reply.author.displayName))
                     .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(context.roleColors[reply.author.id].map { Color(rgb: $0) } ?? .primary)
+                    .foregroundStyle(context.roleColors[reply.author.id].map { Color.roleColor($0, for: colorScheme) } ?? .primary)
                     .lineLimit(1)
                     .fixedSize()
                 if reply.excerpt.isEmpty && reply.hasMedia {
@@ -639,7 +651,7 @@ private struct SystemMessageRow: View {
                     return .discarded
                 })
                 .popover(item: $member) { target in
-                    if let actions { MentionProfilePopover(id: target.id, actions: actions, developerMode: context.developerMode) }
+                    if let actions { MentionProfilePopover(id: target.id, actions: actions, developerMode: context.developerMode, canMessage: target.id != context.meID) }
                 }
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -685,5 +697,67 @@ private struct PollMessageView: View {
     }
     var body: some View {
         PollView(poll: poll, canEnd: message.author.id == meID, vote: vote, end: end)
+    }
+}
+
+
+/// Discord's hover toolbar: the common message actions one click away. Each button mirrors a
+/// context-menu item and appears only when that action is available for the message.
+struct MessageHoverBar: View {
+    var message: Message
+    var context: RowContext
+    var actions: RowActions
+
+    var body: some View {
+        HStack(spacing: 2) {
+            if context.developerMode {
+                item("chat.row.copyMessageID", "number") { copy(String(message.id)) }
+            }
+            if let url = message.permalink(in: context.scope) {
+                item("chat.row.copyMessageLink", "link") { copy(url.absoluteString) }
+            }
+            if let createThread = actions.createThread, actions.canCreateThread(message) {
+                item("chat.row.createThread", "number.square") { createThread(message) }
+            }
+            if let pin = actions.pin, actions.canPin(message) {
+                item(message.pinned ? "chat.row.unpin" : "chat.row.pin", message.pinned ? "pin.slash" : "pin") {
+                    pin(message, !message.pinned)
+                }
+            }
+            if let choose = actions.chooseReaction {
+                item("chat.row.addReaction", "face.smiling") { choose(message) }
+            }
+            item("chat.row.reply", "arrowshape.turn.up.left") { actions.reply(message) }
+            if let forward = actions.forward, actions.canForward(message) {
+                item("chat.row.forward", "arrowshape.turn.up.right") { forward(message) }
+            }
+            if message.author.id == context.meID, message.isEditable(by: context.meID) {
+                item("chat.row.edit", "pencil") { actions.edit(message) }
+            }
+            if message.author.id == context.meID || actions.canModerate(message) {
+                item("chat.common.deleteMessage", "trash", role: .destructive) { actions.delete(message) }
+            }
+        }
+        .padding(2)
+        .glassEffect(.regular, in: .capsule)
+    }
+
+    private func item(_ key: String, _ symbol: String, role: ButtonRole? = nil, action: @escaping () -> Void) -> some View {
+        let title = LocalizedString.string(key)
+        return Button(role: role, action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .medium))
+                .frame(width: 26, height: 20)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.borderless)
+        .foregroundStyle(role == .destructive ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+        .help(title)
+        .accessibilityLabel(title)
+    }
+
+    private func copy(_ string: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(string, forType: .string)
     }
 }

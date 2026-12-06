@@ -65,6 +65,19 @@ You can also pass `-PaneCordMock YES` to the app binary or run `PANECORD_MOCK=1 
 
 ## Running tests
 
+CI runs locally, not on GitHub Actions (the workflow is manual-only because macOS runner
+minutes are billed 10x). Before every push, run the same checks CI ran:
+
+```sh
+./scripts/ci-local.sh
+```
+
+It runs the Rust checks, builds the core and bindings, then builds and tests both Swift
+packages, killing the app test step if it runs past 15 minutes (`APP_TEST_TIMEOUT` overrides).
+Put its result (pass/fail and time) in the PR description.
+
+To run pieces by hand:
+
 Build the Rust core and generated Swift bindings once before running Swift tests:
 
 ```sh
@@ -136,3 +149,5 @@ PaneCord is an unofficial third-party client and is not affiliated with, endorse
 ## License
 
 PaneCord is licensed under the [GNU General Public License v3.0](LICENSE). Third-party voice library notices are in [`THIRD_PARTY_VOICE_NOTICES.txt`](THIRD_PARTY_VOICE_NOTICES.txt).
+
+Emoji artwork is [Twemoji](https://github.com/jdecked/twemoji) by Twitter, Inc. and other contributors, licensed under [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/). `scripts/build-twemoji-pack.py` builds `Twemoji.pack` from it.

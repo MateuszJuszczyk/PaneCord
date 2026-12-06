@@ -245,6 +245,19 @@ private struct AppearancePane: View {
                     ForEach(BackgroundStyle.allCases) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
+                if model.appearance.background == .system {
+                    LabeledContent(LocalizedString.string("settings.appearance.transparency")) {
+                        Slider(value: $model.appearance.transparency, in: 0...1) {
+                            Text(LocalizedString.string("settings.appearance.transparency"))
+                        } minimumValueLabel: {
+                            Image(systemName: "circle.fill").accessibilityLabel(LocalizedString.string("settings.appearance.transparencyLess"))
+                        } maximumValueLabel: {
+                            Image(systemName: "circle.dotted").accessibilityLabel(LocalizedString.string("settings.appearance.transparencyMore"))
+                        }
+                        .labelsHidden()
+                        .frame(maxWidth: 220)
+                    }
+                }
                 Text(LocalizedString.string("settings.appearance.contrastNote"))
                     .font(.caption).foregroundStyle(.secondary)
             }

@@ -235,7 +235,7 @@ struct ReactionsRow: View {
                         RemoteImage(request: MediaRequest(url: url, maxPixel: 96, animated: custom.animated), fill: false, placeholder: .clear)
                             .frame(width: 18, height: 18)
                     } else {
-                        Text(reaction.emoji).font(.system(size: 14))
+                        EmojiGlyph(emoji: reaction.emoji, size: 18)
                     }
                     if isPending(reaction) { ProgressView().controlSize(.mini).frame(width: 14, height: 14) }
                     Text("\(reaction.count)").font(.system(size: 12, weight: .semibold)).monospacedDigit()

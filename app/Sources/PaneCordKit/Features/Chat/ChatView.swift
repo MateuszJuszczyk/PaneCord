@@ -12,6 +12,7 @@ struct ChatView: View {
     @State private var creatingThread: Message?
     @State private var forwarding: Message?
     @State private var reactingTo: Message?
+    @State private var composerInset: CGFloat = 84
 
     var body: some View {
         Group {
@@ -24,9 +25,9 @@ struct ChatView: View {
                 ForumView(parent: forum, service: model.service).id(forum.id)
             } else if let channelID = model.selectedChannelID {
                 let timeline = model.timeline(for: channelID)
-                VStack(spacing: 0) {
+                ZStack(alignment: .bottom) {
                     MessageListView(channelID: channelID, items: timeline.items, revision: timeline.revision, change: timeline.lastChange,
-                                    context: rowContext, topInset: 0, bottomInset: 0, actions: actions, focus: timeline.focus,
+                                    context: rowContext, topInset: 0, bottomInset: composerInset, actions: actions, focus: timeline.focus,
                                     lastReadID: model.lastReadID(for: channelID),
                                     hasUnread: model.selectedChannel?.hasUnread ?? model.selectedPrivateChannel?.hasUnread ?? false,
                                     selectOptions: model.selectOptions(guild: model.selectedChannel?.guildID),
@@ -39,16 +40,16 @@ struct ChatView: View {
                             ProgressView().controlSize(.small).padding(8)
                         }
                     }
-                    .frame(maxHeight: .infinity)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .overlay(alignment: .bottomLeading) {
                         if let channel = model.selectedChannel,
                            channel.kind == .text || channel.kind == .announcement,
                            timeline.isLoaded, !timeline.hasMoreOlder, timeline.items.isEmpty,
                            timeline.contextTarget == nil, timeline.lastError == nil {
                             EmptyChannelIntro(channel: channel)
+                                .padding(.bottom, composerInset)
                         }
                     }
-                    .clipped()
 
                     VStack(alignment: .leading, spacing: 4) {
                         if model.isMessageRequest(channelID) {
@@ -62,8 +63,12 @@ struct ChatView: View {
                         }
                     }
                     .padding(.horizontal, LayoutMetrics.columnInset)
-                    .padding(.top, 8)
                     .padding(.bottom, LayoutMetrics.bottomBarInset)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                        // Keep the newest message comfortably clear of the floating composer pill.
+                        let target = max(64, height + 6)
+                        if abs(composerInset - target) > 0.5 { composerInset = target }
+                    }
                 }
                 .alert(LocalizedString.string("chat.favoriteGIF.saveFailed"), isPresented: Binding(
                     get: { model.gifFavorites.showSaveError }, set: { model.gifFavorites.showSaveError = $0 }
@@ -220,6 +225,7 @@ struct ChatView: View {
                     actions.loadProfileEffect = { sku in await model.loadProfileEffect(sku) }
                     actions.note = { [weak model] id in model?.note(for: id) }
                     actions.saveNote = { [weak model] id, text in await model?.setUserNote(id, note: text) ?? false }
+                    actions.messageUser = { [weak model] id, text in await model?.sendDirectMessage(to: id, text: text) ?? false }
                 }
                 .onChange(of: channelID) {
                     replyState.switchChannel(channelID)
@@ -302,14 +308,13 @@ struct ChatView: View {
                     actions.loadProfileEffect = { sku in await model.loadProfileEffect(sku) }
                     actions.note = { [weak model] id in model?.note(for: id) }
                     actions.saveNote = { [weak model] id, text in await model?.setUserNote(id, note: text) ?? false }
+                    actions.messageUser = { [weak model] id, text in await model?.sendDirectMessage(to: id, text: text) ?? false }
                 }
             } else {
                 ContentUnavailableView(LocalizedString.string("chat.timeline.noChannelTitle"), systemImage: "bubble.left.and.bubble.right", description: Text(LocalizedString.string("chat.timeline.noChannelDetail")))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // Reading surface: translucent, but much less so than the sidebar.
-        .surface(.content)
         .sheet(item: $creatingThread) { message in ThreadCreationView(message: message) }
         .sheet(item: $reactingTo) { message in
             VStack(alignment: .leading, spacing: 0) {
@@ -455,6 +460,7 @@ private struct MessageRequestBar: View {
 /// in one GlassEffectContainer so the send button morphs out of the capsule.
 struct Composer: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var channelID: Snowflake
     var placeholder: String
     var replyState: ReplyComposerState
@@ -478,7 +484,40 @@ struct Composer: View {
     /// Server emoji for `:name:` autocomplete. The picker popover owns its own instance.
     @State private var emojiAutocomplete = EmojiPickerModel()
     @FocusState private var focused: Bool
-    @Namespace private var glass
+    @State private var drop = SendDrop()
+
+    private func moveDrop(shown: Bool, animated: Bool) {
+        guard animated, !reduceMotion else { drop = SendDrop(shown: shown); return }
+        let now = Date()
+        drop.retarget(shown: shown, at: now)
+        let token = drop.start
+        DispatchQueue.main.asyncAfter(deadline: .now() + drop.duration + 0.02) {
+            if drop.start == token { drop.settle() }
+        }
+    }
+
+    private func sendDrop(_ shape: SendDrop.Shape) -> some View {
+        let accent = model.appearance.accent
+        let tint: Color? = accent == .monochrome ? nil : accent.color
+        let foreground: Color = accent == .monochrome ? .primary : accent.contrastingForeground
+        return Button(action: send) {
+            Image(systemName: "arrow.up")
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(foreground)
+                .opacity(shape.content)
+                .scaleEffect(0.6 + 0.4 * shape.content)
+                .frame(width: shape.width, height: shape.height)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.tint(tint).interactive(), in: .capsule)
+        .frame(width: SendDrop.diameter, height: SendDrop.diameter)
+        .allowsHitTesting(shape.content > 0.9)
+        .disabled(!canSend)
+        .help(LocalizedString.string("chat.composer.sendHelp"))
+        .accessibilityLabel(LocalizedString.string("chat.composer.sendLabel"))
+        .accessibilityHint(LocalizedString.string("chat.composer.sendHint"))
+    }
 
     private var canSend: Bool {
         // Slowmode gates new messages only; editing an existing message is not rate limited.
@@ -511,110 +550,91 @@ struct Composer: View {
             }
             if let notice = model.interactionNotice, notice.channel == channelID { noticeBanner(notice) }
             slowmodeHint
-        GlassEffectContainer(spacing: 8) {
-            HStack(alignment: .bottom, spacing: 8) {
-                HStack(alignment: .bottom, spacing: 10) {
-                    insertionTools
-                    TextField(placeholder, text: activeDraft, selection: activeSelection, axis: .vertical)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 14.5))
-                        .lineLimit(1...6)
-                        .focused($focused)
-                        .disabled(editState.saving || isEnqueuing)
-                        .padding(.vertical, 6)
-                        .frame(minHeight: LayoutMetrics.control)
-                        .accessibilityLabel(placeholder)
-                        .accessibilityHint(LocalizedString.string("chat.composer.fieldHint"))
-                        .onKeyPress(.return, phases: .down) { press in
-                            switch ComposerInput.returnAction(
-                                modifiers: press.modifiers,
-                                hasMarkedText: (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() == true,
-                                saving: editState.saving
-                            ) {
-                            case .native: return .ignored
-                            case .newline:
-                                input.insertNewline(compose: &draft, edit: &editState.draft,
-                                                    editing: editState.message != nil, context: inputContext)
-                            case .submit:
-                                // A visible suggestion owns Return, so Enter never sends a half-typed mention.
-                                if slash.isVisible { acceptSlashCommand() }
-                                else if autocomplete.isVisible { acceptSuggestion() }
-                                else { send() }
-                            }
-                            return .handled
+        // One glass container: the send button is a water drop that pinches off the capsule
+        // and coalesces back into it (see `SendDrop`). Driven per display frame only while it
+        // moves; at rest the timeline is paused.
+        TimelineView(.animation(paused: drop.start == nil)) { timeline in
+        let shape = drop.shape(at: timeline.date)
+        GlassEffectContainer(spacing: SendDrop.mergeDistance) {
+        HStack(alignment: .bottom, spacing: 0) {
+            HStack(alignment: .bottom, spacing: 10) {
+                insertionTools
+                TextField(placeholder, text: activeDraft, selection: activeSelection, axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 14.5))
+                    .lineLimit(1...6)
+                    .focused($focused)
+                    // Never disabled while sending: a disabled field resigns first responder and
+                    // the next message would need a click. `canSend` already blocks a double send.
+                    .padding(.vertical, 6)
+                    .frame(minHeight: LayoutMetrics.control)
+                    .accessibilityLabel(placeholder)
+                    .accessibilityHint(LocalizedString.string("chat.composer.fieldHint"))
+                    .onKeyPress(.return, phases: .down) { press in
+                        switch ComposerInput.returnAction(
+                            modifiers: press.modifiers,
+                            hasMarkedText: (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() == true,
+                            saving: editState.saving
+                        ) {
+                        case .native: return .ignored
+                        case .newline:
+                            input.insertNewline(compose: &draft, edit: &editState.draft,
+                                                editing: editState.message != nil, context: inputContext)
+                        case .submit:
+                            // A visible suggestion owns Return, so Enter never sends a half-typed mention.
+                            if slash.isVisible { acceptSlashCommand() }
+                            else if autocomplete.isVisible { acceptSuggestion() }
+                            else { send() }
                         }
-                        .onKeyPress(.upArrow, phases: .down) { press in
-                            if slash.isVisible { slash.move(-1); return .handled }
-                            if autocomplete.isVisible { autocomplete.move(-1); return .handled }
-                            guard press.modifiers.intersection([.command, .option, .shift, .control]).isEmpty,
-                                  (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() != true,
-                                  draft.isEmpty, replyState.reply == nil, !attachmentDraft.isLoading,
-                                  attachmentDraft.attachments.isEmpty, !isEnqueuing,
-                                  let timeline = model.selectedTimeline, timeline.contextTarget == nil,
-                                  let author = model.currentUser?.id else { return .ignored }
-                            return editState.selectLatest(in: timeline.messages, author: author, channel: channelID) ? .handled : .ignored
-                        }
-                        .onKeyPress(.downArrow) {
-                            if slash.isVisible { slash.move(1); return .handled }
-                            guard autocomplete.isVisible else { return .ignored }
-                            autocomplete.move(1)
-                            return .handled
-                        }
-                        .onKeyPress(.tab) {
-                            if slash.isVisible { acceptSlashCommand(); return .handled }
-                            guard autocomplete.isVisible else { return .ignored }
-                            acceptSuggestion()
-                            return .handled
-                        }
-                        .onKeyPress(.escape) {
-                            if slash.isVisible { slash.dismiss(); return .handled }
-                            guard autocomplete.isVisible else { return .ignored }
-                            autocomplete.dismiss()
-                            return .handled
-                        }
-                        .onChange(of: activeText) { refreshAutocomplete() }
-                        .onChange(of: caretOffset) { refreshAutocomplete() }
-                        .onSubmit(send)
-                    expressionTools
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 8)
-                .frame(minHeight: LayoutMetrics.bottomBarHeight)
-                .background {
-                    SurfaceVeil(level: .panel)
-                        .clipShape(.rect(cornerRadius: LayoutMetrics.bottomBarHeight / 2))
-                }
-                .glassEffect(.regular, in: .rect(cornerRadius: LayoutMetrics.bottomBarHeight / 2))
-                .overlay {
-                    RoundedRectangle(cornerRadius: LayoutMetrics.bottomBarHeight / 2)
-                        .strokeBorder(Color(nsColor: .separatorColor))
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                }
-                .glassEffectID("field", in: glass)
-
-                if canSend {
-                    let accent = model.appearance.accent
-                    let sendGlass: Glass = accent == .monochrome
-                        ? .regular.interactive()
-                        : .regular.tint(accent.color).interactive()
-                    Button(action: send) {
-                        Image(systemName: "arrow.up")
-                            .font(.system(size: 16, weight: .bold))
-                            .foregroundStyle(accent.contrastingForeground)
-                            .frame(width: LayoutMetrics.bottomBarHeight, height: LayoutMetrics.bottomBarHeight)
-                            .contentShape(Circle())
+                        return .handled
                     }
-                    .buttonStyle(.plain)
-                    .glassEffect(sendGlass, in: .circle)
-                    .glassEffectID("send", in: glass)
-                    .help(LocalizedString.string("chat.composer.sendHelp"))
-                    .accessibilityLabel(LocalizedString.string("chat.composer.sendLabel"))
-                    .accessibilityHint(LocalizedString.string("chat.composer.sendHint"))
-                }
+                    .onKeyPress(.upArrow, phases: .down) { press in
+                        if slash.isVisible { slash.move(-1); return .handled }
+                        if autocomplete.isVisible { autocomplete.move(-1); return .handled }
+                        guard press.modifiers.intersection([.command, .option, .shift, .control]).isEmpty,
+                              (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() != true,
+                              draft.isEmpty, replyState.reply == nil, !attachmentDraft.isLoading,
+                              attachmentDraft.attachments.isEmpty, !isEnqueuing,
+                              let timeline = model.selectedTimeline, timeline.contextTarget == nil,
+                              let author = model.currentUser?.id else { return .ignored }
+                        return editState.selectLatest(in: timeline.messages, author: author, channel: channelID) ? .handled : .ignored
+                    }
+                    .onKeyPress(.downArrow) {
+                        if slash.isVisible { slash.move(1); return .handled }
+                        guard autocomplete.isVisible else { return .ignored }
+                        autocomplete.move(1)
+                        return .handled
+                    }
+                    .onKeyPress(.tab) {
+                        if slash.isVisible { acceptSlashCommand(); return .handled }
+                        guard autocomplete.isVisible else { return .ignored }
+                        acceptSuggestion()
+                        return .handled
+                    }
+                    .onKeyPress(.escape) {
+                        if slash.isVisible { slash.dismiss(); return .handled }
+                        guard autocomplete.isVisible else { return .ignored }
+                        autocomplete.dismiss()
+                        return .handled
+                    }
+                    .onChange(of: activeText) { refreshAutocomplete() }
+                    .onChange(of: caretOffset) { refreshAutocomplete() }
+                    .onSubmit(send)
+                expressionTools
             }
-            .animation(.smooth(duration: 0.25), value: canSend)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .frame(minHeight: LayoutMetrics.bottomBarHeight)
+            // Interactive glass lenses what scrolls underneath and stretches at the edges.
+            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: LayoutMetrics.bottomBarHeight / 2))
+            Color.clear.frame(width: shape.slot, height: 1)
         }
+        .overlay(alignment: .bottomTrailing) {
+            if shape.diameter > 0.5 { sendDrop(shape) }
+        }
+        }
+        }
+        .onChange(of: canSend, initial: true) { old, new in moveDrop(shown: new, animated: old != new) }
         }
         // Suggestions float above the composer instead of growing it, so the message list's
         // height (and its scroll position) stays put while the list opens and narrows.
@@ -1195,9 +1215,7 @@ struct TypingIndicator: View {
         .onAppear { if !users.isEmpty { shown = users } }
         .onChange(of: users) { if !users.isEmpty { shown = users } }
         .frame(height: 16)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 1)
-        .glassEffect(.regular, in: .capsule)
+        .padding(.horizontal, 6)
         .opacity(users.isEmpty ? 0 : 1)
         .animation(.easeInOut(duration: 0.2), value: users.isEmpty)
         .allowsHitTesting(false)
@@ -1242,6 +1260,9 @@ private struct TypingDots: View {
 /// Channel actions (topic, call, group, follow, activities) behind a visible toolbar menu.
 /// The window title and subtitle carry the channel name and topic.
 struct ChannelActionsMenu: View {
+    var canShowThreads = false
+    var onShowThreads: (() -> Void)?
+    var onShowNotifications: (() -> Void)?
     @Environment(AppModel.self) private var model
     @State private var showsTopic = false
     @State private var renamingGroup = false
@@ -1263,6 +1284,15 @@ struct ChannelActionsMenu: View {
 
     var body: some View {
         Menu {
+            if let onShowThreads, canShowThreads {
+                Button(LocalizedString.string("chat.threads.title"), systemImage: "number.square", action: onShowThreads)
+            }
+            if let onShowNotifications, model.selectedChannel != nil {
+                Button(LocalizedString.string("root.notifications"), systemImage: "bell", action: onShowNotifications)
+            }
+            if (onShowThreads != nil && canShowThreads) || (onShowNotifications != nil && model.selectedChannel != nil) {
+                Divider()
+            }
             if topic != nil {
                 Button(LocalizedString.string("chat.header.showTopic"), systemImage: "text.alignleft") { showsTopic = true }
                 Divider()
@@ -1315,6 +1345,8 @@ struct ChannelActionsMenu: View {
         } label: {
             Label(LocalizedString.string("chat.header.actions"), systemImage: "ellipsis.circle")
         }
+        // Without the chevron the menu sizes its glyph like the toolbar buttons beside it.
+        .menuIndicator(.hidden)
         .disabled(!hasActions)
         .help(LocalizedString.string("chat.header.actions"))
         .sheet(item: $following) { channel in FollowAnnouncementView(channel: channel) }

@@ -68,7 +68,7 @@ With Xcode installed, `swiftw` passes everything straight through to `swift`. If
 1. Open `build/PaneCord.app`.
 2. Scan the QR code with the **official Discord mobile app** (already signed in) and approve the login on the phone.
 3. After READY, the session is saved in the macOS Keychain and restored on the next launch without a QR code.
-4. **Konto → Wyloguj się** signs out: it removes the local session and attempts a remote logout.
+4. **Account → Sign Out** signs out: it removes the local session and attempts a remote logout.
 
 The app never asks for a password or a pasted token. Do not paste tokens into the app, issues, logs or assistants. See [`architecture.md`](architecture.md#qr-sign-in-and-session-lifecycle) for the full lifecycle, including revocation and Keychain failures.
 
@@ -81,6 +81,9 @@ build/PaneCord.app/Contents/MacOS/PaneCord -PaneCordMock YES -PaneCordAppearance
 `-PaneCordMock YES` (or `PANECORD_MOCK=1`) runs the UI on `MockDiscordClient`: no Keychain access, no network, appearance changes are not saved. Useful for screenshots and UI work while a real session is open elsewhere. To run it next to a real PaneCord, copy the bundle and give the copy its own `CFBundleIdentifier` (then re-sign it ad hoc), so window state and preferences stay separate. DEBUG-only extra presets: `-PaneCordDebugSearch "query"` runs a message search after launch, `-PaneCordDebugTooltip home|folder|guild-` shows a guild rail label.
 
 ## Tests and checks
+
+`./scripts/ci-local.sh` runs everything below in CI order, with timeouts, and is the
+check to run before every push. GitHub Actions runs only when started by hand.
 
 ### Rust (same as CI)
 

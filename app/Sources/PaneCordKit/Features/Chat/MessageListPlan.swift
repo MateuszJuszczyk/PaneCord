@@ -8,15 +8,33 @@ struct MessageListPlan: Equatable {
     var reloads: IndexSet
 
     static func make(old: [TimelineItem], new: [TimelineItem]) -> Self? {
-        let oldIDs = old.map(\.id), newIDs = new.map(\.id)
-        let oldSet = Set(oldIDs), newSet = Set(newIDs)
-        guard oldSet.count == old.count, newSet.count == new.count,
-              oldIDs.filter(newSet.contains) == newIDs.filter(oldSet.contains) else { return nil }
-        let previous = Dictionary(uniqueKeysWithValues: old.map { ($0.id, $0) })
-        return Self(removals: IndexSet(old.indices.filter { !newSet.contains(old[$0].id) }),
-                    insertions: IndexSet(new.indices.filter { !oldSet.contains(new[$0].id) }),
-                    // Equality includes groupStart: the successor whose grouping changed reloads.
-                    reloads: IndexSet(new.indices.filter { index in previous[new[index].id].map { $0 != new[index] } ?? false }))
+        var oldIndex = Dictionary<TimelineItem.ID, Int>(minimumCapacity: old.count)
+        for (i, item) in old.enumerated() {
+            guard oldIndex.updateValue(i, forKey: item.id) == nil else { return nil }
+        }
+        var seenOld = [Bool](repeating: false, count: old.count)
+        var seenInserted: Set<TimelineItem.ID> = []
+        var insertions = IndexSet()
+        var reloads = IndexSet()
+        var lastOld = -1
+        for (newIdx, item) in new.enumerated() {
+            if let prevIdx = oldIndex[item.id] {
+                // Duplicate surviving ID or relative order inversion.
+                guard prevIdx > lastOld else { return nil }
+                lastOld = prevIdx
+                seenOld[prevIdx] = true
+                // Equality includes groupStart: the successor whose grouping changed reloads.
+                if old[prevIdx] != item { reloads.insert(newIdx) }
+            } else {
+                guard seenInserted.insert(item.id).inserted else { return nil }
+                insertions.insert(newIdx)
+            }
+        }
+        var removals = IndexSet()
+        for i in seenOld.indices where !seenOld[i] {
+            removals.insert(i)
+        }
+        return Self(removals: removals, insertions: insertions, reloads: reloads)
     }
 }
 

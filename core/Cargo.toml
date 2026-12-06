@@ -16,3 +16,9 @@ all = "warn"
 
 [patch.crates-io]
 songbird = { path = "vendor/songbird" }
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = "debuginfo"

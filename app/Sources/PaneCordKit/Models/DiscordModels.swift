@@ -1447,6 +1447,8 @@ public struct UserProfile: Hashable, Sendable {
     public var profileEffectSKU: Snowflake?
     /// The profile frame this user has equipped, or nil when they have none.
     public var profileFrameSKU: Snowflake?
+    /// Nitro profile theme: primary (top) then accent (bottom) colour. Empty without a theme.
+    public var themeColors: [UInt32]
     var displayBio: String? {
         [guildBio, bio].compactMap { $0 }.first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
@@ -1456,7 +1458,7 @@ public struct UserProfile: Hashable, Sendable {
                 guildAvatarURL: URL? = nil, guildBio: String? = nil, guildRoleIDs: [Snowflake] = [],
                 mutualGuilds: [MutualGuild] = [], mutualFriends: [User] = [], mutualFriendsCount: Int? = nil,
                 connectedAccounts: [ConnectedAccount] = [], profileEffectSKU: Snowflake? = nil,
-                profileFrameSKU: Snowflake? = nil) {
+                profileFrameSKU: Snowflake? = nil, themeColors: [UInt32] = []) {
         self.user = user; self.bio = bio; self.pronouns = pronouns; self.accentColor = accentColor
         self.bannerURL = bannerURL; self.guildID = guildID; self.guildName = guildName; self.guildNick = guildNick
         self.guildAvatarURL = guildAvatarURL; self.guildBio = guildBio; self.guildRoleIDs = guildRoleIDs
@@ -1464,6 +1466,7 @@ public struct UserProfile: Hashable, Sendable {
         self.mutualFriendsCount = mutualFriendsCount; self.connectedAccounts = connectedAccounts
         self.profileEffectSKU = profileEffectSKU
         self.profileFrameSKU = profileFrameSKU
+        self.themeColors = themeColors
     }
 }
 

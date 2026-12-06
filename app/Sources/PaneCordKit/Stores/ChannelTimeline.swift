@@ -23,6 +23,10 @@ public final class ChannelTimeline {
     /// accepted, so the account's reaction ranking fills from this device too.
     @ObservationIgnored var emojiUsed: ((String, Bool) -> Void)?
     @ObservationIgnored private var isRetired = false
+    /// Fast-path lookup when `messages` has unique IDs in strictly ascending order.
+    @ObservationIgnored private var idIndex: [Snowflake: Int]? = [:]
+    /// Maps each message index in `messages` to its row index in `items`.
+    @ObservationIgnored private var messageItemIndex: [Int] = []
 
     /// Permanently detach an evicted instance, including references held by old views.
     func retire() {
@@ -542,18 +546,79 @@ public final class ChannelTimeline {
     /// Indices are batch-local: removals leave holes so later operations need no reindexing.
     public func apply(_ operations: [Mutation]) {
         guard !operations.isEmpty else { return }
+        // Fast path: pure in-place updates on existing unique sent messages without nonces,
+        // context windows, or active snapshot tombstones. Runs in O(|operations|) instead of O(N log N).
+        if let indexMap = idIndex, !isLoadingContext, contextTarget == nil, deletedDuringSnapshots.isEmpty {
+            var allInPlace = true
+            var groupingChanged = false
+            for operation in operations {
+                guard case .upsert(let message) = operation,
+                      message.nonce == nil, message.delivery == .sent,
+                      let idx = indexMap[message.id],
+                      messages[idx].delivery == .sent, messages[idx].nonce == nil else {
+                    allInPlace = false
+                    break
+                }
+                let old = messages[idx]
+                if old.author.id != message.author.id || old.timestamp != message.timestamp || (old.reply == nil) != (message.reply == nil) {
+                    groupingChanged = true
+                }
+            }
+            if allInPlace {
+                let trace = PerformanceTrace.begin(.timelineCommit)
+                defer { PerformanceTrace.end(.timelineCommit, trace) }
+                if !groupingChanged, messageItemIndex.count == messages.count {
+                    var nextMessages = messages
+                    var nextItems = items
+                    for operation in operations {
+                        if case .upsert(let message) = operation, let idx = indexMap[message.id] {
+                            nextMessages[idx] = message
+                            let itemIdx = messageItemIndex[idx]
+                            if case .message(_, let groupStart) = nextItems[itemIdx] {
+                                nextItems[itemIdx] = .message(message, groupStart: groupStart)
+                            }
+                        }
+                    }
+                    messages = nextMessages
+                    items = nextItems
+                    lastChange = .update
+                    revision += 1
+                    retentionDidChange?()
+                    return
+                }
+                var nextMessages = messages
+                for operation in operations {
+                    if case .upsert(let message) = operation, let idx = indexMap[message.id] {
+                        nextMessages[idx] = message
+                    }
+                }
+                messages = nextMessages
+                items = Timeline.build(messages, calendar: calendar)
+                rebuildMessageItemIndex()
+                lastChange = .update
+                revision += 1
+                retentionDidChange?()
+                return
+            }
+        }
         var slots: [Message?] = messages.map { $0 }
         var ranks = Array(messages.indices)
-        var ids: [Snowflake: Set<Int>] = [:]
-        var nonces: [String: Set<Int>] = [:]
+        var ids = Dictionary<Snowflake, [Int]>(minimumCapacity: messages.count)
+        var nonces: [String: [Int]] = [:]
         for (index, message) in messages.enumerated() {
-            ids[message.id, default: []].insert(index)
-            if let nonce = message.nonce { nonces[nonce, default: []].insert(index) }
+            ids[message.id, default: []].append(index)
+            if let nonce = message.nonce { nonces[nonce, default: []].append(index) }
         }
         func erase(_ index: Int) {
             guard let old = slots[index] else { return }
-            ids[old.id]?.remove(index)
-            if let nonce = old.nonce { nonces[nonce]?.remove(index) }
+            if var list = ids[old.id] {
+                list.removeAll { $0 == index }
+                ids[old.id] = list.isEmpty ? nil : list
+            }
+            if let nonce = old.nonce, var list = nonces[nonce] {
+                list.removeAll { $0 == index }
+                nonces[nonce] = list.isEmpty ? nil : list
+            }
             slots[index] = nil
         }
         var change: TimelineChange?
@@ -588,7 +653,9 @@ public final class ChannelTimeline {
                     if let old = slots[index], old.id != message.id && old.delivery != .sent { erase(index) }
                 }
                 var candidates = message.nonce.flatMap { nonces[$0] } ?? []
-                candidates.formUnion(ids[message.id] ?? [])
+                if let idMatches = ids[message.id] {
+                    for idx in idMatches where !candidates.contains(idx) { candidates.append(idx) }
+                }
                 // Sequential receive sorts after each upsert. Before the first one,
                 // retain the current array's first-match behavior (including pending sends).
                 let existing = candidates.min { lhs, rhs in
@@ -614,8 +681,8 @@ public final class ChannelTimeline {
                 else { index = slots.count; slots.append(nil); ranks.append(rank) }
                 ranks[index] = rank
                 slots[index] = message
-                ids[message.id, default: []].insert(index)
-                if let nonce = message.nonce { nonces[nonce, default: []].insert(index) }
+                ids[message.id, default: []].append(index)
+                if let nonce = message.nonce { nonces[nonce, default: []].append(index) }
                 sorted = true
             }
         }
@@ -758,22 +825,54 @@ public final class ChannelTimeline {
         }
     }
 
+    private func rebuildFastIndexes() {
+        var map = Dictionary<Snowflake, Int>(minimumCapacity: messages.count)
+        var previousID: Snowflake?
+        var strictlyAscending = true
+        for (idx, msg) in messages.enumerated() {
+            if let prev = previousID, msg.id <= prev {
+                strictlyAscending = false
+                break
+            }
+            previousID = msg.id
+            map[msg.id] = idx
+        }
+        idIndex = strictlyAscending ? map : nil
+        rebuildMessageItemIndex()
+    }
+
+    private func rebuildMessageItemIndex() {
+        var map: [Int] = []
+        map.reserveCapacity(messages.count)
+        for (itemIdx, item) in items.enumerated() {
+            if case .message = item { map.append(itemIdx) }
+        }
+        messageItemIndex = map
+    }
+
     private func commit(_ newMessages: [Message], change: TimelineChange) {
         let trace = PerformanceTrace.begin(.timelineCommit)
         defer { PerformanceTrace.end(.timelineCommit, trace) }
-        var remaining = messageLimit
-        let retained = newMessages.reversed().filter { message in
-            if message.delivery != .sent { return true }
-            guard remaining > 0 else { return false }
-            remaining -= 1
-            return true
-        }.reversed()
-        messages = Array(retained)
-        let retainedNonces = Set(messages.filter { $0.delivery != .sent }.compactMap(\.nonce))
-        pendingUploads = pendingUploads.filter { retainedNonces.contains($0.key) }
+        if newMessages.count <= messageLimit {
+            messages = newMessages
+        } else {
+            var remaining = messageLimit
+            let retained = newMessages.reversed().filter { message in
+                if message.delivery != .sent { return true }
+                guard remaining > 0 else { return false }
+                remaining -= 1
+                return true
+            }.reversed()
+            messages = Array(retained)
+        }
+        if !pendingUploads.isEmpty {
+            let retainedNonces = Set(messages.filter { $0.delivery != .sent }.compactMap(\.nonce))
+            pendingUploads = pendingUploads.filter { retainedNonces.contains($0.key) }
+        }
         // Pruned sent rows are now older remote history, even if a prior page exhausted it.
         if messages.count < newMessages.count { hasMoreOlder = true }
         items = Timeline.build(messages, calendar: calendar)
+        rebuildFastIndexes()
         lastChange = messages.count == newMessages.count ? change : .reload
         revision += 1
         retentionDidChange?()

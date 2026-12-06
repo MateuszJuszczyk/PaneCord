@@ -2,7 +2,7 @@
 //! only `embeds`, reaction events) be merged into the full message before the UI sees it.
 use crate::MessageOp;
 use pc_model::{GatewayEvent, Message};
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 #[derive(Clone, Copy)]
 pub struct SnapshotTicket {
@@ -16,6 +16,7 @@ struct Mutations {
     incarnation: u64,
     marks: HashMap<u64, u64>,
     tombstones: VecDeque<u64>,
+    tombstone_set: HashSet<u64>,
 }
 pub struct MessageCache {
     epoch: u64,
@@ -68,11 +69,18 @@ impl MessageCache {
         self.channels.entry(channel).or_default()
     }
     pub fn insert(&mut self, message: Message) {
+        let channel = message.channel_id.0;
         let max = self.max_per_channel;
-        let messages = self.touch(message.channel_id.0);
+        self.touch(channel);
+        let messages = self.channels.entry(channel).or_default();
         messages.insert(message.id.0, message);
         while messages.len() > max {
-            messages.pop_first();
+            if let Some((evicted_id, _)) = messages.pop_first()
+                && let Some(meta) = self.mutations.get_mut(&channel)
+                && !meta.tombstone_set.contains(&evicted_id)
+            {
+                meta.marks.remove(&evicted_id);
+            }
         }
     }
     pub fn get(&self, channel: u64, id: u64) -> Option<&Message> {
@@ -120,11 +128,15 @@ impl MessageCache {
         {
             return vec![];
         }
-        let mut merged = vec![];
+        if is_open {
+            self.touch(ticket.channel);
+        }
+        let max = self.max_per_channel;
+        let mut merged = Vec::with_capacity(page.len());
         for mut message in page {
             let id = message.id.0;
             let mutations = &self.mutations[&ticket.channel];
-            if mutations.tombstones.contains(&id) {
+            if mutations.tombstone_set.contains(&id) {
                 continue;
             }
             if mutations
@@ -145,7 +157,16 @@ impl MessageCache {
                 incoming.results = current.results.clone();
             }
             if is_open {
-                self.insert(message.clone());
+                let messages = self.channels.entry(ticket.channel).or_default();
+                messages.insert(id, message.clone());
+                while messages.len() > max {
+                    if let Some((evicted_id, _)) = messages.pop_first()
+                        && let Some(meta) = self.mutations.get_mut(&ticket.channel)
+                        && !meta.tombstone_set.contains(&evicted_id)
+                    {
+                        meta.marks.remove(&evicted_id);
+                    }
+                }
             }
             merged.push(message);
         }
@@ -154,20 +175,24 @@ impl MessageCache {
     fn record_mutation(&mut self, channel: u64, id: u64, deleted: bool) {
         self.touch(channel);
         self.mark += 1;
+        let rows = &self.channels[&channel];
         let metadata = self.mutations.get_mut(&channel).unwrap();
-        metadata.marks.insert(id, self.mark);
-        if deleted && !metadata.tombstones.contains(&id) {
+        if deleted && metadata.tombstone_set.insert(id) {
             metadata.tombstones.push_back(id);
-            if metadata.tombstones.len() > 1024 {
-                metadata.tombstones.pop_front();
+            if metadata.tombstones.len() > 1024
+                && let Some(evicted_id) = metadata.tombstones.pop_front()
+            {
+                metadata.tombstone_set.remove(&evicted_id);
+                if !rows.contains_key(&evicted_id) {
+                    metadata.marks.remove(&evicted_id);
+                }
             }
         }
-        // Keep marks only for retained rows and bounded tombstones. Partial updates to
-        // uncached rows remain outside the bounded-cache guarantee.
-        let rows = &self.channels[&channel];
-        metadata
-            .marks
-            .retain(|id, _| rows.contains_key(id) || metadata.tombstones.contains(id));
+        if rows.contains_key(&id) || metadata.tombstone_set.contains(&id) {
+            metadata.marks.insert(id, self.mark);
+        } else {
+            metadata.marks.remove(&id);
+        }
     }
     fn upsert(&self, channel: u64, id: u64) -> Vec<MessageOp> {
         self.get(channel, id)

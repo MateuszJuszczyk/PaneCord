@@ -1,159 +1,159 @@
 # PaneCord: research
 
-Stan na 2026-11-09. Źródła podane przy każdej sekcji. **[?]** oznacza rzeczy niezweryfikowane, do sprawdzenia przed implementacją.
+As of 2026-11-09. Sources are given with each section. **[?]** marks things that are unverified and should be checked before implementation.
 
 ---
 
-## 1. Istniejące klienty open source
+## 1. Existing open-source clients
 
-| Klient | Stack | Stan | Licencja | Voice | Czego się od niego uczymy |
+| Client | Stack | Status | License | Voice | What we learn from it |
 |---|---|---|---|---|---|
-| [Swiftcord](https://github.com/SwiftcordApp/Swiftcord) | czysty SwiftUI, macOS 26+, Apple Silicon | `main` (legacy) zarchiwizowany. Gałąź `v2` ma tylko README i stronę, **źródła v2 nie są publiczne**. Issue [#198](https://github.com/SwiftcordApp/Swiftcord/issues/198): „3 years of silence” | brak na v2 | nie podano | Konkurent nr 1. Ma multi-account, pop-out okna i globalny skrót. Na M3 Pro deklaruje 225 MB RAM (oficjalny klient: 842 MB), więc to minimum, które musimy pobić. Najczęstsze bugi: nieskończone ładowanie po logowaniu (#182, #167) |
-| [Accord](https://github.com/tealbathingsuit/accord) | Swift/SwiftUI, macOS 11+ | nieutrzymywany | BSD-4 | nie podano | Zakres funkcji, Homebrew cask. Brak auto-update to minus |
-| [Abaddon](https://github.com/uowuo/abaddon) | C++ / GTK3, SQLite | sporadycznie | GPL-3.0 | **tak, z DAVE (libdave + mlspp)** | **Główna referencja dla voice i DAVE.** Ma remote auth (QR), cache na dysku (SQLite), limit równoległych pobrań obrazków (20) i prefetch. Identyfikuje się jako klient webowy |
-| [discordo](https://github.com/ayn2op/discordo) | Go TUI | aktywny | GPL-3.0 | tak | Login: hasło, QR albo token. **Domyślnie podszywa się pod fingerprint TLS przeglądarki.** Bugi z keyringiem (#644, #417) |
-| [Dorion](https://github.com/SpikeHD/Dorion) | Tauri (wrapper web app) | aktywny | GPL-3.0 | tak (przez web) | Nie implementuje protokołu. Pokazuje oczekiwania użytkowników: motywy, pluginy, push-to-talk, Rich Presence |
-| [Vesktop](https://github.com/Vencord/Vesktop) | Electron | aktywny | GPL-3.0 | tak | Na macOS najczęściej zgłaszane problemy dotyczą screen share i dźwięku streamu (#1394, #1377) |
-| [Legcord](https://github.com/Legcord/Legcord) | Electron | **End of Life** | OSL-3.0 | przez web | README twierdzi, że „Discord przenosi klienta na Rust” **[?]** |
+| [Swiftcord](https://github.com/SwiftcordApp/Swiftcord) | pure SwiftUI, macOS 26+, Apple Silicon | `main` (legacy) is archived. The `v2` branch has only a README and a page, **the v2 sources are not public**. Issue [#198](https://github.com/SwiftcordApp/Swiftcord/issues/198): "3 years of silence" | none on v2 | not stated | Competitor no. 1. Has multi-account, pop-out windows and a global shortcut. It claims 225 MB of RAM on an M3 Pro (official client: 842 MB), so that is the minimum we have to beat. Most common bugs: endless loading after login (#182, #167) |
+| [Accord](https://github.com/tealbathingsuit/accord) | Swift/SwiftUI, macOS 11+ | unmaintained | BSD-4 | not stated | Feature scope, Homebrew cask. The lack of auto-update is a minus |
+| [Abaddon](https://github.com/uowuo/abaddon) | C++ / GTK3, SQLite | sporadic | GPL-3.0 | **yes, with DAVE (libdave + mlspp)** | **The main reference for voice and DAVE.** Has remote auth (QR), a disk cache (SQLite), a cap on parallel image downloads (20) and prefetch. Identifies itself as a web client |
+| [discordo](https://github.com/ayn2op/discordo) | Go TUI | active | GPL-3.0 | yes | Login: password, QR or token. **Impersonates a browser TLS fingerprint by default.** Keyring bugs (#644, #417) |
+| [Dorion](https://github.com/SpikeHD/Dorion) | Tauri (web app wrapper) | active | GPL-3.0 | yes (via web) | Does not implement the protocol. Shows what users expect: themes, plugins, push-to-talk, Rich Presence |
+| [Vesktop](https://github.com/Vencord/Vesktop) | Electron | active | GPL-3.0 | yes | On macOS the most frequently reported problems concern screen share and stream audio (#1394, #1377) |
+| [Legcord](https://github.com/Legcord/Legcord) | Electron | **End of Life** | OSL-3.0 | via web | The README claims "Discord is moving the client to Rust" **[?]** |
 
-**Natywne klienty w Rust** ([topic](https://github.com/topics/discord-client?l=rust)): prawie wszystkie są młode i mają po kilka gwiazdek. Wyróżniają się `chojs23/concord` (TUI, 1,7k★), `yapfast` (Slint, voice, ~30 MB RAM) i `Ak4ai/Litecord` (Slint, `dave-e2ee`). Żaden nie jest dojrzały. **[?]** Licencje niesprawdzone.
+**Native clients in Rust** ([topic](https://github.com/topics/discord-client?l=rust)): almost all are young and have a few stars each. `chojs23/concord` (TUI, 1.7k★), `yapfast` (Slint, voice, ~30 MB RAM) and `Ak4ai/Litecord` (Slint, `dave-e2ee`) stand out. None is mature. **[?]** Licenses not checked.
 
-### Wnioski
-1. **Nie ma dobrego, otwartego, natywnego klienta na macOS.** Accord jest porzucony, a źródła Swiftcorda v2 są zamknięte. Ta luka to nasza szansa.
-2. Wrappery Electron i Tauri nie dają nic do skopiowania po stronie protokołu. Prawdziwe implementacje mają tylko Abaddon i discordo, a obie są na GPL-3.0, więc licencyjnie pasują do nas.
-3. Powtarzające się błędy u innych, czyli to, czego musimy uniknąć:
-   - zawieszanie się przy logowaniu lub ładowaniu READY,
-   - ładowanie i cache obrazków,
-   - przechowywanie tokena (keyring),
-   - niekompletne `X-Super-Properties` (prowadzi do flag antyspamowych),
-   - na macOS screen share i dźwięk streamu.
+### Conclusions
+1. **There is no good, open, native macOS client.** Accord is abandoned and the Swiftcord v2 sources are closed. That gap is our opportunity.
+2. Electron and Tauri wrappers give nothing to copy on the protocol side. Only Abaddon and discordo have real implementations, and both are GPL-3.0, so they are licence-compatible with us.
+3. Recurring mistakes in others, that is, what we must avoid:
+   - hanging at login or while loading READY,
+   - image loading and caching,
+   - token storage (keyring),
+   - incomplete `X-Super-Properties` (leads to anti-spam flags),
+   - on macOS, screen share and stream audio.
 
 ---
 
 ## 2. Discord user API
 
-Główne źródło: [docs.discord.food](https://docs.discord.food), czyli nieoficjalna dokumentacja user API (Userdoccers).
+Main source: [docs.discord.food](https://docs.discord.food), the unofficial user API documentation (Userdoccers).
 
 ### Gateway
-- URL: `wss://gateway.discord.gg/?v=9&encoding=json&compress=zstd-stream`. API v9 jest domyślne dla klientów. Przy zstd-stream jeden kontekst dekompresji obsługuje całe połączenie.
-- **IDENTIFY (op 2):** `token`, `properties` (Client Properties), `capabilities` (bitfield), `presence`, `client_state` (wersje dla cache: `guild_versions`, `read_state_version`, `user_guild_settings_version`…). Intencje: konto użytkownika domyślnie ma wszystkie, ale `MESSAGE_CONTENT` trzeba włączyć jawnie.
-- **Capabilities** ([tabela](https://docs.discord.food/gateway/using-gateway#gateway-capabilities)): ważne dla nas to `VERSIONED_READ_STATES`, `VERSIONED_USER_GUILD_SETTINGS`, `DEDUPE_USER_OBJECTS`, `PRIORITIZED_READY_PAYLOAD`, `AUTH_TOKEN_REFRESH`, `USER_SETTINGS_PROTO`, `CLIENT_STATE_V2` i `PASSIVE_GUILD_UPDATE(_V2)`. Wartości przykładowej z dokumentacji (`1734653`) nie kopiujemy w ciemno, bo ma bity spoza tabeli.
-- **READY + READY_SUPPLEMENTAL:** przy `PRIORITIZED_READY_PAYLOAD` pierwszy READY jest lekki, a członkowie, presence i stany voice przychodzą w supplemental. Dzięki temu UI pokazuje się szybciej.
-- **Resume:** op 6 do `resume_gateway_url`. Zamknięcie socketu kodem 1000 lub 1001 kończy sesję (użytkownik przechodzi w offline), więc przy reconnect używamy innego kodu.
-- **Heartbeat:** pierwszy z losowym jitterem, potem co `heartbeat_interval`. Op 1 lub op 40 (QoS). Brak ACK oznacza reconnect i resume.
-- **Limity:** 120 eventów na 60 s na połączenie. Presence: 5 na 20 s.
+- URL: `wss://gateway.discord.gg/?v=9&encoding=json&compress=zstd-stream`. API v9 is the default for clients. With zstd-stream one decompression context serves the whole connection.
+- **IDENTIFY (op 2):** `token`, `properties` (Client Properties), `capabilities` (bitfield), `presence`, `client_state` (cache versions: `guild_versions`, `read_state_version`, `user_guild_settings_version`…). Intents: a user account has all of them by default, but `MESSAGE_CONTENT` has to be enabled explicitly.
+- **Capabilities** ([table](https://docs.discord.food/gateway/using-gateway#gateway-capabilities)): the ones that matter to us are `VERSIONED_READ_STATES`, `VERSIONED_USER_GUILD_SETTINGS`, `DEDUPE_USER_OBJECTS`, `PRIORITIZED_READY_PAYLOAD`, `AUTH_TOKEN_REFRESH`, `USER_SETTINGS_PROTO`, `CLIENT_STATE_V2` and `PASSIVE_GUILD_UPDATE(_V2)`. We do not copy the sample value from the documentation (`1734653`) blindly, because it has bits outside the table.
+- **READY + READY_SUPPLEMENTAL:** with `PRIORITIZED_READY_PAYLOAD` the first READY is light, and members, presence and voice states arrive in the supplemental. This makes the UI show up faster.
+- **Resume:** op 6 to `resume_gateway_url`. Closing the socket with code 1000 or 1001 ends the session (the user goes offline), so we use a different code on reconnect.
+- **Heartbeat:** the first one with random jitter, then every `heartbeat_interval`. Op 1 or op 40 (QoS). A missing ACK means reconnect and resume.
+- **Limits:** 120 events per 60 s per connection. Presence: 5 per 20 s.
 
 ### Lazy loading
-- Subskrypcje gildii zachodzą, gdy użytkownik otwiera kanał. Wątki synchronizują się dopiero po subskrypcji.
-- Op 8 Request Guild Members: max 100 wyników dla zapytania z prefiksem. Pełną listę dostają tylko osoby z uprawnieniami moderacyjnymi.
-- **[?] Do doczytania:** op 37 „Guild Subscriptions Bulk” oraz `GUILD_MEMBER_LIST_UPDATE` (lista członków w prawym panelu). To kluczowe dla listy członków.
+- Guild subscriptions happen when the user opens a channel. Threads sync only after a subscription.
+- Op 8 Request Guild Members: max 100 results for a prefix query. Only people with moderation permissions get the full list.
+- **[?] To read up on:** op 37 "Guild Subscriptions Bulk" and `GUILD_MEMBER_LIST_UPDATE` (the member list in the right panel). This is key for the member list.
 
-### Read states i unready ([read-state](https://docs.discord.food/topics/read-state))
-- Wersjonowane `read_state` w READY: `last_acked_id`, `mention_count`, `badge_count`, `last_pin_timestamp`, `flags`.
-- **Liczniki wzmianek liczy klient** przy MESSAGE_CREATE. Serwer tego nie robi, więc to logika do rdzenia.
-- Ack: `POST /channels/{id}/messages/{id}/ack` (z `token`, który trzeba odsyłać) i `POST /read-states/ack-bulk`.
-- **[?]** `user_guild_settings` (wyciszenia, powiadomienia): do doczytania w `/resources/user-settings`.
+### Read states and unread ([read-state](https://docs.discord.food/topics/read-state))
+- Versioned `read_state` in READY: `last_acked_id`, `mention_count`, `badge_count`, `last_pin_timestamp`, `flags`.
+- **Mention counts are computed by the client** on MESSAGE_CREATE. The server does not do it, so this is logic for the core.
+- Ack: `POST /channels/{id}/messages/{id}/ack` (with a `token` that has to be sent back) and `POST /read-states/ack-bulk`.
+- **[?]** `user_guild_settings` (mutes, notifications): to read up on in `/resources/user-settings`.
 
-### Logowanie ([authentication](https://docs.discord.food/authentication))
-- `POST /auth/login` zwraca `token` albo `mfa: true` + `ticket` i dostępne metody (`totp`, `sms`, `backup`, `webauthn`).
-- `POST /auth/mfa/{type}` zwraca `token`.
-- Logowanie z nowej lokalizacji wymaga weryfikacji mailem (`/auth/authorize-ip`) lub telefonem (błąd 70007).
-- Przed logowaniem wysyłamy `X-Fingerprint`.
-- **[?] Do doczytania:** captcha (hCaptcha, `captcha_key`, `captcha_rqtoken`) oraz QR remote auth. Abaddon i discordo mają QR, więc to dobra referencja.
+### Login ([authentication](https://docs.discord.food/authentication))
+- `POST /auth/login` returns a `token` or `mfa: true` + a `ticket` and the available methods (`totp`, `sms`, `backup`, `webauthn`).
+- `POST /auth/mfa/{type}` returns a `token`.
+- Logging in from a new location requires verification by email (`/auth/authorize-ip`) or by phone (error 70007).
+- We send `X-Fingerprint` before logging in.
+- **[?] To read up on:** captcha (hCaptcha, `captcha_key`, `captcha_rqtoken`) and QR remote auth. Abaddon and discordo have QR, so they are a good reference.
 
-### Nagłówki i rate limity
-- `Authorization: <token>` (bez prefiksu), `User-Agent` zgodny z `browser_user_agent`, **`X-Super-Properties`** (base64 JSON z Client Properties; ważne dla systemów antyspamowych), `X-Discord-Locale`, `X-Discord-Timezone` **[?]**.
-- 429 zwraca `retry_after` (float). `X-RateLimit-Scope: shared` nie liczy się do bana. Globalny limit: 50 req/s.
-- **Ban IP na 24 h** przy ponad 10 000 błędnych odpowiedzi (401/403/429) w ciągu 10 minut. Rate limiter musi być bezbłędny.
-- 403 z kodem `40333` oznacza blokadę Cloudflare (zły request albo User-Agent).
+### Headers and rate limits
+- `Authorization: <token>` (no prefix), `User-Agent` consistent with `browser_user_agent`, **`X-Super-Properties`** (base64 JSON of Client Properties; important for anti-spam systems), `X-Discord-Locale`, `X-Discord-Timezone` **[?]**.
+- 429 returns `retry_after` (float). `X-RateLimit-Scope: shared` does not count toward a ban. Global limit: 50 req/s.
+- **A 24 h IP ban** for more than 10,000 invalid responses (401/403/429) within 10 minutes. The rate limiter has to be flawless.
+- 403 with code `40333` means a Cloudflare block (a bad request or User-Agent).
 
-### Wiadomości
-- Typy wiadomości: 0 DEFAULT, 19 REPLY, 21 THREAD_STARTER, 46 POLL_RESULT i inne. Flagi: `SUPPRESS_EMBEDS`, `IS_VOICE_MESSAGE`, `HAS_SNAPSHOT` (forward), `IS_COMPONENTS_V2`.
-- Forwardy działają przez `message_reference.type = 1` + `message_snapshots`. Abaddon ma tu bug (#402).
-- Ankiety: `poll` + eventy `MESSAGE_POLL_VOTE_ADD/REMOVE`.
-- **[?] Upload załączników** (cloud upload: `POST /channels/{id}/attachments`, potem PUT, potem wiadomość): do potwierdzenia w `/topics/cloud-uploads`.
+### Messages
+- Message types: 0 DEFAULT, 19 REPLY, 21 THREAD_STARTER, 46 POLL_RESULT and others. Flags: `SUPPRESS_EMBEDS`, `IS_VOICE_MESSAGE`, `HAS_SNAPSHOT` (forward), `IS_COMPONENTS_V2`.
+- Forwards work through `message_reference.type = 1` + `message_snapshots`. Abaddon has a bug here (#402).
+- Polls: `poll` + `MESSAGE_POLL_VOTE_ADD/REMOVE` events.
+- **[?] Attachment upload** (cloud upload: `POST /channels/{id}/attachments`, then PUT, then the message): to be confirmed in `/topics/cloud-uploads`.
 
-### Ryzyko konta
-Dokumentacja wprost ostrzega: podejrzane sesje mogą zostać zablokowane. Abaddon i Legcord potwierdzają, że klienty firm trzecich mogą uruchomić filtr antyspamowy. Środki zaradcze opisuje `plan.md`, sekcja „Bezpieczeństwo konta”.
+### Account risk
+The documentation explicitly warns that suspicious sessions may be blocked. Abaddon and Legcord confirm that third-party clients can trigger the anti-spam filter. Mitigations are described in `plan.md`, the "Account security" section.
 
 ---
 
 ## 3. Voice, video, DAVE
 
-Źródła: [voice-connections](https://docs.discord.food/topics/voice-connections), [daveprotocol.com](https://daveprotocol.com), [libdave](https://github.com/discord/libdave).
+Sources: [voice-connections](https://docs.discord.food/topics/voice-connections), [daveprotocol.com](https://daveprotocol.com), [libdave](https://github.com/discord/libdave).
 
-- **Flow:** gateway op 4, potem `VOICE_STATE_UPDATE` + `VOICE_SERVER_UPDATE`, potem voice WS (v8/v9): Identify (z `max_dave_protocol_version`), Hello, Ready (`ssrc`, `ip`, `port`, `modes`). Dalej UDP IP discovery, Select Protocol, Session Description (`secret_key`, `dave_protocol_version`) i Speaking.
-- **Szyfrowanie transportu:** `aead_aes256_gcm_rtpsize` (preferowane) i `aead_xchacha20_poly1305_rtpsize` (**wymagane**). Wszystkie tryby `xsalsa20_*` są martwe od 2024-11-18.
-- **DAVE (E2EE) jest obowiązkowe od 1 marca 2026** dla DM-ów, grup, kanałów głosowych i streamów (poza stage). Klient bez DAVE dostaje kod zamknięcia **4017**. Bez DAVE nie ma więc voice.
-  - DAVE opiera się na MLS (RFC 9420) z ciphersuite 2 (P-256, AES128-GCM, SHA256). Klucze są per nadawca. Opcody 21–31, część binarna.
-  - **libdave**: C++ na licencji MIT, zależne od mlspp i OpenSSL/BoringSSL. **[?]** Nie znaleziono C API ani bindingów Rust. Abaddon linkuje libdave bezpośrednio.
-- **Video i screen share:** kodeki AV1, H265, H264 (domyślny), VP8, VP9, z simulcastem (`streams`, op 12, op 15). Go Live to **osobne** połączenie RTC z własnym WS i SSRC. Pakietyzacja per kodek nie jest udokumentowana.
-- **[?] Rust:** `songbird` (voice, ekosystem serenity) i crate'y DAVE dla Rusta (np. `davey`, `dave-e2ee` z Litecord) trzeba sprawdzić. Mogą zaoszczędzić pisania FFI do C++.
+- **Flow:** gateway op 4, then `VOICE_STATE_UPDATE` + `VOICE_SERVER_UPDATE`, then voice WS (v8/v9): Identify (with `max_dave_protocol_version`), Hello, Ready (`ssrc`, `ip`, `port`, `modes`). Then UDP IP discovery, Select Protocol, Session Description (`secret_key`, `dave_protocol_version`) and Speaking.
+- **Transport encryption:** `aead_aes256_gcm_rtpsize` (preferred) and `aead_xchacha20_poly1305_rtpsize` (**required**). All `xsalsa20_*` modes have been dead since 2024-11-18.
+- **DAVE (E2EE) is mandatory from 1 March 2026** for DMs, groups, voice channels and streams (except stage). A client without DAVE gets close code **4017**. So there is no voice without DAVE.
+  - DAVE is based on MLS (RFC 9420) with ciphersuite 2 (P-256, AES128-GCM, SHA256). Keys are per sender. Opcodes 21–31, binary part.
+  - **libdave**: C++ under the MIT licence, depends on mlspp and OpenSSL/BoringSSL. **[?]** No C API or Rust bindings found. Abaddon links libdave directly.
+- **Video and screen share:** codecs AV1, H265, H264 (default), VP8, VP9, with simulcast (`streams`, op 12, op 15). Go Live is a **separate** RTC connection with its own WS and SSRC. Per-codec packetization is not documented.
+- **[?] Rust:** `songbird` (voice, serenity ecosystem) and DAVE crates for Rust (e.g. `davey`, `dave-e2ee` from Litecord) need to be checked. They may save writing C++ FFI.
 
 ---
 
 ## 4. Liquid Glass (macOS 26 / 27)
 
-Źródła: WWDC25 [219](https://developer.apple.com/videos/play/wwdc2025/219/), [256](https://developer.apple.com/videos/play/wwdc2025/256/), [310](https://developer.apple.com/videos/play/wwdc2025/310/), [356](https://developer.apple.com/videos/play/wwdc2025/356/); WWDC26 [102](https://developer.apple.com/videos/play/wwdc2026/102/), [269](https://developer.apple.com/videos/play/wwdc2026/269/), [272](https://developer.apple.com/videos/play/wwdc2026/272/), [289](https://developer.apple.com/videos/play/wwdc2026/289/), [321](https://developer.apple.com/videos/play/wwdc2026/321/).
+Sources: WWDC25 [219](https://developer.apple.com/videos/play/wwdc2025/219/), [256](https://developer.apple.com/videos/play/wwdc2025/256/), [310](https://developer.apple.com/videos/play/wwdc2025/310/), [356](https://developer.apple.com/videos/play/wwdc2025/356/); WWDC26 [102](https://developer.apple.com/videos/play/wwdc2026/102/), [269](https://developer.apple.com/videos/play/wwdc2026/269/), [272](https://developer.apple.com/videos/play/wwdc2026/272/), [289](https://developer.apple.com/videos/play/wwdc2026/289/), [321](https://developer.apple.com/videos/play/wwdc2026/321/).
 
-**Zasady HIG, które obowiązują nas wprost:**
-- Glass jest **tylko w warstwie nawigacji i kontrolek**, nigdy w treści. Wiadomości i embedy nie są szklane.
-- Nie kładziemy glass na glass. Wariantów `.regular` i `.clear` nie mieszamy. `.clear` tylko nad bogatymi mediami.
-- Tintujemy wyłącznie akcje główne.
+**HIG rules that bind us directly:**
+- Glass is **only in the navigation and controls layer**, never in content. Messages and embeds are not glass.
+- We do not put glass on glass. We do not mix the `.regular` and `.clear` variants. `.clear` only over rich media.
+- We tint only primary actions.
 
 **API:**
-- SwiftUI: `.glassEffect()`, `Glass.regular/.clear/.interactive()/.tint()`, `GlassEffectContainer`, `glassEffectID`/`glassEffectUnion` (morphing), `.buttonStyle(.glass/.glassProminent)`, `backgroundExtensionEffect()`, `scrollEdgeEffectStyle`. Dokładne sygnatury sprawdzamy w Xcode 27.
-- AppKit: `NSGlassEffectView` (z `contentView`), `NSGlassEffectContainerView`, `NSSplitViewController` (sidebar dostaje glass automatycznie), `NSBackgroundExtensionView`, `NSSplitViewItemAccessoryViewController`. Na macOS 27 dodatkowo `cornerConfiguration` / `.containerConcentric`.
-- **Nowości w macOS 27:** użytkownik ma suwak od „ultra clear” do „fully tinted”. Sidebary sięgają krawędzi okna. Efekt „bounce” na kliknięcie. Wszystkie okna mają jeden promień narożników. Przy kompilacji Xcode 27 nie da się wyłączyć Liquid Glass.
-- **macOS 27 działa tylko na Apple Silicon.** Tahoe 26 to ostatni system dla Intela. **[?]** Informacja zależna od czasu, nie została tu zweryfikowana ze źródłem Apple; nie traktować jako faktu.
-- Dostępność: Reduce Transparency, Increase Contrast, Reduce Motion i „show borders” system obsługuje sam. Własne kontrolki muszą to respektować.
+- SwiftUI: `.glassEffect()`, `Glass.regular/.clear/.interactive()/.tint()`, `GlassEffectContainer`, `glassEffectID`/`glassEffectUnion` (morphing), `.buttonStyle(.glass/.glassProminent)`, `backgroundExtensionEffect()`, `scrollEdgeEffectStyle`. We check the exact signatures in Xcode 27.
+- AppKit: `NSGlassEffectView` (with `contentView`), `NSGlassEffectContainerView`, `NSSplitViewController` (the sidebar gets glass automatically), `NSBackgroundExtensionView`, `NSSplitViewItemAccessoryViewController`. On macOS 27, additionally `cornerConfiguration` / `.containerConcentric`.
+- **New in macOS 27:** the user has a slider from "ultra clear" to "fully tinted". Sidebars reach the window edge. A "bounce" effect on click. All windows share one corner radius. When building with Xcode 27 it is not possible to turn Liquid Glass off.
+- **macOS 27 runs only on Apple Silicon.** Tahoe 26 is the last system for Intel. **[?]** Time-dependent information, not verified here against an Apple source; do not treat as fact.
+- Accessibility: Reduce Transparency, Increase Contrast, Reduce Motion and "show borders" are handled by the system itself. Custom controls have to respect them.
 
-**Lista wiadomości:** w SwiftUI `List` na macOS jest 6–16× szybsza niż wcześniej (WWDC25). `LazyVStack` szacuje jednak wysokości, co psuje kotwiczenie przewijania przy doładowywaniu historii od góry i przy wierszach zmieniających wysokość. W czacie zdarza się to stale. **Decyzja: `NSCollectionView` z diffable data source.** Prototypujemy i profilujemy.
+**Message list:** in SwiftUI, `List` on macOS is 6–16× faster than before (WWDC25). `LazyVStack`, however, estimates heights, which breaks scroll anchoring when history is loaded from the top and for rows that change height. In a chat this happens constantly. **Decision: `NSCollectionView` with a diffable data source.** We prototype and profile.
 
-**Hybryda SwiftUI + AppKit (WWDC26 272):** `NSHostingView`, `NSHostingMenu`, `@Observable` napędza też widoki AppKit (domyślnie w wydaniach 2026).
-
----
-
-## 5. Most Rust ↔ Swift: UniFFI
-
-Źródła: [docs](https://mozilla.github.io/uniffi-rs/latest/), [CHANGELOG](https://github.com/mozilla/uniffi-rs/blob/main/CHANGELOG.md).
-
-- Wersja **0.32.2** (2026-09-22). Tryb proc-macro (`uniffi::setup_scaffolding!()`, `#[uniffi::export]`). Bindingi generuje `uniffi-bindgen-swift --xcframework --modulemap` w library mode.
-- `async fn` mapuje się na Swift `async`. `async_runtime = "tokio"`. **Brak anulowania**, więc anulowanie robimy sami (token lub `cancel()`).
-- Eventy z Rusta do Swifta idą przez **foreign traits** (`#[uniffi::export(foreign)]`); callback interfaces są „soft deprecated”. Callbacki przychodzą z dowolnego wątku, więc w Swifcie przeskakujemy na `@MainActor`. Metody muszą zwracać `Result`.
-- Swift 6: wygenerowany kod jest w większości `Sendable`, implementacje foreign traitów też muszą być `Sendable`. Wiadome luki są w kodzie async.
-- Pułapki:
-  - bindingi i crate muszą mieć tę samą wersję (checksumy),
-  - cykle referencji między Rustem a Swiftem cieką,
-  - modulemap w XCFramework musi nazywać się `module.modulemap`.
-- `cargo-swift` ułatwia pakowanie, ale nie ma jeszcze mapowania dla 0.32 **[?]**. Plan B: własny skrypt (`cargo build` + `uniffi-bindgen-swift` + `xcodebuild -create-xcframework`).
-- Alternatywa: `swift-bridge` (async w obie strony). Zostajemy przy UniFFI, bo ma większy ekosystem i używa go Mozilla.
+**SwiftUI + AppKit hybrid (WWDC26 272):** `NSHostingView`, `NSHostingMenu`, `@Observable` also drives AppKit views (by default in the 2026 releases).
 
 ---
 
-## 6. Rust: biblioteki
+## 5. Rust ↔ Swift bridge: UniFFI
 
-- `twilight` i `serenity` są nastawione na boty. **`twilight-model` da się użyć osobno**, więc rozważamy reużycie części typów. User API ma jednak sporo pól, których boty nie mają (READY, read states, settings proto). Decyzja: **własne modele**, z `twilight-model` jako inspiracją.
-- Kandydaci:
+Sources: [docs](https://mozilla.github.io/uniffi-rs/latest/), [CHANGELOG](https://github.com/mozilla/uniffi-rs/blob/main/CHANGELOG.md).
+
+- Version **0.32.2** (2026-09-22). Proc-macro mode (`uniffi::setup_scaffolding!()`, `#[uniffi::export]`). Bindings are generated by `uniffi-bindgen-swift --xcframework --modulemap` in library mode.
+- `async fn` maps to Swift `async`. `async_runtime = "tokio"`. **No cancellation**, so we implement cancellation ourselves (a token or `cancel()`).
+- Events from Rust to Swift go through **foreign traits** (`#[uniffi::export(foreign)]`); callback interfaces are "soft deprecated". Callbacks arrive from any thread, so in Swift we hop to `@MainActor`. Methods must return `Result`.
+- Swift 6: the generated code is mostly `Sendable`, and foreign trait implementations also have to be `Sendable`. Known gaps are in async code.
+- Pitfalls:
+  - the bindings and the crate must be the same version (checksums),
+  - reference cycles between Rust and Swift leak,
+  - the modulemap in the XCFramework must be named `module.modulemap`.
+- `cargo-swift` makes packaging easier, but it does not support 0.32 yet **[?]**. Plan B: our own script (`cargo build` + `uniffi-bindgen-swift` + `xcodebuild -create-xcframework`).
+- Alternative: `swift-bridge` (async both ways). We stay with UniFFI because it has a bigger ecosystem and Mozilla uses it.
+
+---
+
+## 6. Rust: libraries
+
+- `twilight` and `serenity` are bot-oriented. **`twilight-model` can be used on its own**, so we are considering reusing some of its types. The user API, however, has many fields that bots do not (READY, read states, settings proto). Decision: **our own models**, with `twilight-model` as inspiration.
+- Candidates:
   - `tokio`,
   - `tokio-tungstenite` (WS),
   - `zstd` (zstd-stream),
-  - `serde` + `simd-json`/`sonic-rs` (parsowanie),
-  - `reqwest`/`hyper` (HTTP, tylko jako fallback, patrz plan),
+  - `serde` + `simd-json`/`sonic-rs` (parsing),
+  - `reqwest`/`hyper` (HTTP, only as a fallback, see the plan),
   - `rusqlite` (cache),
   - `opus` (voice),
   - `prost` (user settings proto).
 
 ---
 
-## 7. Otwarte pytania do doczytania przed odpowiednimi fazami
+## 7. Open questions to read up on before the relevant phases
 
-1. `GUILD_MEMBER_LIST_UPDATE` i op 37: lista członków (faza 3).
-2. Captcha (hCaptcha) i QR remote auth (faza 1). *Aktualizacja 2026-11-09: QR remote auth zaimplementowane i działa na prawdziwym koncie; CAPTCHA nadal otwarta.*
-3. Cloud upload załączników (faza 4).
-4. `user_guild_settings` i powiadomienia (faza 4).
-5. Close codes gateway: które pozwalają na resume (faza 1).
-6. `X-Discord-Timezone` i pełny zestaw Client Properties dla klienta webowego w Safari (faza 1).
-7. Rust DAVE (`davey`, `dave-e2ee`) i `songbird`: status i licencje (v1.0 voice).
-8. Teza Legcorda „Discord przechodzi na Rust”: czy zmienia to coś w protokole?
-9. Czy fingerprint TLS z `URLSession` jest spójny z deklarowanym klientem Safari web (patrz plan, decyzja D4).
+1. `GUILD_MEMBER_LIST_UPDATE` and op 37: the member list (phase 3).
+2. Captcha (hCaptcha) and QR remote auth (phase 1). *Update 2026-11-09: QR remote auth is implemented and works on a real account; CAPTCHA is still open.*
+3. Cloud upload of attachments (phase 4).
+4. `user_guild_settings` and notifications (phase 4).
+5. Gateway close codes: which ones allow resume (phase 1).
+6. `X-Discord-Timezone` and the full set of Client Properties for the Safari web client (phase 1).
+7. Rust DAVE (`davey`, `dave-e2ee`) and `songbird`: status and licences (v1.0 voice).
+8. Legcord's claim "Discord is moving to Rust": does it change anything in the protocol?
+9. Whether the TLS fingerprint from `URLSession` is consistent with the claimed Safari web client (see the plan, decision D4).

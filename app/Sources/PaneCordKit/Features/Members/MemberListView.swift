@@ -8,6 +8,8 @@ private enum BulkAction: String, Identifiable {
 
 struct MemberListView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isSearching = false
     @State private var query = ""
     @State private var results: [Member]?
     @State private var searching = false
@@ -28,18 +30,54 @@ struct MemberListView: View {
         let sections = Self.sections(members)
         VStack(spacing: 0) {
             HStack(spacing: 6) {
-                ToolbarSearchField(
-                    text: $query,
-                    prompt: LocalizedString.string("members.list.searchPlaceholder"),
-                    controlSize: .small
-                )
-                if searching { ProgressView().controlSize(.mini) }
+                if isSearching || !query.isEmpty {
+                    ToolbarSearchField(
+                        text: $query,
+                        prompt: LocalizedString.string("members.list.searchPlaceholder"),
+                        controlSize: .small
+                    )
+                    if searching { ProgressView().controlSize(.mini) }
+                    Button {
+                        query = ""
+                        withAnimation(.smooth(duration: 0.18)) { isSearching = false }
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    if model.memberPresentation?.isPartial == true && results == nil {
+                        Text(model.memberPresentation?.isLoading == true
+                             ? LocalizedString.string("members.list.loadingFullDirectory")
+                             : LocalizedString.string("members.list.partialDirectory"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    Spacer(minLength: 4)
+                    Button {
+                        withAnimation(.smooth(duration: 0.18)) { isSearching = true }
+                    } label: {
+                        Image(systemName: "magnifyingglass")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(LocalizedString.string("members.list.searchPlaceholder"))
+                    .accessibilityLabel(LocalizedString.string("members.list.searchPlaceholder"))
+                }
                 if canSelect {
                     Button {
                         selecting.toggle()
                         if !selecting { selection = []; bulkResult = nil; moderationResult = nil }
                     } label: {
                         Image(systemName: selecting ? "checkmark.circle.fill" : "checkmark.circle")
+                            .font(.callout)
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(selecting ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
@@ -47,8 +85,9 @@ struct MemberListView: View {
                     .accessibilityLabel(LocalizedString.string(selecting ? "members.list.endSelection" : "members.list.startSelection"))
                 }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 8)
+            .padding(.horizontal, 10)
+            .padding(.top, 6)
+            .padding(.bottom, 2)
             if selecting { bulkBar }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 1, pinnedViews: []) {
@@ -59,26 +98,20 @@ struct MemberListView: View {
                         HStack { ProgressView().controlSize(.small); Text(LocalizedString.string("members.list.loading")).font(.caption) }
                             .padding(10)
                     }
-                    if model.memberPresentation?.isPartial == true && results == nil {
-                        Text(model.memberPresentation?.isLoading == true
-                             ? LocalizedString.string("members.list.loadingFullDirectory")
-                             : LocalizedString.string("members.list.partialDirectory"))
-                            .font(.caption).foregroundStyle(.secondary).padding(10)
-                    }
                     if sections.isEmpty && model.memberPresentation?.isLoading == false && model.memberLoadError == nil {
                         Text(results == nil
                              ? LocalizedString.string("members.list.empty")
                              : LocalizedString.string("members.list.noMatches"))
                             .font(.caption).foregroundStyle(.secondary).padding(10)
                     }
-                    ForEach(sections, id: \.title) { section in
+                    ForEach(Array(sections.enumerated()), id: \.element.title) { index, section in
                         Text(LocalizedString.string("members.list.sectionHeader",
                                                     section.title.uppercased(), section.members.count))
-                            .font(.subheadline.weight(.semibold))
+                            .font(.caption.weight(.semibold))
                             .tracking(0.4)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(section.color.map { Color.roleColor($0, for: colorScheme).opacity(0.9) } ?? .secondary)
                             .padding(.horizontal, 10)
-                            .padding(.top, 16)
+                            .padding(.top, index == 0 ? 6 : 14)
                             .padding(.bottom, 4)
                         ForEach(section.members) { member in
                             MemberRow(member: member, offline: section.isOffline,
@@ -341,7 +374,7 @@ struct MemberListView: View {
         }
     }
 
-    struct Section { let title: String; let members: [Member]; let isOffline: Bool }
+    struct Section { let title: String; let members: [Member]; let isOffline: Bool; var color: UInt32? = nil }
 
     static func sections(_ members: [Member]) -> [Section] {
         let online = members.filter { $0.user.status != .offline && $0.user.status != .unknown }
@@ -350,7 +383,7 @@ struct MemberListView: View {
         var result: [Section] = []
         let hoisted = Dictionary(grouping: online.filter { $0.hoistRole != nil }) { $0.hoistRole! }
         for role in hoisted.keys.sorted(by: { $0.position > $1.position }) {
-            result.append(Section(title: role.name, members: hoisted[role]!.sorted { $0.displayName < $1.displayName }, isOffline: false))
+            result.append(Section(title: role.name, members: hoisted[role]!.sorted { $0.displayName < $1.displayName }, isOffline: false, color: role.color))
         }
         let rest = online.filter { $0.hoistRole == nil }.sorted { $0.displayName < $1.displayName }
         if !rest.isEmpty {
@@ -370,6 +403,7 @@ struct MemberListView: View {
 
 private struct MemberRow: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.colorScheme) private var colorScheme
     var member: Member
     var offline: Bool
     var selecting: Bool = false
@@ -405,7 +439,7 @@ private struct MemberRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 4) {
                         StyledName(text: member.displayName, style: member.user.nameStyle,
-                                   fallback: member.colorRole?.color.map { Color(rgb: $0) } ?? .primary)
+                                   fallback: member.colorRole?.color.map { Color.roleColor($0, for: colorScheme) } ?? .primary)
                             .font(.body.weight(.medium))
                             .lineLimit(1)
                         if member.user.isBot {
@@ -415,9 +449,6 @@ private struct MemberRow: View {
                                 .padding(.horizontal, 3).padding(.vertical, 1)
                                 .background(RoundedRectangle(cornerRadius: 3).fill(model.appearance.accent == .monochrome ? Color.primary.opacity(0.16) : model.appearance.accent.color))
                         }
-                    }
-                    if member.user.status == .dnd {
-                        Text(member.user.status.label).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                     }
                     if let activity = member.user.richActivities.first?.name, !activity.isEmpty {
                         Text(activity).font(.subheadline).foregroundStyle(.secondary)
@@ -464,7 +495,9 @@ private struct MemberRow: View {
                             note: model.note(for: member.user.id),
                             saveNote: { await model.setUserNote(member.user.id, note: $0) },
                             loadBadges: { await model.loadUserBadges(member.user.id) },
-                            loadProfileEffect: { await model.loadProfileEffect($0) })
+                            loadProfileEffect: { await model.loadProfileEffect($0) },
+                            sendMessage: member.user.id == model.currentUser?.id ? nil
+                                : { await model.sendDirectMessage(to: member.user.id, text: $0) })
         }
         .onChange(of: member.user.id) { _, _ in showingProfile = false }
         .onChange(of: selecting) { _, active in if active { showingProfile = false } }

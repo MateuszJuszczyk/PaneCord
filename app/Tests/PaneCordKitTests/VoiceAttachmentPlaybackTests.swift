@@ -53,11 +53,13 @@ import Testing
         voice.toggle(source)
         try await waitFor { voice.phase == .paused && voice.position < 0.05 }
         voice.toggle(source)
-        try await waitFor { voice.phase == .playing && voice.position > 0.05 }
+        try await waitFor { Self.hasPlayed(voice) }
 
         next.toggle(source)
         #expect(voice.phase == .idle)
-        try await waitFor { next.phase == .playing && next.position > 0.05 }
+        try await waitFor { Self.hasPlayed(next) }
+        // Finished, the player no longer ticks, so only the pipeline can end its stale lease.
+        try await waitFor { next.phase == .paused }
         pipeline.endAccount()
         try await waitFor { next.phase == .idle }
         #expect(next.duration == nil)
@@ -82,6 +84,12 @@ import Testing
         PaneCordKit.Attachment(id: 2, filename: "voice-message.ogg", width: nil, height: nil, placeholderHue: 0,
                                url: original, proxyURL: proxy, contentType: "audio/ogg; codecs=opus",
                                durationSecs: 1.2, waveform: [0, 40, 100, 40])
+    }
+
+    /// Playing past the start, or already finished: a busy main actor in a parallel suite can
+    /// hide the whole 1.2 s clip between two samples.
+    private static func hasPlayed(_ player: VoiceAttachmentPlayback) -> Bool {
+        (player.phase == .playing && player.position > 0.05) || (player.phase == .paused && player.duration != nil)
     }
 
     private func waitFor(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {

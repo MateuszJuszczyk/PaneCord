@@ -613,6 +613,26 @@ public final class AppModel {
         }
     }
 
+    /// The profile card's "Message @user" field: opens (or creates) the DM, switches to it and
+    /// sends the text there. Returns false when the conversation could not be opened.
+    @discardableResult
+    public func sendDirectMessage(to user: Snowflake, text: String) async -> Bool {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, user != 0, user != currentUser?.id else { return false }
+        do {
+            let channel = try await service.openDM(user: user)
+            guard channel.recipients.isEmpty || (channel.recipients.count == 1 && channel.recipients[0].id == user) else { return false }
+            if !privateChannels.contains(where: { $0.id == channel.id }) { privateChannels.insert(channel, at: 0) }
+            await open(channel: channel.id)
+            guard selectedChannelID == channel.id else { return false }
+            await send(text)
+            return true
+        } catch {
+            loadError = ServiceErrorMessage.text(error)
+            return false
+        }
+    }
+
     private func loadFriends(ticket: UInt64) async {
         guard ticket == friendsGeneration else { return }
         friendsLoading = true

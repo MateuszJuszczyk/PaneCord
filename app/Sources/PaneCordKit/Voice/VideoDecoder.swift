@@ -201,7 +201,6 @@ public final class VideoDecoder: @unchecked Sendable {
     private var machine = VideoDecoderStateMachine()
     private var session: VTDecompressionSession?
     private var format: CMVideoFormatDescription?
-    private var dropped = 0
 
     public init() {}
 
@@ -217,22 +216,16 @@ public final class VideoDecoder: @unchecked Sendable {
 
     public var isRunning: Bool { state == .running }
 
-    /// Frames dropped since the session was created, because they could not be decoded.
-    public var droppedFrames: Int {
-        lock.lock(); defer { lock.unlock() }
-        return dropped
-    }
-
-    /// Decodes one encoded frame. Returns nil when the frame cannot be decoded, which is counted
-    /// and leaves the decoder running.
+    /// Decodes one encoded frame. Returns nil when the frame cannot be decoded, which leaves
+    /// the decoder running.
     public func decode(_ data: Data, at timestamp: CMTime) -> CVPixelBuffer? {
-        guard !hasFailed else { return drop() }
+        guard !hasFailed else { return nil }
         let units = VideoNALUnits.parse(data)
-        guard !units.isEmpty else { return drop() }
-        guard let format = format(for: units) else { return drop() }
-        guard let session = session(for: format) else { return drop() }
+        guard !units.isEmpty else { return nil }
+        guard let format = format(for: units) else { return nil }
+        guard let session = session(for: format) else { return nil }
         guard let sample = Self.sampleBuffer(units, format: format, timestamp: timestamp) else {
-            return drop()
+            return nil
         }
         let output = VideoDecodeOutput()
         let status = VTDecompressionSessionDecodeFrame(session,
@@ -241,9 +234,9 @@ public final class VideoDecoder: @unchecked Sendable {
                                                       infoFlagsOut: nil) { status, _, imageBuffer, _, _ in
             output.receive(status: status, imageBuffer: imageBuffer)
         }
-        guard status == noErr else { return drop() }
+        guard status == noErr else { return nil }
         let result = output.result
-        guard result.status == noErr, let buffer = result.buffer else { return drop() }
+        guard result.status == noErr, let buffer = result.buffer else { return nil }
         return buffer
     }
 
@@ -298,13 +291,6 @@ public final class VideoDecoder: @unchecked Sendable {
         session = createdSession
         lock.unlock()
         return createdSession
-    }
-
-    private func drop() -> CVPixelBuffer? {
-        lock.lock()
-        dropped += 1
-        lock.unlock()
-        return nil
     }
 
     private func fail(_ reason: String) {

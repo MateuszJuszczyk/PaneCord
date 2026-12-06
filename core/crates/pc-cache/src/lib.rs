@@ -6,7 +6,10 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{
+        Mutex,
+        atomic::{AtomicI64, Ordering},
+    },
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -183,10 +186,13 @@ impl CacheStore {
 
     /// Newest `limit` messages for a channel, ascending by ID.
     pub fn messages(&self, channel: u64, limit: usize) -> Vec<(u64, String)> {
+        if limit == 0 {
+            return Vec::new();
+        }
         let Ok(conn) = self.conn.lock() else {
             return Vec::new();
         };
-        let limit = limit.clamp(1, MAX_MESSAGES_PER_CHANNEL) as i64;
+        let limit = limit.min(MAX_MESSAGES_PER_CHANNEL) as i64;
         let Ok(mut statement) = conn.prepare(
             "SELECT message_id, payload FROM (
                  SELECT message_id, payload FROM messages WHERE channel_id = ?1
@@ -213,10 +219,19 @@ impl CacheStore {
 }
 
 fn now() -> i64 {
-    SystemTime::now()
+    static LAST_STAMP: AtomicI64 = AtomicI64::new(0);
+    let wall = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
+        .map(|d| (d.as_micros().min(i64::MAX as u128)) as i64)
+        .unwrap_or(0);
+    let mut prev = LAST_STAMP.load(Ordering::Relaxed);
+    loop {
+        let next = wall.max(prev.saturating_add(1));
+        match LAST_STAMP.compare_exchange_weak(prev, next, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => return next,
+            Err(observed) => prev = observed,
+        }
+    }
 }
 
 fn prune_channels(conn: &Connection) -> Result<(), Error> {
@@ -227,13 +242,13 @@ fn prune_channels(conn: &Connection) -> Result<(), Error> {
     }
     conn.execute(
         "DELETE FROM messages WHERE channel_id NOT IN (
-             SELECT id FROM channels ORDER BY updated_at DESC LIMIT ?1
+             SELECT id FROM channels ORDER BY updated_at DESC, id DESC LIMIT ?1
          )",
         params![MAX_CHANNELS as i64],
     )?;
     conn.execute(
         "DELETE FROM channels WHERE id NOT IN (
-             SELECT id FROM channels ORDER BY updated_at DESC LIMIT ?1
+             SELECT id FROM channels ORDER BY updated_at DESC, id DESC LIMIT ?1
          )",
         params![MAX_CHANNELS as i64],
     )?;

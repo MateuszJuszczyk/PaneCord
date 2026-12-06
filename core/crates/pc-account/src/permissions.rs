@@ -1,6 +1,7 @@
 //! Pure, conservative VIEW_CHANNEL evaluation. No fetching or UI policy.
 use crate::{AccountSnapshot, AccountState};
 use serde_json::Value;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Visibility {
@@ -112,25 +113,57 @@ impl AccountSnapshot {
             },
         )
     }
-    /// Final permission bitfield for one user in one channel, or `None` when the
-    /// projection is incomplete. Threads inherit their parent's bits.
-    fn permission_bits(&self, guild: &str, channel: &str, user: &str) -> Option<u64> {
+    /// Precomputed guild-level permission base for one user so scanning all channels in a
+    /// guild avoids O(channels * member_roles * guild_roles) linear scans.
+    fn guild_permission_base<'a>(
+        &'a self,
+        guild: &str,
+        user: &str,
+    ) -> Option<GuildPermissionBase<'a>> {
         let g = self.guilds.get(guild)?;
         if g.unavailable {
             return None;
         }
-        let c = self.guild_channels.get(guild)?.get(channel)?;
+        if g.owner_id.as_deref() == Some(user) {
+            return Some(GuildPermissionBase::All);
+        }
+        let roles = g.roles.as_ref()?;
+        let member = self.members.get(guild)?.get(user)?;
+        let ids = member.role_ids.as_ref()?;
+        let role_map: HashMap<&str, Option<&str>> = roles
+            .iter()
+            .map(|r| (r.id.as_str(), r.permissions.as_deref()))
+            .collect();
+        let mut base = 0u64;
+        for id in std::iter::once(guild).chain(ids.iter().map(String::as_str)) {
+            let perms = (*role_map.get(id)?)?;
+            base |= bits(perms)?;
+        }
+        if base & ADMINISTRATOR != 0 {
+            return Some(GuildPermissionBase::All);
+        }
+        g.owner_id.as_ref()?;
+        let role_ids: HashSet<&str> = ids.iter().map(String::as_str).collect();
+        Some(GuildPermissionBase::Scoped { base, role_ids })
+    }
+
+    fn permission_bits_in_channels(
+        channels: &std::collections::BTreeMap<String, crate::GuildChannel>,
+        guild: &str,
+        c: &crate::GuildChannel,
+        user: &str,
+        guild_base: Option<&GuildPermissionBase<'_>>,
+    ) -> Option<u64> {
         let kind = c.kind?;
         if matches!(kind, 10..=12) {
-            let parent = self
-                .guild_channels
-                .get(guild)?
-                .get(c.parent_id.as_deref()?)?;
+            let parent = channels.get(c.parent_id.as_deref()?)?;
             // Reject malformed thread-parent chains, including cycles.
             if matches!(parent.kind?, 10..=12) {
                 return None;
             }
-            return match self.permission_bits(guild, &parent.id, user)? {
+            return match Self::permission_bits_in_channels(
+                channels, guild, parent, user, guild_base,
+            )? {
                 bits if bits & VIEW_CHANNEL == 0 => Some(bits),
                 // Private thread membership and manage-thread access are not projected yet.
                 bits if kind != 12 => Some(bits),
@@ -140,80 +173,120 @@ impl AccountSnapshot {
         if !matches!(kind, 0 | 2 | 4 | 5 | 13 | 14 | 15 | 16) {
             return None;
         }
-        if g.owner_id.as_deref() == Some(user) {
-            return Some(u64::MAX);
-        }
-        let roles = g.roles.as_ref()?;
-        let member = self.members.get(guild)?.get(user)?;
-        let ids = member.role_ids.as_ref()?;
-        let mut base = 0;
-        for id in std::iter::once(guild).chain(ids.iter().map(String::as_str)) {
-            let role = roles.iter().find(|r| r.id == id)?;
-            base |= bits(role.permissions.as_deref()?)?;
-        }
-        if base & ADMINISTRATOR != 0 {
-            return Some(u64::MAX);
-        }
-        g.owner_id.as_ref()?;
-        let overwrites = c.permission_overwrites.as_ref()?;
-        let mut stages = [(0, 0); 3];
-        for o in overwrites {
-            let stage = match o.kind {
-                0 if o.id == guild => Some(0),
-                0 if ids.contains(&o.id) => Some(1),
-                1 if o.id == user => Some(2),
-                0 | 1 => None,
-                _ => return None,
-            };
-            if let Some(i) = stage {
-                stages[i].0 |= bits(o.deny.as_deref()?)?;
-                stages[i].1 |= bits(o.allow.as_deref()?)?;
+        match guild_base? {
+            GuildPermissionBase::All => Some(u64::MAX),
+            GuildPermissionBase::Scoped { base, role_ids } => {
+                let overwrites = c.permission_overwrites.as_ref()?;
+                let mut stages = [(0, 0); 3];
+                for o in overwrites {
+                    let stage = match o.kind {
+                        0 if o.id == guild => Some(0),
+                        0 if role_ids.contains(o.id.as_str()) => Some(1),
+                        1 if o.id == user => Some(2),
+                        0 | 1 => None,
+                        _ => return None,
+                    };
+                    if let Some(i) = stage {
+                        stages[i].0 |= bits(o.deny.as_deref()?)?;
+                        stages[i].1 |= bits(o.allow.as_deref()?)?;
+                    }
+                }
+                let mut result = *base;
+                for (deny, allow) in stages {
+                    result = (result & !deny) | allow;
+                }
+                Some(result)
             }
         }
-        for (deny, allow) in stages {
-            base = (base & !deny) | allow;
+    }
+
+    /// Final permission bitfield for one user in one channel, or `None` when the
+    /// projection is incomplete. Threads inherit their parent's bits.
+    fn permission_bits(&self, guild: &str, channel: &str, user: &str) -> Option<u64> {
+        let g = self.guilds.get(guild)?;
+        if g.unavailable {
+            return None;
         }
-        Some(base)
+        let channels = self.guild_channels.get(guild)?;
+        let c = channels.get(channel)?;
+        let base = self.guild_permission_base(guild, user);
+        Self::permission_bits_in_channels(channels, guild, c, user, base.as_ref())
     }
 }
+
+enum GuildPermissionBase<'a> {
+    All,
+    Scoped {
+        base: u64,
+        role_ids: HashSet<&'a str>,
+    },
+}
+
 impl AccountState {
     /// Read all known channel decisions for the current user under one account lock.
     pub fn guild_channel_visibilities(&self, guild: &str) -> Option<Vec<(String, Visibility)>> {
         let s = self.inner.read().ok()?;
-        s.guilds.get(guild)?;
+        let g = s.guilds.get(guild)?;
         let user = s.current_user_id.as_deref();
-        Some(
-            s.guild_channels
-                .get(guild)
-                .into_iter()
-                .flat_map(|channels| channels.keys())
-                .map(|id| {
-                    (
-                        id.clone(),
-                        user.map_or(Visibility::Unknown, |user| {
-                            s.channel_visibility(guild, id, user)
-                        }),
-                    )
-                })
-                .collect(),
-        )
+        let base = if g.unavailable {
+            None
+        } else {
+            user.and_then(|u| s.guild_permission_base(guild, u))
+        };
+        let Some(channels) = s.guild_channels.get(guild) else {
+            return Some(Vec::new());
+        };
+        let mut out = Vec::with_capacity(channels.len());
+        for (id, channel) in channels {
+            let decision = if g.unavailable {
+                Visibility::Unknown
+            } else if let Some(user) = user {
+                match AccountSnapshot::permission_bits_in_channels(
+                    channels,
+                    guild,
+                    channel,
+                    user,
+                    base.as_ref(),
+                ) {
+                    Some(bits) if bits & VIEW_CHANNEL != 0 => Visibility::Allowed,
+                    Some(_) => Visibility::Denied,
+                    None => Visibility::Unknown,
+                }
+            } else {
+                Visibility::Unknown
+            };
+            out.push((id.clone(), decision));
+        }
+        Some(out)
     }
 
     /// Channels where the current user holds `MANAGE_MESSAGES`, under one account lock.
     /// Channels with an incomplete projection are omitted rather than assumed granted.
     pub fn guild_manageable_channels(&self, guild: &str) -> Option<Vec<String>> {
         let s = self.inner.read().ok()?;
-        s.guilds.get(guild)?;
+        let g = s.guilds.get(guild)?;
         let user = s.current_user_id.as_deref()?;
+        if g.unavailable {
+            return Some(Vec::new());
+        }
+        let base = s.guild_permission_base(guild, user);
+        let Some(channels) = s.guild_channels.get(guild) else {
+            return Some(Vec::new());
+        };
         Some(
-            s.guild_channels
-                .get(guild)
-                .into_iter()
-                .flat_map(|channels| channels.keys())
-                .filter(|id| {
-                    s.channel_permission(guild, id, user, MANAGE_MESSAGES) == Visibility::Allowed
+            channels
+                .iter()
+                .filter(|(_, channel)| {
+                    AccountSnapshot::permission_bits_in_channels(
+                        channels,
+                        guild,
+                        channel,
+                        user,
+                        base.as_ref(),
+                    )
+                    .is_some_and(|bits| bits & MANAGE_MESSAGES != 0)
                 })
-                .cloned()
+                .map(|(id, _)| id.clone())
                 .collect(),
         )
     }

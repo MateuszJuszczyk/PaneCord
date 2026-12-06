@@ -78,9 +78,6 @@ public struct CommandOption: Identifiable, Hashable, Sendable {
             case .unknown: "Unknown"
             }
         }
-
-        /// True for the kinds the form collects as free text.
-        public var isTextual: Bool { self == .string || self == .integer || self == .number }
     }
 
     public var id: String { name }

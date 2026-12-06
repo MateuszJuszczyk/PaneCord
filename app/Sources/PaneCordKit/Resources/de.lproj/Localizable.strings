@@ -76,6 +76,9 @@
 "settings.appearance.accent" = "Akzentfarbe";
 "settings.appearance.accentMonochrome" = "Monochrom";
 "settings.appearance.background" = "Hintergrund";
+"settings.appearance.transparency" = "Transparenz";
+"settings.appearance.transparencyLess" = "Weniger transparent";
+"settings.appearance.transparencyMore" = "Transparenter";
 "settings.appearance.contrastNote" = "„Transparenz reduzieren“ und „Kontrast erhöhen“ haben Vorrang vor der gewählten Hintergrundfarbe.";
 "settings.appearance.layoutSection" = "Layout";
 "settings.appearance.density" = "Nachrichtendichte";
@@ -395,6 +398,7 @@
 "chat.row.today" = "Heute";
 "chat.row.yesterday" = "Gestern";
 "chat.row.moreReactions" = "Weitere Emojis…";
+"chat.row.addReaction" = "Reaktion hinzufügen";
 "chat.emoji.server" = "Server-Emojis";
 "chat.row.react" = "Reagieren";
 "chat.row.createThread" = "Thread erstellen…";
@@ -1456,6 +1460,11 @@
 "profile.mutualFriendFallback" = "Benutzer %@";
 "profile.mutualFriends.one" = "1 gemeinsamer Freund";
 "profile.mutualFriends.other" = "%lld gemeinsame Freunde";
+"profile.messagePlaceholder" = "Nachricht an @%@";
+"profile.mutualServers.one" = "1 gemeinsamer Server";
+"profile.mutualServers.other" = "%lld gemeinsame Server";
+"profile.showDetails" = "Gemeinsame, Verbindungen und Notiz anzeigen";
+"profile.hideDetails" = "Details ausblenden";
 "profile.serverFallback" = "Server %@";
 "profile.connectionsSection" = "Verbindungen";
 "profile.copyUserID" = "Benutzer-ID kopieren";

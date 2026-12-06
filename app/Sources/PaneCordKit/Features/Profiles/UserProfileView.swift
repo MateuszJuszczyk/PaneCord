@@ -21,6 +21,8 @@ struct UserProfileButton: View {
     var loadBadges: (() async -> [UserBadge])? = nil
     /// The catalog artwork for one profile effect SKU. Nil hides the effect.
     var loadProfileEffect: ((Snowflake) async -> ProfileEffect?)? = nil
+    /// Opens a DM and sends the text there. Nil hides the card's message field.
+    var sendMessage: ((String) async -> Bool)? = nil
     @State private var isPresented = false
 
     var body: some View {
@@ -39,7 +41,8 @@ struct UserProfileButton: View {
             UserProfileView(user: presentedUser, member: member, developerMode: developerMode,
                             animatesDecoration: animatesDecoration,
                             loadProfile: loadProfile, note: note, saveNote: saveNote,
-                            loadBadges: loadBadges, loadProfileEffect: loadProfileEffect)
+                            loadBadges: loadBadges, loadProfileEffect: loadProfileEffect,
+                            sendMessage: sendMessage)
         }
         .onChange(of: user.id) { _, _ in isPresented = false }
     }
@@ -66,6 +69,8 @@ struct UserProfileView: View {
     var loadBadges: (() async -> [UserBadge])? = nil
     /// The catalog artwork for one profile effect SKU. Nil hides the effect.
     var loadProfileEffect: ((Snowflake) async -> ProfileEffect?)? = nil
+    /// Opens a DM and sends the text there. Nil hides the message field.
+    var sendMessage: ((String) async -> Bool)? = nil
     @State private var badges: [UserBadge] = []
     @State private var profileEffect: ProfileEffect?
     var initialProfile: UserProfile? = nil
@@ -77,6 +82,11 @@ struct UserProfileView: View {
     @State private var editingNote = false
     @State private var savingNote = false
     @State private var noteFailure: String?
+    @State private var showsDetails = false
+    @State private var messageDraft = ""
+    @State private var sendingMessage = false
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         ViewThatFits(in: .vertical) {
@@ -87,7 +97,24 @@ struct UserProfileView: View {
         .frame(maxHeight: 560)
         .fixedSize(horizontal: false, vertical: true)
         .background {
-            if let profileEffect { ProfileEffectBackdrop(effect: profileEffect) }
+            ZStack {
+                if let theme {
+                    LinearGradient(colors: [theme.primary, theme.accent], startPoint: .top, endPoint: .bottom)
+                    // Discord darkens the theme so any colour pair keeps the text readable.
+                    Color.black.opacity(0.35)
+                }
+                if let profileEffect { ProfileEffectBackdrop(effect: profileEffect) }
+            }
+            .ignoresSafeArea()
+        }
+        .overlay {
+            if let theme {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(LinearGradient(colors: [theme.primary, theme.accent], startPoint: .top, endPoint: .bottom),
+                                  lineWidth: 2)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+            }
         }
         .environment(\.openURL, ExternalURLRouter.shared.action())
         .task(id: user.id) { await load() }
@@ -100,102 +127,201 @@ struct UserProfileView: View {
         .task(id: profile?.profileEffectSKU) { await loadEffect() }
     }
 
+    /// Discord's profile popout: banner, overlapping avatar, name, a one-line summary of what
+    /// the account shares with this user, role chips and a message field. Longer lists
+    /// (mutual friends and servers, connections, the private note) open on demand.
     private var profileContent: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            if let profile, profile.bannerURL != nil || profile.accentColor != nil {
-                RemoteImage(request: profile.bannerURL.map { MediaRequest(url: $0, maxPixel: 600, animated: false) },
-                            cornerRadius: 9, placeholder: profile.accentColor.map { Color(rgb: $0) } ?? .secondary.opacity(0.12))
-                    .frame(height: 76)
-                    .accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 0) {
+            ZStack(alignment: .bottomLeading) {
+                banner
+                AvatarView(user: profileAvatar, size: 80, showsStatus: true, animatesDecoration: animatesDecoration)
+                    .padding(4)
+                    .background(Circle().fill(theme.map { AnyShapeStyle($0.primary.mix(with: .black, by: 0.35)) }
+                                              ?? AnyShapeStyle(.background)))
+                    .padding(.leading, 12)
+                    .offset(y: 44)
             }
-            HStack(alignment: .top, spacing: 12) {
-                AvatarView(user: profileAvatar, size: 56, showsStatus: true, animatesDecoration: animatesDecoration)
-                VStack(alignment: .leading, spacing: 3) {
-                    StyledName(text: displayName, style: profile?.user.nameStyle ?? user.nameStyle,
-                               fallback: member?.colorRole?.color.map { Color(rgb: $0) } ?? .primary)
-                        .font(.headline)
-                        .textSelection(.enabled)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 2)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background {
-                            if let nameplate = activeNameplate {
-                                NameplateBackdrop(nameplate: nameplate)
+            .overlay(alignment: .topTrailing) { cardMenu }
+            .zIndex(1)
+
+            VStack(alignment: .leading, spacing: 12) {
+                header
+                if let profile, let pronouns = profile.pronouns, !pronouns.isEmpty {
+                    Text(pronouns).font(.callout).foregroundStyle(.secondary)
+                }
+                presence
+                if let bio = profile?.displayBio {
+                    Text(bio).font(.callout).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if isLoading {
+                    ProgressView().controlSize(.small)
+                } else if let loadError {
+                    Text(loadError).font(.caption).foregroundStyle(.secondary)
+                }
+                summary
+                roles
+                if showsDetails { details }
+                messageField
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 52)
+            .padding(.bottom, 16)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private var banner: some View {
+        if let profile, profile.bannerURL != nil || profile.accentColor != nil || theme != nil {
+            RemoteImage(request: profile.bannerURL.map { MediaRequest(url: $0, maxPixel: 600, animated: false) },
+                        cornerRadius: 0,
+                        placeholder: theme?.primary ?? profile.accentColor.map { Color(rgb: $0) } ?? .secondary.opacity(0.12))
+                .frame(height: 96)
+                .frame(maxWidth: .infinity)
+                .clipped()
+                .accessibilityHidden(true)
+        } else {
+            Rectangle().fill(member?.colorRole?.color.map { Color(rgb: $0).opacity(0.5) } ?? Color.secondary.opacity(0.15))
+                .frame(height: 96)
+                .accessibilityHidden(true)
+        }
+    }
+
+    @ViewBuilder private var cardMenu: some View {
+        if developerMode {
+            Menu {
+                Button(LocalizedString.string("profile.copyUserID"), systemImage: "doc.on.doc") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(String(user.id), forType: .string)
+                }
+            } label: {
+                Image(systemName: "ellipsis").font(.system(size: 13, weight: .semibold))
+                    .frame(width: 28, height: 28)
+            }
+            .menuStyle(.button)
+            .menuIndicator(.hidden)
+            .buttonStyle(.borderless)
+            .glassEffect(.regular, in: .circle)
+            .padding(10)
+        }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            StyledName(text: displayName, style: profile?.user.nameStyle ?? user.nameStyle,
+                       fallback: member?.colorRole?.color.map { Color.roleColor($0, for: colorScheme) } ?? .primary)
+                .font(.title2.weight(.bold))
+                .textSelection(.enabled)
+                .padding(.horizontal, activeNameplate == nil ? 0 : 8)
+                .padding(.vertical, activeNameplate == nil ? 0 : 2)
+                .background {
+                    if let nameplate = activeNameplate { NameplateBackdrop(nameplate: nameplate) }
+                }
+            HStack(spacing: 6) {
+                Text(user.username).font(.callout).foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .lineLimit(1)
+                if user.isBot {
+                    Text(LocalizedString.string("profile.botBadge")).font(.system(size: 9, weight: .bold))
+                        .padding(.horizontal, 4).padding(.vertical, 1)
+                        .background(RoundedRectangle(cornerRadius: 3).fill(.secondary.opacity(0.25)))
+                }
+                if !badges.isEmpty {
+                    HStack(spacing: 3) {
+                        ForEach(badges) { badge in BadgeChip(badge: badge) }
+                    }
+                    .padding(.horizontal, 4).padding(.vertical, 2)
+                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(.separator))
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel(LocalizedString.string(
+                        "profile.badgesLabel", badges.map(\.title).joined(separator: ", ")))
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var presence: some View {
+        if !plainActivities.isEmpty || !user.richActivities.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(Array(plainActivities.enumerated()), id: \.offset) { _, activity in
+                    Text(activity).font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                ForEach(user.richActivities, id: \.self) { activity in
+                    RichActivityBlock(activity: activity)
+                }
+            }
+        }
+    }
+
+    /// "3 mutual friends • 7 mutual servers", with the first friends' avatars; it opens the
+    /// full lists, the connections and the note.
+    @ViewBuilder private var summary: some View {
+        let friends = profile.map { $0.mutualFriendsCount ?? $0.mutualFriends.count } ?? 0
+        let servers = profile?.mutualGuilds.count ?? 0
+        let hasDetails = friends > 0 || servers > 0 || !(profile?.connectedAccounts.isEmpty ?? true) || saveNote != nil
+        if hasDetails {
+            Button {
+                withAnimation(.smooth(duration: 0.2)) { showsDetails.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    if let mutuals = profile?.mutualFriends.prefix(3), !mutuals.isEmpty {
+                        HStack(spacing: -6) {
+                            ForEach(Array(mutuals)) { friend in
+                                AvatarView(user: friend, size: 18)
+                                    .overlay(Circle().strokeBorder(.background, lineWidth: 1.5))
                             }
                         }
-                    if member?.nickname != nil && member?.displayName != user.displayName {
-                        Text(user.displayName).font(.subheadline).foregroundStyle(.secondary)
                     }
-                    Text("@\(user.username)").font(.subheadline).foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                    if user.isBot {
-                        Text(LocalizedString.string("profile.botBadge")).font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(.secondary)
+                    Text(summaryText(friends: friends, servers: servers))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                        .rotationEffect(.degrees(showsDetails ? 180 : 0))
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .help(LocalizedString.string(showsDetails ? "profile.hideDetails" : "profile.showDetails"))
+        }
+    }
+
+    private func summaryText(friends: Int, servers: Int) -> String {
+        var parts: [String] = []
+        if friends > 0 {
+            parts.append(friends == 1 ? LocalizedString.string("profile.mutualFriends.one")
+                                      : LocalizedString.string("profile.mutualFriends.other", friends))
+        }
+        if servers > 0 {
+            parts.append(servers == 1 ? LocalizedString.string("profile.mutualServers.one")
+                                      : LocalizedString.string("profile.mutualServers.other", servers))
+        }
+        return parts.isEmpty ? LocalizedString.string("profile.showDetails") : parts.joined(separator: " • ")
+    }
+
+    @ViewBuilder private var roles: some View {
+        if let member, !member.roles.isEmpty {
+            WrapLayout(spacing: 6, lineSpacing: 6) {
+                ForEach(member.roles) { role in
+                    HStack(spacing: 5) {
+                        Circle().fill(role.color.map { Color(rgb: $0) } ?? Color.secondary)
+                            .frame(width: 10, height: 10)
+                        Text(role.name).font(.caption).lineLimit(1)
                     }
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.separator))
                 }
             }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(LocalizedString.string("profile.rolesSection") + ": "
+                                + member.roles.map(\.name).joined(separator: ", "))
+        }
+    }
 
-            if !badges.isEmpty {
-                HStack(spacing: 5) {
-                    ForEach(badges) { badge in
-                        BadgeChip(badge: badge)
-                    }
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel(LocalizedString.string(
-                    "profile.badgesLabel", badges.map(\.title).joined(separator: ", ")))
-            }
-
-            if let profile, let pronouns = profile.pronouns, !pronouns.isEmpty {
-                Text(pronouns).font(.callout).foregroundStyle(.secondary)
-            }
-            if let bio = profile?.displayBio {
-                Text(bio).font(.callout).textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else if isLoading {
-                HStack { ProgressView().controlSize(.small); Text(LocalizedString.string("profile.loading")).font(.caption) }
-            } else if let loadError {
-                Text(loadError).font(.caption).foregroundStyle(.secondary)
-            }
-
-            if user.status != .unknown || !plainActivities.isEmpty || !user.richActivities.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    if user.status != .unknown {
-                        HStack(spacing: 6) {
-                            StatusDot(status: user.status, size: 9)
-                            Text(user.status.label)
-                        }
-                        .font(.callout)
-                    }
-                    ForEach(Array(plainActivities.enumerated()), id: \.offset) { _, activity in
-                        Text(activity).font(.callout).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    ForEach(user.richActivities, id: \.self) { activity in
-                        RichActivityBlock(activity: activity)
-                    }
-                }
-            }
-
-            if let member, !member.roles.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(LocalizedString.string("profile.rolesSection")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 6) {
-                            ForEach(member.roles) { role in
-                                HStack(spacing: 6) {
-                                    Circle().fill(role.color.map { Color(rgb: $0) } ?? Color.secondary)
-                                        .frame(width: 7, height: 7)
-                                    Text(role.name).font(.callout)
-                                }
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .frame(maxHeight: 120)
-                }
-            }
-
+    @ViewBuilder private var details: some View {
+        VStack(alignment: .leading, spacing: 12) {
             if let profile {
                 ProfileMutualsView(profile: profile)
                 if !profile.connectedAccounts.isEmpty {
@@ -212,19 +338,37 @@ struct UserProfileView: View {
                     }
                 }
             }
-
-            if saveNote != nil || developerMode { Divider() }
             if saveNote != nil { noteSection }
-            if developerMode {
-                Button(LocalizedString.string("profile.copyUserID"), systemImage: "doc.on.doc") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(String(user.id), forType: .string)
-                }
-                .controlSize(.small)
-            }
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .transition(.opacity)
+    }
+
+    @ViewBuilder private var messageField: some View {
+        if let sendMessage {
+            TextField(LocalizedString.string("profile.messagePlaceholder", displayName), text: $messageDraft)
+                .textFieldStyle(.plain)
+                .padding(.horizontal, 12)
+                .frame(height: 38)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.primary.opacity(0.05)))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.separator))
+                .disabled(sendingMessage)
+                .onSubmit {
+                    let text = messageDraft
+                    guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !sendingMessage else { return }
+                    sendingMessage = true
+                    Task {
+                        let sent = await sendMessage(text)
+                        sendingMessage = false
+                        if sent { messageDraft = ""; dismiss() }
+                    }
+                }
+        }
+    }
+
+    /// The Nitro profile theme, when the user set one.
+    private var theme: (primary: Color, accent: Color)? {
+        guard let colors = profile?.themeColors, colors.count >= 2 else { return nil }
+        return (Color(rgb: colors[0]), Color(rgb: colors[1]))
     }
 
     private var profileAvatar: User {

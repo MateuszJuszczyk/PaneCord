@@ -94,7 +94,7 @@ public struct ScheduledEvent: Identifiable, Hashable, Sendable {
     /// The cover image's CDN URL, or nil when the event has none. Discord serves event covers
     /// from the guild-events path, not the generic attachment one.
     public var imageURL: URL? {
-        guard let imageHash, !imageHash.isEmpty, let guildID else { return nil }
+        guard let imageHash, !imageHash.isEmpty, guildID != nil else { return nil }
         return URL(string: "https://cdn.discordapp.com/guild-events/\(id)/\(imageHash).png?size=1024")
     }
 }

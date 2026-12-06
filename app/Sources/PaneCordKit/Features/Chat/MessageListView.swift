@@ -31,6 +31,7 @@ struct MessageListView: NSViewRepresentable {
         controller.onNearTop = onNearTop
         controller.onVisibleNewest = onVisibleNewest
         controller.actions = actions
+        controller.actions.hover = { [weak controller] message, inside in controller?.rowHover(message, inside: inside) }
         controller.actions.spoilers.didReveal = { [weak controller] in controller?.spoilerDidReveal() }
         controller.selectOptions = selectOptions
         controller.update(channelID: channelID, items: items, revision: revision, change: change, rowContext: self.context, topInset: topInset, bottomInset: bottomInset, lastReadID: lastReadID, hasUnread: hasUnread)
@@ -234,6 +235,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         // Before the spoiler table is pruned to the next channel, so revealed rows are known.
         if let channelID, channelID != newChannel { saveHeights(channel: channelID) }
         rowContext = newContext
+        defer { refreshHoverBar() } // The hovered message may have changed or gone.
         let divider = MessageListPlan.unreadDividerIndex(items: newItems, lastRead: lastReadID, hasUnread: hasUnread)
         let dividerChanged = divider != dividerIndex
         if newInset != bottomInset || newTop != topInset {
@@ -243,18 +245,24 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
             if pinnedToBottom { scrollToBottom(animated: false) }
         }
 
-        actions.spoilers.retain(messages: Set(newItems.compactMap {
-            if case .message(let message, _) = $0 {
-                return MessagePresentationIdentity(channelID: message.channelID, messageID: message.id)
-            }
-            return nil
-        }))
+        if !actions.spoilers.revealed.isEmpty {
+            actions.spoilers.retain(messages: Set(newItems.compactMap {
+                if case .message(let message, _) = $0 {
+                    return MessagePresentationIdentity(channelID: message.channelID, messageID: message.id)
+                }
+                return nil
+            }))
+        }
         if channelID != newChannel {
             channelID = newChannel
             revision = newRevision
             items = newItems
             dividerIndex = divider
-            rowVersions = Dictionary(newItems.map { ($0.id, 0) }, uniquingKeysWith: { first, _ in first })
+            var versions = Dictionary<TimelineItem.ID, Int>(minimumCapacity: newItems.count)
+            for item in newItems {
+                if versions[item.id] == nil { versions[item.id] = 0 }
+            }
+            rowVersions = versions
             heights.removeAll()
             staleHeights.removeAll()
             restoreHeights(channel: newChannel, context: newContext)
@@ -312,29 +320,65 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         let wasEmpty = items.isEmpty
         revision = newRevision
         let plan = change == .reload ? nil : MessageListPlan.make(old: items, new: newItems)
-        let previous = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        rowVersions = Dictionary(newItems.map { item in
-            (item.id, (rowVersions[item.id] ?? 0) + (previous[item.id] == item ? 0 : 1))
-        }, uniquingKeysWith: { first, _ in first })
-        heights = heights.filter { rowVersions[$0.key] == $0.value.key.revision && !contextChanged }
-        let unchangedIDs = Set(newItems.filter { previous[$0.id] == $0 }.map(\.id))
-        staleHeights = staleHeights.filter { unchangedIDs.contains($0.key) && !contextChanged }
+        if let plan {
+            for row in plan.removals {
+                let id = items[row].id
+                rowVersions.removeValue(forKey: id)
+                heights.removeValue(forKey: id)
+                staleHeights.removeValue(forKey: id)
+            }
+            for row in plan.insertions {
+                let id = newItems[row].id
+                rowVersions[id] = (rowVersions[id] ?? 0) + 1
+            }
+            for row in plan.reloads {
+                let id = newItems[row].id
+                rowVersions[id] = (rowVersions[id] ?? 0) + 1
+                heights.removeValue(forKey: id)
+                staleHeights.removeValue(forKey: id)
+            }
+            if contextChanged {
+                heights.removeAll(keepingCapacity: true)
+                staleHeights.removeAll(keepingCapacity: true)
+            }
+        } else {
+            let previous = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            var nextVersions = Dictionary<TimelineItem.ID, Int>(minimumCapacity: newItems.count)
+            for item in newItems where nextVersions[item.id] == nil {
+                nextVersions[item.id] = (rowVersions[item.id] ?? 0) + (previous[item.id] == item ? 0 : 1)
+            }
+            rowVersions = nextVersions
+            if contextChanged {
+                heights.removeAll(keepingCapacity: true)
+                staleHeights.removeAll(keepingCapacity: true)
+            } else {
+                if !heights.isEmpty {
+                    heights = heights.filter { rowVersions[$0.key] == $0.value.key.revision }
+                }
+                if !staleHeights.isEmpty {
+                    let unchangedIDs = Set(newItems.filter { previous[$0.id] == $0 }.map(\.id))
+                    staleHeights = staleHeights.filter { unchangedIDs.contains($0.key) }
+                }
+            }
+        }
         // Publish the final data source before AppKit's atomic structural transaction.
         items = newItems
         if let plan {
             let trace = PerformanceTrace.begin(.tableDiff)
-            tableView.beginUpdates()
-            if !plan.removals.isEmpty {
-                let operation = PerformanceTrace.begin(.rowRemoval)
-                tableView.removeRows(at: plan.removals, withAnimation: [])
-                PerformanceTrace.end(.rowRemoval, operation)
+            if !plan.removals.isEmpty || !plan.insertions.isEmpty {
+                tableView.beginUpdates()
+                if !plan.removals.isEmpty {
+                    let operation = PerformanceTrace.begin(.rowRemoval)
+                    tableView.removeRows(at: plan.removals, withAnimation: [])
+                    PerformanceTrace.end(.rowRemoval, operation)
+                }
+                if !plan.insertions.isEmpty {
+                    let operation = PerformanceTrace.begin(.rowInsertion)
+                    tableView.insertRows(at: plan.insertions, withAnimation: [])
+                    PerformanceTrace.end(.rowInsertion, operation)
+                }
+                tableView.endUpdates()
             }
-            if !plan.insertions.isEmpty {
-                let operation = PerformanceTrace.begin(.rowInsertion)
-                tableView.insertRows(at: plan.insertions, withAnimation: [])
-                PerformanceTrace.end(.rowInsertion, operation)
-            }
-            tableView.endUpdates()
             let reloads = contextChanged ? IndexSet(items.indices) : plan.reloads
             if !reloads.isEmpty {
                 let operation = PerformanceTrace.begin(.rowReload)
@@ -668,8 +712,93 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         scrollView.reflectScrolledClipView(clip)
     }
 
+    // MARK: Floating action bar
+
+    /// The hovered message's action bar. A sibling above the clip view, not part of a row:
+    /// rows are table cells that clip, and half the bar sits over the row above.
+    private lazy var hoverHost: NSHostingView<AnyView> = {
+        let host = NSHostingView(rootView: AnyView(EmptyView()))
+        host.sizingOptions = [.intrinsicContentSize]
+        host.isHidden = true
+        scrollView.addSubview(host, positioned: .above, relativeTo: clip)
+        return host
+    }()
+    private var hoveredID: Snowflake?
+    private var barHovered = false
+
+    func rowHover(_ message: Message, inside: Bool) {
+        // Deferred a tick: entering the bar also enters the row under its top half, and the
+        // bar's own hover must win so the pointer can reach it.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.barHovered else { return }
+            if inside { self.showHoverBar(for: message.id) }
+            else if self.hoveredID == message.id { self.hideHoverBarSoon() }
+        }
+    }
+
+    private func hideHoverBarSoon() {
+        let id = hoveredID
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+            guard let self, self.hoveredID == id, !self.barHovered else { return }
+            self.hideHoverBar()
+        }
+    }
+
+    private func hideHoverBar() {
+        hoveredID = nil
+        guard !hoverHost.isHidden else { return }
+        hoverHost.isHidden = true
+        hoverHost.rootView = AnyView(EmptyView())
+    }
+
+    private func hoveredRow(_ id: Snowflake) -> (Int, Message)? {
+        for (row, item) in items.enumerated() {
+            if case .message(let message, _) = item, message.id == id { return (row, message) }
+        }
+        return nil
+    }
+
+    private func showHoverBar(for id: Snowflake) {
+        guard let rowContext, let (row, message) = hoveredRow(id), message.delivery == .sent else { hideHoverBar(); return }
+        hoveredID = id
+        hoverHost.rootView = AnyView(
+            MessageHoverBar(message: message, context: rowContext, actions: actions)
+                .onHover { [weak self] inside in
+                    guard let self else { return }
+                    self.barHovered = inside
+                    if !inside { self.hideHoverBarSoon() }
+                }
+        )
+        hoverHost.isHidden = false
+        positionHoverBar(row: row)
+    }
+
+    private func positionHoverBar(row: Int) {
+        let size = hoverHost.fittingSize
+        let rowRect = scrollView.convert(tableView.rect(ofRow: row), from: tableView)
+        let visible = scrollView.convert(clip.bounds, from: clip)
+        // Centered on the row's top edge, like Discord; kept inside the visible list.
+        let rowTop = scrollView.isFlipped ? rowRect.minY : rowRect.maxY
+        let x = rowRect.maxX - 16 - size.width
+        var frame = NSRect(x: x, y: 0, width: size.width, height: size.height)
+        if scrollView.isFlipped {
+            frame.origin.y = rowTop - size.height / 2
+            frame.origin.y = max(visible.minY + topInset + 2, frame.origin.y)
+        } else {
+            frame.origin.y = rowTop - size.height / 2
+            frame.origin.y = min(visible.maxY - topInset - 2 - size.height, frame.origin.y)
+        }
+        hoverHost.frame = frame.integral
+    }
+
+    private func refreshHoverBar() {
+        guard let id = hoveredID else { return }
+        if hoveredRow(id) == nil { hideHoverBar() } else { showHoverBar(for: id) }
+    }
+
     @objc private func boundsChanged() {
         queueVisibilityReport()
+        if let id = hoveredID, let (row, _) = hoveredRow(id) { positionHoverBar(row: row) }
         if !isAdjusting && !isAnimatingToBottom { pinnedToBottom = isAtBottom }
         if clip.bounds.minY + topInset < 1_400, !items.isEmpty { onNearTop() }
     }

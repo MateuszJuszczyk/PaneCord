@@ -11,7 +11,20 @@ final class QuickSwitcherIndex {
         let subtitle: String
         let kind: ChannelKind?
         let hasUnread: Bool
+        let loweredTitle: String
+        let loweredScoped: String
         var isDM: Bool { guildID == nil }
+
+        init(id: Snowflake, guildID: Snowflake?, title: String, subtitle: String, kind: ChannelKind?, hasUnread: Bool) {
+            self.id = id
+            self.guildID = guildID
+            self.title = title
+            self.subtitle = subtitle
+            self.kind = kind
+            self.hasUnread = hasUnread
+            self.loweredTitle = title.lowercased()
+            self.loweredScoped = (subtitle + " " + title).lowercased()
+        }
     }
 
     private(set) var entries: [Entry] = []
@@ -55,12 +68,28 @@ final class QuickSwitcherIndex {
 
     func matches(_ query: String) -> [Entry] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if q.isEmpty { return Array(entries.filter(\.hasUnread).prefix(8) + entries.filter { !$0.hasUnread }.prefix(12)) }
-        return entries.enumerated().compactMap { index, entry -> (Entry, Int, Int)? in
-            let titleScore = AppModel.fuzzyScore(q, entry.title.lowercased())
-            let scopedScore = AppModel.fuzzyScore(q, (entry.subtitle + " " + entry.title).lowercased())
-            guard let score = [titleScore, scopedScore].compactMap({ $0 }).max() else { return nil }
-            return (entry, score, index)
-        }.sorted { $0.1 == $1.1 ? $0.2 < $1.2 : $0.1 > $1.1 }.prefix(30).map(\.0)
+        if q.isEmpty {
+            var unread: [Entry] = []
+            var read: [Entry] = []
+            unread.reserveCapacity(8)
+            read.reserveCapacity(12)
+            for entry in entries {
+                if entry.hasUnread {
+                    if unread.count < 8 { unread.append(entry) }
+                } else if read.count < 12 {
+                    read.append(entry)
+                }
+                if unread.count == 8 && read.count == 12 { break }
+            }
+            return unread + read
+        }
+        var scored: [(Entry, Int, Int)] = []
+        for (index, entry) in entries.enumerated() {
+            let titleScore = AppModel.fuzzyScore(q, entry.loweredTitle)
+            let scopedScore = AppModel.fuzzyScore(q, entry.loweredScoped)
+            guard let score = titleScore.flatMap({ t in scopedScore.map { max(t, $0) } ?? t }) ?? scopedScore else { continue }
+            scored.append((entry, score, index))
+        }
+        return scored.sorted { $0.1 == $1.1 ? $0.2 < $1.2 : $0.1 > $1.1 }.prefix(30).map(\.0)
     }
 }

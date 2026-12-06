@@ -1138,8 +1138,6 @@ pub const FRAME_DEFAULT_INNER_WIDTH: u32 = 1200;
 pub const MAX_FRAME_INNER_WIDTH: u32 = 8192;
 /// A frame label longer than this is dropped rather than shown.
 pub const MAX_FRAME_LABEL: usize = 256;
-/// A catalog response for one SKU, including bundled variants.
-pub const MAX_PRODUCT_WIRE: usize = 256 * 1024;
 /// Observed effects carry at most five layers; later layers are dropped.
 pub const MAX_EFFECT_LAYERS: usize = 8;
 /// Profile effects are authored on a 450 x 880 canvas.
@@ -7263,12 +7261,13 @@ impl Rates {
                 self.global = Some(self.global.map_or(until, |old| old.max(until)));
             }
         }
-        let json: serde_json::Value = serde_json::from_slice(&response.body).unwrap_or_default();
-        let global = json.get("global").and_then(serde_json::Value::as_bool) == Some(true)
-            || header(response, "x-ratelimit-global") == Some("true")
-            || header(response, "x-ratelimit-scope") == Some("global");
         if response.status == 429 || header(response, "x-ratelimit-remaining") == Some("0") {
-            let delay = retry_delay(response).unwrap_or(Duration::from_secs(1));
+            let json: serde_json::Value =
+                serde_json::from_slice(&response.body).unwrap_or_default();
+            let global = json.get("global").and_then(serde_json::Value::as_bool) == Some(true)
+                || header(response, "x-ratelimit-global") == Some("true")
+                || header(response, "x-ratelimit-scope") == Some("global");
+            let delay = retry_delay_from_json(response, &json).unwrap_or(Duration::from_secs(1));
             let until = now + delay.max(Duration::from_millis(1));
             if global {
                 self.global = Some(self.global.map_or(until, |old| old.max(until)));
@@ -7300,6 +7299,9 @@ fn header<'a>(r: &'a HttpResponse, name: &str) -> Option<&'a str> {
 }
 fn retry_delay(r: &HttpResponse) -> Option<Duration> {
     let json: serde_json::Value = serde_json::from_slice(&r.body).unwrap_or_default();
+    retry_delay_from_json(r, &json)
+}
+fn retry_delay_from_json(r: &HttpResponse, json: &serde_json::Value) -> Option<Duration> {
     let secs = json
         .get("retry_after")
         .and_then(serde_json::Value::as_f64)

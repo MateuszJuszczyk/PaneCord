@@ -1,12 +1,12 @@
-# Tagi forum
+# Forum tags
 
-Forum miało tagi tylko do odczytu: `forum_details` zwracało `available_tags`, a post dało
-się otagować i przetagować. Nie było sposobu, żeby tag utworzyć, zmienić mu nazwę, zmienić
-kolejność, usunąć go ani oznaczyć jako tylko dla moderacji.
+Forum tags were read-only: `forum_details` returned `available_tags`, and a post could be
+tagged and retagged. There was no way to create a tag, rename it, reorder it, delete it
+or mark it as moderator-only.
 
-Ta partia dodaje zapis całego zestawu tagów.
+This batch adds writing the whole tag set.
 
-## Rdzeń (`pc-http`)
+## Core (`pc-http`)
 
 ```rust
 pub struct ForumTag {
@@ -37,30 +37,31 @@ pub async fn set_forum_tags(
 ) -> Result<Vec<ForumTag>, ThreadActionError>
 ```
 
-Discord nie ma trasy na pojedynczy tag, więc zmiana nazwy, kolejności, dodanie i usunięcie
-to jedno `PATCH /channels/{channel}` z całym `available_tags`. Tag bez `id` jest nowy i
-dostaje identyfikator w odpowiedzi; tag pominięty w żądaniu znika.
+Discord has no route for a single tag, so renaming, reordering, adding and removing are
+all one `PATCH /channels/{channel}` carrying the full `available_tags`. A tag without an
+`id` is new and gets an identifier in the response; a tag left out of the request
+disappears.
 
-Walidacja przed transportem:
+Validation before transport:
 
-| Wejście | Wynik |
+| Input | Result |
 |---|---|
 | `channel == 0` | `InvalidInput` |
-| więcej niż 20 tagów | `InvalidInput` |
-| nazwa pusta po przycięciu | `InvalidInput` |
-| nazwa dłuższa niż 20 znaków | `InvalidInput` |
+| more than 20 tags | `InvalidInput` |
+| name empty after trimming | `InvalidInput` |
+| name longer than 20 characters | `InvalidInput` |
 | `id == Some(0)` | `InvalidInput` |
-| dwie nazwy identyczne po przycięciu | `InvalidInput` |
-| dwa razy to samo `id` | `InvalidInput` |
-| `emoji_id` i `emoji_name` naraz | `InvalidInput` |
+| two names identical after trimming | `InvalidInput` |
+| the same `id` twice | `InvalidInput` |
+| `emoji_id` and `emoji_name` together | `InvalidInput` |
 | `emoji_id == Some(0)` | `InvalidInput` |
-| `emoji_name` pusta po przycięciu | `InvalidInput` |
-| `emoji_name` dłuższa niż 32 znaki | `InvalidInput` |
+| `emoji_name` empty after trimming | `InvalidInput` |
+| `emoji_name` longer than 32 characters | `InvalidInput` |
 
-Nazwy są przycinane przed porównaniem i przed wysłaniem, więc `" Help "` i `"Help"` to
-kolizja, a do Discorda jedzie `"Help"`.
+Names are trimmed before comparison and before sending, so `" Help "` and `"Help"` collide,
+and `"Help"` is what goes to Discord.
 
-## Mostek (`pc-ffi`)
+## Bridge (`pc-ffi`)
 
 ```rust
 pub struct ForumTagView {
@@ -80,11 +81,11 @@ pub async fn set_forum_tags(
 ) -> Result<Vec<ForumTagView>, CoreError>
 ```
 
-Mostek czyta najpierw `forum_details`, żeby odrzucić kanał z innej gildii, zanim poleci
-`PATCH`. Odpowiedź jest mapowana na `ForumTagView` bez dodatkowej walidacji, bo Discorda
-jest jedynym autorem identyfikatorów.
+The bridge first reads `forum_details` to reject a channel from another guild before the
+`PATCH` is sent. The response is mapped to `ForumTagView` without extra validation, because
+Discord is the only author of identifiers.
 
-## Aplikacja
+## App
 
 ```swift
 // ForumClientService
@@ -94,56 +95,57 @@ func setForumTags(guild: UInt64, channel: UInt64, tags: [ForumTagDraft]) async t
 func replaceTags(_ drafts: [ForumTagDraft]) async -> Bool
 ```
 
-`ForumTagDraft` niesie `id: UInt64?`, `name`, `moderated`, `emojiID: UInt64?` i
-`emojiName: String?`. `ForumTagRules.validate` przycina nazwy i emoji, i odrzuca zbiór,
-który Discord by odrzucił, zwracając przycięte drafty — dzięki temu wysyłane jest
-dokładnie to, co przeszło walidację. `CoreDiscordClient` woła walidację jeszcze raz przed
-mostkiem, więc oba wejścia są pokryte.
+`ForumTagDraft` carries `id: UInt64?`, `name`, `moderated`, `emojiID: UInt64?` and
+`emojiName: String?`. `ForumTagRules.validate` trims names and emoji, and rejects a set
+that Discord would reject, returning the trimmed drafts, so what is sent is exactly what
+passed validation. `CoreDiscordClient` runs the validation again before the bridge, so
+both entry points are covered.
 
-`ForumTagRules.parseEmoji(_:)` czyta pole emoji wiersza: puste to brak emoji, same cyfry to
-`ForumTagEmoji.custom(id)`, cokolwiek innego to `ForumTagEmoji.unicode(name)`. Zero jako
-identyfikator i nazwa dłuższa niż 32 znaki są odrzucane. `ForumTag.emoji` oddaje to samo w
-postaci nadającej się do rysowania: `imageURL` dla własnego emoji (CDN, `size=32`) i nil dla
-unicode, który rysuje się jako tekst.
+`ForumTagRules.parseEmoji(_:)` reads a row's emoji field: empty means no emoji, digits only
+is `ForumTagEmoji.custom(id)`, anything else is `ForumTagEmoji.unicode(name)`. A zero
+identifier and a name longer than 32 characters are rejected. `ForumTag.emoji` exposes the
+same thing in a drawable form: `imageURL` for a custom emoji (CDN, `size=32`) and nil for
+unicode, which is drawn as text.
 
-`ForumModel.replaceTags` podmienia `details` na odpowiedź i przycina filtr tagów
-(`ForumTagFilter.prune`), bo filtr mógł wskazywać tag, który właśnie zniknął.
+`ForumModel.replaceTags` replaces `details` with the response and prunes the tag filter
+(`ForumTagFilter.prune`), because the filter could point at a tag that has just gone away.
 
-`MockDiscordClient` trzyma nadpisania per kanał, nadaje nowym tagom identyfikatory i
-odrzuca `id`, którego kanał nie zna.
+`MockDiscordClient` keeps per-channel overrides, assigns identifiers to new tags and
+rejects an `id` the channel does not know.
 
 ## UI
 
-`ForumTagManagementSheet` otwiera się przyciskiem **Tagi…** w nagłówku forum, widocznym
-tylko przy `MANAGE_CHANNELS` w gildii. Lista wierszy ma pole **Emotikona** (56 punktów),
-pole nazwy, checkbox **Tylko moderacja** i kosz; **Dodaj tag** dokłada wiersz, a licznik
-pokazuje `n z 20`. Zapis jest jeden — cały zbiór jedzie w jednym żądaniu — i arkusz zamyka
-się tylko po potwierdzeniu przez usługę.
+`ForumTagManagementSheet` opens from the **Tags…** button in the forum header, visible
+only with `MANAGE_CHANNELS` in the guild. The list of rows has an **Emoji** field (56
+points), a name field, a **Staff only** checkbox and a trash button; **Add tag** appends a
+row, and the counter shows `n of 20`. There is a single save: the whole set goes in one
+request, and the sheet closes only after the service confirms.
 
-`ForumTagChip` rysuje emoji i nazwę razem i jest używany w trzech miejscach: w filtrze nad
-listą postów, w wyborze tagów przy tworzeniu posta i w arkuszu przetagowania. Emoji jest
-dekoracyjne — etykieta dostępności to sama nazwa tagu — a własne emoji, które jeszcze się
-nie wczytało, zostawia puste miejsce zamiast ramki, żeby chip nie skakał.
+`ForumTagChip` draws the emoji and the name together and is used in three places: the
+filter above the post list, the tag picker when creating a post, and the retagging sheet.
+The emoji is decorative, so the accessibility label is just the tag name, and a custom
+emoji that has not loaded yet leaves an empty space instead of a placeholder, so the chip
+does not jump.
 
-Uprawnienie jest czytane z bitfieldy ról gildii, nie z nadpisań kanału, z tego samego
-powodu co `moderationPermissions`: aplikacja nie cache'uje nadpisań.
+The permission is read from the guild's role bitfield, not from channel overrides, for the
+same reason as `moderationPermissions`: the app does not cache overrides.
 
-## Czego nie ma
+## What is missing
 
-- **Nic nie sprawdzono na żywym koncie.** Trasa, projekcja i mapowanie błędów są
-  przećwiczone wyłącznie na atrapie transportu i na mocku.
-- **UI nie jest zweryfikowane wizualnie.** Zrzuty ekranu są w tym środowisku zablokowane,
-  więc układ arkusza, szerokości pól i checkbox są niepotwierdzone poza kompilacją.
-- **Emoji wpisuje się tekstem.** Wiersz ma pole **Emotikona**: same cyfry to
-  identyfikator własnego emoji, cokolwiek innego to emoji unicode. Nie ma wyboru z listy
-  emoji serwera ani z palety systemowej, więc własne emoji trzeba wkleić jako identyfikator.
-- **Brak zmiany kolejności przeciąganiem.** Kolejność to kolejność wierszy na liście, więc
-  przeniesienie tagu wymaga usunięcia go i dodania na końcu — co zmienia jego
-  identyfikator i zrywa przypisania w istniejących postach.
-- **Brak uprawnienia na poziomie kanału.** Członek, który dostał `MANAGE_CHANNELS` tylko
-  nadpisaniem kanału, nie zobaczy przycisku.
-- **Zapis nadpisuje cały zbiór.** Dwie osoby edytujące tagi równocześnie nadpiszą się
-  nawzajem; ostatni zapis wygrywa, bo Discord nie ma wersjonowania tego zasobu.
+- **Nothing was checked on a live account.** The route, the projection and the error
+  mapping are exercised only against a transport stub and the mock.
+- **The UI is not verified visually.** Screenshots are blocked in this environment, so the
+  sheet layout, the field widths and the checkbox are unconfirmed beyond compilation.
+- **Emoji are typed as text.** A row has an **Emoji** field: digits only is the identifier
+  of a custom emoji, anything else is a unicode emoji. There is no picker over the
+  server's emoji or the system palette, so a custom emoji has to be pasted as an identifier.
+- **No drag reordering.** Order is the order
+  of the rows in the list, so moving a tag required deleting it and adding it at the end,
+  which changes its identifier and breaks the assignments on existing posts.
+- **No channel-level permission.** A member who got `MANAGE_CHANNELS` only through a
+  channel override will not see the button.
+- **A save overwrites the whole set.** Two people editing tags at the same time overwrite
+  each other; the last save wins, because Discord does not version this resource.
 
 ## Reordering (2026-11-18)
 

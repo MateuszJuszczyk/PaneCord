@@ -21,8 +21,18 @@ enum GIFSearchPreviewLoader {
             && ["gif", "webp", "png", "jpg", "jpeg", "mp4", "webm", "mov"].contains(url.pathExtension.lowercased())
     }
 
+    /// Decoded first frames, so reopening the picker does not download every GIF again.
+    nonisolated(unsafe) private static let cache: NSCache<NSURL, CGImage> = {
+        let cache = NSCache<NSURL, CGImage>()
+        cache.countLimit = 300
+        return cache
+    }()
+
+    static func cached(_ url: URL) -> CGImage? { cache.object(forKey: url as NSURL) }
+
     @concurrent static func load(_ url: URL) async -> CGImage? {
         guard allowed(url) else { return nil }
+        if let hit = cached(url) { return hit }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
@@ -33,7 +43,9 @@ enum GIFSearchPreviewLoader {
         guard case .data(let data) = await BoundedMediaDownload.fetch(url, limit: 2 << 20,
                                                                       configuration: configuration, allowsURL: allowed),
               !Task.isCancelled else { return nil }
-        return MediaPipeline.decode(data, maxPixel: 192, animated: false)?.first
+        guard let frame = MediaPipeline.decode(data, maxPixel: 192, animated: false)?.first else { return nil }
+        cache.setObject(frame, forKey: url as NSURL)
+        return frame
     }
 }
 
@@ -43,7 +55,15 @@ struct GIFSearchPreview: View {
 
     var body: some View {
         Group {
-            if let image {
+            if let url, MediaPipeline.allowed(url) {
+                // Favorites saved from Discord messages live on Discord's CDN: the media pipeline
+                // re-signs expired links, asks the proxy for a small still and caches it on disk.
+                // Video favorites (Discord's GIFs are often MP4) get the proxy's JPEG poster frame.
+                let video = ["mp4", "webm", "mov"].contains(url.pathExtension.lowercased())
+                RemoteImage(request: MediaRequest(url: MediaPipeline.resized(url, width: 168, height: 100, format: video ? "jpeg" : "webp"),
+                                                  maxPixel: 192, animated: false),
+                            placeholder: .clear)
+            } else if let image = image ?? url.flatMap(GIFSearchPreviewLoader.cached) {
                 Image(decorative: image, scale: 1).resizable().scaledToFill()
             } else {
                 Image(systemName: "photo").foregroundStyle(.secondary)
@@ -55,7 +75,7 @@ struct GIFSearchPreview: View {
         .accessibilityHidden(true)
         .task(id: url) {
             image = nil
-            guard let url, let loaded = await GIFSearchPreviewLoader.load(url), !Task.isCancelled else { return }
+            guard let url, !MediaPipeline.allowed(url), let loaded = await GIFSearchPreviewLoader.load(url), !Task.isCancelled else { return }
             image = loaded
         }
     }

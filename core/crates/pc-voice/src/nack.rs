@@ -64,8 +64,6 @@ impl NackReport {
 struct Hole {
     /// When the hole was first noticed.
     since: u64,
-    /// When it was first asked for, if it ever was.
-    first_sent: Option<u64>,
     /// When it was last asked for, if it ever was.
     last_sent: Option<u64>,
     attempts: u8,
@@ -107,7 +105,6 @@ impl NackRequests {
             sequence,
             Hole {
                 since: now,
-                first_sent: None,
                 last_sent: None,
                 attempts: 0,
             },
@@ -169,7 +166,6 @@ impl NackRequests {
         requests.sort_unstable();
         for sequence in &requests {
             if let Some(hole) = self.holes.get_mut(sequence) {
-                hole.first_sent.get_or_insert(now);
                 hole.last_sent = Some(now);
                 hole.attempts += 1;
             }
