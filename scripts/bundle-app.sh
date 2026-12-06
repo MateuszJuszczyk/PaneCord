@@ -56,6 +56,9 @@ cp THIRD_PARTY_VOICE_NOTICES.txt "$app/Contents/Resources/"
 cp app/Icon/AppIcon.icns "$app/Contents/Resources/"
 # Replace the executable atomically (new inode), so a running copy is never modified in place.
 cp "$bin_dir/PaneCord" "$app/Contents/MacOS/.PaneCord.new"
+if [[ "$configuration" == "release" ]]; then
+  strip -x "$app/Contents/MacOS/.PaneCord.new"
+fi
 mv -f "$app/Contents/MacOS/.PaneCord.new" "$app/Contents/MacOS/PaneCord"
 # SwiftPM emits one resource bundle per target that declares resources. The
 # generated accessor looks for it beside the executable, so a bundle left in the

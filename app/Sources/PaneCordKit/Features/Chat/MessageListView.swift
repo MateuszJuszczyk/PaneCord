@@ -243,18 +243,24 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
             if pinnedToBottom { scrollToBottom(animated: false) }
         }
 
-        actions.spoilers.retain(messages: Set(newItems.compactMap {
-            if case .message(let message, _) = $0 {
-                return MessagePresentationIdentity(channelID: message.channelID, messageID: message.id)
-            }
-            return nil
-        }))
+        if !actions.spoilers.revealed.isEmpty {
+            actions.spoilers.retain(messages: Set(newItems.compactMap {
+                if case .message(let message, _) = $0 {
+                    return MessagePresentationIdentity(channelID: message.channelID, messageID: message.id)
+                }
+                return nil
+            }))
+        }
         if channelID != newChannel {
             channelID = newChannel
             revision = newRevision
             items = newItems
             dividerIndex = divider
-            rowVersions = Dictionary(newItems.map { ($0.id, 0) }, uniquingKeysWith: { first, _ in first })
+            var versions = Dictionary<TimelineItem.ID, Int>(minimumCapacity: newItems.count)
+            for item in newItems {
+                if versions[item.id] == nil { versions[item.id] = 0 }
+            }
+            rowVersions = versions
             heights.removeAll()
             staleHeights.removeAll()
             restoreHeights(channel: newChannel, context: newContext)
@@ -312,29 +318,65 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         let wasEmpty = items.isEmpty
         revision = newRevision
         let plan = change == .reload ? nil : MessageListPlan.make(old: items, new: newItems)
-        let previous = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        rowVersions = Dictionary(newItems.map { item in
-            (item.id, (rowVersions[item.id] ?? 0) + (previous[item.id] == item ? 0 : 1))
-        }, uniquingKeysWith: { first, _ in first })
-        heights = heights.filter { rowVersions[$0.key] == $0.value.key.revision && !contextChanged }
-        let unchangedIDs = Set(newItems.filter { previous[$0.id] == $0 }.map(\.id))
-        staleHeights = staleHeights.filter { unchangedIDs.contains($0.key) && !contextChanged }
+        if let plan {
+            for row in plan.removals {
+                let id = items[row].id
+                rowVersions.removeValue(forKey: id)
+                heights.removeValue(forKey: id)
+                staleHeights.removeValue(forKey: id)
+            }
+            for row in plan.insertions {
+                let id = newItems[row].id
+                rowVersions[id] = (rowVersions[id] ?? 0) + 1
+            }
+            for row in plan.reloads {
+                let id = newItems[row].id
+                rowVersions[id] = (rowVersions[id] ?? 0) + 1
+                heights.removeValue(forKey: id)
+                staleHeights.removeValue(forKey: id)
+            }
+            if contextChanged {
+                heights.removeAll(keepingCapacity: true)
+                staleHeights.removeAll(keepingCapacity: true)
+            }
+        } else {
+            let previous = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            var nextVersions = Dictionary<TimelineItem.ID, Int>(minimumCapacity: newItems.count)
+            for item in newItems where nextVersions[item.id] == nil {
+                nextVersions[item.id] = (rowVersions[item.id] ?? 0) + (previous[item.id] == item ? 0 : 1)
+            }
+            rowVersions = nextVersions
+            if contextChanged {
+                heights.removeAll(keepingCapacity: true)
+                staleHeights.removeAll(keepingCapacity: true)
+            } else {
+                if !heights.isEmpty {
+                    heights = heights.filter { rowVersions[$0.key] == $0.value.key.revision }
+                }
+                if !staleHeights.isEmpty {
+                    let unchangedIDs = Set(newItems.filter { previous[$0.id] == $0 }.map(\.id))
+                    staleHeights = staleHeights.filter { unchangedIDs.contains($0.key) }
+                }
+            }
+        }
         // Publish the final data source before AppKit's atomic structural transaction.
         items = newItems
         if let plan {
             let trace = PerformanceTrace.begin(.tableDiff)
-            tableView.beginUpdates()
-            if !plan.removals.isEmpty {
-                let operation = PerformanceTrace.begin(.rowRemoval)
-                tableView.removeRows(at: plan.removals, withAnimation: [])
-                PerformanceTrace.end(.rowRemoval, operation)
+            if !plan.removals.isEmpty || !plan.insertions.isEmpty {
+                tableView.beginUpdates()
+                if !plan.removals.isEmpty {
+                    let operation = PerformanceTrace.begin(.rowRemoval)
+                    tableView.removeRows(at: plan.removals, withAnimation: [])
+                    PerformanceTrace.end(.rowRemoval, operation)
+                }
+                if !plan.insertions.isEmpty {
+                    let operation = PerformanceTrace.begin(.rowInsertion)
+                    tableView.insertRows(at: plan.insertions, withAnimation: [])
+                    PerformanceTrace.end(.rowInsertion, operation)
+                }
+                tableView.endUpdates()
             }
-            if !plan.insertions.isEmpty {
-                let operation = PerformanceTrace.begin(.rowInsertion)
-                tableView.insertRows(at: plan.insertions, withAnimation: [])
-                PerformanceTrace.end(.rowInsertion, operation)
-            }
-            tableView.endUpdates()
             let reloads = contextChanged ? IndexSet(items.indices) : plan.reloads
             if !reloads.isEmpty {
                 let operation = PerformanceTrace.begin(.rowReload)

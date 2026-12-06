@@ -28,7 +28,11 @@ pub enum LinkTarget {
 pub fn parse_link(url: &str) -> Option<LinkTarget> {
     let (scheme, rest) = url.split_once("://")?;
     let scheme = scheme.to_ascii_lowercase();
-    let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let (authority, path) = match rest.find(['/', '?', '#']) {
+        Some(index) if rest.as_bytes()[index] == b'/' => (&rest[..index], &rest[index + 1..]),
+        Some(index) => (&rest[..index], ""),
+        None => (rest, ""),
+    };
     let host = host_of(authority);
     let app_scheme = scheme == "discord" && host == "-";
     let web = scheme == "https" && is_discord_host(&host);
@@ -73,9 +77,25 @@ fn host_of(authority: &str) -> String {
 }
 
 fn is_discord_host(host: &str) -> bool {
-    matches!(host, "discord.com" | "discordapp.com" | "discord.gg")
-        || host.ends_with(".discord.com")
-        || host.ends_with(".discordapp.com")
+    if matches!(host, "discord.com" | "discordapp.com" | "discord.gg") {
+        return true;
+    }
+    let Some(prefix) = host
+        .strip_suffix(".discord.com")
+        .or_else(|| host.strip_suffix(".discordapp.com"))
+    else {
+        return false;
+    };
+    !prefix.is_empty() && prefix.split('.').all(is_valid_dns_label)
+}
+
+fn is_valid_dns_label(label: &str) -> bool {
+    !label.is_empty()
+        && !label.starts_with('-')
+        && !label.ends_with('-')
+        && label
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
 /// The optional message segment. Anything past it is not a link this client opens.

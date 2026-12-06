@@ -126,25 +126,60 @@ pub fn normalize_nal(nal: &[u8]) -> Result<Cow<'_, [u8]>, SpsError> {
     Ok(Cow::Owned(output))
 }
 
-/// A bit reader over an unescaped RBSP, with the trailing bits already removed.
-struct Bits {
-    data: Vec<bool>,
+/// A zero-copy bit reader over an unescaped RBSP byte slice, with trailing bits excluded.
+struct Bits<'a> {
+    bytes: &'a [u8],
+    len: usize,
     at: usize,
 }
-impl Bits {
+impl<'a> Bits<'a> {
+    fn new(bytes: &'a [u8]) -> Result<Self, SpsError> {
+        let last_nz = bytes
+            .iter()
+            .rposition(|&b| b != 0)
+            .ok_or(SpsError::Bitstream)?;
+        let trailing = bytes[last_nz].trailing_zeros() as usize;
+        // Exclude rbsp_stop_one_bit and the zero padding from the parser's input.
+        let stop = last_nz * 8 + (7 - trailing);
+        Ok(Self {
+            bytes,
+            len: stop,
+            at: 0,
+        })
+    }
+    #[inline]
+    fn bit(&self, idx: usize) -> bool {
+        (self.bytes[idx >> 3] >> (7 - (idx & 7))) & 1 != 0
+    }
+    #[inline]
     fn read(&mut self, count: usize) -> Result<u32, SpsError> {
-        if count > 32 || count > self.data.len().saturating_sub(self.at) {
+        if count > 32 || count > self.len.saturating_sub(self.at) {
             return Err(SpsError::Bitstream);
         }
-        let mut value = 0;
-        for _ in 0..count {
-            value = (value << 1) | u32::from(self.data[self.at]);
-            self.at += 1;
+        let mut value = 0u32;
+        let mut remaining = count;
+        while remaining > 0 {
+            let byte_idx = self.at >> 3;
+            let bit_off = self.at & 7;
+            let avail = 8 - bit_off;
+            let take = remaining.min(avail);
+            let shift = avail - take;
+            let mask = ((1u16 << take) - 1) as u8;
+            let chunk = (self.bytes[byte_idx] >> shift) & mask;
+            value = (value << take) | u32::from(chunk);
+            self.at += take;
+            remaining -= take;
         }
         Ok(value)
     }
+    #[inline]
     fn flag(&mut self) -> Result<bool, SpsError> {
-        Ok(self.read(1)? != 0)
+        if self.at >= self.len {
+            return Err(SpsError::Bitstream);
+        }
+        let b = self.bit(self.at);
+        self.at += 1;
+        Ok(b)
     }
     /// Unsigned Exp-Golomb, §9.1.
     fn ue(&mut self) -> Result<u32, SpsError> {
@@ -183,21 +218,89 @@ impl Bits {
     }
 }
 
+/// Packed bit writer that emits Annex-B emulation-prevention bytes directly.
+struct BitWriter {
+    out: Vec<u8>,
+    zeros: u8,
+    acc: u8,
+    used: u8,
+}
+impl BitWriter {
+    fn with_capacity(cap: usize) -> Self {
+        Self {
+            out: Vec::with_capacity(cap),
+            zeros: 0,
+            acc: 0,
+            used: 0,
+        }
+    }
+    #[inline]
+    fn emit_byte(&mut self, byte: u8) {
+        if self.zeros == 2 && byte <= 3 {
+            self.out.push(3);
+            self.zeros = 0;
+        }
+        self.out.push(byte);
+        self.zeros = if byte == 0 { self.zeros + 1 } else { 0 };
+    }
+    #[inline]
+    fn push_bit(&mut self, bit: bool) {
+        self.acc = (self.acc << 1) | u8::from(bit);
+        self.used += 1;
+        if self.used == 8 {
+            let b = self.acc;
+            self.acc = 0;
+            self.used = 0;
+            self.emit_byte(b);
+        }
+    }
+    fn push_bits(&mut self, value: u64, count: u32) {
+        for shift in (0..count).rev() {
+            self.push_bit((value >> shift) & 1 != 0);
+        }
+    }
+    fn push_prefix(&mut self, bytes: &[u8], bit_count: usize) {
+        let full_bytes = bit_count >> 3;
+        let rem_bits = bit_count & 7;
+        for &b in &bytes[..full_bytes] {
+            self.emit_byte(b);
+        }
+        if rem_bits > 0 {
+            let b = bytes[full_bytes];
+            for shift in (8 - rem_bits..8).rev() {
+                self.push_bit((b >> shift) & 1 != 0);
+            }
+        }
+    }
+    fn ue(&mut self, value: u32) {
+        let code = u64::from(value) + 1;
+        let width = 64 - code.leading_zeros();
+        self.push_bits(0, width - 1);
+        self.push_bits(code, width);
+    }
+    fn restrictions(&mut self, refs: u32) {
+        self.push_bit(true); // motion_vectors_over_pic_boundaries_flag
+        for value in [2, 1, 16, 16, 0, refs] {
+            self.ue(value);
+        }
+    }
+    fn finish(mut self) -> Vec<u8> {
+        self.push_bit(true); // rbsp_stop_one_bit
+        if self.used > 0 {
+            let b = self.acc << (8 - self.used);
+            self.emit_byte(b);
+        }
+        self.out
+    }
+}
+
 /// Append an unsigned Exp-Golomb code, §9.1.
+#[cfg(test)]
 fn ue(bits: &mut Vec<bool>, value: u32) {
     let code = u64::from(value) + 1;
     let width = 64 - code.leading_zeros();
     bits.extend(std::iter::repeat_n(false, width as usize - 1));
     bits.extend((0..width).rev().map(|shift| code & (1 << shift) != 0));
-}
-
-/// The bitstream-restriction fields, with reordering disabled and the buffer
-/// sized to the SPS's own reference count.
-fn restrictions(bits: &mut Vec<bool>, refs: u32) {
-    bits.push(true); // motion_vectors_over_pic_boundaries_flag
-    for value in [2, 1, 16, 16, 0, refs] {
-        ue(bits, value);
-    }
 }
 
 /// Rewrite the VUI of one SPS payload, without its NAL header byte. Returns
@@ -219,20 +322,7 @@ fn rewrite(escaped: &[u8]) -> Result<Option<Vec<u8>>, SpsError> {
         bytes.push(byte);
         zeros = if byte == 0 { zeros + 1 } else { 0 };
     }
-    let mut bits = Bits {
-        data: bytes
-            .iter()
-            .flat_map(|byte| (0..8).rev().map(move |bit| byte & (1 << bit) != 0))
-            .collect(),
-        at: 0,
-    };
-    // Exclude rbsp_stop_one_bit and the zero padding from the parser's input.
-    let stop = bits
-        .data
-        .iter()
-        .rposition(|&bit| bit)
-        .ok_or(SpsError::Bitstream)?;
-    bits.data.truncate(stop);
+    let mut bits = Bits::new(&bytes)?;
     let profile = bits.read(8)?;
     bits.read(16)?;
     if bits.ue()? > 31 {
@@ -312,8 +402,13 @@ fn rewrite(escaped: &[u8]) -> Result<Option<Vec<u8>>, SpsError> {
             bits.ue()?;
         }
     }
+    enum RewriteTail {
+        ReorderValues,
+        RestrictionsOnly,
+        FullVui,
+    }
     let mut start = bits.at;
-    let mut replacement = vec![true];
+    let tail;
     if bits.flag()? {
         if bits.flag()? && bits.read(8)? == 255 {
             bits.read(32)?;
@@ -357,45 +452,42 @@ fn rewrite(escaped: &[u8]) -> Result<Option<Vec<u8>>, SpsError> {
             let values_start = bits.at;
             let reorder = bits.ue()?;
             let buffering = bits.ue()?;
-            if bits.at != bits.data.len() {
+            if bits.at != bits.len {
                 return Err(SpsError::Bitstream);
             }
             if reorder == 0 && buffering <= refs {
                 return Ok(None);
             }
             start = values_start;
-            replacement.clear();
-            ue(&mut replacement, 0);
-            ue(&mut replacement, refs);
+            tail = RewriteTail::ReorderValues;
         } else {
-            restrictions(&mut replacement, refs);
+            tail = RewriteTail::RestrictionsOnly;
         }
     } else {
-        replacement.extend([false; 8]);
-        replacement.push(true);
-        restrictions(&mut replacement, refs);
+        tail = RewriteTail::FullVui;
     }
-    if bits.at != bits.data.len() {
+    if bits.at != bits.len {
         return Err(SpsError::Bitstream);
     }
-    bits.data.truncate(start);
-    bits.data.extend(replacement);
-    bits.data.push(true);
-    let mut result = Vec::new();
-    zeros = 0;
-    for chunk in bits.data.chunks(8) {
-        let byte = chunk
-            .iter()
-            .enumerate()
-            .fold(0, |value, (i, &bit)| value | (u8::from(bit) << (7 - i)));
-        if zeros == 2 && byte <= 3 {
-            result.push(3);
-            zeros = 0;
+    let mut writer = BitWriter::with_capacity(escaped.len() + 16);
+    writer.push_prefix(&bytes, start);
+    match tail {
+        RewriteTail::ReorderValues => {
+            writer.ue(0);
+            writer.ue(refs);
         }
-        result.push(byte);
-        zeros = if byte == 0 { zeros + 1 } else { 0 };
+        RewriteTail::RestrictionsOnly => {
+            writer.push_bit(true);
+            writer.restrictions(refs);
+        }
+        RewriteTail::FullVui => {
+            writer.push_bit(true);
+            writer.push_bits(0, 8);
+            writer.push_bit(true);
+            writer.restrictions(refs);
+        }
     }
-    Ok(Some(result))
+    Ok(Some(writer.finish()))
 }
 
 #[cfg(test)]
@@ -500,15 +592,7 @@ mod tests {
 
     /// Read back the two fields the rewrite is responsible for.
     fn read_restriction(payload: &[u8]) -> (u32, u32) {
-        let mut bits = Bits {
-            data: payload
-                .iter()
-                .flat_map(|byte| (0..8).rev().map(move |bit| byte & (1 << bit) != 0))
-                .collect(),
-            at: 0,
-        };
-        let stop = bits.data.iter().rposition(|&bit| bit).unwrap();
-        bits.data.truncate(stop);
+        let mut bits = Bits::new(payload).unwrap();
         bits.read(8).unwrap(); // profile_idc
         bits.read(16).unwrap(); // constraint flags and reserved
         bits.ue().unwrap(); // level_idc

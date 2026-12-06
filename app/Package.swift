@@ -22,7 +22,11 @@ let package = Package(
     targets: [
         .target(name: "PaneCordKit", dependencies: [.product(name: "PaneCordCore", package: "PaneCordCore")],
                 resources: [.process("Resources")]),
-        .executableTarget(name: "PaneCord", dependencies: ["PaneCordKit"]),
+        .executableTarget(
+            name: "PaneCord",
+            dependencies: ["PaneCordKit"],
+            linkerSettings: [.unsafeFlags(["-Xlinker", "-dead_strip"], .when(configuration: .release))]
+        ),
         .testTarget(name: "PaneCordKitTests", dependencies: ["PaneCordKit"], swiftSettings: testSettings),
     ],
     swiftLanguageModes: [.v6]

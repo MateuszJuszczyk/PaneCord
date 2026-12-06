@@ -193,7 +193,7 @@ impl VideoStream {
         if self.payload_type > 0x7f {
             return Err(VideoError::PayloadType);
         }
-        if !(MIN_FRAGMENT_SIZE..=MAX_FRAGMENT_SIZE).contains(&self.fragment_size) {
+        if self.fragment_size <= layout.fragment_header || self.fragment_size > MAX_FRAGMENT_SIZE {
             return Err(VideoError::FragmentSize);
         }
         if frame.len() > MAX_FRAME_SIZE {
@@ -297,7 +297,7 @@ impl VideoStream {
         if self.payload_type > 0x7f {
             return Err(VideoError::PayloadType);
         }
-        if !(MIN_FRAGMENT_SIZE..=MAX_FRAGMENT_SIZE).contains(&self.fragment_size) {
+        if self.fragment_size <= layout.fragment_header || self.fragment_size > MAX_FRAGMENT_SIZE {
             return Err(VideoError::FragmentSize);
         }
         if frame.len() > MAX_FRAME_SIZE {

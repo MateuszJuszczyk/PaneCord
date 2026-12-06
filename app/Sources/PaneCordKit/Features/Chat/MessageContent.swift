@@ -110,17 +110,29 @@ enum SpoilerParser {
     struct Span: Equatable { var text: String; var concealed: Bool }
 
     static func spans(_ source: String, concealUnclosed: Bool = false) -> [Span] {
+        guard !source.isEmpty else { return [] }
+        // Fast path: without any `||`, no spoiler delimiter can exist.
+        guard source.contains("||") else { return [Span(text: source, concealed: false)] }
         let chars = Array(source)
+        // Precompute backslash-escape parity in O(n) instead of O(n^2) backward walks.
+        var isEscaped = [Bool](repeating: false, count: chars.count)
+        var backslashes = 0
+        for idx in chars.indices {
+            isEscaped[idx] = (backslashes & 1) == 1
+            if chars[idx] == "\\" { backslashes += 1 } else { backslashes = 0 }
+        }
+        @inline(__always) func matchesASCII(_ prefix: [Character], at start: Int) -> Bool {
+            guard start + prefix.count <= chars.count else { return false }
+            for offset in 0..<prefix.count where chars[start + offset] != prefix[offset] { return false }
+            return true
+        }
+        let httpsPrefix: [Character] = ["h", "t", "t", "p", "s", ":", "/", "/"]
+        let httpPrefix: [Character] = ["h", "t", "t", "p", ":", "/", "/"]
         var delimiters: [Int] = []
         var links: [Range<Int>] = []
         var i = 0
-        func escaped(_ index: Int) -> Bool {
-            var cursor = index, count = 0
-            while cursor > 0 && chars[cursor - 1] == "\\" { count += 1; cursor -= 1 }
-            return count % 2 == 1
-        }
         while i < chars.count {
-            if escaped(i) { i += 1; continue }
+            if isEscaped[i] { i += 1; continue }
             if chars[i] == "`" {
                 var end = i
                 while end < chars.count && chars[end] == "`" { end += 1 }
@@ -143,7 +155,7 @@ enum SpoilerParser {
             if chars[i] == "[" {
                 var cursor = i + 1, depth = 1
                 while cursor < chars.count && depth > 0 {
-                    if !escaped(cursor) {
+                    if !isEscaped[cursor] {
                         if chars[cursor] == "[" { depth += 1 }
                         if chars[cursor] == "]" { depth -= 1 }
                     }
@@ -152,7 +164,7 @@ enum SpoilerParser {
                 if depth == 0, cursor < chars.count, chars[cursor] == "(" {
                     cursor += 1; depth = 1
                     while cursor < chars.count && depth > 0 {
-                        if !escaped(cursor) {
+                        if !isEscaped[cursor] {
                             if chars[cursor] == "(" { depth += 1 }
                             if chars[cursor] == ")" { depth -= 1 }
                         }
@@ -164,7 +176,7 @@ enum SpoilerParser {
             if chars[i] == "]", i + 1 < chars.count, chars[i + 1] == "(" {
                 var cursor = i + 2, depth = 1
                 while cursor < chars.count && depth > 0 {
-                    if !escaped(cursor) {
+                    if !isEscaped[cursor] {
                         if chars[cursor] == "(" { depth += 1 }
                         if chars[cursor] == ")" { depth -= 1 }
                     }
@@ -174,8 +186,7 @@ enum SpoilerParser {
             }
             // Bare URL bodies own their internal pipes. Trailing pipes may close
             // an enclosing spoiler and are left for the delimiter scanner.
-            if String(chars[i..<min(chars.count, i + 8)]).hasPrefix("https://") ||
-               String(chars[i..<min(chars.count, i + 7)]).hasPrefix("http://") {
+            if chars[i] == "h", matchesASCII(httpsPrefix, at: i) || matchesASCII(httpPrefix, at: i) {
                 var end = i
                 while end < chars.count && !chars[end].isWhitespace && chars[end] != "<" && chars[end] != ">" { end += 1 }
                 while end > i && chars[end - 1] == "|" { end -= 1 }
@@ -408,8 +419,39 @@ enum MessageContentRenderer {
         return richPlain(raw, mentions, emojiTable, accent)
     }
 
+    /// True when `raw` has no markdown syntax, HTML entities, tokens, escapes, link punctuation,
+    /// or emoji/sentinel markers, so CommonMark and NSDataDetector are guaranteed no-ops.
+    private static func isPlainInlineText(_ raw: String) -> Bool {
+        for byte in raw.utf8 {
+            switch byte {
+            case 0x26, // &
+                 0x2A, // *
+                 0x2E, // .
+                 0x3A, // :
+                 0x3C, // <
+                 0x3E, // >
+                 0x40, // @
+                 0x5B, // [
+                 0x5C, // \
+                 0x5D, // ]
+                 0x5F, // _
+                 0x60, // `
+                 0x7E, // ~
+                 0xEE, 0xEF: // U+E000..U+FFFF (sentinels / U+FFFC)
+                return false
+            default:
+                continue
+            }
+        }
+        return true
+    }
+
     private static func richPlain(_ raw: String, _ mentions: [MentionRef], _ emojiTable: [CustomEmoji], _ accent: AccentChoice, depth: Int = 0) -> RichText {
+        if isPlainInlineText(raw) {
+            return RichText(parts: [AttributedString(raw)], emoji: [])
+        }
         var source = ""
+        source.reserveCapacity(raw.utf8.count)
         var substitutions: [Substitution] = []
         var emoji: [CustomEmoji] = []
         // Discord does not emphasise inside a word, so those delimiter runs are escaped before
@@ -454,7 +496,15 @@ enum MessageContentRenderer {
                     }
                 }
             }
-            guard rest.first == "<" else { source.append(rest.removeFirst()); continue }
+            if rest.first != "<" {
+                // Copy a full run of ordinary characters in one slice instead of char-by-char.
+                let nextSpecial = rest.dropFirst().firstIndex {
+                    $0 == "\\" || $0 == "`" || $0 == "~" || $0 == "_" || $0 == "<"
+                } ?? rest.endIndex
+                source.append(contentsOf: rest[..<nextSpecial])
+                rest = rest[nextSpecial...]
+                continue
+            }
             guard let close = rest.prefix(101).firstIndex(of: ">") else {
                 source.append(rest.removeFirst()); continue
             }
@@ -478,7 +528,7 @@ enum MessageContentRenderer {
 
         var attributed = (try? AttributedString(markdown: source, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(source)
         let plain = String(attributed.characters)
-        if let detector {
+        if let detector, plain.utf8.contains(where: { $0 == 0x3A || $0 == 0x2E }) {
             for match in detector.matches(in: plain, range: NSRange(plain.startIndex..., in: plain)) {
                 guard let url = match.url, let range = Range(match.range, in: plain),
                       let lower = AttributedString.Index(range.lowerBound, within: attributed),
@@ -498,16 +548,22 @@ enum MessageContentRenderer {
                 }
             }
         }
-        for (index, substitution) in substitutions.enumerated() {
-            guard let range = attributed.range(of: sentinel(index)) else { continue }
-            switch substitution {
-            case .attributed(let replacement): attributed.replaceSubrange(range, with: replacement)
-            // In place, so an escaped character keeps the emphasis around it.
-            case .literal(let text): attributed.characters.replaceSubrange(range, with: text)
+        if !substitutions.isEmpty {
+            for (index, substitution) in substitutions.enumerated() {
+                guard let range = attributed.range(of: sentinel(index)) else { continue }
+                switch substitution {
+                case .attributed(let replacement): attributed.replaceSubrange(range, with: replacement)
+                // In place, so an escaped character keeps the emphasis around it.
+                case .literal(let text): attributed.characters.replaceSubrange(range, with: text)
+                }
             }
+        }
+        if emoji.isEmpty {
+            return RichText(parts: [attributed], emoji: [])
         }
         // Split at emoji markers.
         var parts: [AttributedString] = []
+        parts.reserveCapacity(emoji.count + 1)
         var cursor = attributed.startIndex
         var searchStart = attributed.startIndex
         while let range = attributed[searchStart...].range(of: String(emojiMarker)) {

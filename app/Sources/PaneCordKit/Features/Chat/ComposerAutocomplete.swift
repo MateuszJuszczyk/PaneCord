@@ -68,83 +68,130 @@ enum ComposerAutocomplete {
         let query = token.query.lowercased()
         switch token.kind {
         case .member:
-            let memberEntries = members.map { member in
-                (ComposerSuggestion(id: "member:\(member.id)", kind: .member,
-                                    title: member.displayName,
-                                    subtitle: "@\(member.user.username)",
-                                    insert: "<@\(member.id)>",
-                                    avatarURL: member.user.avatarURL,
-                                    color: member.colorRole?.color,
-                                    symbol: "person.fill"),
-                 [member.displayName, member.user.username])
+            var prefix: [ComposerSuggestion] = []
+            var contains: [ComposerSuggestion] = []
+            prefix.reserveCapacity(limit)
+            func collect(_ make: () -> ComposerSuggestion, _ k1: String, _ k2: String? = nil) {
+                if query.isEmpty {
+                    if prefix.count < limit { prefix.append(make()) }
+                    return
+                }
+                let l1 = k1.lowercased()
+                let l2 = k2?.lowercased()
+                if l1.hasPrefix(query) || l2?.hasPrefix(query) == true {
+                    if prefix.count < limit { prefix.append(make()) }
+                } else if contains.count < limit && (l1.contains(query) || l2?.contains(query) == true) {
+                    contains.append(make())
+                }
+            }
+            for member in members {
+                if prefix.count == limit { break }
+                collect({
+                    ComposerSuggestion(id: "member:\(member.id)", kind: .member,
+                                       title: member.displayName,
+                                       subtitle: "@\(member.user.username)",
+                                       insert: "<@\(member.id)>",
+                                       avatarURL: member.user.avatarURL,
+                                       color: member.colorRole?.color,
+                                       symbol: "person.fill")
+                }, member.displayName, member.user.username)
             }
             // Roles share the `@` list, so a role whose name matches the query outranks a
             // member that only contains it.
-            let roleEntries = roles.map { role in
-                (ComposerSuggestion(id: "role:\(role.id)", kind: .role,
-                                    title: role.name,
-                                    subtitle: "Role",
-                                    insert: "<@&\(role.id)>",
-                                    avatarURL: nil,
-                                    color: role.color,
-                                    symbol: "person.3.fill"),
-                 [role.name])
+            for role in roles {
+                if prefix.count == limit { break }
+                collect({
+                    ComposerSuggestion(id: "role:\(role.id)", kind: .role,
+                                       title: role.name,
+                                       subtitle: "Role",
+                                       insert: "<@&\(role.id)>",
+                                       avatarURL: nil,
+                                       color: role.color,
+                                       symbol: "person.3.fill")
+                }, role.name)
             }
-            return rank(memberEntries + roleEntries, query: query)
+            let needed = limit - prefix.count
+            if needed > 0 { prefix.append(contentsOf: contains.prefix(needed)) }
+            return prefix
         case .channel:
-            return rank(channels.filter { $0.kind != .category }.map { channel in
-                (ComposerSuggestion(id: "channel:\(channel.id)", kind: .channel,
-                                    title: channel.name,
-                                    subtitle: channel.threadKind == nil ? nil : "Thread",
-                                    insert: "<#\(channel.id)>",
-                                    avatarURL: nil,
-                                    color: nil,
-                                    symbol: channel.kind == .voice ? "speaker.wave.2.fill" : "number"),
-                 [channel.name])
-            }, query: query)
+            var prefix: [ComposerSuggestion] = []
+            var contains: [ComposerSuggestion] = []
+            prefix.reserveCapacity(limit)
+            for channel in channels where channel.kind != .category {
+                if prefix.count == limit { break }
+                let make = {
+                    ComposerSuggestion(id: "channel:\(channel.id)", kind: .channel,
+                                       title: channel.name,
+                                       subtitle: channel.threadKind == nil ? nil : "Thread",
+                                       insert: "<#\(channel.id)>",
+                                       avatarURL: nil,
+                                       color: nil,
+                                       symbol: channel.kind == .voice ? "speaker.wave.2.fill" : "number")
+                }
+                if query.isEmpty {
+                    prefix.append(make())
+                } else {
+                    let lowered = channel.name.lowercased()
+                    if lowered.hasPrefix(query) {
+                        prefix.append(make())
+                    } else if contains.count < limit && lowered.contains(query) {
+                        contains.append(make())
+                    }
+                }
+            }
+            let needed = limit - prefix.count
+            if needed > 0 { prefix.append(contentsOf: contains.prefix(needed)) }
+            return prefix
         case .emoji:
             // Unavailable server emoji stay out of the list: Discord rejects sending them.
             // Server emoji rank ahead of unicode shortcodes because they are server-specific.
-            let serverEntries = emojis.filter(\.available).map { emoji in
-                (ComposerSuggestion(id: "emoji:\(emoji.id)", kind: .emoji,
-                                    title: emoji.name,
-                                    subtitle: emoji.animated ? "Animated" : nil,
-                                    insert: emoji.token,
-                                    avatarURL: emoji.url,
-                                    color: nil,
-                                    symbol: "face.smiling"),
-                 [emoji.name])
+            var prefix: [ComposerSuggestion] = []
+            var contains: [ComposerSuggestion] = []
+            prefix.reserveCapacity(limit)
+            for emoji in emojis where emoji.available {
+                if prefix.count == limit { break }
+                let make = {
+                    ComposerSuggestion(id: "emoji:\(emoji.id)", kind: .emoji,
+                                       title: emoji.name,
+                                       subtitle: emoji.animated ? "Animated" : nil,
+                                       insert: emoji.token,
+                                       avatarURL: emoji.url,
+                                       color: nil,
+                                       symbol: "face.smiling")
+                }
+                if query.isEmpty {
+                    prefix.append(make())
+                } else {
+                    let lowered = emoji.name.lowercased()
+                    if lowered.hasPrefix(query) {
+                        prefix.append(make())
+                    } else if contains.count < limit && lowered.contains(query) {
+                        contains.append(make())
+                    }
+                }
             }
-            let unicodeEntries = UnicodeEmoji.suggestions(for: query, limit: limit).map { entry in
-                (ComposerSuggestion(id: "unicode:\(entry.name)", kind: .emoji,
-                                    title: entry.name,
-                                    subtitle: nil,
-                                    insert: entry.character,
-                                    avatarURL: nil,
-                                    color: nil,
-                                    symbol: "face.smiling",
-                                    preview: entry.character),
-                 [entry.name])
+            if prefix.count < limit {
+                for entry in UnicodeEmoji.suggestions(for: query, limit: limit) {
+                    if prefix.count == limit { break }
+                    let suggestion = ComposerSuggestion(id: "unicode:\(entry.name)", kind: .emoji,
+                                                        title: entry.name,
+                                                        subtitle: nil,
+                                                        insert: entry.character,
+                                                        avatarURL: nil,
+                                                        color: nil,
+                                                        symbol: "face.smiling",
+                                                        preview: entry.character)
+                    if query.isEmpty || entry.name.hasPrefix(query) {
+                        prefix.append(suggestion)
+                    } else if contains.count < limit {
+                        contains.append(suggestion)
+                    }
+                }
             }
-            return rank(serverEntries + unicodeEntries, query: query)
+            let needed = limit - prefix.count
+            if needed > 0 { prefix.append(contentsOf: contains.prefix(needed)) }
+            return prefix
         }
-    }
-
-    /// Prefix matches rank before substring matches; the order inside each group is the
-    /// caller's order, so members keep their role order and channels their position order.
-    private static func rank(_ entries: [(ComposerSuggestion, [String])], query: String) -> [ComposerSuggestion] {
-        guard !query.isEmpty else { return entries.prefix(limit).map(\.0) }
-        var prefix: [ComposerSuggestion] = []
-        var contains: [ComposerSuggestion] = []
-        for (suggestion, keys) in entries {
-            let lowered = keys.map { $0.lowercased() }
-            if lowered.contains(where: { $0.hasPrefix(query) }) {
-                prefix.append(suggestion)
-            } else if lowered.contains(where: { $0.contains(query) }) {
-                contains.append(suggestion)
-            }
-        }
-        return Array((prefix + contains).prefix(limit))
     }
 
     private static func isSeparator(_ unit: UInt16) -> Bool {
@@ -183,8 +230,9 @@ final class ComposerAutocompleteModel {
     }
 
     func move(_ delta: Int) {
-        guard !suggestions.isEmpty else { return }
-        selected = (selected + delta + suggestions.count) % suggestions.count
+        let count = suggestions.count
+        guard count > 0 else { return }
+        selected = ((selected + delta) % count + count) % count
     }
 
     /// Highlights one row, so a click accepts the row the user pressed.

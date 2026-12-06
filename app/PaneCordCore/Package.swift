@@ -9,7 +9,7 @@ let package = Package(
     products: [.library(name: "PaneCordCore", targets: ["PaneCordCore"])],
     targets: [
         .target(name: "PaneCordFFI", publicHeadersPath: "include"),
-        .target(name: "PaneCordCore", dependencies: ["PaneCordFFI"], swiftSettings: [.swiftLanguageMode(.v5)], linkerSettings: [.unsafeFlags(["-L", libDir]), .linkedLibrary("pc_ffi")]),
+        .target(name: "PaneCordCore", dependencies: ["PaneCordFFI"], swiftSettings: [.swiftLanguageMode(.v5)], linkerSettings: [.unsafeFlags(["-L", libDir]), .linkedLibrary("pc_ffi"), .linkedLibrary("sqlite3")]),
         .testTarget(name: "PaneCordCoreTests", dependencies: ["PaneCordCore"]),
     ],
     swiftLanguageModes: [.v6]
