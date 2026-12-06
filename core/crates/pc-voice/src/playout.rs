@@ -60,7 +60,11 @@ impl RtpClock {
     pub fn presentation(&self, timestamp: u32) -> u64 {
         let delta = i64::from(timestamp.wrapping_sub(self.rtp) as i32);
         let offset = delta.saturating_mul(1_000) / i64::from(self.rate);
-        (self.at as i64).saturating_add(offset).max(0) as u64
+        if offset >= 0 {
+            self.at.saturating_add(offset as u64)
+        } else {
+            self.at.saturating_sub(offset.unsigned_abs())
+        }
     }
 }
 
