@@ -32,16 +32,6 @@ pub struct DiscoveryResponse {
     pub address: IpAddr,
     pub port: u16,
 }
-impl DiscoveryResponse {
-    pub fn into_input(self, generation: u64, socket_epoch: u64) -> crate::Input {
-        crate::Input::Discovered {
-            generation,
-            socket_epoch,
-            address: self.address.to_string(),
-            port: self.port,
-        }
-    }
-}
 
 pub fn discovery_response(
     packet: &[u8],

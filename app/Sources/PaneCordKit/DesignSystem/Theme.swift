@@ -157,12 +157,6 @@ public struct WindowBackground: View {
     }
 }
 
-/// Fully opaque reading surface (system text background). Chat uses the translucent
-/// `SurfaceLevel.content` veil instead; this stays for places that must not show through.
-extension Color {
-    static var contentSurface: Color { Color(nsColor: .textBackgroundColor) }
-}
-
 /// Hairline that respects Increase Contrast.
 struct Hairline: ViewModifier {
     var cornerRadius: CGFloat

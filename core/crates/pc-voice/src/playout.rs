@@ -50,15 +50,6 @@ impl RtpClock {
         })
     }
 
-    /// Anchor from a sender report the caller has already authenticated.
-    pub fn from_report(
-        report: &crate::rtcp::SenderReport,
-        arrived: u64,
-        rate: u32,
-    ) -> Option<Self> {
-        Self::anchor(report.ssrc, report.rtp, arrived, rate)
-    }
-
     pub fn ssrc(&self) -> u32 {
         self.ssrc
     }

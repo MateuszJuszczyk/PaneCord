@@ -358,11 +358,6 @@ impl VoiceRuntime {
     pub fn try_receive_pcm(&mut self) -> Option<ReceivedPcm> {
         self.output.try_recv().ok()
     }
-    /// Take the per-speaker frames for one playout tick. The mixed path is unaffected.
-    pub async fn receive_pcm_per_user(&mut self) -> Option<Vec<ReceivedUserPcm>> {
-        self.users_wanted.store(true, Ordering::Relaxed);
-        self.users.recv().await
-    }
     pub fn try_receive_pcm_per_user(&mut self) -> Option<Vec<ReceivedUserPcm>> {
         self.users_wanted.store(true, Ordering::Relaxed);
         self.users.try_recv().ok()

@@ -27,7 +27,6 @@ pc-store = { path = "../pc-store" }
 pc-markdown = { path = "../pc-markdown" }
 pc-cache = { path = "../pc-cache" }
 sha2 = "0.10"
-tracing = "0.1"
 tracing-appender = "0.2"
 tracing-subscriber = "0.3"
 pc-transport = { path = "../pc-transport" }

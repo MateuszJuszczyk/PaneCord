@@ -274,7 +274,6 @@ public final class VideoEncoder: @unchecked Sendable {
     private var session: VTCompressionSession?
     private var output: VideoEncoderOutput?
     private var pacing: VideoFramePacing?
-    private var forceKeyframe = false
 
     public init(onFrame: @escaping @Sendable (VideoEncodedFrame) -> Void) {
         self.onFrame = onFrame
@@ -321,7 +320,6 @@ public final class VideoEncoder: @unchecked Sendable {
         self.session = session
         self.output = output
         self.pacing = VideoFramePacing(frameRate: configuration.frameRate)
-        self.forceKeyframe = false
         _ = machine.finishConfiguration()
         lock.unlock()
         return nil
@@ -338,7 +336,6 @@ public final class VideoEncoder: @unchecked Sendable {
         self.session = nil
         self.output = nil
         self.pacing = nil
-        self.forceKeyframe = false
         _ = machine.stop()
         lock.unlock()
         withExtendedLifetime(output) {
@@ -346,14 +343,6 @@ public final class VideoEncoder: @unchecked Sendable {
             VTCompressionSessionCompleteFrames(session, untilPresentationTimeStamp: .invalid)
             VTCompressionSessionInvalidate(session)
         }
-    }
-
-    /// Forces the next encoded frame to be a keyframe, so a receiver that joins mid-stream can
-    /// start decoding. Ignored unless the encoder is running.
-    public func requestKeyframe() {
-        lock.lock()
-        if machine.state == .running { forceKeyframe = true }
-        lock.unlock()
     }
 
     /// Encodes one captured frame. A frame that arrives before the pacing interval has passed is
@@ -370,17 +359,12 @@ public final class VideoEncoder: @unchecked Sendable {
         guard machine.state == .running, let session, var pacing else { lock.unlock(); return }
         guard pacing.shouldEncode(at: timestamp) else { lock.unlock(); return }
         self.pacing = pacing
-        let keyframe = forceKeyframe
-        forceKeyframe = false
         lock.unlock()
-        let properties = keyframe
-            ? [kVTEncodeFrameOptionKey_ForceKeyFrame: NSNumber(value: true)] as CFDictionary
-            : nil
         let status = VTCompressionSessionEncodeFrame(session,
                                                      imageBuffer: buffer,
                                                      presentationTimeStamp: timestamp,
                                                      duration: .invalid,
-                                                     frameProperties: properties,
+                                                     frameProperties: nil,
                                                      sourceFrameRefcon: nil,
                                                      infoFlagsOut: nil)
         guard status != noErr else { return }
