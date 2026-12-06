@@ -35,3 +35,21 @@ import Testing
         #expect(level.veilOpacity(reduceTransparency: false, contrast: .increased, scheme: .light) >= level.veilOpacity(reduceTransparency: false, contrast: .standard, scheme: .light))
     }
 }
+
+@Test func transparencyPreferenceScalesVeilsMonotonically() throws {
+    #expect(AppearanceSettings().transparency == 0.5)
+    let data = Data(#"{"transparency": 7}"#.utf8)
+    #expect(try JSONDecoder().decode(AppearanceSettings.self, from: data).transparency == 1)
+    for level in [SurfaceLevel.sidebar, .panel, .content] {
+        func veil(_ t: Double) -> Double { level.veilOpacity(reduceTransparency: false, contrast: .standard, scheme: .dark, transparency: t) }
+        // The default keeps the standard look; 0 is opaque; more transparency never thickens the veil.
+        #expect(veil(0.5) == level.veilOpacity(reduceTransparency: false, contrast: .standard, scheme: .dark))
+        #expect(veil(0) == 1)
+        let steps = stride(from: 0.0, through: 1.0, by: 0.05).map(veil)
+        #expect(zip(steps, steps.dropFirst()).allSatisfy { $0 >= $1 })
+        #expect(steps.allSatisfy { (0...1).contains($0) })
+        // Increase Contrast ignores the preference.
+        #expect(level.veilOpacity(reduceTransparency: false, contrast: .increased, scheme: .dark, transparency: 1)
+                == level.veilOpacity(reduceTransparency: false, contrast: .increased, scheme: .dark))
+    }
+}

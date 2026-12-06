@@ -113,6 +113,7 @@ public struct RootView: View {
             }
         }
         .environment(\.backgroundStylePreference, model.appearance.background)
+        .environment(\.windowTransparencyPreference, model.appearance.transparency)
         .environment(\.openURL, ExternalURLRouter.shared.action())
         .onChange(of: search.text) { _, text in
             if text.isEmpty {

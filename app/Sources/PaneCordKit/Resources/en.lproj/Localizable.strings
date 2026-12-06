@@ -76,6 +76,9 @@
 "settings.appearance.accent" = "Accent color";
 "settings.appearance.accentMonochrome" = "Monochrome";
 "settings.appearance.background" = "Background";
+"settings.appearance.transparency" = "Transparency";
+"settings.appearance.transparencyLess" = "Less transparent";
+"settings.appearance.transparencyMore" = "More transparent";
 "settings.appearance.contrastNote" = "Reduce Transparency and Increase Contrast take precedence over your background choice.";
 "settings.appearance.layoutSection" = "Layout";
 "settings.appearance.density" = "Message density";

@@ -76,6 +76,9 @@
 "settings.appearance.accent" = "Kolor akcentu";
 "settings.appearance.accentMonochrome" = "Monochromatyczny";
 "settings.appearance.background" = "Tło";
+"settings.appearance.transparency" = "Przezroczystość";
+"settings.appearance.transparencyLess" = "Mniej przezroczyste";
+"settings.appearance.transparencyMore" = "Bardziej przezroczyste";
 "settings.appearance.contrastNote" = "Opcje „Ogranicz przezroczystość” i „Zwiększ kontrast” mają pierwszeństwo przed wybranym tłem.";
 "settings.appearance.layoutSection" = "Układ";
 "settings.appearance.density" = "Gęstość wiadomości";

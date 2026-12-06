@@ -201,6 +201,7 @@ private struct ThemePalettePreview: View {
         .hairline(cornerRadius: 8)
         .environment(\.communityThemePalette, palette)
         .environment(\.backgroundStylePreference, appearance.background)
+        .environment(\.windowTransparencyPreference, appearance.transparency)
         .environment(\.colorScheme, scheme)
         .accessibilityHidden(true)
     }

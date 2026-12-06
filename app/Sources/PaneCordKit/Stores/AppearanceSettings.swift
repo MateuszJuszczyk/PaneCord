@@ -72,6 +72,9 @@ public enum Density: String, CaseIterable, Identifiable, Codable, Sendable {
 public struct AppearanceSettings: Equatable, Codable, Sendable {
     public var mode: AppearanceMode = .system
     public var background: BackgroundStyle = .system
+    /// How much of the desktop shows through the glass background: 0 is opaque, 0.5 the
+    /// standard look, 1 the most see-through. Ignored for the opaque background.
+    public var transparency: Double = 0.5
     public var accent: AccentChoice = .monochrome
     public var density: Density = .cozy
     var communityTheme: CommunityTheme?
@@ -82,6 +85,7 @@ public struct AppearanceSettings: Equatable, Codable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         mode = (try? c.decode(AppearanceMode.self, forKey: .mode)) ?? .system
         background = (try? c.decode(BackgroundStyle.self, forKey: .background)) ?? .system
+        transparency = min(1, max(0, (try? c.decode(Double.self, forKey: .transparency)) ?? 0.5))
         accent = (try? c.decode(AccentChoice.self, forKey: .accent)) ?? .monochrome
         density = (try? c.decode(Density.self, forKey: .density)) ?? .cozy
         communityTheme = try? c.decodeIfPresent(CommunityTheme.self, forKey: .communityTheme)

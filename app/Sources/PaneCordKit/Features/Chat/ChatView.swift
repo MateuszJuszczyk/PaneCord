@@ -484,6 +484,7 @@ struct Composer: View {
     /// Server emoji for `:name:` autocomplete. The picker popover owns its own instance.
     @State private var emojiAutocomplete = EmojiPickerModel()
     @FocusState private var focused: Bool
+    @Namespace private var glass
 
     private var canSend: Bool {
         // Slowmode gates new messages only; editing an existing message is not rate limited.
@@ -516,9 +517,11 @@ struct Composer: View {
             }
             if let notice = model.interactionNotice, notice.channel == channelID { noticeBanner(notice) }
             slowmodeHint
-        // Always-mounted send circle beside the Liquid Glass capsule: zero width relayout,
-        // zero jumping icons, and compositor-only scale/opacity transitions at 60fps.
-        HStack(alignment: .bottom, spacing: 8) {
+        // One glass container: the send drop is a sibling glass shape that buds out of the
+        // capsule and melts back into it. Container spacing below the HStack gap keeps them
+        // apart at rest, so they only bridge while the drop is moving.
+        GlassEffectContainer(spacing: 6) {
+        HStack(alignment: .bottom, spacing: 10) {
             HStack(alignment: .bottom, spacing: 10) {
                 insertionTools
                 TextField(placeholder, text: activeDraft, selection: activeSelection, axis: .vertical)
@@ -587,34 +590,33 @@ struct Composer: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
             .frame(minHeight: LayoutMetrics.bottomBarHeight)
-            .glassEffect(.regular, in: .rect(cornerRadius: LayoutMetrics.bottomBarHeight / 2))
+            // Interactive glass lenses what scrolls underneath and stretches at the edges.
+            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: LayoutMetrics.bottomBarHeight / 2))
+            .glassEffectID("field", in: glass)
 
-            let accent = model.appearance.accent
-            let activeFill: Color = accent == .monochrome ? Color.primary.opacity(0.18) : accent.color
-            let activeForeground: Color = accent == .monochrome ? .primary : accent.contrastingForeground
-            Button(action: send) {
-                ZStack {
-                    Circle()
-                        .fill(activeFill)
-                        .padding(3)
-                        .opacity(canSend ? 1 : 0)
-                        .scaleEffect(reduceMotion || canSend ? 1 : 0.88)
+            if canSend {
+                let accent = model.appearance.accent
+                let tint: Color? = accent == .monochrome ? nil : accent.color
+                let foreground: Color = accent == .monochrome ? .primary : accent.contrastingForeground
+                Button(action: send) {
                     Image(systemName: "arrow.up")
                         .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(canSend ? activeForeground : Color.secondary.opacity(0.45))
-                        .scaleEffect(reduceMotion || canSend ? 1 : 0.92)
+                        .foregroundStyle(foreground)
+                        .frame(width: LayoutMetrics.bottomBarHeight, height: LayoutMetrics.bottomBarHeight)
+                        .contentShape(Circle())
                 }
-                .frame(width: LayoutMetrics.bottomBarHeight, height: LayoutMetrics.bottomBarHeight)
-                .contentShape(Circle())
+                .buttonStyle(.plain)
+                .glassEffect(.regular.tint(tint).interactive(), in: .circle)
+                .glassEffectID("send", in: glass)
+                .glassEffectTransition(reduceMotion ? .identity : .matchedGeometry)
+                .help(LocalizedString.string("chat.composer.sendHelp"))
+                .accessibilityLabel(LocalizedString.string("chat.composer.sendLabel"))
+                .accessibilityHint(LocalizedString.string("chat.composer.sendHint"))
             }
-            .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: .circle)
-            .disabled(!canSend)
-            .animation(.timingCurve(0.23, 1, 0.32, 1, duration: 0.18), value: canSend)
-            .help(LocalizedString.string("chat.composer.sendHelp"))
-            .accessibilityLabel(LocalizedString.string("chat.composer.sendLabel"))
-            .accessibilityHint(LocalizedString.string("chat.composer.sendHint"))
         }
+        }
+        // A soft spring reads as liquid: the drop overshoots a little as it separates.
+        .animation(reduceMotion ? nil : .spring(duration: 0.42, bounce: 0.28), value: canSend)
         }
         // Suggestions float above the composer instead of growing it, so the message list's
         // height (and its scroll position) stays put while the list opens and narrows.
