@@ -8,5 +8,5 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = "0.32"
 thiserror = "2"

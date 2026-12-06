@@ -17,7 +17,7 @@ fi
 export OPUS_STATIC=1
 cd "$root/core"
 core_build_target="${CARGO_TARGET_DIR:-target}"
-cargo build -p pc-ffi --release
+cargo rustc -p pc-ffi --release --lib --crate-type=staticlib
 cargo run -p uniffi-bindgen -- "$core_build_target/release/libpc_ffi.a" "$tmp" --swift-sources --headers --modulemap --module-name PaneCordFFI --modulemap-filename module.modulemap
 mkdir -p "$root/app/PaneCordCore/Sources/PaneCordFFI/include" "$root/app/PaneCordCore/Sources/PaneCordCore/Generated" "$root/app/PaneCordCore/lib"
 cp "$tmp/pc_ffiFFI.h" "$tmp/module.modulemap" "$root/app/PaneCordCore/Sources/PaneCordFFI/include/"
