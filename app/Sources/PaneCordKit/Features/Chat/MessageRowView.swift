@@ -78,6 +78,8 @@ final class RowActions {
     var saveNote: ((Snowflake, String) async -> Bool)?
     /// Opens a DM with the user and sends text there (the profile card's message field).
     var messageUser: ((Snowflake, String) async -> Bool)?
+    /// Pointer entered or left a sent message's row; the list floats its action bar.
+    var hover: ((Message, Bool) -> Void)?
     /// One author's badge catalog. Nil hides the badge row in the profile card.
     var loadBadges: ((Snowflake) async -> [UserBadge])?
     /// One author's profile effect artwork. Nil hides the effect in the profile card.
@@ -296,17 +298,12 @@ private struct MessageRow: View {
                 Rectangle().fill(.primary.opacity(0.035))
             }
         }
-        .overlay(alignment: .topTrailing) {
-            // Built only while hovered, so row measurement never pays for it.
-            if hovering, message.delivery == .sent, let actions {
-                MessageHoverBar(message: message, context: context, actions: actions)
-                    // Inside the row: each row is its own table cell, which clips anything above it.
-                    .padding(.trailing, 16)
-                    .padding(.top, 1)
-            }
-        }
         .padding(.top, groupStart ? metrics.groupSpacing / 2 : 0)
-        .onHover { hovering = $0 }
+        .onHover { inside in
+            hovering = inside
+            // The action bar floats above the whole list (rows clip their own content).
+            if message.delivery == .sent { actions?.hover?(message, inside) }
+        }
         .contextMenu {
             if message.delivery == .sent {
                 if let account = context.meID, let favorite = FavoriteGIF(messageContent: message.content, embeds: message.embeds) {
@@ -706,7 +703,7 @@ private struct PollMessageView: View {
 
 /// Discord's hover toolbar: the common message actions one click away. Each button mirrors a
 /// context-menu item and appears only when that action is available for the message.
-private struct MessageHoverBar: View {
+struct MessageHoverBar: View {
     var message: Message
     var context: RowContext
     var actions: RowActions

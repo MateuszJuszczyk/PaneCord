@@ -31,6 +31,7 @@ struct MessageListView: NSViewRepresentable {
         controller.onNearTop = onNearTop
         controller.onVisibleNewest = onVisibleNewest
         controller.actions = actions
+        controller.actions.hover = { [weak controller] message, inside in controller?.rowHover(message, inside: inside) }
         controller.actions.spoilers.didReveal = { [weak controller] in controller?.spoilerDidReveal() }
         controller.selectOptions = selectOptions
         controller.update(channelID: channelID, items: items, revision: revision, change: change, rowContext: self.context, topInset: topInset, bottomInset: bottomInset, lastReadID: lastReadID, hasUnread: hasUnread)
@@ -234,6 +235,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         // Before the spoiler table is pruned to the next channel, so revealed rows are known.
         if let channelID, channelID != newChannel { saveHeights(channel: channelID) }
         rowContext = newContext
+        defer { refreshHoverBar() } // The hovered message may have changed or gone.
         let divider = MessageListPlan.unreadDividerIndex(items: newItems, lastRead: lastReadID, hasUnread: hasUnread)
         let dividerChanged = divider != dividerIndex
         if newInset != bottomInset || newTop != topInset {
@@ -710,8 +712,93 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         scrollView.reflectScrolledClipView(clip)
     }
 
+    // MARK: Floating action bar
+
+    /// The hovered message's action bar. A sibling above the clip view, not part of a row:
+    /// rows are table cells that clip, and half the bar sits over the row above.
+    private lazy var hoverHost: NSHostingView<AnyView> = {
+        let host = NSHostingView(rootView: AnyView(EmptyView()))
+        host.sizingOptions = [.intrinsicContentSize]
+        host.isHidden = true
+        scrollView.addSubview(host, positioned: .above, relativeTo: clip)
+        return host
+    }()
+    private var hoveredID: Snowflake?
+    private var barHovered = false
+
+    func rowHover(_ message: Message, inside: Bool) {
+        // Deferred a tick: entering the bar also enters the row under its top half, and the
+        // bar's own hover must win so the pointer can reach it.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.barHovered else { return }
+            if inside { self.showHoverBar(for: message.id) }
+            else if self.hoveredID == message.id { self.hideHoverBarSoon() }
+        }
+    }
+
+    private func hideHoverBarSoon() {
+        let id = hoveredID
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+            guard let self, self.hoveredID == id, !self.barHovered else { return }
+            self.hideHoverBar()
+        }
+    }
+
+    private func hideHoverBar() {
+        hoveredID = nil
+        guard !hoverHost.isHidden else { return }
+        hoverHost.isHidden = true
+        hoverHost.rootView = AnyView(EmptyView())
+    }
+
+    private func hoveredRow(_ id: Snowflake) -> (Int, Message)? {
+        for (row, item) in items.enumerated() {
+            if case .message(let message, _) = item, message.id == id { return (row, message) }
+        }
+        return nil
+    }
+
+    private func showHoverBar(for id: Snowflake) {
+        guard let rowContext, let (row, message) = hoveredRow(id), message.delivery == .sent else { hideHoverBar(); return }
+        hoveredID = id
+        hoverHost.rootView = AnyView(
+            MessageHoverBar(message: message, context: rowContext, actions: actions)
+                .onHover { [weak self] inside in
+                    guard let self else { return }
+                    self.barHovered = inside
+                    if !inside { self.hideHoverBarSoon() }
+                }
+        )
+        hoverHost.isHidden = false
+        positionHoverBar(row: row)
+    }
+
+    private func positionHoverBar(row: Int) {
+        let size = hoverHost.fittingSize
+        let rowRect = scrollView.convert(tableView.rect(ofRow: row), from: tableView)
+        let visible = scrollView.convert(clip.bounds, from: clip)
+        // Centered on the row's top edge, like Discord; kept inside the visible list.
+        let rowTop = scrollView.isFlipped ? rowRect.minY : rowRect.maxY
+        let x = rowRect.maxX - 16 - size.width
+        var frame = NSRect(x: x, y: 0, width: size.width, height: size.height)
+        if scrollView.isFlipped {
+            frame.origin.y = rowTop - size.height / 2
+            frame.origin.y = max(visible.minY + topInset + 2, frame.origin.y)
+        } else {
+            frame.origin.y = rowTop - size.height / 2
+            frame.origin.y = min(visible.maxY - topInset - 2 - size.height, frame.origin.y)
+        }
+        hoverHost.frame = frame.integral
+    }
+
+    private func refreshHoverBar() {
+        guard let id = hoveredID else { return }
+        if hoveredRow(id) == nil { hideHoverBar() } else { showHoverBar(for: id) }
+    }
+
     @objc private func boundsChanged() {
         queueVisibilityReport()
+        if let id = hoveredID, let (row, _) = hoveredRow(id) { positionHoverBar(row: row) }
         if !isAdjusting && !isAnimatingToBottom { pinnedToBottom = isAtBottom }
         if clip.bounds.minY + topInset < 1_400, !items.isEmpty { onNearTop() }
     }
