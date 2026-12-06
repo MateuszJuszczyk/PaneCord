@@ -484,7 +484,40 @@ struct Composer: View {
     /// Server emoji for `:name:` autocomplete. The picker popover owns its own instance.
     @State private var emojiAutocomplete = EmojiPickerModel()
     @FocusState private var focused: Bool
-    @Namespace private var glass
+    @State private var drop = SendDrop()
+
+    private func moveDrop(shown: Bool, animated: Bool) {
+        guard animated, !reduceMotion else { drop = SendDrop(shown: shown); return }
+        let now = Date()
+        drop.retarget(shown: shown, at: now)
+        let token = drop.start
+        DispatchQueue.main.asyncAfter(deadline: .now() + drop.duration + 0.02) {
+            if drop.start == token { drop.settle() }
+        }
+    }
+
+    private func sendDrop(_ shape: SendDrop.Shape) -> some View {
+        let accent = model.appearance.accent
+        let tint: Color? = accent == .monochrome ? nil : accent.color
+        let foreground: Color = accent == .monochrome ? .primary : accent.contrastingForeground
+        return Button(action: send) {
+            Image(systemName: "arrow.up")
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(foreground)
+                .opacity(shape.content)
+                .scaleEffect(0.6 + 0.4 * shape.content)
+                .frame(width: shape.width, height: shape.height)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.tint(tint).interactive(), in: .capsule)
+        .frame(width: SendDrop.diameter, height: SendDrop.diameter)
+        .allowsHitTesting(shape.content > 0.9)
+        .disabled(!canSend)
+        .help(LocalizedString.string("chat.composer.sendHelp"))
+        .accessibilityLabel(LocalizedString.string("chat.composer.sendLabel"))
+        .accessibilityHint(LocalizedString.string("chat.composer.sendHint"))
+    }
 
     private var canSend: Bool {
         // Slowmode gates new messages only; editing an existing message is not rate limited.
@@ -517,11 +550,13 @@ struct Composer: View {
             }
             if let notice = model.interactionNotice, notice.channel == channelID { noticeBanner(notice) }
             slowmodeHint
-        // One glass container: the send drop is a sibling glass shape that buds out of the
-        // capsule and melts back into it. Container spacing below the HStack gap keeps them
-        // apart at rest, so they only bridge while the drop is moving.
-        GlassEffectContainer(spacing: 6) {
-        HStack(alignment: .bottom, spacing: 10) {
+        // One glass container: the send button is a water drop that pinches off the capsule
+        // and coalesces back into it (see `SendDrop`). Driven per display frame only while it
+        // moves; at rest the timeline is paused.
+        TimelineView(.animation(paused: drop.start == nil)) { timeline in
+        let shape = drop.shape(at: timeline.date)
+        GlassEffectContainer(spacing: SendDrop.mergeDistance) {
+        HStack(alignment: .bottom, spacing: 0) {
             HStack(alignment: .bottom, spacing: 10) {
                 insertionTools
                 TextField(placeholder, text: activeDraft, selection: activeSelection, axis: .vertical)
@@ -592,31 +627,14 @@ struct Composer: View {
             .frame(minHeight: LayoutMetrics.bottomBarHeight)
             // Interactive glass lenses what scrolls underneath and stretches at the edges.
             .glassEffect(.regular.interactive(), in: .rect(cornerRadius: LayoutMetrics.bottomBarHeight / 2))
-            .glassEffectID("field", in: glass)
-
-            if canSend {
-                let accent = model.appearance.accent
-                let tint: Color? = accent == .monochrome ? nil : accent.color
-                let foreground: Color = accent == .monochrome ? .primary : accent.contrastingForeground
-                Button(action: send) {
-                    Image(systemName: "arrow.up")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(foreground)
-                        .frame(width: LayoutMetrics.bottomBarHeight, height: LayoutMetrics.bottomBarHeight)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .glassEffect(.regular.tint(tint).interactive(), in: .circle)
-                .glassEffectID("send", in: glass)
-                .glassEffectTransition(reduceMotion ? .identity : .matchedGeometry)
-                .help(LocalizedString.string("chat.composer.sendHelp"))
-                .accessibilityLabel(LocalizedString.string("chat.composer.sendLabel"))
-                .accessibilityHint(LocalizedString.string("chat.composer.sendHint"))
-            }
+            Color.clear.frame(width: shape.slot, height: 1)
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if shape.diameter > 0.5 { sendDrop(shape) }
         }
         }
-        // A soft spring reads as liquid: the drop overshoots a little as it separates.
-        .animation(reduceMotion ? nil : .spring(duration: 0.42, bounce: 0.28), value: canSend)
+        }
+        .onChange(of: canSend, initial: true) { old, new in moveDrop(shown: new, animated: old != new) }
         }
         // Suggestions float above the composer instead of growing it, so the message list's
         // height (and its scroll position) stays put while the list opens and narrows.
