@@ -161,6 +161,7 @@ final class MediaPipeline: @unchecked Sendable {
 
     /// A fresh random namespace per validated login; no account ID or credential is persisted.
     func beginAccount() {
+        defer { postAccountEnded() }
         lock.withLock {
             endAccountLocked()
             generation = UUID()
@@ -170,7 +171,15 @@ final class MediaPipeline: @unchecked Sendable {
     }
 
     /// Logical invalidation is complete on return; owned disk deletion is queued.
-    func endAccount() { lock.withLock { endAccountLocked() } }
+    func endAccount() {
+        lock.withLock { endAccountLocked() }
+        postAccountEnded()
+    }
+
+    /// Posted (object: the pipeline) after a session ends, so idle consumers such as a
+    /// paused player that no longer ticks can drop their stale lease.
+    static let accountDidEnd = Notification.Name("MediaPipeline.accountDidEnd")
+    private func postAccountEnded() { NotificationCenter.default.post(name: Self.accountDidEnd, object: self) }
 
     private func endAccountLocked() {
         active = false

@@ -136,3 +136,5 @@ PaneCord is an unofficial third-party client and is not affiliated with, endorse
 ## License
 
 PaneCord is licensed under the [GNU General Public License v3.0](LICENSE). Third-party voice library notices are in [`THIRD_PARTY_VOICE_NOTICES.txt`](THIRD_PARTY_VOICE_NOTICES.txt).
+
+Emoji artwork is [Twemoji](https://github.com/jdecked/twemoji) by Twitter, Inc. and other contributors, licensed under [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/). `scripts/build-twemoji-pack.py` builds `Twemoji.pack` from it.
