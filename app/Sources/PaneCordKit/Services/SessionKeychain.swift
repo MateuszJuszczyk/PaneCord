@@ -38,6 +38,9 @@ public final class SessionKeychain: SessionCredentialStore, @unchecked Sendable 
     private let lock = NSLock()
     private let backend: any SessionKeychainBackend
     private var memoryToken: String?
+    /// The token this process last read from or wrote to the Keychain. Saving it again is a
+    /// no-op: with a changed code signature every Keychain access asks for the password.
+    private var persistedToken: String?
     private var persistenceFailed = false
     static let aclSchema = Data("acl-v2".utf8)
     public convenience init() { self.init(backend: SystemSessionKeychainBackend()) }
@@ -47,10 +50,11 @@ public final class SessionKeychain: SessionCredentialStore, @unchecked Sendable 
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: "app.panecord.session", kSecAttrAccount as String: "discord"]
     }
-    private func item() throws -> [String: Any]? {
+    /// Attributes alone never need the item's ACL, so only `load` asks for the secret.
+    private func item(withData: Bool) throws -> [String: Any]? {
         var request = query
         request[kSecReturnAttributes as String] = true
-        request[kSecReturnData as String] = true
+        if withData { request[kSecReturnData as String] = true }
         request[kSecMatchLimit as String] = kSecMatchLimitOne
         let (status, result) = backend.copy(request)
         if status == errSecItemNotFound { return nil }
@@ -80,22 +84,23 @@ public final class SessionKeychain: SessionCredentialStore, @unchecked Sendable 
     public func load() throws -> String? {
         try lock.withLock {
             if persistenceFailed, let memoryToken { return memoryToken }
-            guard let attributes = try item() else { return nil }
+            guard let attributes = try item(withData: true) else { return nil }
             guard let data = attributes[kSecValueData as String] as? Data,
                   let token = String(data: data, encoding: .utf8) else { throw KeychainFailure(status: errSecDecode) }
             memoryToken = token
             if !isCurrent(attributes) {
-                do { try delete(); try add(token); persistenceFailed = false }
-                catch { persistenceFailed = true } // Keep the readable token for this process.
-            }
+                do { try delete(); try add(token); persistenceFailed = false; persistedToken = token }
+                catch { persistenceFailed = true; persistedToken = nil } // Keep the readable token for this process.
+            } else { persistedToken = token }
             return token
         }
     }
     public func save(_ token: String) throws {
         try lock.withLock {
             memoryToken = token
+            if !persistenceFailed, persistedToken == token { return }
             do {
-                if let attributes = try item() {
+                if let attributes = try item(withData: false) {
                     if isCurrent(attributes) {
                         let status = backend.update(query, values: [kSecValueData as String: Data(token.utf8)])
                         if status == errSecItemNotFound { try add(token) }
@@ -103,13 +108,15 @@ public final class SessionKeychain: SessionCredentialStore, @unchecked Sendable 
                     } else { try delete(); try add(token) }
                 } else { try add(token) }
                 persistenceFailed = false
-            } catch { persistenceFailed = true; throw error }
+                persistedToken = token
+            } catch { persistenceFailed = true; persistedToken = nil; throw error }
         }
     }
     public func remove() throws {
         try lock.withLock {
             // Explicit sign-out must also forget the in-process fallback, even on failure.
             memoryToken = nil
+            persistedToken = nil
             try delete()
             persistenceFailed = false
         }

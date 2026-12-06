@@ -19,10 +19,13 @@ final class FakeKeychain: SessionKeychainBackend, @unchecked Sendable {
     }
     func copy(_ query: [String: Any]) -> (OSStatus, Any?) {
         operations.append("copy")
-        #expect(query[kSecReturnData as String] as? Bool == true)
         #expect(query[kSecReturnAttributes as String] as? Bool == true)
+        let withData = query[kSecReturnData as String] as? Bool == true
+        operations[operations.count - 1] = withData ? "copy" : "attributes"
         if copyStatus != errSecSuccess { return (copyStatus, nil) }
-        return item.map { (errSecSuccess, $0) } ?? (errSecItemNotFound, nil)
+        guard var item else { return (errSecItemNotFound, nil) }
+        if !withData { item[kSecValueData as String] = nil }
+        return (errSecSuccess, item)
     }
     func add(_ attributes: [String: Any]) -> OSStatus {
         operations.append("add"); lastAdd = attributes
@@ -79,7 +82,7 @@ final class FakeKeychain: SessionKeychainBackend, @unchecked Sendable {
         let backend = FakeKeychain(current: current)
         let store = SessionKeychain(backend: backend)
         try store.save("replacement")
-        #expect(backend.operations == (current ? ["copy", "update"] : ["copy", "delete", "add"]))
+        #expect(backend.operations == (current ? ["attributes", "update"] : ["attributes", "delete", "add"]))
         #expect(try store.load() == "replacement")
     }
 }
@@ -104,7 +107,7 @@ final class FakeKeychain: SessionKeychainBackend, @unchecked Sendable {
     #expect(throws: KeychainFailure.self) { try store.save("replacement") }
     #expect(try store.load() == "replacement")
     #expect(backend.item?[kSecValueData as String] as? Data == Data("synthetic-session".utf8))
-    #expect(backend.operations == ["copy", "update"])
+    #expect(backend.operations == ["attributes", "update"])
     #expect(store.requiresLoginAfterRestart)
     #expect(!KeychainFailure(status: errSecAuthFailed).localizedDescription.contains("replacement"))
 }
@@ -129,7 +132,7 @@ final class FakeKeychain: SessionKeychainBackend, @unchecked Sendable {
     #expect(throws: KeychainFailure.self) { try store.load() }
     #expect(backend.operations == ["copy"])
     #expect(throws: KeychainFailure.self) { try store.save("replacement") }
-    #expect(backend.operations == ["copy", "copy"])
+    #expect(backend.operations == ["copy", "attributes"])
     #expect(backend.item?[kSecAttrGeneric as String] == nil)
     #expect(try store.load() == "replacement")
     let malformed = FakeKeychain()
@@ -143,7 +146,25 @@ final class FakeKeychain: SessionKeychainBackend, @unchecked Sendable {
     backend.updateStatus = errSecItemNotFound
     let store = SessionKeychain(backend: backend)
     try store.save("replacement")
-    #expect(backend.operations == ["copy", "update", "add"])
+    #expect(backend.operations == ["attributes", "update", "add"])
     #expect(try store.load() == "replacement")
     #expect(!store.requiresLoginAfterRestart)
+}
+
+@Test func savingTheTokenAlreadyInTheKeychainTouchesNothing() throws {
+    // Each access prompts for the password when the app's signature changed, so launch
+    // must read once and not write the same token back after connecting or a reset.
+    let backend = FakeKeychain(current: true)
+    let store = SessionKeychain(backend: backend)
+    #expect(try store.load() == "synthetic-session")
+    try store.save("synthetic-session")
+    try store.save("synthetic-session")
+    #expect(backend.operations == ["copy"])
+    try store.save("rotated-session")
+    #expect(backend.operations == ["copy", "attributes", "update"])
+    try store.save("rotated-session")
+    #expect(backend.operations == ["copy", "attributes", "update"])
+    try store.remove()
+    try store.save("rotated-session")
+    #expect(backend.operations == ["copy", "attributes", "update", "delete", "attributes", "add"])
 }
