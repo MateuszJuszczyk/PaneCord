@@ -525,10 +525,12 @@ struct UserPanel: View {
             }
             Spacer(minLength: 0)
             HStack(spacing: 0) {
-                PanelButton(symbol: model.micMuted ? "mic.slash.fill" : "mic.fill", active: model.micMuted,
-                            help: LocalizedString.string(model.micMuted ? "sidebar.panel.unmute" : "sidebar.panel.mute")) { model.voice.setControls(muted: !model.micMuted, deafened: model.deafened) }.disabled(!model.voice.isActive)
-                PanelButton(symbol: model.deafened ? "headphones.slash" : "headphones", active: model.deafened,
-                            help: LocalizedString.string(model.deafened ? "sidebar.panel.undeafen" : "sidebar.panel.deafen")) { model.voice.setControls(muted: model.micMuted, deafened: !model.deafened) }.disabled(!model.voice.isActive)
+                if model.voice.isActive {
+                    PanelButton(symbol: model.micMuted ? "mic.slash.fill" : "mic.fill", active: model.micMuted,
+                                help: LocalizedString.string(model.micMuted ? "sidebar.panel.unmute" : "sidebar.panel.mute")) { model.voice.setControls(muted: !model.micMuted, deafened: model.deafened) }
+                    PanelButton(symbol: model.deafened ? "headphones.slash" : "headphones", active: model.deafened,
+                                help: LocalizedString.string(model.deafened ? "sidebar.panel.undeafen" : "sidebar.panel.deafen")) { model.voice.setControls(muted: model.micMuted, deafened: !model.deafened) }
+                }
                 PanelButton(symbol: "gearshape.fill", active: false, help: LocalizedString.string("sidebar.panel.settings")) { openSettings() }
             }
         }

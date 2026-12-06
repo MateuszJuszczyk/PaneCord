@@ -39,7 +39,6 @@ public struct RootView: View {
                 .navigationSplitViewColumnWidth(min: 300, ideal: 316, max: 420)
         } detail: {
             VStack(spacing: 0) {
-                Divider()
                 connectionBanners
                 ChatView()
             }
@@ -57,7 +56,31 @@ public struct RootView: View {
                     if let dm = model.selectedPrivateChannel, !model.isMessageRequest(dm.id) {
                         ConversationCallButton(channel: dm)
                     }
-                    ChannelActionsMenu()
+                    ChannelActionsMenu(
+                        canShowThreads: model.selectedChannel != nil && model.selectedChannel?.parentID.flatMap { parent in model.channelsByGuild[model.selectedChannel!.guildID]?.first { $0.id == parent && $0.kind != .category } } == nil,
+                        onShowThreads: { showingThreads = true },
+                        onShowNotifications: { showingNotifications = true }
+                    )
+                    .popover(isPresented: $showingThreads, arrowEdge: .bottom) {
+                        if let channel = model.selectedChannel {
+                            ThreadsView(guild: channel.guildID, parent: channel.id, service: model.service, isPresented: $showingThreads).id(channel.id)
+                        }
+                    }
+                    .popover(isPresented: $showingNotifications, arrowEdge: .bottom) {
+                        if let channel = model.selectedChannel {
+                            ChannelNotificationsView(guild: channel.guildID, channel: channel.id, service: model.service)
+                                .id(channel.id)
+                        }
+                    }
+                    Button(LocalizedString.string("chat.pins.title"), systemImage: "pin") { showingPins = true }
+                        .help(LocalizedString.string("chat.pins.title"))
+                        .disabled(model.selectedChannelID == nil || model.selectedChannel?.kind == .forum)
+                        .popover(isPresented: $showingPins, arrowEdge: .bottom) {
+                            if let channel = model.selectedChannelID {
+                                PinnedMessagesView(channel: channel)
+                                    .id(channel)
+                            }
+                        }
                     Button(LocalizedString.string("chat.inbox.title"), systemImage: "tray") { showingInbox = true }
                         .help(model.inbox.unreadCount > 0 ? LocalizedString.string("root.inboxUnread", model.inbox.unreadCount) : LocalizedString.string("chat.inbox.title"))
                         .overlay(alignment: .topTrailing) {
@@ -68,39 +91,14 @@ public struct RootView: View {
                             }
                         }
                         .popover(isPresented: $showingInbox, arrowEdge: .bottom) { MentionInboxView() }
-                    Button(LocalizedString.string("chat.threads.title"), systemImage: "number.square") { showingThreads = true }
-                        .help(LocalizedString.string("chat.threads.title"))
-                        .disabled(model.selectedChannel == nil || model.selectedChannel?.parentID.flatMap { parent in model.channelsByGuild[model.selectedChannel!.guildID]?.first { $0.id == parent && $0.kind != .category } } != nil)
-                        .popover(isPresented: $showingThreads, arrowEdge: .bottom) {
-                            if let channel = model.selectedChannel {
-                                ThreadsView(guild: channel.guildID, parent: channel.id, service: model.service, isPresented: $showingThreads).id(channel.id)
-                            }
-                        }
-                    Button(LocalizedString.string("root.notifications"), systemImage: "bell") { showingNotifications = true }
-                        .disabled(model.selectedChannel == nil)
-                        .help(LocalizedString.string(model.selectedChannel == nil ? "root.notificationsUnavailable" : "root.notificationsHelp"))
-                        .popover(isPresented: $showingNotifications, arrowEdge: .bottom) {
-                            if let channel = model.selectedChannel {
-                                ChannelNotificationsView(guild: channel.guildID, channel: channel.id, service: model.service)
-                                    .id(channel.id)
-                            }
-                        }
-                    Button(LocalizedString.string("chat.pins.title"), systemImage: "pin") { showingPins = true }
-                        .help(LocalizedString.string("chat.pins.title"))
-                        .disabled(model.selectedChannelID == nil || model.selectedChannel?.kind == .forum)
-                        .popover(isPresented: $showingPins, arrowEdge: .bottom) {
-                            if let channel = model.selectedChannelID {
-                                PinnedMessagesView(channel: channel)
-                                    .id(channel)
-                            }
-                        }
+                }
+                ToolbarSpacer(.fixed, placement: .primaryAction)
+                ToolbarItemGroup(placement: .primaryAction) {
                     Button(LocalizedString.string("root.memberList"), systemImage: "person.2") {
                         withAnimation(panelAnimation) { model.toggleMemberList() }
                     }
                     .disabled(model.showingFriends)
                     .help(LocalizedString.string("root.showMemberList"))
-                }
-                ToolbarItem(placement: .primaryAction) {
                     channelSearchToolbarItem
                 }
             }
@@ -305,7 +303,12 @@ public struct RootView: View {
 
     private var title: String {
         if model.showingFriends { return LocalizedString.string("friends.title") }
-        if let channel = model.selectedChannel { return channel.name }
+        if let channel = model.selectedChannel {
+            switch channel.kind {
+            case .text, .announcement, .forum: return "# \(channel.name)"
+            default: return channel.name
+            }
+        }
         if let dm = model.selectedPrivateChannel { return dm.displayName }
         return "PaneCord"
     }

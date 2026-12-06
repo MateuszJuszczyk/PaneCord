@@ -31,8 +31,8 @@ enum SurfaceLevel {
         let increased = contrast == .increased
         switch self {
         case .sidebar: return increased ? 0.50 : 0
-        case .panel: return increased ? 0.80 : (scheme == .dark ? 0.08 : 0.10)
-        case .content: return increased ? 0.92 : (scheme == .dark ? 0.12 : 0.22)
+        case .panel: return increased ? 0.88 : (scheme == .dark ? 0.52 : 0.58)
+        case .content: return increased ? 0.98 : (scheme == .dark ? 0.92 : 0.94)
         }
     }
 }

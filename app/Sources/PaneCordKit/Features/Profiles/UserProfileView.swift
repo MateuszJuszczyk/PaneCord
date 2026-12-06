@@ -86,6 +86,7 @@ struct UserProfileView: View {
     @State private var messageDraft = ""
     @State private var sendingMessage = false
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         ViewThatFits(in: .vertical) {
@@ -207,7 +208,7 @@ struct UserProfileView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 4) {
             StyledName(text: displayName, style: profile?.user.nameStyle ?? user.nameStyle,
-                       fallback: member?.colorRole?.color.map { Color(rgb: $0) } ?? .primary)
+                       fallback: member?.colorRole?.color.map { Color.roleColor($0, for: colorScheme) } ?? .primary)
                 .font(.title2.weight(.bold))
                 .textSelection(.enabled)
                 .padding(.horizontal, activeNameplate == nil ? 0 : 8)

@@ -581,20 +581,10 @@ struct Composer: View {
                         .onSubmit(send)
                     expressionTools
                 }
-                .padding(.horizontal, 8)
+                .padding(.horizontal, 10)
                 .padding(.vertical, 8)
                 .frame(minHeight: LayoutMetrics.bottomBarHeight)
-                .background {
-                    SurfaceVeil(level: .panel)
-                        .clipShape(.rect(cornerRadius: LayoutMetrics.bottomBarHeight / 2))
-                }
                 .glassEffect(.regular, in: .rect(cornerRadius: LayoutMetrics.bottomBarHeight / 2))
-                .overlay {
-                    RoundedRectangle(cornerRadius: LayoutMetrics.bottomBarHeight / 2)
-                        .strokeBorder(Color(nsColor: .separatorColor))
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                }
 
                 if canSend {
                     let accent = model.appearance.accent
@@ -1199,9 +1189,7 @@ struct TypingIndicator: View {
         .onAppear { if !users.isEmpty { shown = users } }
         .onChange(of: users) { if !users.isEmpty { shown = users } }
         .frame(height: 16)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 1)
-        .glassEffect(.regular, in: .capsule)
+        .padding(.horizontal, 6)
         .opacity(users.isEmpty ? 0 : 1)
         .animation(.easeInOut(duration: 0.2), value: users.isEmpty)
         .allowsHitTesting(false)
@@ -1246,6 +1234,9 @@ private struct TypingDots: View {
 /// Channel actions (topic, call, group, follow, activities) behind a visible toolbar menu.
 /// The window title and subtitle carry the channel name and topic.
 struct ChannelActionsMenu: View {
+    var canShowThreads = false
+    var onShowThreads: (() -> Void)?
+    var onShowNotifications: (() -> Void)?
     @Environment(AppModel.self) private var model
     @State private var showsTopic = false
     @State private var renamingGroup = false
@@ -1267,6 +1258,15 @@ struct ChannelActionsMenu: View {
 
     var body: some View {
         Menu {
+            if let onShowThreads, canShowThreads {
+                Button(LocalizedString.string("chat.threads.title"), systemImage: "number.square", action: onShowThreads)
+            }
+            if let onShowNotifications, model.selectedChannel != nil {
+                Button(LocalizedString.string("root.notifications"), systemImage: "bell", action: onShowNotifications)
+            }
+            if (onShowThreads != nil && canShowThreads) || (onShowNotifications != nil && model.selectedChannel != nil) {
+                Divider()
+            }
             if topic != nil {
                 Button(LocalizedString.string("chat.header.showTopic"), systemImage: "text.alignleft") { showsTopic = true }
                 Divider()

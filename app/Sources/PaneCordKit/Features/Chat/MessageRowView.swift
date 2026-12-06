@@ -251,12 +251,13 @@ private struct MessageRow: View {
     var actions: RowActions?
     var components: MessageComponents
     var selectOptions: MessageSelectOptions = .none
+    @Environment(\.colorScheme) private var colorScheme
     @State private var mentionedUser: MentionProfileTarget?
     @State private var hovering = false
 
     private var metrics: DensityMetrics { DensityMetrics(context.density) }
     private var nameColor: Color {
-        context.roleColors[message.author.id].map { Color(rgb: $0) } ?? .primary
+        context.roleColors[message.author.id].map { Color.roleColor($0, for: colorScheme) } ?? .primary
     }
 
     var body: some View {
@@ -449,6 +450,7 @@ private struct ReplyLine: View {
     var reply: ReplyPreview
     var context: RowContext
     var avatar: CGFloat
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         HStack(spacing: 6) {
@@ -463,7 +465,7 @@ private struct ReplyLine: View {
                 AvatarView(user: reply.author, size: 16)
                 Text("@" + (context.displayNames[reply.author.id] ?? reply.author.displayName))
                     .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(context.roleColors[reply.author.id].map { Color(rgb: $0) } ?? .primary)
+                    .foregroundStyle(context.roleColors[reply.author.id].map { Color.roleColor($0, for: colorScheme) } ?? .primary)
                     .lineLimit(1)
                     .fixedSize()
                 if reply.excerpt.isEmpty && reply.hasMedia {

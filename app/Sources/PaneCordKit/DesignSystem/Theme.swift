@@ -95,6 +95,59 @@ extension Color {
     init(rgb: UInt32) {
         self.init(red: Double((rgb >> 16) & 0xFF) / 255, green: Double((rgb >> 8) & 0xFF) / 255, blue: Double(rgb & 0xFF) / 255)
     }
+
+    /// Adjusts a Discord role RGB color so it stays legible against dark or light surfaces
+    /// while preserving its hue (Apple HIG contrast & vibrancy).
+    static func roleColor(_ rgb: UInt32, for scheme: ColorScheme) -> Color {
+        let r = Double((rgb >> 16) & 0xFF) / 255
+        let g = Double((rgb >> 8) & 0xFF) / 255
+        let b = Double(rgb & 0xFF) / 255
+        let lum = relativeLuminance(r: r, g: g, b: b)
+
+        let needsLift = scheme == .dark && lum < 0.24
+        let needsDarken = scheme == .light && lum > 0.34
+        guard needsLift || needsDarken else { return Color(red: r, green: g, blue: b) }
+
+        let maxC = max(r, g, b), minC = min(r, g, b)
+        let delta = maxC - minC
+        var h = 0.0
+        var s = 0.0
+        var l = (maxC + minC) / 2
+        if delta > 0.0001 {
+            s = delta / (1 - abs(2 * l - 1))
+            if maxC == r { h = ((g - b) / delta).truncatingRemainder(dividingBy: 6) }
+            else if maxC == g { h = ((b - r) / delta) + 2 }
+            else { h = ((r - g) / delta) + 4 }
+            h /= 6
+            if h < 0 { h += 1 }
+        }
+        if needsLift {
+            // Lift dark blues/maroons/greens to a luminous, crisp value on dark canvases.
+            let blueBoost = (h > 0.55 && h < 0.78) ? 0.72 : 0.65
+            l = max(l, blueBoost)
+            if s > 0.05 { s = min(1, max(s, 0.55)) }
+        } else {
+            l = min(l, 0.38)
+            if s > 0.05 { s = min(1, max(s, 0.50)) }
+        }
+        let c = (1 - abs(2 * l - 1)) * s
+        let x = c * (1 - abs((h * 6).truncatingRemainder(dividingBy: 2) - 1))
+        let m = l - c / 2
+        let (rr, gg, bb): (Double, Double, Double) = switch Int(h * 6) % 6 {
+        case 0: (c, x, 0)
+        case 1: (x, c, 0)
+        case 2: (0, c, x)
+        case 3: (0, x, c)
+        case 4: (x, 0, c)
+        default: (c, 0, x)
+        }
+        return Color(red: rr + m, green: gg + m, blue: bb + m)
+    }
+
+    private static func relativeLuminance(r: Double, g: Double, b: Double) -> Double {
+        func linear(_ v: Double) -> Double { v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+        return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+    }
 }
 
 extension PresenceStatus {
