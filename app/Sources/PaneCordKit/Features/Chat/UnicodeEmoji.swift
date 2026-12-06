@@ -185,22 +185,30 @@ enum UnicodeEmoji {
         "night_with_stars": "🌃", "bridge_at_night": "🌉", "foggy": "🌁",
     ]
 
+    /// Pre-sorted shortcode table so suggestions need no sorting per keystroke.
+    private static let sortedShortcodes: [(name: String, character: String)] = shortcodes
+        .map { (name: $0.key, character: $0.value) }
+        .sorted { $0.name < $1.name }
+
     /// Suggestions for a `:query`, ranked by prefix then substring. Server emoji are
     /// supplied by the caller and rank ahead of these.
     static func suggestions(for query: String, limit: Int) -> [(name: String, character: String)] {
         let lowered = query.lowercased()
-        guard !lowered.isEmpty else { return [] }
-        var prefix: [(String, String)] = []
-        var contains: [(String, String)] = []
-        for (name, character) in shortcodes {
-            if name.hasPrefix(lowered) {
-                prefix.append((name, character))
-            } else if name.contains(lowered) {
-                contains.append((name, character))
+        guard !lowered.isEmpty, limit > 0 else { return [] }
+        var prefix: [(name: String, character: String)] = []
+        var contains: [(name: String, character: String)] = []
+        prefix.reserveCapacity(min(limit, 16))
+        for entry in sortedShortcodes {
+            if entry.name.hasPrefix(lowered) {
+                prefix.append(entry)
+                if prefix.count == limit { return prefix }
+            } else if contains.count < limit && entry.name.contains(lowered) {
+                contains.append(entry)
             }
         }
-        // Dictionary order is unstable, so sort each group by name for a stable list.
-        return Array((prefix.sorted { $0.0 < $1.0 } + contains.sorted { $0.0 < $1.0 }).prefix(limit))
+        let needed = limit - prefix.count
+        if needed > 0 { prefix.append(contentsOf: contains.prefix(needed)) }
+        return prefix
     }
 
     /// Browsable categories, in the order the picker shows them.
