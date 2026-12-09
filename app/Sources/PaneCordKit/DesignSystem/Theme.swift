@@ -246,7 +246,7 @@ struct AvatarView: View {
 
     /// The decoration to draw, or nil when the user has none or the rental ran out.
     private var decoration: AvatarDecoration? {
-        guard let decoration = user.avatarDecoration, decoration.isActive() else { return nil }
+        guard let decoration = user.shownDecoration, decoration.isActive() else { return nil }
         return decoration
     }
 

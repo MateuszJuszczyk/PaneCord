@@ -118,6 +118,8 @@ struct UserMenuItems: View {
         let entry = model.friends.first { $0.id == user.id }
         switch entry?.kind {
         case 1:
+            Button(LocalizedString.string(entry?.nickname == nil ? "menu.user.addNickname" : "menu.user.editNickname"),
+                   systemImage: "pencil") { model.menuRequest = .friendNickname(user) }
             Button(text("menu.user.removeFriend"), systemImage: "person.badge.minus", role: .destructive) {
                 model.menuRequest = .removeFriend(user)
             }
@@ -279,6 +281,9 @@ struct GuildMenuItems: View {
             }
         }
         Button(text("sidebar.title.profile"), systemImage: "info.circle") { model.menuRequest = .guildProfile(guild.id) }
+        Button(text("menu.server.editProfile"), systemImage: "person.crop.rectangle") {
+            model.menuRequest = .editServerProfile(guild.id)
+        }
         if model.can(.manageChannels, in: guild.id) {
             Button(text("sidebar.title.createChannel"), systemImage: "plus") {
                 model.menuRequest = .createChannel(guild: guild.id, parent: nil)

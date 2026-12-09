@@ -2214,3 +2214,54 @@
 "menu.confirm.removeFriendDetail" = "You can send a new request later.";
 "menu.confirm.block" = "Block %@?";
 "menu.confirm.blockDetail" = "They will no longer be able to message you.";
+
+/* Server tags, profile boards and custom presence */
+"profile.tag.help" = "Show server details";
+"profile.tag.accessibility" = "Server tag %@";
+"profile.tag.server" = "Server";
+"profile.board.favorite" = "Favorite Game";
+"profile.board.rotation" = "Games in Rotation";
+"profile.board.played" = "Games I’ve Played";
+"profile.board.wishlist" = "Want to Play";
+"activity.custom.kind.playing" = "Playing";
+"activity.custom.kind.streaming" = "Streaming";
+"activity.custom.kind.listening" = "Listening";
+"activity.custom.kind.watching" = "Watching";
+"activity.custom.kind.competing" = "Competing";
+"activity.custom.timer.none" = "No timer";
+"activity.custom.timer.elapsed" = "Time since applied";
+"activity.custom.timer.range" = "Custom start and end";
+"profile.private" = "This profile is private. Bio, status and other details are hidden from you.";
+"profile.partial" = "Unable to load parts of this profile.";
+"profile.retry" = "Retry";
+"profile.mutualsUnavailable" = "Mutual friends and servers are unavailable.";
+"profile.connectionsUnavailable" = "Connections are unavailable.";
+"profile.games" = "Games";
+"profile.board.unknownGame" = "Game %@";
+"profile.board.more" = "%d more";
+"profile.editServerProfile" = "Edit Server Profile";
+"profile.viewBadges" = "Browse badges";
+
+/* Friend nicknames */
+"menu.user.addNickname" = "Add Friend Nickname";
+"menu.user.editNickname" = "Edit Friend Nickname";
+"friends.nickname.title" = "Nickname for %@";
+"friends.nickname.field" = "Nickname";
+"friends.nickname.hint" = "Only you can see it. Leave it empty to remove it. Server nicknames are not changed.";
+
+/* Server profile editing */
+"serverProfile.title" = "Server Profile in %@";
+"serverProfile.nickname" = "Nickname";
+"serverProfile.nicknameForbidden" = "You can’t change your nickname in this server.";
+"serverProfile.pronouns" = "Pronouns";
+"serverProfile.bio" = "About Me";
+"serverProfile.avatar" = "Avatar";
+"serverProfile.banner" = "Banner";
+"serverProfile.choose" = "Choose…";
+"serverProfile.remove" = "Remove";
+"serverProfile.undo" = "Undo";
+"serverProfile.imageChosen" = "New image";
+"serverProfile.imageRemoving" = "Will be removed";
+"serverProfile.imageGlobal" = "Using your main profile";
+"serverProfile.nitroNote" = "A server avatar, banner or bio may need Nitro. Discord decides what it accepts.";
+"menu.server.editProfile" = "Edit Server Profile";

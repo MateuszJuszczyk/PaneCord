@@ -74,9 +74,10 @@ struct FriendsView: View {
                                               saveNote: { await model.setUserNote(user.id, note: $0) },
                                               loadBadges: { await model.loadUserBadges(user.id) },
                                               loadProfileEffect: { await model.loadProfileEffect($0) },
-                                              sendMessage: { await model.sendDirectMessage(to: user.id, text: $0) })
+                                              sendMessage: { await model.sendDirectMessage(to: user.id, text: $0) },
+                                              extras: ProfileCardLoaders(model, user: user.id))
                             VStack(alignment: .leading) {
-                                StyledName(text: entry.nickname ?? user.displayName, style: user.nameStyle)
+                                StyledName(text: entry.nickname ?? user.displayName, style: user.shownNameStyle)
                                     .fontWeight(.medium)
                                 if user.status != .unknown { Text(user.status.label).font(.caption).foregroundStyle(.secondary) }
                             }

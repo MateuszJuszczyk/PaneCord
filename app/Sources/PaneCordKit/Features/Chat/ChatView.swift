@@ -222,6 +222,8 @@ struct ChatView: View {
                     actions.loadProfile = { id in await model.loadProfile(user: id) }
                     actions.liveAuthor = { [weak model] id in model?.liveAuthor(id) }
                     actions.loadBadges = { id in await model.loadUserBadges(id) }
+                    actions.tagSource = model
+                    actions.profileExtras = { id in ProfileCardLoaders(model, user: id) }
                     actions.loadProfileEffect = { sku in await model.loadProfileEffect(sku) }
                     actions.note = { [weak model] id in model?.note(for: id) }
                     actions.saveNote = { [weak model] id, text in await model?.setUserNote(id, note: text) ?? false }
@@ -309,6 +311,8 @@ struct ChatView: View {
                     actions.loadProfile = { id in await model.loadProfile(user: id) }
                     actions.liveAuthor = { [weak model] id in model?.liveAuthor(id) }
                     actions.loadBadges = { id in await model.loadUserBadges(id) }
+                    actions.tagSource = model
+                    actions.profileExtras = { id in ProfileCardLoaders(model, user: id) }
                     actions.loadProfileEffect = { sku in await model.loadProfileEffect(sku) }
                     actions.note = { [weak model] id in model?.note(for: id) }
                     actions.saveNote = { [weak model] id, text in await model?.setUserNote(id, note: text) ?? false }

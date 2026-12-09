@@ -374,13 +374,15 @@ public struct User: Identifiable, Hashable, Sendable {
     public var nameplate: Nameplate?
     /// The Nitro display name style this user has equipped, if any.
     public var nameStyle: NameStyle?
+    /// The server tag this user wears, if any.
+    public var guildTag: GuildTag?
 
-    public init(id: Snowflake, username: String, displayName: String, avatarHue: Double, status: PresenceStatus = .online, isBot: Bool = false, avatarURL: URL? = nil, activities: [String] = [], customStatusText: String? = nil, richActivities: [RichActivity] = [], avatarDecoration: AvatarDecoration? = nil, nameplate: Nameplate? = nil, nameStyle: NameStyle? = nil) {
+    public init(id: Snowflake, username: String, displayName: String, avatarHue: Double, status: PresenceStatus = .online, isBot: Bool = false, avatarURL: URL? = nil, activities: [String] = [], customStatusText: String? = nil, richActivities: [RichActivity] = [], avatarDecoration: AvatarDecoration? = nil, nameplate: Nameplate? = nil, nameStyle: NameStyle? = nil, guildTag: GuildTag? = nil) {
         self.id = id; self.username = username; self.displayName = displayName
         self.avatarHue = avatarHue; self.status = status; self.isBot = isBot; self.avatarURL = avatarURL; self.activities = activities
         self.customStatusText = customStatusText
         self.richActivities = richActivities; self.avatarDecoration = avatarDecoration
-        self.nameplate = nameplate; self.nameStyle = nameStyle
+        self.nameplate = nameplate; self.nameStyle = nameStyle; self.guildTag = guildTag
     }
 
     public var initials: String {
@@ -1449,6 +1451,16 @@ public struct UserProfile: Hashable, Sendable {
     public var profileFrameSKU: Snowflake?
     /// Nitro profile theme: primary (top) then accent (bottom) colour. Empty without a theme.
     public var themeColors: [UInt32]
+    /// Profile Privacy withheld details from this viewer.
+    public var isPrivate: Bool
+    /// False when the response left a section out, which is not the same as it being empty.
+    public var profileDetailsAvailable: Bool
+    public var mutualsAvailable: Bool
+    public var connectionsAvailable: Bool
+    /// The game boards on the profile.
+    public var boards: [ProfileBoard]
+    /// Whether some part of the profile could not be loaded.
+    public var isPartial: Bool { !profileDetailsAvailable || !mutualsAvailable || !connectionsAvailable }
     var displayBio: String? {
         [guildBio, bio].compactMap { $0 }.first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
@@ -1458,7 +1470,9 @@ public struct UserProfile: Hashable, Sendable {
                 guildAvatarURL: URL? = nil, guildBio: String? = nil, guildRoleIDs: [Snowflake] = [],
                 mutualGuilds: [MutualGuild] = [], mutualFriends: [User] = [], mutualFriendsCount: Int? = nil,
                 connectedAccounts: [ConnectedAccount] = [], profileEffectSKU: Snowflake? = nil,
-                profileFrameSKU: Snowflake? = nil, themeColors: [UInt32] = []) {
+                profileFrameSKU: Snowflake? = nil, themeColors: [UInt32] = [],
+                isPrivate: Bool = false, profileDetailsAvailable: Bool = true, mutualsAvailable: Bool = true,
+                connectionsAvailable: Bool = true, boards: [ProfileBoard] = []) {
         self.user = user; self.bio = bio; self.pronouns = pronouns; self.accentColor = accentColor
         self.bannerURL = bannerURL; self.guildID = guildID; self.guildName = guildName; self.guildNick = guildNick
         self.guildAvatarURL = guildAvatarURL; self.guildBio = guildBio; self.guildRoleIDs = guildRoleIDs
@@ -1467,6 +1481,9 @@ public struct UserProfile: Hashable, Sendable {
         self.profileEffectSKU = profileEffectSKU
         self.profileFrameSKU = profileFrameSKU
         self.themeColors = themeColors
+        self.isPrivate = isPrivate; self.profileDetailsAvailable = profileDetailsAvailable
+        self.mutualsAvailable = mutualsAvailable; self.connectionsAvailable = connectionsAvailable
+        self.boards = boards
     }
 }
 
@@ -2317,6 +2334,8 @@ public struct PermissionFlag: Identifiable, Hashable, Sendable {
     public static let kickMembers = PermissionFlag(bit: 1 << 1, key: "kickMembers")
     public static let banMembers = PermissionFlag(bit: 1 << 2, key: "banMembers")
     public static let manageNicknames = PermissionFlag(bit: 1 << 27, key: "manageNicknames")
+    /// Changing one's own nickname. Not in `all`: only the server profile editor reads it.
+    public static let changeNickname = PermissionFlag(bit: 1 << 26, key: "changeNickname")
     public static let moderateMembers = PermissionFlag(bit: 1 << 40, key: "moderateMembers")
     /// Grants every permission at once. It is not in `all`: Discord ignores it in a
     /// channel overwrite, so the editor never offers it.

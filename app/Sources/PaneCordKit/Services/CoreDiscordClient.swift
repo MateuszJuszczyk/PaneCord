@@ -630,7 +630,11 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
              richActivities: richActivities(value.activityViews),
              avatarDecoration: decoration(value.avatarDecoration),
              nameplate: nameplate(value.nameplate),
-             nameStyle: nameStyle(value.nameStyle))
+             nameStyle: nameStyle(value.nameStyle),
+             guildTag: guildTag(value.guildTag))
+    }
+    nonisolated static func guildTag(_ value: GuildTagView?) -> GuildTag? {
+        value.map { GuildTag(guildID: $0.guildId, tag: $0.tag, badgeURL: $0.badgeUrl.flatMap(URL.init(string:))) }
     }
     /// A decoration whose preset address the core could not build is dropped rather than drawn
     /// as a broken image.
@@ -718,7 +722,7 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
                 partyMax: value.party?.max.map { Int(clamping: $0) },
                 buttons: value.buttons.compactMap { button in
                     activityURL(button.url).map { RichActivityButton(label: button.label, url: $0) }
-                })
+                }, spotifyTrackID: value.spotifyTrackId)
         }
     }
     nonisolated public static func message(_ value: MessageView) -> Message {
@@ -726,7 +730,8 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
                           status: .unknown, isBot: value.author.bot, avatarURL: value.author.avatarUrl.flatMap(URL.init(string:)),
                           avatarDecoration: decoration(value.author.avatarDecoration),
                           nameplate: nameplate(value.author.nameplate),
-                          nameStyle: nameStyle(value.author.nameStyle))
+                          nameStyle: nameStyle(value.author.nameStyle),
+                          guildTag: guildTag(value.author.guildTag))
         let reply = value.reply.map { r -> ReplyPreview in
             let state: ReplyPreview.State = switch r.state { case .present: .present; case .deleted: .deleted; case .unknown: .unknown }
             let replyAuthor = User(id: r.authorId ?? 0, username: r.authorName ?? "", displayName: r.authorName ?? "", avatarHue: 0, status: .unknown,
@@ -955,7 +960,10 @@ extension CoreDiscordClient {
             },
             profileEffectSKU: value.profileEffectSku,
             profileFrameSKU: value.profileFrameSku,
-            themeColors: value.themeColors.compactMap { UInt32(exactly: $0) })
+            themeColors: value.themeColors.compactMap { UInt32(exactly: $0) },
+            isPrivate: value.isPrivate, profileDetailsAvailable: value.profileDetailsAvailable,
+            mutualsAvailable: value.mutualsAvailable, connectionsAvailable: value.connectionsAvailable,
+            boards: value.board.map(Self.profileBoard))
     }
     public func profileEffect(sku: Snowflake) async throws -> ProfileEffect? {
         guard sku != 0 else { return nil }

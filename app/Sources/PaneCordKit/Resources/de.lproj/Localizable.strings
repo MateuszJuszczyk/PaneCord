@@ -2214,3 +2214,54 @@
 "menu.confirm.removeFriendDetail" = "Du kannst später eine neue Anfrage senden.";
 "menu.confirm.block" = "%@ blockieren?";
 "menu.confirm.blockDetail" = "Diese Person kann dir dann nicht mehr schreiben.";
+
+/* Server tags, profile boards and custom presence */
+"profile.tag.help" = "Serverdetails anzeigen";
+"profile.tag.accessibility" = "Server-Tag %@";
+"profile.tag.server" = "Server";
+"profile.board.favorite" = "Lieblingsspiel";
+"profile.board.rotation" = "Aktuell gespielt";
+"profile.board.played" = "Gespielte Spiele";
+"profile.board.wishlist" = "Möchte ich spielen";
+"activity.custom.kind.playing" = "Spielt";
+"activity.custom.kind.streaming" = "Streamt";
+"activity.custom.kind.listening" = "Hört";
+"activity.custom.kind.watching" = "Schaut";
+"activity.custom.kind.competing" = "Tritt an";
+"activity.custom.timer.none" = "Kein Timer";
+"activity.custom.timer.elapsed" = "Zeit seit dem Aktivieren";
+"activity.custom.timer.range" = "Eigener Start und Ende";
+"profile.private" = "Dieses Profil ist privat. Biografie, Status und weitere Details sind für dich ausgeblendet.";
+"profile.partial" = "Teile dieses Profils konnten nicht geladen werden.";
+"profile.retry" = "Erneut versuchen";
+"profile.mutualsUnavailable" = "Gemeinsame Freunde und Server sind nicht verfügbar.";
+"profile.connectionsUnavailable" = "Verknüpfungen sind nicht verfügbar.";
+"profile.games" = "Spiele";
+"profile.board.unknownGame" = "Spiel %@";
+"profile.board.more" = "%d weitere";
+"profile.editServerProfile" = "Serverprofil bearbeiten";
+"profile.viewBadges" = "Abzeichen durchsuchen";
+
+/* Friend nicknames */
+"menu.user.addNickname" = "Freundesnamen vergeben";
+"menu.user.editNickname" = "Freundesnamen bearbeiten";
+"friends.nickname.title" = "Spitzname für %@";
+"friends.nickname.field" = "Spitzname";
+"friends.nickname.hint" = "Nur du siehst ihn. Leer lassen zum Entfernen. Server-Spitznamen bleiben unverändert.";
+
+/* Server profile editing */
+"serverProfile.title" = "Serverprofil in %@";
+"serverProfile.nickname" = "Spitzname";
+"serverProfile.nicknameForbidden" = "Du kannst deinen Spitznamen auf diesem Server nicht ändern.";
+"serverProfile.pronouns" = "Pronomen";
+"serverProfile.bio" = "Über mich";
+"serverProfile.avatar" = "Avatar";
+"serverProfile.banner" = "Banner";
+"serverProfile.choose" = "Auswählen…";
+"serverProfile.remove" = "Entfernen";
+"serverProfile.undo" = "Rückgängig";
+"serverProfile.imageChosen" = "Neues Bild";
+"serverProfile.imageRemoving" = "Wird entfernt";
+"serverProfile.imageGlobal" = "Wie im Hauptprofil";
+"serverProfile.nitroNote" = "Server-Avatar, Banner oder Biografie benötigen eventuell Nitro. Discord entscheidet, was angenommen wird.";
+"menu.server.editProfile" = "Serverprofil bearbeiten";

@@ -23,6 +23,7 @@ struct MentionProfilePopover: View {
                                 loadBadges: actions.loadBadges.map { load in { await load(id) } },
                                 loadProfileEffect: actions.loadProfileEffect,
                                 sendMessage: canMessage ? actions.messageUser.map { send in { await send(id, $0) } } : nil,
+                                extras: actions.profileExtras?(id),
                                 initialProfile: profile)
             } else if unavailable {
                 Text(LocalizedString.string("profile.unavailable")).padding()

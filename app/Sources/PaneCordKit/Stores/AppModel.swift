@@ -102,6 +102,8 @@ public final class AppModel {
     public private(set) var currentUser: User? {
         didSet {
             if currentUser?.id != oldValue?.id { gifFavorites.reset(account: currentUser?.id) }
+            CosmeticPreferences.shared.ownID = currentUser?.id
+            if currentUser == nil { customPresence?.configure(account: nil) }
         }
     }
     let gifFavorites: AccountGIFFavoriteStore
@@ -155,8 +157,15 @@ public final class AppModel {
     public private(set) var accountSettingsError: String?
     /// The account preferences the core projects, or nil before the first read.
     var localGames: LocalGameActivity?
+    /// The user's own Rich Presence.
+    public private(set) var customPresence: CustomPresence?
+    /// Names and artwork looked up for profile board games.
+    var gameInfoByID: [Snowflake: GameInfo] = [:]
     public private(set) var userSettings: UserSettings? {
-        didSet { localGames?.configure(account: currentUser?.id, allowed: userSettings?.showCurrentGame == true) }
+        didSet {
+            localGames?.configure(account: currentUser?.id, allowed: userSettings?.showCurrentGame == true)
+            if userSettings != nil { customPresence?.configure(account: currentUser?.id) }
+        }
     }
     /// Age-restricted channels the reader has opened past the interstitial this session.
     public private(set) var acknowledgedNSFWChannels: Set<Snowflake> = []
@@ -654,6 +663,33 @@ public final class AppModel {
             clearFriendAction(user)
         }
     }
+    /// Gives a friend a private nickname, or clears it with an empty one. Friends-only; it never
+    /// changes a server nickname.
+    @discardableResult
+    public func setFriendNickname(_ user: Snowflake, nickname: String) async -> Bool {
+        let trimmed = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
+        let value = trimmed.isEmpty ? nil : trimmed
+        do {
+            try await service.setFriendNickname(user: user, nickname: value)
+        } catch {
+            loadError = ServiceErrorMessage.text(error)
+            return false
+        }
+        friends = friends.map { entry in
+            entry.id != user ? entry : RelationshipEntry(id: entry.id, kind: entry.kind, nickname: value,
+                                                         user: entry.user, ignored: entry.ignored)
+        }
+        if let entry = relationshipsByUser[user] {
+            relationshipsByUser[user] = RelationshipEntry(id: entry.id, kind: entry.kind, nickname: value,
+                                                          user: entry.user, ignored: entry.ignored)
+        }
+        return true
+    }
+
+    public func friendNickname(for user: Snowflake) -> String? {
+        friends.first { $0.id == user }?.nickname ?? relationshipsByUser[user]?.nickname
+    }
+
     public func refreshFriends() async {
         friendsGeneration &+= 1
         await loadFriends(ticket: friendsGeneration)
@@ -826,6 +862,9 @@ public final class AppModel {
         self.voice = VoiceController(service: service as? any VoiceClientService)
         self.typingState = TypingStateStore(lifetime: typingLifetime)
         self.search = MessageSearchModel(service: service)
+        self.customPresence = CustomPresence(defaults: persistsAppearance ? .standard : nil) { account, activity in
+            try await service.setCustomActivity(account: account, activity: activity)
+        }
         // `persistsAppearance` is the flag that says this model owns persistent local
         // state; tests set it to false so they never touch the real defaults.
         self.inbox = MentionInboxStore(defaults: persistsAppearance ? .standard : nil)
@@ -3217,6 +3256,7 @@ public final class AppModel {
         unfollowingWebhooks = []
         profileEffectsBySKU = [:]
         profileFramesBySKU = [:]
+        gameInfoByID = [:]
         announcementError = nil
         autoModRulesByGuild = [:]
         autoModError = nil

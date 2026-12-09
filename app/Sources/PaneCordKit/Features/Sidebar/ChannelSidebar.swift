@@ -277,9 +277,15 @@ struct DirectMessageList: View {
 
 struct PrivateChannelName: View {
     let channel: PrivateChannel
+    @Environment(AppModel.self) private var model: AppModel?
 
     var body: some View {
-        StyledName(text: channel.displayName, style: channel.isGroup ? nil : channel.recipients.first?.nameStyle)
+        StyledName(text: nickname ?? channel.displayName,
+                   style: channel.isGroup ? nil : channel.recipients.first?.shownNameStyle)
+    }
+
+    private var nickname: String? {
+        channel.isGroup ? nil : channel.recipients.first.flatMap { model?.friendNickname(for: $0.id) }
     }
 }
 
@@ -421,7 +427,7 @@ struct UserPanel: View {
                             .layoutPriority(1)
                             .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 2) {
-                            StyledName(text: me.displayName, style: me.nameStyle)
+                            StyledName(text: me.displayName, style: me.shownNameStyle)
                                 .font(.headline)
                                 .lineLimit(1)
                             Text(me.activities.first ?? me.status.label).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)

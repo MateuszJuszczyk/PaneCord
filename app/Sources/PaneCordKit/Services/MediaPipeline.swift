@@ -297,6 +297,8 @@ final class MediaPipeline: @unchecked Sendable {
         if url.scheme == mockScheme { return mockSchemeEnabled }
         guard url.scheme?.lowercased() == "https", url.user == nil, url.password == nil, url.port == nil || url.port == 443,
               let host = url.host?.lowercased() else { return false }
+        // Spotify album art, which a Listening to Spotify activity names by hash.
+        if host == "i.scdn.co" { return url.path.hasPrefix("/image/") }
         return host == "cdn.discordapp.com" || host == "media.discordapp.net" || isExternalProxy(host)
     }
     private static func isExternalProxy(_ host: String) -> Bool {

@@ -2,7 +2,7 @@ import Foundation
 
 /// Discord operations used by the native UI. Signed-in sessions use
 /// `CoreDiscordClient`, which calls the Rust `PaneClient` through UniFFI.
-public protocol DiscordClientService: Sendable {
+public protocol DiscordClientService: ProfileExtrasService {
     var loadsChannelsOnDemand: Bool { get }
     var supportsReadStates: Bool { get }
     /// The newest page kept on disk from an earlier fetch, without a network request.

@@ -20,13 +20,27 @@ public struct RichActivity: Hashable, Sendable {
     public var partyCurrent: Int?
     public var partyMax: Int?
     public var buttons: [RichActivityButton]
+    /// The track a Listening to Spotify activity is playing.
+    public var spotifyTrackID: String?
+    public var isSpotify: Bool { kind == 2 && name == "Spotify" }
+    /// The track page in Spotify's web player.
+    public var spotifyTrackURL: URL? {
+        guard isSpotify, let spotifyTrackID else { return nil }
+        return URL(string: "https://open.spotify.com/track/\(spotifyTrackID)")
+    }
+    /// Playback position in 0...1, when both ends of the track are known.
+    public func progress(at now: Date) -> Double? {
+        guard let start, let end, end > start else { return nil }
+        return min(1, max(0, now.timeIntervalSince(start) / end.timeIntervalSince(start)))
+    }
 
     public static let customStatusKind: UInt64 = 4
 
     public init(kind: UInt64? = nil, name: String? = nil, state: String? = nil, details: String? = nil,
                 url: URL? = nil, emojiName: String? = nil, largeImage: URL? = nil, largeText: String? = nil,
                 smallImage: URL? = nil, smallText: String? = nil, start: Date? = nil, end: Date? = nil,
-                partyCurrent: Int? = nil, partyMax: Int? = nil, buttons: [RichActivityButton] = []) {
+                partyCurrent: Int? = nil, partyMax: Int? = nil, buttons: [RichActivityButton] = [],
+                spotifyTrackID: String? = nil) {
         self.kind = kind; self.name = name; self.state = state; self.details = details
         self.url = url; self.emojiName = emojiName
         self.largeImage = largeImage; self.largeText = largeText
@@ -34,6 +48,7 @@ public struct RichActivity: Hashable, Sendable {
         self.start = start; self.end = end
         self.partyCurrent = partyCurrent; self.partyMax = partyMax
         self.buttons = buttons
+        self.spotifyTrackID = spotifyTrackID
     }
 
     /// The one-line summary the core also puts in `User.activities`, so the profile card can
