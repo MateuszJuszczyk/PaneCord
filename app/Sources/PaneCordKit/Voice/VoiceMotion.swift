@@ -20,12 +20,11 @@ extension View {
 }
 
 private struct VoiceMotion<Value: Equatable>: ViewModifier {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let value: Value
     let duration: Double
 
     func body(content: Content) -> some View {
-        content.animation(reduceMotion ? nil : .smooth(duration: duration), value: value)
+        content.paneMotion(value: value, duration: duration)
     }
 }
 
