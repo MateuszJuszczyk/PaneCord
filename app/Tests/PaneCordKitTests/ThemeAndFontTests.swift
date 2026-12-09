@@ -84,3 +84,24 @@ struct ThemeAndFontTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: directory.appending(path: "Fonts").path).isEmpty)
     }
 }
+
+@MainActor
+struct RecordableActionTests {
+    @Test func actionsStartUnassignedRecordLikeNavigationAndResetToUnassigned() throws {
+        let defaults = try #require(UserDefaults(suiteName: "RecordableActionTests.\(UUID().uuidString)"))
+        let shortcuts = NavigationShortcuts(defaults: defaults)
+        #expect(!shortcuts[.toggleMute].isAssigned && !shortcuts[.threads].isAssigned)
+        #expect(shortcuts.menuShortcuts[.toggleMute] == nil)
+
+        let chord = NavigationChord("j", modifiers: [.command, .control])
+        try shortcuts.assign(chord, to: .toggleMute)
+        #expect(shortcuts.menuShortcuts[.toggleMute] != nil)
+        #expect(throws: NavigationShortcutError.duplicate(.toggleMute)) {
+            try shortcuts.assign(chord, to: .toggleDeafen)
+        }
+        #expect(NavigationShortcuts(defaults: defaults)[.toggleMute] == chord)
+
+        try shortcuts.assign(NavigationCommand.toggleMute.defaultChord, to: .toggleMute)
+        #expect(!shortcuts[.toggleMute].isAssigned && !shortcuts.hasOverrides)
+    }
+}

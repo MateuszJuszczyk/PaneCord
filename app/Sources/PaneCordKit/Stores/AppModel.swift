@@ -414,6 +414,8 @@ public final class AppModel {
     public var expandedFolders: Set<Snowflake> = []
     public var isMemberListVisible = true
     public var isQuickSwitcherPresented = false
+    /// A toolbar popover a menu command or shortcut asked the window to open.
+    public var requestedPopover: ToolbarPopover?
     /// Toolbar message search and its results panel.
     public let search: MessageSearchModel
     /// Mentions received while the session is open, newest first.

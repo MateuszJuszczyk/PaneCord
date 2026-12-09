@@ -2383,3 +2383,12 @@
 "cosmetics.nameStyles" = "Namensstile anzeigen";
 "cosmetics.effects" = "Profileffekte und -rahmen anzeigen";
 "cosmetics.note" = "Gilt für andere. Deine eigenen werden immer angezeigt.";
+
+/* Recordable actions */
+"app.menu.voice" = "Sprache";
+"shortcuts.action.toggleMute" = "Stummschaltung umschalten";
+"shortcuts.action.toggleDeafen" = "Taubschaltung umschalten";
+"shortcuts.action.disconnectVoice" = "Sprachkanal verlassen";
+"shortcuts.action.directMessages" = "Direktnachrichten";
+"shortcuts.action.threads" = "Threads anzeigen";
+"settings.shortcuts.unassigned" = "Nicht belegt";

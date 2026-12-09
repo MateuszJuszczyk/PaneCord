@@ -49,7 +49,7 @@ public struct RootView: View {
                         ConversationCallButton(channel: dm)
                     }
                     ChannelActionsMenu(
-                        canShowThreads: model.selectedChannel != nil && model.selectedChannel?.parentID.flatMap { parent in model.channelsByGuild[model.selectedChannel!.guildID]?.first { $0.id == parent && $0.kind != .category } } == nil,
+                        canShowThreads: model.canShowThreads,
                         onShowThreads: { showingThreads = true },
                         onShowNotifications: { showingNotifications = true }
                     )
@@ -66,7 +66,7 @@ public struct RootView: View {
                     }
                     Button(LocalizedString.string("chat.pins.title"), systemImage: "pin") { showingPins = true }
                         .help(LocalizedString.string("chat.pins.title"))
-                        .disabled(model.selectedChannelID == nil || model.selectedChannel?.kind == .forum)
+                        .disabled(!model.canShowPins)
                         .popover(isPresented: $showingPins, arrowEdge: .bottom) {
                             if let channel = model.selectedChannelID {
                                 PinnedMessagesView(channel: channel)
@@ -147,6 +147,15 @@ public struct RootView: View {
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
+        }
+        .onChange(of: model.requestedPopover) { _, request in
+            switch request {
+            case .mentionInbox: showingInbox = true
+            case .pinnedMessages: showingPins = model.canShowPins
+            case .threads: showingThreads = model.canShowThreads
+            case nil: return
+            }
+            model.requestedPopover = nil
         }
         .environment(\.communityThemePalette, palette)
         .themedText(ThemeTextColors(palette))

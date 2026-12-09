@@ -2383,3 +2383,12 @@
 "cosmetics.nameStyles" = "Show name styles";
 "cosmetics.effects" = "Show profile effects and frames";
 "cosmetics.note" = "Applies to other people. Your own are always shown.";
+
+/* Recordable actions */
+"app.menu.voice" = "Voice";
+"shortcuts.action.toggleMute" = "Mute or Unmute";
+"shortcuts.action.toggleDeafen" = "Deafen or Undeafen";
+"shortcuts.action.disconnectVoice" = "Disconnect from Voice";
+"shortcuts.action.directMessages" = "Direct Messages";
+"shortcuts.action.threads" = "Threads";
+"settings.shortcuts.unassigned" = "Not set";

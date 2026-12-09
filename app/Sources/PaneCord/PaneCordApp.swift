@@ -102,6 +102,14 @@ struct PaneCordApp: App {
                 .keyboardShortcut(menuShortcuts[.memberList])
                 .disabled(activeModel == nil || activeModel?.showingFriends == true)
             }
+            CommandMenu(LocalizedString.string("app.menu.voice")) {
+                Button(NavigationCommand.toggleMute.title) { activeModel?.toggleMute() }
+                    .keyboardShortcut(menuShortcuts[.toggleMute]).disabled(activeModel?.isInVoice != true)
+                Button(NavigationCommand.toggleDeafen.title) { activeModel?.toggleDeafen() }
+                    .keyboardShortcut(menuShortcuts[.toggleDeafen]).disabled(activeModel?.isInVoice != true)
+                Button(NavigationCommand.disconnectVoice.title) { activeModel?.disconnectVoice() }
+                    .keyboardShortcut(menuShortcuts[.disconnectVoice]).disabled(activeModel?.isInVoice != true)
+            }
             CommandMenu(LocalizedString.string("app.menu.go")) {
                 Button(NavigationCommand.back.title) { Task { await activeModel?.goBack() } }
                     .keyboardShortcut(menuShortcuts[.back])
@@ -114,6 +122,15 @@ struct PaneCordApp: App {
                     .keyboardShortcut(menuShortcuts[.quickSwitcher]).disabled(activeModel == nil)
                 Button(NavigationCommand.searchMessages.title) { activeModel?.search.requestFocus() }
                     .keyboardShortcut(menuShortcuts[.searchMessages]).disabled(activeModel == nil)
+                Divider()
+                Button(NavigationCommand.directMessages.title) { Task { await activeModel?.selectFriends() } }
+                    .keyboardShortcut(menuShortcuts[.directMessages]).disabled(activeModel == nil)
+                Button(NavigationCommand.mentionInbox.title) { activeModel?.requestedPopover = .mentionInbox }
+                    .keyboardShortcut(menuShortcuts[.mentionInbox]).disabled(activeModel == nil)
+                Button(NavigationCommand.pinnedMessages.title) { activeModel?.requestedPopover = .pinnedMessages }
+                    .keyboardShortcut(menuShortcuts[.pinnedMessages]).disabled(activeModel?.canShowPins != true)
+                Button(NavigationCommand.threads.title) { activeModel?.requestedPopover = .threads }
+                    .keyboardShortcut(menuShortcuts[.threads]).disabled(activeModel?.canShowThreads != true)
                 if let model = activeModel, case .guild(let guild) = model.scope {
                     Divider()
                     Button(NavigationCommand.markServerRead.title) {
