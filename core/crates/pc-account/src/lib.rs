@@ -70,6 +70,9 @@ pub struct User {
     /// The Nitro display name style this user has equipped, if any. Unofficial: read from
     /// `display_name_styles` on user and member objects, as the official client does.
     pub name_style: Option<NameStyle>,
+    /// 0 none, 1 Nitro Classic, 2 Nitro, 3 Nitro Basic. Only the account's own user object
+    /// carries it reliably; other users' objects usually omit it.
+    pub premium_type: Option<u64>,
 }
 /// One equipped avatar decoration. The asset is a preset hash, not a URL.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -313,6 +316,8 @@ pub struct Guild {
     pub splash: Option<String>,
     pub description: Option<String>,
     pub features: Option<Vec<String>>,
+    /// Server boost level, 0...3.
+    pub premium_tier: Option<u64>,
 }
 /// Known gateway channel data, not a permission-filtered or complete guild listing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1243,6 +1248,7 @@ fn guild_settings(guild: &mut Guild, v: &Value) {
         ("afk_timeout", &mut guild.afk_timeout),
         ("system_channel_flags", &mut guild.system_channel_flags),
         ("mfa_level", &mut guild.mfa_level),
+        ("premium_tier", &mut guild.premium_tier),
     ] {
         if let Some(value) = v.get(key).and_then(Value::as_u64) {
             *slot = Some(value);
@@ -1307,6 +1313,9 @@ fn user(s: &mut AccountSnapshot, v: &Value) {
     assign(&mut u.avatar, v, "avatar");
     if let Some(x) = v.get("bot") {
         u.bot = x.as_bool();
+    }
+    if let Some(x) = v.get("premium_type").and_then(Value::as_u64) {
+        u.premium_type = Some(x);
     }
     optional(
         &mut u.avatar_decoration,

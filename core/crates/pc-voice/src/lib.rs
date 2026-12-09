@@ -3,6 +3,7 @@ use std::fmt;
 
 pub mod aead;
 mod camera;
+pub use camera::{ConnectionStats, VideoQuality};
 pub mod control;
 pub mod driver;
 pub mod feedback;

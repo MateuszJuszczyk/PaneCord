@@ -5,6 +5,7 @@ use crate::{
     video_sps,
 };
 use songbird::driver::camera::{Camera, CameraMedia, CameraPacket, H264_PAYLOAD_TYPE};
+pub use songbird::driver::camera::{ConnectionStats, VideoQuality};
 use std::{
     collections::{HashMap, VecDeque},
     sync::Arc,
@@ -34,9 +35,9 @@ pub(crate) struct CallCamera {
 }
 
 impl CallCamera {
-    pub fn screen(publish: bool) -> Self {
+    pub fn screen(publish: bool, quality: Option<VideoQuality>) -> Self {
         Self {
-            handle: Arc::new(Camera::screen(publish)),
+            handle: Arc::new(Camera::screen_with_quality(publish, quality)),
             screen: true,
             ..Self::default()
         }

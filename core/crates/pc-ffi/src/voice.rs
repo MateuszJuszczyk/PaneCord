@@ -3,7 +3,7 @@ use crate::{CoreError, PaneClient, rt};
 use pc_voice::runtime::{ConnectionInfo, ReceivedUserPcm, Status, VoiceRuntime};
 #[cfg(test)]
 use pc_voice::video::{SendError, VideoReceiver, VideoSender};
-pub use screen::VoiceScreenState;
+pub use screen::{VoiceScreenQuality, VoiceScreenState};
 use std::collections::HashMap;
 use std::num::NonZeroU64;
 use std::sync::{Arc, Mutex};
@@ -22,6 +22,28 @@ pub struct VoiceSnapshot {
     pub region: Option<String>,
     pub video: VoiceVideoState,
     pub screen: VoiceScreenState,
+    /// Facts about the live voice connection, for the connection-info popover.
+    #[uniffi(default)]
+    pub connection: VoiceConnectionInfo,
+}
+/// What the voice connection reports about itself. Empty until the voice WebSocket opens.
+#[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Record)]
+pub struct VoiceConnectionInfo {
+    /// Round trip of the last acknowledged voice gateway heartbeat, in milliseconds.
+    #[uniffi(default)]
+    pub ping_ms: Option<u32>,
+    /// The voice server host the gateway handed over, without credentials.
+    #[uniffi(default)]
+    pub endpoint: Option<String>,
+    /// The transport encryption mode, e.g. `aead_aes256_gcm_rtpsize`.
+    #[uniffi(default)]
+    pub encryption_mode: Option<String>,
+    /// The DAVE protocol version; zero when the call is not end-to-end encrypted.
+    #[uniffi(default)]
+    pub dave_protocol: u16,
+    /// The voice privacy code of the current DAVE group, which every participant can compare.
+    #[uniffi(default)]
+    pub privacy_code: Option<String>,
 }
 /// Video signalling for the current call. `ready` requires a connected DAVE video transport.
 #[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Record)]
@@ -136,6 +158,28 @@ fn learn_ssrc(s: &mut State, guild: Option<u64>, channel: u64, d: &serde_json::V
         return;
     };
     s.users.insert(ssrc, user);
+}
+/// The endpoint host, without a port, plus what the voice connection measured. The token
+/// stays inside `server`; only the host is exposed.
+fn connection_info(s: &State) -> VoiceConnectionInfo {
+    let endpoint = s.server.as_ref().map(|(endpoint, _)| {
+        endpoint
+            .rsplit_once(':')
+            .map_or(endpoint.as_str(), |(host, _)| host)
+            .to_owned()
+    });
+    let stats = s
+        .runtime
+        .as_ref()
+        .and_then(VoiceRuntime::connection_stats)
+        .unwrap_or_default();
+    VoiceConnectionInfo {
+        ping_ms: stats.gateway_rtt_ms,
+        endpoint,
+        encryption_mode: stats.encryption_mode,
+        dave_protocol: stats.dave_protocol,
+        privacy_code: stats.privacy_code,
+    }
 }
 fn map_user_frames(generation: u64, frames: Vec<ReceivedUserPcm>) -> Vec<VoiceUserPcmFrame> {
     frames
@@ -403,6 +447,7 @@ impl VoiceCoordinator {
             deafened: s.deafened,
             region: s.region.clone(),
             screen: s.screen.snapshot(s.error.is_none() && s.voice_ready()),
+            connection: connection_info(&s),
             video: if let Some(runtime) = &s.runtime {
                 let (ssrc, ready) = runtime.camera_status();
                 VoiceVideoState {
@@ -652,6 +697,16 @@ impl PaneClient {
             &session.voice_commands,
             &self.account,
         )
+    }
+
+    /// Sets what the next Go Live stream announces. Call before `start_voice_screen`; a
+    /// stream already connecting keeps the quality it started with.
+    pub fn set_voice_screen_quality(&self, quality: VoiceScreenQuality) -> Result<(), CoreError> {
+        let validated = quality
+            .validated()
+            .ok_or_else(|| invalid("Unsupported screen share quality"))?;
+        self.voice.state.lock().unwrap().screen.quality = Some(validated);
+        Ok(())
     }
 
     pub fn stop_voice_screen(&self, generation: u64, watching: bool) -> Result<(), CoreError> {
@@ -1441,6 +1496,20 @@ mod tests {
                 sink_wants: Some(2500),
             }
         );
+    }
+    #[test]
+    fn snapshot_exposes_the_endpoint_host_but_not_the_token() {
+        let c = Arc::new(VoiceCoordinator::default());
+        c.join(Some(1), 2, 3);
+        assert_eq!(c.snapshot().connection, VoiceConnectionInfo::default());
+        c.state.lock().unwrap().server = Some((
+            "c-fra03-1234.discord.media:443".into(),
+            pc_voice::Secret::new("token"),
+        ));
+        let info = c.snapshot().connection;
+        assert_eq!(info.endpoint.as_deref(), Some("c-fra03-1234.discord.media"));
+        assert_eq!(info.ping_ms, None);
+        c.reset();
     }
     #[test]
     fn snapshot_reports_video_not_ready_before_any_opcode() {

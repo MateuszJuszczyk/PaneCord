@@ -96,7 +96,12 @@ impl Connection {
             client.1 = config
                 .camera
                 .as_ref()
-                .map(|_| Arc::new(super::camera::CameraMedia::new(screen)));
+                .map(|camera| {
+                    Arc::new(
+                        super::camera::CameraMedia::new(screen)
+                            .with_quality(camera.video_quality()),
+                    )
+                });
             client.2 = client
                 .1
                 .as_ref()
@@ -255,6 +260,10 @@ impl Connection {
                     port: view.get_port(),
                 },
             });
+            #[cfg(feature = "panecord-require-dave")]
+            if let Some(media) = client.1.as_ref() {
+                media.record_encryption_mode(chosen_crypto.to_request_str());
+            }
             #[cfg(feature = "panecord-require-dave")]
             if let Some(camera) = client.camera() {
                 let mut data =

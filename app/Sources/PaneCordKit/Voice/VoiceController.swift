@@ -80,10 +80,16 @@ extension CameraCapture: VideoFrameSource {}
     var captureSize: (width: Int, height: Int)? { get set }
     /// System audio from the same source as the video. Nil for previews and silent shares.
     var audioOutput: ScreenAudioOutput? { get set }
+    /// The highest frame rate the stream delivers. The screen path sets it to the preset's rate.
+    var captureFrameRate: Int { get set }
     func prepareForSharing() async -> Bool
 }
 extension ScreenFrameSource {
     func prepareForSharing() async -> Bool { !isRunning }
+    var captureFrameRate: Int {
+        get { 30 }
+        set {}
+    }
 }
 extension ScreenCapture: ScreenFrameSource {}
 
@@ -159,10 +165,11 @@ final class VideoSendPath {
     /// Starts capture and encoding for a transport the caller has confirmed is ready.
     func start(source: any VideoSendSource,
                generation: UInt64,
+               configuration override: VideoEncoderConfiguration? = nil,
                send: @escaping @Sendable (UInt64, Data) async throws -> UInt32,
                flag: @escaping @Sendable (Bool) async throws -> Void) async {
         guard !source.isRunning else { return }
-        let configuration = profile.configuration
+        let configuration = override ?? profile.configuration
         let gate = VideoFrameGate(frameRate: configuration.frameRate)
         let (frames, continuation) = AsyncStream<VideoEncodedFrame>.makeStream(bufferingPolicy: .bufferingNewest(4))
         let encoder = makeEncoder { continuation.yield($0) }
@@ -275,6 +282,8 @@ extension VideoDecoder: VideoFrameDecoding {}
     /// The region the voice server named for this call, e.g. `croatia`. Nil while the
     /// handshake is still in flight and for an endpoint with no usable label.
     private(set) var region: String?
+    /// Ping, server and encryption facts, refreshed with every state poll.
+    private(set) var connection = VoiceConnectionDetails()
     /// When the call this client is in started. Taken from the channel's own start time when
     /// the channel was already in use, and from the join instant otherwise.
     private(set) var channelStartTime: Date?
@@ -328,6 +337,8 @@ extension VideoDecoder: VideoFrameDecoding {}
     @ObservationIgnored private var screenAudioTask: Task<Void, Never>?
     @ObservationIgnored private var screenAudioGate: ScreenAudioGate?
     @ObservationIgnored private var shareIncludesAudio = false
+    /// What the current share encodes at, chosen in the Go Live picker.
+    @ObservationIgnored private var shareConfiguration = VoiceController.screenConfiguration
     @ObservationIgnored private var screenDecoder: (any VideoFrameDecoding)?
     @ObservationIgnored private let cameraPreview = LocalCallPreview()
     @ObservationIgnored private let screenPreview = LocalCallPreview()
@@ -493,6 +504,7 @@ extension VideoDecoder: VideoFrameDecoding {}
                         applyDeafened(state.deafened)
                     }
                     region = state.region
+                    if connection != state.connection { connection = state.connection }
                     canSendCamera = state.canSendCamera
                     if cameraPath.captureEnded { stopCamera() }
                     if let message = state.error { fail(message); return }
@@ -623,6 +635,7 @@ extension VideoDecoder: VideoFrameDecoding {}
         stopVideoReception()
         voiceGeneration = nil
         audio?.stop(); audio = nil; channel = nil; guild = nil; phase = "idle"; region = nil
+        connection = VoiceConnectionDetails()
         channelStartTime = nil
         refreshParticipants()
         if sendLeave, let service {
@@ -748,6 +761,14 @@ extension VideoDecoder: VideoFrameDecoding {}
 
     func stopCamera() { cameraPath.stop() }
 
+    /// The Go Live presets Discord accepts from this account in the current call.
+    func allowedScreenQualities() async -> [ScreenShareQuality] {
+        guard let service else { return [.standard] }
+        let entitlement = await service.voiceQualityEntitlement(guild: guild ?? 0)
+        return ScreenShareQualityPolicy.allowedPresets(premiumType: entitlement.premiumType,
+                                                       guildBoostTier: entitlement.guildBoostTier)
+    }
+
     /// Encodes camera frames when the active voice leg reports its camera transport ready.
     /// The sender announces the camera after the first frame is delivered.
     func setCameraEnabled(_ enabled: Bool, camera: (any VideoFrameSource)? = nil) async {
@@ -765,11 +786,13 @@ extension VideoDecoder: VideoFrameDecoding {}
     }
 
     /// Starts signalling first, then waits for the separate encrypted media leg before capture.
-    func setScreenEnabled(_ enabled: Bool, screen: (any ScreenFrameSource)? = nil, includeAudio: Bool = false) async {
+    func setScreenEnabled(_ enabled: Bool, screen: (any ScreenFrameSource)? = nil, includeAudio: Bool = false,
+                          configuration: VideoEncoderConfiguration = VoiceController.screenConfiguration) async {
         guard enabled else { stopScreenShare(); return }
         guard let screen, let service, let generation = voiceGeneration,
               canStartScreenShare, !isSharingScreen, !screenPreview.isActive, !screen.isRunning else { return }
         let request = UUID()
+        shareConfiguration = configuration
         lastScreenRead = screenReadSequence
         shareRequest = request
         pendingScreen = screen
@@ -791,6 +814,8 @@ extension VideoDecoder: VideoFrameDecoding {}
             }
             shareSignalled = true
             do {
+                // The stream announces its quality when its media connection opens.
+                try await service.setScreenQuality(configuration)
                 try await service.startScreenSession(generation: generation, watching: nil)
                 let screenRead = nextScreenRead()
                 let state = await service.voiceState()
@@ -851,8 +876,9 @@ extension VideoDecoder: VideoFrameDecoding {}
         guard shareSignalled, state.sharingScreen, state.canShareScreen,
               let source = pendingScreen, screenCaptureTask == nil, !screenPath.isRunning,
               let service, let generation = voiceGeneration else { return }
-        let configuration = Self.screenConfiguration
+        let configuration = shareConfiguration
         source.captureSize = (width: configuration.width, height: configuration.height)
+        source.captureFrameRate = configuration.frameRate
         let request = shareRequest
         screenCaptureTask = Task { [weak self] in
             guard let self, self.shareRequest == request, self.voiceGeneration == generation, self.isSharingScreen else { return }
@@ -860,6 +886,7 @@ extension VideoDecoder: VideoFrameDecoding {}
                 self.startScreenAudio(source, generation: generation, service: service, route: audioRoute)
             }
             await self.screenPath.start(source: source, generation: generation,
+                                        configuration: configuration,
                                         send: { generation, bytes in
                                             try await service.submitScreenFrame(generation: generation, frame: bytes)
                                         },
@@ -911,6 +938,7 @@ extension VideoDecoder: VideoFrameDecoding {}
         screenPath.stop(clearFlag: false)
         if !hadCapture { source?.stop() }
         source?.captureSize = nil
+        source?.captureFrameRate = 30
         if signalled, let service, let generation = voiceGeneration {
             let previous = screenOperation
             screenOperation = Task {

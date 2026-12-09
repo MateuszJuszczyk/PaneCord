@@ -195,6 +195,9 @@ struct VoiceConnectionPanel: View {
 
             if voice.isActive {
                 HStack(spacing: 5) {
+                    if voice.phase == "connected" || voice.phase == "ready" {
+                        VoiceConnectionInfoButton(details: voice.connection, region: voice.region)
+                    }
                     VoiceHeaderIconButton(
                         symbol: "arrow.up.left.and.arrow.down.right",
                         label: LocalizedString.string("voice.call.open"),

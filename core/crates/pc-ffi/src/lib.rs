@@ -23,6 +23,7 @@ mod gif_search;
 mod guild_preview;
 mod messages;
 mod voice;
+mod voice_quality;
 mod voice_regions;
 pub use voice::{VoicePcmFrame, VoiceSnapshot, VoiceVideoState};
 mod emoji_frecency;

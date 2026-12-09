@@ -188,6 +188,9 @@ final class ScreenCapture {
     /// configured for, so a captured frame never has to be scaled before it is encoded. Nil caps
     /// the stream at the preview size.
     var captureSize: (width: Int, height: Int)?
+    /// The highest frame rate the next stream delivers. The screen send path sets it to the
+    /// chosen Go Live preset.
+    var captureFrameRate = 30
     /// Receives every captured frame with its presentation timestamp. Called on the stream's
     /// queue, so the consumer must return without waiting; the buffer is not copied and is only
     /// valid for the duration of the call.
@@ -440,7 +443,7 @@ final class ScreenCapture {
         // A share keeps the whole picture: content is letterboxed into the encoder's size rather
         // than cropped to it. The preview cap needs no such care, so it fills instead.
         configuration.scalesToFit = captureSize != nil
-        configuration.minimumFrameInterval = CMTime(value: 1, timescale: 30)
+        configuration.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, min(captureFrameRate, 60))))
         configuration.showsCursor = true
         configuration.pixelFormat = kCVPixelFormatType_32BGRA
         configuration.queueDepth = 3
