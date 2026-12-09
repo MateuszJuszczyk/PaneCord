@@ -44,9 +44,14 @@ extension MessageListTests {
         }
         try await pump(until: { allViews(host).contains { ($0 as? NSTextField)?.placeholderString?.hasPrefix("Message") == true } })
         let field = try #require(allViews(host).compactMap { $0 as? NSTextField }.first { $0.placeholderString?.hasPrefix("Message") == true })
-        // Opening a channel focuses the composer on its own, so no synthesized click: a
-        // text field's mouse-down runs AppKit's tracking loop, which on CI (no physical mouse)
-        // never sees the button go up and hangs the whole main actor.
+        // Opening a channel focuses the composer on its own in a real, key window, so no
+        // synthesized click: a text field's mouse-down runs AppKit's tracking loop, which on
+        // CI (no physical mouse) never sees the button go up and hangs the whole main actor.
+        // This off-screen window is never key (the test app is inactive), and SwiftUI's
+        // `@FocusState` does not move first responder into a non-key window no matter how
+        // long it is given or whether the run loop spins, so establish focus the way the
+        // sibling suggestion-click test does, then assert it stuck.
+        window.makeFirstResponder(field)
         try await pump(until: { (window.firstResponder as? NSText)?.delegate as? NSTextField === field })
         #expect((window.firstResponder as? NSText)?.delegate as? NSTextField === field)
         for (character, code) in [("h", UInt16(4)), ("i", UInt16(34))] { key(character, code) }
