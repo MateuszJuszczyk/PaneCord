@@ -148,6 +148,8 @@ public struct SettingsView: View {
         case .appearance: AppearancePane()
         case .notifications: NotificationsPane()
         case .voiceVideo: VoiceVideoPane()
+        case .activity: ActivityPane()
+        case .games: RegisteredGamesPane()
         case .shortcuts: NavigationShortcutsPane(shortcuts: shortcuts)
         case .language: LanguagePane()
         case .about: AboutPane()
@@ -168,14 +170,14 @@ public struct SettingsView: View {
     }
 
     private enum Pane: CaseIterable, Identifiable {
-        case account, privacy, sessions, appearance, notifications, voiceVideo, shortcuts, language, about
+        case account, privacy, sessions, appearance, notifications, voiceVideo, activity, games, shortcuts, language, about
 
         var id: Self { self }
 
         var group: PaneGroup {
             switch self {
             case .account, .privacy, .sessions: .account
-            case .appearance, .notifications, .voiceVideo, .shortcuts, .language, .about: .app
+            case .appearance, .notifications, .voiceVideo, .activity, .games, .shortcuts, .language, .about: .app
             }
         }
 
@@ -187,6 +189,8 @@ public struct SettingsView: View {
             case .appearance: ("settings.tab.appearance", "paintpalette")
             case .notifications: ("settings.tab.notifications", "bell")
             case .voiceVideo: ("settings.tab.voiceVideo", "waveform")
+            case .activity: ("settings.tab.activity", "sparkles")
+            case .games: ("settings.tab.games", "gamecontroller")
             case .shortcuts: ("settings.tab.shortcuts", "keyboard")
             case .language: ("settings.tab.language", "globe")
             case .about: ("settings.tab.about", "info.circle")

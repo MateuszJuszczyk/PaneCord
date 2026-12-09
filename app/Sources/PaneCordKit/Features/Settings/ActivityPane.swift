@@ -1,0 +1,119 @@
+import SwiftUI
+
+/// Settings → Activity: the account's own Rich Presence, edited with a live preview.
+struct ActivityPane: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var activity = CustomActivity()
+
+    var body: some View {
+        if let presence = model.customPresence, model.currentUser != nil {
+            form(presence)
+                .task(id: model.currentUser?.id) { activity = presence.draft }
+        } else {
+            ContentUnavailableView(LocalizedString.string("app.settings.signInRequired"),
+                                   systemImage: "person.crop.circle")
+        }
+    }
+
+    private func form(_ presence: CustomPresence) -> some View {
+        Form {
+            Section(LocalizedString.string("activity.custom.preview")) {
+                if activity.name.trimmingCharacters(in: .whitespaces).isEmpty {
+                    Text(LocalizedString.string("activity.custom.previewEmpty"))
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    RichActivityBlock(activity: activity.preview)
+                    Text(LocalizedString.string("activity.custom.previewImages"))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Section(LocalizedString.string("activity.custom.section")) {
+                Picker(LocalizedString.string("activity.custom.type"), selection: $activity.kind) {
+                    ForEach(CustomActivity.Kind.allCases) { Text($0.title).tag($0) }
+                }
+                field("activity.custom.name", $activity.name)
+                field("activity.custom.details", $activity.details)
+                field("activity.custom.state", $activity.state)
+                if activity.kind == .streaming {
+                    field("activity.custom.streamURL", $activity.streamURL)
+                }
+                Picker(LocalizedString.string("activity.custom.timer"), selection: $activity.timer) {
+                    ForEach(CustomActivity.Timer.allCases) { Text($0.title).tag($0) }
+                }
+                if activity.timer == .range {
+                    DatePicker(LocalizedString.string("activity.custom.start"), selection: $activity.start)
+                    DatePicker(LocalizedString.string("activity.custom.end"), selection: $activity.end,
+                               in: activity.start...)
+                }
+                LabeledContent(LocalizedString.string("activity.custom.party")) {
+                    HStack(spacing: 6) {
+                        number("activity.custom.partyCurrent", $activity.partyCurrent)
+                        Text("/").foregroundStyle(.secondary).accessibilityHidden(true)
+                        number("activity.custom.partyMax", $activity.partyMax)
+                    }
+                }
+            }
+            Section(LocalizedString.string("activity.custom.images")) {
+                field("activity.custom.applicationID", $activity.applicationID)
+                field("activity.custom.largeImage", $activity.largeImage)
+                field("activity.custom.largeText", $activity.largeText)
+                field("activity.custom.smallImage", $activity.smallImage)
+                field("activity.custom.smallText", $activity.smallText)
+                Text(LocalizedString.string("activity.custom.imagesNote"))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section(LocalizedString.string("activity.custom.buttons")) {
+                ForEach(activity.buttons.indices, id: \.self) { index in
+                    field("activity.custom.buttonLabel", $activity.buttons[index].label)
+                    field("activity.custom.buttonURL", $activity.buttons[index].url)
+                }
+            }
+            Section {
+                HStack {
+                    Label(LocalizedString.string(presence.isEnabled ? "activity.custom.sharing"
+                                                 : "activity.custom.notSharing"),
+                          systemImage: presence.isEnabled ? "dot.radiowaves.left.and.right" : "pause.circle")
+                        .foregroundStyle(.secondary)
+                        .contentTransition(.opacity)
+                    if presence.isApplying { ProgressView().controlSize(.small) }
+                    Spacer()
+                    if presence.isEnabled {
+                        Button(LocalizedString.string("activity.custom.stop")) {
+                            Task { await presence.stop() }
+                        }
+                        .disabled(presence.isApplying)
+                    }
+                    Button(LocalizedString.string(presence.isEnabled ? "activity.custom.update"
+                                                  : "activity.custom.share")) {
+                        Task { await presence.start(activity) }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(presence.isApplying || activity.name.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+                if let error = presence.error {
+                    Text(error).font(.caption).foregroundStyle(.red)
+                }
+                if model.userSettings?.showCurrentGame == false {
+                    Text(LocalizedString.string("activity.custom.sharingOff"))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: activity.kind)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: activity.timer)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: presence.isEnabled)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: presence.error)
+    }
+
+    private func field(_ key: String, _ text: Binding<String>) -> some View {
+        TextField(LocalizedString.string(key), text: text)
+    }
+
+    private func number(_ key: String, _ value: Binding<Int>) -> some View {
+        TextField(LocalizedString.string(key), value: value, format: .number)
+            .labelsHidden()
+            .frame(width: 60)
+    }
+}

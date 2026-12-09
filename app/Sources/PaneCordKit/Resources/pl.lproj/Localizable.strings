@@ -2270,3 +2270,58 @@
 "badges.directory.earned" = "Zdobyta";
 "badges.directory.earnedOn" = "Zdobyta %@";
 "badges.directory.notEarned" = "Jeszcze niezdobyta";
+
+/* Spotify activity */
+"activity.spotify.title" = "Słucha Spotify";
+"activity.spotify.by" = "wykonawca: %@";
+"activity.spotify.on" = "album: %@";
+"activity.spotify.open" = "Otwórz w Spotify";
+"activity.spotify.progress" = "Pozycja utworu";
+
+/* Custom Rich Presence */
+"settings.tab.activity" = "Aktywność";
+"settings.tab.games" = "Zarejestrowane gry";
+"activity.custom.preview" = "Podgląd";
+"activity.custom.previewEmpty" = "Wpisz nazwę, aby zobaczyć swoją aktywność.";
+"activity.custom.previewImages" = "Discord pokaże Twoje obrazy innym; podgląd nie pobiera obrazów z zewnętrznych serwerów.";
+"activity.custom.section" = "Rich Presence";
+"activity.custom.type" = "Rodzaj aktywności";
+"activity.custom.name" = "Nazwa";
+"activity.custom.details" = "Szczegóły";
+"activity.custom.state" = "Stan";
+"activity.custom.streamURL" = "Adres transmisji";
+"activity.custom.timer" = "Licznik";
+"activity.custom.start" = "Początek";
+"activity.custom.end" = "Koniec";
+"activity.custom.party" = "Wielkość grupy";
+"activity.custom.partyCurrent" = "Liczba osób w grupie";
+"activity.custom.partyMax" = "Maksymalna wielkość grupy";
+"activity.custom.images" = "Obrazy";
+"activity.custom.applicationID" = "ID aplikacji";
+"activity.custom.largeImage" = "Adres dużego obrazu";
+"activity.custom.largeText" = "Opis dużego obrazu";
+"activity.custom.smallImage" = "Adres małego obrazu";
+"activity.custom.smallText" = "Opis małego obrazu";
+"activity.custom.imagesNote" = "Adresy obrazów muszą używać https i wymagają ID Twojej aplikacji.";
+"activity.custom.buttons" = "Przyciski";
+"activity.custom.buttonLabel" = "Etykieta przycisku";
+"activity.custom.buttonURL" = "Adres przycisku";
+"activity.custom.sharing" = "Aktywność jest udostępniana";
+"activity.custom.notSharing" = "Nie udostępniasz";
+"activity.custom.share" = "Udostępnij";
+"activity.custom.update" = "Zaktualizuj";
+"activity.custom.stop" = "Zakończ udostępnianie";
+"activity.custom.sharingOff" = "Udostępnianie aktywności jest wyłączone w ustawieniach prywatności.";
+
+/* Registered games */
+"games.registered" = "Twoje gry";
+"games.none" = "Nie dodano jeszcze gier.";
+"games.addRunning" = "Dodaj uruchomioną aplikację";
+"games.addApplication" = "Dodaj aplikację…";
+"games.detected" = "Wykryte teraz";
+"games.detectedNone" = "Nie wykryto uruchomionej gry.";
+"games.rename" = "Zmień nazwę";
+"games.renameName" = "Zmień nazwę: %@";
+"games.name" = "Nazwa gry";
+"games.remove" = "Usuń: %@";
+"games.invalidName" = "Tej nazwy nie można użyć.";

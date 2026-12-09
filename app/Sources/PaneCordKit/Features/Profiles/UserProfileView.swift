@@ -592,10 +592,18 @@ private struct BadgeChip: View {
 }
 
 /// One Rich Presence activity: image, name, details, state, timer, party and buttons.
-private struct RichActivityBlock: View {
+struct RichActivityBlock: View {
     var activity: RichActivity
 
     var body: some View {
+        if activity.isSpotify {
+            SpotifyActivityCard(activity: activity)
+        } else {
+            standard
+        }
+    }
+
+    private var standard: some View {
         HStack(alignment: .top, spacing: 10) {
             ActivityImage(activity: activity, size: 48)
             VStack(alignment: .leading, spacing: 2) {

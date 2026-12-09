@@ -2273,3 +2273,58 @@
 "badges.directory.earned" = "Erhalten";
 "badges.directory.earnedOn" = "Erhalten am %@";
 "badges.directory.notEarned" = "Noch nicht erhalten";
+
+/* Spotify activity */
+"activity.spotify.title" = "Hört Spotify";
+"activity.spotify.by" = "von %@";
+"activity.spotify.on" = "auf %@";
+"activity.spotify.open" = "In Spotify öffnen";
+"activity.spotify.progress" = "Position im Titel";
+
+/* Custom Rich Presence */
+"settings.tab.activity" = "Aktivität";
+"settings.tab.games" = "Registrierte Spiele";
+"activity.custom.preview" = "Vorschau";
+"activity.custom.previewEmpty" = "Gib einen Namen ein, um deine Aktivität zu sehen.";
+"activity.custom.previewImages" = "Discord zeigt anderen deine Bilder; die Vorschau lädt keine Bilder von fremden Servern.";
+"activity.custom.section" = "Rich Presence";
+"activity.custom.type" = "Aktivitätstyp";
+"activity.custom.name" = "Name";
+"activity.custom.details" = "Details";
+"activity.custom.state" = "Status";
+"activity.custom.streamURL" = "Stream-URL";
+"activity.custom.timer" = "Timer";
+"activity.custom.start" = "Start";
+"activity.custom.end" = "Ende";
+"activity.custom.party" = "Gruppengröße";
+"activity.custom.partyCurrent" = "Aktuelle Gruppengröße";
+"activity.custom.partyMax" = "Maximale Gruppengröße";
+"activity.custom.images" = "Bilder";
+"activity.custom.applicationID" = "Anwendungs-ID";
+"activity.custom.largeImage" = "URL des großen Bildes";
+"activity.custom.largeText" = "Text des großen Bildes";
+"activity.custom.smallImage" = "URL des kleinen Bildes";
+"activity.custom.smallText" = "Text des kleinen Bildes";
+"activity.custom.imagesNote" = "Bild-URLs müssen https verwenden und benötigen die ID einer eigenen Anwendung.";
+"activity.custom.buttons" = "Schaltflächen";
+"activity.custom.buttonLabel" = "Beschriftung";
+"activity.custom.buttonURL" = "Link der Schaltfläche";
+"activity.custom.sharing" = "Aktivität wird geteilt";
+"activity.custom.notSharing" = "Wird nicht geteilt";
+"activity.custom.share" = "Teilen";
+"activity.custom.update" = "Aktualisieren";
+"activity.custom.stop" = "Nicht mehr teilen";
+"activity.custom.sharingOff" = "Das Teilen von Aktivitäten ist in den Datenschutzeinstellungen deaktiviert.";
+
+/* Registered games */
+"games.registered" = "Deine Spiele";
+"games.none" = "Noch keine Spiele hinzugefügt.";
+"games.addRunning" = "Laufende App hinzufügen";
+"games.addApplication" = "Programm hinzufügen …";
+"games.detected" = "Gerade erkannt";
+"games.detectedNone" = "Kein laufendes Spiel erkannt.";
+"games.rename" = "Umbenennen";
+"games.renameName" = "%@ umbenennen";
+"games.name" = "Spielname";
+"games.remove" = "%@ entfernen";
+"games.invalidName" = "Dieser Name kann nicht verwendet werden.";

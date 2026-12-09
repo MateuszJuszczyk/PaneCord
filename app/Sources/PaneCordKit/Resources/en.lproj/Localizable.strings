@@ -2273,3 +2273,58 @@
 "badges.directory.earned" = "Earned";
 "badges.directory.earnedOn" = "Earned %@";
 "badges.directory.notEarned" = "Not earned yet";
+
+/* Spotify activity */
+"activity.spotify.title" = "Listening to Spotify";
+"activity.spotify.by" = "by %@";
+"activity.spotify.on" = "on %@";
+"activity.spotify.open" = "Open in Spotify";
+"activity.spotify.progress" = "Track position";
+
+/* Custom Rich Presence */
+"settings.tab.activity" = "Activity";
+"settings.tab.games" = "Registered Games";
+"activity.custom.preview" = "Preview";
+"activity.custom.previewEmpty" = "Enter a name to see how your activity looks.";
+"activity.custom.previewImages" = "Discord shows your images to others; the preview doesn’t load pictures from outside hosts.";
+"activity.custom.section" = "Rich Presence";
+"activity.custom.type" = "Activity type";
+"activity.custom.name" = "Name";
+"activity.custom.details" = "Details";
+"activity.custom.state" = "State";
+"activity.custom.streamURL" = "Stream URL";
+"activity.custom.timer" = "Timer";
+"activity.custom.start" = "Start";
+"activity.custom.end" = "End";
+"activity.custom.party" = "Party size";
+"activity.custom.partyCurrent" = "Current party size";
+"activity.custom.partyMax" = "Maximum party size";
+"activity.custom.images" = "Images";
+"activity.custom.applicationID" = "Application ID";
+"activity.custom.largeImage" = "Large image URL";
+"activity.custom.largeText" = "Large image text";
+"activity.custom.smallImage" = "Small image URL";
+"activity.custom.smallText" = "Small image text";
+"activity.custom.imagesNote" = "Image URLs must be https and need the ID of an application you own.";
+"activity.custom.buttons" = "Buttons";
+"activity.custom.buttonLabel" = "Button label";
+"activity.custom.buttonURL" = "Button URL";
+"activity.custom.sharing" = "Sharing this activity";
+"activity.custom.notSharing" = "Not sharing";
+"activity.custom.share" = "Share";
+"activity.custom.update" = "Update";
+"activity.custom.stop" = "Stop Sharing";
+"activity.custom.sharingOff" = "Activity sharing is turned off in Privacy settings.";
+
+/* Registered games */
+"games.registered" = "Your games";
+"games.none" = "No games added yet.";
+"games.addRunning" = "Add Running App";
+"games.addApplication" = "Add Application…";
+"games.detected" = "Detected now";
+"games.detectedNone" = "No running game detected.";
+"games.rename" = "Rename";
+"games.renameName" = "Rename %@";
+"games.name" = "Game name";
+"games.remove" = "Remove %@";
+"games.invalidName" = "That name can’t be used.";
