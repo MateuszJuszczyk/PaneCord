@@ -13,6 +13,7 @@ public enum LocalizedString {
         ("pl", "Polski"),
         ("de", "Deutsch"),
         ("es", "Español"),
+        ("fr", "Français"),
     ]
 
     /// Where the interface language is stored. Nothing stored means English, which is the
