@@ -1948,6 +1948,11 @@ impl PaneClient {
     pub fn account_projection(&self) -> AccountProjection {
         self.account.with_snapshot(project_account)
     }
+    /// The signed-in account's Nitro tier (`premium_type`: 0 none, 1 Classic, 2 Nitro,
+    /// 3 Basic), or `None` before the gateway reports it.
+    pub fn account_premium_type(&self) -> Option<u8> {
+        self.account.with_snapshot(|snapshot| snapshot.premium_type)
+    }
     pub fn projected_guild_channels(&self, guild: u64) -> Option<GuildChannelListing> {
         let (channels, list_received) = self.account.guild_channel_listing(&guild.to_string())?;
         Some(GuildChannelListing {

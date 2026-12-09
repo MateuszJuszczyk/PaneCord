@@ -145,6 +145,7 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
     public func manageableChannels(guild: Snowflake) async -> Set<Snowflake> {
         Set(client.guildManageableChannels(guild: guild) ?? [])
     }
+    public func accountPremiumType() async -> Int? { client.accountPremiumType().map(Int.init) }
     public func channelPermission(channel: Snowflake, flag: PermissionFlag) async -> ChannelVisibilityState {
         guard channel != 0 else { return .unknown }
         switch client.channelPermission(channel: channel, bit: flag.bit) {
