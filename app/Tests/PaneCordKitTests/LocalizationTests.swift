@@ -371,7 +371,7 @@ private let sidebarKeys = [
     "sidebar.title.markReadAccepted",
     "sidebar.title.markReadFailed",
     "sidebar.title.markAllRead",
-    "sidebar.title.newGroupDM",
+    "sidebar.title.newMessage",
     "sidebar.title.onlineCount",
     "sidebar.title.markScopeRead",
     "sidebar.title.createChannel",

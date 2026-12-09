@@ -130,7 +130,7 @@ public final class AppModel {
     public private(set) var emojiFrecency: EmojiFrecency?
     /// The folder editor sheet, or nil when it is closed.
     public var folderEditor: GuildFolderEditorRequest?
-    public private(set) var privateChannels: [PrivateChannel] = []
+    public internal(set) var privateChannels: [PrivateChannel] = []
     /// Live direct-message calls, ordered by channel id.
     public private(set) var dmCalls: [DiscordCall] = []
     /// The newest emoji burst per voice channel. A burst is drawn once, so only the latest

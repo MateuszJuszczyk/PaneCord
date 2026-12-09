@@ -555,7 +555,7 @@
 "sidebar.title.markScopeReadAccepted" = "Anfrage gesendet. Der Lesestatus braucht eventuell einen Moment.";
 "sidebar.title.markScopeReadFailed" = "Es konnte nicht alles als gelesen markiert werden. Versuche es erneut.";
 "sidebar.title.markAllRead" = "Alle als gelesen markieren";
-"sidebar.title.newGroupDM" = "Neue Gruppen-DM…";
+"sidebar.title.newMessage" = "Neue Nachricht…";
 "sidebar.title.onlineCount" = "%lld online";
 "sidebar.title.markScopeRead" = "Als gelesen markieren";
 "sidebar.title.createChannel" = "Kanal erstellen…";
@@ -2298,3 +2298,14 @@
 "sticker.details.format.lottie" = "Animierter Sticker (Lottie)";
 "sticker.details.format.gif" = "Animierter Sticker (GIF)";
 "sticker.details.format.unknown" = "Sticker";
+
+/* new message picker */
+"sidebar.newMessage.title" = "Neue Nachricht";
+"sidebar.newMessage.hintNone" = "Wähle eine Person oder mehrere für eine Gruppe";
+"sidebar.newMessage.hintDirect" = "Dieser Person schreiben";
+"sidebar.newMessage.hintGroup" = "%d Personen ausgewählt";
+"sidebar.newMessage.hintTooMany" = "Eine Gruppe hat höchstens %d Personen";
+"sidebar.newMessage.message" = "Nachricht";
+"sidebar.newMessage.createGroup" = "Gruppe erstellen";
+"sidebar.newMessage.creating" = "Wird geöffnet …";
+"sidebar.newMessage.failed" = "Die Unterhaltung konnte nicht geöffnet werden. Versuche es erneut.";
