@@ -320,6 +320,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_unlisted_thread_is_accepted_only_from_its_own_server() {
+        let channel =
+            |guild: &str, kind: u8| json!({"id":"7","guild_id":guild,"type":kind,"name":"t"});
+        let (client, fake) = client(vec![
+            response(200, channel("5", 12), &[]),
+            response(200, channel("6", 11), &[]),
+            response(200, channel("5", 0), &[]),
+        ]);
+        assert_eq!(client.guild_thread(5, 7).await.unwrap().id.0, 7);
+        assert!(client.guild_thread(5, 7).await.is_err());
+        assert!(client.guild_thread(5, 7).await.is_err());
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests[0].1.url, "https://discord.com/api/v9/channels/7");
+    }
+
+    #[tokio::test]
     async fn channel_positions_patch_the_guild_channel_list() {
         let (client, fake) = client(vec![response(204, json!(null), &[])]);
         client

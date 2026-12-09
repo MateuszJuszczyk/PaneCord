@@ -5009,6 +5009,23 @@ mod channel_projection_tests {
     }
 
     #[test]
+    fn a_thread_roster_entry_names_its_member() {
+        assert_eq!(
+            roster_display_name(
+                &json!({"member":{"nick":"Nick","user":{"global_name":"G","username":"u"}}})
+            ),
+            Some("Nick".into())
+        );
+        assert_eq!(
+            roster_display_name(
+                &json!({"member":{"nick":null,"user":{"global_name":null,"username":"u"}}})
+            ),
+            Some("u".into())
+        );
+        assert_eq!(roster_display_name(&json!({"user_id":"1"})), None);
+    }
+
+    #[test]
     fn invalidated_member_rows_are_dropped() {
         let s = AccountState::default();
         s.apply_ready(
