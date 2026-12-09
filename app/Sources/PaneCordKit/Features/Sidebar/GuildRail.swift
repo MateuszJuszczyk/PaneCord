@@ -5,9 +5,6 @@ import SwiftUI
 /// glass over the behind-window material), so its items are plain neutral fills, not glass.
 struct GuildRail: View {
     @Environment(AppModel.self) private var model
-    private static let directMessagesIcon = Bundle.module
-        .url(forResource: "DirectMessagesIcon", withExtension: "png")
-        .flatMap { NSImage(contentsOf: $0) }
     @State private var drag = RailDragModel()
     @State private var scroll = ScrollPosition()
 
@@ -20,16 +17,16 @@ struct GuildRail: View {
                          help: LocalizedString.string("sidebar.title.directMessages")) {
                     Task { await model.select(scope: .home) }
                 } icon: { _ in
-                    if let image = Self.directMessagesIcon {
-                        Image(nsImage: image)
-                            .renderingMode(.original)
-                            .resizable()
-                            .scaledToFit()
-                            .accessibilityHidden(true)
-                    } else {
-                        Image(systemName: "bubble.left.and.bubble.right.fill")
-                            .font(.system(size: 17, weight: .semibold))
-                    }
+                    // Two separate glass layers (no shared container, so they don't merge):
+                    // a rounded-square slab, and the glass mark floating on it.
+                    Color.clear
+                        .glassEffect(.regular, in: .rect(cornerRadius: LayoutMetrics.railIcon * 0.32, style: .continuous))
+                        .overlay {
+                            Color.clear
+                                .glassEffect(.regular.interactive(), in: PaneCordGlyph())
+                                .padding(10)
+                        }
+                        .accessibilityHidden(true)
                 }
 
                 Capsule().fill(.primary.opacity(0.12)).frame(width: 28, height: 2).padding(.vertical, 2)
