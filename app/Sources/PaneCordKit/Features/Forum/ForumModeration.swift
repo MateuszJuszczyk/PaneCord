@@ -24,21 +24,21 @@ extension ForumModel {
             case .lock(let on):
                 guard await app.performThreadAction(.lock(on), thread: post, parent: parent.id, guild: parent.guildID) else { return false }
                 var updated = post; updated.threadLocked = on
-                list.replace(updated)
+                withListAnimation { list.replace(updated) }
             case .close(let on):
                 guard await app.performThreadAction(.archive(on), thread: post, parent: parent.id, guild: parent.guildID) else { return false }
                 if on { withListAnimation { list.removePost(post.id) } }
             case .rename(let name):
                 guard await app.performThreadAction(.rename(name), thread: post, parent: parent.id, guild: parent.guildID) else { return false }
                 var updated = post; updated.name = name
-                list.replace(updated)
+                withListAnimation { list.replace(updated) }
             case .delete:
                 try await service.deleteChannel(post.id)
                 withListAnimation { list.removePost(post.id) }
             case .follow(let join):
                 guard await app.performThreadAction(.membership(join), thread: post, parent: parent.id, guild: parent.guildID) else { return false }
                 var updated = post; updated.isThreadMember = join
-                list.replace(updated)
+                withListAnimation { list.replace(updated) }
             case .notifications(let level):
                 let flags = level.applied(to: threadFlags[post.id] ?? 0)
                 threadFlags[post.id] = try await service.updateThreadNotifications(thread: post.id, flags: flags, muted: false, mute: nil) ?? flags
