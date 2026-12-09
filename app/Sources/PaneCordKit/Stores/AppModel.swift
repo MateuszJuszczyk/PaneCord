@@ -88,7 +88,7 @@ public final class AppModel {
             channelReadAction = .failed
         }
     }
-    public private(set) var loadError: String?
+    public internal(set) var loadError: String?
     /// The last deep link that named something this account cannot open, cleared by the next
     /// selection or by dismissing the banner.
     public private(set) var deepLinkError: String?
@@ -101,10 +101,15 @@ public final class AppModel {
     public private(set) var isBootstrapping = false
     public private(set) var currentUser: User? {
         didSet {
-            if currentUser?.id != oldValue?.id { gifFavorites.reset(account: currentUser?.id) }
+            if currentUser?.id != oldValue?.id {
+                gifFavorites.reset(account: currentUser?.id)
+                channelList.activate(account: currentUser?.id)
+            }
         }
     }
     let gifFavorites: AccountGIFFavoriteStore
+    /// Channels this account removed from the sidebar list, kept on this Mac.
+    let channelList: ChannelListPreferences
     public private(set) var guildNodes: [GuildNode] = []
     /// The rail layout as Discord stores it, or nil before the first read. When it is
     /// present it is the rail's source of truth; the account projection is the fallback
@@ -138,7 +143,7 @@ public final class AppModel {
     public private(set) var voiceChannelEffects: [Snowflake: VoiceChannelEffect] = [:]
     /// Why the last emoji burst could not be sent, or nil.
     public private(set) var voiceEffectError: String?
-    public private(set) var channelsByGuild: [Snowflake: [Channel]] = [:]
+    public internal(set) var channelsByGuild: [Snowflake: [Channel]] = [:]
     /// Every voice region Discord offers, as last read.
     public private(set) var voiceRegions: [VoiceRegion] = []
     /// The regions each guild may pick from, as last read.
@@ -333,6 +338,8 @@ public final class AppModel {
     public private(set) var notificationScopes: [Snowflake: NotificationScope] = [:]
     /// Server-wide permission bits of the signed-in account.
     private(set) var guildPermissionBits: [Snowflake: UInt64] = [:]
+    /// The account's place in each server's role hierarchy (see `AppModel+NavigationAdmin`).
+    private(set) var guildStandings: [Snowflake: GuildStanding] = [:]
     /// The sheet or confirmation a context menu asked for.
     var menuRequest: MenuRequest?
     /// The server order the last account projection reported.
@@ -422,19 +429,19 @@ public final class AppModel {
     }
 
     @ObservationIgnored private var accountRefreshGeneration: UInt64 = 0
-    @ObservationIgnored private var resetGeneration: UInt64 = 0
+    @ObservationIgnored var resetGeneration: UInt64 = 0
     @ObservationIgnored private var selectionGeneration: UInt64 = 0 {
         didSet { threadCreations = [:]; threadActions = [:]; channelReadAction = .idle; autoRead.update(nil); visibleReadTarget = nil; clearTyping() }
     }
     @ObservationIgnored private var searchNavigationGeneration: UInt64 = 0
     @ObservationIgnored private var channelReadGeneration: UInt64 = 0
     private var guildReadGenerations: [Snowflake: UInt64] = [:]
-    private var unfilteredChannelsByGuild: [Snowflake: [Channel]] = [:]
+    var unfilteredChannelsByGuild: [Snowflake: [Channel]] = [:]
     private var visibilityByGuild: [Snowflake: [Snowflake: ChannelVisibilityState]] = [:]
     /// Channels where the current user may delete other members' messages.
     private var manageableByGuild: [Snowflake: Set<Snowflake>] = [:]
     private var projectedIDs: [Snowflake: Set<Snowflake>] = [:]
-    private var threads: [Snowflake: Channel] = [:]
+    var threads: [Snowflake: Channel] = [:]
     @ObservationIgnored private var timelines: [Snowflake: ChannelTimeline] = [:]
     @ObservationIgnored private var timelineRecency: [Snowflake] = []
     @ObservationIgnored private let persistsAppearance: Bool
@@ -829,6 +836,7 @@ public final class AppModel {
         // `persistsAppearance` is the flag that says this model owns persistent local
         // state; tests set it to false so they never touch the real defaults.
         self.inbox = MentionInboxStore(defaults: persistsAppearance ? .standard : nil)
+        self.channelList = ChannelListPreferences(defaults: persistsAppearance ? .standard : nil)
         self.persistsAppearance = persistsAppearance
         self.persistsDrafts = persistsDrafts
         self.appearance = persistsAppearance ? .load() : AppearanceSettings()
@@ -1183,7 +1191,7 @@ public final class AppModel {
     /// ID, and integration-managed roles. Reads the cache `loadRoles` fills, so opening
     /// the member menu never refetches.
     public func assignableRoles(guild: Snowflake) -> [Role] {
-        (rolesByGuild[guild] ?? []).filter { $0.id != guild && !$0.isManaged }
+        (rolesByGuild[guild] ?? []).filter { $0.id != guild && !$0.isManaged && canAssign($0, in: guild) }
     }
 
     /// Roles an AutoModeration rule can exempt: everything except @everyone, which carries
@@ -3104,9 +3112,15 @@ public final class AppModel {
     /// Categories in order, each with its visible children. Uncategorized channels use a nil category.
     public func sidebarSections(guild: Snowflake) -> [(category: Channel?, channels: [Channel])] {
         let all = (channelsByGuild[guild] ?? []).sorted { $0.position < $1.position }
-        var sections: [(Channel?, [Channel])] = [(nil, all.filter { $0.kind != .category && $0.parentID == nil })]
+        var sections: [(Channel?, [Channel])] = [(nil, all.filter { $0.kind != .category && $0.parentID == nil && isListed($0, category: nil) })]
         for category in all where category.kind == .category {
-            sections.append((category, all.filter { $0.parentID == category.id }))
+            // A category the list leaves out takes its channels with it, but one holding the
+            // open channel stays so the way back to it is visible.
+            let children = all.filter { $0.parentID == category.id }
+            guard isListed(category, category: nil) || children.contains(where: { $0.id == selectedChannelID }) else { continue }
+            let listed = children.filter { isListed($0, category: category) }
+            if listed.isEmpty && !children.isEmpty { continue }
+            sections.append((category, listed))
         }
         return sections.filter { $0.0 != nil || !$0.1.isEmpty }
     }
@@ -3159,6 +3173,7 @@ public final class AppModel {
         scopeReadAction = .idle
         notificationScopes = [:]
         guildPermissionBits = [:]
+        guildStandings = [:]
         menuRequest = nil
         projectedRail = nil
         voice.stop()
@@ -3521,9 +3536,7 @@ public final class AppModel {
             case .membership(let join): try await service.setThreadMembership(thread, parent: parent, guild: guild, join: join)
             case .rename(let name): _ = try await service.editThread(thread, parent: parent, guild: guild, name: name, archived: nil)
             case .archive(let value): _ = try await service.editThread(thread, parent: parent, guild: guild, name: nil, archived: value)
-            case .lock(let value):
-                guard let admin = service as? any ThreadAdministrationService else { throw DiscordServiceError.unknownChannel }
-                try await admin.setThreadLocked(thread, locked: value)
+            case .lock(let value): try await service.setThreadLocked(thread, locked: value)
             }
             guard resetGeneration == epoch, selectionGeneration == selection else { return false }
             try Task.checkCancellation()
@@ -3622,7 +3635,7 @@ public final class AppModel {
             }
             guard scope == .guild(guild), channelsByGuild[guild] != nil else { deepLinkError = Self.unavailableLink; return }
             guard channelsByGuild[guild]?.contains(where: { $0.id == channel }) == true || threads[channel]?.guildID == guild else {
-                deepLinkError = Self.unavailableLink
+                await openUnloadedThread(channel, guild: guild, message: message)
                 return
             }
             await select(channel: channel)
@@ -3651,6 +3664,24 @@ public final class AppModel {
             // Joining is an explicit step, so the link only opens the sheet with the code.
             presentJoinServer(code: code)
         }
+    }
+
+    /// A link to a thread no listing has carried reads it once. Any navigation made while the
+    /// read is in flight wins over it.
+    private func openUnloadedThread(_ id: Snowflake, guild: Snowflake, message: Snowflake?) async {
+        let generation = selectionGeneration, reset = resetGeneration
+        let thread = try? await service.fetchThread(guild: guild, thread: id)
+        guard generation == selectionGeneration, reset == resetGeneration, scope == .guild(guild) else { return }
+        guard let thread, thread.guildID == guild, thread.threadKind != nil, let parent = thread.parentID,
+              channelsByGuild[guild]?.contains(where: { $0.id == parent }) == true,
+              visibilityByGuild[guild]?[thread.id] != .denied else {
+            deepLinkError = Self.unavailableLink
+            return
+        }
+        threads[thread.id] = thread
+        await select(channel: thread.id)
+        guard selectedChannelID == thread.id else { deepLinkError = Self.unavailableLink; return }
+        if let message { await timeline(for: thread.id).jump(to: message) }
     }
 
     public func dismissDeepLinkError() { deepLinkError = nil }
@@ -3949,7 +3980,7 @@ public final class AppModel {
     /// removing a role are the same call.
     @discardableResult
     public func setMemberRoles(_ member: Member, roles: [Snowflake]) async -> Bool {
-        guard case .guild(let guild) = scope, member.id != 0, member.id != currentUser?.id else { return false }
+        guard case .guild(let guild) = scope, member.id != 0, canModerate(member, in: guild) else { return false }
         do {
             let updated = try await service.modifyGuildMember(guild: guild, user: member.id,
                                                               nick: nil, clearNick: false, roles: roles)
@@ -4063,7 +4094,7 @@ public final class AppModel {
         let value = (trimmed?.isEmpty ?? true) ? nil : trimmed
         var result = BulkModerationResult()
         for member in members {
-            guard member.id != 0, member.id != currentUser?.id else {
+            guard member.id != 0, canModerate(member, in: guild) else {
                 result.failed.append(member.id)
                 continue
             }
@@ -4088,7 +4119,7 @@ public final class AppModel {
         }
         var result = BulkModerationResult()
         for member in members {
-            guard member.id != 0, member.id != currentUser?.id else {
+            guard member.id != 0, canModerate(member, in: guild) else {
                 result.failed.append(member.id)
                 continue
             }
@@ -4113,7 +4144,7 @@ public final class AppModel {
         }
         var result = BulkModerationResult()
         for member in members {
-            guard member.id != 0, member.id != currentUser?.id else {
+            guard member.id != 0, canModerate(member, in: guild) else {
                 result.failed.append(member.id)
                 continue
             }
@@ -4138,7 +4169,7 @@ public final class AppModel {
         }
         var result = BulkModerationResult()
         for member in members {
-            guard member.id != 0, member.id != currentUser?.id else {
+            guard member.id != 0, canModerate(member, in: guild) else {
                 result.failed.append(member.id)
                 continue
             }
@@ -4156,7 +4187,7 @@ public final class AppModel {
 
     @discardableResult
     public func kickMember(_ member: Member) async -> Bool {
-        guard case .guild(let guild) = scope, member.id != 0, member.id != currentUser?.id else { return false }
+        guard case .guild(let guild) = scope, member.id != 0, canModerate(member, in: guild) else { return false }
         do {
             try await service.kickGuildMember(guild: guild, user: member.id)
             await refreshMembers()
@@ -4169,7 +4200,7 @@ public final class AppModel {
 
     @discardableResult
     public func banMember(_ member: Member) async -> Bool {
-        guard case .guild(let guild) = scope, member.id != 0, member.id != currentUser?.id else { return false }
+        guard case .guild(let guild) = scope, member.id != 0, canModerate(member, in: guild) else { return false }
         do {
             try await service.banGuildMember(guild: guild, user: member.id, deleteMessageSeconds: nil)
             await refreshMembers()
@@ -4183,7 +4214,7 @@ public final class AppModel {
     /// Time a member out until `until`, or clear the timeout with nil.
     @discardableResult
     public func timeoutMember(_ member: Member, until: Date?) async -> Bool {
-        guard case .guild(let guild) = scope, member.id != 0, member.id != currentUser?.id else { return false }
+        guard case .guild(let guild) = scope, member.id != 0, canModerate(member, in: guild) else { return false }
         do {
             _ = try await service.timeoutGuildMember(guild: guild, user: member.id, until: until)
             await refreshMembers()
@@ -5368,9 +5399,11 @@ extension AppModel {
         let reset = resetGeneration
         let scopes = await service.notificationScopes()
         let permissions = await service.guildPermissions()
+        let standings = await service.guildStanding()
         guard reset == resetGeneration else { return }
         if scopes != notificationScopes { notificationScopes = scopes }
         if permissions != guildPermissionBits { guildPermissionBits = permissions }
+        if standings != guildStandings { guildStandings = standings }
     }
 
     /// Whether the account holds `flag` in the server. Unknown reads as no.

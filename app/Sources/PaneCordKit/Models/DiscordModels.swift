@@ -596,9 +596,11 @@ public struct ThreadMember: Identifiable, Equatable, Sendable {
     public var userID: Snowflake
     public var joinTimestamp: String?
     public var flags: UInt64?
+    /// The name the roster itself carried, for people the member list has not loaded.
+    public var name: String?
     public var id: Snowflake { userID }
-    public init(userID: Snowflake, joinTimestamp: String? = nil, flags: UInt64? = nil) {
-        self.userID = userID; self.joinTimestamp = joinTimestamp; self.flags = flags
+    public init(userID: Snowflake, joinTimestamp: String? = nil, flags: UInt64? = nil, name: String? = nil) {
+        self.userID = userID; self.joinTimestamp = joinTimestamp; self.flags = flags; self.name = name
     }
 }
 
@@ -825,6 +827,10 @@ public struct Channel: Identifiable, Hashable, Sendable {
     /// Whether the signed-in account is a member of this thread. Only threads carry it; the
     /// gateway reports membership for the current account alone.
     public var isThreadMember: Bool = false
+    /// Whether the thread is locked. Nil means the response did not say.
+    public var threadLocked: Bool? = nil
+    /// Who started the thread, when the response says.
+    public var threadOwnerID: Snowflake? = nil
     public let id: Snowflake
     public var guildID: Snowflake
     public var name: String
@@ -2318,6 +2324,13 @@ public struct PermissionFlag: Identifiable, Hashable, Sendable {
     public static let banMembers = PermissionFlag(bit: 1 << 2, key: "banMembers")
     public static let manageNicknames = PermissionFlag(bit: 1 << 27, key: "manageNicknames")
     public static let moderateMembers = PermissionFlag(bit: 1 << 40, key: "moderateMembers")
+    // Server-level permissions the admin menus are gated on. None is in `all`: a channel
+    // overwrite cannot grant them, so the editor never offers them.
+    public static let manageThreads = PermissionFlag(bit: 1 << 34, key: "manageThreads")
+    public static let viewAuditLog = PermissionFlag(bit: 1 << 7, key: "viewAuditLog")
+    public static let manageWebhooks = PermissionFlag(bit: 1 << 29, key: "manageWebhooks")
+    public static let manageGuildExpressions = PermissionFlag(bit: 1 << 30, key: "manageGuildExpressions")
+    public static let createGuildExpressions = PermissionFlag(bit: 1 << 43, key: "createGuildExpressions")
     /// Grants every permission at once. It is not in `all`: Discord ignores it in a
     /// channel overwrite, so the editor never offers it.
     public static let administrator = PermissionFlag(bit: 1 << 3, key: "administrator")

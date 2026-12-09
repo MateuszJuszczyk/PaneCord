@@ -11,7 +11,7 @@ import Observation
 
     let parent: Channel
     let list: ThreadListModel
-    private let service: any DiscordClientService
+    let service: any DiscordClientService
     private var ticket = UUID()
     private var loadTicket = UUID()
     @ObservationIgnored private var receivesActivity = false
@@ -20,11 +20,15 @@ import Observation
     @ObservationIgnored private var currentRefresh: PostRefresh?
     @ObservationIgnored private var deferredReconciliations: [Snowflake: PostRefresh] = [:]
     private(set) var details: ForumDetails?
-    private(set) var error: String?
+    var error: String?
     private(set) var loading = false
     private(set) var creating = false
     private(set) var created: Channel?
     private(set) var filter = ForumTagFilter()
+    /// Own thread-member flags per post, learnt from the answers to notification changes.
+    var threadFlags: [Snowflake: UInt64] = [:]
+    /// Posts with a moderation call in flight, so a menu cannot fire the same one twice.
+    var moderating: Set<Snowflake> = []
     /// Active posts are grouped by pin state, then ordered by recent activity.
     /// Archive pages retain the server's order.
     var visibleThreads: [Channel] {

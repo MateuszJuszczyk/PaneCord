@@ -158,14 +158,16 @@ private struct ModerationMenuItems: View {
 
     var body: some View {
         let isSelf = member.id == model.currentUser?.id
-        let nickname = isSelf || model.can(.manageNicknames, in: guild)
-        let roles = model.can(.manageRoles, in: guild)
-        let timeout = !isSelf && model.can(.moderateMembers, in: guild)
+        // Discord only lets an account act on a member ranked below its own highest role.
+        let outranks = model.canModerate(member, in: guild)
+        let nickname = isSelf || (outranks && model.can(.manageNicknames, in: guild))
+        let roles = outranks && model.can(.manageRoles, in: guild)
+        let timeout = outranks && model.can(.moderateMembers, in: guild)
         let mute = !isSelf && model.can(.muteMembers, in: guild)
         let deafen = !isSelf && model.can(.deafenMembers, in: guild)
         let move = !isSelf && model.can(.moveMembers, in: guild)
-        let kick = !isSelf && model.can(.kickMembers, in: guild)
-        let ban = !isSelf && model.can(.banMembers, in: guild)
+        let kick = outranks && model.can(.kickMembers, in: guild)
+        let ban = outranks && model.can(.banMembers, in: guild)
         if nickname || roles || timeout || mute || deafen || move || kick || ban {
             Divider()
         }
@@ -285,6 +287,8 @@ struct GuildMenuItems: View {
             }
         }
         Button(text("sidebar.title.events"), systemImage: "calendar") { model.menuRequest = .events(guild.id) }
+        ChannelListMenuItems(model: model, guild: guild.id) { model.menuRequest = .browseChannels(guild.id) }
+        ServerAdminMenuItems(model: model, guild: guild.id) { model.menuRequest = .serverAdmin($0, guild.id) }
         Divider()
         Button(text("sidebar.title.leaveServer"), systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
             model.menuRequest = .leaveGuild(guild)
@@ -294,6 +298,23 @@ struct GuildMenuItems: View {
 }
 
 // MARK: Channels and categories
+
+/// Move Up and Move Down, for the keyboard and VoiceOver, which cannot drag.
+private struct MoveItems: View {
+    let model: AppModel
+    let channel: Channel
+
+    var body: some View {
+        Button(text("menu.channel.moveUp"), systemImage: "arrow.up") {
+            model.moveChannel(channel.id, up: true, guild: channel.guildID)
+        }
+        .disabled(!model.canMoveChannel(channel.id, up: true, guild: channel.guildID))
+        Button(text("menu.channel.moveDown"), systemImage: "arrow.down") {
+            model.moveChannel(channel.id, up: false, guild: channel.guildID)
+        }
+        .disabled(!model.canMoveChannel(channel.id, up: false, guild: channel.guildID))
+    }
+}
 
 struct ChannelMenuItems: View {
     let model: AppModel
@@ -315,6 +336,7 @@ struct ChannelMenuItems: View {
         Button(text("menu.channel.copyLink"), systemImage: "link") {
             copyToPasteboard("https://discord.com/channels/\(guild)/\(channel.id)")
         }
+        FavouriteMenuItem(model: model, id: channel.id)
         Divider()
         MuteMenuItems(choice: choice, muteKey: "menu.channel.mute", unmuteKey: "menu.channel.unmute") { duration in
             Task { await model.setMuted(channel: channel.id, guild: guild, for: duration) }
@@ -339,6 +361,7 @@ struct ChannelMenuItems: View {
             Button(text("sidebar.title.createChannel"), systemImage: "plus") {
                 model.menuRequest = .createChannel(guild: guild, parent: channel.parentID)
             }
+            MoveItems(model: model, channel: channel)
         }
         if channel.kind.isMessageable, model.can(.manageMessages, in: guild) {
             Button(text("sidebar.channel.bulkDelete"), systemImage: "trash.slash") {
@@ -350,6 +373,7 @@ struct ChannelMenuItems: View {
                 model.menuRequest = .deleteChannel(channel)
             }
         }
+        ChannelListItem(model: model, channel: channel)
         CopyIDButton(model: model, titleKey: "sidebar.channel.copyID", id: channel.id)
     }
 }
@@ -390,10 +414,12 @@ struct CategoryMenuItems: View {
                 model.menuRequest = .createChannel(guild: guild, parent: category.id)
             }
             Button(text("menu.category.edit"), systemImage: "pencil") { model.menuRequest = .editChannel(category) }
+            MoveItems(model: model, channel: category)
             Button(text("menu.category.delete"), systemImage: "trash", role: .destructive) {
                 model.menuRequest = .deleteChannel(category)
             }
         }
+        ChannelListItem(model: model, channel: category)
         CopyIDButton(model: model, titleKey: "sidebar.channel.copyID", id: category.id)
     }
 }
@@ -412,6 +438,7 @@ struct ConversationMenuItems: View {
             Task { await model.markRead([(id, conversation.latestMessageID)]) }
         }
         .disabled(!conversation.hasUnread && conversation.mentionCount == 0)
+        FavouriteMenuItem(model: model, id: id)
         Divider()
         if let call {
             Button(text("sidebar.dm.joinCall"), systemImage: "phone.arrow.up.right") { model.joinCall(id) }
@@ -443,5 +470,18 @@ struct ConversationMenuItems: View {
             }
         }
         CopyIDButton(model: model, titleKey: "sidebar.channel.copyID", id: id)
+    }
+}
+
+/// Keeps a channel or conversation on top of its list, on this Mac.
+struct FavouriteMenuItem: View {
+    let model: AppModel
+    let id: Snowflake
+
+    var body: some View {
+        let on = model.channelList.isFavourite(id)
+        Button(LocalizedString.string(on ? "menu.favourite.remove" : "menu.favourite.add"), systemImage: on ? "star.slash" : "star") {
+            model.channelList.setFavourite(id, !on)
+        }
     }
 }

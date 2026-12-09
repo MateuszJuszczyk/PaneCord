@@ -9,6 +9,8 @@ struct ForumView: View {
     @State private var content = ""
     @State private var tags: Set<UInt64> = []
     @State private var retagging: Channel?
+    @State private var renaming: Channel?
+    @State private var deleting: Channel?
     @State private var managingTags = false
     /// Read once per channel, because the answer needs the core and a view body cannot await.
     @State private var canManageTags = false
@@ -44,8 +46,9 @@ struct ForumView: View {
                                   starter: forum.list.starterMessages[post.id], display: display)
                 }.buttonStyle(.plain).accessibilityHint("Open forum discussion")
                     .contextMenu {
-                        Button(LocalizedString.string("forum.tags.open")) { retagging = post }
-                            .disabled(forum.details == nil || forum.creating)
+                        ForumPostMenuItems(forum: forum, post: post, isPinned: forum.list.pinnedThreadIDs.contains(post.id),
+                                           onRetag: { retagging = post }, onRename: { renaming = post },
+                                           onDelete: { deleting = post })
                     }
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
@@ -84,6 +87,16 @@ struct ForumView: View {
                 await forum.setTags(post, tags: tags)
             }
         }
+        .sheet(item: $renaming) { post in
+            ForumRenameSheet(post: post) { await forum.moderate(post, .rename($0), app: app) }
+        }
+        .confirmationDialog(LocalizedString.string("forum.post.deleteConfirm"), isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                            titleVisibility: .visible) {
+            if let post = deleting {
+                Button(LocalizedString.string("forum.post.delete"), role: .destructive) { Task { await forum.moderate(post, .delete, app: app) } }
+            }
+            Button(LocalizedString.string("common.cancel"), role: .cancel) {}
+        } message: { Text(LocalizedString.string("forum.post.deleteDetail")) }
         .sheet(isPresented: $managingTags) {
             ForumTagManagementSheet(tags: forum.details?.tags ?? []) { drafts in
                 await forum.replaceTags(drafts)

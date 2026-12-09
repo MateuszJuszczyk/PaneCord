@@ -192,6 +192,8 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
                                   slowmode: Int(clamping: value.rateLimitPerUser ?? 0))
             channel.threadKind = value.kind.flatMap { ThreadChannelKind(rawValue: UInt32(clamping: $0)) }
             channel.threadArchived = value.threadMetadata?.archived
+            channel.threadLocked = value.threadMetadata?.locked
+            channel.threadOwnerID = value.ownerId
             channel.isThreadMember = value.threadMember != nil
             channel.voiceStartTime = value.voiceStartTime.map { Date(timeIntervalSince1970: TimeInterval($0)) }
             channel.voiceStatus = value.voiceStatus
@@ -286,6 +288,8 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
                               position: Int(c.position), topic: c.topic, threadKind: ThreadChannelKind(rawValue: UInt32(c.kind)),
                               threadArchived: c.threadArchived, appliedTags: c.appliedTags)
         channel.isThreadMember = c.isThreadMember
+        channel.threadLocked = c.threadLocked
+        channel.threadOwnerID = c.threadOwnerId
         channel.latestMessageID = c.lastMessageId
         channel.threadReplyCount = c.messageCount
         return channel
@@ -843,18 +847,17 @@ extension CoreDiscordClient {
                 throw MessageSearchError.invalidFilter("This channel is unavailable to your account")
             }
         }
-        func snowflake(_ day: SearchDay?, nextDay: Bool = false) throws -> UInt64? {
-            guard let day else { return nil }
-            var calendar = Calendar(identifier: .gregorian)
-            calendar.timeZone = TimeZone(identifier: "UTC")!
-            guard let date = day.start(in: calendar) else { throw MessageSearchError.invalidFilter("Invalid date") }
-            let boundary = nextDay ? calendar.date(byAdding: .day, value: 1, to: date)! : date
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let bounds = try query.dateBounds(in: calendar)
+        func snowflake(_ boundary: Date?) throws -> UInt64? {
+            guard let boundary else { return nil }
             let ms = Int64(boundary.timeIntervalSince1970 * 1000) - 1_420_070_400_000
             guard ms >= 0, ms <= Int64(UInt64.max >> 22) else { throw MessageSearchError.invalidFilter("Date is outside Discord's range") }
             return UInt64(ms) << 22
         }
         let request = Self.searchRequest(query, authorIds: try query.from.map(resolveUser), channelIds: channelIDs,
-                                         minId: try snowflake(query.after, nextDay: true), maxId: try snowflake(query.before),
+                                         minId: try snowflake(bounds.from), maxId: try snowflake(bounds.until),
                                          mention: try query.mention.map(resolveUser))
         let page = try await client.searchMessages(id: id, guild: isGuild, query: request)
         return SearchResultsPage(totalResults: Int(clamping: page.totalResults), messages: page.messages.map(Self.message), consumedCount: Int(page.consumedCount))
@@ -1248,7 +1251,8 @@ extension CoreDiscordClient {
                             members: view.members.map {
                                 ThreadMember(userID: $0.userId,
                                              joinTimestamp: $0.joinTimestamp,
-                                             flags: $0.flags)
+                                             flags: $0.flags,
+                                             name: $0.displayName)
                             })
     }
     nonisolated static func voiceParticipants(_ views: [VoiceStateView], streams: [StreamView]) -> [VoiceParticipant] {
