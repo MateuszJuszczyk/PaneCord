@@ -187,6 +187,7 @@ struct FileCard: View {
 struct StickersView: View {
     var stickers: [Sticker]
     var animatesEmoji = true
+    @State private var detail: Sticker?
     var body: some View {
         HStack(spacing: 8) {
             ForEach(stickers) { sticker in
@@ -207,6 +208,13 @@ struct StickersView: View {
                 .frame(width: MediaMetrics.sticker, height: MediaMetrics.sticker)
                 .help(sticker.pluginNote.map { "\(sticker.name) — \($0)" } ?? sticker.name)
                 .accessibilityLabel(LocalizedString.string("chat.attachment.sticker", sticker.name))
+                .contentShape(Rectangle())
+                .onTapGesture { detail = sticker }
+                .accessibilityAddTraits(.isButton)
+                .popover(isPresented: Binding(get: { detail?.id == sticker.id },
+                                              set: { if !$0, detail?.id == sticker.id { detail = nil } })) {
+                    StickerDetailsCard(sticker: sticker, animates: animatesEmoji)
+                }
             }
         }
     }
@@ -216,6 +224,8 @@ struct ReactionsRow: View {
     var reactions: [Reaction]
     var accent: Color
     var onToggle: ((Reaction) -> Void)? = nil
+    /// Adds or removes the account's super reaction on a pill. Nil hides the menu entry.
+    var onToggleBurst: ((Reaction) -> Void)? = nil
     var isPending: (Reaction) -> Bool = { _ in false }
     /// One page of the users behind a reaction, read from `after`. Nil hides the "Who
     /// reacted" entry.
@@ -223,6 +233,7 @@ struct ReactionsRow: View {
     /// The signed-in member, so the popover can mark their own row.
     var me: Snowflake? = nil
     @State private var listing: Reaction?
+    @State private var emojiDetail: CustomEmoji?
     @State private var listed: [User] = []
     @State private var hasMore = false
     @State private var loadingMore = false
@@ -238,23 +249,39 @@ struct ReactionsRow: View {
                         EmojiGlyph(emoji: reaction.emoji, size: 18)
                     }
                     if isPending(reaction) { ProgressView().controlSize(.mini).frame(width: 14, height: 14) }
+                    if reaction.burstCount > 0 {
+                        Image(systemName: "sparkles").font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(reaction.meBurst ? accent : .secondary)
+                    }
                     Text("\(reaction.count)").font(.system(size: 12, weight: .semibold)).monospacedDigit()
-                        .foregroundStyle(reaction.me ? accent : .secondary)
+                        .foregroundStyle(mine(reaction) ? accent : .secondary)
                 }
                 .padding(.horizontal, 8)
                 .frame(height: 26)
-                .background(Capsule().fill(reaction.me ? accent.opacity(0.16) : Color.primary.opacity(0.06)))
-                .overlay(Capsule().strokeBorder(reaction.me ? accent.opacity(0.7) : .clear, lineWidth: 1))
+                .background(Capsule().fill(mine(reaction) ? accent.opacity(0.16) : Color.primary.opacity(0.06)))
+                .overlay(Capsule().strokeBorder(mine(reaction) ? accent.opacity(0.7) : .clear, lineWidth: 1))
                 .help(reaction.custom.map { ":\($0.name):" } ?? reaction.emoji)
-                .accessibilityLabel(LocalizedString.string(reaction.me ? "chat.reaction.labelMine" : "chat.reaction.label",
+                .accessibilityLabel(LocalizedString.string(mine(reaction) ? "chat.reaction.labelMine" : "chat.reaction.label",
                                                            reaction.custom?.name ?? reaction.emoji, reaction.count))
                 }
                 .buttonStyle(.plain)
                 .disabled(onToggle == nil || isPending(reaction))
                 .contextMenu {
+                    if let custom = reaction.custom {
+                        Button(LocalizedString.string("chat.reaction.emojiDetails"), systemImage: "info.circle") { emojiDetail = custom }
+                    }
+                    if let onToggleBurst {
+                        Button(LocalizedString.string(reaction.meBurst ? "chat.reaction.removeSuper" : "chat.reaction.addSuper"),
+                               systemImage: "sparkles") { onToggleBurst(reaction) }
+                            .disabled(isPending(reaction))
+                    }
                     if users != nil {
                         Button(LocalizedString.string("chat.reaction.whoReacted")) { load(reaction) }
                     }
+                }
+                .popover(isPresented: Binding(get: { emojiDetail != nil && emojiDetail?.id == reaction.custom?.id },
+                                              set: { if !$0 { emojiDetail = nil } })) {
+                    if let custom = reaction.custom { EmojiDetailsCard(emoji: custom) }
                 }
                 .popover(isPresented: Binding(get: { listing?.key == reaction.key },
                                               set: { if !$0, listing?.key == reaction.key { listing = nil } })) {
@@ -266,6 +293,9 @@ struct ReactionsRow: View {
         }
         .padding(.top, 2)
     }
+
+    /// A normal or a super reaction of the account's own lights the pill.
+    private func mine(_ reaction: Reaction) -> Bool { reaction.me || reaction.meBurst }
 
     private func load(_ reaction: Reaction) {
         guard let users else { return }
@@ -382,6 +412,7 @@ struct EmbedsView: View {
 }
 
 private struct EmbedCard: View {
+    @Environment(\.openDiscordLink) private var openDiscordLink
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var gifFailed = false
     var embed: Embed
@@ -470,7 +501,7 @@ private struct EmbedCard: View {
 
     private func link(_ text: String, _ url: URL?, font: Font, color: Color) -> some View {
         Group {
-            if let url { Button { ExternalURLRouter.shared.open(url, labels: [text]) } label: { Text(text).multilineTextAlignment(.leading) }
+            if let url { Button { ExternalURLRouter.shared.open(url, labels: [text], inApp: openDiscordLink) } label: { Text(text).multilineTextAlignment(.leading) }
                 .buttonStyle(.plain).foregroundStyle(color) }
             else { Text(text).foregroundStyle(color) }
         }
@@ -504,7 +535,9 @@ private struct EmbedCard: View {
     }
 
     @ViewBuilder private var largeMedia: some View {
-        if isVideo, let thumbnail = embed.thumbnail ?? embed.image {
+        if let audio = embed.audio {
+            EmbedAudioPlayer(source: VoiceAttachmentPlayback.Source(embedAudio: audio))
+        } else if isVideo, let thumbnail = embed.thumbnail ?? embed.image {
             let natural = CGSize(width: thumbnail.width ?? 16, height: thumbnail.height ?? 9)
             let box = AspectFitLayout.fit(natural, in: MediaMetrics.embedImageMax)
             let external = embed.url.map { !MediaPipeline.allowed($0) && $0.scheme != MediaPipeline.mockScheme } ?? false

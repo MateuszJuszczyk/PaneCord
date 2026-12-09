@@ -12,7 +12,7 @@ public enum SidebarScope: Hashable, Sendable {
 @MainActor @Observable
 public final class AppModel {
     public let service: any DiscordClientService
-    @ObservationIgnored private let readStates = ReadStateStore()
+    @ObservationIgnored let readStates = ReadStateStore()
     @ObservationIgnored private weak var activeForum: ForumModel?
 
     func attachForum(_ forum: ForumModel) {
@@ -130,7 +130,7 @@ public final class AppModel {
     public private(set) var emojiFrecency: EmojiFrecency?
     /// The folder editor sheet, or nil when it is closed.
     public var folderEditor: GuildFolderEditorRequest?
-    public private(set) var privateChannels: [PrivateChannel] = []
+    public internal(set) var privateChannels: [PrivateChannel] = []
     /// Live direct-message calls, ordered by channel id.
     public private(set) var dmCalls: [DiscordCall] = []
     /// The newest emoji burst per voice channel. A burst is drawn once, so only the latest
@@ -150,7 +150,7 @@ public final class AppModel {
     public private(set) var membersByGuild: [Snowflake: [Member]] = [:]
     private var rolesByGuild: [Snowflake: [Role]] = [:]
     public private(set) var memberPresentation: MemberPresentation?
-    public private(set) var memberLoadError: String?
+    public internal(set) var memberLoadError: String?
     /// The last profile or account-settings failure, cleared by the next success.
     public private(set) var accountSettingsError: String?
     /// The account preferences the core projects, or nil before the first read.
@@ -423,8 +423,8 @@ public final class AppModel {
 
     @ObservationIgnored private var accountRefreshGeneration: UInt64 = 0
     @ObservationIgnored private var resetGeneration: UInt64 = 0
-    @ObservationIgnored private var selectionGeneration: UInt64 = 0 {
-        didSet { threadCreations = [:]; threadActions = [:]; channelReadAction = .idle; autoRead.update(nil); visibleReadTarget = nil; clearTyping() }
+    @ObservationIgnored var selectionGeneration: UInt64 = 0 {
+        didSet { threadCreations = [:]; threadActions = [:]; channelReadAction = .idle; autoRead.update(nil); visibleReadTarget = nil; manualUnreadChannels.removeAll(); clearTyping() }
     }
     @ObservationIgnored private var searchNavigationGeneration: UInt64 = 0
     @ObservationIgnored private var channelReadGeneration: UInt64 = 0
@@ -434,8 +434,8 @@ public final class AppModel {
     /// Channels where the current user may delete other members' messages.
     private var manageableByGuild: [Snowflake: Set<Snowflake>] = [:]
     private var projectedIDs: [Snowflake: Set<Snowflake>] = [:]
-    private var threads: [Snowflake: Channel] = [:]
-    @ObservationIgnored private var timelines: [Snowflake: ChannelTimeline] = [:]
+    private(set) var threads: [Snowflake: Channel] = [:]
+    @ObservationIgnored var timelines: [Snowflake: ChannelTimeline] = [:]
     @ObservationIgnored private var timelineRecency: [Snowflake] = []
     @ObservationIgnored private let persistsAppearance: Bool
     @ObservationIgnored private var lastChannelByScope: [SidebarScope: Snowflake] = [:]
@@ -464,6 +464,12 @@ public final class AppModel {
     @ObservationIgnored private var typingRevision: UInt64 = 0
 
     @ObservationIgnored private var autoReadLoadingSelection = false
+    @ObservationIgnored let invitePreviews = InvitePreviewCache()
+    /// A formatting command from the menu bar; the focused composer applies it and clears it.
+    var composerFormat: ComposerFormatRequest?
+    /// Channels the user marked unread by hand. Auto-read leaves them alone until the
+    /// selection changes, or the marker would jump straight back to the newest message.
+    @ObservationIgnored var manualUnreadChannels: Set<Snowflake> = []
     @ObservationIgnored private weak var visibleReadWindow: NSWindow?
     @ObservationIgnored private var visibleReadTarget: (channel: Snowflake, message: Snowflake)?
     @ObservationIgnored private lazy var autoRead = AutoReadScheduler { [weak self] target in
@@ -485,7 +491,7 @@ public final class AppModel {
         guard let window = visibleReadWindow, window.isVisible, !window.isMiniaturized,
               window.occlusionState.contains(.visible) else { return nil }
         guard service.supportsReadStates, !autoReadLoadingSelection, let visible = visibleReadTarget,
-              selectedChannelID == visible.channel, let timeline = timelines[visible.channel],
+              selectedChannelID == visible.channel, !manualUnreadChannels.contains(visible.channel), let timeline = timelines[visible.channel],
               timeline.isLoaded, !timeline.isLoadingOlder, !timeline.isLoadingContext, timeline.contextTarget == nil,
               let latest = selectedChannel?.latestMessageID ?? selectedPrivateChannel?.latestMessageID,
               let state = readStates.states[visible.channel],
@@ -501,7 +507,7 @@ public final class AppModel {
     private var friendsGeneration: UInt64 = 0
     public enum FriendActionStatus: Equatable { case pending, waiting, failed(String) }
     public private(set) var friendActions: [Snowflake: FriendActionStatus] = [:]
-    public private(set) var friendActionNotice: String?
+    public internal(set) var friendActionNotice: String?
     private var friendActionTokens: [Snowflake: UUID] = [:]
     private var friendActionKinds: [Snowflake: FriendAction] = [:]
     /// The relationship the service last reported per user, so the sidebar can tell a

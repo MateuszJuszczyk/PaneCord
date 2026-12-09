@@ -28,6 +28,9 @@ struct ComposerInput {
         storedOffsets = utf16.distance(from: utf16.startIndex, to: lower)..<utf16.distance(from: utf16.startIndex, to: upper)
     }
 
+    /// The selection as UTF-16 offsets, or the end of the buffer when the stored one is stale.
+    func selectedOffsets(in text: String, context: String) -> Range<Int> { selectionOffsets(in: text, context: context) }
+
     mutating func reset() { storedOffsets = nil }
 
     private func offsets(in text: String, context: String) -> Range<Int>? {

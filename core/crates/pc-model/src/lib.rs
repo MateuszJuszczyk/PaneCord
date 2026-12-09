@@ -413,6 +413,9 @@ pub struct Embed {
     pub thumbnail: Option<EmbedMedia>,
     #[serde(default, deserialize_with = "lenient::opt")]
     pub video: Option<EmbedMedia>,
+    /// The audio file an `audio` embed carries; Discord's media proxy passes it through.
+    #[serde(default, deserialize_with = "lenient::opt")]
+    pub audio: Option<EmbedMedia>,
     #[serde(default, deserialize_with = "lenient::opt")]
     pub provider: Option<EmbedProvider>,
     #[serde(default, deserialize_with = "lenient::opt")]

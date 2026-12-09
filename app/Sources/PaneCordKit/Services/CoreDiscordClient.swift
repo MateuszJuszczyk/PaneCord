@@ -11,6 +11,9 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
     public func acknowledge(channel: Snowflake, message: Snowflake) async throws {
         try await client.acknowledgeMessage(channel: channel, message: message)
     }
+    public func markUnread(channel: Snowflake, cursor: Snowflake, mentionCount: Int) async throws {
+        try await client.markUnread(channel: channel, cursor: cursor, mentionCount: UInt32(clamping: max(0, mentionCount)))
+    }
     public func acknowledgeBulk(_ states: [(channel: Snowflake, message: Snowflake)]) async throws -> Int {
         guard !states.isEmpty else { return 0 }
         let inputs = states.map { ReadStateInput(channelId: $0.channel, messageId: $0.message) }
@@ -299,6 +302,9 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
             RelationshipEntry(id: $0.userId, kind: $0.kind, nickname: $0.nickname,
                               user: $0.user.map(Self.user), ignored: $0.ignored)
         }
+    }
+    public func sendFriendRequest(username: String) async throws {
+        try await client.sendFriendRequestByUsername(username: username)
     }
     public func relationshipAction(_ action: FriendAction, user: Snowflake) async throws {
         let bridgeAction: RelationshipAction
@@ -613,6 +619,10 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
         let emoji = reaction.custom.map { "\($0.name):\($0.id)" } ?? reaction.emoji
         try await client.setReaction(channel: channel, message: message, emoji: emoji, add: add)
     }
+    public func setBurstReaction(channel: Snowflake, message: Snowflake, reaction: Reaction, add: Bool) async throws {
+        let emoji = reaction.custom.map { "\($0.name):\($0.id)" } ?? reaction.emoji
+        try await client.setBurstReaction(channel: channel, message: message, emoji: emoji, add: add)
+    }
     public func reactionUsers(channel: Snowflake, message: Snowflake, reaction: Reaction,
                               after: Snowflake?, limit: Int) async throws -> [User] {
         guard channel != 0, message != 0, (1...100).contains(limit) else {
@@ -741,7 +751,7 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
             id: value.id, channelID: value.channelId, author: author, content: value.content, timestamp: date(value.timestampMs),
             editedAt: value.editedMs.map(date), reply: reply,
             reactions: value.reactions.map { r in
-                Reaction(emoji: r.emoji.name, count: Int(r.count), me: r.me || r.meBurst,
+                Reaction(emoji: r.emoji.name, count: Int(r.count), me: r.me,
                          custom: r.emoji.id.map { CustomEmoji(id: $0, name: r.emoji.name, animated: r.emoji.animated, url: r.emoji.url.flatMap(URL.init(string:))) },
                          burstCount: Int(r.burstCount), meBurst: r.meBurst)
             },
@@ -803,7 +813,7 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
               authorURL: e.author?.url.flatMap(URL.init(string:)), authorIconURL: e.author?.iconUrl.flatMap(URL.init(string:)),
               footerText: e.footer?.text, footerIconURL: e.footer?.iconUrl.flatMap(URL.init(string:)),
               fields: e.fields.map { EmbedField(name: $0.name, value: $0.value, inline: $0.inline) },
-              thumbnail: media(e.thumbnail), image: media(e.image), video: media(e.video), images: e.images.compactMap { media($0) })
+              thumbnail: media(e.thumbnail), image: media(e.image), video: media(e.video), audio: media(e.audio), images: e.images.compactMap { media($0) })
     }
     nonisolated static func sticker(_ s: StickerView) -> Sticker {
         Sticker(id: s.id, name: s.name, format: Sticker.Format(rawValue: Int(s.format)) ?? .unknown,

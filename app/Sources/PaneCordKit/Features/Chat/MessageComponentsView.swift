@@ -3,6 +3,7 @@ import SwiftUI
 /// The action rows a message carries, drawn under its body. A link button opens its url
 /// through the app's router; every other control posts a component interaction.
 struct MessageComponentsView: View {
+    @Environment(\.openDiscordLink) private var openDiscordLink
     var components: MessageComponents
     var message: Message
     /// The guild-scoped choices a user, role, mentionable or channel select resolves from.
@@ -34,7 +35,7 @@ struct MessageComponentsView: View {
 
     @ViewBuilder private func buttonControl(_ button: MessageButton) -> some View {
         if let url = button.url {
-            Button { ExternalURLRouter.shared.open(url, labels: [button.title]) } label: { label(button) }
+            Button { ExternalURLRouter.shared.open(url, labels: [button.title], inApp: openDiscordLink) } label: { label(button) }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .disabled(button.disabled)

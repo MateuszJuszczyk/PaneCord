@@ -12,7 +12,7 @@ enum SlashCommandAutocomplete {
         let end: Int
     }
 
-    static let limit = 8
+    static let limit = 12
 
     /// The token under the caret, or nil when the composer is not typing a command. The
     /// slash must open the buffer and the caret must stay inside the first word, so a slash

@@ -1593,15 +1593,17 @@ public struct Embed: Hashable, Sendable {
     public var thumbnail: EmbedMedia?
     public var image: EmbedMedia?
     public var video: EmbedMedia?
+    /// The audio file of an `audio` embed (a direct link to an audio file).
+    public var audio: EmbedMedia?
     /// Images of embeds sharing this URL; two or more render as a grid.
     public var images: [EmbedMedia]
     public init(kind: String = "rich", url: URL? = nil, title: String? = nil, description: String? = nil, color: UInt32? = nil, timestamp: Date? = nil,
                 providerName: String? = nil, authorName: String? = nil, authorURL: URL? = nil, authorIconURL: URL? = nil, footerText: String? = nil,
-                footerIconURL: URL? = nil, fields: [EmbedField] = [], thumbnail: EmbedMedia? = nil, image: EmbedMedia? = nil, video: EmbedMedia? = nil, images: [EmbedMedia]? = nil) {
+                footerIconURL: URL? = nil, fields: [EmbedField] = [], thumbnail: EmbedMedia? = nil, image: EmbedMedia? = nil, video: EmbedMedia? = nil, audio: EmbedMedia? = nil, images: [EmbedMedia]? = nil) {
         self.kind = kind; self.url = url; self.title = title; self.description = description; self.color = color; self.timestamp = timestamp
         self.providerName = providerName; self.authorName = authorName; self.authorURL = authorURL; self.authorIconURL = authorIconURL
         self.footerText = footerText; self.footerIconURL = footerIconURL; self.fields = fields; self.thumbnail = thumbnail; self.image = image
-        self.video = video; self.images = images ?? (image.map { [$0] } ?? [])
+        self.video = video; self.audio = audio; self.images = images ?? (image.map { [$0] } ?? [])
     }
 }
 
@@ -2335,6 +2337,8 @@ public struct PermissionFlag: Identifiable, Hashable, Sendable {
     public static let banMembers = PermissionFlag(bit: 1 << 2, key: "banMembers")
     public static let manageNicknames = PermissionFlag(bit: 1 << 27, key: "manageNicknames")
     public static let moderateMembers = PermissionFlag(bit: 1 << 40, key: "moderateMembers")
+    /// Changing the account's own nickname. Not in `all`: the editor has no entry for it.
+    public static let changeNickname = PermissionFlag(bit: 1 << 26, key: "changeNickname")
     /// Grants every permission at once. It is not in `all`: Discord ignores it in a
     /// channel overwrite, so the editor never offers it.
     public static let administrator = PermissionFlag(bit: 1 << 3, key: "administrator")

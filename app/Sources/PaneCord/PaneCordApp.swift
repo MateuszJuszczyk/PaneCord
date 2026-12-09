@@ -41,6 +41,19 @@ struct PaneCordApp: App {
         // Installed plugins load at launch; the built-ins are registered on first use.
         PluginHost.shared.reload()
     }
+    /// Fixed shortcuts for the composer's formatting commands, matching Discord's own.
+    private static func formatShortcut(_ style: ComposerFormatStyle) -> KeyboardShortcut? {
+        switch style {
+        case .bold: KeyboardShortcut("b", modifiers: .command)
+        case .italic: KeyboardShortcut("i", modifiers: .command)
+        case .underline: KeyboardShortcut("u", modifiers: .command)
+        case .strikethrough: KeyboardShortcut("x", modifiers: [.command, .shift])
+        case .code: KeyboardShortcut("e", modifiers: .command)
+        case .codeBlock: KeyboardShortcut("e", modifiers: [.command, .shift])
+        case .spoiler, .quote: nil
+        }
+    }
+
     var body: some Scene {
         let menuShortcuts = shortcuts.menuShortcuts
         WindowGroup("PaneCord") {
@@ -94,6 +107,13 @@ struct PaneCordApp: App {
             CommandMenu(LocalizedString.string("app.menu.account")) {
                 Button(LocalizedString.string("app.menu.signOut")) { session.signOut() }
                     .disabled(session.model == nil || mockModel != nil)
+            }
+            CommandMenu(LocalizedString.string("app.menu.format")) {
+                ForEach(ComposerFormatStyle.allCases) { style in
+                    Button(LocalizedString.string(style.titleKey), systemImage: style.symbol) { activeModel?.requestComposerFormat(style) }
+                        .keyboardShortcut(Self.formatShortcut(style))
+                        .disabled(activeModel?.selectedChannelID == nil)
+                }
             }
             SidebarCommands()
             CommandGroup(after: .sidebar) {

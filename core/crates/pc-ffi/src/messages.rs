@@ -88,6 +88,8 @@ pub struct EmbedView {
     pub thumbnail: Option<EmbedMediaView>,
     pub image: Option<EmbedMediaView>,
     pub video: Option<EmbedMediaView>,
+    /// The audio file of an `audio` embed.
+    pub audio: Option<EmbedMediaView>,
     /// All images of embeds sharing this embed's URL (≥ 2 means "show a grid").
     pub images: Vec<EmbedMediaView>,
 }
@@ -880,6 +882,7 @@ fn project_embeds(source: &[Embed]) -> Vec<EmbedView> {
             images: image.iter().cloned().collect(),
             image,
             video: e.video.as_ref().and_then(media),
+            audio: e.audio.as_ref().and_then(media),
         });
     }
     out
@@ -1128,6 +1131,28 @@ mod tests {
             )
         );
         assert!(v.reply.is_none() && v.forward.is_none());
+    }
+    #[test]
+    fn audio_embed_projects_its_media() {
+        let (navigation, account) = projector();
+        let p = Projector {
+            navigation: &navigation,
+            account: &account,
+        };
+        let mut m = fixture(include_str!(
+            "../../pc-model/tests/fixtures/youtube_embed.json"
+        ));
+        m.embeds[0].audio = Some(EmbedMedia {
+            url: "https://example.com/a.mp3".into(),
+            proxy_url: Some("https://media.discordapp.net/a.mp3".into()),
+            ..Default::default()
+        });
+        let view = p.project(&m);
+        let audio = view.embeds[0].audio.as_ref().unwrap();
+        assert_eq!(
+            audio.proxy_url.as_deref(),
+            Some("https://media.discordapp.net/a.mp3")
+        );
     }
     #[test]
     fn embeds_gifv_youtube_and_suppression() {

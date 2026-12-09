@@ -138,7 +138,7 @@ private struct SidebarMoreMenu: View {
                 .disabled(!model.canMarkScopeRead || !model.privateChannels.contains { $0.hasUnread })
                 scopeReadFeedback
                 Divider()
-                Button(LocalizedString.string("sidebar.title.newGroupDM"), systemImage: "person.2.badge.plus") { sheet = .group }
+                Button(LocalizedString.string("sidebar.title.newMessage"), systemImage: "square.and.pencil") { sheet = .group }
             case .guild(let id):
                 if let online = onlineCount(id) {
                     Text(LocalizedString.string("sidebar.title.onlineCount", online))

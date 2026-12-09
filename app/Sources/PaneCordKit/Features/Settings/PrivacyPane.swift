@@ -24,6 +24,18 @@ enum RestrictedGuilds {
 }
 
 /// Privacy, direct-message and advanced account preferences for the signed-in user.
+/// Local (not account) switch: strip tracking parameters from links the account sends.
+private struct LinkCleaningSection: View {
+    @AppStorage(LinkCleaner.defaultsKey) private var cleansLinks = true
+    var body: some View {
+        Section(LocalizedString.string("settings.privacy.linksSection")) {
+            Toggle(LocalizedString.string("settings.privacy.cleanLinks"), isOn: $cleansLinks)
+            Text(LocalizedString.string("settings.privacy.cleanLinksNote"))
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
 struct PrivacyPane: View {
     @Environment(AppModel.self) private var model
     /// 0 disabled, 1 members without roles, 2 all members.
@@ -54,6 +66,7 @@ struct PrivacyPane: View {
 
     var body: some View {
         Form {
+            LinkCleaningSection()
             Section(LocalizedString.string("settings.privacy.section")) {
                 Picker(LocalizedString.string("settings.privacy.explicitFilter"), selection: $explicitFilter) {
                     Text(LocalizedString.string("settings.privacy.explicitFilterDisabled")).tag(UInt8(0))

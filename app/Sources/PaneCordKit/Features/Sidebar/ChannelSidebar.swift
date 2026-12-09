@@ -226,6 +226,7 @@ private struct ChannelRow: View {
 struct DirectMessageList: View {
     @Environment(AppModel.self) private var model
     @State private var requestsExpanded = false
+    @State private var composing = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -238,6 +239,12 @@ struct DirectMessageList: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(model.showingFriends ? .isSelected : [])
+                    Button { composing = true } label: {
+                        Label(LocalizedString.string("sidebar.title.newMessage"), systemImage: "square.and.pencil")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .modifier(SidebarRowChrome(selected: false, height: LayoutMetrics.sidebarRow))
+                    }
+                    .buttonStyle(.plain)
                     ForEach(model.acceptedPrivateChannels) { dm in
                         let selected = model.selectedChannelID == dm.id
                         let call = model.dmCall(channel: dm.id)
@@ -288,6 +295,7 @@ struct DirectMessageList: View {
                 .padding(.horizontal, 8)
             }
         }
+        .sheet(isPresented: $composing) { NewGroupDMView() }
     }
 
     /// What the row says instead of a status line while a call is live. An unavailable call

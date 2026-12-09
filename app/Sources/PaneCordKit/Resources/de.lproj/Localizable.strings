@@ -555,7 +555,7 @@
 "sidebar.title.markScopeReadAccepted" = "Anfrage gesendet. Der Lesestatus braucht eventuell einen Moment.";
 "sidebar.title.markScopeReadFailed" = "Es konnte nicht alles als gelesen markiert werden. Versuche es erneut.";
 "sidebar.title.markAllRead" = "Alle als gelesen markieren";
-"sidebar.title.newGroupDM" = "Neue Gruppen-DM…";
+"sidebar.title.newMessage" = "Neue Nachricht…";
 "sidebar.title.onlineCount" = "%lld online";
 "sidebar.title.markScopeRead" = "Als gelesen markieren";
 "sidebar.title.createChannel" = "Kanal erstellen…";
@@ -1481,7 +1481,7 @@
 
 /* Friends list */
 "friends.title" = "Freunde";
-"friends.userIDField" = "Benutzer-ID";
+"friends.userIDField" = "Benutzername oder Benutzer-ID";
 "friends.add" = "Freund hinzufügen";
 "friends.filterLabel" = "Beziehungsfilter";
 "friends.filter.friends" = "Freunde";
@@ -2322,3 +2322,107 @@
 "plugins.fakeProfileThemes.nitroFirst" = "Wenn ein Profil beides hat";
 "plugins.fakeProfileThemes.nitroColors" = "Nitro-Farben verwenden";
 "plugins.fakeProfileThemes.fakeColors" = "Versteckte Farben verwenden";
+/* chat content gaps */
+"chat.row.markUnread" = "Als ungelesen markieren";
+"chat.composer.markSpoiler" = "Als Spoiler markieren";
+"chat.row.superReact" = "Super-Reaktion";
+"chat.row.superReactHelp" = "Stattdessen eine Super-Reaktion senden (erfordert Nitro)";
+"chat.reaction.addSuper" = "Super-Reaktion hinzufügen";
+"chat.reaction.removeSuper" = "Super-Reaktion entfernen";
+"friends.requestSent" = "Freundschaftsanfrage an %@ gesendet.";
+"friends.requestFailed" = "Freundschaftsanfrage an %@ konnte nicht gesendet werden.";
+"slash.local.gif" = "Animierte GIFs suchen";
+"slash.local.me" = "Text hervorgehoben anzeigen";
+"slash.local.msg" = "Nutzer eine Nachricht senden";
+"slash.local.nick" = "Deinen Spitznamen auf diesem Server ändern";
+"slash.local.shrug" = "Ein Achselzucken an die Nachricht anhängen";
+"slash.local.spoiler" = "Text als Spoiler verbergen";
+"slash.local.sticker" = "Sticker suchen";
+"slash.local.tableflip" = "Einen Tischwurf an die Nachricht anhängen";
+"slash.local.unflip" = "Den Tisch wieder aufstellen";
+"slash.local.needsText" = "Füge nach dem Befehl einen Text hinzu.";
+"slash.local.needsRecipient" = "Wähle einen Empfänger: /msg @Nutzer Nachricht";
+"slash.local.tooLong" = "Das Ergebnis ist länger als eine Nachricht sein darf.";
+"slash.local.searchTooLong" = "Verwende höchstens 64 Zeichen für die Suche.";
+"slash.local.unknownUser" = "Kein Freund, Mitglied oder Gespräch passt zu „%@“.";
+"slash.local.cantMessage" = "%@ konnte keine Nachricht gesendet werden.";
+"slash.local.cantNick" = "Du kannst deinen Spitznamen hier nicht ändern.";
+"slash.local.nickTooLong" = "Ein Spitzname darf höchstens 32 Zeichen lang sein.";
+"composer.format.bold" = "Fett";
+"composer.format.italic" = "Kursiv";
+"composer.format.underline" = "Unterstrichen";
+"composer.format.strikethrough" = "Durchgestrichen";
+"composer.format.code" = "Inline-Code";
+"composer.format.codeBlock" = "Codeblock";
+"composer.format.spoiler" = "Spoiler";
+"composer.format.quote" = "Zitat";
+"composer.format.menu" = "Format";
+"composer.insert.menu" = "Einfügen";
+"composer.insert.timestamp" = "Zeitstempel…";
+"app.menu.format" = "Format";
+"timestamp.title" = "Zeitstempel einfügen";
+"timestamp.dateLabel" = "Datum und Uhrzeit";
+"timestamp.insert" = "Einfügen";
+"timestamp.style.shortTime" = "Uhrzeit kurz";
+"timestamp.style.longTime" = "Uhrzeit lang";
+"timestamp.style.shortDate" = "Datum kurz";
+"timestamp.style.longDate" = "Datum lang";
+"timestamp.style.shortDateTime" = "Datum und Uhrzeit";
+"timestamp.style.longDateTime" = "Datum mit Wochentag";
+"timestamp.style.relative" = "Relativ";
+"invite.card.header" = "Du wurdest zu einem Server eingeladen";
+"invite.card.invalid" = "Einladung ungültig oder abgelaufen";
+"invite.card.unknownServer" = "Unbekannter Server";
+"invite.card.online" = "%@ online";
+"invite.card.members" = "%@ Mitglieder";
+"invite.card.join" = "Beitreten";
+"invite.card.joining" = "Beitritt…";
+"invite.card.joined" = "Beigetreten";
+"invite.card.joinFailed" = "Beitritt fehlgeschlagen. Die Einladung ist eventuell abgelaufen.";
+"thread.card.messages" = "%@ Nachrichten";
+"thread.card.messageOne" = "1 Nachricht";
+"thread.card.label" = "Thread: %@";
+"thread.card.hint" = "Öffnet den Thread";
+
+/* audio embeds */
+"chat.embed.audio.play" = "Audio abspielen";
+"chat.embed.audio.pause" = "Audio pausieren";
+"chat.embed.audio.seek" = "Position im Audio";
+"chat.embed.audio.failed" = "Wiedergabe fehlgeschlagen";
+"chat.embed.audio.unavailable" = "Audio ist nicht verfügbar";
+
+/* emoji and sticker details */
+"chat.row.emojiDetails" = "Emoji-Details";
+"chat.reaction.emojiDetails" = "Emoji-Details";
+"emoji.details.animated" = "Animiertes Emoji";
+"emoji.details.static" = "Emoji";
+"emoji.details.unavailable" = "Derzeit nicht verfügbar";
+"emoji.details.copyMarkup" = "Emoji-Code kopieren";
+"emoji.details.copyID" = "ID kopieren";
+"emoji.details.copyLink" = "Bildlink kopieren";
+"sticker.details.format.png" = "PNG-Sticker";
+"sticker.details.format.apng" = "Animierter Sticker (APNG)";
+"sticker.details.format.lottie" = "Animierter Sticker (Lottie)";
+"sticker.details.format.gif" = "Animierter Sticker (GIF)";
+"sticker.details.format.unknown" = "Sticker";
+
+/* new message picker */
+"sidebar.newMessage.title" = "Neue Nachricht";
+"sidebar.newMessage.hintNone" = "Wähle eine Person oder mehrere für eine Gruppe";
+"sidebar.newMessage.hintDirect" = "Dieser Person schreiben";
+"sidebar.newMessage.hintGroup" = "%d Personen ausgewählt";
+"sidebar.newMessage.hintTooMany" = "Eine Gruppe hat höchstens %d Personen";
+"sidebar.newMessage.message" = "Nachricht";
+"sidebar.newMessage.createGroup" = "Gruppe erstellen";
+"sidebar.newMessage.creating" = "Wird geöffnet …";
+"sidebar.newMessage.failed" = "Die Unterhaltung konnte nicht geöffnet werden. Versuche es erneut.";
+
+/* silent send */
+"composer.silent.menu" = "Stumm senden";
+"composer.silent.notice" = "Stumm: Diese Nachricht löst keine Benachrichtigung aus";
+"composer.silent.remove" = "Entfernen";
+
+/* clean outgoing links */
+"settings.privacy.linksSection" = "Gesendete Links";
+"settings.privacy.cleanLinks" = "Tracking aus gesendeten Links entfernen";
+"settings.privacy.cleanLinksNote" = "Entfernt Parameter wie utm_*, fbclid und Teilen-IDs aus Links in neuen Nachrichten. Der Rest des Links bleibt unverändert.";

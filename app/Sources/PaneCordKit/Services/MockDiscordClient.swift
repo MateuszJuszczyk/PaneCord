@@ -564,6 +564,10 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         return world.requestUsers.contains(user) ? 3 : 1
     }
 
+    public func sendFriendRequest(username: String) async throws {
+        try await delay()
+        guard !username.isEmpty else { throw DiscordServiceError.unknownChannel }
+    }
     public func relationshipAction(_ action: FriendAction, user: Snowflake) async throws {
         try await delay()
         guard user != 0, user != world.me.id else { throw DiscordServiceError.unknownChannel }
@@ -996,6 +1000,21 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
             if reactions[i].count <= 0 { reactions.remove(at: i) }
         } else if add {
             var added = reaction; added.count = 1; added.me = true; reactions.append(added)
+        }
+        all[index].reactions = reactions; messageCache[channel] = all
+    }
+    public func setBurstReaction(channel: Snowflake, message: Snowflake, reaction: Reaction, add: Bool) async throws {
+        try await delay()
+        var all = try history(channel)
+        guard let index = all.firstIndex(where: { $0.id == message }) else { throw DiscordServiceError.unknownChannel }
+        var reactions = all[index].reactions
+        if let i = reactions.firstIndex(where: { $0.key == reaction.key }) {
+            if reactions[i].meBurst != add {
+                reactions[i].count += add ? 1 : -1; reactions[i].burstCount += add ? 1 : -1; reactions[i].meBurst = add
+            }
+            if reactions[i].count <= 0 { reactions.remove(at: i) }
+        } else if add {
+            var added = reaction; added.count = 1; added.burstCount = 1; added.meBurst = true; reactions.append(added)
         }
         all[index].reactions = reactions; messageCache[channel] = all
     }

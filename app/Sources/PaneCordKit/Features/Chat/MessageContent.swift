@@ -31,11 +31,21 @@ private struct SpoilerContextKey: EnvironmentKey {
     static var defaultValue: SpoilerContext? { nil }
 }
 
+private struct OpenDiscordLinkKey: EnvironmentKey {
+    static var defaultValue: (@MainActor (DeepLink) -> Void)? { nil }
+}
+
 private struct OpenMentionProfileKey: EnvironmentKey {
     static var defaultValue: (@MainActor (Snowflake) -> Void)? { nil }
 }
 
 extension EnvironmentValues {
+    /// Follows a Discord link inside the app. Nil sends every link to the external router.
+    var openDiscordLink: (@MainActor (DeepLink) -> Void)? {
+        get { self[OpenDiscordLinkKey.self] }
+        set { self[OpenDiscordLinkKey.self] = newValue }
+    }
+
     var openMentionProfile: (@MainActor (Snowflake) -> Void)? {
         get { self[OpenMentionProfileKey.self] }
         set { self[OpenMentionProfileKey.self] = newValue }
@@ -857,6 +867,7 @@ final class EmojiStore {
 /// `RichText` as one SwiftUI `Text`, with custom emoji inline as images.
 struct RichTextView: View {
     @Environment(\.openMentionProfile) private var openMentionProfile
+    @Environment(\.openDiscordLink) private var openDiscordLink
     @Environment(\.spoilerContext) private var spoilerContext
     @State private var localRevealed: Set<Int> = []
 
@@ -897,7 +908,7 @@ struct RichTextView: View {
                     openMentionProfile?(id)
                     return .handled
                 }
-                ExternalURLRouter.shared.open(url, labels: text.linkLabels[url] ?? [])
+                ExternalURLRouter.shared.open(url, labels: text.linkLabels[url] ?? [], inApp: openDiscordLink)
                 return .handled
             })
             .onChange(of: self.text) { localRevealed = [] }
@@ -974,7 +985,7 @@ struct CodeBlock: View {
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 12).padding(.top, 8)
             }
-            Text(code)
+            Text(SyntaxHighlighter.attributed(code, language: language))
                 .font(.system(size: 12.5, design: .monospaced))
                 .lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true)

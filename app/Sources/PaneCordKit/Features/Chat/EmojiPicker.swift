@@ -209,8 +209,11 @@ struct EmojiPickerView: View {
 
     init(guild: Snowflake?, onEmoji: @escaping (CustomEmoji) -> Void,
          onSticker: ((Sticker) -> Void)? = nil, onUnicodeEmoji: @escaping (String) -> Void,
-         onConvertLinks: (() -> Void)? = nil, canConvertLinks: Bool = true) {
+         onConvertLinks: (() -> Void)? = nil, canConvertLinks: Bool = true,
+         initialQuery: String = "", startsOnStickers: Bool = false) {
         self.guild = guild
+        _query = State(initialValue: initialQuery)
+        if startsOnStickers && onSticker != nil { _tab = State(initialValue: .stickers) }
         self.onEmoji = onEmoji
         self.onSticker = onSticker
         self.onUnicodeEmoji = onUnicodeEmoji

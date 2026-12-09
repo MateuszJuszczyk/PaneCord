@@ -555,7 +555,7 @@
 "sidebar.title.markScopeReadAccepted" = "Request sent. Read status may take a moment to update.";
 "sidebar.title.markScopeReadFailed" = "Couldn’t mark everything as read. Try again.";
 "sidebar.title.markAllRead" = "Mark All as Read";
-"sidebar.title.newGroupDM" = "New Group DM…";
+"sidebar.title.newMessage" = "New Message…";
 "sidebar.title.onlineCount" = "%lld online";
 "sidebar.title.markScopeRead" = "Mark as Read";
 "sidebar.title.createChannel" = "Create Channel…";
@@ -1481,7 +1481,7 @@
 
 /* Friends list */
 "friends.title" = "Friends";
-"friends.userIDField" = "User ID";
+"friends.userIDField" = "Username or user ID";
 "friends.add" = "Add Friend";
 "friends.filterLabel" = "Relationship filter";
 "friends.filter.friends" = "Friends";
@@ -2322,3 +2322,107 @@
 "plugins.fakeProfileThemes.nitroFirst" = "When a profile has both";
 "plugins.fakeProfileThemes.nitroColors" = "Use Nitro colors";
 "plugins.fakeProfileThemes.fakeColors" = "Use hidden colors";
+/* chat content gaps */
+"chat.row.markUnread" = "Mark as Unread";
+"chat.composer.markSpoiler" = "Mark as spoiler";
+"chat.row.superReact" = "Super Reaction";
+"chat.row.superReactHelp" = "Send a super reaction instead (needs Nitro)";
+"chat.reaction.addSuper" = "Add Super Reaction";
+"chat.reaction.removeSuper" = "Remove Super Reaction";
+"friends.requestSent" = "Friend request sent to %@.";
+"friends.requestFailed" = "Couldn't send a friend request to %@.";
+"slash.local.gif" = "Search animated GIFs";
+"slash.local.me" = "Display text with emphasis";
+"slash.local.msg" = "Message a user";
+"slash.local.nick" = "Change your nickname in this server";
+"slash.local.shrug" = "Append a shrug to your message";
+"slash.local.spoiler" = "Wrap text in a spoiler";
+"slash.local.sticker" = "Search stickers";
+"slash.local.tableflip" = "Append a table flip to your message";
+"slash.local.unflip" = "Put the table back";
+"slash.local.needsText" = "Add some text after the command.";
+"slash.local.needsRecipient" = "Choose a recipient: /msg @user message";
+"slash.local.tooLong" = "The result is longer than a message can be.";
+"slash.local.searchTooLong" = "Use up to 64 characters in a search.";
+"slash.local.unknownUser" = "No friend, member or conversation matches “%@”.";
+"slash.local.cantMessage" = "Couldn't message %@.";
+"slash.local.cantNick" = "You can't change your nickname here.";
+"slash.local.nickTooLong" = "A nickname can be at most 32 characters.";
+"composer.format.bold" = "Bold";
+"composer.format.italic" = "Italic";
+"composer.format.underline" = "Underline";
+"composer.format.strikethrough" = "Strikethrough";
+"composer.format.code" = "Inline Code";
+"composer.format.codeBlock" = "Code Block";
+"composer.format.spoiler" = "Spoiler";
+"composer.format.quote" = "Quote";
+"composer.format.menu" = "Format";
+"composer.insert.menu" = "Insert";
+"composer.insert.timestamp" = "Timestamp…";
+"app.menu.format" = "Format";
+"timestamp.title" = "Insert Timestamp";
+"timestamp.dateLabel" = "Date and time";
+"timestamp.insert" = "Insert";
+"timestamp.style.shortTime" = "Short time";
+"timestamp.style.longTime" = "Long time";
+"timestamp.style.shortDate" = "Short date";
+"timestamp.style.longDate" = "Long date";
+"timestamp.style.shortDateTime" = "Short date and time";
+"timestamp.style.longDateTime" = "Long date and time";
+"timestamp.style.relative" = "Relative";
+"invite.card.header" = "You've been invited to join a server";
+"invite.card.invalid" = "Invite invalid or expired";
+"invite.card.unknownServer" = "Unknown server";
+"invite.card.online" = "%@ Online";
+"invite.card.members" = "%@ Members";
+"invite.card.join" = "Join";
+"invite.card.joining" = "Joining…";
+"invite.card.joined" = "Joined";
+"invite.card.joinFailed" = "Couldn't join. The invite may have expired.";
+"thread.card.messages" = "%@ messages";
+"thread.card.messageOne" = "1 message";
+"thread.card.label" = "Thread: %@";
+"thread.card.hint" = "Opens the thread";
+
+/* audio embeds */
+"chat.embed.audio.play" = "Play Audio";
+"chat.embed.audio.pause" = "Pause Audio";
+"chat.embed.audio.seek" = "Audio Position";
+"chat.embed.audio.failed" = "Playback failed";
+"chat.embed.audio.unavailable" = "Audio is unavailable";
+
+/* emoji and sticker details */
+"chat.row.emojiDetails" = "Emoji Details";
+"chat.reaction.emojiDetails" = "Emoji Details";
+"emoji.details.animated" = "Animated emoji";
+"emoji.details.static" = "Emoji";
+"emoji.details.unavailable" = "Currently unavailable";
+"emoji.details.copyMarkup" = "Copy Emoji Code";
+"emoji.details.copyID" = "Copy ID";
+"emoji.details.copyLink" = "Copy Image Link";
+"sticker.details.format.png" = "PNG sticker";
+"sticker.details.format.apng" = "Animated sticker (APNG)";
+"sticker.details.format.lottie" = "Animated sticker (Lottie)";
+"sticker.details.format.gif" = "Animated sticker (GIF)";
+"sticker.details.format.unknown" = "Sticker";
+
+/* new message picker */
+"sidebar.newMessage.title" = "New Message";
+"sidebar.newMessage.hintNone" = "Pick a person, or several for a group";
+"sidebar.newMessage.hintDirect" = "Message this person";
+"sidebar.newMessage.hintGroup" = "%d people selected";
+"sidebar.newMessage.hintTooMany" = "A group holds at most %d people";
+"sidebar.newMessage.message" = "Message";
+"sidebar.newMessage.createGroup" = "Create Group";
+"sidebar.newMessage.creating" = "Opening…";
+"sidebar.newMessage.failed" = "Could not open the conversation. Try again.";
+
+/* silent send */
+"composer.silent.menu" = "Send Silently";
+"composer.silent.notice" = "Silent: this message sends no notification";
+"composer.silent.remove" = "Remove";
+
+/* clean outgoing links */
+"settings.privacy.linksSection" = "Links You Send";
+"settings.privacy.cleanLinks" = "Remove tracking from links I send";
+"settings.privacy.cleanLinksNote" = "Strips parameters such as utm_*, fbclid and share ids from links in new messages. Everything else in the link stays as it is.";

@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 struct StagedAttachmentView: View {
     var file: StagedAttachment
     var remove: () -> Void
+    var setSpoiler: ((Bool) -> Void)?
     @State private var thumbnail: CGImage?
 
     private var type: UTType? {
@@ -24,6 +25,7 @@ struct StagedAttachmentView: View {
             Group {
                 if let thumbnail {
                     Image(decorative: thumbnail, scale: 2).resizable().scaledToFill()
+                        .blur(radius: file.isSpoiler ? 6 : 0)
                 } else {
                     Image(systemName: symbol).foregroundStyle(.secondary)
                 }
@@ -38,6 +40,16 @@ struct StagedAttachmentView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
+            if let setSpoiler {
+                Button { setSpoiler(!file.isSpoiler) } label: {
+                    Image(systemName: file.isSpoiler ? "eye.slash.fill" : "eye.slash")
+                        .foregroundStyle(file.isSpoiler ? Color.accentColor : Color.secondary)
+                }
+                .buttonStyle(.borderless)
+                .help(LocalizedString.string("chat.composer.markSpoiler"))
+                .accessibilityLabel(LocalizedString.string("chat.composer.markSpoiler"))
+                .accessibilityAddTraits(file.isSpoiler ? .isSelected : [])
+            }
             Button(action: remove) { Image(systemName: "xmark.circle") }
                 .buttonStyle(.borderless)
                 .accessibilityLabel(LocalizedString.string("chat.composer.removeAttachment", file.filename))

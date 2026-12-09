@@ -8,6 +8,26 @@ final class VoiceAttachmentPlayback {
         let url: URL
         let mimeType: String
 
+        /// An audio file an embed carries (a direct audio link). Only Discord-hosted URLs play.
+        init?(embedAudio media: EmbedMedia) {
+            guard let url = [media.proxyURL, media.url].compactMap({ $0 }).first(where: {
+                $0.scheme != MediaPipeline.mockScheme && MediaPipeline.allowed($0)
+            }) else { return nil }
+            self.url = url
+            self.mimeType = Self.audioMimeType(for: url)
+        }
+
+        private static func audioMimeType(for url: URL) -> String {
+            switch url.pathExtension.lowercased() {
+            case "mp3": "audio/mpeg"
+            case "wav": "audio/wav"
+            case "flac": "audio/flac"
+            case "m4a", "aac": "audio/mp4"
+            case "opus": "audio/opus"
+            default: "audio/ogg"
+            }
+        }
+
         init?(attachment: Attachment) {
             guard let url = [attachment.url, attachment.proxyURL].compactMap({ $0 }).first(where: {
                 $0.scheme != MediaPipeline.mockScheme && MediaPipeline.allowed($0)

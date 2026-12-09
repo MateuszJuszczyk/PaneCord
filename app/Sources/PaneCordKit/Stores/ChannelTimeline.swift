@@ -538,15 +538,18 @@ public final class ChannelTimeline {
     private var pendingReactions: Set<String> = []
     public var hasPendingReactions: Bool { !pendingReactions.isEmpty }
     public func isReactionPending(message: Snowflake, reaction: Reaction) -> Bool {
-        pendingReactions.contains("\(message):\(reaction.key)")
+        pendingReactions.contains("\(message):\(reaction.key)") || pendingReactions.contains("\(message):\(reaction.key):burst")
     }
-    /// Wait for the gateway or refreshed history to supply authoritative counts.
+    /// Toggles the account's reaction, then waits for the gateway or refreshed history to
+    /// supply authoritative counts. With `burst` it toggles the super reaction instead, which
+    /// Discord tracks separately from the normal one with the same emoji.
     @discardableResult
-    public func toggleReaction(message id: Snowflake, reaction: Reaction) async -> Bool {
-        let key = "\(id):\(reaction.key)"
+    public func toggleReaction(message id: Snowflake, reaction: Reaction, burst: Bool = false) async -> Bool {
+        let key = "\(id):\(reaction.key)" + (burst ? ":burst" : "")
+        let mine: (Reaction?) -> Bool = { burst ? ($0?.meBurst ?? false) : ($0?.me ?? false) }
         guard !isRetired, pendingReactions.count < 100, !pendingReactions.contains(key),
               let message = messages.first(where: { $0.id == id && $0.delivery == .sent }) else { return false }
-        let add = !(message.reactions.first(where: { $0.key == reaction.key })?.me ?? false)
+        let add = !mine(message.reactions.first(where: { $0.key == reaction.key }))
         pendingReactions.insert(key)
         let ticket = generation
         let startingRevision = revision
@@ -554,7 +557,11 @@ public final class ChannelTimeline {
         defer { pendingReactions.remove(key); endSnapshot() }
         lastError = nil
         do {
-            try await service.setReaction(channel: channelID, message: id, reaction: reaction, add: add)
+            if burst {
+                try await service.setBurstReaction(channel: channelID, message: id, reaction: reaction, add: add)
+            } else {
+                try await service.setReaction(channel: channelID, message: id, reaction: reaction, add: add)
+            }
             // Only adding is a use; removing a reaction says nothing about preference.
             if add, let key = reaction.frecencyKey { emojiUsed?(key, true) }
             guard generation == ticket, !Task.isCancelled, !isRetired else { return true }
@@ -569,7 +576,7 @@ public final class ChannelTimeline {
             return true
         } catch {
             if revision != startingRevision, let current = messages.first(where: { $0.id == id }),
-               (current.reactions.first(where: { $0.key == reaction.key })?.me ?? false) == add { return true }
+               mine(current.reactions.first(where: { $0.key == reaction.key })) == add { return true }
             if generation == ticket && !isRetired && !Task.isCancelled { lastError = ServiceErrorMessage.text(error) }
             return false
         }
