@@ -268,8 +268,8 @@ final class VideoSendPath {
 /// The decoder the receive path drives. `VideoDecoder` is the real one.
 protocol VideoFrameDecoding: AnyObject, Sendable {
     var isRunning: Bool { get }
-    /// Decodes one encoded frame. Returns nil when the frame cannot be decoded.
-    func decode(_ data: Data, at timestamp: CMTime) -> CVPixelBuffer?
+    /// Decodes one encoded frame in `codec`. Returns nil when the frame cannot be decoded.
+    func decode(_ data: Data, at timestamp: CMTime, codec: VideoCodec) -> CVPixelBuffer?
     func stop()
 }
 extension VideoDecoder: VideoFrameDecoding {}
@@ -1030,7 +1030,7 @@ extension VideoDecoder: VideoFrameDecoding {}
             let decoder = screenDecoder ?? makeDecoder()
             screenDecoder = decoder
             let time = CMTime(value: CMTimeValue(frame.timestamp), timescale: 90_000)
-            if let picture = decoder.decode(frame.data, at: time) {
+            if let picture = decoder.decode(frame.data, at: time, codec: frame.codec) {
                 screenTile = VideoTileFrame(user: user, buffer: picture)
             }
         }
@@ -1071,7 +1071,7 @@ extension VideoDecoder: VideoFrameDecoding {}
             let decoder = videoDecoders[frame.userId] ?? makeDecoder()
             videoDecoders[frame.userId] = decoder
             let timestamp = CMTime(value: CMTimeValue(frame.timestamp), timescale: 90_000)
-            guard let buffer = decoder.decode(frame.data, at: timestamp) else {
+            guard let buffer = decoder.decode(frame.data, at: timestamp, codec: frame.codec) else {
                 videoDecodeFailures += 1
                 reportVideoFailure(LocalizedString.string("voice.video.decodeFailed"))
                 continue

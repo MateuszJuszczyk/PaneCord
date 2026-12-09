@@ -63,14 +63,16 @@ pub struct VoiceUserPcmFrame {
     pub user_id: u64,
     pub samples: Vec<i16>,
 }
-/// One encoded video frame received from a remote speaker. The bytes are the
-/// encoded H.264 NAL unit; no decoder is attached.
+/// One encoded video frame received from a remote speaker, in Annex-B form.
+/// `codec` is the signalling name (`H264` or `H265`) of the stream it came
+/// from; no decoder is attached.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct VoiceVideoFrame {
     pub generation: u64,
     pub user_id: u64,
     /// The RTP timestamp every packet of the frame carried.
     pub timestamp: u32,
+    pub codec: String,
     pub data: Vec<u8>,
 }
 
@@ -99,6 +101,10 @@ struct State {
     deafened: bool,
     /// The legacy stream flag from set_self_stream, carried beside Go Live state.
     streaming: bool,
+    /// Whether the app can hardware-decode HEVC, reported by Swift before a
+    /// call joins. A device capability, so it survives call teardown; it only
+    /// takes effect on legs connected after it is set.
+    hevc_receive: bool,
     camera_announced: Option<bool>,
     screen: screen::ScreenSessions,
     error: Option<String>,
@@ -357,6 +363,7 @@ impl VoiceCoordinator {
             task.abort();
         }
         let generation = s.generation;
+        let hevc_receive = s.hevc_receive;
         let coordinator = Arc::downgrade(self);
         s.task = Some(rt().spawn(async move {
             let result = tokio::time::timeout(
@@ -369,6 +376,7 @@ impl VoiceCoordinator {
                     session,
                     endpoint,
                     token,
+                    hevc_receive,
                 }),
             )
             .await;
@@ -608,6 +616,12 @@ impl PaneClient {
         }
         Ok(())
     }
+    /// Record whether this Mac can hardware-decode HEVC (Swift asks
+    /// VideoToolbox). Legs connected afterwards offer receive-only H.265 in
+    /// SelectProtocol; the current leg, if any, is unaffected.
+    pub fn set_voice_hevc_receive(&self, enabled: bool) {
+        self.voice.state.lock().unwrap().hevc_receive = enabled;
+    }
     pub fn set_voice_controls(&self, muted: bool, deafened: bool) -> Result<(), CoreError> {
         let lifecycle = self.lifecycle.lock().unwrap();
         let session = lifecycle
@@ -745,6 +759,7 @@ impl PaneClient {
                 generation,
                 user_id: frame.user,
                 timestamp: frame.timestamp,
+                codec: frame.codec.name().to_owned(),
                 data: frame.data,
             })
             .collect()
@@ -964,6 +979,7 @@ impl PaneClient {
                     generation,
                     user_id: frame.user,
                     timestamp: frame.timestamp,
+                    codec: frame.codec.name().to_owned(),
                     data: frame.data,
                 })
                 .collect();
@@ -971,19 +987,27 @@ impl PaneClient {
         #[cfg(not(test))]
         return Vec::new();
         #[cfg(test)]
-        s.video_receive
-            .as_mut()
-            .map_or_else(Vec::new, VideoReceiver::drain)
-            .into_iter()
-            .filter_map(|frame| {
-                Some(VoiceVideoFrame {
-                    generation,
-                    user_id: *s.users.get(&frame.ssrc)?,
-                    timestamp: frame.timestamp,
-                    data: frame.data,
+        {
+            let codec = s
+                .video_receive
+                .as_ref()
+                .map_or("H264", |receiver| receiver.codec().name())
+                .to_owned();
+            s.video_receive
+                .as_mut()
+                .map_or_else(Vec::new, VideoReceiver::drain)
+                .into_iter()
+                .filter_map(|frame| {
+                    Some(VoiceVideoFrame {
+                        generation,
+                        user_id: *s.users.get(&frame.ssrc)?,
+                        timestamp: frame.timestamp,
+                        codec: codec.clone(),
+                        data: frame.data,
+                    })
                 })
-            })
-            .collect()
+                .collect()
+        }
     }
 }
 
@@ -1040,6 +1064,20 @@ mod tests {
             member_requests: pc_gateway::member_requests().0,
         });
         (client, commands)
+    }
+    #[test]
+    fn hevc_capability_survives_joining_a_call() {
+        rt().block_on(async {
+            let (client, _commands) = client_with_session();
+            assert!(!client.voice.state.lock().unwrap().hevc_receive);
+            client.set_voice_hevc_receive(true);
+            client.join_voice(1, 2).unwrap();
+            assert!(client.voice.state.lock().unwrap().hevc_receive);
+            client.voice.reset();
+            assert!(client.voice.state.lock().unwrap().hevc_receive);
+            client.set_voice_hevc_receive(false);
+            assert!(!client.voice.state.lock().unwrap().hevc_receive);
+        });
     }
     #[test]
     fn joining_a_direct_message_channel_sends_a_command_without_a_guild() {
@@ -1670,6 +1708,7 @@ mod tests {
                     generation,
                     user_id: 30,
                     timestamp: 0,
+                    codec: "H264".into(),
                     data: vec![0x65; 40],
                 }]
             );

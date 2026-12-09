@@ -47,13 +47,16 @@ struct VoiceQualityEntitlement: Sendable, Equatable {
     var guildBoostTier = 0
 }
 
-/// One encoded video frame from a remote speaker. The bytes are the H.264 frame the core
-/// reassembled; nothing here decodes them.
+/// One encoded video frame from a remote speaker. The bytes are the frame the core
+/// reassembled, in Annex-B form; nothing here decodes them.
 struct VoiceRemoteVideoFrame: Equatable, Sendable {
     var generation: UInt64
     var userId: Snowflake
     /// The RTP timestamp every packet of the frame carried.
     var timestamp: UInt32
+    /// The codec the stream carried the frame in. Defaults to H.264 for callers
+    /// that only ever feed H.264.
+    var codec: VideoCodec = .h264
     var data: Data
 }
 
@@ -111,6 +114,8 @@ extension VoiceClientService {
 
 extension CoreDiscordClient: VoiceClientService {
     func joinVoice(guild: UInt64, channel: UInt64) async throws {
+        // The core offers receive-only H.265 only when this Mac can hardware-decode HEVC.
+        client.setVoiceHevcReceive(enabled: VideoDecoder.hevcHardwareDecodeSupported)
         try client.joinVoice(guild: guild, channel: channel)
     }
     func leaveVoice() async { try? await client.leaveVoice() }
@@ -175,7 +180,8 @@ extension CoreDiscordClient: VoiceClientService {
     func receiveScreenFrames(generation: UInt64) async -> [VoiceRemoteVideoFrame] {
         client.receiveVoiceScreenFrames(generation: generation).map {
             VoiceRemoteVideoFrame(generation: $0.generation, userId: $0.userId,
-                                  timestamp: $0.timestamp, data: $0.data)
+                                  timestamp: $0.timestamp, codec: VideoCodec(wireName: $0.codec),
+                                  data: $0.data)
         }
     }
     func receiveScreenPCM(generation: UInt64, watchSerial: UInt64) async -> [Int16] {
@@ -184,7 +190,8 @@ extension CoreDiscordClient: VoiceClientService {
     func receiveVideoFrames(generation: UInt64) async -> [VoiceRemoteVideoFrame] {
         client.receiveVoiceVideoFrames(generation: generation).map {
             VoiceRemoteVideoFrame(generation: $0.generation, userId: $0.userId,
-                                  timestamp: $0.timestamp, data: $0.data)
+                                  timestamp: $0.timestamp, codec: VideoCodec(wireName: $0.codec),
+                                  data: $0.data)
         }
     }
 }

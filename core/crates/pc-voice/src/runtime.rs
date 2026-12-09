@@ -32,6 +32,9 @@ pub struct ConnectionInfo {
     pub session: Secret,
     pub endpoint: String,
     pub token: Secret,
+    /// Offer receive-only H.265 in SelectProtocol. Only set when the app can
+    /// hardware-decode HEVC; sending stays H.264.
+    pub hevc_receive: bool,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
@@ -245,9 +248,10 @@ impl VoiceRuntime {
         let users_wanted = Arc::new(AtomicBool::new(viewer));
         let screen_pcm_enabled = viewer.then(|| Arc::new(Mutex::new(false)));
         let (status, _) = watch::channel(Status::Connecting);
-        let camera = screen.map_or_else(CallCamera::default, |publish| {
-            CallCamera::screen(publish, quality)
-        });
+        let camera = screen.map_or_else(
+            || CallCamera::voice(info.hevc_receive),
+            |publish| CallCamera::screen(publish, quality, info.hevc_receive),
+        );
         let mut config = Config::default().decode_mode(DecodeMode::Decode(DecodeConfig::new(
             Channels::Stereo,
             SampleRate::Hz48000,
@@ -587,7 +591,7 @@ mod runtime_tests {
         let (users_tx, users) = async_mpsc::channel(QUEUE_FRAMES);
         let (status, _) = watch::channel(Status::Connected);
         let mut runtime = VoiceRuntime {
-            camera: CallCamera::screen(false, None),
+            camera: CallCamera::screen(false, None, false),
             speakers: Default::default(),
             driver: Driver::new(Config::default()),
             input,
@@ -695,6 +699,7 @@ mod runtime_tests {
             session: Secret::new("session"),
             endpoint: "evil.invalid".into(),
             token: Secret::new("token"),
+            hevc_receive: false,
         };
         assert!(matches!(
             VoiceRuntime::connect(info).await,
@@ -707,6 +712,7 @@ mod runtime_tests {
             session: Secret::new("session"),
             endpoint: "abc.discord.media".into(),
             token: Secret::new("token"),
+            hevc_receive: false,
         };
         assert!(matches!(
             VoiceRuntime::connect(info).await,
@@ -719,6 +725,7 @@ mod runtime_tests {
             session: Secret::new("session"),
             endpoint: "abc.discord.media".into(),
             token: Secret::new("token"),
+            hevc_receive: false,
         };
         assert!(matches!(
             VoiceRuntime::connect_screen(info, true, None).await,

@@ -3,14 +3,24 @@ import CoreVideo
 import Foundation
 import VideoToolbox
 
-/// The codec the encoder produces. H.264 is the only one a session is built for.
+/// The codec a video stream is carried in. The encoder only ever produces
+/// H.264; H.265 exists for receiving, and a configuration naming it is refused
+/// rather than silently encoded as H.264.
 public enum VideoCodec: Equatable, Sendable {
     case h264
+    case h265
+
+    /// The codec a signalling payload names (`H264`/`H265`, any case). Anything
+    /// else reads as H.264, the codec this client always offers.
+    public init(wireName: String) {
+        self = wireName.caseInsensitiveCompare("H265") == .orderedSame ? .h265 : .h264
+    }
 }
 
 /// Why a configuration cannot be used. A rejected configuration is reported rather than clamped,
 /// so a caller cannot believe it is encoding 720p while the session runs at something else.
 public enum VideoEncoderConfigurationRejection: Equatable, Sendable {
+    case codecNotEncodable
     case dimensionOutOfRange(width: Int, height: Int)
     case oddDimension(width: Int, height: Int)
     case frameRateOutOfRange(Int)
@@ -20,6 +30,8 @@ public enum VideoEncoderConfigurationRejection: Equatable, Sendable {
     /// What the panel would show.
     public var message: String {
         switch self {
+        case .codecNotEncodable:
+            return "H.265 can be received here but not sent. Outgoing video is H.264."
         case let .dimensionOutOfRange(width, height):
             return "\(width)×\(height) is not a size the encoder can use."
         case let .oddDimension(width, height):
@@ -67,6 +79,7 @@ public struct VideoEncoderConfiguration: Equatable, Sendable {
 
     /// The reason the configuration cannot be used, or nil when it can.
     public var rejection: VideoEncoderConfigurationRejection? {
+        guard codec == .h264 else { return .codecNotEncodable }
         guard width >= Self.minimumDimension, height >= Self.minimumDimension,
               width <= Self.maximumDimension, height <= Self.maximumDimension else {
             return .dimensionOutOfRange(width: width, height: height)
