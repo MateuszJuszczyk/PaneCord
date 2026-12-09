@@ -2333,3 +2333,14 @@
 "updates.checkNow" = "Sprawdź teraz";
 "updates.checking" = "Sprawdzanie…";
 "updates.privacy" = "Najwyżej raz dziennie pyta GitHub o najnowszą wersję. Nie wysyła żadnych danych o tobie ani o koncie.";
+
+/* Menu bar */
+"menubar.section" = "Pasek menu";
+"menubar.toggle" = "Pokazuj PaneCord na pasku menu";
+"menubar.detail" = "Pokazuje nieprzeczytane wzmianki i Twój status. PaneCord działa dalej po zamknięciu okna.";
+"menubar.mentions" = "Nieprzeczytane wzmianki: %lld";
+"menubar.noMentions" = "Brak nieprzeczytanych wzmianek";
+"menubar.status" = "Stan";
+"menubar.signedOut" = "Nie zalogowano";
+"menubar.open" = "Otwórz PaneCord";
+"menubar.quit" = "Zakończ PaneCord";

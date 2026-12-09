@@ -2336,3 +2336,14 @@
 "updates.checkNow" = "Check Now";
 "updates.checking" = "Checking…";
 "updates.privacy" = "Asks GitHub for the latest release at most once a day. Nothing about you or your account is sent.";
+
+/* Menu bar */
+"menubar.section" = "Menu Bar";
+"menubar.toggle" = "Show PaneCord in the menu bar";
+"menubar.detail" = "Shows unread mentions and your status. PaneCord keeps running when its window is closed.";
+"menubar.mentions" = "Unread mentions: %lld";
+"menubar.noMentions" = "No unread mentions";
+"menubar.status" = "Status";
+"menubar.signedOut" = "Not signed in";
+"menubar.open" = "Open PaneCord";
+"menubar.quit" = "Quit PaneCord";

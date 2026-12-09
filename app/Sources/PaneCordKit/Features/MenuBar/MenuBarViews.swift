@@ -1,0 +1,88 @@
+import AppKit
+import SwiftUI
+
+/// The optional menu bar item. Off until the person turns it on in Settings.
+public enum MenuBarItem {
+    public static let key = "PaneCordMenuBarExtra"
+    /// The main window's scene identifier.
+    public static let mainWindow = "main"
+
+    /// With the item shown, closing the window leaves PaneCord running behind it.
+    public static func isEnabled(_ defaults: UserDefaults = .standard) -> Bool { defaults.bool(forKey: key) }
+
+    static var statuses: [(title: String, status: PresenceStatus)] {
+        [(LocalizedString.string("sidebar.panel.online"), .online), (LocalizedString.string("sidebar.panel.idle"), .idle),
+         (LocalizedString.string("sidebar.panel.dnd"), .dnd), (LocalizedString.string("sidebar.panel.invisible"), .offline)]
+    }
+
+    /// Changes the presence and keeps whatever custom status is set.
+    @MainActor static func choose(_ status: PresenceStatus, in model: AppModel) async {
+        await model.setPresence(status, customStatus: model.currentUser?.customStatusText)
+    }
+}
+
+/// The icon in the menu bar, with the unread ping count beside it.
+public struct MenuBarLabel: View {
+    let model: AppModel?
+
+    public init(model: AppModel?) { self.model = model }
+
+    public var body: some View {
+        let count = model?.notificationBadge.count ?? 0
+        HStack(spacing: 3) {
+            Image(systemName: count > 0 ? "bubble.left.and.bubble.right.fill" : "bubble.left.and.bubble.right")
+            if let label = NotificationBadge(count: count).label { Text(label) }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(count > 0 ? LocalizedString.string("menubar.mentions", count) : "PaneCord")
+    }
+}
+
+/// The menu itself: unread count, status, ways back into the app, and Quit.
+public struct MenuBarMenu: View {
+    let model: AppModel?
+    @Environment(\.openWindow) private var openWindow
+
+    public init(model: AppModel?) { self.model = model }
+
+    public var body: some View {
+        if let model {
+            let count = model.notificationBadge.count
+            Text(count > 0 ? LocalizedString.string("menubar.mentions", count) : LocalizedString.string("menubar.noMentions"))
+            Divider()
+            Picker(LocalizedString.string("menubar.status"), selection: Binding(
+                get: { model.currentUser?.status ?? .unknown },
+                set: { status in Task { await MenuBarItem.choose(status, in: model) } }
+            )) {
+                ForEach(MenuBarItem.statuses, id: \.status) { Text($0.title).tag($0.status) }
+            }
+        } else {
+            Text(LocalizedString.string("menubar.signedOut"))
+        }
+        Divider()
+        Button(LocalizedString.string("menubar.open")) { show() }
+        if let model {
+            Button(NavigationCommand.quickSwitcher.title) {
+                show()
+                model.isQuickSwitcherPresented = true
+            }
+        }
+        Divider()
+        Button(LocalizedString.string("menubar.quit")) { NSApp.terminate(nil) }
+    }
+
+    /// Brings the existing window forward, or opens one: asking a window group to open
+    /// would otherwise make a second window each time.
+    private func show() {
+        let existing = NSApp.windows.first {
+            $0.identifier?.rawValue.hasPrefix(MenuBarItem.mainWindow) == true && ($0.isVisible || $0.isMiniaturized)
+        }
+        if let existing {
+            if existing.isMiniaturized { existing.deminiaturize(nil) }
+            existing.makeKeyAndOrderFront(nil)
+        } else {
+            openWindow(id: MenuBarItem.mainWindow)
+        }
+        NSApp.activate()
+    }
+}

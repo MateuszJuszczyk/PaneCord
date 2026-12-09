@@ -11,7 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         NSApp.activate()
     }
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { !MenuBarItem.isEnabled() }
 }
 
 @main
@@ -20,6 +20,7 @@ struct PaneCordApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var session: AppSession
     @State private var shortcuts = NavigationShortcuts()
+    @AppStorage(MenuBarItem.key) private var showsMenuBarItem = false
     /// Demo/screenshot mode: `-PaneCordMock YES` or `PANECORD_MOCK=1` runs the UI on
     /// `MockDiscordClient` and never touches the Keychain session or the account.
     @State private var mockModel: AppModel?
@@ -37,12 +38,18 @@ struct PaneCordApp: App {
             // Overlap Keychain read and Rust SQLite cache hydration with initial window creation.
             session.restore()
         }
+        // Not tied to the window: with the menu bar item on, the app can quit without one.
+        if mock == nil {
+            NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { session.stop() }
+            }
+        }
         _session = State(initialValue: session)
         _mockModel = State(initialValue: mock)
     }
     var body: some Scene {
         let menuShortcuts = shortcuts.menuShortcuts
-        WindowGroup("PaneCord") {
+        WindowGroup("PaneCord", id: MenuBarItem.mainWindow) {
             Group {
                 if let model = activeModel {
                     RootView(connectionStatus: session.connectionStatus ?? session.sessionWarning,
@@ -92,9 +99,6 @@ struct PaneCordApp: App {
             .onOpenURL { url in
                 guard let link = DeepLink.parse(url) else { return }
                 Task { await activeModel?.open(link: link) }
-            }
-            .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
-                if mockModel == nil { session.stop() }
             }
             .id(localization.language)
         }
@@ -151,6 +155,11 @@ struct PaneCordApp: App {
                     .disabled(!model.canMarkScopeRead || model.scopeReadTargets.isEmpty)
                 }
             }
+        }
+        MenuBarExtra(isInserted: $showsMenuBarItem) {
+            MenuBarMenu(model: activeModel).id(localization.language)
+        } label: {
+            MenuBarLabel(model: activeModel)
         }
         Window(LocalizedString.string("shortcuts.title"), id: "keyboard-shortcuts") {
             KeyboardShortcutsView(shortcuts: shortcuts).id(localization.language)

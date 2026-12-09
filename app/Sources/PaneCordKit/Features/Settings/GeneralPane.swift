@@ -5,9 +5,22 @@ import SwiftUI
 struct GeneralPane: View {
     var body: some View {
         Form {
+            MenuBarSection()
             UpdatesSection()
         }
         .formStyle(.grouped)
+    }
+}
+
+private struct MenuBarSection: View {
+    @AppStorage(MenuBarItem.key) private var enabled = false
+
+    var body: some View {
+        Section(LocalizedString.string("menubar.section")) {
+            Toggle(LocalizedString.string("menubar.toggle"), isOn: $enabled)
+            Text(LocalizedString.string("menubar.detail"))
+                .font(.caption).foregroundStyle(.secondary)
+        }
     }
 }
 
