@@ -1,5 +1,5 @@
 //! Email, password, username, two-factor and account removal calls for the signed-in account.
-use crate::{CoreError, PaneClient, rest_error, rt};
+use crate::{CaptchaSolution, CoreError, PaneClient, captcha, rest_error, rt};
 use pc_http::account_security::Confirmation;
 
 /// The password, and a code when the account has two-factor authentication on.
@@ -81,11 +81,12 @@ impl PaneClient {
         &self,
         confirm: SecurityConfirmation,
         email: String,
+        captcha: Option<CaptchaSolution>,
     ) -> Result<SecurityChangeView, CoreError> {
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
         rt().spawn(async move {
-            rest.change_email(&confirm.into(), &email)
+            captcha::scoped(captcha, rest.change_email(&confirm.into(), &email))
                 .await
                 .map(Into::into)
                 .map_err(|e| rest_error(e, &changes))
@@ -98,14 +99,18 @@ impl PaneClient {
         &self,
         confirm: SecurityConfirmation,
         new_password: String,
+        captcha: Option<CaptchaSolution>,
     ) -> Result<SecurityChangeView, CoreError> {
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
         rt().spawn(async move {
-            rest.change_password(&confirm.into(), &new_password)
-                .await
-                .map(Into::into)
-                .map_err(|e| rest_error(e, &changes))
+            captcha::scoped(
+                captcha,
+                rest.change_password(&confirm.into(), &new_password),
+            )
+            .await
+            .map(Into::into)
+            .map_err(|e| rest_error(e, &changes))
         })
         .await
         .map_err(|_| CoreError::Cancelled)?
@@ -115,11 +120,12 @@ impl PaneClient {
         &self,
         confirm: SecurityConfirmation,
         username: String,
+        captcha: Option<CaptchaSolution>,
     ) -> Result<SecurityChangeView, CoreError> {
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
         rt().spawn(async move {
-            rest.change_username(&confirm.into(), &username)
+            captcha::scoped(captcha, rest.change_username(&confirm.into(), &username))
                 .await
                 .map(Into::into)
                 .map_err(|e| rest_error(e, &changes))
@@ -133,11 +139,12 @@ impl PaneClient {
         password: String,
         secret: String,
         code: String,
+        captcha: Option<CaptchaSolution>,
     ) -> Result<SecurityChangeView, CoreError> {
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
         rt().spawn(async move {
-            rest.enable_totp(&password, &secret, &code)
+            captcha::scoped(captcha, rest.enable_totp(&password, &secret, &code))
                 .await
                 .map(Into::into)
                 .map_err(|e| rest_error(e, &changes))
@@ -146,11 +153,15 @@ impl PaneClient {
         .map_err(|_| CoreError::Cancelled)?
     }
 
-    pub async fn disable_totp(&self, code: String) -> Result<SecurityChangeView, CoreError> {
+    pub async fn disable_totp(
+        &self,
+        code: String,
+        captcha: Option<CaptchaSolution>,
+    ) -> Result<SecurityChangeView, CoreError> {
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
         rt().spawn(async move {
-            rest.disable_totp(&code)
+            captcha::scoped(captcha, rest.disable_totp(&code))
                 .await
                 .map(Into::into)
                 .map_err(|e| rest_error(e, &changes))
@@ -163,11 +174,12 @@ impl PaneClient {
         &self,
         password: String,
         regenerate: bool,
+        captcha: Option<CaptchaSolution>,
     ) -> Result<Vec<BackupCodeView>, CoreError> {
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
         rt().spawn(async move {
-            rest.backup_codes(&password, regenerate)
+            captcha::scoped(captcha, rest.backup_codes(&password, regenerate))
                 .await
                 .map(|codes| codes.into_iter().map(Into::into).collect())
                 .map_err(|e| rest_error(e, &changes))
@@ -181,16 +193,20 @@ impl PaneClient {
         &self,
         confirm: SecurityConfirmation,
         delete: bool,
+        captcha: Option<CaptchaSolution>,
     ) -> Result<(), CoreError> {
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
         rt().spawn(async move {
             let confirm = confirm.into();
-            let result = if delete {
-                rest.delete_account(&confirm).await
-            } else {
-                rest.disable_account(&confirm).await
-            };
+            let result = captcha::scoped(captcha, async {
+                if delete {
+                    rest.delete_account(&confirm).await
+                } else {
+                    rest.disable_account(&confirm).await
+                }
+            })
+            .await;
             result.map_err(|e| rest_error(e, &changes))
         })
         .await

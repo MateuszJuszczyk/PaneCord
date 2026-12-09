@@ -84,6 +84,8 @@ public final class AppSession {
     /// The account to return to when a switch fails or an add-account sign-in is cancelled.
     @ObservationIgnored private var fallbackAccount: (id: Snowflake, token: String)?
     @ObservationIgnored private var pendingNotice: String?
+    /// A token Discord issued in place of the running one, not yet used for a connection.
+    @ObservationIgnored private var rotatedToken: String?
 
     public init(credentials: any SessionCredentialStore = SessionKeychain(), clientFactory: (@Sendable () -> PaneClient)? = nil,
                 accounts: AccountRoster? = nil, toasts: ToastCenter = .shared) {
@@ -378,10 +380,21 @@ public final class AppSession {
         beginLoading(account: target, token: token)
     }
 
-    /// Reconnects the running account, for a token Discord rotated under it.
-    func reconnectActive(with token: String) {
-        guard let id = activeAccountID, let current = accounts.account(id) else { return }
-        try? accounts.rememberToken(token, for: id)
+    /// Saves a token Discord issued after a password or two-factor change. The running
+    /// connection keeps going until `adoptRotatedToken`, so the screen that made the change
+    /// can finish what it is showing.
+    public func storeRotatedToken(_ token: String) {
+        guard WebLoginToken.isPlausible(token) else { return }
+        rotatedToken = token
+        do {
+            try credentials.save(token)
+            if let id = activeAccountID { try accounts.rememberToken(token, for: id) }
+        } catch { sessionWarning = Self.persistenceWarning }
+    }
+
+    /// Reconnects the running account with the rotated token, if there is one.
+    public func adoptRotatedToken() {
+        guard let token = rotatedToken, let id = activeAccountID, let current = accounts.account(id) else { return }
         fallbackAccount = nil
         beginLoading(account: current, token: token)
     }
@@ -433,6 +446,7 @@ public final class AppSession {
 
     @discardableResult private func resetAttempt(logout: Bool = false) -> UUID {
         lifecycle.stop()
+        rotatedToken = nil
         CaptchaCenter.shared.cancelAll()
         webLoginPresented = false
         signInProblem = nil
@@ -629,6 +643,8 @@ public final class AppSession {
                 // Read aloud after the row is in place, so a spoken message is also visible.
                 for message in spoken { model.announceSpoken(message) }
             case .authInvalid:
+                // The old token was retired by the account's own security change.
+                if rotatedToken != nil { adoptRotatedToken(); return }
                 let revoked = activeAccountID
                 _ = resetAttempt()
                 model.clearTyping()

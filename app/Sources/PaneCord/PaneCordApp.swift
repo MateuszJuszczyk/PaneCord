@@ -154,7 +154,9 @@ struct PaneCordApp: App {
         .windowResizability(.contentSize)
         .defaultLaunchBehavior(.suppressed)
         Settings {
-            SettingsView(shortcuts: shortcuts).environment(activeModel).id(localization.language)
+            SettingsView(shortcuts: shortcuts).environment(activeModel)
+                .environment(\.accountSession, mockModel == nil ? session : nil)
+                .id(localization.language)
         }
     }
 }

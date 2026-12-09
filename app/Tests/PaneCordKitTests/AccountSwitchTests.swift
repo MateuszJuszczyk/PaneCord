@@ -181,3 +181,21 @@ private final class ClientSequence: @unchecked Sendable {
     #expect(session.model != nil)
     session.stop()
 }
+
+@MainActor @Test func aRotatedTokenIsStoredAtOnceAndUsedWhenAdopted() async throws {
+    let accounts = AccountRoster.inMemory()
+    let (session, slot) = makeSession(plan: [("1", false), ("1", false)], token: "token-one-original", accounts: accounts, toasts: ToastCenter())
+    session.restore()
+    try await waitUntil { session.model != nil }
+    // Held strongly so the replacement cannot reuse its address.
+    let before = session.model
+    session.storeRotatedToken("token-one-rotated-value")
+    #expect(try slot.load() == "token-one-rotated-value")
+    #expect(try accounts.tokens.token(for: 1) == "token-one-rotated-value")
+    #expect(session.model === before, "the open screen stays until it is done")
+    session.adoptRotatedToken()
+    try await waitUntil { session.model != nil && session.model !== before }
+    #expect(session.model !== before)
+    #expect(session.activeAccountID == 1)
+    session.stop()
+}

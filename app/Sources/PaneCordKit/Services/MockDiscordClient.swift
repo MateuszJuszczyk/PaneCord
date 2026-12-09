@@ -2,6 +2,7 @@ import Foundation
 
 /// Deterministic in-memory Discord. Same `seed` + `now` ⇒ identical data.
 public actor MockDiscordClient: DiscordClientService, ForumClientService, ThreadAdministrationService {
+    var accountSecurity = MockAccountSecurity()
     public nonisolated let seed: UInt64
     public nonisolated let now: Date
     public nonisolated let messagesPerChannel: Int
