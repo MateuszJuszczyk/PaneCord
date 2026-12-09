@@ -209,19 +209,21 @@ mod tests {
                 .unwrap(),
             "synthetic-spotify-token"
         );
-        let requests = http.requests.lock().unwrap();
-        assert_eq!(
-            requests[0].url,
-            "https://discord.com/api/v9/users/@me/connections/spotify/synthetic_123/access-token"
-        );
-        assert_eq!(requests[0].method, "GET");
+        {
+            let requests = http.requests.lock().unwrap();
+            assert_eq!(
+                requests[0].url,
+                "https://discord.com/api/v9/users/@me/connections/spotify/synthetic_123/access-token"
+            );
+            assert_eq!(requests[0].method, "GET");
+        }
         assert!(
             client
                 .spotify_access_token("../other".into())
                 .await
                 .is_err()
         );
-        assert_eq!(requests.len(), 1);
+        assert_eq!(http.requests.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]
