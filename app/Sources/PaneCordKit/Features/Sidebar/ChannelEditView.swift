@@ -22,9 +22,10 @@ struct ChannelEditView: View {
     @State private var showingPermissions = false
     @State private var showingWebhooks = false
     @State private var region: String?
+    @State private var forum = ForumSettingsDraft()
 
     /// Discord only accepts these cooldowns, in seconds.
-    private static let slowmodeChoices = [0, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 21600]
+    static let slowmodeChoices = [0, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 21600]
 
     init(mode: Mode) {
         self.mode = mode
@@ -64,6 +65,12 @@ struct ChannelEditView: View {
         return model.regions(for: guildID)
     }
 
+    /// The forum whose own settings the sheet edits; its guidelines replace the topic field.
+    private var editedForum: Channel? {
+        if case .edit(let channel) = mode, channel.kind == .forum { return channel }
+        return nil
+    }
+
     private var categories: [Channel] {
         guard let guildID else { return [] }
         return (model.channelsByGuild[guildID] ?? []).filter { $0.kind == .category }
@@ -82,8 +89,10 @@ struct ChannelEditView: View {
             Form {
                 TextField(LocalizedString.string("sidebar.channel.nameField"), text: $name)
                 if isTextLike {
-                    TextField(LocalizedString.string("sidebar.channel.topicField"), text: $topic, axis: .vertical)
-                        .lineLimit(2...4)
+                    if editedForum == nil {
+                        TextField(LocalizedString.string("sidebar.channel.topicField"), text: $topic, axis: .vertical)
+                            .lineLimit(2...4)
+                    }
                     Toggle("Age-restricted (NSFW)", isOn: $nsfw)
                     if case .edit = mode {
                         Picker("Slowmode", selection: $slowmode) {
@@ -130,9 +139,11 @@ struct ChannelEditView: View {
                         }
                     }
                 }
+                if let editedForum { ForumSettingsSection(draft: forum, channel: editedForum.id) }
             }
             .formStyle(.grouped)
-            .frame(height: isTextLike ? 230 : (isVoiceLike ? 200 : 160))
+            // Fixed per channel kind, so reading the forum settings does not resize the sheet.
+            .frame(height: editedForum != nil ? 420 : (isTextLike ? 230 : (isVoiceLike ? 200 : 160)))
             if let error {
                 Text(error).font(.caption).foregroundStyle(.red)
             }
@@ -150,7 +161,7 @@ struct ChannelEditView: View {
                 Button(LocalizedString.string("common.cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button(saving ? "Saving…" : "Save") { save() }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(saving || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(saving || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !forum.isValid)
             }
         }
         .padding(18)
@@ -198,13 +209,20 @@ struct ChannelEditView: View {
             let success: Bool
             switch mode {
             case .edit(let channel):
-                success = await model.editChannel(
+                // A forum's topic is its guidelines, written with the other forum settings.
+                let writesTopic = isTextLike && channel.kind != .forum
+                var accepted = await model.editChannel(
                     channel,
                     name: trimmed,
-                    topic: isTextLike ? (topic.isEmpty ? nil : topic) : nil,
-                    clearTopic: isTextLike && topic.isEmpty,
+                    topic: writesTopic ? (topic.isEmpty ? nil : topic) : nil,
+                    clearTopic: writesTopic && topic.isEmpty,
                     slowmode: slowmode == channel.slowmode ? nil : slowmode,
                     nsfw: isTextLike ? nsfw : nil)
+                if accepted, channel.kind == .forum, forum.isDirty {
+                    accepted = await model.saveForumSettings(channel, forum.edited)
+                    if accepted { forum.adopt(forum.edited) }
+                }
+                success = accepted
                 // The region is a separate route, so it is written only when it changed.
                 if success, isVoiceLike, region != channel.rtcRegion {
                     let applied = await model.setChannelRegion(channel, region: region)

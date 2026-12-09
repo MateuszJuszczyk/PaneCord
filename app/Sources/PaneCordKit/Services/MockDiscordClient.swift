@@ -53,6 +53,8 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     /// Guild-wide settings written in this session; a guild with no entry reads its default.
     private var guildNotificationSettings: [Snowflake: GuildNotificationSettings] = [:]
     private let world: World
+    /// Layout, pin and forum-settings changes made through `NavigationAdminService`.
+    let navigationState = MockNavigationState()
     private var messageCache: [Snowflake: [Message]] = [:]
     /// Pinned message ids per channel, layered over the seeded history.
     private var pinnedIDs: [Snowflake: Set<Snowflake>] = [:]
@@ -339,12 +341,13 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
 
     public func channels(guild: Snowflake) async throws -> [Channel] {
         try await delay()
-        return (world.channels[guild] ?? []).map { channel in
+        let seeded = (world.channels[guild] ?? []).map { channel in
             guard let status = voiceStatusOverrides[channel.id] else { return channel }
             var updated = channel
             updated.voiceStatus = status.isEmpty ? nil : status
             return updated
         }
+        return await navigationState.arrange(guild: guild, seeded)
     }
 
     /// The mock account moderates every messageable channel, so message moderation is reachable.
@@ -414,8 +417,18 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
             // The seeded private thread is one the account is already in; everything else
             // follows whatever the join and leave calls recorded.
             channel.isThreadMember = threadMemberships[channel.id] ?? (channel.threadKind == .private)
+            channel.threadLocked = threadLocks[channel.id] ?? false
+            channel.threadOwnerID = world.me.id
             return channel
         }
+    }
+    public func fetchThread(guild: Snowflake, thread: Snowflake) async throws -> Channel {
+        try await delay()
+        let parents = (world.channels[guild] ?? []).filter { $0.kind.isMessageable || $0.kind == .forum }
+        for parent in parents {
+            if let found = mockThreads(guild: guild, parent: parent.id).first(where: { $0.id == thread }) { return found }
+        }
+        throw DiscordServiceError.unknownChannel
     }
     public func editThread(_ thread: Channel, parent: Snowflake, guild: Snowflake, name: String?, archived: Bool?) async throws -> Channel {
         guard (name != nil) != (archived != nil), thread.guildID == guild, thread.parentID == parent, thread.threadKind != nil,
@@ -448,7 +461,9 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
             .prefix(200)
         let first = min(Int(offset), posts.count)
         let end = min(first + 25, posts.count)
-        return ActiveForumPostPage(threads: Array(posts[first..<end]), nextOffset: end < posts.count ? UInt32(end) : nil)
+        let pinned = await navigationState.pinned
+        return ActiveForumPostPage(threads: Array(posts[first..<end]), nextOffset: end < posts.count ? UInt32(end) : nil,
+                                   pinnedThreadIDs: Set(posts.map(\.id)).intersection(pinned))
     }
 
     public func forumDetails(guild: UInt64, channel: UInt64) async throws -> ForumDetails {
@@ -3289,7 +3304,7 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
 
     // MARK: Private
 
-    private func delay() async throws {
+    func delay() async throws {
         if latency > .zero { try await Task.sleep(for: latency) }
     }
 
@@ -3571,8 +3586,7 @@ extension MockDiscordClient {
             }.map(\.id)
         }
         let calendar = Calendar.current
-        let before = query.before?.start(in: calendar)
-        let after = query.after?.start(in: calendar).flatMap { calendar.date(byAdding: .day, value: 1, to: $0) }
+        let bounds = try query.dateBounds(in: calendar)
         let terms = query.terms
         let from = query.from.map { $0.lowercased() }
         let has = query.has
@@ -3581,8 +3595,8 @@ extension MockDiscordClient {
         var matches: [Message] = []
         for channel in channelIDs {
             for message in try history(channel) {
-                if let before, message.timestamp >= before { continue }
-                if let after, message.timestamp < after { continue }
+                if let until = bounds.until, message.timestamp >= until { continue }
+                if let from = bounds.from, message.timestamp < from { continue }
                 if let pinned, message.pinned != pinned { continue }
                 if let mention, !Self.mentions(message, name: mention) { continue }
                 if !from.isEmpty, !from.contains(where: { message.author.username.lowercased().hasPrefix($0) || message.author.displayName.lowercased().hasPrefix($0) }) { continue }

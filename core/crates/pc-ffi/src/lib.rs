@@ -29,6 +29,7 @@ pub use voice::{VoicePcmFrame, VoiceSnapshot, VoiceVideoState};
 mod emoji_frecency;
 mod forum_actions;
 mod forum_activity;
+mod navigation_admin;
 pub use forum_activity::ForumPostActivity;
 mod guild_folders;
 mod guild_notifications;
@@ -678,6 +679,8 @@ pub struct PaneClient {
     projection_barrier: Arc<Mutex<()>>,
     lifecycle: Mutex<Lifecycle>,
     selection: tokio::sync::watch::Sender<Option<(u64, u64)>>,
+    /// The thread whose participant list is open, subscribed through the gateway.
+    thread_roster: tokio::sync::watch::Sender<Option<u64>>,
     selection_lock: Mutex<()>,
     wake: tokio::sync::watch::Sender<u64>,
     rest: Mutex<Option<Arc<pc_http::HttpClient>>>,
@@ -1295,6 +1298,8 @@ pub struct ThreadMemberView {
     pub user_id: u64,
     pub join_timestamp: Option<String>,
     pub flags: Option<u64>,
+    #[uniffi(default = None)]
+    pub display_name: Option<String>,
 }
 /// Who is in one thread. `member_count` is Discord's own total, which can exceed the
 /// members it listed, so the two are kept apart rather than derived from each other.
@@ -1316,6 +1321,7 @@ fn project_thread_roster(thread: u64, roster: &pc_account::ThreadRoster) -> Thre
                     user_id: member.user_id.as_deref()?.parse().ok()?,
                     join_timestamp: member.join_timestamp.clone(),
                     flags: member.flags,
+                    display_name: member.display_name.clone(),
                 })
             })
             .collect(),
@@ -1424,6 +1430,7 @@ impl PaneClient {
             projection_barrier: Arc::new(Mutex::new(())),
             lifecycle: Mutex::new(Lifecycle::default()),
             selection: tokio::sync::watch::channel(None).0,
+            thread_roster: tokio::sync::watch::channel(None).0,
             selection_lock: Mutex::new(()),
             wake: tokio::sync::watch::channel(0).0,
             rest: Mutex::new(None),
@@ -1466,6 +1473,7 @@ impl PaneClient {
         let (stop, receiver) = tokio::sync::watch::channel(false);
         let selection = self.selection.subscribe();
         let forum_selection = selection.clone();
+        let thread_roster = self.thread_roster.subscribe();
         let wake = self.wake.subscribe();
         let ws = self.ws.clone();
         let hub = self.hub.clone();
@@ -1493,7 +1501,7 @@ impl PaneClient {
             let (tx, mut rx) = tokio::sync::mpsc::channel(64);
             // The same identity every REST request describes itself with, so one launch
             // presents one client rather than two.
-            let gateway = rt().spawn(pc_gateway::run_with_voice_queue_presence_and_members(
+            let gateway = rt().spawn(pc_gateway::run_with_thread_rosters(
                 ws,
                 token,
                 pc_identity::Identity::new().properties(),
@@ -1504,6 +1512,7 @@ impl PaneClient {
                 voice_receiver,
                 presence_receiver,
                 member_receiver,
+                thread_roster,
             ));
             loop {
                 let event = tokio::select! {
@@ -8018,11 +8027,19 @@ pub struct AccountChannel {
     /// The group's custom icon, when one is set.
     #[uniffi(default = None)]
     pub icon_url: Option<String>,
+    /// Whether a thread is locked. Absent when the response did not say.
+    #[uniffi(default = None)]
+    pub thread_locked: Option<bool>,
+    /// Who started a thread.
+    #[uniffi(default = None)]
+    pub thread_owner_id: Option<u64>,
 }
 impl From<pc_model::Channel> for AccountChannel {
     fn from(v: pc_model::Channel) -> Self {
         Self {
-            thread_archived: v.thread_metadata.and_then(|m| m.archived),
+            thread_archived: v.thread_metadata.as_ref().and_then(|m| m.archived),
+            thread_locked: v.thread_metadata.as_ref().and_then(|m| m.locked),
+            thread_owner_id: v.owner_id.map(|id| id.0),
             last_message_id: v.last_message_id.map(|id| id.0),
             message_count: v.message_count,
             id: v.id.0,
@@ -8341,6 +8358,8 @@ fn project_account(snapshot: &pc_account::AccountSnapshot) -> AccountProjection 
                 } else {
                     None
                 },
+                thread_locked: None,
+                thread_owner_id: None,
             })
         })
         .collect();
@@ -8688,6 +8707,7 @@ mod tests {
             applied_tags: Vec::new(),
             rtc_region: None,
             member: None,
+            owner_id: None,
         });
         assert_eq!(payload["id"], 9);
         assert_eq!(payload["type"], 3);
@@ -12997,11 +13017,13 @@ mod tests {
                     user_id: 1,
                     join_timestamp: Some("2026-01-01T00:00:00Z".into()),
                     flags: Some(1),
+                    display_name: None,
                 },
                 ThreadMemberView {
                     user_id: 2,
                     join_timestamp: None,
                     flags: None,
+                    display_name: None,
                 },
             ]
         );

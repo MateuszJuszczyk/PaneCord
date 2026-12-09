@@ -11,6 +11,7 @@ pub mod guild_notifications;
 pub mod guild_preview;
 pub mod interactions;
 pub mod invites;
+pub mod navigation_admin;
 pub mod poll_actions;
 pub mod privacy_settings;
 pub mod prune;

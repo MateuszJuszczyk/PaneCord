@@ -1473,6 +1473,7 @@ struct ChannelActionsMenu: View {
     var onShowNotifications: (() -> Void)?
     @Environment(AppModel.self) private var model
     @State private var showsTopic = false
+    @State private var showsParticipants = false
     @State private var renamingGroup = false
     @State private var groupName = ""
     @State private var confirmingLeave = false
@@ -1499,6 +1500,10 @@ struct ChannelActionsMenu: View {
                 Button(LocalizedString.string("root.notifications"), systemImage: "bell", action: onShowNotifications)
             }
             if (onShowThreads != nil && canShowThreads) || (onShowNotifications != nil && model.selectedChannel != nil) {
+                Divider()
+            }
+            if model.selectedChannel?.threadKind != nil {
+                Button(LocalizedString.string("chat.threads.participants"), systemImage: "person.2") { showsParticipants = true }
                 Divider()
             }
             if topic != nil {
@@ -1607,6 +1612,11 @@ struct ChannelActionsMenu: View {
             Button(LocalizedString.string("chat.common.cancel"), role: .cancel) {}
         } message: {
             Text(LocalizedString.string("chat.header.leaveGroupDetail"))
+        }
+        .popover(isPresented: $showsParticipants, arrowEdge: .bottom) {
+            if let thread = model.selectedChannel, thread.threadKind != nil {
+                ThreadParticipantsView(thread: thread.id).id(thread.id)
+            }
         }
         .popover(isPresented: $showsTopic, arrowEdge: .bottom) {
             if let topic {

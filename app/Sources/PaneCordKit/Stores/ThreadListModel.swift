@@ -92,6 +92,10 @@ public struct ActiveForumPostPage: Sendable {
         threads[index] = channel
     }
 
+    /// Local result of a pin or delete the account just made; the gateway echoes it later.
+    func setPinned(_ pinned: Bool, for id: Snowflake) { setForumPin(pinned, for: id) }
+    func removePost(_ id: Snowflake) { removeForumPost(id, at: threads.firstIndex { $0.id == id }) }
+
     func applyForumActivity(_ activity: ForumActivity) -> Bool {
         guard activity.latestMessageID != nil || activity.replyCount != nil || activity.pinned != nil ||
                 activity.archived != nil || activity.removed || activity.visible != nil else { return false }

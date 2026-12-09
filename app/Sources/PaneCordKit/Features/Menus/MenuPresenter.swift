@@ -12,6 +12,8 @@ enum MenuRequest: Identifiable {
     case guildSettings(Snowflake)
     case guildProfile(Snowflake)
     case events(Snowflake)
+    case browseChannels(Snowflake)
+    case serverAdmin(ServerAdminSection, Snowflake)
     case groupMembers(Snowflake)
     case leaveGuild(Guild)
     case leaveGroup(PrivateChannel)
@@ -33,6 +35,8 @@ enum MenuRequest: Identifiable {
         case .guildSettings(let guild): "settings-\(guild)"
         case .guildProfile(let guild): "server-profile-\(guild)"
         case .events(let guild): "events-\(guild)"
+        case .browseChannels(let guild): "browse-\(guild)"
+        case .serverAdmin(let section, let guild): "admin-\(section.rawValue)-\(guild)"
         case .groupMembers(let channel): "group-\(channel)"
         case .leaveGuild(let guild): "leave-\(guild.id)"
         case .leaveGroup(let channel): "leave-group-\(channel.id)"
@@ -156,6 +160,8 @@ struct MenuPresenter: ViewModifier {
         case .guildSettings(let guild): GuildSettingsSheet(guild: guild)
         case .guildProfile(let guild): GuildProfileSheet(guild: guild)
         case .events(let guild): ScheduledEventsView(guild: guild)
+        case .browseChannels(let guild): BrowseChannelsSheet(guild: guild)
+        case .serverAdmin(let section, let guild): ServerAdminSheet(section: section, guild: guild)
         case .groupMembers(let channel): GroupDMRecipientsView(channel: channel)
         default: EmptyView()
         }

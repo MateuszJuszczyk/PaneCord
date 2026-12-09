@@ -356,6 +356,8 @@ pub struct ThreadMember {
     pub user_id: Option<String>,
     pub join_timestamp: Option<String>,
     pub flags: Option<u64>,
+    /// Server nickname or user name, when the roster entry carried the member object.
+    pub display_name: Option<String>,
 }
 /// Who is in one thread. `member_count` is Discord's own total, which can exceed the
 /// members it listed, so the two are kept apart rather than derived from each other.
@@ -1639,6 +1641,17 @@ fn member_list_update(s: &mut AccountSnapshot, v: &Value) {
                         }
                     }
                 }
+                // Rows the session no longer subscribes to stop being updated.
+                Some("INVALIDATE") => {
+                    let range = op.get("range").and_then(Value::as_array);
+                    let (Some(a), Some(b)) = (
+                        range.and_then(|r| r.first()).and_then(index),
+                        range.and_then(|r| r.get(1)).and_then(index),
+                    ) else {
+                        continue;
+                    };
+                    list.items.retain(|i, _| *i < a || *i > b);
+                }
                 Some("INSERT") => {
                     let Some(i) = op.get("index").and_then(index) else {
                         continue;
@@ -1874,9 +1887,25 @@ fn thread_member_list_update(s: &mut AccountSnapshot, v: &Value) {
         };
         optional(&mut member.join_timestamp, entry, "join_timestamp", string);
         optional(&mut member.flags, entry, "flags", Value::as_u64);
+        member.display_name = roster_display_name(entry);
         roster.members.push(member);
     }
     s.thread_rosters.insert(id, roster);
+}
+
+fn roster_display_name(entry: &Value) -> Option<String> {
+    let member = entry.get("member")?;
+    let user = member.get("user");
+    [
+        member.get("nick"),
+        user.and_then(|u| u.get("global_name")),
+        user.and_then(|u| u.get("username")),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(Value::as_str)
+    .find(|name| !name.is_empty() && name.len() <= 128)
+    .map(str::to_owned)
 }
 
 /// A screen share started or ended. The stream key is the identity; a key longer than the
@@ -5029,6 +5058,43 @@ mod channel_projection_tests {
         assert_eq!(ids, ["parent"]);
     }
 
+    #[test]
+    fn a_thread_roster_entry_names_its_member() {
+        assert_eq!(
+            roster_display_name(
+                &json!({"member":{"nick":"Nick","user":{"global_name":"G","username":"u"}}})
+            ),
+            Some("Nick".into())
+        );
+        assert_eq!(
+            roster_display_name(
+                &json!({"member":{"nick":null,"user":{"global_name":null,"username":"u"}}})
+            ),
+            Some("u".into())
+        );
+        assert_eq!(roster_display_name(&json!({"user_id":"1"})), None);
+    }
+
+    #[test]
+    fn invalidated_member_rows_are_dropped() {
+        let s = AccountState::default();
+        s.apply_ready(
+            json!({"user":{"id":"me"},"guilds":[{"id":"g","channels":[{"id":"c","type":0}]}]}),
+        )
+        .unwrap();
+        s.select_member_list("g", "c");
+        s.apply_dispatch(
+            "GUILD_MEMBER_LIST_UPDATE",
+            json!({"guild_id":"g","id":"list","ops":[
+                {"op":"SYNC","range":[0,1],"items":[
+                    {"member":{"user":{"id":"u"}}},{"member":{"user":{"id":"v"}}}]},
+                {"op":"INVALIDATE","range":[1,199]}]}),
+        )
+        .unwrap();
+        let list = s.snapshot().selected_member_list.unwrap();
+        assert_eq!(list.items.len(), 1);
+        assert!(list.items.contains_key(&0));
+    }
     #[test]
     fn a_thread_member_list_update_records_the_whole_roster() {
         let s = AccountState::default();

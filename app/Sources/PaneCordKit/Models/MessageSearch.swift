@@ -55,17 +55,25 @@ public struct SearchDay: Hashable, Sendable, CustomStringConvertible {
         calendar.date(from: DateComponents(year: year, month: month, day: day))
     }
 
+    /// The day `date` falls on in `calendar`.
+    public init?(_ date: Date, calendar: Calendar) {
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        guard let year = parts.year, let month = parts.month, let day = parts.day else { return nil }
+        self.init(year: year, month: month, day: day)
+    }
+
     public var description: String { String(format: "%04d-%02d-%02d", year, month, day) }
 }
 
 /// One structured filter typed into the search field (`from:`, `in:`, `has:`, `before:`, `after:`,
-/// `pinned:`, `mention:`, `link:`, `embed:`, `filename:`, `ext:`, `nsfw:`, `slop:`, `sort:`).
+/// `during:`, `pinned:`, `mention:`, `link:`, `embed:`, `filename:`, `ext:`, `nsfw:`, `slop:`, `sort:`).
 public enum SearchFilter: Hashable, Sendable {
     case from(String)
     case channel(String)
     case has(SearchHas)
     case before(SearchDay)
     case after(SearchDay)
+    case during(SearchDay)
     case pinned(Bool)
     case mention(String)
     case link(String)
@@ -86,6 +94,7 @@ public enum SearchFilter: Hashable, Sendable {
         case .has: "has"
         case .before: "before"
         case .after: "after"
+        case .during: "during"
         case .pinned: "pinned"
         case .mention: "mention"
         case .link: "link"
@@ -113,7 +122,7 @@ public enum SearchFilter: Hashable, Sendable {
         case .from(let v), .channel(let v), .mention(let v), .link(let v), .embed(let v),
              .filename(let v), .ext(let v): v
         case .has(let v): v.rawValue
-        case .before(let d), .after(let d): d.description
+        case .before(let d), .after(let d), .during(let d): d.description
         case .pinned(let v), .nsfw(let v): v ? "true" : "false"
         case .slop(let v): String(v)
         case .sort(let v): v.rawValue
@@ -149,6 +158,37 @@ public struct SearchQuery: Hashable, Sendable {
     public var before: SearchDay? { filters.compactMap { if case .before(let d) = $0 { d } else { nil } }.min { $0.description < $1.description } }
     /// Latest `after:` wins.
     public var after: SearchDay? { filters.compactMap { if case .after(let d) = $0 { d } else { nil } }.max { $0.description < $1.description } }
+
+    /// The last `during:` wins.
+    public var during: SearchDay? { last { if case .during(let d) = $0 { d } else { nil } } }
+
+    /// The time window the date filters leave: `from` is inclusive, `until` exclusive. `after:`
+    /// starts the following day, `before:` stops at midnight, `during:` spans its own day.
+    public func dateBounds(in calendar: Calendar) throws -> (from: Date?, until: Date?) {
+        func midnight(_ day: SearchDay, plus days: Int) throws -> Date {
+            guard let start = day.start(in: calendar), let date = calendar.date(byAdding: .day, value: days, to: start) else {
+                throw MessageSearchError.invalidFilter("Invalid date")
+            }
+            return date
+        }
+        let lower = [try after.map { try midnight($0, plus: 1) }, try during.map { try midnight($0, plus: 0) }]
+        let upper = [try before.map { try midnight($0, plus: 0) }, try during.map { try midnight($0, plus: 1) }]
+        return (lower.compactMap { $0 }.max(), upper.compactMap { $0 }.min())
+    }
+
+    /// The query with `filter` as its date choice: `during:` replaces both bounds, and either
+    /// bound replaces `during:`. Nil clears every date filter.
+    public func settingDate(_ filter: SearchFilter?) -> SearchQuery {
+        var query = self
+        let replaced: Set<String> = switch filter {
+        case .before: ["before", "during"]
+        case .after: ["after", "during"]
+        default: ["before", "after", "during"]
+        }
+        query.filters.removeAll { replaced.contains($0.key) }
+        if let filter { query.filters.append(filter) }
+        return query
+    }
 
     /// The remaining filters take the last value typed, so a later `pinned:false` overrides an
     /// earlier `pinned:true`.
@@ -216,6 +256,7 @@ public struct SearchQuery: Hashable, Sendable {
         case "has": return SearchHas(rawValue: value.lowercased()).map(SearchFilter.has)
         case "before": return SearchDay(value).map(SearchFilter.before)
         case "after": return SearchDay(value).map(SearchFilter.after)
+        case "during": return SearchDay(value).map(SearchFilter.during)
         case "pinned": return boolean(value).map(SearchFilter.pinned)
         case "mention":
             let name = value.hasPrefix("@") ? String(value.dropFirst()) : value
@@ -350,6 +391,7 @@ public extension SearchQuery {
             ("slop", LocalizedString.string("search.suggestion.slop"), "sparkles"),
             ("before", LocalizedString.string("search.suggestion.date"), "calendar"),
             ("after", LocalizedString.string("search.suggestion.date"), "calendar"),
+            ("during", LocalizedString.string("search.suggestion.date"), "calendar"),
             ("sort", LocalizedString.string("search.suggestion.sort"), "arrow.up.arrow.down"),
         ]
         let lowered = last.lowercased()
