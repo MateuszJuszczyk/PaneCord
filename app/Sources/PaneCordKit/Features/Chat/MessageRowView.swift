@@ -485,6 +485,26 @@ private struct MessageRow: View {
             .accessibilityLabel(announcement)
             .accessibilityAddTraits(.isButton)
             .accessibilityHint(LocalizedString.string("chat.row.openMenu"))
+            .accessibilityActions { accessibilityRowActions }
+        }
+    }
+
+    /// The everyday context-menu entries, offered directly to the VoiceOver actions rotor.
+    @ViewBuilder private var accessibilityRowActions: some View {
+        if message.delivery == .sent, let actions {
+            Button(LocalizedString.string("chat.row.reply")) { actions.reply(message) }
+            if let choose = actions.chooseReaction {
+                Button(LocalizedString.string("chat.row.moreReactions")) { choose(message) }
+            }
+            if message.author.id == context.meID, message.isEditable(by: context.meID) {
+                Button(LocalizedString.string("chat.row.edit")) { actions.edit(message) }
+            }
+            if !message.content.isEmpty {
+                Button(LocalizedString.string("menu.message.copyText")) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(message.content, forType: .string)
+                }
+            }
         }
     }
 

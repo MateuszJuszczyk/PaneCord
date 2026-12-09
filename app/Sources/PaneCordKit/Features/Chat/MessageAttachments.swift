@@ -251,6 +251,12 @@ struct ReactionsRow: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(onToggle == nil || isPending(reaction))
+                .accessibilityAddTraits(reaction.me ? .isSelected : [])
+                .accessibilityActions {
+                    if users != nil {
+                        Button(LocalizedString.string("chat.reaction.whoReacted")) { load(reaction) }
+                    }
+                }
                 .contextMenu {
                     if users != nil {
                         Button(LocalizedString.string("chat.reaction.whoReacted")) { load(reaction) }

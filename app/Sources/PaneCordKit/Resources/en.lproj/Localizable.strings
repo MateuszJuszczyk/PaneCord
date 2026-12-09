@@ -2392,3 +2392,22 @@
 "shortcuts.action.directMessages" = "Direct Messages";
 "shortcuts.action.threads" = "Threads";
 "settings.shortcuts.unassigned" = "Not set";
+
+/* Accessibility */
+"a11y.rail.mentions" = "Mentions: %d";
+"a11y.rail.addServer" = "Add a Server";
+"a11y.rail.folderExpanded" = "Folder is open";
+"a11y.rail.folderCollapsed" = "Folder is closed";
+"a11y.channel.joinVoice" = "Joins the voice channel";
+"a11y.voice.speaking" = "speaking";
+"a11y.voice.soundboard" = "playing a soundboard sound";
+"a11y.voice.camera" = "camera on";
+"a11y.voice.screen" = "screen sharing";
+"a11y.voice.watching" = "%d watching";
+"a11y.voice.paused" = "stream paused";
+"a11y.voice.suppressed" = "suppressed";
+"a11y.voice.serverMuted" = "server muted";
+"a11y.voice.serverDeafened" = "server deafened";
+"a11y.voice.muted" = "muted";
+"a11y.voice.deafened" = "deafened";
+"a11y.voice.mutedForYou" = "muted for you";

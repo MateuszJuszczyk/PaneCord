@@ -196,6 +196,7 @@ private struct ChannelRow: View {
         .buttonStyle(.plain)
         .contextMenu { ChannelMenuItems(model: model, channel: channel) }
         .accessibilityLabel(ChannelAnnouncement.text(for: channel))
+        .accessibilityHint(channel.kind == .voice ? LocalizedString.string("a11y.channel.joinVoice") : "")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
@@ -533,5 +534,6 @@ private struct PanelButton: View {
         .onHover { hovering = $0 }
         .help(help)
         .accessibilityLabel(help)
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 }
