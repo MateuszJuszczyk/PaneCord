@@ -1,0 +1,147 @@
+import AppKit
+import Foundation
+import Testing
+@testable import PaneCordKit
+
+private let source = URL(string: "https://cdn.discordapp.com/attachments/1/2/report.pdf?ex=1&hm=2")!
+
+private func scratch() throws -> (folder: URL, defaults: UserDefaults, name: String) {
+    let name = "PaneCordTests.downloads.\(UUID().uuidString)"
+    let folder = FileManager.default.temporaryDirectory.appending(path: name)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    return (folder, UserDefaults(suiteName: name)!, name)
+}
+
+private func discard(_ scratch: (folder: URL, defaults: UserDefaults, name: String)) {
+    try? FileManager.default.removeItem(at: scratch.folder)
+    scratch.defaults.removePersistentDomain(forName: scratch.name)
+}
+
+/// Writes `contents` after reporting half of it.
+private func writing(_ contents: String) -> DownloadCenter.Transfer {
+    { _, staging, progress in
+        progress(Int64(contents.utf8.count / 2), Int64(contents.utf8.count))
+        try Data(contents.utf8).write(to: staging)
+    }
+}
+
+@Test func attachmentNamesCannotLeaveTheDownloadsFolder() {
+    #expect(DownloadCenter.safeName("report.pdf") == "report.pdf")
+    #expect(DownloadCenter.safeName("../../.zshrc") == "_.._.zshrc")
+    #expect(DownloadCenter.safeName(".hidden") == "hidden")
+    #expect(DownloadCenter.safeName("a:b/c") == "a_b_c")
+    #expect(DownloadCenter.safeName("photo\u{202E}gpj.exe") == "photogpj.exe")
+    #expect(DownloadCenter.safeName(" ... ") == "attachment")
+    let long = DownloadCenter.safeName(String(repeating: "ż", count: 300) + ".png")
+    #expect(long.utf8.count <= 204 && long.hasSuffix(".png"))
+}
+
+@MainActor @Test func savingNeverOverwritesAndIsRemembered() async throws {
+    let place = try scratch()
+    defer { discard(place) }
+    let toasts = ToastCenter()
+    try Data("old".utf8).write(to: place.folder.appending(path: "report.pdf"))
+    let center = DownloadCenter(defaults: place.defaults, folder: place.folder, toasts: toasts, transfer: writing("new bytes"))
+    let id = center.save(source, filename: "report.pdf")
+    #expect(center.downloads.first?.state.isRunning == true)
+    await center.wait(id)
+    let download = try #require(center.downloads.first)
+    #expect(download.state == .finished)
+    #expect(download.destination.lastPathComponent == "report 2.pdf")
+    #expect(try String(contentsOf: download.destination, encoding: .utf8) == "new bytes")
+    #expect(try String(contentsOf: place.folder.appending(path: "report.pdf"), encoding: .utf8) == "old")
+    let quarantine = try download.destination.resourceValues(forKeys: [.quarantinePropertiesKey]).quarantineProperties
+    #expect(quarantine != nil, "a downloaded file is marked for Gatekeeper")
+    #expect(toasts.visible.map(\.kind) == [.success])
+    #expect(center.latest(for: source)?.id == id)
+
+    let history = DownloadCenter(defaults: place.defaults, folder: place.folder, toasts: toasts, transfer: writing(""))
+    #expect(history.downloads.map(\.filename) == ["report 2.pdf"])
+    #expect(history.downloads.first?.source == nil, "signed addresses are not stored")
+    history.clearInactive()
+    #expect(DownloadCenter(defaults: place.defaults, folder: place.folder, toasts: toasts, transfer: writing("")).downloads.isEmpty)
+    #expect(FileManager.default.fileExists(atPath: download.destination.path), "clearing the list keeps the file")
+}
+
+@MainActor @Test func saveAsReplacesTheChosenFile() async throws {
+    let place = try scratch()
+    defer { discard(place) }
+    let target = place.folder.appending(path: "chosen.pdf")
+    try Data("old".utf8).write(to: target)
+    let center = DownloadCenter(defaults: place.defaults, folder: place.folder, toasts: ToastCenter(), transfer: writing("new"))
+    await center.wait(center.save(source, to: target))
+    #expect(try String(contentsOf: target, encoding: .utf8) == "new")
+}
+
+@MainActor @Test func aFailedDownloadLeavesNoFileAndCanBeRetried() async throws {
+    let place = try scratch()
+    defer { discard(place) }
+    let attempts = Attempts()
+    let toasts = ToastCenter()
+    let center = DownloadCenter(defaults: place.defaults, folder: place.folder, toasts: toasts) { _, staging, _ in
+        try Data("part".utf8).write(to: staging)
+        if attempts.next() == 1 { throw URLError(.networkConnectionLost) }
+    }
+    let id = center.save(source, filename: "report.pdf")
+    await center.wait(id)
+    #expect(center.downloads.first?.state == .failed)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: place.folder.path).isEmpty)
+    #expect(toasts.visible.map(\.kind) == [.error])
+    center.retry(id)
+    let again = try #require(center.downloads.first)
+    #expect(center.downloads.count == 1)
+    await center.wait(again.id)
+    #expect(center.downloads.first?.state == .finished)
+}
+
+private final class Attempts: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    func next() -> Int { lock.withLock { count += 1; return count } }
+}
+
+@MainActor @Test func cancellingStopsTheTransferAndWritesNothing() async throws {
+    let place = try scratch()
+    defer { discard(place) }
+    let toasts = ToastCenter()
+    let center = DownloadCenter(defaults: place.defaults, folder: place.folder, toasts: toasts) { _, staging, _ in
+        try await Task.sleep(for: .seconds(60))
+        try Data().write(to: staging)
+    }
+    let id = center.save(source, filename: "report.pdf")
+    #expect(center.save(source, filename: "report.pdf") == id, "the same file is not fetched twice at once")
+    center.cancelAll()
+    #expect(center.downloads.first?.state == .cancelled)
+    #expect(center.runningCount == 0)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: place.folder.path).isEmpty)
+    #expect(toasts.visible.isEmpty)
+}
+
+private func pasteboard(_ items: [(NSPasteboard.PasteboardType, Data)]) -> NSPasteboard {
+    let board = NSPasteboard.withUniqueName()
+    board.clearContents()
+    let item = NSPasteboardItem()
+    for (type, data) in items { item.setData(data, forType: type) }
+    board.writeObjects([item])
+    return board
+}
+
+@Test func pasteAttachesPicturesButLeavesTextToTheField() throws {
+    let png = Data([0x89, 0x50, 0x4E, 0x47])
+    let boards = [
+        pasteboard([(.png, png)]),
+        pasteboard([(.png, png), (.string, Data("https://example.com/cat.png".utf8))]),
+        pasteboard([(.png, png), (.string, Data("a table cell".utf8))]),
+        pasteboard([(.string, Data("hello".utf8))]),
+    ]
+    defer { boards.forEach { $0.releaseGlobally() } }
+    #expect(ComposerPaste.content(of: boards[0]) == .image(png, fileExtension: "png"))
+    #expect(ComposerPaste.content(of: boards[1]) == .image(png, fileExtension: "png"))
+    #expect(ComposerPaste.content(of: boards[2]) == nil)
+    #expect(ComposerPaste.content(of: boards[3]) == nil)
+
+    let file = try ComposerPaste.temporaryFile(png, fileExtension: "png")
+    defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+    #expect(file.lastPathComponent == "image.png")
+    #expect(try Data(contentsOf: file) == png)
+}

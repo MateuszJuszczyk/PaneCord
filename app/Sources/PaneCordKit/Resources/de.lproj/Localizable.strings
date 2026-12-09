@@ -2026,9 +2026,7 @@
 "chat.media.playbackFailed" = "Wiedergabe fehlgeschlagen — erneut versuchen";
 "chat.media.openInBrowser" = "Im Browser öffnen";
 "chat.media.copyImage" = "Bild kopieren";
-"chat.media.saveFailed" = "Die Datei konnte nicht gespeichert werden.";
 "chat.media.copyFailed" = "Das Bild konnte nicht kopiert werden.";
-"chat.media.save" = "Speichern…";
 "chat.pins.loading" = "Angeheftete Nachrichten werden geladen…";
 "chat.pins.jump" = "Zur Nachricht springen";
 "chat.pins.unpin" = "Lösen";
@@ -2347,3 +2345,20 @@
 "menubar.signedOut" = "Nicht angemeldet";
 "menubar.open" = "PaneCord öffnen";
 "menubar.quit" = "PaneCord beenden";
+
+/* Downloads */
+"downloads.title" = "Ladevorgänge";
+"downloads.empty" = "Keine Ladevorgänge";
+"downloads.emptyDetail" = "Gesicherte Anhänge erscheinen hier.";
+"downloads.clear" = "Liste leeren";
+"downloads.cancel" = "Laden abbrechen";
+"downloads.showInFinder" = "Im Finder zeigen";
+"downloads.open" = "Öffnen";
+"downloads.remove" = "Aus der Liste entfernen";
+"downloads.failed" = "Laden fehlgeschlagen";
+"downloads.cancelled" = "Abgebrochen";
+"downloads.done" = "%@ geladen";
+"downloads.failedToast" = "%@ konnte nicht geladen werden";
+"downloads.missing" = "%@ ist nicht mehr vorhanden.";
+"downloads.saveAttachment" = "Anhang sichern";
+"downloads.saveAs" = "Sichern unter…";

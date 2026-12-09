@@ -2023,9 +2023,7 @@
 "chat.media.playbackFailed" = "Odtwarzanie nie udało się — spróbuj ponownie";
 "chat.media.openInBrowser" = "Otwórz w przeglądarce";
 "chat.media.copyImage" = "Kopiuj obraz";
-"chat.media.saveFailed" = "Nie udało się zapisać pliku.";
 "chat.media.copyFailed" = "Nie udało się skopiować obrazu.";
-"chat.media.save" = "Zapisz…";
 "chat.pins.loading" = "Wczytywanie przypiętych wiadomości…";
 "chat.pins.jump" = "Przejdź do wiadomości";
 "chat.pins.unpin" = "Odepnij";
@@ -2344,3 +2342,20 @@
 "menubar.signedOut" = "Nie zalogowano";
 "menubar.open" = "Otwórz PaneCord";
 "menubar.quit" = "Zakończ PaneCord";
+
+/* Downloads */
+"downloads.title" = "Pobrane";
+"downloads.empty" = "Brak pobranych plików";
+"downloads.emptyDetail" = "Tutaj pojawią się zapisane załączniki.";
+"downloads.clear" = "Wyczyść listę";
+"downloads.cancel" = "Anuluj pobieranie";
+"downloads.showInFinder" = "Pokaż w Finderze";
+"downloads.open" = "Otwórz";
+"downloads.remove" = "Usuń z listy";
+"downloads.failed" = "Pobieranie nie powiodło się";
+"downloads.cancelled" = "Anulowano";
+"downloads.done" = "Pobrano %@";
+"downloads.failedToast" = "Nie udało się pobrać %@";
+"downloads.missing" = "Nie ma już pliku %@.";
+"downloads.saveAttachment" = "Zapisz załącznik";
+"downloads.saveAs" = "Zapisz jako…";

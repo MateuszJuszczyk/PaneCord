@@ -161,6 +161,12 @@ struct PaneCordApp: App {
         } label: {
             MenuBarLabel(model: activeModel)
         }
+        Window(LocalizedString.string("downloads.title"), id: DownloadsView.windowID) {
+            DownloadsView().id(localization.language)
+        }
+        .defaultSize(width: 420, height: 460)
+        .keyboardShortcut("l", modifiers: [.command, .option])
+        .defaultLaunchBehavior(.suppressed)
         Window(LocalizedString.string("shortcuts.title"), id: "keyboard-shortcuts") {
             KeyboardShortcutsView(shortcuts: shortcuts).id(localization.language)
         }

@@ -458,6 +458,7 @@ public final class AppSession {
         lifecycle.stop()
         rotatedToken = nil
         CaptchaCenter.shared.cancelAll()
+        DownloadCenter.shared.cancelAll()
         webLoginPresented = false
         signInProblem = nil
         mediaPipeline.endAccount()
