@@ -13,6 +13,7 @@ pub mod interactions;
 pub mod invites;
 pub mod poll_actions;
 pub mod privacy_settings;
+pub mod profile_extras;
 pub mod prune;
 pub mod restrictions;
 pub mod screening;
@@ -743,6 +744,13 @@ pub struct UserProfileResponse {
     /// Legacy effect metadata; its `id` is the effect SKU when `collectibles` is absent.
     #[serde(default)]
     pub profile_effect: Option<LegacyProfileEffect>,
+    /// Profile Privacy withheld details from this viewer. Unofficial, seen in the official client.
+    #[serde(default)]
+    pub private: bool,
+    /// Game widgets (favourite game, rotation, played, want to play), kept raw because the
+    /// shape evolves; `profile_extras::parse_board` reads what it understands.
+    #[serde(default, deserialize_with = "pc_model::lenient::vec")]
+    pub widgets: Vec<serde_json::Value>,
 }
 /// One entry of a profile's `collectibles` list.
 #[derive(Debug, Clone, Default, serde::Deserialize)]
