@@ -8,14 +8,18 @@ struct ProfileCardLoaders {
     var editServerProfile: (() -> Void)?
     /// A private friend nickname, shown where no server nickname applies.
     var friendNickname: String?
+    /// Opens the badge directory.
+    var viewBadges: (() -> Void)?
 
     init(frame: @escaping (Snowflake) async -> ProfileFrame?,
          games: @escaping ([Snowflake]) async -> [Snowflake: GameInfo],
-         editServerProfile: (() -> Void)? = nil, friendNickname: String? = nil) {
+         editServerProfile: (() -> Void)? = nil, friendNickname: String? = nil,
+         viewBadges: (() -> Void)? = nil) {
         self.frame = frame
         self.games = games
         self.editServerProfile = editServerProfile
         self.friendNickname = friendNickname
+        self.viewBadges = viewBadges
     }
 
     @MainActor init(_ model: AppModel, user: Snowflake) {
@@ -25,7 +29,8 @@ struct ProfileCardLoaders {
         }
         self.init(frame: { [weak model] sku in await model?.loadProfileFrame(sku) },
                   games: { [weak model] ids in await model?.loadGames(ids) ?? [:] },
-                  editServerProfile: edit, friendNickname: model.friendNickname(for: user))
+                  editServerProfile: edit, friendNickname: model.friendNickname(for: user),
+                  viewBadges: { [weak model] in model?.menuRequest = .badgeDirectory(user) })
     }
 }
 

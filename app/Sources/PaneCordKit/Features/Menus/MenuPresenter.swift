@@ -6,6 +6,7 @@ enum MenuRequest: Identifiable {
     case nickname(Member)
     case friendNickname(User)
     case editServerProfile(Snowflake)
+    case badgeDirectory(Snowflake)
     case invites(guild: Snowflake, channel: Snowflake?)
     case editChannel(Channel)
     case createChannel(guild: Snowflake, parent: Snowflake?)
@@ -29,6 +30,7 @@ enum MenuRequest: Identifiable {
         case .nickname(let member): "nickname-\(member.id)"
         case .friendNickname(let user): "friend-nickname-\(user.id)"
         case .editServerProfile(let guild): "edit-server-profile-\(guild)"
+        case .badgeDirectory(let user): "badges-\(user)"
         case .invites(let guild, let channel): "invites-\(guild)-\(channel ?? 0)"
         case .editChannel(let channel): "edit-\(channel.id)"
         case .createChannel(let guild, let parent): "create-\(guild)-\(parent ?? 0)"
@@ -155,6 +157,8 @@ struct MenuPresenter: ViewModifier {
             FriendNicknameSheet(user: user)
         case .editServerProfile(let guild):
             ServerProfileEditor(guild: guild)
+        case .badgeDirectory(let user):
+            BadgeDirectoryView(user: user)
         case .invites(let guild, let channel):
             InvitesView(channel: channel ?? (model.channelsByGuild[guild] ?? []).first { $0.kind == .text }?.id,
                         guild: guild)

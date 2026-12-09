@@ -115,4 +115,17 @@ import PaneCordCore
         #expect(preferences.allows(.nameplates, for: 2))
         defaults.removePersistentDomain(forName: "ProfileExtrasTests.cosmetics")
     }
+
+    @Test func badgeDirectoryListsEarnedThenEarnableAndHidesOthersLockedBadges() {
+        let catalog = [
+            UserBadge(badgeID: 19, isEarnable: true),
+            UserBadge(badgeID: 1, owned: true),
+            UserBadge(badgeID: 3, owned: true, hidden: true),
+            UserBadge(badgeID: 4),
+        ]
+        #expect(BadgeDirectoryView.directory(catalog, isOwn: true).map(\.badgeID) == [1, 3, 19])
+        #expect(BadgeDirectoryView.directory(catalog, isOwn: false).map(\.badgeID) == [1])
+        #expect(BadgeProgress(current: 12, threshold: 4).fraction == 1)
+        #expect(BadgeProgress(current: 1, threshold: 4).fraction == 0.25)
+    }
 }

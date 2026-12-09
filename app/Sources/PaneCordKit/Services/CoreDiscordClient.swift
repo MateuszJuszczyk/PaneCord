@@ -1123,7 +1123,18 @@ extension CoreDiscordClient {
                       iconURL: badge.iconUrl.flatMap(URL.init(string:)),
                       rarity: badge.rarity.flatMap(BadgeRarity.init(rawValue:)),
                       currentTier: badge.currentTier, nextTier: badge.nextTier,
-                      infoLabel: badge.infoLabel)
+                      infoLabel: badge.infoLabel,
+                      tiers: badge.tiers.map {
+                          BadgeTier(key: $0.key, name: $0.name,
+                                    iconURL: $0.iconUrl.flatMap(URL.init(string:)),
+                                    milestone: $0.milestoneText)
+                      },
+                      progress: badge.progressCurrent.flatMap { current in
+                          badge.progressThreshold.map {
+                              BadgeProgress(current: current, threshold: $0, label: badge.progressLabel)
+                          }
+                      },
+                      obtainedAt: badge.obtainedAtMs.map { Date(timeIntervalSince1970: Double($0) / 1000) })
     }
     public func saveBadgeSettings(_ settings: BadgeSettings) async throws -> BadgeSettings {
         let saved = try await client.saveBadgeSettings(

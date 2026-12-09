@@ -2265,3 +2265,11 @@
 "serverProfile.imageGlobal" = "Using your main profile";
 "serverProfile.nitroNote" = "A server avatar, banner or bio may need Nitro. Discord decides what it accepts.";
 "menu.server.editProfile" = "Edit Server Profile";
+
+/* Badge directory */
+"badges.directory.title" = "Badges";
+"badges.directory.failed" = "Badges couldn’t be loaded";
+"badges.directory.empty" = "No badges to show";
+"badges.directory.earned" = "Earned";
+"badges.directory.earnedOn" = "Earned %@";
+"badges.directory.notEarned" = "Not earned yet";

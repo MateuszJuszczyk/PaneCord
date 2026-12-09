@@ -1220,7 +1220,10 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
                           description: LocalizedString.string("mock.badges.staffDetail"),
                           owned: true, iconURL: nil, rarity: .mythic),
                 UserBadge(badgeID: 2, name: LocalizedString.string("mock.badges.beta"),
-                          owned: true, isEarnable: true, currentTier: "gold", nextTier: "diamond"),
+                          owned: true, isEarnable: true, currentTier: "gold", nextTier: "diamond",
+                          tiers: [BadgeTier(key: "gold", name: "Gold"), BadgeTier(key: "diamond", name: "Diamond")],
+                          progress: BadgeProgress(current: 3, threshold: 4),
+                          obtainedAt: Date(timeIntervalSince1970: 1_700_000_000)),
             ]
             // The catalog reflects the settings written in this session, in their order.
             let order = badgeSettings.displayOrder(owned: owned.map(\.badgeID))

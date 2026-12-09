@@ -1029,14 +1029,20 @@ public struct UserBadge: Identifiable, Hashable, Sendable {
     public var currentTier: String?
     public var nextTier: String?
     public var infoLabel: String?
+    /// Every level of a tiered badge, lowest first.
+    public var tiers: [BadgeTier]
+    public var progress: BadgeProgress?
+    public var obtainedAt: Date?
     public init(badgeID: UInt32, name: String? = nil, description: String? = nil,
                 owned: Bool = false, hidden: Bool = false, isEarnable: Bool = false,
                 iconURL: URL? = nil, rarity: BadgeRarity? = nil, currentTier: String? = nil,
-                nextTier: String? = nil, infoLabel: String? = nil) {
+                nextTier: String? = nil, infoLabel: String? = nil, tiers: [BadgeTier] = [],
+                progress: BadgeProgress? = nil, obtainedAt: Date? = nil) {
         self.badgeID = badgeID; self.name = name; self.description = description
         self.owned = owned; self.hidden = hidden; self.isEarnable = isEarnable
         self.iconURL = iconURL; self.rarity = rarity; self.currentTier = currentTier
         self.nextTier = nextTier; self.infoLabel = infoLabel
+        self.tiers = tiers; self.progress = progress; self.obtainedAt = obtainedAt
     }
 
     /// Discord profile headers show up to six visible, earned badges in catalog order.
@@ -1050,6 +1056,30 @@ public struct UserBadge: Identifiable, Hashable, Sendable {
         if let currentTier, !currentTier.isEmpty { return currentTier }
         return String(badgeID)
     }
+}
+
+/// One level of a tiered badge.
+public struct BadgeTier: Identifiable, Hashable, Sendable {
+    public var id: String { key }
+    public var key: String
+    public var name: String?
+    public var iconURL: URL?
+    public var milestone: String?
+    public init(key: String, name: String? = nil, iconURL: URL? = nil, milestone: String? = nil) {
+        self.key = key; self.name = name; self.iconURL = iconURL; self.milestone = milestone
+    }
+}
+
+/// The count toward a badge's next tier.
+public struct BadgeProgress: Hashable, Sendable {
+    public var current: Double
+    public var threshold: Double
+    public var label: String?
+    public init(current: Double, threshold: Double, label: String? = nil) {
+        self.current = current; self.threshold = threshold; self.label = label
+    }
+    /// 0...1 of the way to `threshold`.
+    public var fraction: Double { threshold > 0 ? min(1, max(0, current / threshold)) : 0 }
 }
 
 /// The account's own badge display settings: the visible order and the hidden set. Both

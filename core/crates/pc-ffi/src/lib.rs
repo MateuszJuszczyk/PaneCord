@@ -6022,8 +6022,17 @@ pub enum RelationshipAction {
     Unignore,
 }
 
+/// One level of a tiered badge.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct UserBadgeTierView {
+    pub key: String,
+    pub name: Option<String>,
+    pub icon_url: Option<String>,
+    pub milestone_text: Option<String>,
+}
+
 /// One badge from a user's badge catalog.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct UserBadgeView {
     pub badge_id: u32,
     pub name: Option<String>,
@@ -6037,6 +6046,22 @@ pub struct UserBadgeView {
     pub current_tier: Option<String>,
     pub next_tier: Option<String>,
     pub info_label: Option<String>,
+    pub tiers: Vec<UserBadgeTierView>,
+    pub progress_current: Option<f64>,
+    pub progress_threshold: Option<f64>,
+    pub progress_label: Option<String>,
+    /// Unix milliseconds.
+    pub obtained_at_ms: Option<i64>,
+}
+
+/// Discord sends the date as ISO-8601 text or as Unix seconds or milliseconds.
+fn badge_date_ms(value: &str) -> Option<i64> {
+    match value.parse::<i64>() {
+        Ok(number) if number > 100_000_000_000 => Some(number),
+        Ok(number) if number > 0 => number.checked_mul(1000),
+        Ok(_) => None,
+        Err(_) => messages::timestamp_ms(value),
+    }
 }
 
 pub(crate) fn project_user_badge(value: pc_http::UserBadge) -> UserBadgeView {
@@ -6052,6 +6077,20 @@ pub(crate) fn project_user_badge(value: pc_http::UserBadge) -> UserBadgeView {
         current_tier: value.current_tier,
         next_tier: value.next_tier,
         info_label: value.info_label,
+        tiers: value
+            .tiers
+            .into_iter()
+            .map(|tier| UserBadgeTierView {
+                key: tier.key,
+                name: tier.name,
+                icon_url: tier.icon_url,
+                milestone_text: tier.milestone_text,
+            })
+            .collect(),
+        progress_current: value.progress.as_ref().map(|progress| progress.current),
+        progress_threshold: value.progress.as_ref().map(|progress| progress.threshold),
+        progress_label: value.progress.and_then(|progress| progress.label),
+        obtained_at_ms: value.obtained_at.as_deref().and_then(badge_date_ms),
     }
 }
 

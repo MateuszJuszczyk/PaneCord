@@ -2581,6 +2581,78 @@ pub struct UserBadge {
     pub next_tier: Option<String>,
     #[serde(default)]
     pub info_label: Option<String>,
+    /// Every level of a tiered badge, lowest first.
+    #[serde(default)]
+    pub tiers: Vec<UserBadgeTier>,
+    /// The count toward the next tier.
+    #[serde(default)]
+    pub progress: Option<UserBadgeProgress>,
+    /// When the account earned it: ISO-8601 text or a Unix number, as Discord sent it.
+    #[serde(default)]
+    pub obtained_at: Option<String>,
+}
+
+/// The most tiers kept for one badge.
+pub const MAX_BADGE_TIERS: usize = 24;
+
+/// One level of a tiered badge.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct UserBadgeTier {
+    pub key: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub icon_url: Option<String>,
+    #[serde(default)]
+    pub milestone_text: Option<String>,
+}
+
+/// How far the account is toward a badge's next tier.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct UserBadgeProgress {
+    pub current: f64,
+    pub threshold: f64,
+    #[serde(default)]
+    pub label: Option<String>,
+}
+
+fn badge_text(value: &serde_json::Value, key: &str) -> Option<String> {
+    value
+        .get(key)
+        .and_then(|v| v.as_str())
+        .filter(|text| !text.is_empty() && text.chars().count() <= 200)
+        .map(str::to_owned)
+}
+
+/// Discord sends the artwork under three names; take the first that is a usable URL.
+fn badge_icon(value: &serde_json::Value) -> Option<String> {
+    [
+        "simple_icon_raster_url",
+        "complex_icon_static_url",
+        "simple_icon_url",
+    ]
+    .iter()
+    .find_map(|key| {
+        badge_text(value, key).filter(|url| {
+            let path = url.split(['?', '#']).next().unwrap_or(url);
+            url.starts_with("https://") && !path.to_ascii_lowercase().ends_with(".svg")
+        })
+    })
+}
+
+fn badge_progress(value: &serde_json::Value) -> Option<UserBadgeProgress> {
+    let number = |key: &str| {
+        let value = value.get(key)?;
+        value
+            .as_f64()
+            .or_else(|| value.as_str()?.trim().parse().ok())
+            .filter(|number: &f64| number.is_finite() && *number >= 0.0)
+    };
+    Some(UserBadgeProgress {
+        current: number("current")?,
+        threshold: number("threshold").filter(|threshold| *threshold > 0.0)?,
+        label: badge_text(value, "progress_helper_text"),
+    })
 }
 
 /// Read one badge entry. Returns `None` for anything the UI could not render, which is how
@@ -2588,26 +2660,27 @@ pub struct UserBadge {
 fn user_badge(value: &serde_json::Value) -> Option<UserBadge> {
     let badge_id = value.get("badge_id")?.as_u64()?;
     let badge_id = u32::try_from(badge_id).ok()?;
-    let text = |key: &str| {
-        value
-            .get(key)
-            .and_then(|v| v.as_str())
-            .filter(|text| !text.is_empty() && text.chars().count() <= 200)
-            .map(str::to_owned)
-    };
+    let text = |key: &str| badge_text(value, key);
     let flag = |key: &str| value.get(key).and_then(|v| v.as_bool()).unwrap_or(false);
-    // Discord sends the artwork under three names; take the first that is a usable URL.
-    let icon_url = [
-        "simple_icon_raster_url",
-        "complex_icon_static_url",
-        "simple_icon_url",
-    ]
-    .iter()
-    .find_map(|key| {
-        text(key).filter(|url| {
-            let path = url.split(['?', '#']).next().unwrap_or(url);
-            url.starts_with("https://") && !path.to_ascii_lowercase().ends_with(".svg")
+    let list = |key: &str| value.get(key).and_then(|v| v.as_array());
+    let tiers = list("tiers")
+        .into_iter()
+        .flatten()
+        .filter_map(|tier| {
+            Some(UserBadgeTier {
+                key: badge_text(tier, "key")?,
+                name: badge_text(tier, "name"),
+                icon_url: badge_icon(tier),
+                milestone_text: badge_text(tier, "milestone_text"),
+            })
         })
+        .take(MAX_BADGE_TIERS)
+        .collect();
+    let obtained_at = text("obtained_at").or_else(|| {
+        value
+            .get("obtained_at")
+            .and_then(|v| v.as_u64())
+            .map(|number| number.to_string())
     });
     Some(UserBadge {
         badge_id,
@@ -2616,7 +2689,7 @@ fn user_badge(value: &serde_json::Value) -> Option<UserBadge> {
         owned: flag("owned"),
         hidden: flag("hidden"),
         is_earnable: flag("is_earnable"),
-        icon_url,
+        icon_url: badge_icon(value),
         rarity: value
             .get("rarity")
             .and_then(|v| v.as_u64())
@@ -2625,6 +2698,12 @@ fn user_badge(value: &serde_json::Value) -> Option<UserBadge> {
         current_tier: text("current_tier"),
         next_tier: text("next_tier"),
         info_label: text("info_label"),
+        tiers,
+        progress: list("progress")
+            .into_iter()
+            .flatten()
+            .find_map(badge_progress),
+        obtained_at,
     })
 }
 
@@ -7754,6 +7833,32 @@ mod tests {
             fake.requests.lock().unwrap()[0].1.url,
             "https://discord.com/api/v9/users/@me/badges"
         );
+    }
+
+    #[test]
+    fn badge_tiers_progress_and_dates_are_kept() {
+        let badges = user_badges(&json!({"badges": [
+            {"badge_id": 18, "is_earnable": true, "obtained_at": "2018-08-30T00:00:00Z",
+             "progress": [{"current": "x"}, {"current": 8.5, "threshold": "9",
+                           "progress_helper_text": "11 months to go"}],
+             "tiers": [
+                {"key": "first", "name": "First", "milestone_text": "1 year",
+                 "simple_icon_url": "https://cdn.example/first.svg",
+                 "simple_icon_raster_url": "https://cdn.example/first.png"},
+                {"name": "no key"}
+             ]},
+            {"badge_id": 1, "obtained_at": 1776556800000u64}
+        ]}));
+        assert_eq!(badges[0].tiers.len(), 1);
+        assert_eq!(
+            badges[0].tiers[0].icon_url.as_deref(),
+            Some("https://cdn.example/first.png")
+        );
+        let progress = badges[0].progress.as_ref().unwrap();
+        assert_eq!((progress.current, progress.threshold), (8.5, 9.0));
+        assert_eq!(progress.label.as_deref(), Some("11 months to go"));
+        assert_eq!(badges[1].obtained_at.as_deref(), Some("1776556800000"));
+        assert!(badges[1].tiers.is_empty() && badges[1].progress.is_none());
     }
 
     #[tokio::test]

@@ -266,14 +266,22 @@ struct UserProfileView: View {
                         .background(RoundedRectangle(cornerRadius: 3).fill(.secondary.opacity(0.25)))
                 }
                 if !badges.isEmpty {
-                    HStack(spacing: 3) {
-                        ForEach(badges) { badge in BadgeChip(badge: badge) }
+                    Button { extras?.viewBadges?() } label: {
+                        HStack(spacing: 3) {
+                            ForEach(badges) { badge in BadgeChip(badge: badge) }
+                        }
+                        .padding(.horizontal, 4).padding(.vertical, 2)
+                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(.separator))
+                        .contentShape(Rectangle())
                     }
-                    .padding(.horizontal, 4).padding(.vertical, 2)
-                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(.separator))
-                    .accessibilityElement(children: .combine)
+                    .buttonStyle(.plain)
+                    .disabled(extras?.viewBadges == nil)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityAddTraits(.isButton)
                     .accessibilityLabel(LocalizedString.string(
                         "profile.badgesLabel", badges.map(\.title).joined(separator: ", ")))
+                    .accessibilityHint(LocalizedString.string("profile.viewBadges"))
+                    .accessibilityAction { extras?.viewBadges?() }
                 }
             }
         }

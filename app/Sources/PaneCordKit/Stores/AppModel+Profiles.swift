@@ -1,6 +1,11 @@
 import Foundation
 
 extension AppModel {
+    /// A fresh badge catalog for the directory, which has to tell a failure from an empty list.
+    public func badgeCatalog(_ user: Snowflake) async throws -> [UserBadge] {
+        try await service.userBadges(user: user == currentUser?.id ? nil : user)
+    }
+
     /// Names and artwork for board games, cached for the session. Unknown ids stay absent, so
     /// the card falls back to the id instead of inventing a title.
     @discardableResult

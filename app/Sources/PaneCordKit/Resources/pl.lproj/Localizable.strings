@@ -2262,3 +2262,11 @@
 "serverProfile.imageGlobal" = "Z profilu głównego";
 "serverProfile.nitroNote" = "Awatar, baner lub opis na serwerze mogą wymagać Nitro. O przyjęciu decyduje Discord.";
 "menu.server.editProfile" = "Edytuj profil serwera";
+
+/* Badge directory */
+"badges.directory.title" = "Odznaki";
+"badges.directory.failed" = "Nie udało się wczytać odznak";
+"badges.directory.empty" = "Brak odznak do pokazania";
+"badges.directory.earned" = "Zdobyta";
+"badges.directory.earnedOn" = "Zdobyta %@";
+"badges.directory.notEarned" = "Jeszcze niezdobyta";

@@ -2265,3 +2265,11 @@
 "serverProfile.imageGlobal" = "Wie im Hauptprofil";
 "serverProfile.nitroNote" = "Server-Avatar, Banner oder Biografie benötigen eventuell Nitro. Discord entscheidet, was angenommen wird.";
 "menu.server.editProfile" = "Serverprofil bearbeiten";
+
+/* Badge directory */
+"badges.directory.title" = "Abzeichen";
+"badges.directory.failed" = "Abzeichen konnten nicht geladen werden";
+"badges.directory.empty" = "Keine Abzeichen vorhanden";
+"badges.directory.earned" = "Erhalten";
+"badges.directory.earnedOn" = "Erhalten am %@";
+"badges.directory.notEarned" = "Noch nicht erhalten";
