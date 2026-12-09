@@ -31,53 +31,111 @@ struct ConversationCallView: View {
     var body: some View {
         let voice = model.voice
         let active = voice.channel == channel.id
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Label(channel.displayName, systemImage: "phone.fill")
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                Text(status)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                if active {
-                    Button(LocalizedString.string(voice.muted ? "sidebar.panel.unmute" : "sidebar.panel.mute"),
-                           systemImage: voice.muted ? "mic.slash.fill" : "mic.fill") {
-                        voice.setControls(muted: !voice.muted, deafened: voice.deafened)
-                    }
-                    .labelStyle(.iconOnly)
-                    .disabled(!voice.canPreview)
-                    Button(LocalizedString.string(voice.deafened ? "sidebar.panel.undeafen" : "sidebar.panel.deafen"),
-                           systemImage: voice.deafened ? "speaker.slash.fill" : "headphones") {
-                        voice.setControls(muted: voice.muted, deafened: !voice.deafened)
-                    }
-                    .labelStyle(.iconOnly)
-                    .disabled(!voice.canPreview)
-                    if model.isRinging(channel.id) {
-                        Button(LocalizedString.string("chat.header.stopRinging")) {
-                            Task { await model.stopRinging(channel.id) }
+        let call = model.dmCall(channel: channel.id)
+        let failed = voice.failedChannel == channel.id
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Circle()
+                    .fill(statusColor(active: active, failed: failed))
+                    .frame(width: 8, height: 8)
+                    .accessibilityHidden(true)
+
+                HStack(spacing: 6) {
+                    Text(channel.displayName)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text("·")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.tertiary)
+                    Text(status)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(statusColor(active: active, failed: failed))
+                        .lineLimit(1)
+                    if active, let start = voice.channelStartTime {
+                        Text("·")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.tertiary)
+                        TimelineView(.periodic(from: .now, by: 1)) { context in
+                            let clock = VoiceCallDuration.clock(since: start, now: context.date)
+                            Text(clock)
+                                .font(.system(size: 12).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .accessibilityLabel(LocalizedString.string("voice.callDuration", clock))
                         }
                     }
                 }
-                ConversationCallButton(channel: channel)
+
+                Spacer(minLength: 8)
+
+                HStack(spacing: 6) {
+                    if active {
+                        CallBannerIconButton(
+                            symbol: voice.muted ? "mic.slash.fill" : "mic.fill",
+                            label: LocalizedString.string(voice.muted ? "sidebar.panel.unmute" : "sidebar.panel.mute"),
+                            activeColor: voice.muted ? .red : nil,
+                            disabled: !voice.canPreview
+                        ) {
+                            voice.setControls(muted: !voice.muted, deafened: voice.deafened)
+                        }
+
+                        CallBannerIconButton(
+                            symbol: voice.deafened ? "speaker.slash.fill" : "headphones",
+                            label: LocalizedString.string(voice.deafened ? "sidebar.panel.undeafen" : "sidebar.panel.deafen"),
+                            activeColor: voice.deafened ? .red : nil,
+                            disabled: !voice.canPreview
+                        ) {
+                            voice.setControls(muted: voice.muted, deafened: !voice.deafened)
+                        }
+
+                        if model.isRinging(channel.id) {
+                            CallBannerPillButton(
+                                title: LocalizedString.string("chat.header.stopRinging"),
+                                tint: nil
+                            ) {
+                                Task { await model.stopRinging(channel.id) }
+                            }
+                        }
+
+                        CallBannerActionButton(
+                            symbol: "phone.down.fill",
+                            label: LocalizedString.string("voice.panel.disconnect"),
+                            fill: .red
+                        ) {
+                            model.leavePrivateCall(channel.id)
+                        }
+                    } else {
+                        let key = call == nil ? "chat.header.startCall" : "sidebar.dm.joinCall"
+                        let disabled = !voice.isAvailable || call?.unavailable == true
+                        CallBannerPillButton(
+                            title: LocalizedString.string(key),
+                            symbol: "phone.fill",
+                            tint: .green,
+                            disabled: disabled
+                        ) {
+                            model.startPrivateCall(channel)
+                        }
+                    }
+                }
             }
+
             if active {
-                ScrollView(.horizontal) {
-                    HStack(spacing: 8) {
-                        ForEach(voice.participants) { participant in
-                            let name = displayName(participant.user)
-                            Label(name, systemImage: participant.selfMuted || participant.muted ? "mic.slash" : "person.circle.fill")
-                                .font(.caption)
-                                .foregroundStyle(participant.speaking ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-                                .lineLimit(1)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(.quaternary, in: Capsule())
+                if !voice.participants.isEmpty {
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 8) {
+                            ForEach(voice.participants) { participant in
+                                CallParticipantChip(
+                                    participant: participant,
+                                    name: displayName(participant.user),
+                                    user: participantUser(participant.user)
+                                )
+                            }
                         }
                     }
+                    .scrollIndicators(.hidden)
+                    .frame(height: 30)
                 }
-                .scrollIndicators(.hidden)
-                .frame(height: 26)
+
                 if !voice.videoTiles.isEmpty || voice.screenTile != nil {
                     ScrollView(.horizontal) {
                         HStack(spacing: 8) {
@@ -94,14 +152,40 @@ struct ConversationCallView: View {
                     .frame(height: 110)
                 }
             }
-            if active || voice.failedChannel == channel.id, let error = voice.error ?? (active ? model.ringError : nil) {
-                Text(error).font(.caption).foregroundStyle(.red)
+
+            if active || failed, let error = voice.error ?? (active ? model.ringError : nil) {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background(.regularMaterial)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background {
+            ZStack {
+                Rectangle().fill(.regularMaterial)
+                Rectangle().fill(statusColor(active: active, failed: failed).opacity(0.06))
+            }
+        }
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(.primary.opacity(0.10))
+                .frame(height: 0.5)
+        }
         .accessibilityElement(children: .contain)
+    }
+
+    private func statusColor(active: Bool, failed: Bool) -> Color {
+        if failed { return .red }
+        if active {
+            if !model.voice.canPreview { return .orange }
+            if model.isRinging(channel.id), model.dmCall(channel: channel.id)?.ringing.isEmpty != true {
+                return .orange
+            }
+            return .green
+        }
+        return .green
     }
 
     private var status: String {
@@ -116,6 +200,194 @@ struct ConversationCallView: View {
     }
 
     private func displayName(_ id: Snowflake) -> String {
-        model.knownUser(id)?.displayName ?? channel.recipients.first { $0.id == id }?.displayName ?? String(id)
+        if let me = model.currentUser, me.id == id { return me.displayName }
+        return model.knownUser(id)?.displayName
+            ?? channel.recipients.first { $0.id == id }?.displayName
+            ?? String(id)
+    }
+
+    private func participantUser(_ id: Snowflake) -> User? {
+        if let me = model.currentUser, me.id == id { return me }
+        return model.knownUser(id) ?? channel.recipients.first { $0.id == id }
+    }
+}
+
+private struct CallParticipantChip: View {
+    let participant: VoiceParticipant
+    let name: String
+    let user: User?
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if let user {
+                AvatarView(user: user, size: 20, showsStatus: false, animatesDecoration: false)
+                    .overlay {
+                        if participant.speaking {
+                            Circle().strokeBorder(.green, lineWidth: 1.5).padding(-1.5)
+                        }
+                    }
+                    .accessibilityHidden(true)
+            } else {
+                Image(systemName: "person.circle.fill")
+                    .font(.system(size: 16))
+                    .foregroundStyle(participant.speaking ? Color.green : Color.secondary)
+                    .accessibilityHidden(true)
+            }
+
+            Text(name)
+                .font(.system(size: 12, weight: participant.speaking ? .semibold : .medium))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+
+            if participant.selfMuted || participant.muted {
+                Image(systemName: "mic.slash.fill")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.red)
+                    .accessibilityHidden(true)
+            }
+            if participant.selfDeafened || participant.deafened {
+                Image(systemName: "speaker.slash.fill")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.red)
+                    .accessibilityHidden(true)
+            }
+            if participant.cameraOn {
+                Image(systemName: "video.fill")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.green)
+                    .accessibilityHidden(true)
+            }
+            if participant.streaming {
+                Image(systemName: "rectangle.on.rectangle")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.green)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.leading, 5)
+        .padding(.trailing, 10)
+        .padding(.vertical, 4)
+        .background(
+            Capsule(style: .continuous)
+                .fill(participant.speaking ? Color.green.opacity(0.16) : Color.primary.opacity(0.10))
+        )
+        .overlay(
+            Capsule(style: .continuous)
+                .strokeBorder(participant.speaking ? Color.green.opacity(0.65) : Color.primary.opacity(0.08),
+                              lineWidth: participant.speaking ? 1 : 0.5)
+        )
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(VoiceParticipantAnnouncement.text(name: name, participant: participant))
+    }
+}
+
+private struct CallBannerIconButton: View {
+    let symbol: String
+    let label: String
+    var activeColor: Color?
+    var disabled = false
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(activeColor != nil ? Color.white : Color.primary)
+                .frame(width: 30, height: 28)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(backgroundColor)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(.primary.opacity(activeColor != nil ? 0 : 0.08), lineWidth: 0.5)
+                )
+                .opacity(disabled ? 0.4 : 1)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .disabled(disabled)
+        .help(label)
+        .accessibilityLabel(label)
+    }
+
+    private var backgroundColor: Color {
+        if let activeColor {
+            return hovering && !disabled ? activeColor.opacity(0.88) : activeColor
+        }
+        return Color.primary.opacity(hovering && !disabled ? 0.20 : 0.13)
+    }
+}
+
+private struct CallBannerActionButton: View {
+    let symbol: String
+    let label: String
+    let fill: Color
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 36, height: 28)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(hovering ? fill.opacity(0.86) : fill)
+                )
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(label)
+        .accessibilityLabel(label)
+    }
+}
+
+private struct CallBannerPillButton: View {
+    let title: String
+    var symbol: String?
+    var tint: Color?
+    var disabled = false
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                if let symbol {
+                    Image(systemName: symbol)
+                        .font(.system(size: 11, weight: .semibold))
+                }
+                Text(title)
+                    .font(.system(size: 12, weight: .medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(tint != nil ? Color.white : Color.primary)
+            .padding(.horizontal, 10)
+            .frame(height: 28)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(backgroundColor)
+            )
+            .overlay(
+                Capsule(style: .continuous)
+                    .strokeBorder(.primary.opacity(tint != nil ? 0 : 0.10), lineWidth: 0.5)
+            )
+            .opacity(disabled ? 0.4 : 1)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .disabled(disabled)
+        .help(title)
+        .accessibilityLabel(title)
+    }
+
+    private var backgroundColor: Color {
+        if let tint {
+            return hovering && !disabled ? tint.opacity(0.86) : tint
+        }
+        return Color.primary.opacity(hovering && !disabled ? 0.20 : 0.13)
     }
 }

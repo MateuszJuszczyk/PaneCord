@@ -3267,9 +3267,15 @@ impl HttpClient {
             return Err(Error::InvalidChannelSettings);
         }
         let body = serde_json::json!({"channel_overrides": {channel.to_string(): fields}});
+        // Guild 0 names direct and group messages, which Discord addresses as `@me`.
+        let scope = if guild == 0 {
+            "@me".to_owned()
+        } else {
+            guild.to_string()
+        };
         self.request(
             "PATCH",
-            format!("/users/@me/guilds/{guild}/settings"),
+            format!("/users/@me/guilds/{scope}/settings"),
             Some(body.to_string().into_bytes()),
         )
         .await

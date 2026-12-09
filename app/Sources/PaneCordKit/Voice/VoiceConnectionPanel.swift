@@ -29,60 +29,29 @@ struct VoiceConnectionPanel: View {
     @State private var camera = CameraCapture()
     @State private var screen = ScreenCapture()
     @State private var showsActivities = false
+    @State private var showsSoundboard = false
     @State private var showsScreen = false
     @State private var showsCall = false
     @State private var lifetime = CallPanelLifetime()
+
     var body: some View {
         let voice = model.voice
         if voice.isActive || voice.error != nil {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
-                    Image(systemName: "waveform")
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(voice.isActive ? voice.channelName : "Voice disconnected")
-                            .font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                        HStack(spacing: 4) {
-                            Text(status(voice.phase)).font(.system(size: 11)).foregroundStyle(.secondary)
-                            if voice.isActive, let start = voice.channelStartTime {
-                                Text("·").font(.system(size: 11)).foregroundStyle(.secondary)
-                                TimelineView(.periodic(from: .now, by: 1)) { context in
-                                    Text(VoiceCallDuration.clock(since: start, now: context.date))
-                                        .font(.system(size: 11).monospacedDigit())
-                                        .foregroundStyle(.secondary)
-                                        .accessibilityLabel(LocalizedString.string("voice.callDuration",
-                                                                                   VoiceCallDuration.clock(since: start, now: context.date)))
-                                }
-                            }
-                            if voice.isActive, let region = voice.region {
-                                Text("·").font(.system(size: 11)).foregroundStyle(.secondary)
-                                Text(LocalizedString.string("voice.region", region))
-                                    .font(.system(size: 11)).foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .help(LocalizedString.string("voice.region", region))
-                            }
-                        }
-                    }
-                    Spacer(minLength: 0)
-                    if voice.isActive {
-                        Button { showsCall = true } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
-                            .buttonStyle(.borderless)
-                            .help(LocalizedString.string("voice.call.open"))
-                            .accessibilityLabel(LocalizedString.string("voice.call.open"))
-                        Button { voice.stop() } label: { Image(systemName: "phone.down.fill") }
-                            .buttonStyle(.borderless).help(LocalizedString.string("voice.panel.disconnect"))
-                            .accessibilityLabel(LocalizedString.string("voice.panel.disconnect"))
-                    }
-                }
+            VStack(alignment: .leading, spacing: 8) {
+                header(voice)
+
                 if voice.isActive {
                     if !voice.videoTiles.isEmpty {
                         VideoTileRow(tiles: voice.videoTiles, name: name)
                     }
-                    if let screen = voice.screenTile {
+
+                    if let screenTile = voice.screenTile {
                         Button {
                             showsScreen = true
                         } label: {
-                            VideoTile(name: name(screen.user), buffer: screen.buffer, fitsContent: true)
-                                .frame(height: 140)
+                            VideoTile(name: name(screenTile.user), buffer: screenTile.buffer, fitsContent: true)
+                                .frame(height: 128)
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -90,53 +59,53 @@ struct VoiceConnectionPanel: View {
                         .accessibilityLabel(LocalizedString.string("voice.screen.enlarge"))
                     } else if let user = voice.watchingScreen {
                         Text(LocalizedString.string("voice.screen.watching", name(user)))
-                            .font(.system(size: 11)).foregroundStyle(.secondary)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
                     }
-                    if voice.participants.isEmpty {
-                        Text(LocalizedString.string("voice.panel.empty")).font(.system(size: 11)).foregroundStyle(.secondary)
-                    } else {
-                        ForEach(voice.participants) { participant in
-                            VoiceParticipantRow(
-                                participant: participant,
-                                name: name(participant.user),
-                                watchTitle: watchTitle(for: participant),
-                                onWatch: { performMediaAction { await voice.watchScreen(participant.user) } }
-                            )
-                        }
-                    }
-                    if let channel = voice.channel, let guild = model.guild(owningChannel: channel) {
-                        SoundboardPicker(guild: guild, channel: channel)
-                        Button(LocalizedString.string("activities.menuItem"), systemImage: "app.badge") {
-                            showsActivities = true
-                        }
-                        .controlSize(.small)
-                    }
-                    if let channel = voice.channel {
-                        HStack(spacing: 8) {
-                            VoiceEffectPicker()
-                            if let error = model.voiceEffectError {
-                                Text(error).font(.system(size: 11)).foregroundStyle(.red)
-                                    .lineLimit(1)
-                            }
-                        }
-                        .overlay(alignment: .topTrailing) {
-                            VoiceEffectOverlay(channel: channel)
-                        }
-                    }
-                    VStack(alignment: .leading, spacing: 6) {
-                        CameraSection(camera: camera, voice: voice, run: performMediaAction)
-                        ScreenSection(screen: screen, voice: voice, run: performMediaAction)
+
+                    participantsList(voice)
+
+                    actionBar(voice)
+
+                    activePreviews(voice)
+
+                    if let error = model.voiceEffectError {
+                        Text(error)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.red)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     if let error = voice.screenError {
-                        Text(error).font(.system(size: 11)).foregroundStyle(.red)
+                        Text(error)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.red)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
+
                 if let error = voice.error {
-                    Text(error).font(.system(size: 11)).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                    Text(error)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .padding(.horizontal, 16).padding(.vertical, 8)
+            .padding(10)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(.primary.opacity(0.07))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
+            )
+            .overlay(alignment: .topTrailing) {
+                if let channel = voice.channel {
+                    VoiceEffectOverlay(channel: channel)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.top, 4)
             .accessibilityElement(children: .contain)
             .task {
                 camera.refreshDevices()
@@ -146,8 +115,8 @@ struct VoiceConnectionPanel: View {
                 if let channel = voice.channel { ActivitiesView(channel: channel).id(channel) }
             }
             .sheet(isPresented: $showsScreen) {
-                if let screen = voice.screenTile {
-                    VideoTile(name: name(screen.user), buffer: screen.buffer, fitsContent: true)
+                if let screenTile = voice.screenTile {
+                    VideoTile(name: name(screenTile.user), buffer: screenTile.buffer, fitsContent: true)
                         .frame(minWidth: 480, idealWidth: 880, minHeight: 270, idealHeight: 495)
                         .padding()
                         .toolbar {
@@ -157,13 +126,15 @@ struct VoiceConnectionPanel: View {
                 }
             }
             .sheet(isPresented: $showsCall) {
-                CallWorkspace(voice: voice, camera: camera, screen: screen, run: performMediaAction, name: name)
+                CallWorkspace(voice: voice, camera: camera, screen: screen, run: performMediaAction,
+                              name: name, user: participantUser)
             }
             .onChange(of: voice.watchingScreen) { _, watching in
                 if watching == nil { showsScreen = false }
             }
             .onChange(of: voice.channel) { _, _ in
                 showsActivities = false
+                showsSoundboard = false
                 showsCall = false
             }
             .onAppear { lifetime.ticket = UUID() }
@@ -176,6 +147,213 @@ struct VoiceConnectionPanel: View {
             }
         }
     }
+
+    @ViewBuilder
+    private func header(_ voice: VoiceController) -> some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(phaseColor(voice))
+                .frame(width: 8, height: 8)
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(voice.isActive ? voice.channelName : "Voice disconnected")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                HStack(spacing: 4) {
+                    Text(status(voice.phase))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(phaseColor(voice))
+                        .lineLimit(1)
+                    if voice.isActive, let start = voice.channelStartTime {
+                        Text("·")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.tertiary)
+                        TimelineView(.periodic(from: .now, by: 1)) { context in
+                            let clock = VoiceCallDuration.clock(since: start, now: context.date)
+                            Text(clock)
+                                .font(.system(size: 11).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .accessibilityLabel(LocalizedString.string("voice.callDuration", clock))
+                        }
+                    }
+                    if voice.isActive, let region = voice.region {
+                        Text("·")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.tertiary)
+                        Text(region)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .help(LocalizedString.string("voice.region", region))
+                    }
+                }
+            }
+
+            Spacer(minLength: 4)
+
+            if voice.isActive {
+                HStack(spacing: 5) {
+                    VoiceHeaderIconButton(
+                        symbol: "arrow.up.left.and.arrow.down.right",
+                        label: LocalizedString.string("voice.call.open"),
+                        fill: nil
+                    ) {
+                        showsCall = true
+                    }
+                    VoiceHeaderIconButton(
+                        symbol: "phone.down.fill",
+                        label: LocalizedString.string("voice.panel.disconnect"),
+                        fill: .red
+                    ) {
+                        voice.stop()
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func participantsList(_ voice: VoiceController) -> some View {
+        if voice.participants.isEmpty {
+            Text(LocalizedString.string("voice.panel.empty"))
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .padding(.vertical, 2)
+        } else {
+            let rows = VStack(alignment: .leading, spacing: 3) {
+                ForEach(voice.participants) { participant in
+                    VoiceParticipantRow(
+                        participant: participant,
+                        name: name(participant.user),
+                        user: participantUser(participant.user),
+                        watchTitle: watchTitle(for: participant),
+                        onWatch: { performMediaAction { await voice.watchScreen(participant.user) } },
+                        model: model
+                    )
+                }
+            }
+            if voice.participants.count > 4 {
+                ScrollView {
+                    rows
+                }
+                .scrollIndicators(.hidden)
+                .frame(maxHeight: 132)
+            } else {
+                rows
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func actionBar(_ voice: VoiceController) -> some View {
+        HStack(spacing: 5) {
+            CameraControlGroup(camera: camera, voice: voice, run: performMediaAction)
+            ScreenControlGroup(screen: screen, voice: voice, run: performMediaAction)
+            VoiceEffectPicker()
+            if let channel = voice.channel, let guild = model.guild(owningChannel: channel) {
+                VoiceActionSquareButton(
+                    symbol: "music.note.list",
+                    label: LocalizedString.string("voice.soundboard.title"),
+                    active: showsSoundboard
+                ) {
+                    showsSoundboard.toggle()
+                }
+                .popover(isPresented: $showsSoundboard, arrowEdge: .top) {
+                    SoundboardPicker(guild: guild, channel: channel)
+                        .padding(12)
+                        .frame(width: 260)
+                }
+
+                VoiceActionSquareButton(
+                    symbol: "app.badge",
+                    label: LocalizedString.string("activities.menuItem"),
+                    active: showsActivities
+                ) {
+                    showsActivities = true
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func activePreviews(_ voice: VoiceController) -> some View {
+        if camera.isRunning, let session = camera.session {
+            ZStack(alignment: .bottomLeading) {
+                CameraPreview(session: session)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 108)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .accessibilityLabel(LocalizedString.string("voice.panel.cameraPreview"))
+                PreviewStatusBadge(
+                    text: LocalizedString.string(voice.hasCameraFrames ? "voice.camera.sharing"
+                        : voice.isSendingCamera ? "voice.preview.starting" : "voice.preview.local"),
+                    isLive: voice.hasCameraFrames
+                )
+            }
+        } else if let note = cameraStatusNote {
+            Text(note.text)
+                .font(.system(size: 11))
+                .foregroundStyle(note.isError ? .red : .secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+
+        if screen.isRunning {
+            ZStack(alignment: .bottomLeading) {
+                ScreenPreview(frames: screen.frames)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 108)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .accessibilityLabel(LocalizedString.string("voice.panel.screenPreview"))
+                PreviewStatusBadge(
+                    text: LocalizedString.string(voice.hasScreenFrames ? "voice.screen.sharing"
+                        : voice.isSharingScreen ? "voice.preview.starting" : "voice.preview.local"),
+                    isLive: voice.hasScreenFrames
+                )
+            }
+        } else if let note = screenStatusNote(voice) {
+            Text(note.text)
+                .font(.system(size: 11))
+                .foregroundStyle(note.isError ? .red : .secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var cameraStatusNote: (text: String, isError: Bool)? {
+        switch camera.state {
+        case .idle, .running: nil
+        case .requestingPermission: ("Waiting for camera permission", false)
+        case .starting: (LocalizedString.string("voice.preview.starting"), false)
+        case .denied: ("Camera access is denied. Allow it in System Settings.", true)
+        case .restricted: ("Camera access is restricted on this Mac.", true)
+        case .noCamera: ("No camera found.", true)
+        case .failed(let message): (message, true)
+        }
+    }
+
+    private func screenStatusNote(_ voice: VoiceController) -> (text: String, isError: Bool)? {
+        switch screen.state {
+        case .idle:
+            voice.isSharingScreen ? (LocalizedString.string("voice.screen.waiting"), false) : nil
+        case .running: nil
+        case .requestingPermission: (LocalizedString.string("voice.screen.picker.permission"), false)
+        case .starting: (LocalizedString.string("voice.preview.starting"), false)
+        case .denied: (LocalizedString.string("voice.screen.picker.denied"), true)
+        case .noSource: ("No screen or window to preview.", true)
+        case .failed(let message): (message, true)
+        }
+    }
+
+    private func phaseColor(_ voice: VoiceController) -> Color {
+        if !voice.isActive || voice.error != nil { return .red }
+        switch voice.phase {
+        case "ready", "connected": return .green
+        case "idle": return .red
+        default: return .orange
+        }
+    }
+
     private func performMediaAction(_ action: @escaping @MainActor () async -> Void) {
         guard let ticket = lifetime.ticket else { return }
         let lifetime = lifetime
@@ -194,15 +372,262 @@ struct VoiceConnectionPanel: View {
               let me = model.currentUser?.id, participant.user != me else { return nil }
         return LocalizedString.string("voice.screen.watch.start")
     }
+
     private func name(_ user: Snowflake) -> String {
-        model.member(user)?.displayName ?? model.knownUser(user)?.displayName ?? String(user)
+        if let me = model.currentUser, me.id == user { return me.displayName }
+        return model.member(user)?.displayName ?? model.knownUser(user)?.displayName ?? String(user)
     }
+
+    private func participantUser(_ user: Snowflake) -> User? {
+        if let me = model.currentUser, me.id == user { return me }
+        if let member = model.member(user) { return member.user }
+        return model.knownUser(user)
+    }
+
     private func status(_ phase: String) -> String {
         switch phase {
         case "ready", "connected": "Voice connected"
         case "permission": "Waiting for microphone permission"
         case "idle": "Disconnected"
         default: "Connecting…"
+        }
+    }
+}
+
+private struct PreviewStatusBadge: View {
+    let text: String
+    let isLive: Bool
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Circle()
+                .fill(isLive ? Color.green : Color.orange)
+                .frame(width: 6, height: 6)
+            Text(text)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .background(Capsule(style: .continuous).fill(.black.opacity(0.65)))
+        .padding(6)
+    }
+}
+
+private struct VoiceHeaderIconButton: View {
+    let symbol: String
+    let label: String
+    let fill: Color?
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(fill != nil ? Color.white : Color.primary)
+                .frame(width: 26, height: 26)
+                .background(
+                    Circle()
+                        .fill(backgroundColor)
+                )
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(label)
+        .accessibilityLabel(label)
+    }
+
+    private var backgroundColor: Color {
+        if let fill {
+            return hovering ? fill.opacity(0.85) : fill
+        }
+        return Color.primary.opacity(hovering ? 0.18 : 0.10)
+    }
+}
+
+private struct VoiceActionSquareButton: View {
+    let symbol: String
+    let label: String
+    var active = false
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(active ? Color.white : Color.primary)
+                .frame(width: 30, height: 30)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(active ? Color.accentColor : Color.primary.opacity(hovering ? 0.16 : 0.10))
+                )
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(label)
+        .accessibilityLabel(label)
+    }
+}
+
+private struct CameraControlGroup: View {
+    let camera: CameraCapture
+    let voice: VoiceController
+    let run: (@escaping @MainActor () async -> Void) -> Void
+    @State private var hoveringButton = false
+    @State private var hoveringMenu = false
+
+    private var broadcastDisabled: Bool {
+        !voice.isSendingCamera && (!voice.canSendCamera || camera.devices.isEmpty
+            || camera.state == .requestingPermission || camera.state == .starting)
+    }
+
+    private var previewDisabled: Bool {
+        voice.isSendingCamera || !voice.canPreview || camera.state == .requestingPermission
+            || camera.state == .starting || (camera.devices.isEmpty && !camera.isRunning)
+    }
+
+    private var broadcastAction: String {
+        LocalizedString.string(voice.isSendingCamera ? "voice.camera.broadcast.stop" : "voice.camera.broadcast.start")
+    }
+
+    private var previewAction: String {
+        LocalizedString.string(camera.isRunning ? "voice.camera.preview.stop" : "voice.camera.preview.start")
+    }
+
+    var body: some View {
+        HStack(spacing: 1) {
+            Button {
+                if voice.isSendingCamera {
+                    voice.stopCamera()
+                } else {
+                    if camera.isRunning { voice.togglePreview(camera, for: .camera) }
+                    run { await voice.setCameraEnabled(true, camera: camera) }
+                }
+            } label: {
+                Image(systemName: voice.isSendingCamera ? "video.fill" : "video")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(voice.isSendingCamera ? Color.white : Color.primary)
+                    .frame(maxWidth: .infinity, minHeight: 30, maxHeight: 30)
+                    .background(
+                        UnevenRoundedRectangle(topLeadingRadius: 8, bottomLeadingRadius: 8,
+                                               bottomTrailingRadius: 2, topTrailingRadius: 2,
+                                               style: .continuous)
+                            .fill(voice.isSendingCamera
+                                  ? Color.green
+                                  : Color.primary.opacity(hoveringButton && !broadcastDisabled ? 0.16 : 0.10))
+                    )
+                    .contentShape(Rectangle())
+                    .opacity(broadcastDisabled ? 0.38 : 1)
+            }
+            .buttonStyle(.plain)
+            .onHover { hoveringButton = $0 }
+            .help(broadcastAction)
+            .accessibilityLabel(broadcastAction)
+            .disabled(broadcastDisabled)
+
+            Menu {
+                Button(previewAction, systemImage: camera.isRunning ? "eye.slash" : "eye") {
+                    voice.togglePreview(camera, for: .camera)
+                }
+                .disabled(previewDisabled)
+
+                if !camera.devices.isEmpty {
+                    Divider()
+                    Picker(LocalizedString.string("voice.panel.chooseCamera"),
+                           selection: Binding(get: { camera.selectedID ?? "" },
+                                              set: { camera.select($0.isEmpty ? nil : $0) })) {
+                        ForEach(camera.devices) { device in
+                            Text(device.name).tag(device.id)
+                        }
+                    }
+                    .pickerStyle(.inline)
+                    .disabled(voice.isSendingCamera)
+                }
+            } label: {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(camera.isRunning && !voice.isSendingCamera ? Color.accentColor : Color.secondary)
+                    .frame(width: 18, height: 30)
+                    .background(
+                        UnevenRoundedRectangle(topLeadingRadius: 2, bottomLeadingRadius: 2,
+                                               bottomTrailingRadius: 8, topTrailingRadius: 8,
+                                               style: .continuous)
+                            .fill(.primary.opacity(hoveringMenu ? 0.16 : 0.10))
+                    )
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .onHover { hoveringMenu = $0 }
+            .help(LocalizedString.string("voice.panel.chooseCamera"))
+            .accessibilityLabel(LocalizedString.string("voice.panel.chooseCamera"))
+        }
+    }
+}
+
+private struct ScreenControlGroup: View {
+    let screen: ScreenCapture
+    let voice: VoiceController
+    let run: (@escaping @MainActor () async -> Void) -> Void
+    @State private var hoveringMenu = false
+
+    private var previewDisabled: Bool {
+        voice.isSharingScreen || !voice.canPreview || !screen.canStart
+    }
+
+    private var previewAction: String {
+        LocalizedString.string(screen.isRunning ? "voice.screen.preview.stop" : "voice.screen.preview.start")
+    }
+
+    var body: some View {
+        HStack(spacing: 1) {
+            ScreenShareButton(screen: screen, voice: voice, run: run, pillStyle: true)
+                .clipShape(
+                    UnevenRoundedRectangle(topLeadingRadius: 8, bottomLeadingRadius: 8,
+                                           bottomTrailingRadius: 2, topTrailingRadius: 2,
+                                           style: .continuous)
+                )
+
+            Menu {
+                Button(previewAction, systemImage: screen.isRunning ? "eye.slash" : "eye") {
+                    voice.togglePreview(screen, for: .screen)
+                }
+                .disabled(previewDisabled)
+
+                if screen.sources.count > 1 {
+                    Divider()
+                    Picker(LocalizedString.string("voice.panel.chooseScreen"),
+                           selection: Binding(get: { screen.selectedID ?? "" },
+                                              set: { screen.select($0.isEmpty ? nil : $0) })) {
+                        Text(LocalizedString.string("voice.screen.primaryDisplay")).tag("")
+                        ForEach(screen.sources, id: \.selectionKey) { source in
+                            Text(source.name).tag(source.selectionKey)
+                        }
+                    }
+                    .pickerStyle(.inline)
+                    .disabled(voice.isSharingScreen || !screen.canStart)
+                }
+            } label: {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(screen.isRunning && !voice.isSharingScreen ? Color.accentColor : Color.secondary)
+                    .frame(width: 18, height: 30)
+                    .background(
+                        UnevenRoundedRectangle(topLeadingRadius: 2, bottomLeadingRadius: 2,
+                                               bottomTrailingRadius: 8, topTrailingRadius: 8,
+                                               style: .continuous)
+                            .fill(.primary.opacity(hoveringMenu ? 0.16 : 0.10))
+                    )
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .onHover { hoveringMenu = $0 }
+            .help(LocalizedString.string("voice.panel.chooseScreen"))
+            .accessibilityLabel(LocalizedString.string("voice.panel.chooseScreen"))
         }
     }
 }
@@ -214,13 +639,16 @@ private struct VideoTileRow: View {
     let name: (Snowflake) -> String
 
     var body: some View {
-        HStack(spacing: 6) {
-            ForEach(tiles) { tile in
-                VideoTile(name: name(tile.user), buffer: tile.buffer)
-                    .frame(width: 160, height: 108)
+        ScrollView(.horizontal) {
+            HStack(spacing: 6) {
+                ForEach(tiles) { tile in
+                    VideoTile(name: name(tile.user), buffer: tile.buffer)
+                        .frame(width: 152, height: 100)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
             }
-            Spacer(minLength: 0)
         }
+        .scrollIndicators(.hidden)
     }
 }
 
@@ -233,13 +661,17 @@ private struct CallWorkspace: View {
     let screen: ScreenCapture
     let run: (@escaping @MainActor () async -> Void) -> Void
     let name: (Snowflake) -> String
+    let user: (Snowflake) -> User?
 
     private let columns = [GridItem(.adaptive(minimum: 232), spacing: 12)]
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Label(voice.channelName, systemImage: "waveform")
+                Circle()
+                    .fill(voice.canPreview ? Color.green : Color.orange)
+                    .frame(width: 8, height: 8)
+                Text(voice.channelName)
                     .font(.headline)
                     .lineLimit(1)
                 Spacer()
@@ -254,16 +686,18 @@ private struct CallWorkspace: View {
                     if let share = voice.screenTile {
                         VideoTile(name: name(share.user), buffer: share.buffer, fitsContent: true)
                             .frame(height: 150)
+                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
                     if screen.isRunning {
                         ScreenPreview(frames: screen.frames)
                             .frame(height: 150)
+                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                             .accessibilityLabel(LocalizedString.string("voice.panel.screen"))
                     }
                     if camera.isRunning, let session = camera.session {
                         CameraPreview(session: session)
                             .frame(height: 150)
-                            .clipShape(RoundedRectangle(cornerRadius: 16))
+                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                             .accessibilityLabel(LocalizedString.string("voice.panel.camera"))
                     }
                     ForEach(voice.participants) { participant in
@@ -271,6 +705,7 @@ private struct CallWorkspace: View {
                             if let frame = voice.videoTiles.first(where: { $0.user == participant.user }) {
                                 VideoTile(name: name(participant.user), buffer: frame.buffer)
                                     .frame(height: 150)
+                                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                             } else {
                                 participantTile(participant)
                             }
@@ -287,35 +722,51 @@ private struct CallWorkspace: View {
                     .foregroundStyle(.red)
                     .padding([.top, .horizontal], 16)
             }
-            HStack(spacing: 16) {
-                Button(LocalizedString.string(voice.muted ? "sidebar.panel.unmute" : "sidebar.panel.mute"),
-                       systemImage: voice.muted ? "mic.slash" : "mic") {
+            HStack(spacing: 12) {
+                CallWorkspaceButton(
+                    symbol: voice.muted ? "mic.slash.fill" : "mic.fill",
+                    label: LocalizedString.string(voice.muted ? "sidebar.panel.unmute" : "sidebar.panel.mute"),
+                    tint: voice.muted ? .red : nil,
+                    disabled: !voice.canPreview
+                ) {
                     voice.setControls(muted: !voice.muted, deafened: voice.deafened)
                 }
-                .labelStyle(.iconOnly)
-                .disabled(!voice.canPreview)
-                Button(LocalizedString.string(voice.deafened ? "sidebar.panel.undeafen" : "sidebar.panel.deafen"),
-                       systemImage: voice.deafened ? "speaker.slash" : "headphones") {
+
+                CallWorkspaceButton(
+                    symbol: voice.deafened ? "speaker.slash.fill" : "headphones",
+                    label: LocalizedString.string(voice.deafened ? "sidebar.panel.undeafen" : "sidebar.panel.deafen"),
+                    tint: voice.deafened ? .red : nil,
+                    disabled: !voice.canPreview
+                ) {
                     voice.setControls(muted: voice.muted, deafened: !voice.deafened)
                 }
-                .labelStyle(.iconOnly)
-                .disabled(!voice.canPreview)
-                Button(LocalizedString.string(voice.isSendingCamera ? "voice.camera.broadcast.stop" : "voice.camera.broadcast.start"),
-                       systemImage: voice.isSendingCamera ? "video.fill" : "video.slash") {
-                    if voice.isSendingCamera { voice.stopCamera() }
-                    else { run { await voice.setCameraEnabled(true, camera: camera) } }
+
+                CallWorkspaceButton(
+                    symbol: voice.isSendingCamera ? "video.fill" : "video",
+                    label: LocalizedString.string(voice.isSendingCamera ? "voice.camera.broadcast.stop" : "voice.camera.broadcast.start"),
+                    tint: voice.isSendingCamera ? .green : nil,
+                    disabled: !voice.isSendingCamera && (!voice.canSendCamera || camera.devices.isEmpty)
+                ) {
+                    if voice.isSendingCamera {
+                        voice.stopCamera()
+                    } else {
+                        if camera.isRunning { voice.togglePreview(camera, for: .camera) }
+                        run { await voice.setCameraEnabled(true, camera: camera) }
+                    }
                 }
-                .labelStyle(.iconOnly)
-                .disabled(!voice.isSendingCamera && (!voice.canSendCamera || camera.isRunning || camera.devices.isEmpty))
-                ScreenShareButton(screen: screen, voice: voice, run: run)
-                Button(LocalizedString.string("voice.panel.disconnect"), systemImage: "phone.down.fill") {
+
+                ScreenShareButton(screen: screen, voice: voice, run: run, pillStyle: true)
+                    .frame(width: 44)
+
+                CallWorkspaceButton(
+                    symbol: "phone.down.fill",
+                    label: LocalizedString.string("voice.panel.disconnect"),
+                    tint: .red
+                ) {
                     voice.stop()
                     dismiss()
                 }
-                .labelStyle(.iconOnly)
-                .tint(.red)
             }
-            .buttonStyle(.bordered)
             .padding(16)
         }
         .frame(minWidth: 540, idealWidth: 750, minHeight: 380, idealHeight: 520)
@@ -327,15 +778,42 @@ private struct CallWorkspace: View {
     }
 
     private func participantTile(_ participant: VoiceParticipant) -> some View {
-        VStack(spacing: 9) {
-            Image(systemName: participant.selfMuted || participant.muted ? "mic.slash.circle.fill" : "person.circle.fill")
-                .font(.system(size: 36))
-                .foregroundStyle(participant.speaking ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-            Text(name(participant.user)).font(.callout).lineLimit(1)
+        VStack(spacing: 10) {
+            if let resolved = user(participant.user) {
+                AvatarView(user: resolved, size: 52, showsStatus: false, animatesDecoration: false)
+                    .overlay {
+                        if participant.speaking {
+                            Circle().strokeBorder(.green, lineWidth: 2.5).padding(-3)
+                        }
+                    }
+            } else {
+                Image(systemName: participant.selfMuted || participant.muted ? "mic.slash.circle.fill" : "person.circle.fill")
+                    .font(.system(size: 40))
+                    .foregroundStyle(participant.speaking ? Color.green : Color.secondary)
+            }
+            HStack(spacing: 4) {
+                Text(name(participant.user))
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                if participant.selfMuted || participant.muted {
+                    Image(systemName: "mic.slash.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.red)
+                }
+            }
         }
         .frame(maxWidth: .infinity)
         .frame(height: 150)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 16))
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(.primary.opacity(participant.speaking ? 0.11 : 0.06))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(participant.speaking ? Color.green.opacity(0.6) : Color.primary.opacity(0.08),
+                              lineWidth: participant.speaking ? 1.5 : 0.5)
+        )
     }
 
     @ViewBuilder private func screenWatchButton(for participant: VoiceParticipant) -> some View {
@@ -354,162 +832,38 @@ private struct CallWorkspace: View {
     }
 }
 
-private struct CameraSection: View {
-    let camera: CameraCapture
-    let voice: VoiceController
-    let run: (@escaping @MainActor () async -> Void) -> Void
+private struct CallWorkspaceButton: View {
+    let symbol: String
+    let label: String
+    var tint: Color?
+    var disabled = false
+    let action: () -> Void
+    @State private var hovering = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Button {
-                    if voice.isSendingCamera {
-                        voice.stopCamera()
-                    } else {
-                        run { await voice.setCameraEnabled(true, camera: camera) }
-                    }
-                } label: {
-                    Image(systemName: voice.isSendingCamera ? "video.fill" : "video")
-                }
-                .buttonStyle(.borderless)
-                .help(broadcastAction)
-                .accessibilityLabel(broadcastAction)
-                .disabled(!voice.isSendingCamera && (!voice.canSendCamera || camera.isRunning || camera.devices.isEmpty
-                          || camera.state == .requestingPermission || camera.state == .starting))
-
-                Button { voice.togglePreview(camera, for: .camera) } label: {
-                    Image(systemName: "eye")
-                }
-                .buttonStyle(.borderless)
-                .help(action)
-                .accessibilityLabel(action)
-                .disabled(voice.isSendingCamera || !voice.canPreview || camera.state == .requestingPermission
-                          || camera.state == .starting || (camera.devices.isEmpty && !camera.isRunning))
-                Text(LocalizedString.string("voice.panel.camera")).font(.system(size: 11))
-                Spacer(minLength: 0)
-                if camera.devices.count > 1 { picker.disabled(voice.isSendingCamera) }
-            }
-            if camera.isRunning, let session = camera.session {
-                CameraPreview(session: session)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 108)
-                    .accessibilityLabel(LocalizedString.string("voice.panel.cameraPreview"))
-            }
-            Text(status).font(.system(size: 11)).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(tint != nil ? Color.white : Color.primary)
+                .frame(width: 44, height: 34)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(backgroundColor)
+                )
+                .opacity(disabled ? 0.38 : 1)
         }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .disabled(disabled)
+        .help(label)
+        .accessibilityLabel(label)
     }
 
-    private var status: String {
-        switch camera.state {
-        case .idle: LocalizedString.string("voice.preview.off")
-        case .requestingPermission: "Waiting for camera permission"
-        case .denied: "Camera access is denied. Allow it in System Settings."
-        case .restricted: "Camera access is restricted on this Mac."
-        case .noCamera: "No camera found."
-        case .starting: LocalizedString.string("voice.preview.starting")
-        case .running:
-            LocalizedString.string(voice.hasCameraFrames ? "voice.camera.sharing"
-                : voice.isSendingCamera ? "voice.preview.starting" : "voice.preview.local")
-        case .failed(let message): message
+    private var backgroundColor: Color {
+        if let tint {
+            return hovering && !disabled ? tint.opacity(0.86) : tint
         }
-    }
-
-    private var picker: some View {
-        Menu {
-            Picker("Camera", selection: Binding(get: { camera.selectedID ?? "" },
-                                                set: { camera.select($0.isEmpty ? nil : $0) })) {
-                ForEach(camera.devices) { device in Text(device.name).tag(device.id) }
-            }
-            .pickerStyle(.inline)
-        } label: {
-            Image(systemName: "chevron.up.chevron.down").font(.system(size: 10))
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help(LocalizedString.string("voice.panel.chooseCamera"))
-        .accessibilityLabel(LocalizedString.string("voice.panel.chooseCamera"))
-    }
-
-    private var broadcastAction: String {
-        LocalizedString.string(voice.isSendingCamera ? "voice.camera.broadcast.stop" : "voice.camera.broadcast.start")
-    }
-
-    private var action: String {
-        LocalizedString.string(camera.isRunning ? "voice.camera.preview.stop" : "voice.camera.preview.start")
-    }
-}
-
-private struct ScreenSection: View {
-    let screen: ScreenCapture
-    let voice: VoiceController
-    let run: (@escaping @MainActor () async -> Void) -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                ScreenShareButton(screen: screen, voice: voice, run: run)
-                    .buttonStyle(.borderless)
-
-                Button { voice.togglePreview(screen, for: .screen) } label: {
-                    Image(systemName: "eye")
-                }
-                .buttonStyle(.borderless)
-                .help(action)
-                .accessibilityLabel(action)
-                .disabled(voice.isSharingScreen || !voice.canPreview || !screen.canStart)
-                Text(LocalizedString.string("voice.panel.screen")).font(.system(size: 11))
-                Spacer(minLength: 0)
-                if screen.sources.count > 1 { picker.disabled(voice.isSharingScreen || !screen.canStart) }
-            }
-            if screen.isRunning {
-                ScreenPreview(frames: screen.frames)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 108)
-                    .accessibilityLabel(LocalizedString.string("voice.panel.screenPreview"))
-            }
-            Text(status).font(.system(size: 11)).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private var status: String {
-        switch screen.state {
-        case .idle: LocalizedString.string(voice.isSharingScreen ? "voice.screen.waiting" : "voice.preview.off")
-        case .requestingPermission: LocalizedString.string("voice.screen.picker.permission")
-        case .denied: LocalizedString.string("voice.screen.picker.denied")
-        case .noSource: "No screen or window to preview."
-        case .starting: LocalizedString.string("voice.preview.starting")
-        case .running:
-            LocalizedString.string(voice.hasScreenFrames ? "voice.screen.sharing"
-                : voice.isSharingScreen ? "voice.preview.starting" : "voice.preview.local")
-        case .failed(let message): message
-        }
-    }
-
-    private var picker: some View {
-        Menu {
-            Picker("Screen", selection: Binding(get: { screen.selectedID ?? "" },
-                                                set: { screen.select($0.isEmpty ? nil : $0) })) {
-                Text(LocalizedString.string("voice.screen.primaryDisplay")).tag("")
-                ForEach(screen.sources, id: \.selectionKey) { source in
-                    Text(source.name).tag(source.selectionKey)
-                }
-            }
-            .pickerStyle(.inline)
-        } label: {
-            Image(systemName: "chevron.up.chevron.down").font(.system(size: 10))
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help(LocalizedString.string("voice.panel.chooseScreen"))
-        .accessibilityLabel(LocalizedString.string("voice.panel.chooseScreen"))
-    }
-
-    private var action: String {
-        LocalizedString.string(screen.isRunning ? "voice.screen.preview.stop" : "voice.screen.preview.start")
+        return Color.primary.opacity(hovering && !disabled ? 0.18 : 0.10)
     }
 }
 
@@ -517,55 +871,119 @@ private struct ScreenSection: View {
 private struct VoiceParticipantRow: View {
     let participant: VoiceParticipant
     let name: String
+    let user: User?
     let watchTitle: String?
     let onWatch: () -> Void
+    let model: AppModel
     @State private var settings = VoiceUserAudioSettings.load()
     @State private var showsAudio = false
+    @State private var hovering = false
 
     var body: some View {
-        HStack(spacing: 4) {
-            Text(name).font(.system(size: 11)).lineLimit(1)
-                .overlay { if participant.speaking { speakingRing } }
+        HStack(spacing: 7) {
+            avatar
                 .accessibilityHidden(true)
-            Spacer(minLength: 0)
+
+            Text(name)
+                .font(.system(size: 12, weight: participant.speaking ? .semibold : .medium))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .accessibilityHidden(true)
+
+            Spacer(minLength: 4)
+
             if participant.speakingSoundboard {
-                flag("music.note", "Playing a soundboard sound", accent: true)
+                flag("music.note", "Playing a soundboard sound", color: .accentColor)
             }
             if let watchTitle {
                 Button(action: onWatch) {
-                    Image(systemName: "play.rectangle")
+                    Image(systemName: "play.rectangle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(Capsule(style: .continuous).fill(Color.green))
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.plain)
                 .help(watchTitle)
                 .accessibilityLabel(watchTitle)
             } else if participant.streaming {
-                flag("rectangle.dashed.badge.record", "Screen sharing")
+                flag("rectangle.dashed.badge.record", "Screen sharing", color: .green)
             }
             if let viewers = participant.streamViewers {
                 Text(LocalizedString.string("voice.streamViewers", Int(viewers)))
-                    .font(.system(size: 10)).monospacedDigit().foregroundStyle(.secondary)
+                    .font(.system(size: 10))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
             }
             if participant.streamPaused {
-                flag("pause.circle", LocalizedString.string("voice.streamPaused"))
+                flag("pause.circle", LocalizedString.string("voice.streamPaused"), color: .orange)
             }
-            if participant.cameraOn { flag("video.fill", "Camera on") }
-            if participant.suppressed { flag("speaker.zzz.fill", "Suppressed") }
-            if participant.muted { flag("mic.slash.fill", "Server muted") }
-            if participant.deafened { flag("speaker.slash.fill", "Server deafened") }
-            if participant.selfMuted { flag("mic.slash", "Muted") }
-            if participant.selfDeafened { flag("speaker.slash", "Deafened") }
-            if settings.isMuted(participant.user) { flag("speaker.slash.circle.fill", "Muted for you") }
+            if participant.cameraOn { flag("video.fill", "Camera on", color: .green) }
+            if participant.suppressed { flag("speaker.zzz.fill", "Suppressed", color: .secondary) }
+            if participant.muted { flag("mic.slash.fill", "Server muted", color: .red) }
+            if participant.deafened { flag("speaker.slash.fill", "Server deafened", color: .red) }
+            if participant.selfMuted { flag("mic.slash.fill", "Muted", color: .red) }
+            if participant.selfDeafened { flag("speaker.slash.fill", "Deafened", color: .red) }
+            if settings.isMuted(participant.user) { flag("speaker.slash.circle.fill", "Muted for you", color: .orange) }
+
             Button { showsAudio.toggle() } label: {
-                Image(systemName: "slider.horizontal.3").font(.system(size: 10))
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(showsAudio ? Color.primary : Color.secondary)
+                    .frame(width: 20, height: 20)
+                    .background(
+                        Circle()
+                            .fill(.primary.opacity(showsAudio ? 0.14 : (hovering ? 0.10 : 0)))
+                    )
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.plain)
+            .opacity(hovering || showsAudio || settings.isMuted(participant.user) ? 1 : 0.45)
             .help(LocalizedString.string("voice.panel.volumeHint", name))
             .accessibilityLabel(LocalizedString.string("voice.panel.audioSettings", name))
             .popover(isPresented: $showsAudio, arrowEdge: .bottom) { audioControls }
         }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 3)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(.primary.opacity(hovering ? 0.06 : 0))
+        )
+        .onHover { hovering = $0 }
+        .contextMenu {
+            if let user, user.id != model.currentUser?.id {
+                Toggle(LocalizedString.string("menu.voice.muteForMe"), isOn: Binding(
+                    get: { settings.isMuted(participant.user) },
+                    set: { muted in
+                        settings.setMuted(muted, for: participant.user)
+                        settings.save()
+                    }))
+                Button(LocalizedString.string("menu.voice.volume"), systemImage: "slider.horizontal.3") { showsAudio = true }
+                Divider()
+            }
+            if let user { UserMenuItems(model: model, user: user) }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(announcement)
+    }
+
+    @ViewBuilder
+    private var avatar: some View {
+        if let user {
+            AvatarView(user: user, size: 22, showsStatus: false, animatesDecoration: false)
+                .overlay {
+                    if participant.speaking { speakingRing }
+                }
+        } else {
+            Image(systemName: "person.circle.fill")
+                .font(.system(size: 18))
+                .foregroundStyle(.secondary)
+                .frame(width: 22, height: 22)
+                .overlay {
+                    if participant.speaking { speakingRing }
+                }
+        }
     }
 
     private var announcement: String {
@@ -603,15 +1021,18 @@ private struct VoiceParticipantRow: View {
         .padding(12).frame(width: 220)
     }
 
-    /// The speaking ring is drawn outside the name's bounds, so a row keeps its height as people
+    /// The speaking ring is drawn outside the avatar's bounds, so a row keeps its height as people
     /// start and stop talking.
     private var speakingRing: some View {
-        Capsule().strokeBorder(.tint, lineWidth: 1).padding(-3)
+        Circle().strokeBorder(.green, lineWidth: 2).padding(-2)
             .accessibilityElement().accessibilityLabel(LocalizedString.string("voice.panel.speaking"))
     }
-    private func flag(_ symbol: String, _ label: String, accent: Bool = false) -> some View {
-        Image(systemName: symbol).font(.system(size: 10))
-            .foregroundStyle(accent ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-            .help(label).accessibilityHidden(true)
+
+    private func flag(_ symbol: String, _ label: String, color: Color) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 10.5))
+            .foregroundStyle(color)
+            .help(label)
+            .accessibilityHidden(true)
     }
 }

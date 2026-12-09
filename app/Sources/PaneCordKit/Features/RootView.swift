@@ -18,12 +18,7 @@ public struct RootView: View {
     @State private var showingInbox = false
     @State private var showingPins = false
     @State private var showingThreads = false
-    /// The trailing panel (members or search results) as drawn, which lags `wantsPanel` while it slides out.
-    @State private var panelShown = false
-    /// Width the chat column leaves free for the panel. It changes in one step, never per frame,
-    /// so the message table re-lays out once instead of on every frame of the slide.
-    @State private var panelReserve: CGFloat = 0
-    @AppStorage("memberPanelWidth") private var panelWidth: Double = 300
+    @AppStorage("memberPanelWidth") private var savedPanelWidth: Double = 230
     private let connectionStatus: String?
 
     public init(connectionStatus: String? = nil) {
@@ -38,22 +33,16 @@ public struct RootView: View {
             SidebarView()
                 .navigationSplitViewColumnWidth(min: 300, ideal: 316, max: 420)
         } detail: {
-            VStack(spacing: 0) {
-                connectionBanners
-                ChatView()
+            DetailPanelContainer(
+                wantsPanel: wantsPanel,
+                savedWidth: $savedPanelWidth,
+                reduceMotion: reduceMotion
+            ) {
+                VStack(spacing: 0) {
+                    connectionBanners
+                    ChatView()
+                }
             }
-            .padding(.trailing, panelReserve)
-            // One continuous reading surface under both chat and the reserved panel slot,
-            // so sliding the trailing panel out never exposes raw behind-window wallpaper.
-            .surface(.content)
-            .overlay(alignment: .trailing) {
-                if panelShown { trailingPanel.transition(.move(edge: .trailing)) }
-            }
-            .onAppear {
-                panelShown = wantsPanel
-                panelReserve = wantsPanel ? panelWidth : 0
-            }
-            .onChange(of: wantsPanel) { _, wants in setPanel(wants) }
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
                     if let dm = model.selectedPrivateChannel, !model.isMessageRequest(dm.id) {
@@ -104,7 +93,7 @@ public struct RootView: View {
                 ToolbarSpacer(.fixed, placement: .primaryAction)
                 ToolbarItemGroup(placement: .primaryAction) {
                     Button(LocalizedString.string("root.memberList"), systemImage: "person.2") {
-                        withAnimation(panelAnimation) { model.toggleMemberList() }
+                        model.toggleMemberList()
                     }
                     .disabled(model.showingFriends)
                     .help(LocalizedString.string("root.showMemberList"))
@@ -117,7 +106,7 @@ public struct RootView: View {
         .environment(\.openURL, ExternalURLRouter.shared.action())
         .onChange(of: search.text) { _, text in
             if text.isEmpty {
-                if search.isPanelVisible { withAnimation(panelAnimation) { search.close() } }
+                if search.isPanelVisible { search.close() }
                 if isSearchExpanded { collapseSearch() }
             }
         }
@@ -125,7 +114,7 @@ public struct RootView: View {
             if !visible && !isSearchFocused { withAnimation(searchAnimation) { isSearchExpanded = false } }
         }
         .onChange(of: model.messageSearchScope) { _, _ in
-            if search.isPanelVisible { withAnimation(panelAnimation) { search.close() } }
+            if search.isPanelVisible { search.close() }
         }
         .onExitCommand {
             if isSearchExpanded || search.isPanelVisible { collapseSearch() }
@@ -146,6 +135,7 @@ public struct RootView: View {
         .overlay(alignment: .topTrailing) {
             IncomingCallOverlay()
         }
+        .modifier(MenuPresenter())
         .navigationTitle(title)
         .navigationSubtitle(subtitle)
         // Behind-window material for the whole window (sidebar shows it through its glass).
@@ -248,51 +238,14 @@ public struct RootView: View {
         isSearchFocused = false
         withAnimation(searchAnimation) { isSearchExpanded = false }
         model.search.text = ""
-        withAnimation(panelAnimation) { model.search.close() }
+        model.search.close()
     }
 
     private var searchAnimation: Animation? { reduceMotion ? nil : .smooth(duration: 0.22) }
 
-    private var panelAnimation: Animation { .smooth(duration: 0.3) }
-
     /// The trailing panel shows while either the member list or search results are wanted.
     private var wantsPanel: Bool {
         !model.showingFriends && (model.isMemberListVisible || model.search.isPanelVisible)
-    }
-
-    /// Show: the chat narrows in one layout pass, then the panel slides in over the freed space.
-    /// Hide: the panel slides out, then the chat widens once. Only the panel moves during the
-    /// animation, which the compositor does at the display's full refresh rate.
-    private func setPanel(_ wants: Bool) {
-        var instant = Transaction()
-        instant.disablesAnimations = true
-        if wants {
-            withTransaction(instant) { panelReserve = panelWidth }
-            withAnimation(panelSlide) { panelShown = true }
-        } else {
-            withAnimation(panelSlide, completionCriteria: .logicallyComplete) { panelShown = false } completion: {
-                guard !wantsPanel else { return }
-                withTransaction(instant) { panelReserve = 0 }
-            }
-        }
-    }
-
-    private var panelSlide: Animation? { reduceMotion ? nil : .smooth(duration: 0.28) }
-
-    /// One column for both panels: swapping members ↔ search keeps its width,
-    /// so the chat column (and the AppKit message list) never re-lays out.
-    private var trailingPanel: some View {
-        ZStack {
-            if model.search.isPanelVisible {
-                MessageSearchPanel().transition(.opacity)
-            } else {
-                MemberListView().transition(.opacity)
-            }
-        }
-        .frame(width: panelWidth)
-        .frame(maxHeight: .infinity)
-        .surface(.panel)
-        .overlay(alignment: .leading) { PanelResizeHandle(width: $panelWidth, reserve: $panelReserve) }
     }
 
     private var searchSuggestions: [SearchSuggestion] {
@@ -306,9 +259,20 @@ public struct RootView: View {
 
     private func runSearch() {
         guard let scope = model.messageSearchScope else { return }
-        var started = false
-        withAnimation(panelAnimation) { started = model.search.begin(scope: scope) }
+        let started = model.search.begin(scope: scope)
         if started { Task { await model.search.load() } }
+    }
+
+    /// Collapses multi-line Discord channel topics into one line so macOS's unified titlebar
+    /// never expands vertically or overlaps the trailing panel header.
+    static func singleLineSubtitle(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let lines = raw
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard !lines.isEmpty else { return nil }
+        return lines.joined(separator: " · ")
     }
 
     private var title: String {
@@ -324,7 +288,7 @@ public struct RootView: View {
     }
 
     private var subtitle: String {
-        if let channel = model.selectedChannel { return channel.topic ?? model.selectedGuild?.name ?? "" }
+        if let channel = model.selectedChannel { return Self.singleLineSubtitle(channel.topic) ?? model.selectedGuild?.name ?? "" }
         if let dm = model.selectedPrivateChannel { return dm.isGroup ? LocalizedString.string("chat.header.memberCount", dm.recipients.count + 1) : dm.recipients.first?.status.label ?? "" }
         return ""
     }
@@ -365,15 +329,110 @@ private struct IncomingCallOverlay: View {
         }
         // Answering also updates the sidebar and chat. Only the overlay should animate.
         .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: call?.id)
+        .onChange(of: call?.id, initial: true) { _, id in
+            DiscordSound.incomingCall.stop()
+            if let id, model.ringsAloud(id) { DiscordSound.incomingCall.loop() }
+        }
+        .onDisappear { DiscordSound.incomingCall.stop() }
+        .task { await DiscordSound.prefetch() }
     }
 }
 
 
+/// Owns the detail column and trailing inspector panel state so live divider drags never
+/// re-evaluate `RootView`, `NavigationSplitView`, `SidebarView`, or the toolbar, and only
+/// persist to `@AppStorage` once the drag ends.
+private struct DetailPanelContainer<Content: View>: View {
+    @Environment(AppModel.self) private var model
+    var wantsPanel: Bool
+    @Binding var savedWidth: Double
+    var reduceMotion: Bool
+    @ViewBuilder var content: () -> Content
+
+    @State private var panelShown = false
+    @State private var panelReserve: CGFloat = 0
+    @State private var liveWidth: Double?
+
+    private var activeWidth: Double { liveWidth ?? savedWidth }
+    private var panelSlide: Animation? { reduceMotion ? nil : .smooth(duration: 0.28) }
+
+    var body: some View {
+        content()
+            .padding(.trailing, panelReserve)
+            // One continuous reading surface under both chat and the reserved panel slot,
+            // so sliding the trailing panel out never exposes raw behind-window wallpaper.
+            .surface(.content)
+            .overlay(alignment: .trailing) {
+                if panelShown {
+                    ZStack {
+                        if model.search.isPanelVisible {
+                            MessageSearchPanel().transition(.opacity)
+                        } else {
+                            MemberListView().transition(.opacity)
+                        }
+                    }
+                    .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: model.search.isPanelVisible)
+                    .frame(width: activeWidth)
+                    .frame(maxHeight: .infinity)
+                    .surface(.panel)
+                    .overlay(alignment: .leading) {
+                        PanelResizeHandle(
+                            currentWidth: activeWidth,
+                            onChange: { next in
+                                var instant = Transaction()
+                                instant.disablesAnimations = true
+                                withTransaction(instant) {
+                                    liveWidth = next
+                                    panelReserve = next
+                                }
+                            },
+                            onEnd: { finalWidth in
+                                savedWidth = finalWidth
+                                var instant = Transaction()
+                                instant.disablesAnimations = true
+                                withTransaction(instant) {
+                                    liveWidth = nil
+                                    panelReserve = finalWidth
+                                }
+                            }
+                        )
+                    }
+                    .transition(.move(edge: .trailing))
+                }
+            }
+            .onAppear {
+                panelShown = wantsPanel
+                panelReserve = wantsPanel ? activeWidth : 0
+            }
+            .onChange(of: wantsPanel) { _, wants in setPanel(wants) }
+    }
+
+    /// Show: the chat narrows in one layout pass, then the panel slides in over the freed space.
+    /// Hide: the panel slides out, then the chat widens once. Only the panel moves during the
+    /// animation, which the compositor does at the display's full refresh rate.
+    private func setPanel(_ wants: Bool) {
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        if wants {
+            withTransaction(instant) { panelReserve = activeWidth }
+            withAnimation(panelSlide) { panelShown = true }
+        } else {
+            liveWidth = nil
+            withAnimation(panelSlide, completionCriteria: .logicallyComplete) { panelShown = false } completion: {
+                guard !wantsPanel else { return }
+                withTransaction(instant) { panelReserve = 0 }
+            }
+        }
+    }
+}
+
 /// The panel's leading edge: a hairline that resizes the panel when dragged, like a split view divider.
 private struct PanelResizeHandle: View {
-    @Binding var width: Double
-    @Binding var reserve: CGFloat
+    var currentWidth: Double
+    var onChange: (Double) -> Void
+    var onEnd: (Double) -> Void
     @State private var dragStart: Double?
+    @State private var lastWidth: Double?
 
     var body: some View {
         Rectangle()
@@ -388,14 +447,19 @@ private struct PanelResizeHandle: View {
                     .pointerStyle(.frameResize(position: .leading))
                     .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
                         .onChanged { drag in
-                            let start = dragStart ?? width
+                            let start = dragStart ?? currentWidth
                             dragStart = start
-                            let next = min(440, max(230, start - drag.translation.width))
-                            var instant = Transaction()
-                            instant.disablesAnimations = true
-                            withTransaction(instant) { width = next; reserve = next }
+                            let next = round(min(440, max(230, start - drag.translation.width)))
+                            guard next != lastWidth else { return }
+                            lastWidth = next
+                            onChange(next)
                         }
-                        .onEnded { _ in dragStart = nil })
+                        .onEnded { _ in
+                            let finalWidth = lastWidth ?? currentWidth
+                            dragStart = nil
+                            lastWidth = nil
+                            onEnd(finalWidth)
+                        })
             }
     }
 }

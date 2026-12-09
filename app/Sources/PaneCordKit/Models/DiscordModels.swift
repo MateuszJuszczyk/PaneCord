@@ -2307,6 +2307,8 @@ public struct PermissionFlag: Identifiable, Hashable, Sendable {
     public static let manageChannels = PermissionFlag(bit: 1 << 4, key: "manageChannels")
     public static let manageRoles = PermissionFlag(bit: 1 << 28, key: "manageRoles")
     public static let createInvite = PermissionFlag(bit: 1 << 0, key: "createInvite")
+    /// Server settings. Not in `all`: a channel overwrite cannot grant it.
+    public static let manageGuild = PermissionFlag(bit: 1 << 5, key: "manageGuild")
     public static let connect = PermissionFlag(bit: 1 << 20, key: "connect")
     public static let speak = PermissionFlag(bit: 1 << 21, key: "speak")
     public static let muteMembers = PermissionFlag(bit: 1 << 22, key: "muteMembers")

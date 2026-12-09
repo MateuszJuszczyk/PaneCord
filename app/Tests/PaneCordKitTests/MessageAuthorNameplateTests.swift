@@ -4,8 +4,8 @@ import Testing
 
 @testable import PaneCordKit
 
-/// A message row draws the author's nameplate, so the backdrop is not visible in the profile
-/// card and missing in the chat.
+/// A message carries its author's nameplate for the profile card opened from it. The row
+/// itself does not draw it.
 @Suite struct MessageAuthorNameplateTests {
     private func view(
         asset: String = "nameplates/aurora/",

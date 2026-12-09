@@ -4,12 +4,19 @@ struct ScreenShareButton: View {
     let screen: ScreenCapture
     let voice: VoiceController
     let run: (@escaping @MainActor () async -> Void) -> Void
+    var pillStyle = false
 
     private struct Call: Identifiable {
         let id: Snowflake
     }
 
     @State private var pickerCall: Call?
+    @State private var hovering = false
+
+    private var isDisabled: Bool {
+        voice.isScreenShareClosing
+            || (!voice.isSharingScreen && (!voice.canStartScreenShare || isLoading))
+    }
 
     var body: some View {
         let titleKey = if voice.isScreenShareClosing {
@@ -20,17 +27,38 @@ struct ScreenShareButton: View {
             "voice.screen.broadcast.start"
         }
         let title = LocalizedString.string(titleKey)
-        Button(title, systemImage: voice.isSharingScreen ? "rectangle.fill.on.rectangle.fill" : "rectangle.on.rectangle") {
+        let symbol = voice.isSharingScreen ? "rectangle.fill.on.rectangle.fill" : "rectangle.on.rectangle"
+        Button {
             if voice.isSharingScreen {
                 voice.stopScreenShare()
             } else if voice.canStartScreenShare, let channel = voice.channel {
+                if screen.isRunning { voice.togglePreview(screen, for: .screen) }
                 pickerCall = Call(id: channel)
             }
+        } label: {
+            if pillStyle {
+                Image(systemName: symbol)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(voice.isSharingScreen ? Color.white : Color.primary)
+                    .frame(maxWidth: .infinity, minHeight: 30, maxHeight: 30)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(voice.isSharingScreen
+                                  ? Color.green
+                                  : Color.primary.opacity(hovering && !isDisabled ? 0.16 : 0.10))
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .opacity(isDisabled ? 0.38 : 1)
+            } else {
+                Label(title, systemImage: symbol)
+                    .labelStyle(.iconOnly)
+            }
         }
-        .labelStyle(.iconOnly)
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
         .help(title)
-        .disabled(voice.isScreenShareClosing
-                  || (!voice.isSharingScreen && (!voice.canStartScreenShare || screen.isRunning || isLoading)))
+        .accessibilityLabel(title)
+        .disabled(isDisabled)
         .sheet(item: $pickerCall) { call in
             ScreenShareSourcePicker(screen: screen) { source, includeAudio in
                 run {

@@ -83,9 +83,10 @@ fn apply(cache: &pc_cache::CacheStore, op: DiskOp) {
             let _ = cache.write_messages(channel, &upserts, &removes);
         }
         DiskOp::Ready {
-            account,
+            mut account,
             navigation,
         } => {
+            prune_ready_for_cache(&mut account);
             if let Ok(json) = serde_json::to_string(&account) {
                 let _ = cache.put_snapshot("account", &json);
             }
@@ -98,6 +99,53 @@ fn apply(cache: &pc_cache::CacheStore, op: DiskOp) {
         #[cfg(test)]
         DiskOp::Flush { done } => {
             let _ = done.send(());
+        }
+    }
+}
+
+/// Drops heavy READY fields that `pc_account::AccountState::apply_ready_ref` never reads
+/// (guild emojis, stickers, soundboard sounds, experiments, trace metadata) before
+/// persisting the startup cache, shrinking disk size and cold-launch JSON parse cost.
+fn prune_ready_for_cache(value: &mut serde_json::Value) {
+    let Some(root) = value.as_object_mut() else {
+        return;
+    };
+    for key in [
+        "_trace",
+        "apex_experiments",
+        "guild_experiments",
+        "analytics_token",
+        "consents",
+        "geo_ordered_rtc_regions",
+        "static_client_session_id",
+        "tutorial",
+    ] {
+        root.remove(key);
+    }
+    if let Some(guilds) = root
+        .get_mut("guilds")
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        for guild in guilds {
+            let Some(obj) = guild.as_object_mut() else {
+                continue;
+            };
+            for key in [
+                "emojis",
+                "stickers",
+                "soundboard_sounds",
+                "experiments",
+                "premium_features",
+                "incidents_data",
+                "guild_space_settings",
+                "guild_scheduled_events",
+                "stage_instances",
+                "embedded_activities",
+                "activity_instances",
+                "application_command_counts",
+            ] {
+                obj.remove(key);
+            }
         }
     }
 }

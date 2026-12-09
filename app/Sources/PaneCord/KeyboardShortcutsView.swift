@@ -6,7 +6,7 @@ struct KeyboardShortcutsView: View {
 
     var body: some View {
         Form {
-            Section(LocalizedString.string("app.menu.go")) {
+            Section(LocalizedString.string("settings.shortcuts.section")) {
                 ForEach(NavigationCommand.allCases.filter { $0 != .showShortcuts }) { command in
                     shortcut(command.title, shortcuts[command].display)
                 }

@@ -3,6 +3,8 @@ import Observation
 import SwiftUI
 
 public enum NavigationCommand: String, CaseIterable, Identifiable, Sendable {
+    case back
+    case forward
     case quickSwitcher
     case searchMessages
     case memberList
@@ -13,6 +15,8 @@ public enum NavigationCommand: String, CaseIterable, Identifiable, Sendable {
 
     public var title: String {
         switch self {
+        case .back: LocalizedString.string("app.menu.back")
+        case .forward: LocalizedString.string("app.menu.forward")
         case .quickSwitcher: LocalizedString.string("app.menu.quickSwitcher")
         case .searchMessages: LocalizedString.string("app.menu.searchMessages")
         case .memberList: LocalizedString.string("app.menu.memberList")
@@ -23,6 +27,8 @@ public enum NavigationCommand: String, CaseIterable, Identifiable, Sendable {
 
     var defaultChord: NavigationChord {
         switch self {
+        case .back: NavigationChord("[", modifiers: .command)
+        case .forward: NavigationChord("]", modifiers: .command)
         case .quickSwitcher: NavigationChord("k", modifiers: .command)
         case .searchMessages: NavigationChord("f", modifiers: .command)
         case .memberList: NavigationChord("m", modifiers: [.command, .shift])
@@ -93,13 +99,13 @@ public struct NavigationChord: Codable, Hashable, Sendable {
         guard modifiers.contains(.command) else { return .requiresCommand }
 
         // System and standard text-editing equivalents, including absent stock menu
-        // items and the login view's QR retry shortcut.
+        // items, the sidebar toggle and the login view's QR retry shortcut.
         let reserved: String
         switch modifiers {
-        case .command: reserved = "abceghikmnopqrstuvwxz,.`~;:?{}|+-="
+        case .command: reserved = "abcefghikmnopqrstuvwxz,.`~;:?{}|+-="
         case [.command, .shift]: reserved = "aghpqsvwz3456,.`~;:?{}|+-="
         case [.command, .option]: reserved = "cdfhimtvw`~"
-        case [.command, .control]: reserved = "dfq"
+        case [.command, .control]: reserved = "dfqs"
         case [.command, .option, .shift]: reserved = "qv3456"
         case [.command, .control, .shift], [.command, .control, .option, .shift]: reserved = "3456"
         case [.command, .control, .option]: reserved = "8,."

@@ -328,6 +328,17 @@ public final class AppModel {
     public private(set) var guildNotificationError: String?
     /// Whether a guild-notification read or write is in flight.
     public private(set) var isLoadingGuildNotifications = false
+    /// Mutes and levels for every server, channel and conversation, so a menu can draw its
+    /// checkmarks without a request. Id 0 is direct and group messages.
+    public private(set) var notificationScopes: [Snowflake: NotificationScope] = [:]
+    /// Server-wide permission bits of the signed-in account.
+    private(set) var guildPermissionBits: [Snowflake: UInt64] = [:]
+    /// The sheet or confirmation a context menu asked for.
+    var menuRequest: MenuRequest?
+    /// The server order the last account projection reported.
+    @ObservationIgnored private var projectedRail: [String]?
+    /// Bumped when something other than the composer edits a draft, so the composer rereads it.
+    private(set) var draftRevision: UInt64 = 0
     /// Application commands per guild, as last read from the service. A nil guild caches
     /// under zero, which is the key the composer uses outside a guild.
     private var applicationCommandsByGuild: [Snowflake: [ApplicationCommand]] = [:]
@@ -853,17 +864,38 @@ public final class AppModel {
             let accountGeneration = accountRefreshGeneration
             let reset = resetGeneration
             do {
-                let user = try await service.currentUser()
-                let guilds = try await service.guilds()
-                let privateList = try await service.privateChannels()
-                let settings = await service.userSettings()
+                let user: User
+                let guilds: [GuildNode]
+                let privateList: [PrivateChannel]
+                let settings: UserSettings?
+                // Read the whole projection in one FFI call when the service provides it.
+                if let presentation = await service.accountPresentation() {
+                    if let projected = presentation.user, projected.username != "Unknown user" {
+                        user = projected
+                    } else {
+                        user = try await service.currentUser()
+                    }
+                    guilds = presentation.guilds
+                    privateList = presentation.privateChannels
+                    settings = presentation.userSettings
+                } else {
+                    user = try await service.currentUser()
+                    guilds = try await service.guilds()
+                    privateList = try await service.privateChannels()
+                    settings = await service.userSettings()
+                }
                 guard accountGeneration == accountRefreshGeneration else { continue bootstrapLoop }
                 currentUser = user
                 guildNodes = guilds
+                if let folderLayout { draw(rail: folderLayout) }
                 privateChannels = privateList
                 if let settings { userSettings = settings }
-                // The rail layout lives in the settings blob, not in the gateway payload.
-                if folderLayout == nil { await loadGuildFolders() }
+                await refreshMenuState()
+                // The rail layout lives in the settings blob, not in the gateway payload. Fetch it
+                // concurrently so restoring the last channel does not wait on a live REST round-trip.
+                let foldersTask: Task<Void, Never>? = folderLayout == nil
+                    ? Task { [weak self] in await self?.loadGuildFolders() }
+                    : nil
                 await refreshRelationships()
                 await refreshReadStates(ids: Set(privateChannels.map(\.id)))
                 for guild in guildNodes.flatMap(\.allGuilds) where !service.loadsChannelsOnDemand {
@@ -883,18 +915,21 @@ public final class AppModel {
                         selectedTimeline?.apply(MockStress.reactions(batch: batch).map { .upsert($0) })
                         await Task.yield()
                     }
+                    await foldersTask?.value
                     return
                 }
                 #endif
                 let restored = restoredSelection
                 restoredSelection = nil
                 if let restored, await restoreSelection(restored) {
+                    await foldersTask?.value
                     guard reset == resetGeneration else { continue bootstrapLoop }
                     return
                 }
                 if let first = guildNodes.first?.allGuilds.first {
                     await select(scope: .guild(first.id))
                 }
+                await foldersTask?.value
                 guard reset == resetGeneration else { continue bootstrapLoop }
                 return
             } catch {
@@ -919,12 +954,27 @@ public final class AppModel {
         guard let presentation = await service.accountPresentation(), accountRefreshGeneration == generation else { return }
         if let user = presentation.user, user != currentUser { currentUser = user }
         // Observation fires on every assignment, so unchanged lists are not reassigned.
-        if guildNodes != presentation.guilds { guildNodes = presentation.guilds }
+        // A changed projection means the gateway saw another layout, so read it again below.
+        // An unchanged one must not put the rail back in front of a layout saved here.
+        let shape = presentation.guilds.map { "\($0.folderKey):\($0.allGuilds.map(\.id))" }
+        if let projectedRail, projectedRail != shape { folderLayout = nil }
+        projectedRail = shape
+        if guildNodes != presentation.guilds {
+            guildNodes = presentation.guilds
+            if let folderLayout { draw(rail: folderLayout) }
+        }
         if privateChannels != presentation.privateChannels { privateChannels = presentation.privateChannels }
         // The rail layout lives in the settings blob, not in the gateway payload, so it is
         // read once per session rather than on every account refresh.
         if folderLayout == nil { await loadGuildFolders() }
-        if let settings = await service.userSettings(), accountRefreshGeneration == generation { userSettings = settings }
+        let settings: UserSettings?
+        if let projected = presentation.userSettings {
+            settings = projected
+        } else {
+            settings = await service.userSettings()
+        }
+        if let settings, accountRefreshGeneration == generation { userSettings = settings }
+        await refreshMenuState()
         await refreshRelationships()
         await refreshUserNotes()
         await refreshReadStates(ids: Set(privateChannels.map(\.id)))
@@ -1160,10 +1210,11 @@ public final class AppModel {
         case .create(let guilds):
             await createGuildFolder(name: name, guilds: guilds, color: request.color)
         case .edit(let folder):
-            guard var layout = folderLayout else { return }
-            layout.rename(folder: folder, to: name)
-            layout.recolor(folder: folder, to: request.color)
-            await saveGuildFolders(layout)
+            await editRail { layout in
+                let renamed = layout.rename(folder: folder, to: name)
+                let recolored = layout.recolor(folder: folder, to: request.color)
+                return renamed || recolored
+            }
         }
     }
 
@@ -1290,50 +1341,88 @@ public final class AppModel {
 
     /// Create a folder holding `guilds`, named and coloured as given.
     public func createGuildFolder(name: String, guilds: [Snowflake], color: UInt32?) async {
-        guard var layout = folderLayout else { return }
-        guard layout.createFolder(name: name, guilds: guilds, color: color) != nil else { return }
-        await saveGuildFolders(layout)
+        await editRail { $0.createFolder(name: name, guilds: guilds, color: color) != nil }
     }
 
     public func renameGuildFolder(_ folder: Snowflake, to name: String) async {
-        guard var layout = folderLayout, layout.rename(folder: folder, to: name) else { return }
-        await saveGuildFolders(layout)
+        await editRail { $0.rename(folder: folder, to: name) }
     }
 
     public func recolorGuildFolder(_ folder: Snowflake, color: UInt32?) async {
-        guard var layout = folderLayout, layout.recolor(folder: folder, to: color) else { return }
-        await saveGuildFolders(layout)
+        await editRail { $0.recolor(folder: folder, to: color) }
     }
 
     /// Dissolve a folder, leaving its servers standalone in the same place.
     public func dissolveGuildFolder(_ folder: Snowflake) async {
-        guard var layout = folderLayout, layout.dissolve(folder: folder) else { return }
-        await saveGuildFolders(layout)
+        await editRail { $0.dissolve(folder: folder) }
     }
 
     /// Put a server into a folder, or into a new one when `folder` is nil.
     public func moveGuild(_ guild: Snowflake, intoFolder folder: Snowflake?) async {
-        guard var layout = folderLayout, layout.move(guild: guild, into: folder) != nil else { return }
-        await saveGuildFolders(layout)
+        await editRail { $0.move(guild: guild, into: folder) != nil }
     }
 
     /// Take a server out of its folder, leaving it standalone in the same place.
     public func removeGuildFromFolder(_ guild: Snowflake) async {
-        guard var layout = folderLayout, layout.remove(guild: guild) else { return }
-        await saveGuildFolders(layout)
+        await editRail { $0.remove(guild: guild) }
     }
 
     /// Move one rail entry to a new index.
     public func moveGuildEntry(key: String, to index: Int) async {
-        guard var layout = folderLayout, layout.moveEntry(key: key, to: index) else { return }
-        await saveGuildFolders(layout)
+        await editRail { $0.moveEntry(key: key, to: index) }
+    }
+
+    /// Applies one drag on the rail.
+    func dropOnRail(_ item: RailDragItem, on target: RailDropTarget) async {
+        await editRail { $0.drop(item, on: target) }
+    }
+
+    /// Every rail edit goes through here. The rail moves at once, then the edit is replayed
+    /// on a fresh read, because Discord refuses a save built on a layout another device has
+    /// since changed. A failure is shown instead of leaving the rail silently unchanged.
+    private func editRail(_ edit: (inout GuildFolderLayout) -> Bool) async {
+        guard !isSavingFolders else { return }
+        if let folderLayout {
+            var preview = placingEveryGuild(folderLayout)
+            if edit(&preview) { draw(rail: preview) }
+        }
+        isSavingFolders = true
+        defer { isSavingFolders = false }
+        let reset = resetGeneration
+        do {
+            let fresh = try await service.guildFolders()
+            guard reset == resetGeneration else { return }
+            folderError = nil
+            apply(folderLayout: fresh)
+            var next = placingEveryGuild(fresh)
+            if edit(&next) { await saveGuildFolders(next) }
+        } catch {
+            guard reset == resetGeneration else { return }
+            folderError = ServiceErrorMessage.text(error)
+            if let folderLayout { draw(rail: folderLayout) }
+        }
+        if let folderError { loadError = folderError }
+    }
+
+    /// A server the stored layout does not mention is drawn at the end, so an edit has to
+    /// give it that place before it can be moved.
+    private func placingEveryGuild(_ layout: GuildFolderLayout) -> GuildFolderLayout {
+        var layout = layout
+        let placed = Set(layout.guildIDs)
+        layout.folders += allGuilds.filter { !placed.contains($0.id) }
+            .map { GuildFolderEntry(guildIDs: [$0.id]) }
+        return layout
+    }
+
+    private func apply(folderLayout layout: GuildFolderLayout) {
+        folderLayout = layout
+        draw(rail: layout)
     }
 
     /// Rebuild the rail from a layout, keeping the guilds the account already knows. A
     /// guild the layout does not place keeps its place at the end, so a stale layout can
     /// never hide a server.
-    private func apply(folderLayout layout: GuildFolderLayout) {
-        folderLayout = layout
+    private func draw(rail layout: GuildFolderLayout) {
         let known = Dictionary(uniqueKeysWithValues: allGuilds.map { ($0.id, $0) })
         var seen: Set<Snowflake> = []
         var nodes: [GuildNode] = []
@@ -3068,6 +3157,10 @@ public final class AppModel {
         activityError = nil
         scopeReadRequest = nil
         scopeReadAction = .idle
+        notificationScopes = [:]
+        guildPermissionBits = [:]
+        menuRequest = nil
+        projectedRail = nil
         voice.stop()
         resetFriends()
         memberSyncRequests.removeAll()
@@ -3085,6 +3178,7 @@ public final class AppModel {
         currentUser = nil
         userSettings = nil
         guildNodes = []
+        folderLayout = nil
         privateChannels = []
         relationshipsByUser = [:]
         requestPreviews = [:]
@@ -3226,6 +3320,10 @@ public final class AppModel {
     // MARK: Actions
 
     public func select(scope newScope: SidebarScope, intent: UUID = UUID()) async {
+        await select(scope: newScope, preferredChannel: nil, intent: intent)
+    }
+
+    private func select(scope newScope: SidebarScope, preferredChannel: Snowflake?, intent: UUID) async {
         navigationIntent = intent
         searchNavigationGeneration += 1
         selectionGeneration += 1
@@ -3272,6 +3370,12 @@ public final class AppModel {
             let members = try? await service.members(guild: id)
             guard selectionGeneration == generation, navigationIntent == intent else { return }
             membersByGuild[id] = members
+        }
+        if let preferredChannel,
+           case .guild(let id) = newScope,
+           channelsByGuild[id]?.contains(where: { $0.id == preferredChannel }) == true {
+            await select(channel: preferredChannel, intent: intent)
+            return
         }
         if let remembered = lastChannelByScope[newScope],
            (newScope == .home ? privateChannels.contains { $0.id == remembered } : channelsByGuild.values.joined().contains { $0.id == remembered } || threads[remembered] != nil) {
@@ -3572,11 +3676,9 @@ public final class AppModel {
     /// fallback in place.
     private func restoreSelection(_ saved: ChannelSelection) async -> Bool {
         guard guild(saved.guild) != nil else { return false }
-        await select(scope: .guild(saved.guild))
-        guard scope == .guild(saved.guild) else { return false }
-        guard channelsByGuild[saved.guild]?.contains(where: { $0.id == saved.channel }) == true else { return true }
-        await select(channel: saved.channel)
-        return true
+        // Pass the saved channel directly so startup does not open and fetch #general first.
+        await select(scope: .guild(saved.guild), preferredChannel: saved.channel, intent: UUID())
+        return scope == .guild(saved.guild)
     }
 
     public func retryNavigation() async {
@@ -5255,5 +5357,146 @@ public struct ChannelHistory: Equatable, Sendable {
         guard canGoForward else { return nil }
         index += 1
         return entries[index]
+    }
+}
+
+// MARK: Context menus
+
+extension AppModel {
+    /// Reads the projected mutes and permissions. Neither one sends a request.
+    func refreshMenuState() async {
+        let reset = resetGeneration
+        let scopes = await service.notificationScopes()
+        let permissions = await service.guildPermissions()
+        guard reset == resetGeneration else { return }
+        if scopes != notificationScopes { notificationScopes = scopes }
+        if permissions != guildPermissionBits { guildPermissionBits = permissions }
+    }
+
+    /// Whether the account holds `flag` in the server. Unknown reads as no.
+    func can(_ flag: PermissionFlag, in guild: Snowflake) -> Bool {
+        guard let bits = guildPermissionBits[guild] else { return false }
+        return bits & (flag.bit | PermissionFlag.administrator.bit) != 0
+    }
+
+    /// The stored choice for a whole server, or for one channel or conversation in it.
+    func notificationChoice(guild: Snowflake, channel: Snowflake? = nil) -> NotificationChoice {
+        let scope = notificationScopes[guild]
+        guard let channel else { return scope?.server ?? NotificationChoice() }
+        return scope?.channels[channel] ?? NotificationChoice()
+    }
+
+    /// Mutes or unmutes one channel, category or conversation (`guild` 0). A nil duration unmutes.
+    func setMuted(channel: Snowflake, guild: Snowflake, for duration: ChannelMuteDuration?,
+                  now: Date = Date()) async {
+        await saveChannelChoice(channel: channel, guild: guild, level: nil, muted: duration != nil,
+                                window: duration?.window(from: now), clearWindow: duration == nil)
+    }
+
+    func setNotificationLevel(_ level: UInt64, channel: Snowflake, guild: Snowflake) async {
+        await saveChannelChoice(channel: channel, guild: guild, level: level, muted: nil,
+                                window: nil, clearWindow: false)
+    }
+
+    private func saveChannelChoice(channel: Snowflake, guild: Snowflake, level: UInt64?, muted: Bool?,
+                                   window: ChannelMuteWindow?, clearWindow: Bool) async {
+        do {
+            _ = try await service.updateChannelNotifications(
+                guild: guild, channel: channel, messageNotifications: level, muted: muted,
+                muteWindow: window, clearMuteWindow: clearWindow, suppressEveryone: nil, suppressRoles: nil)
+            await refreshMenuState()
+        } catch {
+            loadError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// The server-wide counterpart, reporting a failure where the menu user can see it.
+    func setServerNotifications(_ guild: Snowflake, level: UInt64? = nil, duration: ChannelMuteDuration? = nil,
+                                unmute: Bool = false, suppressEveryone: Bool? = nil,
+                                suppressRoles: Bool? = nil, mobilePush: Bool? = nil) async {
+        let saved = await saveGuildNotifications(
+            guild: guild, level: level, muted: duration != nil ? true : unmute ? false : nil,
+            muteWindow: duration?.window(from: Date()), clearMuteWindow: unmute,
+            suppressEveryone: suppressEveryone, suppressRoles: suppressRoles, mobilePush: mobilePush)
+        if saved == nil { loadError = guildNotificationError }
+        await refreshMenuState()
+    }
+
+    /// Acknowledges every unread channel of one server, whether or not it is on screen.
+    func markGuildRead(_ guild: Snowflake) async {
+        var channels = channelsByGuild[guild]
+        if channels == nil { channels = try? await service.channels(guild: guild) }
+        await markRead((channels ?? []).map { ($0.id, $0.latestMessageID) })
+    }
+
+    /// Acknowledges the unread ones among the given channels and conversations.
+    func markRead(_ channels: [(id: Snowflake, latest: Snowflake?)]) async {
+        let ids = channels.map(\.id)
+        guard !ids.isEmpty else { return }
+        guard service.supportsReadStates else { ids.forEach { markRead($0) }; return }
+        do {
+            let states = Dictionary(try await service.readStates(ids: ids).map { ($0.channelID, $0) },
+                                    uniquingKeysWith: { _, new in new })
+            let targets = channels.compactMap { channel -> (channel: Snowflake, message: Snowflake)? in
+                guard let latest = channel.latest, let state = states[channel.id],
+                      state.unread(latest: latest) == true || (state.projectedMentionCount ?? 0) > 0 else { return nil }
+                return (channel.id, latest)
+            }
+            guard !targets.isEmpty else { return }
+            _ = try await service.acknowledgeBulk(targets)
+            await refreshReadStates(ids: Set(targets.map(\.channel)))
+        } catch {
+            loadError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// Hides a one-to-one conversation from the list. Discord keeps its history.
+    func closeDirectMessage(_ channel: Snowflake) async {
+        do {
+            try await service.leaveChannel(channel)
+            let wasSelected = selectedChannelID == channel
+            privateChannels.removeAll { $0.id == channel }
+            if wasSelected { await selectFriends() }
+        } catch {
+            loadError = ServiceErrorMessage.text(error)
+        }
+    }
+
+    /// Whether an incoming call may be heard: not from a muted conversation, not on Do Not
+    /// Disturb, and not with sounds turned off.
+    func ringsAloud(_ channel: Snowflake) -> Bool {
+        let preferences = NotificationPreferencesStore().load()
+        return preferences.playSound
+            && !notificationChoice(guild: 0, channel: channel).isMuted()
+            && (preferences.notifyWhileDoNotDisturb || currentUser?.status != .dnd)
+    }
+
+    /// Opens the direct conversation with a user and starts a call there.
+    func call(user: Snowflake) async {
+        await messageFriend(user)
+        guard let channel = selectedPrivateChannel, !channel.isGroup,
+              channel.recipients.contains(where: { $0.id == user }) else { return }
+        startPrivateCall(channel)
+    }
+
+    /// Creates a one-day invite for the server and sends it to the user.
+    func invite(user: Snowflake, to guild: Snowflake) async {
+        var channels = channelsByGuild[guild]
+        if channels == nil { channels = try? await service.channels(guild: guild) }
+        guard let channel = (channels ?? []).first(where: { $0.kind == .text }),
+              let invite = await createInvite(channel: channel.id, maxAge: 86_400, maxUses: 0) else {
+            loadError = inviteError ?? ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        await sendDirectMessage(to: user, text: "https://discord.gg/\(invite.code)")
+    }
+
+    /// Appends a mention of the user to the open channel's draft.
+    func mention(_ user: Snowflake) {
+        guard let channel = selectedChannelID else { return }
+        let current = draft(for: channel)
+        let spacer = current.isEmpty || current.hasSuffix(" ") ? "" : " "
+        setDraft(current + spacer + "<@\(user)> ", for: channel)
+        draftRevision &+= 1
     }
 }

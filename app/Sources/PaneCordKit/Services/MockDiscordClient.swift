@@ -843,6 +843,30 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         notificationSettings[guild, default: [:]][channel] = settings
         return settings
     }
+    public func notificationScopes() async -> [Snowflake: NotificationScope] {
+        var scopes: [Snowflake: NotificationScope] = [:]
+        for (guild, channels) in notificationSettings {
+            scopes[guild, default: NotificationScope()].channels = channels.mapValues {
+                NotificationChoice(muted: $0.muted ?? false, mutedUntil: $0.muteWindow?.endTime,
+                                   level: $0.messageNotifications)
+            }
+        }
+        for (guild, settings) in guildNotificationSettings {
+            scopes[guild, default: NotificationScope()].server = NotificationChoice(
+                muted: settings.muted ?? false, mutedUntil: settings.muteWindow?.endTime,
+                level: settings.messageNotifications)
+            scopes[guild]?.suppressEveryone = settings.suppressEveryone ?? false
+            scopes[guild]?.suppressRoles = settings.suppressRoles ?? false
+            scopes[guild]?.mobilePush = settings.mobilePush ?? true
+        }
+        return scopes
+    }
+    /// The mock account owns its servers.
+    public func guildPermissions() async -> [Snowflake: UInt64] {
+        let owned = (world.nodes + createdGuilds.map(GuildNode.guild)).flatMap(\.allGuilds)
+        return Dictionary(owned.map { ($0.id, UInt64.max) }, uniquingKeysWith: { first, _ in first })
+    }
+
     public func readGuildNotifications(guild: Snowflake) async throws -> GuildNotificationSettings {
         try await delay()
         guard guild != 0 else { throw DiscordServiceError.unknownChannel }
@@ -1121,6 +1145,7 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     public func leaveChannel(_ channel: Snowflake) async throws {
         try await delay()
         groupDMs.removeAll { $0.id == channel }
+        leftDMs.insert(channel)
     }
     /// Conversations this account has left. The seeded ones live in the immutable world, so
     /// leaving is recorded here rather than by removing the row.
@@ -3287,11 +3312,22 @@ extension MockDiscordClient {
             var nextID: Snowflake = 1_000_000_000_000
             func id() -> Snowflake { nextID += 1_000 + 7; return nextID }
 
-            let me = User(id: id(), username: "jordan", displayName: "Jordan Lee", avatarHue: 0.62, status: .online)
+            let me = User(
+                id: id(), username: "jordan", displayName: "Jordan Lee", avatarHue: 0.62, status: .online,
+                avatarURL: MockMedia.url("avatar", "jordan", ["hue": "0.62", "variant": "2", "bot": "0"])
+            )
             let statuses: [PresenceStatus] = [.online, .online, .online, .idle, .dnd, .offline, .offline]
-            var users = MockCorpus.people.map { handle, name in
-                User(id: id(), username: handle, displayName: name, avatarHue: Double(rng.int(0...359)) / 360,
-                     status: handle == "glassbot" ? .online : rng.pick(statuses), isBot: handle == "glassbot")
+            var users = MockCorpus.people.enumerated().map { index, person in
+                let (handle, name) = person
+                let hue = Double(rng.int(0...359)) / 360
+                let isBot = handle == "glassbot"
+                let avatarURL = MockMedia.url("avatar", handle, [
+                    "hue": String(format: "%.3f", hue),
+                    "variant": "\(index % 5)",
+                    "bot": isBot ? "1" : "0",
+                ])
+                return User(id: id(), username: handle, displayName: name, avatarHue: hue,
+                            status: isBot ? .online : rng.pick(statuses), isBot: isBot, avatarURL: avatarURL)
             }
             // One member carries a full Rich Presence payload and one a bare activity, so the
             // profile card and the member row both have something to show.
@@ -3306,18 +3342,24 @@ extension MockDiscordClient {
             self.me = me
             self.users = users
 
-            let specs: [(String, String?, Bool, Int)] = [ // name, symbol, unread, mentions
-                ("PaneCord", "square.stack.3d.up.fill", true, 3),
-                ("Rustaceans", nil, true, 0),
-                ("WebGPU Lab", nil, false, 1),
-                ("Swift Lounge", "swift", false, 0),
-                ("Design Club", "paintpalette.fill", true, 0),
-                ("Synthwave Café", nil, false, 0),
-                ("Photography Club", "camera.aperture", true, 0),
-                ("Game Night", "gamecontroller.fill", true, 12),
+            let specs: [(name: String, slug: String, symbol: String?, hue: Double, unread: Bool, mentions: Int)] = [
+                ("PaneCord", "panecord", "square.stack.3d.up.fill", 0.85, true, 3),
+                ("Rustaceans", "rustaceans", "gearshape.2.fill", 0.05, true, 0),
+                ("WebGPU Lab", "webgpu", "cube.transparent.fill", 0.56, false, 1),
+                ("Swift Lounge", "swift", "swift", 0.04, false, 0),
+                ("Design Club", "design", "paintpalette.fill", 0.78, true, 0),
+                ("Synthwave Café", "synthwave", nil, 0.88, false, 0),
+                ("Photography Club", "photo", "camera.aperture", 0.44, true, 0),
+                ("Game Night", "gaming", "gamecontroller.fill", 0.66, true, 12),
             ]
-            let guilds = specs.enumerated().map { index, spec in
-                Guild(id: id(), name: spec.0, iconHue: Double((index * 47 + 200) % 360) / 360, iconSymbol: spec.1, hasUnread: spec.2, mentionCount: spec.3)
+            let guilds = specs.map { spec in
+                var params = ["hue": String(format: "%.3f", spec.hue)]
+                if let symbol = spec.symbol { params["symbol"] = symbol }
+                return Guild(
+                    id: id(), name: spec.name, iconHue: spec.hue, iconSymbol: spec.symbol,
+                    hasUnread: spec.unread, mentionCount: spec.mentions,
+                    iconURL: MockMedia.url("guild", spec.slug, params)
+                )
             }
             nodes = [
                 .guild(guilds[0]),

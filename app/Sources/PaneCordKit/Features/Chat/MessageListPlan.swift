@@ -7,7 +7,21 @@ struct MessageListPlan: Equatable {
     var insertions: IndexSet
     var reloads: IndexSet
 
-    static func make(old: [TimelineItem], new: [TimelineItem]) -> Self? {
+    static func make(old: [TimelineItem], new: [TimelineItem], assumeUniqueOld: Bool = false) -> Self? {
+        if assumeUniqueOld, old.count == new.count {
+            var allSamePosition = true
+            var reloads = IndexSet()
+            for i in old.indices {
+                if old[i].id != new[i].id {
+                    allSamePosition = false
+                    break
+                }
+                if old[i] != new[i] { reloads.insert(i) }
+            }
+            if allSamePosition {
+                return Self(removals: IndexSet(), insertions: IndexSet(), reloads: reloads)
+            }
+        }
         var oldIndex = Dictionary<TimelineItem.ID, Int>(minimumCapacity: old.count)
         for (i, item) in old.enumerated() {
             guard oldIndex.updateValue(i, forKey: item.id) == nil else { return nil }

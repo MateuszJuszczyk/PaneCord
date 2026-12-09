@@ -226,6 +226,10 @@ struct ChatView: View {
                     actions.note = { [weak model] id in model?.note(for: id) }
                     actions.saveNote = { [weak model] id, text in await model?.setUserNote(id, note: text) ?? false }
                     actions.messageUser = { [weak model] id, text in await model?.sendDirectMessage(to: id, text: text) ?? false }
+                    actions.userMenu = { [weak model] user in
+                        guard let model else { return AnyView(EmptyView()) }
+                        return AnyView(UserMenuItems(model: model, user: user))
+                    }
                 }
                 .onChange(of: channelID) {
                     replyState.switchChannel(channelID)
@@ -309,6 +313,10 @@ struct ChatView: View {
                     actions.note = { [weak model] id in model?.note(for: id) }
                     actions.saveNote = { [weak model] id, text in await model?.setUserNote(id, note: text) ?? false }
                     actions.messageUser = { [weak model] id, text in await model?.sendDirectMessage(to: id, text: text) ?? false }
+                    actions.userMenu = { [weak model] user in
+                        guard let model else { return AnyView(EmptyView()) }
+                        return AnyView(UserMenuItems(model: model, user: user))
+                    }
                 }
             } else {
                 ContentUnavailableView(LocalizedString.string("chat.timeline.noChannelTitle"), systemImage: "bubble.left.and.bubble.right", description: Text(LocalizedString.string("chat.timeline.noChannelDetail")))
@@ -690,6 +698,10 @@ struct Composer: View {
             }
         }
         .onChange(of: replyState.generation) { if replyState.reply != nil { focused = true } }
+        .onChange(of: model.draftRevision) {
+            draft = model.draft(for: channelID)
+            focused = true
+        }
         .onChange(of: draft) { _, value in
             model.setDraft(value, for: channelID)
             guard editState.message == nil, !value.isEmpty,
@@ -1206,10 +1218,11 @@ struct TypingIndicator: View {
     var users: [User]
     /// Last non-empty list, so the text stays put while the indicator fades out.
     @State private var shown: [User] = []
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         // Always laid out at the same size; only opacity animates.
         HStack(spacing: 6) {
-            TypingDots()
+            TypingDots(active: !users.isEmpty)
             Text(label).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
         }
         .onAppear { if !users.isEmpty { shown = users } }
@@ -1217,7 +1230,7 @@ struct TypingIndicator: View {
         .frame(height: 16)
         .padding(.horizontal, 6)
         .opacity(users.isEmpty ? 0 : 1)
-        .animation(.easeInOut(duration: 0.2), value: users.isEmpty)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: users.isEmpty)
         .allowsHitTesting(false)
         .accessibilityHidden(users.isEmpty)
         .accessibilityLabel(Text(label))
@@ -1242,9 +1255,10 @@ struct TypingIndicator: View {
 }
 
 private struct TypingDots: View {
+    var active: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion)) { context in
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion || !active)) { context in
             let t = context.date.timeIntervalSinceReferenceDate
             HStack(spacing: 2.5) {
                 ForEach(0..<3) { i in

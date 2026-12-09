@@ -258,18 +258,76 @@ public final class ChannelTimeline {
     private func merge(page: [Message], baseline: [Snowflake: Message]) -> [Message] {
         // Newer gateway data wins over an overlapping REST snapshot.
         var result = messages
+        result.reserveCapacity(result.count + page.count)
+        var idToIndex = Dictionary<Snowflake, Int>(minimumCapacity: result.count + page.count)
+        var nonceToIndex: [String: Int] = [:]
+        for (idx, existing) in result.enumerated() {
+            if idToIndex[existing.id] == nil { idToIndex[existing.id] = idx }
+            if let nonce = existing.nonce, nonceToIndex[nonce] == nil { nonceToIndex[nonce] = idx }
+        }
+        var needsSort = false
+        var lastID = result.last?.id
         for message in page {
             guard !deletedDuringSnapshots.contains(message.id) else { continue }
-            if let index = result.firstIndex(where: { $0.id == message.id || (message.nonce != nil && $0.nonce == message.nonce) }) {
+            let idHit = idToIndex[message.id]
+            let nonceHit = message.nonce.flatMap { nonceToIndex[$0] }
+            let matchIndex: Int?
+            switch (idHit, nonceHit) {
+            case (let a?, let b?): matchIndex = min(a, b)
+            case (let a?, nil): matchIndex = a
+            case (nil, let b?): matchIndex = b
+            case (nil, nil): matchIndex = nil
+            }
+            if let index = matchIndex {
+                let current = result[index]
                 // A server history snapshot can confirm an in-flight send just like a gateway echo.
-                if result[index].delivery == .sending, message.delivery == .sent,
-                   let nonce = message.nonce, result[index].nonce == nonce {
+                if current.delivery == .sending, message.delivery == .sent,
+                   let nonce = message.nonce, current.nonce == nonce {
                     confirmedNonces.insert(nonce)
                 }
-                if result[index].delivery != .sent || baseline[result[index].id] == result[index] { result[index] = message }
-            } else { result.append(message) }
+                if current.delivery != .sent || baseline[current.id] == current {
+                    result[index] = message
+                    if current.id != message.id {
+                        if idToIndex[current.id] == index {
+                            idToIndex[current.id] = result.firstIndex { $0.id == current.id }
+                        }
+                        if let prev = idToIndex[message.id] {
+                            idToIndex[message.id] = min(prev, index)
+                        } else {
+                            idToIndex[message.id] = index
+                        }
+                        needsSort = true
+                    }
+                    if current.nonce != message.nonce {
+                        if let oldNonce = current.nonce, nonceToIndex[oldNonce] == index {
+                            nonceToIndex[oldNonce] = result.firstIndex { $0.nonce == oldNonce }
+                        }
+                        if let newNonce = message.nonce {
+                            if let prev = nonceToIndex[newNonce] {
+                                nonceToIndex[newNonce] = min(prev, index)
+                            } else {
+                                nonceToIndex[newNonce] = index
+                            }
+                        }
+                    }
+                }
+            } else {
+                let newIndex = result.count
+                if let prev = lastID, message.id < prev { needsSort = true }
+                lastID = message.id
+                result.append(message)
+                if idToIndex[message.id] == nil { idToIndex[message.id] = newIndex }
+                if let nonce = message.nonce, nonceToIndex[nonce] == nil { nonceToIndex[nonce] = newIndex }
+            }
         }
-        return result.sorted { $0.id < $1.id }
+        if !needsSort && result.count > 1 {
+            for i in 1..<result.count where result[i].id < result[i - 1].id {
+                needsSort = true
+                break
+            }
+        }
+        if needsSort { result.sort { $0.id < $1.id } }
+        return result
     }
 
     /// Merges a page that may extend the window in either direction. Rows older than the

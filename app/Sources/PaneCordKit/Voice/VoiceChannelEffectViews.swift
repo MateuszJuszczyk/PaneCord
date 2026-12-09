@@ -13,6 +13,7 @@ enum VoiceEffectPalette {
 /// Sends one emoji burst into the voice channel this account sits in.
 struct VoiceEffectPicker: View {
     @Environment(AppModel.self) private var model
+    @State private var hovering = false
 
     var body: some View {
         Menu {
@@ -26,10 +27,18 @@ struct VoiceEffectPicker: View {
             }
         } label: {
             Image(systemName: "sparkles")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.primary)
+                .frame(width: 30, height: 30)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(.primary.opacity(hovering ? 0.16 : 0.10))
+                )
         }
         .menuIndicator(.hidden)
         .menuStyle(.borderlessButton)
         .fixedSize()
+        .onHover { hovering = $0 }
         .help(LocalizedString.string("voice.effect.send"))
         .accessibilityLabel(LocalizedString.string("voice.effect.send"))
     }

@@ -47,6 +47,8 @@ impl CacheStore {
         let mut conn = Connection::open(&path)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
+        // Keep SQLite's page cache compact (2 MiB) since snapshots are read once at startup.
+        conn.pragma_update(None, "cache_size", -2000)?;
         migrate(&mut conn)?;
         Ok(Self {
             conn: Mutex::new(conn),

@@ -33,9 +33,18 @@ struct RowContext: Equatable {
 
     /// People whose display name or role colour differs between two contexts.
     func peopleChanged(from old: RowContext) -> Set<Snowflake> {
+        let namesSame = displayNames == old.displayNames
+        let colorsSame = roleColors == old.roleColors
+        if namesSame && colorsSame { return [] }
         var changed: Set<Snowflake> = []
-        for id in Set(displayNames.keys).union(old.displayNames.keys) where displayNames[id] != old.displayNames[id] { changed.insert(id) }
-        for id in Set(roleColors.keys).union(old.roleColors.keys) where roleColors[id] != old.roleColors[id] { changed.insert(id) }
+        if !namesSame {
+            for (id, value) in displayNames where old.displayNames[id] != value { changed.insert(id) }
+            for id in old.displayNames.keys where displayNames[id] == nil { changed.insert(id) }
+        }
+        if !colorsSame {
+            for (id, value) in roleColors where old.roleColors[id] != value { changed.insert(id) }
+            for id in old.roleColors.keys where roleColors[id] == nil { changed.insert(id) }
+        }
         return changed
     }
 }
@@ -78,6 +87,8 @@ final class RowActions {
     var saveNote: ((Snowflake, String) async -> Bool)?
     /// Opens a DM with the user and sends text there (the profile card's message field).
     var messageUser: ((Snowflake, String) async -> Bool)?
+    /// The right-click menu of an author's avatar and name. Nil leaves the row's own menu.
+    var userMenu: ((User) -> AnyView)?
     /// Pointer entered or left a sent message's row; the list floats its action bar.
     var hover: ((Message, Bool) -> Void)?
     /// One author's badge catalog. Nil hides the badge row in the profile card.
@@ -121,8 +132,49 @@ enum MessageAnnouncement {
         }.joined(separator: ". ")
     }
 
+    private struct TimestampCacheKey: Hashable {
+        var minuteBucket: Int64
+        var dayEpoch: Int64
+        var tzOffset: Int
+        var localeID: String
+    }
+    private static var timestampCache: [TimestampCacheKey: String] = [:]
+    private static var cachedDayAnchor: (checkedAt: TimeInterval, tzOffset: Int, todayStart: TimeInterval, yesterdayStart: TimeInterval)?
+
     /// The header's timestamp in the same words it shows.
     static func timestamp(_ date: Date, calendar: Calendar = .current) -> String {
+        let isSystemCurrent = calendar == Calendar.current
+        if isSystemCurrent {
+            let now = Date().timeIntervalSinceReferenceDate
+            let tzOffset = calendar.timeZone.secondsFromGMT()
+            let anchor: (todayStart: TimeInterval, yesterdayStart: TimeInterval)
+            if let cached = cachedDayAnchor, cached.tzOffset == tzOffset, now - cached.checkedAt < 1.0,
+               now >= cached.todayStart, now < cached.todayStart + 86_400 {
+                anchor = (cached.todayStart, cached.yesterdayStart)
+            } else {
+                let today = calendar.startOfDay(for: Date(timeIntervalSinceReferenceDate: now))
+                let yesterday = calendar.date(byAdding: .day, value: -1, to: today) ?? today.addingTimeInterval(-86_400)
+                let tStart = today.timeIntervalSinceReferenceDate
+                let yStart = yesterday.timeIntervalSinceReferenceDate
+                cachedDayAnchor = (now, tzOffset, tStart, yStart)
+                anchor = (tStart, yStart)
+            }
+            let minute = Int64(floor(date.timeIntervalSince1970 / 60.0))
+            let key = TimestampCacheKey(minuteBucket: minute, dayEpoch: Int64(anchor.todayStart), tzOffset: tzOffset, localeID: Locale.current.identifier)
+            if let hit = timestampCache[key] { return hit }
+            let t = date.timeIntervalSinceReferenceDate
+            let formatted: String
+            if t >= anchor.todayStart && t < anchor.todayStart + 86_400 {
+                formatted = LocalizedString.string("chat.row.todayAt", date.formatted(date: .omitted, time: .shortened))
+            } else if t >= anchor.yesterdayStart && t < anchor.todayStart {
+                formatted = LocalizedString.string("chat.row.yesterdayAt", date.formatted(date: .omitted, time: .shortened))
+            } else {
+                formatted = date.formatted(date: .numeric, time: .shortened)
+            }
+            if timestampCache.count > 4_000 { timestampCache.removeAll(keepingCapacity: true) }
+            timestampCache[key] = formatted
+            return formatted
+        }
         let time = date.formatted(date: .omitted, time: .shortened)
         if calendar.isDateInToday(date) { return LocalizedString.string("chat.row.todayAt", time) }
         if calendar.isDateInYesterday(date) { return LocalizedString.string("chat.row.yesterdayAt", time) }
@@ -132,6 +184,9 @@ enum MessageAnnouncement {
     /// Markdown, mentions and custom emoji resolved to the text a reader would say aloud.
     static func bodyText(_ message: Message) -> String {
         guard !message.hideContent, !message.content.isEmpty else { return "" }
+        if message.customEmoji.isEmpty && !message.content.contains("||") && MessageContentRenderer.isPlainInlineText(message.content) {
+            return message.content.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
         let mentions = MessageContentRenderer.mentionTable(message)
         let key = BodyKey(content: message.content, emoji: message.customEmoji, mentions: mentions)
         if let hit = bodyCache[key] { return hit }
@@ -199,6 +254,9 @@ struct MessageRowView: View {
     var components: MessageComponents = .none
     /// The guild-scoped choices a select menu resolves from.
     var selectOptions: MessageSelectOptions = .none
+    /// True when mounted inside the offscreen height sizer: skips interactive modifiers,
+    /// hover/context menus, profile popovers, and VoiceOver text synthesis without changing layout.
+    var isMeasuring: Bool = false
     @State private var localSpoilers = SpoilerRevealState()
 
     var body: some View {
@@ -212,11 +270,15 @@ struct MessageRowView: View {
                     // A caller that parses the payload itself wins; otherwise the rows come
                     // from the component tree the core already projected.
                     let rows = components.isEmpty ? MessageComponents.from(message.components) : components
-                    MessageRow(message: message, groupStart: groupStart, context: context, actions: actions,
-                               components: rows, selectOptions: selectOptions)
-                        .id(MessagePresentationIdentity(channelID: message.channelID, messageID: message.id))
+                    let row = MessageRow(message: message, groupStart: groupStart, context: context, actions: actions,
+                                         components: rows, selectOptions: selectOptions, isMeasuring: isMeasuring)
                         .environment(\.spoilerContext, SpoilerContext(state: actions?.spoilers ?? localSpoilers,
                             message: .init(channelID: message.channelID, messageID: message.id)))
+                    if isMeasuring {
+                        row
+                    } else {
+                        row.id(MessagePresentationIdentity(channelID: message.channelID, messageID: message.id))
+                    }
                 }
             }
         }
@@ -253,6 +315,7 @@ private struct MessageRow: View {
     var actions: RowActions?
     var components: MessageComponents
     var selectOptions: MessageSelectOptions = .none
+    var isMeasuring: Bool = false
     @Environment(\.colorScheme) private var colorScheme
     @State private var mentionedUser: MentionProfileTarget?
     @State private var hovering = false
@@ -263,7 +326,7 @@ private struct MessageRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        let content = VStack(alignment: .leading, spacing: 4) {
             if groupStart, let reply = message.reply {
                 ReplyLine(reply: reply, context: context, avatar: metrics.avatar)
                     .accessibilityHidden(true)
@@ -272,16 +335,21 @@ private struct MessageRow: View {
                 gutter
                 VStack(alignment: .leading, spacing: 4) {
                     if groupStart { header.accessibilityHidden(true) }
-                    MessageBody(message: message, context: context, actions: actions, components: components,
-                                selectOptions: selectOptions)
-                        .environment(\.openMentionProfile, { id in
-                            if actions?.loadProfile != nil { mentionedUser = MentionProfileTarget(id: id) }
-                        })
-                        .popover(item: $mentionedUser) { target in
-                            if let actions {
-                                MentionProfilePopover(id: target.id, actions: actions, developerMode: context.developerMode, canMessage: target.id != context.meID)
+                    let bodyView = MessageBody(message: message, context: context, actions: isMeasuring ? nil : actions,
+                                               components: components, selectOptions: selectOptions)
+                    if isMeasuring {
+                        bodyView
+                    } else {
+                        bodyView
+                            .environment(\.openMentionProfile, { id in
+                                if actions?.loadProfile != nil { mentionedUser = MentionProfileTarget(id: id) }
+                            })
+                            .popover(item: $mentionedUser) { target in
+                                if let actions {
+                                    MentionProfilePopover(id: target.id, actions: actions, developerMode: context.developerMode, canMessage: target.id != context.meID)
+                                }
                             }
-                        }
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -290,86 +358,125 @@ private struct MessageRow: View {
         .padding(.trailing, 24)
         .padding(.top, groupStart ? metrics.groupSpacing / 2 : metrics.rowVertical)
         .padding(.bottom, metrics.rowVertical)
-        .background {
-            if message.mentionsMe {
-                Rectangle().fill(Color.yellow.opacity(0.1))
-                    .overlay(alignment: .leading) { Rectangle().fill(Color.yellow.opacity(0.8)).frame(width: 2) }
-            } else if hovering {
-                Rectangle().fill(.primary.opacity(0.035))
-            }
-        }
         .padding(.top, groupStart ? metrics.groupSpacing / 2 : 0)
-        .onHover { inside in
-            hovering = inside
-            // The action bar floats above the whole list (rows clip their own content).
-            if message.delivery == .sent { actions?.hover?(message, inside) }
-        }
-        .contextMenu {
-            if message.delivery == .sent {
-                if let account = context.meID, let favorite = FavoriteGIF(messageContent: message.content, embeds: message.embeds) {
-                    MessageGIFFavoriteButton(favorite, account: account, store: actions?.gifFavorites)
+
+        if isMeasuring {
+            content
+        } else {
+            VStack(alignment: .leading, spacing: 4) {
+                if groupStart, let reply = message.reply {
+                    ReplyLine(reply: reply, context: context, avatar: metrics.avatar)
+                        .accessibilityHidden(true)
                 }
-                if let url = message.permalink(in: context.scope) {
-                    Button(LocalizedString.string("chat.row.copyMessageLink"), systemImage: "link") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(url.absoluteString, forType: .string)
+                HStack(alignment: .top, spacing: 12) {
+                    gutter
+                    VStack(alignment: .leading, spacing: 4) {
+                        if groupStart { header.accessibilityHidden(true) }
+                        MessageBody(message: message, context: context, actions: actions, components: components,
+                                    selectOptions: selectOptions)
+                            .environment(\.openMentionProfile, { id in
+                                if actions?.loadProfile != nil { mentionedUser = MentionProfileTarget(id: id) }
+                            })
+                            .popover(item: $mentionedUser) { target in
+                                if let actions {
+                                    MentionProfilePopover(id: target.id, actions: actions, developerMode: context.developerMode, canMessage: target.id != context.meID)
+                                }
+                            }
                     }
-                }
-                Menu(LocalizedString.string("chat.row.react")) {
-                    ForEach(["👍", "❤️", "😂", "🎉", "😮"], id: \.self) { emoji in
-                        Button(emoji) { actions?.react?(message, Reaction(emoji: emoji, count: 0, me: false)) }
-                    }
-                    if let choose = actions?.chooseReaction {
-                        Divider()
-                        Button(LocalizedString.string("chat.row.moreReactions")) { choose(message) }
-                    }
-                }.disabled(actions?.react == nil)
-                Button(LocalizedString.string("chat.row.createThread"), systemImage: "number.square") { actions?.createThread?(message) }
-                    .disabled(actions?.canCreateThread(message) != true)
-                Button(LocalizedString.string("chat.row.reply"), systemImage: "arrowshape.turn.up.left") { actions?.reply(message) }
-                    .disabled(actions == nil)
-                    .help(actions == nil ? LocalizedString.string("chat.common.notAvailableInThisView") : "")
-                Button(message.pinned ? LocalizedString.string("chat.row.unpin") : LocalizedString.string("chat.row.pin"), systemImage: message.pinned ? "pin.slash" : "pin") {
-                    actions?.pin?(message, !message.pinned)
-                }
-                .disabled(actions?.pin == nil || actions?.canPin(message) != true)
-                .help(actions?.pin == nil || actions?.canPin(message) != true ? LocalizedString.string("chat.common.notAvailableInThisView") : "")
-                Button(LocalizedString.string("chat.row.forward"), systemImage: "arrowshape.turn.up.right") { actions?.forward?(message) }
-                    .disabled(actions == nil || actions?.canForward(message) != true)
-                    .help(actions == nil ? LocalizedString.string("chat.common.notAvailableInThisView") : "")
-                if actions?.canPublish(message) == true {
-                    Button(LocalizedString.string("chat.row.publish"), systemImage: "megaphone") { actions?.publish?(message) }
-                        .disabled(message.isCrossposted || actions?.publish == nil)
-                        .help(message.isCrossposted ? LocalizedString.string("chat.row.alreadyPublished") : LocalizedString.string("chat.row.publishHelp"))
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            if message.author.id == context.meID {
-                if message.isEditable(by: context.meID) {
-                    Button(LocalizedString.string("chat.row.edit"), systemImage: "pencil") { actions?.edit(message) }
-                    .disabled(actions == nil)
-                    .help(actions == nil ? LocalizedString.string("chat.common.notAvailableInThisView") : "")
+            .padding(.leading, LayoutMetrics.columnInset)
+            .padding(.trailing, 24)
+            .padding(.top, groupStart ? metrics.groupSpacing / 2 : metrics.rowVertical)
+            .padding(.bottom, metrics.rowVertical)
+            .background {
+                if message.mentionsMe {
+                    Rectangle().fill(Color.yellow.opacity(0.1))
+                        .overlay(alignment: .leading) { Rectangle().fill(Color.yellow.opacity(0.8)).frame(width: 2) }
+                } else if hovering {
+                    Rectangle().fill(.primary.opacity(0.035))
                 }
-                if message.delivery == .sent || message.delivery == .failed {
+            }
+            .padding(.top, groupStart ? metrics.groupSpacing / 2 : 0)
+            .onHover { inside in
+                hovering = inside
+                // The action bar floats above the whole list (rows clip their own content).
+                if message.delivery == .sent { actions?.hover?(message, inside) }
+            }
+            .contextMenu {
+                if message.delivery == .sent {
+                    if let account = context.meID, let favorite = FavoriteGIF(messageContent: message.content, embeds: message.embeds) {
+                        MessageGIFFavoriteButton(favorite, account: account, store: actions?.gifFavorites)
+                    }
+                    if !message.content.isEmpty {
+                        Button(LocalizedString.string("menu.message.copyText"), systemImage: "doc.on.doc") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(message.content, forType: .string)
+                        }
+                    }
+                    if let url = message.permalink(in: context.scope) {
+                        Button(LocalizedString.string("chat.row.copyMessageLink"), systemImage: "link") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(url.absoluteString, forType: .string)
+                        }
+                    }
+                    Menu(LocalizedString.string("chat.row.react")) {
+                        ForEach(["👍", "❤️", "😂", "🎉", "😮"], id: \.self) { emoji in
+                            Button(emoji) { actions?.react?(message, Reaction(emoji: emoji, count: 0, me: false)) }
+                        }
+                        if let choose = actions?.chooseReaction {
+                            Divider()
+                            Button(LocalizedString.string("chat.row.moreReactions")) { choose(message) }
+                        }
+                    }.disabled(actions?.react == nil)
+                    Button(LocalizedString.string("chat.row.createThread"), systemImage: "number.square") { actions?.createThread?(message) }
+                        .disabled(actions?.canCreateThread(message) != true)
+                    Button(LocalizedString.string("chat.row.reply"), systemImage: "arrowshape.turn.up.left") { actions?.reply(message) }
+                        .disabled(actions == nil)
+                        .help(actions == nil ? LocalizedString.string("chat.common.notAvailableInThisView") : "")
+                    Button(message.pinned ? LocalizedString.string("chat.row.unpin") : LocalizedString.string("chat.row.pin"), systemImage: message.pinned ? "pin.slash" : "pin") {
+                        actions?.pin?(message, !message.pinned)
+                    }
+                    .disabled(actions?.pin == nil || actions?.canPin(message) != true)
+                    .help(actions?.pin == nil || actions?.canPin(message) != true ? LocalizedString.string("chat.common.notAvailableInThisView") : "")
+                    Button(LocalizedString.string("chat.row.forward"), systemImage: "arrowshape.turn.up.right") { actions?.forward?(message) }
+                        .disabled(actions == nil || actions?.canForward(message) != true)
+                        .help(actions == nil ? LocalizedString.string("chat.common.notAvailableInThisView") : "")
+                    if actions?.canPublish(message) == true {
+                        Button(LocalizedString.string("chat.row.publish"), systemImage: "megaphone") { actions?.publish?(message) }
+                            .disabled(message.isCrossposted || actions?.publish == nil)
+                            .help(message.isCrossposted ? LocalizedString.string("chat.row.alreadyPublished") : LocalizedString.string("chat.row.publishHelp"))
+                    }
+                }
+                if message.author.id == context.meID {
+                    if message.isEditable(by: context.meID) {
+                        Button(LocalizedString.string("chat.row.edit"), systemImage: "pencil") { actions?.edit(message) }
+                        .disabled(actions == nil)
+                        .help(actions == nil ? LocalizedString.string("chat.common.notAvailableInThisView") : "")
+                    }
+                    if message.delivery == .sent || message.delivery == .failed {
+                        Button(LocalizedString.string("chat.common.deleteMessage"), systemImage: "trash", role: .destructive) { actions?.delete(message) }
+                        .disabled(actions == nil)
+                        .help(actions == nil ? LocalizedString.string("chat.common.notAvailableInThisView") : "")
+                    }
+                } else if message.delivery == .sent && actions?.canModerate(message) == true {
                     Button(LocalizedString.string("chat.common.deleteMessage"), systemImage: "trash", role: .destructive) { actions?.delete(message) }
-                    .disabled(actions == nil)
-                    .help(actions == nil ? LocalizedString.string("chat.common.notAvailableInThisView") : "")
+                        .help(LocalizedString.string("chat.row.deleteOther"))
                 }
-            } else if message.delivery == .sent && actions?.canModerate(message) == true {
-                Button(LocalizedString.string("chat.common.deleteMessage"), systemImage: "trash", role: .destructive) { actions?.delete(message) }
-                    .help(LocalizedString.string("chat.row.deleteOther"))
-            }
-            if context.developerMode {
-                Divider()
-                Button(LocalizedString.string("chat.row.copyMessageID"), systemImage: "number") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(String(message.id), forType: .string)
+                if context.developerMode {
+                    Divider()
+                    Button(LocalizedString.string("chat.row.copyMessageID"), systemImage: "number") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(String(message.id), forType: .string)
+                    }
                 }
             }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(announcement)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityHint(LocalizedString.string("chat.row.openMenu"))
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(announcement)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityHint(LocalizedString.string("chat.row.openMenu"))
     }
 
     private var announcement: String {
@@ -378,51 +485,48 @@ private struct MessageRow: View {
 
     @ViewBuilder private var gutter: some View {
         if groupStart {
-            UserProfileButton(user: message.author, size: metrics.avatar, developerMode: context.developerMode,
-                              animatesDecoration: context.display.playsGIFs,
-                              liveUser: actions?.liveAuthor.map { live in { live(message.author.id) } },
-                              loadProfile: actions?.loadProfile.map { load in { await load(message.author.id) } },
-                              note: actions?.note?(message.author.id),
-                              saveNote: actions?.saveNote.map { save in { await save(message.author.id, $0) } },
-                              loadBadges: actions?.loadBadges.map { load in { await load(message.author.id) } },
-                              loadProfileEffect: actions?.loadProfileEffect,
-                              sendMessage: message.author.id == context.meID ? nil
-                                : actions?.messageUser.map { send in { await send(message.author.id, $0) } })
+            if isMeasuring {
+                Color.clear.frame(width: metrics.avatar, height: metrics.avatar)
+            } else {
+                UserProfileButton(user: message.author, size: metrics.avatar, developerMode: context.developerMode,
+                                  animatesDecoration: context.display.playsGIFs,
+                                  liveUser: actions?.liveAuthor.map { live in { live(message.author.id) } },
+                                  loadProfile: actions?.loadProfile.map { load in { await load(message.author.id) } },
+                                  note: actions?.note?(message.author.id),
+                                  saveNote: actions?.saveNote.map { save in { await save(message.author.id, $0) } },
+                                  loadBadges: actions?.loadBadges.map { load in { await load(message.author.id) } },
+                                  loadProfileEffect: actions?.loadProfileEffect,
+                                  sendMessage: message.author.id == context.meID ? nil
+                                    : actions?.messageUser.map { send in { await send(message.author.id, $0) } })
+                    .modifier(AuthorMenu(user: message.author, menu: actions?.userMenu))
+            }
         } else {
-            Text(message.timestamp.formatted(date: .omitted, time: .shortened))
-                .font(.system(size: 10, weight: .medium))
-                .monospacedDigit()
-                .foregroundStyle(.tertiary)
-                .frame(width: metrics.avatar, alignment: .trailing)
-                .padding(.top, 3)
-                .opacity(hovering ? 1 : 0)
-                .accessibilityHidden(true)
+            if isMeasuring {
+                Color.clear.frame(width: metrics.avatar, height: 1)
+            } else {
+                Text(message.timestamp.formatted(date: .omitted, time: .shortened))
+                    .font(.system(size: 10, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(.tertiary)
+                    .frame(width: metrics.avatar, alignment: .trailing)
+                    .padding(.top, 3)
+                    .opacity(hovering ? 1 : 0)
+                    .accessibilityHidden(true)
+            }
         }
     }
 
-    /// The author's name, with their nameplate behind it when they have one. The padding exists
-    /// only for a nameplate, so a name without one keeps the row's original spacing.
-    @ViewBuilder private var authorName: some View {
-        let name = StyledName(text: context.displayNames[message.author.id] ?? message.author.displayName,
-                              style: message.author.nameStyle, fallback: nameColor)
+    /// No nameplate here: Discord draws those in the member and conversation lists only.
+    private var authorName: some View {
+        StyledName(text: context.displayNames[message.author.id] ?? message.author.displayName,
+                   style: message.author.nameStyle, fallback: nameColor)
             .font(.system(size: 14.5, weight: .semibold))
-        if let nameplate = message.author.nameplate, nameplate.isActive() {
-            name
-                .padding(.horizontal, 6)
-                .padding(.vertical, 1)
-                .frame(minWidth: 100, alignment: .leading)
-                .background {
-                    NameplateBackdrop(nameplate: nameplate, cornerRadius: 4,
-                                      isHovered: hovering, animates: context.display.playsGIFs)
-                }
-        } else {
-            name
-        }
     }
 
     private var header: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             authorName
+                .modifier(AuthorMenu(user: message.author, menu: actions?.userMenu))
             if message.author.isBot {
                 Text(LocalizedString.string("chat.row.botBadge"))
                     .font(.system(size: 9.5, weight: .bold))
@@ -759,5 +863,19 @@ struct MessageHoverBar: View {
     private func copy(_ string: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(string, forType: .string)
+    }
+}
+
+/// Replaces the row's menu with the author's one over their avatar and name.
+private struct AuthorMenu: ViewModifier {
+    let user: User
+    let menu: ((User) -> AnyView)?
+
+    func body(content: Content) -> some View {
+        if let menu {
+            content.contextMenu { menu(user) }
+        } else {
+            content
+        }
     }
 }

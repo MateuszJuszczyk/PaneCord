@@ -4,6 +4,7 @@ import SwiftUI
 /// the member list (same width, one veil), so swapping the two never resizes the chat column.
 struct MessageSearchPanel: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let search = model.search
@@ -16,7 +17,7 @@ struct MessageSearchPanel: View {
             .padding(.bottom, 8)
             if !search.query.filters.isEmpty {
                 FilterChips(filters: search.query.filters) { filter in
-                    withAnimation(.smooth(duration: 0.25)) { _ = search.remove(filter) }
+                    withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { _ = search.remove(filter) }
                     Task { await search.load() }
                 }
                 .padding(.horizontal, 12)
@@ -25,7 +26,7 @@ struct MessageSearchPanel: View {
             content(search)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .onExitCommand { withAnimation(.smooth(duration: 0.3)) { search.close() } }
+        .onExitCommand { search.close() }
     }
 
     /// Rewrites the field with `filter` in `slot` (or without it when `filter` is nil) and re-runs
@@ -54,9 +55,9 @@ struct MessageSearchPanel: View {
                 ProgressView().controlSize(.mini).transition(.opacity)
             }
             Spacer(minLength: 4)
-            CloseButton { withAnimation(.smooth(duration: 0.3)) { search.close() } }
+            CloseButton { search.close() }
         }
-        .animation(.smooth(duration: 0.2), value: search.totalResults)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: search.totalResults)
         .padding(.leading, 16)
         .padding(.trailing, 8)
         .frame(height: 40)

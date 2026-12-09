@@ -637,9 +637,17 @@ fn channel_notification_fields(entry: &mut ChannelNotificationSettings, v: &Valu
         entry.suppress_roles = Some(b);
     }
 }
+/// The `guild_notifications` key for direct and group messages. Discord sends their
+/// overrides in one entry whose `guild_id` is an explicit null.
+pub const DIRECT_NOTIFICATIONS: &str = "0";
+
 fn guild_notification(s: &mut AccountSnapshot, v: &Value) {
-    let Some(id) = field(v, "guild_id") else {
-        return;
+    let id = match v.get("guild_id") {
+        Some(Value::Null) => DIRECT_NOTIFICATIONS.to_owned(),
+        _ => match field(v, "guild_id") {
+            Some(id) => id,
+            None => return,
+        },
     };
     let g = s.guild_notifications.entry(id).or_default();
     notification_fields(&mut g.message_notifications, &mut g.muted, v);

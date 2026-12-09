@@ -94,22 +94,13 @@ hidden from VoiceOver, so the display name keeps its own accessibility label.
 A nameplate past `expiresAt` is not drawn, so a stale projection cannot show
 artwork the account no longer owns.
 
-The nameplate is drawn in the profile card, behind a message row's author name
-and behind a member list row's name. Those are the three surfaces Discord shows
-it on.
+The nameplate is drawn in the profile card and behind a member list row's name.
+A message row does not draw it: Discord keeps nameplates out of the chat. The
+message author still carries it (`MessageAuthor.nameplate`, validated like the
+account path) for the profile card opened from a message.
 
-A message row gets it from `MessageAuthor.nameplate`, which the core projects
-from the author's `collectibles.nameplate` through the same validation the
-account path uses: an asset that does not sit below `nameplates/`, one with no
-folder, or one with no SKU at all is dropped rather than turned into a URL. An
-unknown palette keeps the artwork and drops the tint. A nameplate past
-`expiresAt` is not drawn.
-
-Both rows pad the name only when a nameplate is present — six points
-horizontally in a message row, five in the narrower member row, one vertically in
-both — so a name without one keeps the spacing it had. The backdrop is sized by
-that padded name, which is why the artwork is right-aligned at the name's height
-rather than at the card's.
+The member row pads the name only when a nameplate is present, so a name without
+one keeps the spacing it had.
 
 ## Not covered
 

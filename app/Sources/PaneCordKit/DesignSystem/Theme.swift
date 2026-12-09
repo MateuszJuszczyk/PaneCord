@@ -433,6 +433,7 @@ struct NameplateBackdrop: View {
     @Environment(AppModel.self) private var model: AppModel?
     @State private var animation: DecodedImage?
     @State private var animationKey: String?
+    @State private var measuredHeight: CGFloat = 40
 
     /// Discord paints the artwork right-aligned at row height with this width-to-height ratio.
     static let aspect: CGFloat = 16.0 / 3.0
@@ -444,42 +445,44 @@ struct NameplateBackdrop: View {
     }
 
     var body: some View {
-        GeometryReader { proxy in
-            let height = proxy.size.height
-            let width = height * Self.aspect
-            let pixels = min(1024, max(64, Int(width * scale)))
-            let still = MediaRequest(url: nameplate.url, maxPixel: pixels, animated: false)
-            let moving = isHovered && animates && !reduceMotion && model?.userSettings?.gifAutoPlay != false
-                ? nameplate.animatedURL.map { MediaRequest(url: $0, maxPixel: pixels, animated: true) }
-                : nil
-            let frame = moving.flatMap { MediaPipeline.shared.cached($0) }
-                ?? (animationKey == moving?.key ? animation : nil)
-            ZStack(alignment: .trailing) {
-                if let tint {
-                    LinearGradient(
-                        colors: [tint.opacity(0), tint.opacity(0.3)],
-                        startPoint: .leading, endPoint: .trailing)
-                        .frame(width: proxy.size.width, height: height)
-                }
-                Group {
-                    if let frame, frame.isAnimated {
-                        MediaLayer(image: frame, fill: false)
-                    } else {
-                        RemoteImage(request: still, fill: false, placeholder: .clear)
-                    }
-                }
-                .frame(width: width, height: height)
+        let height = max(measuredHeight, 1)
+        let width = height * Self.aspect
+        let pixels = min(1024, max(64, Int(width * scale)))
+        let still = MediaRequest(url: nameplate.url, maxPixel: pixels, animated: false)
+        let moving = isHovered && animates && !reduceMotion && model?.userSettings?.gifAutoPlay != false
+            ? nameplate.animatedURL.map { MediaRequest(url: $0, maxPixel: pixels, animated: true) }
+            : nil
+        let frame = moving.flatMap { MediaPipeline.shared.cached($0) }
+            ?? (animationKey == moving?.key ? animation : nil)
+        ZStack(alignment: .trailing) {
+            if let tint {
+                LinearGradient(
+                    colors: [tint.opacity(0), tint.opacity(0.3)],
+                    startPoint: .leading, endPoint: .trailing)
             }
-            .frame(width: proxy.size.width, height: height, alignment: .trailing)
-            .task(id: moving?.key) {
-                animation = nil
-                animationKey = nil
-                if let moving, MediaPipeline.shared.cached(moving) == nil {
-                    let result = await MediaPipeline.shared.image(moving)
-                    guard !Task.isCancelled else { return }
-                    animation = result
-                    animationKey = moving.key
+            Group {
+                if let frame, frame.isAnimated {
+                    MediaLayer(image: frame, fill: false)
+                } else {
+                    RemoteImage(request: still, fill: false, placeholder: .clear)
                 }
+            }
+            .frame(width: width, height: height)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+        // Track height only: horizontal sidebar resizing never changes row height and must not
+        // re-evaluate every nameplate row on each drag pixel.
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { newHeight in
+            if abs(newHeight - measuredHeight) > 0.5, newHeight > 1 { measuredHeight = newHeight }
+        }
+        .task(id: moving?.key) {
+            animation = nil
+            animationKey = nil
+            if let moving, MediaPipeline.shared.cached(moving) == nil {
+                let result = await MediaPipeline.shared.image(moving)
+                guard !Task.isCancelled else { return }
+                animation = result
+                animationKey = moving.key
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))

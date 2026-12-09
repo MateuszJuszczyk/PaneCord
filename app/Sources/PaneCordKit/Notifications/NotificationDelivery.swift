@@ -35,7 +35,7 @@ public struct NotificationDelivery {
     public static let live = NotificationDelivery(
         post: { NotificationService.shared.post($0, selectedChannel: $1) },
         postGuildMessage: { GuildNotificationPoster.post($0) },
-        playSound: { NotificationSound.play() },
+        playSound: { DiscordSound.message.play() },
         appActive: { NSApp?.isActive ?? false },
         enabled: {
             UserDefaults.standard.object(forKey: NotificationPreferencesStore.desktopNotificationsKey) as? Bool ?? true

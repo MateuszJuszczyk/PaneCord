@@ -56,6 +56,7 @@ final class AnchoredScrollView: NSScrollView {
 /// Table that owns the list's keyboard path: it takes first responder so the list joins the
 /// window's key view loop, and turns the navigation keys into selection moves.
 final class MessageTable: NSTableView {
+
     var onNavigate: ((MessageListKeyboard.Key) -> Void)?
     var onDeleteSelection: (() -> Void)?
     var onFocusChange: ((Bool) -> Void)?
@@ -148,8 +149,12 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     var retainedHeightCount: Int { heights.count + staleHeights.count }
     private var heights: [TimelineItem.ID: (key: HeightKey, height: CGFloat)] = [:]
     private var staleHeights: [TimelineItem.ID: CGFloat] = [:]
+    private var daySeparatorHeight: (width: CGFloat, layout: RowLayoutKey, height: CGFloat)?
     private var measuredWidth: CGFloat = 0
-    private let sizer = NSHostingController(rootView: AnyView(EmptyView()))
+    private var isLiveWidthResizing = false
+    private var settleResizeTask: Task<Void, Never>?
+    private let sizer = NSHostingController(rootView: MeasuringRowHost())
+    private var sizerClearScheduled = false
     private static let cellID = NSUserInterfaceItemIdentifier("MessageCell")
 
     override init() {
@@ -187,7 +192,13 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         scrollView.verticalScrollElasticity = .allowed
         scrollView.contentView.postsBoundsChangedNotifications = true
         scrollView.contentView.postsFrameChangedNotifications = true
-        scrollView.onEndLiveResize = { [weak self] in self?.relayout(full: true) }
+        scrollView.onEndLiveResize = { [weak self] in
+            guard let self else { return }
+            self.settleResizeTask?.cancel()
+            self.settleResizeTask = nil
+            self.isLiveWidthResizing = false
+            self.relayout(full: true)
+        }
         scrollView.onWindowChange = { [weak self] in
             self?.queueVisibilityReport()
             self?.joinKeyViewLoop()
@@ -201,7 +212,10 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         NotificationCenter.default.addObserver(self, selector: #selector(frameChanged), name: NSView.frameDidChangeNotification, object: scrollView.contentView)
     }
 
-    deinit { NotificationCenter.default.removeObserver(self) }
+    deinit {
+        settleResizeTask?.cancel()
+        NotificationCenter.default.removeObserver(self)
+    }
 
     @objc private func visibilityChanged() { queueVisibilityReport() }
     func queueVisibilityReport() {
@@ -308,7 +322,11 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
 
         let wasAtBottom = pinnedToBottom
         var anchor = captureAnchor()
-        if let captured = anchor, !newItems.contains(where: { $0.id == captured.itemID }),
+        let wasEmpty = items.isEmpty
+        revision = newRevision
+        let plan = change == .reload ? nil : MessageListPlan.make(old: items, new: newItems, assumeUniqueOld: rowVersions.count == items.count)
+        if let captured = anchor, (plan == nil || !plan!.removals.isEmpty),
+           !newItems.contains(where: { $0.id == captured.itemID }),
            let oldIndex = items.firstIndex(where: { $0.id == captured.itemID }) {
             let survivors = Set(newItems.map(\.id))
             let candidates = Array(items.indices.suffix(from: oldIndex)) + Array(items.indices.prefix(oldIndex).reversed())
@@ -317,9 +335,6 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
                 anchor = ScrollAnchor(itemID: items[row].id, offset: Double(offset))
             }
         }
-        let wasEmpty = items.isEmpty
-        revision = newRevision
-        let plan = change == .reload ? nil : MessageListPlan.make(old: items, new: newItems)
         if let plan {
             for row in plan.removals {
                 let id = items[row].id
@@ -615,7 +630,12 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     // MARK: Scroll geometry
 
     private var clip: NSClipView { scrollView.contentView }
-    private var documentHeight: CGFloat { tableView.frame.height }
+    /// The height of the rows, not of the table: AppKit stretches a short table to fill the
+    /// scroll view, which would leave no room to push the conversation down to the composer.
+    private var documentHeight: CGFloat {
+        let rows = tableView.numberOfRows
+        return rows > 0 ? tableView.rect(ofRow: rows - 1).maxY : 0
+    }
 
     var isAtBottom: Bool {
         clip.bounds.maxY >= documentHeight + bottomInset - 32
@@ -811,7 +831,26 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
             if pinnedToBottom { scrollToBottom(animated: false) }
             return
         }
-        relayout(full: !scrollView.inLiveResize)
+        // Sidebar / split-view drags resize the clip view without setting `inLiveResize`.
+        // Re-measure only visible rows during rapid width changes and settle offscreen rows once dragging pauses.
+        if scrollView.inLiveResize {
+            relayout(full: false)
+        } else {
+            isLiveWidthResizing = true
+            relayout(full: false)
+            scheduleResizeSettle()
+        }
+    }
+
+    private func scheduleResizeSettle() {
+        settleResizeTask?.cancel()
+        settleResizeTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .milliseconds(140)) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            self.settleResizeTask = nil
+            self.isLiveWidthResizing = false
+            self.relayout(full: true)
+        }
     }
 
     /// Re-measures rows after a width change. During live resize only visible rows are
@@ -822,6 +861,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         if abs(clip.bounds.width - measuredWidth) > 0.5 {
             for (id, entry) in heights { staleHeights[id] = entry.height }
             heights.removeAll(keepingCapacity: true)
+            daySeparatorHeight = nil
             measuredWidth = clip.bounds.width
         }
         if full {
@@ -885,28 +925,65 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
 
     func numberOfRows(in tableView: NSTableView) -> Int { items.count }
 
+    private static func rowHasMedia(_ item: TimelineItem) -> Bool {
+        guard case .message(let message, _) = item else { return false }
+        return !message.attachments.isEmpty || !message.embeds.isEmpty || !message.stickers.isEmpty
+            || message.forward != nil || !message.customEmoji.isEmpty
+    }
+
+    private func scheduleSizerReset() {
+        guard !sizerClearScheduled else { return }
+        sizerClearScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.sizerClearScheduled = false
+            self.sizer.rootView = MeasuringRowHost()
+        }
+    }
+
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
         guard row < items.count, let rowContext else { return 44 }
         let width = clip.bounds.width > 10 ? clip.bounds.width : 700
-        if abs(width - measuredWidth) > 0.5 && !scrollView.inLiveResize {
+        let liveResizing = scrollView.inLiveResize || isLiveWidthResizing
+        if abs(width - measuredWidth) > 0.5 && !liveResizing {
             heights.removeAll(keepingCapacity: true)
+            daySeparatorHeight = nil
             measuredWidth = width
         }
-        let key = HeightKey(id: items[row].id, revision: rowVersions[items[row].id] ?? 0, layout: rowContext.layoutKey, width: width, divider: row == dividerIndex)
+        let item = items[row]
+        let isDivider = row == dividerIndex
+        let key = HeightKey(id: item.id, revision: rowVersions[item.id] ?? 0, layout: rowContext.layoutKey, width: width, divider: isDivider)
         let uniqueIdentities = rowVersions.count == items.count
         if uniqueIdentities, let cached = heights[key.id], cached.key == key { return cached.height }
-        if uniqueIdentities, scrollView.inLiveResize, let stale = staleHeights[key.id], !tableView.rows(in: clip.bounds).contains(row) { return stale }
-        sizer.rootView = AnyView(rowView(row, context: rowContext))
+        if uniqueIdentities, liveResizing, clip.bounds.height > 0, let stale = staleHeights[key.id], !tableView.rows(in: clip.bounds).contains(row) { return stale }
+        if case .day = item, !isDivider, let cachedDay = daySeparatorHeight,
+           cachedDay.width == width, cachedDay.layout == rowContext.layoutKey {
+            if uniqueIdentities {
+                heights[key.id] = (key, cachedDay.height)
+                staleHeights.removeValue(forKey: key.id)
+            }
+            return cachedDay.height
+        }
+        sizer.rootView = MeasuringRowHost(item: item, context: rowContext, actions: actions,
+                                          selectOptions: selectOptions, hasDivider: isDivider)
         let trace = PerformanceTrace.begin(.heightCalculation)
         defer { PerformanceTrace.end(.heightCalculation, trace) }
-        let height = ceil(sizer.sizeThatFits(in: NSSize(width: width, height: .greatestFiniteMagnitude)).height)
-        // The measuring host must not keep a hidden media-bearing row alive.
-        sizer.rootView = AnyView(EmptyView())
+        let height = max(ceil(sizer.sizeThatFits(in: NSSize(width: width, height: .greatestFiniteMagnitude)).height), 1)
+        // Media-bearing rows must never stay retained in the measuring host; plain rows
+        // reuse the live host across back-to-back height calls and clear once after the pass.
+        if Self.rowHasMedia(item) {
+            sizer.rootView = MeasuringRowHost()
+        } else {
+            scheduleSizerReset()
+        }
+        if case .day = item, !isDivider {
+            daySeparatorHeight = (width, rowContext.layoutKey, height)
+        }
         if uniqueIdentities {
-            heights[key.id] = (key, max(height, 1))
+            heights[key.id] = (key, height)
             staleHeights.removeValue(forKey: key.id)
         }
-        return max(height, 1)
+        return height
     }
 
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
@@ -954,6 +1031,27 @@ private struct UnreadDivider: View {
         .accessibilityLabel(LocalizedString.string("chat.newMessagesLabel"))
     }
     private var line: some View { Rectangle().fill(accent.color.opacity(0.45)).frame(height: 1) }
+}
+
+private struct MeasuringRowHost: View {
+    var item: TimelineItem?
+    var context: RowContext?
+    var actions: RowActions?
+    var selectOptions: MessageSelectOptions = .none
+    var hasDivider: Bool = false
+
+    var body: some View {
+        if let item, let context {
+            if hasDivider {
+                VStack(spacing: 0) {
+                    UnreadDivider(accent: context.accent)
+                    MessageRowView(item: item, context: context, actions: actions, selectOptions: selectOptions, isMeasuring: true)
+                }
+            } else {
+                MessageRowView(item: item, context: context, actions: actions, selectOptions: selectOptions, isMeasuring: true)
+            }
+        }
+    }
 }
 
 final class HostingCell: NSTableCellView {

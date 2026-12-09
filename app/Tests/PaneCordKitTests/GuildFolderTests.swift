@@ -271,16 +271,33 @@ struct GuildFolderModelTests {
         try #require(guilds.count >= 2)
         let before = try #require(model.folderLayout)
 
-        // Another device rearranges the folders, so the model's next save is built on a
-        // base the server no longer has. The edit must not stick.
+        // Another device rearranges the folders, so this save is built on a base the
+        // server no longer has. The edit must not stick.
         _ = try await mock.saveGuildFolders(
             base: before,
             folders: [GuildFolderEntry(id: 1, guildIDs: [guilds[0], guilds[1]], name: "Elsewhere")])
-        await model.createGuildFolder(name: "Work", guilds: [guilds[0]], color: nil)
+        var stale = before
+        stale.createFolder(name: "Work", guilds: [guilds[0]])
+        await model.saveGuildFolders(stale)
 
         #expect(model.folderError != nil)
         #expect(model.folderLayout == before)
         #expect(await mock.savedFolderLayouts.count == 1)
+    }
+
+    @Test func aRailEditBuildsOnWhatAnotherDeviceSaved() async throws {
+        let mock = MockDiscordClient()
+        let model = await bootstrapped(mock)
+        let guilds = model.allGuilds.map(\.id)
+        try #require(guilds.count >= 3)
+        _ = try await mock.saveGuildFolders(
+            base: try #require(model.folderLayout),
+            folders: [GuildFolderEntry(id: 1, guildIDs: [guilds[0], guilds[1]], name: "Elsewhere")])
+
+        await model.createGuildFolder(name: "Work", guilds: [guilds[2]], color: nil)
+
+        #expect(model.folderError == nil)
+        #expect(model.folderLayout?.folders.compactMap(\.name) == ["Elsewhere", "Work"])
     }
 
     @Test func theEditorCommitsANewFolderAndCloses() async throws {
