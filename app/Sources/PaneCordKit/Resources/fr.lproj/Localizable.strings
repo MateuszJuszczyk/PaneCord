@@ -2277,6 +2277,11 @@
 "activity.spotify.on" = "le %@";
 "activity.spotify.open" = "Ouvrir dans Spotify";
 "activity.spotify.progress" = "Position dans le morceau";
+"activity.spotify.section" = "Spotify";
+"activity.spotify.showAsStatus" = "Afficher Spotify dans votre statut";
+"activity.spotify.note" = "Affiche ce qui est lu sur votre compte Spotify lié, ou dans l'app Spotify sur ce Mac. La lecture est seulement lue, jamais contrôlée.";
+"activity.spotify.nowPlaying" = "Lecture en cours : %@ — %@";
+"activity.spotify.hiddenWhileInvisible" = "Spotify reste masqué tant que votre statut est invisible.";
 
 /* Custom Rich Presence */
 "settings.tab.activity" = "Activité";

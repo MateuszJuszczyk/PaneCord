@@ -18,6 +18,7 @@ struct ActivityPane: View {
 
     private func form(_ presence: CustomPresence) -> some View {
         Form {
+            spotifySection
             Section(LocalizedString.string("activity.custom.preview")) {
                 if activity.name.trimmingCharacters(in: .whitespaces).isEmpty {
                     Text(LocalizedString.string("activity.custom.previewEmpty"))
@@ -105,6 +106,35 @@ struct ActivityPane: View {
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: activity.timer)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: presence.isEnabled)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: presence.error)
+    }
+
+    /// Linked/local Spotify playback as a Listening to Spotify presence.
+    @ViewBuilder private var spotifySection: some View {
+        if let spotify = model.spotifyPresence {
+            Section(LocalizedString.string("activity.spotify.section")) {
+                Toggle(LocalizedString.string("activity.spotify.showAsStatus"),
+                       isOn: Binding(get: { spotify.enabled },
+                                     set: { value in Task { await spotify.setEnabled(value) } }))
+                if let track = spotify.currentTrack {
+                    Text(LocalizedString.string("activity.spotify.nowPlaying", track.title,
+                                                track.artists.joined(separator: ", ")))
+                        .font(.caption).foregroundStyle(.secondary)
+                        .contentTransition(.opacity)
+                        .accessibilityElement(children: .combine)
+                }
+                if model.currentUser?.status == .offline {
+                    Text(LocalizedString.string("activity.spotify.hiddenWhileInvisible"))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Text(LocalizedString.string("activity.spotify.note"))
+                    .font(.caption).foregroundStyle(.secondary)
+                if let error = spotify.error {
+                    Text(error).font(.caption).foregroundStyle(.red)
+                }
+            }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: spotify.currentTrack?.trackID)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: spotify.error)
+        }
     }
 
     private func field(_ key: String, _ text: Binding<String>) -> some View {

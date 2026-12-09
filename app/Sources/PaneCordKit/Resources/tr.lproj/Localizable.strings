@@ -2277,6 +2277,11 @@
 "activity.spotify.on" = "%@ günü";
 "activity.spotify.open" = "Spotify’da aç";
 "activity.spotify.progress" = "Parça konumu";
+"activity.spotify.section" = "Spotify";
+"activity.spotify.showAsStatus" = "Spotify'u durumunuz olarak göster";
+"activity.spotify.note" = "Bağlı Spotify hesabınızda veya bu Mac'teki Spotify uygulamasında çalanları gösterir. Oynatma yalnızca okunur, asla denetlenmez.";
+"activity.spotify.nowPlaying" = "Şimdi çalıyor: %@ — %@";
+"activity.spotify.hiddenWhileInvisible" = "Durumunuz görünmezken Spotify gizli kalır.";
 
 /* Custom Rich Presence */
 "settings.tab.activity" = "Etkinlik";
