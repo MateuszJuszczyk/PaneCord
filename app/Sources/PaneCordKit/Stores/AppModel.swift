@@ -104,6 +104,7 @@ public final class AppModel {
             if currentUser?.id != oldValue?.id {
                 gifFavorites.reset(account: currentUser?.id)
                 channelList.activate(account: currentUser?.id)
+                activateAccountLocalState(currentUser?.id)
             }
             CosmeticPreferences.shared.ownID = currentUser?.id
             if currentUser == nil { customPresence?.configure(account: nil) }
@@ -475,7 +476,13 @@ public final class AppModel {
     @ObservationIgnored private var screeningUnavailable: Set<Snowflake> = []
     @ObservationIgnored private var drafts: [Snowflake: String] = [:]
     @ObservationIgnored private let persistsDrafts: Bool
+    /// Where drafts and the mention inbox persist; nil disables both. Tests inject a suite.
+    @ObservationIgnored private let localStateDefaults: UserDefaults?
+    @ObservationIgnored private var draftsAccount: Snowflake?
     private static let draftsKey = "PaneCordDraftsV1"
+
+    /// The persisted key for one account's drafts.
+    static func draftsStorageKey(_ account: Snowflake) -> String { "\(draftsKey).\(account)" }
     /// The page size the core accepts for a discovery category.
     private static let discoveryPageSize = 24
     @ObservationIgnored private let typingState: TypingStateStore
@@ -872,7 +879,7 @@ public final class AppModel {
         }
     }
 
-    public init(service: any DiscordClientService = MockDiscordClient(), persistsAppearance: Bool = true, persistsDrafts: Bool = true, typingLifetime: Duration = .seconds(9)) {
+    public init(service: any DiscordClientService = MockDiscordClient(), persistsAppearance: Bool = true, persistsDrafts: Bool = true, typingLifetime: Duration = .seconds(9), localStateDefaults: UserDefaults? = nil) {
         self.service = service
         self.gifFavorites = AccountGIFFavoriteStore(service: service as? any AccountGIFFavoritesService)
         self.voice = VoiceController(service: service as? any VoiceClientService)
@@ -883,7 +890,10 @@ public final class AppModel {
         }
         // `persistsAppearance` is the flag that says this model owns persistent local
         // state; tests set it to false so they never touch the real defaults.
-        self.inbox = MentionInboxStore(defaults: persistsAppearance ? .standard : nil)
+        // `localStateDefaults` overrides where drafts and the inbox persist (tests pass a
+        // suite so account switching can be exercised without the real defaults).
+        self.localStateDefaults = localStateDefaults ?? (persistsDrafts ? UserDefaults.standard : nil)
+        self.inbox = MentionInboxStore(defaults: localStateDefaults ?? (persistsAppearance ? .standard : nil))
         self.channelList = ChannelListPreferences(defaults: persistsAppearance ? .standard : nil)
         self.persistsAppearance = persistsAppearance
         self.persistsDrafts = persistsDrafts
@@ -892,13 +902,8 @@ public final class AppModel {
             _ = FontLibrary.shared
             Typography.shared.apply(theme: appearance.communityTheme)
         }
-        if persistsDrafts,
-           let data = UserDefaults.standard.data(forKey: Self.draftsKey),
-           let decoded = try? JSONDecoder().decode([String: String].self, from: data) {
-            self.drafts = Dictionary(uniqueKeysWithValues: decoded.compactMap { key, value in
-                UInt64(key).map { ($0, value) }
-            })
-        }
+        // Drafts and the inbox load when `currentUser` names the account (see its didSet);
+        // until then they stay empty rather than showing whatever account ran last.
     }
 
     /// Applies the Light/Dark/System override app-wide. The `-PaneCordAppearance light|dark`
@@ -3849,11 +3854,49 @@ public final class AppModel {
         }
         saveDrafts()
     }
+    /// Loads this account's drafts and inbox, or clears them while signed out. Drafts and
+    /// mentions are per account: the first account to activate inherits the pre-account
+    /// global blobs, which are then deleted, so one account's words never surface under
+    /// another. Called when `currentUser` changes.
+    func activateAccountLocalState(_ account: Snowflake?) {
+        inbox.activate(account: account)
+        activateDrafts(account: account)
+    }
+
+    private func activateDrafts(account: Snowflake?) {
+        guard account != draftsAccount else { return }
+        draftsAccount = account
+        drafts = [:]
+        guard let account, persistsDrafts, let defaults = localStateDefaults else { return }
+        let key = Self.draftsStorageKey(account)
+        if let data = defaults.data(forKey: key),
+           let decoded = try? JSONDecoder().decode([String: String].self, from: data) {
+            drafts = Self.decodeDrafts(decoded)
+            return
+        }
+        guard let legacy = defaults.data(forKey: Self.draftsKey) else { return }
+        defaults.removeObject(forKey: Self.draftsKey)
+        guard let decoded = try? JSONDecoder().decode([String: String].self, from: legacy) else { return }
+        drafts = Self.decodeDrafts(decoded)
+        saveDrafts()
+    }
+
+    private static func decodeDrafts(_ decoded: [String: String]) -> [Snowflake: String] {
+        Dictionary(uniqueKeysWithValues: decoded.compactMap { key, value in
+            UInt64(key).map { ($0, value) }
+        })
+    }
+
     private func saveDrafts() {
-        guard persistsDrafts else { return }
+        guard persistsDrafts, let account = draftsAccount, let defaults = localStateDefaults else { return }
+        let key = Self.draftsStorageKey(account)
+        if drafts.isEmpty {
+            defaults.removeObject(forKey: key)
+            return
+        }
         let encoded = Dictionary(uniqueKeysWithValues: drafts.map { (String($0.key), $0.value) })
         if let data = try? JSONEncoder().encode(encoded) {
-            UserDefaults.standard.set(data, forKey: Self.draftsKey)
+            defaults.set(data, forKey: key)
         }
     }
     private func clearDrafts() {
