@@ -19,7 +19,7 @@ struct UpdateBanner: View {
                 }
                 .frame(maxWidth: .infinity)
                 .padding(8).background(.bar)
-                .transition(.opacity)
+                .transition(.paneBanner)
             }
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: checker.banner)

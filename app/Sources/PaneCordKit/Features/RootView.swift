@@ -49,6 +49,8 @@ public struct RootView: View {
                     UpdateBanner()
                     connectionBanners
                         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: connectionStatus)
+                        .paneMotion(value: model.loadError, duration: 0.2)
+                        .paneMotion(value: model.deepLinkError, duration: 0.2)
                     ChatView()
                 }
             }
@@ -208,7 +210,7 @@ public struct RootView: View {
             }
             .frame(maxWidth: .infinity)
             .padding(8).background(.bar)
-            .transition(.opacity)
+            .transition(.paneBanner)
         }
         if let error = model.loadError {
             GlassStatusBanner(message: error, isRetryDisabled: model.isBootstrapping) {

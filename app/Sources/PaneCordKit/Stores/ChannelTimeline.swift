@@ -41,6 +41,14 @@ public final class ChannelTimeline {
     public private(set) var isLoadingOlder = false
     public private(set) var isLoadingNewer = false
     public private(set) var isLoaded = false
+    /// True while the first page is still on its way and nothing is on screen yet, so the
+    /// view can show loading instead of a blank table (or, worse, an empty-channel intro
+    /// for a channel whose messages simply have not arrived). Cached rows already shown,
+    /// a failed load (the error banner speaks for it), and a context jump (its own banner
+    /// and spinner) are not initial loading.
+    public var showsInitialLoading: Bool {
+        !isLoaded && messages.isEmpty && lastError == nil && contextTarget == nil
+    }
     public private(set) var lastChange: TimelineChange = .reload
     /// Increments on every mutation, so views can cheaply detect changes.
     public private(set) var revision = 0
@@ -48,7 +56,7 @@ public final class ChannelTimeline {
 
     @ObservationIgnored private let service: any DiscordClientService
     @ObservationIgnored private let calendar: Calendar
-    @ObservationIgnored private var isLoadingInitial = false
+    public private(set) var isLoadingInitial = false
     @ObservationIgnored private var generation: UInt64 = 0
     @ObservationIgnored private var confirmedNonces: Set<String> = []
     @ObservationIgnored private var pendingUploads: [String: RetainedUpload] = [:]
