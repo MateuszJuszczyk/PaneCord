@@ -496,7 +496,11 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
 
     /// A row is its message plus, for the first unread one, the divider above it. Keeping the
     /// divider inside the row leaves row identity, heights and the scroll anchor untouched.
-    @ViewBuilder private func rowView(_ row: Int, context: RowContext) -> some View {
+    private func rowView(_ row: Int, context: RowContext) -> some View {
+        rowContent(row, context: context).themedText(context.textColors)
+    }
+
+    @ViewBuilder private func rowContent(_ row: Int, context: RowContext) -> some View {
         if row == dividerIndex {
             VStack(spacing: 0) {
                 UnreadDivider(accent: context.accent)

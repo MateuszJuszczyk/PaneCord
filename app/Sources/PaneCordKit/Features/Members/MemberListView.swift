@@ -437,7 +437,7 @@ private struct MemberRow: View {
                     HStack(spacing: 4) {
                         StyledName(text: member.displayName, style: member.user.shownNameStyle,
                                    fallback: member.colorRole?.color.map { Color.roleColor($0, for: colorScheme) } ?? .primary)
-                            .font(.body.weight(.medium))
+                            .font(Typography.shared.style.label(.body.weight(.medium), size: 13, weight: .medium))
                             .lineLimit(1)
                         if let tag = member.user.guildTag { GuildTagChip(tag: tag, interactive: !selecting) }
                         if member.user.isBot {

@@ -149,6 +149,8 @@ public struct RootView: View {
             }
         }
         .environment(\.communityThemePalette, palette)
+        .themedText(ThemeTextColors(palette))
+        .environment(\.font, Typography.shared.style.textFont.map { _ in Typography.shared.style.text(size: 13) })
         .sheet(isPresented: $model.isQuickSwitcherPresented) { QuickSwitcher() }
         .sheet(item: Binding(
             get: { model.screeningPromptGuild.map(ScreeningPromptTarget.init) },

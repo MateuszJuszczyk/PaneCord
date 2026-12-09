@@ -426,6 +426,7 @@ public final class AppModel {
         didSet {
             guard persistsAppearance else { return }
             appearance.save()
+            Typography.shared.apply(theme: appearance.communityTheme)
             if appearance.mode != oldValue.mode { applyAppearanceMode() }
         }
     }
@@ -871,6 +872,10 @@ public final class AppModel {
         self.persistsAppearance = persistsAppearance
         self.persistsDrafts = persistsDrafts
         self.appearance = persistsAppearance ? .load() : AppearanceSettings()
+        if persistsAppearance {
+            _ = FontLibrary.shared
+            Typography.shared.apply(theme: appearance.communityTheme)
+        }
         if persistsDrafts,
            let data = UserDefaults.standard.data(forKey: Self.draftsKey),
            let decoded = try? JSONDecoder().decode([String: String].self, from: data) {

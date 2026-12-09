@@ -280,6 +280,9 @@ private struct AppearancePane: View {
                 }
                 .pickerStyle(.segmented)
             }
+            CustomThemeSection()
+            FontSettingsSection()
+            CosmeticSettingsSection()
             Section {
                 Button(LocalizedString.string("settings.appearance.reset")) { model.appearance = AppearanceSettings() }
             }

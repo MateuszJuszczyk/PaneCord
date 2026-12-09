@@ -18,9 +18,13 @@ struct RowContext: Equatable {
     /// Whether the account enables Copy ID actions in the row and its author profile.
     var developerMode = false
     var scope: SidebarScope?
+    /// Imported fonts and theme metrics.
+    var type = TypographyStyle()
+    /// A custom theme's text colours; nil keeps the system label colours.
+    var textColors: ThemeTextColors?
 
     /// Only these fields change row height.
-    var layoutKey: RowLayoutKey { RowLayoutKey(density: density, display: display) }
+    var layoutKey: RowLayoutKey { RowLayoutKey(density: density, display: display, type: type) }
 
     /// What every row draws. The per-person name and colour tables are compared separately
     /// (`peopleChanged`), so a member-list update reloads only the rows of people whose name
@@ -29,6 +33,7 @@ struct RowContext: Equatable {
     func sharesRows(with other: RowContext) -> Bool {
         density == other.density && accent == other.accent && meID == other.meID
             && display == other.display && developerMode == other.developerMode
+            && type == other.type && textColors == other.textColors
     }
 
     /// People whose display name or role colour differs between two contexts.
@@ -525,7 +530,7 @@ private struct MessageRow: View {
     private var authorName: some View {
         StyledName(text: context.displayNames[message.author.id] ?? message.author.displayName,
                    style: message.author.shownNameStyle, fallback: nameColor)
-            .font(.system(size: 14.5, weight: .semibold))
+            .font(context.type.text(size: 14.5, weight: .semibold))
     }
 
     private var header: some View {

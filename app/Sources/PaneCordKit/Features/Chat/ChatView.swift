@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 /// Detail column with an AppKit message list above the glass composer.
 struct ChatView: View {
+    @Environment(\.communityThemePalette) private var themePalette
     @Environment(AppModel.self) private var model
     @State private var actions = RowActions()
     @State private var replyState = ReplyComposerState()
@@ -379,7 +380,8 @@ struct ChatView: View {
             if let nick = member.nickname { names[member.id] = nick }
         }
         return RowContext(density: model.appearance.density, accent: model.appearance.accent, meID: model.currentUser?.id, roleColors: colors, displayNames: names,
-                          display: MessageDisplayPreferences(model.userSettings), developerMode: model.developerMode, scope: model.scope)
+                          display: MessageDisplayPreferences(model.userSettings), developerMode: model.developerMode, scope: model.scope,
+                          type: Typography.shared.style, textColors: ThemeTextColors(themePalette))
     }
 }
 
@@ -573,7 +575,7 @@ struct Composer: View {
                 insertionTools
                 TextField(placeholder, text: activeDraft, selection: activeSelection, axis: .vertical)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 14.5))
+                    .font(Typography.shared.style.text(size: 14.5))
                     .lineLimit(1...6)
                     .focused($focused)
                     // Never disabled while sending: a disabled field resigns first responder and

@@ -168,7 +168,8 @@ private struct ChannelRow: View {
                     .frame(width: 18)
                     .foregroundStyle(emphasized ? .primary : .secondary)
                 Text(channel.name)
-                    .font(.body.weight(emphasized ? .semibold : .regular))
+                    .font(Typography.shared.style.label(.body.weight(emphasized ? .semibold : .regular),
+                                                        size: 13, weight: emphasized ? .semibold : .regular))
                     .foregroundStyle(emphasized ? .primary : .secondary)
                     .lineLimit(1)
                 Spacer(minLength: 4)
@@ -223,7 +224,9 @@ struct DirectMessageList: View {
                                 PrivateChannelAvatar(channel: dm, size: LayoutMetrics.sidebarAvatar, showsStatus: true)
                                 VStack(alignment: .leading, spacing: 2) {
                                     PrivateChannelName(channel: dm)
-                                        .font(.body.weight(dm.hasUnread || selected ? .semibold : .regular))
+                                        .font(Typography.shared.style.label(
+                                            .body.weight(dm.hasUnread || selected ? .semibold : .regular),
+                                            size: 13, weight: dm.hasUnread || selected ? .semibold : .regular))
                                         .lineLimit(1)
                                     let subtitle = call.map(Self.callSubtitle)
                                         ?? (dm.isGroup

@@ -2325,3 +2325,58 @@
 "games.name" = "Nazwa gry";
 "games.remove" = "Usuń: %@";
 "games.invalidName" = "Tej nazwy nie można użyć.";
+
+/* Theme editor */
+"themeEditor.section" = "Własny motyw";
+"themeEditor.edit" = "Edytor motywu…";
+"themeEditor.import" = "Importuj…";
+"themeEditor.export" = "Eksportuj…";
+"themeEditor.title" = "Edytor motywu";
+"themeEditor.name" = "Nazwa motywu";
+"themeEditor.defaultName" = "Mój motyw";
+"themeEditor.variant" = "Wygląd";
+"themeEditor.light" = "Jasny";
+"themeEditor.dark" = "Ciemny";
+"themeEditor.colors" = "Kolory";
+"themeEditor.color.accent" = "Akcent";
+"themeEditor.color.base" = "Tło okna";
+"themeEditor.color.sidebar" = "Panel boczny";
+"themeEditor.color.chat" = "Rozmowa";
+"themeEditor.color.raised" = "Wyniesione powierzchnie";
+"themeEditor.color.text" = "Tekst";
+"themeEditor.color.muted" = "Tekst drugorzędny";
+"themeEditor.useDefault" = "Przywróć domyślny: %@";
+"themeEditor.ignoredDark" = "Zbyt mało czytelny w ciemnym wyglądzie, więc nie jest używany.";
+"themeEditor.ignoredLight" = "Zbyt mało czytelny w jasnym wyglądzie, więc nie jest używany.";
+"themeEditor.shape" = "Kształt i rozmiar";
+"themeEditor.radius" = "Zaokrąglenie rogów";
+"themeEditor.textSize" = "Rozmiar tekstu wiadomości";
+"themeEditor.preview" = "Podgląd motywu";
+"themeEditor.previewMessage" = "Tak wyglądają wiadomości.";
+"themeEditor.previewMuted" = "Szczegóły drugorzędne";
+"themeEditor.previewComposer" = "Napisz na #general";
+"themeEditor.apply" = "Zapisz i zastosuj";
+"themeEditor.error.size" = "Plik motywu jest zbyt duży.";
+"themeEditor.error.format" = "Ten plik nie jest pakietem motywu.";
+
+/* Imported fonts */
+"fonts.section" = "Czcionki";
+"fonts.role.text" = "Wiadomości i nazwy";
+"fonts.role.code" = "Kod";
+"fonts.system" = "Systemowa";
+"fonts.choose" = "Wybierz plik…";
+"fonts.chooseFor" = "Wybierz czcionkę: %@";
+"fonts.reset" = "Przywróć";
+"fonts.resetFor" = "Przywróć czcionkę: %@";
+"fonts.note" = "Pliki TrueType i OpenType. Są kopiowane do PaneCord i nie są instalowane na Macu.";
+"fonts.error.type" = "Wybierz plik .ttf lub .otf.";
+"fonts.error.size" = "Plik czcionki jest większy niż 20 MB.";
+"fonts.error.unreadable" = "Nie udało się wczytać tej czcionki.";
+
+/* Cosmetics */
+"cosmetics.section" = "Ozdoby profili";
+"cosmetics.decorations" = "Pokazuj ozdoby awatarów";
+"cosmetics.nameplates" = "Pokazuj tabliczki z nazwą";
+"cosmetics.nameStyles" = "Pokazuj style nazw";
+"cosmetics.effects" = "Pokazuj efekty i ramki profili";
+"cosmetics.note" = "Dotyczy innych osób. Twoje są zawsze widoczne.";

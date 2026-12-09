@@ -2328,3 +2328,58 @@
 "games.name" = "Spielname";
 "games.remove" = "%@ entfernen";
 "games.invalidName" = "Dieser Name kann nicht verwendet werden.";
+
+/* Theme editor */
+"themeEditor.section" = "Eigenes Design";
+"themeEditor.edit" = "Design-Editor …";
+"themeEditor.import" = "Importieren …";
+"themeEditor.export" = "Exportieren …";
+"themeEditor.title" = "Design-Editor";
+"themeEditor.name" = "Name des Designs";
+"themeEditor.defaultName" = "Mein Design";
+"themeEditor.variant" = "Erscheinungsbild";
+"themeEditor.light" = "Hell";
+"themeEditor.dark" = "Dunkel";
+"themeEditor.colors" = "Farben";
+"themeEditor.color.accent" = "Akzent";
+"themeEditor.color.base" = "Fensterhintergrund";
+"themeEditor.color.sidebar" = "Seitenleiste";
+"themeEditor.color.chat" = "Unterhaltung";
+"themeEditor.color.raised" = "Erhöhte Flächen";
+"themeEditor.color.text" = "Textfarbe";
+"themeEditor.color.muted" = "Sekundärer Text";
+"themeEditor.useDefault" = "Standard für %@ verwenden";
+"themeEditor.ignoredDark" = "Im dunklen Erscheinungsbild schlecht lesbar und wird nicht verwendet.";
+"themeEditor.ignoredLight" = "Im hellen Erscheinungsbild schlecht lesbar und wird nicht verwendet.";
+"themeEditor.shape" = "Form und Größe";
+"themeEditor.radius" = "Eckenradius";
+"themeEditor.textSize" = "Textgröße der Nachrichten";
+"themeEditor.preview" = "Designvorschau";
+"themeEditor.previewMessage" = "So sehen Nachrichten aus.";
+"themeEditor.previewMuted" = "Weitere Details";
+"themeEditor.previewComposer" = "Nachricht an #general";
+"themeEditor.apply" = "Sichern und anwenden";
+"themeEditor.error.size" = "Die Design-Datei ist zu groß.";
+"themeEditor.error.format" = "Diese Datei ist kein Design-Paket.";
+
+/* Imported fonts */
+"fonts.section" = "Schriften";
+"fonts.role.text" = "Nachrichten und Namen";
+"fonts.role.code" = "Quelltext";
+"fonts.system" = "Systemschrift";
+"fonts.choose" = "Datei wählen …";
+"fonts.chooseFor" = "Schrift für %@ wählen";
+"fonts.reset" = "Zurücksetzen";
+"fonts.resetFor" = "Schrift für %@ zurücksetzen";
+"fonts.note" = "TrueType- und OpenType-Dateien. Sie werden in PaneCord kopiert und nicht auf deinem Mac installiert.";
+"fonts.error.type" = "Wähle eine .ttf- oder .otf-Datei.";
+"fonts.error.size" = "Die Schriftdatei ist größer als 20 MB.";
+"fonts.error.unreadable" = "Diese Schrift konnte nicht geladen werden.";
+
+/* Cosmetics */
+"cosmetics.section" = "Profil-Verzierungen";
+"cosmetics.decorations" = "Avatar-Dekorationen anzeigen";
+"cosmetics.nameplates" = "Namensschilder anzeigen";
+"cosmetics.nameStyles" = "Namensstile anzeigen";
+"cosmetics.effects" = "Profileffekte und -rahmen anzeigen";
+"cosmetics.note" = "Gilt für andere. Deine eigenen werden immer angezeigt.";
