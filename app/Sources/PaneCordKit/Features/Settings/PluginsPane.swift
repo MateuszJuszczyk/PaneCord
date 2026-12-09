@@ -3,6 +3,7 @@ import SwiftUI
 
 /// Settings → Plugins: built-in and installed plugins, their switches and settings.
 struct PluginsPane: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var host: PluginHost { PluginHost.shared }
 
     var body: some View {
@@ -35,12 +36,15 @@ struct PluginsPane: View {
             }
         }
         .formStyle(.grouped)
+        // Rows appear and disappear when the folder is reloaded; a short fade keeps the list calm.
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: host.entries.map(\.id))
     }
 }
 
 private struct PluginRow: View {
     let entry: PluginHost.Entry
     @State private var showsSettings = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var host: PluginHost { PluginHost.shared }
 
     var body: some View {
@@ -69,11 +73,12 @@ private struct PluginRow: View {
                     }
                 }
                 .toggleStyle(.switch)
-                if let error = entry.error { errorLabel(error) }
+                if let error = entry.error { errorLabel(error).transition(.opacity.combined(with: .move(edge: .top))) }
                 if !manifest.settings.isEmpty {
                     DisclosureGroup(LocalizedString.string("settings.plugins.settings"), isExpanded: $showsSettings) {
                         PluginSettingsForm(pluginID: entry.id, settings: manifest.settings)
                             .padding(.top, 4)
+                            .transition(.opacity)
                     }
                 }
             } else {
@@ -82,6 +87,8 @@ private struct PluginRow: View {
             }
         }
         .padding(.vertical, 4)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: entry.error)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: showsSettings)
     }
 
     private var enabled: Binding<Bool> {

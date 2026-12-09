@@ -45,6 +45,9 @@ struct ScriptManifest: Decodable {
     var author: String?
     var version: String?
     var settings: [Setting]?
+    var commands: [Command]?
+
+    struct Command: Decodable { var name: String; var description: String? }
 
     func pluginManifest() throws -> PluginManifest {
         guard PluginManifest.isValidID(id) else { throw JavaScriptPluginError.invalidManifest("id") }
@@ -91,6 +94,7 @@ struct ScriptManifest: Decodable {
 @MainActor
 final class JavaScriptPlugin: PaneCordPlugin {
     let manifest: PluginManifest
+    let commands: [PluginCommand]
     let folder: URL
     private let engine: JavaScriptEngine
     private weak var host: PluginHost?
@@ -99,8 +103,8 @@ final class JavaScriptPlugin: PaneCordPlugin {
     nonisolated static let displayTimeLimit: TimeInterval = 0.1
     static let scriptSizeLimit = 1_000_000
 
-    private init(manifest: PluginManifest, folder: URL, engine: JavaScriptEngine, host: PluginHost) {
-        self.manifest = manifest; self.folder = folder; self.engine = engine; self.host = host
+    private init(manifest: PluginManifest, commands: [PluginCommand], folder: URL, engine: JavaScriptEngine, host: PluginHost) {
+        self.manifest = manifest; self.commands = commands; self.folder = folder; self.engine = engine; self.host = host
     }
 
     static func load(folder: URL, host: PluginHost) throws -> JavaScriptPlugin {
@@ -125,7 +129,14 @@ final class JavaScriptPlugin: PaneCordPlugin {
         }, onLog: { [weak host] line in
             Task { @MainActor in host?.log(pluginID: id, line) }
         })
-        return JavaScriptPlugin(manifest: manifest, folder: folder, engine: engine, host: host)
+        var seen: Set<String> = []
+        let commands = try (decoded.commands ?? []).prefix(20).map { command -> PluginCommand in
+            guard PluginCommand.isValidName(command.name), seen.insert(command.name).inserted else {
+                throw JavaScriptPluginError.invalidManifest("commands.\(command.name)")
+            }
+            return PluginCommand(name: command.name, summary: command.description ?? "")
+        }
+        return JavaScriptPlugin(manifest: manifest, commands: commands, folder: folder, engine: engine, host: host)
     }
 
     func start(runtime: PluginRuntime) { pushSettings() }
@@ -146,6 +157,16 @@ final class JavaScriptPlugin: PaneCordPlugin {
     private func contextJSON(_ channel: PluginChannelContext) -> [String: Any] {
         ["channelId": String(channel.channelID), "guildId": channel.guildID.map { String($0) } ?? NSNull(),
          "isDirectMessage": channel.isPrivate, "premiumType": channel.premiumType]
+    }
+
+    /// `onCommand(name, arguments, context)` returns the text to send, `{ cancel }` to show
+    /// a notice, or nothing to just swallow the command.
+    func runCommand(_ name: String, arguments: String, in channel: PluginChannelContext) async -> PluginCommandResult {
+        guard engine.hooks.contains("onCommand"),
+              let reply = await run("onCommand", [name, arguments, contextJSON(channel)]) else { return .handled(notice: nil) }
+        if let reason = reply.cancel { return .handled(notice: String(reason.prefix(500))) }
+        if let text = reply.content { return .send(String(text.prefix(4_000))) }
+        return .handled(notice: nil)
     }
 
     func willSend(_ message: inout OutgoingMessage, in channel: PluginChannelContext) async -> PluginHookOutcome {

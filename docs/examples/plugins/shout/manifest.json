@@ -4,6 +4,7 @@
   "description": "Type !shout before a message to send it in capitals.",
   "author": "PaneCord",
   "version": "1.0.0",
+  "commands": [ { "name": "shout", "description": "/shout hello sends HELLO!" } ],
   "settings": [
     { "key": "ending", "type": "choice", "title": "Ending", "default": "!",
       "options": [ { "value": "!", "label": "One !" }, { "value": "!!!", "label": "Three !!!" } ] },

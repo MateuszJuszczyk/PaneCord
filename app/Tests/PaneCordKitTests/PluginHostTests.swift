@@ -161,3 +161,31 @@ func makeTemporaryDirectory() -> URL {
         #expect(host.manifest("fakeNitro")?.enableWarning != nil)
     }
 }
+
+/// A Swift plugin that answers `/ping`.
+@MainActor
+private final class PingPlugin: PaneCordPlugin {
+    let manifest = PluginManifest(id: "ping", name: "Ping", summary: "", author: "", version: "1")
+    let commands = [PluginCommand(name: "ping", summary: "Pong")]
+    func runCommand(_ name: String, arguments: String, in channel: PluginChannelContext) async -> PluginCommandResult {
+        arguments.isEmpty ? .handled(notice: "Pong") : .send("pong \(arguments)")
+    }
+}
+
+@MainActor @Suite struct PluginCommandTests {
+    let context = PluginChannelContext(channelID: 1, guildID: 2, premiumType: 0, permissions: .all)
+
+    @Test func nativePluginCommandsReplaceOrSwallowTheMessage() async {
+        let host = PluginHost(defaults: makeDefaults(), directory: nil, builtIns: { [PingPlugin()] }, scansDirectory: false)
+        var notices: [String] = []
+        host.notify = { _, text in notices.append(text) }
+        #expect(await host.prepareSend(OutgoingMessage(content: "/ping"), context: context)?.content == "/ping")
+        host.setEnabled("ping", true)
+        #expect(await host.prepareSend(OutgoingMessage(content: "/ping"), context: context) == nil)
+        #expect(notices == ["Pong"])
+        #expect(await host.prepareSend(OutgoingMessage(content: "/PING a b"), context: context)?.content == "pong a b")
+        // A message with an attachment is never a command.
+        let upload = MessageUpload(filename: "a.txt", data: Data())
+        #expect(await host.prepareSend(OutgoingMessage(content: "/ping", attachments: [upload]), context: context)?.content == "/ping")
+    }
+}

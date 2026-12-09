@@ -19,3 +19,8 @@ module.exports.onEdit = function (message, context) {
     if (!PaneCord.settings.get("editsToo")) { return undefined; }
     return shout(message.content);
 };
+
+module.exports.onCommand = function (name, argumentsText, context) {
+    if (argumentsText.length === 0) { return { cancel: "Usage: /shout your text" }; }
+    return argumentsText.toUpperCase() + PaneCord.settings.get("ending");
+};

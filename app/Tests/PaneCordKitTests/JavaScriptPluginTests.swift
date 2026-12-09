@@ -125,5 +125,30 @@ import Testing
         host.setEnabled("shout", true)
         #expect(await host.prepareSend(OutgoingMessage(content: "!shout hello"), context: context)?.content == "HELLO!")
         #expect(await host.prepareSend(OutgoingMessage(content: "hello"), context: context)?.content == "hello")
+        #expect(host.enabledCommands.map(\.name) == ["shout"])
+        #expect(await host.prepareSend(OutgoingMessage(content: "/shout hey you"), context: context)?.content == "HEY YOU!")
+        var notices: [String] = []
+        host.notify = { _, text in notices.append(text) }
+        #expect(await host.prepareSend(OutgoingMessage(content: "/shout"), context: context) == nil)
+        #expect(notices == ["Usage: /shout your text"])
+    }
+
+    @Test func commandsAreValidatedAndOnlyRunWhileEnabled() async {
+        let root = makeTemporaryDirectory()
+        func write(_ id: String, commands: String) {
+            let folder = root.appendingPathComponent(id, isDirectory: true)
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try? #"{"id":"\#(id)","name":"N","commands":\#(commands)}"#.write(to: folder.appendingPathComponent("manifest.json"), atomically: true, encoding: .utf8)
+            try? "module.exports.onCommand = function (n, a) { return n + ':' + a; };".write(to: folder.appendingPathComponent("main.js"), atomically: true, encoding: .utf8)
+        }
+        write("good", commands: #"[{"name":"echo"}]"#)
+        write("bad", commands: #"[{"name":"Not Valid"}]"#)
+        let host = PluginHost(defaults: makeDefaults(), directory: root, builtIns: { [] })
+        #expect(host.entries.first { $0.id == "good" }?.manifest != nil)
+        #expect(host.entries.first { $0.id == "bad#error" }?.error != nil)
+        #expect(await host.prepareSend(OutgoingMessage(content: "/echo hi"), context: context)?.content == "/echo hi")
+        host.setEnabled("good", true)
+        #expect(await host.prepareSend(OutgoingMessage(content: "/echo hi  there "), context: context)?.content == "echo:hi  there")
+        #expect(await host.prepareSend(OutgoingMessage(content: "/other x"), context: context)?.content == "/other x")
     }
 }

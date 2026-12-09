@@ -120,6 +120,26 @@ public enum PluginHookOutcome: Hashable, Sendable {
     case confirm(PluginConfirmation)
 }
 
+/// A `/name` a plugin answers itself. Typed in the composer and sent with Return, it never
+/// reaches Discord as a message unless the plugin's reply says so.
+public struct PluginCommand: Hashable, Sendable {
+    public var name: String
+    public var summary: String
+    public init(name: String, summary: String = "") { self.name = name; self.summary = summary }
+
+    public static func isValidName(_ name: String) -> Bool {
+        name.range(of: #"^[a-z0-9][a-z0-9_-]{0,31}$"#, options: .regularExpression) != nil
+    }
+}
+
+/// What a plugin command did.
+public enum PluginCommandResult: Hashable, Sendable {
+    /// Send this text as the message instead of the command.
+    case send(String)
+    /// The command is done and sends nothing. A non-nil notice is shown to the user.
+    case handled(notice: String?)
+}
+
 /// A message on its way to Discord. Hooks may rewrite every field.
 public struct OutgoingMessage: Hashable, Sendable {
     public var content: String
@@ -212,6 +232,8 @@ public final class PluginRuntime {
 public protocol PaneCordPlugin: AnyObject {
     var manifest: PluginManifest { get }
     var capabilities: PluginCapabilities { get }
+    /// The `/commands` this plugin answers while enabled.
+    var commands: [PluginCommand] { get }
 
     /// Called when the plugin is enabled, and again after a reload.
     func start(runtime: PluginRuntime)
@@ -219,6 +241,9 @@ public protocol PaneCordPlugin: AnyObject {
     func stop()
     /// Called after one of the plugin's settings changed.
     func settingsDidChange()
+
+    /// Runs a command listed in `commands`. `arguments` is the text after the name.
+    func runCommand(_ name: String, arguments: String, in channel: PluginChannelContext) async -> PluginCommandResult
 
     /// Rewrite a message before it is sent. Content, sticker ids and attachments may all
     /// change; an empty result is not sent.
@@ -247,6 +272,8 @@ public struct PluginKnownMedia: Sendable {
 
 public extension PaneCordPlugin {
     var capabilities: PluginCapabilities { [] }
+    var commands: [PluginCommand] { [] }
+    func runCommand(_ name: String, arguments: String, in channel: PluginChannelContext) async -> PluginCommandResult { .handled(notice: nil) }
     func start(runtime: PluginRuntime) {}
     func stop() {}
     func settingsDidChange() {}

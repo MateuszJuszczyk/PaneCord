@@ -269,12 +269,36 @@ public final class PluginHost {
     /// the message or the user declined a confirmation; the reason has been shown already.
     public func prepareSend(_ message: OutgoingMessage, context: PluginChannelContext) async -> OutgoingMessage? {
         var current = message
+        if let handled = await runCommand(in: current, context: context) {
+            guard let text = handled else { return nil }
+            current.content = text
+        }
         for (id, plugin) in activePlugins {
             let outcome = await plugin.willSend(&current, in: context)
             guard await resolve(outcome, pluginID: id) else { return nil }
         }
         return current
     }
+
+    /// A message that is `/name arguments` for a command an enabled plugin declares goes to
+    /// that plugin. Outer nil: not a plugin command. Inner nil: handled, send nothing.
+    private func runCommand(in message: OutgoingMessage, context: PluginChannelContext) async -> String?? {
+        guard message.content.hasPrefix("/"), message.attachments.isEmpty, message.stickerIDs.isEmpty else { return nil }
+        let body = message.content.dropFirst()
+        let name = String(body.prefix { !$0.isWhitespace }).lowercased()
+        guard let (id, plugin) = activePlugins.first(where: { $0.plugin.commands.contains { $0.name == name } }) else { return nil }
+        let arguments = body.dropFirst(name.count).trimmingCharacters(in: .whitespacesAndNewlines)
+        switch await plugin.runCommand(name, arguments: arguments, in: context) {
+        case .send(let text):
+            return .some(text)
+        case .handled(let notice):
+            if let notice { notify(manifest(id)?.name ?? id, notice) }
+            return .some(nil)
+        }
+    }
+
+    /// Commands of every enabled plugin, for the composer and the docs.
+    public var enabledCommands: [PluginCommand] { activePlugins.flatMap { $0.plugin.commands } }
 
     /// Runs every enabled plugin's edit hook in order. Returns nil when the edit is cancelled.
     public func prepareEdit(_ content: String, context: PluginChannelContext) async -> String? {

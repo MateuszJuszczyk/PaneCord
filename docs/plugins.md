@@ -83,6 +83,8 @@ folder into the plugins folder and press **Reload Plugins**.
 
 - `id`: lowercase letters, digits, `.`, `_` or `-`, at most 64 characters, unique, and not a
   built-in id. `name` is required; the rest is optional.
+- `commands` (optional, at most 20): `{ "name": "shrug", "description": "…" }`. A name is
+  lowercase letters, digits, `_` or `-`, at most 32 characters. See *Commands* below.
 - `settings[].type`: `bool`, `int` (`min`/`max` clamp the value), `choice` (`options` with a
   `value` and `label`) or `string` (at most 500 characters). Values outside the schema are
   ignored. Settings are stored per plugin in the app's preferences.
@@ -110,6 +112,13 @@ module.exports.onEdit = function (message, context) {
 module.exports.renderContent = function (content, context) {
     return content.replace(/:shrug:/g, "¯\\_(ツ)_/¯");
 };
+
+// A /command declared in manifest.json. Typing "/shrug hello" and pressing Return calls this
+// instead of sending the text. Return the text to send, { cancel: "notice" } to show a
+// notice, or nothing to swallow the command.
+module.exports.onCommand = function (name, argumentsText, context) {
+    return argumentsText + " ¯\\_(ツ)_/¯";
+};
 ```
 
 A send or edit hook may return:
@@ -129,6 +138,13 @@ Globals available to the script:
 | `PaneCord.settings.get(key)` | The setting's value, or its default. |
 | `PaneCord.settings.set(key, value)` | Stores a value (validated against the schema). |
 | `PaneCord.log(text)` | Writes to the unified log (subsystem `app.panecord`, category `plugins`). |
+
+#### Commands
+
+A plugin command works only when its plugin is enabled and the message is exactly
+`/name arguments` with no attachment. It is not offered in the slash-command suggestions
+and it takes precedence over a Discord command of the same name typed as plain text.
+Built-in Swift plugins declare `commands` and implement `runCommand` instead.
 
 ### Sandbox and limits
 
