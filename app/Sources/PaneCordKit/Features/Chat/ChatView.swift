@@ -608,6 +608,15 @@ struct Composer: View {
             }
             if let notice = model.interactionNotice, notice.channel == channelID { noticeBanner(notice) }
             slowmodeHint
+            if editState.message == nil, SilentSend.isSilent(draft) {
+                HStack(spacing: 6) {
+                    Label(LocalizedString.string("composer.silent.notice"), systemImage: "bell.slash")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Button(LocalizedString.string("composer.silent.remove")) { toggleSilent() }
+                        .buttonStyle(.link).font(.caption)
+                }
+                .padding(.horizontal, 14)
+            }
             if let localCommandError {
                 Label(localCommandError, systemImage: "exclamationmark.circle")
                     .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 14)
@@ -818,6 +827,11 @@ struct Composer: View {
             Menu {
                 Button(LocalizedString.string("composer.insert.timestamp"), systemImage: "clock") { showsTimestampPicker = true }
                 Menu(LocalizedString.string("composer.format.menu"), systemImage: "textformat") { formatButtons }
+                if editState.message == nil {
+                    Divider()
+                    Button(LocalizedString.string("composer.silent.menu"),
+                           systemImage: SilentSend.isSilent(draft) ? "checkmark" : "bell.slash") { toggleSilent() }
+                }
             } label: { Image(systemName: "plus") }
                 .menuStyle(.button)
                 .menuIndicator(.hidden)
@@ -1119,6 +1133,18 @@ struct Composer: View {
         ForEach(ComposerFormatStyle.allCases) { style in
             Button(LocalizedString.string(style.titleKey), systemImage: style.symbol) { applyFormat(style) }
         }
+    }
+
+    /// Adds or removes the `@silent` prefix (Discord's "send without a notification").
+    private func toggleSilent() {
+        let offsets = input.selectedOffsets(in: draft, context: inputContext)
+        let result = SilentSend.toggled(draft, selection: offsets)
+        guard result.text.count <= ComposerInput.limit else { return }
+        draft = result.text
+        let range = String.Index(utf16Offset: result.selection.lowerBound, in: result.text)
+            ..< String.Index(utf16Offset: result.selection.upperBound, in: result.text)
+        input.select(TextSelection(range: range), in: result.text, context: inputContext)
+        focused = true
     }
 
     /// Wraps the selection in the style's Discord markdown (or unwraps it) and keeps it selected.

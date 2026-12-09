@@ -2309,3 +2309,8 @@
 "sidebar.newMessage.createGroup" = "Gruppe erstellen";
 "sidebar.newMessage.creating" = "Wird geöffnet …";
 "sidebar.newMessage.failed" = "Die Unterhaltung konnte nicht geöffnet werden. Versuche es erneut.";
+
+/* silent send */
+"composer.silent.menu" = "Stumm senden";
+"composer.silent.notice" = "Stumm: Diese Nachricht löst keine Benachrichtigung aus";
+"composer.silent.remove" = "Entfernen";

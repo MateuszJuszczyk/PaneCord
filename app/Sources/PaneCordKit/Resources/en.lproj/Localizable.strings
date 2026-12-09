@@ -2309,3 +2309,8 @@
 "sidebar.newMessage.createGroup" = "Create Group";
 "sidebar.newMessage.creating" = "Opening…";
 "sidebar.newMessage.failed" = "Could not open the conversation. Try again.";
+
+/* silent send */
+"composer.silent.menu" = "Send Silently";
+"composer.silent.notice" = "Silent: this message sends no notification";
+"composer.silent.remove" = "Remove";

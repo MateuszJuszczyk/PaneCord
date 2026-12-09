@@ -2306,3 +2306,8 @@
 "sidebar.newMessage.createGroup" = "Utwórz grupę";
 "sidebar.newMessage.creating" = "Otwieranie…";
 "sidebar.newMessage.failed" = "Nie udało się otworzyć rozmowy. Spróbuj ponownie.";
+
+/* silent send */
+"composer.silent.menu" = "Wyślij po cichu";
+"composer.silent.notice" = "Po cichu: ta wiadomość nie wyśle powiadomienia";
+"composer.silent.remove" = "Usuń";
