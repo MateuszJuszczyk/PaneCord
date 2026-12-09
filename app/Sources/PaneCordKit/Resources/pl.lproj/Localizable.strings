@@ -2273,3 +2273,10 @@
 "thread.card.messageOne" = "1 wiadomość";
 "thread.card.label" = "Wątek: %@";
 "thread.card.hint" = "Otwiera wątek";
+
+/* audio embeds */
+"chat.embed.audio.play" = "Odtwórz dźwięk";
+"chat.embed.audio.pause" = "Wstrzymaj dźwięk";
+"chat.embed.audio.seek" = "Pozycja w nagraniu";
+"chat.embed.audio.failed" = "Odtwarzanie nie powiodło się";
+"chat.embed.audio.unavailable" = "Dźwięk jest niedostępny";

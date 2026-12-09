@@ -519,7 +519,9 @@ private struct EmbedCard: View {
     }
 
     @ViewBuilder private var largeMedia: some View {
-        if isVideo, let thumbnail = embed.thumbnail ?? embed.image {
+        if let audio = embed.audio {
+            EmbedAudioPlayer(source: VoiceAttachmentPlayback.Source(embedAudio: audio))
+        } else if isVideo, let thumbnail = embed.thumbnail ?? embed.image {
             let natural = CGSize(width: thumbnail.width ?? 16, height: thumbnail.height ?? 9)
             let box = AspectFitLayout.fit(natural, in: MediaMetrics.embedImageMax)
             let external = embed.url.map { !MediaPipeline.allowed($0) && $0.scheme != MediaPipeline.mockScheme } ?? false

@@ -2276,3 +2276,10 @@
 "thread.card.messageOne" = "1 message";
 "thread.card.label" = "Thread: %@";
 "thread.card.hint" = "Opens the thread";
+
+/* audio embeds */
+"chat.embed.audio.play" = "Play Audio";
+"chat.embed.audio.pause" = "Pause Audio";
+"chat.embed.audio.seek" = "Audio Position";
+"chat.embed.audio.failed" = "Playback failed";
+"chat.embed.audio.unavailable" = "Audio is unavailable";

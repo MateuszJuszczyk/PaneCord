@@ -809,7 +809,7 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
               authorURL: e.author?.url.flatMap(URL.init(string:)), authorIconURL: e.author?.iconUrl.flatMap(URL.init(string:)),
               footerText: e.footer?.text, footerIconURL: e.footer?.iconUrl.flatMap(URL.init(string:)),
               fields: e.fields.map { EmbedField(name: $0.name, value: $0.value, inline: $0.inline) },
-              thumbnail: media(e.thumbnail), image: media(e.image), video: media(e.video), images: e.images.compactMap { media($0) })
+              thumbnail: media(e.thumbnail), image: media(e.image), video: media(e.video), audio: media(e.audio), images: e.images.compactMap { media($0) })
     }
     nonisolated static func sticker(_ s: StickerView) -> Sticker {
         Sticker(id: s.id, name: s.name, format: Sticker.Format(rawValue: Int(s.format)) ?? .unknown,
