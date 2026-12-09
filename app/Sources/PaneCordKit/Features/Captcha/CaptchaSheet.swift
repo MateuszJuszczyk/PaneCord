@@ -204,14 +204,18 @@ extension View {
 
 private struct CaptchaSheetModifier: ViewModifier {
     @State private var center = CaptchaCenter.shared
+    @State private var presenter = UUID()
 
     func body(content: Content) -> some View {
-        content.sheet(item: Binding(
-            get: { center.pending },
-            // Dismissing the sheet any other way than a result cancels the verification.
-            set: { if $0 == nil, let id = center.pending?.id { center.cancel(id) } }
-        )) { request in
-            CaptchaSheet(request: request)
-        }
+        content
+            .sheet(item: Binding(
+                get: { center.request(for: presenter) },
+                // Dismissing the sheet any other way than a result cancels the verification.
+                set: { if $0 == nil { center.dismissed(by: presenter) } }
+            )) { request in
+                CaptchaSheet(request: request)
+            }
+            .onAppear { center.attach(presenter) }
+            .onDisappear { center.detach(presenter) }
     }
 }

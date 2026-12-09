@@ -63,6 +63,8 @@ enum CaptchaRetry {
 }
 
 /// The verification currently waiting for the person, shown as one sheet by `captchaSheet()`.
+/// A window or sheet that can be challenged applies that modifier, and the one opened last
+/// shows the verification, so it is never hidden behind the screen that asked for it.
 @MainActor @Observable
 public final class CaptchaCenter {
     public static let shared = CaptchaCenter()
@@ -74,6 +76,8 @@ public final class CaptchaCenter {
 
     public private(set) var pending: Request?
     @ObservationIgnored private var continuation: CheckedContinuation<CaptchaSolution?, Never>?
+    /// Where the sheet can appear, newest last.
+    private(set) var presenters: [UUID] = []
 
     public init() {}
 
@@ -91,6 +95,25 @@ public final class CaptchaCenter {
         } onCancel: {
             Task { @MainActor in self.cancel(request.id) }
         }
+    }
+
+    func attach(_ presenter: UUID) {
+        presenters.removeAll { $0 == presenter }
+        presenters.append(presenter)
+    }
+
+    /// With nowhere left to show it, a waiting verification is cancelled.
+    func detach(_ presenter: UUID) {
+        presenters.removeAll { $0 == presenter }
+        if presenters.isEmpty { finish(nil) }
+    }
+
+    func request(for presenter: UUID) -> Request? { presenters.last == presenter ? pending : nil }
+
+    /// The sheet was closed by the person. A presenter that only lost its turn cancels nothing.
+    func dismissed(by presenter: UUID) {
+        guard presenters.last == presenter, let id = pending?.id else { return }
+        cancel(id)
     }
 
     /// The page produced a passcode for the request that is showing.

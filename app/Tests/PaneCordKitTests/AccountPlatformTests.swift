@@ -279,3 +279,20 @@ private final class AccountKeychain: SessionKeychainBackend, @unchecked Sendable
     center.perform(toast)
     #expect(runs == 2, "the closure is the caller's; dismissing twice is harmless")
 }
+
+@MainActor @Test func theVerificationOpensOnTheNewestScreenThatCanShowIt() async throws {
+    let center = CaptchaCenter()
+    let window = UUID(), sheet = UUID()
+    center.attach(window)
+    center.attach(sheet)
+    let task = Task { await center.solve(CaptchaChallenge(sitekey: "site")) }
+    while center.pending == nil { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(center.request(for: sheet) != nil)
+    #expect(center.request(for: window) == nil, "never behind the sheet that asked")
+    center.dismissed(by: window)
+    #expect(center.pending != nil, "only the screen showing it can cancel it")
+    center.detach(sheet)
+    #expect(center.request(for: window) != nil, "it moves to what is left")
+    center.detach(window)
+    #expect(await task.value == nil, "with nowhere to show it, it is cancelled")
+}

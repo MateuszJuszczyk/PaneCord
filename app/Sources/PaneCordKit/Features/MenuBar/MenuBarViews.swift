@@ -15,6 +15,23 @@ public enum MenuBarItem {
          (LocalizedString.string("sidebar.panel.dnd"), .dnd), (LocalizedString.string("sidebar.panel.invisible"), .offline)]
     }
 
+    /// Brings the existing window forward, or opens one: asking a window group to open
+    /// would otherwise make a second window each time.
+    @MainActor public static func showMainWindow(_ openWindow: OpenWindowAction) {
+        // A hidden app reports its windows as invisible, so unhide before looking.
+        if NSApp.isHidden { NSApp.unhide(nil) }
+        let existing = NSApp.windows.first {
+            $0.identifier?.rawValue.hasPrefix(mainWindow) == true && ($0.isVisible || $0.isMiniaturized)
+        }
+        if let existing {
+            if existing.isMiniaturized { existing.deminiaturize(nil) }
+            existing.makeKeyAndOrderFront(nil)
+        } else {
+            openWindow(id: mainWindow)
+        }
+        NSApp.activate()
+    }
+
     /// Changes the presence and keeps whatever custom status is set.
     @MainActor static func choose(_ status: PresenceStatus, in model: AppModel) async {
         await model.setPresence(status, customStatus: model.currentUser?.customStatusText)
@@ -60,29 +77,14 @@ public struct MenuBarMenu: View {
             Text(LocalizedString.string("menubar.signedOut"))
         }
         Divider()
-        Button(LocalizedString.string("menubar.open")) { show() }
+        Button(LocalizedString.string("menubar.open")) { MenuBarItem.showMainWindow(openWindow) }
         if let model {
             Button(NavigationCommand.quickSwitcher.title) {
-                show()
+                MenuBarItem.showMainWindow(openWindow)
                 model.isQuickSwitcherPresented = true
             }
         }
         Divider()
         Button(LocalizedString.string("menubar.quit")) { NSApp.terminate(nil) }
-    }
-
-    /// Brings the existing window forward, or opens one: asking a window group to open
-    /// would otherwise make a second window each time.
-    private func show() {
-        let existing = NSApp.windows.first {
-            $0.identifier?.rawValue.hasPrefix(MenuBarItem.mainWindow) == true && ($0.isVisible || $0.isMiniaturized)
-        }
-        if let existing {
-            if existing.isMiniaturized { existing.deminiaturize(nil) }
-            existing.makeKeyAndOrderFront(nil)
-        } else {
-            openWindow(id: MenuBarItem.mainWindow)
-        }
-        NSApp.activate()
     }
 }

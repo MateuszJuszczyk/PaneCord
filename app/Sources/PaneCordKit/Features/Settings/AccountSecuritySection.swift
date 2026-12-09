@@ -29,6 +29,7 @@ struct AccountSecuritySection: View {
         .sheet(item: $task, onDismiss: { session?.adoptRotatedToken() }) { current in
             if let security {
                 SecuritySheet(task: current, security: security, accountName: model.currentUser?.username ?? "")
+                    .captchaSheet()
             }
         }
     }

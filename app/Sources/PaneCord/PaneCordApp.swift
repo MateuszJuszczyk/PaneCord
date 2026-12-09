@@ -106,7 +106,11 @@ struct PaneCordApp: App {
         .windowToolbarStyle(.unified)
         .commands {
             CommandGroup(after: .appInfo) {
-                Button(LocalizedString.string("updates.menu")) { Task { await UpdateChecker.shared.checkNow() } }
+                Button(LocalizedString.string("updates.menu")) {
+                    // The result is a sheet on the main window, which may be closed.
+                    MenuBarItem.showMainWindow(openWindow)
+                    Task { await UpdateChecker.shared.checkNow() }
+                }
             }
             CommandGroup(after: .help) {
                 Button(NavigationCommand.showShortcuts.title) { openWindow(id: "keyboard-shortcuts") }
