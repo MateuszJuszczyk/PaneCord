@@ -2272,3 +2272,7 @@
 "invite.card.joining" = "Joining…";
 "invite.card.joined" = "Joined";
 "invite.card.joinFailed" = "Couldn't join. The invite may have expired.";
+"thread.card.messages" = "%@ messages";
+"thread.card.messageOne" = "1 message";
+"thread.card.label" = "Thread: %@";
+"thread.card.hint" = "Opens the thread";

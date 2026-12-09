@@ -2272,3 +2272,7 @@
 "invite.card.joining" = "Beitritt…";
 "invite.card.joined" = "Beigetreten";
 "invite.card.joinFailed" = "Beitritt fehlgeschlagen. Die Einladung ist eventuell abgelaufen.";
+"thread.card.messages" = "%@ Nachrichten";
+"thread.card.messageOne" = "1 Nachricht";
+"thread.card.label" = "Thread: %@";
+"thread.card.hint" = "Öffnet den Thread";

@@ -234,6 +234,8 @@ struct ChatView: View {
                     actions.gifFavorites = model.gifFavorites
                     actions.loadProfile = { id in await model.loadProfile(user: id) }
                     actions.openLink = { [weak model] link in Task { await model?.open(link: link) } }
+                    actions.threadCard = { [weak model] message in model?.threadCard(for: message) }
+                    actions.openThread = { [weak model] id in Task { await model?.openThreadCard(id) } }
                     actions.invitePreview = { [weak model] code in await model?.invitePreviewCached(code) }
                     actions.joinInvite = { [weak model] code in await model?.joinInvite(code) != nil }
                     actions.isGuildMember = { [weak model] guild in model?.guild(guild) != nil }
@@ -336,6 +338,8 @@ struct ChatView: View {
                     }
                     actions.loadProfile = { id in await model.loadProfile(user: id) }
                     actions.openLink = { [weak model] link in Task { await model?.open(link: link) } }
+                    actions.threadCard = { [weak model] message in model?.threadCard(for: message) }
+                    actions.openThread = { [weak model] id in Task { await model?.openThreadCard(id) } }
                     actions.invitePreview = { [weak model] code in await model?.invitePreviewCached(code) }
                     actions.joinInvite = { [weak model] code in await model?.joinInvite(code) != nil }
                     actions.isGuildMember = { [weak model] guild in model?.guild(guild) != nil }

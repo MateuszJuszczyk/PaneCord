@@ -2269,3 +2269,7 @@
 "invite.card.joining" = "Dołączanie…";
 "invite.card.joined" = "Dołączono";
 "invite.card.joinFailed" = "Nie udało się dołączyć. Zaproszenie mogło wygasnąć.";
+"thread.card.messages" = "%@ wiadomości";
+"thread.card.messageOne" = "1 wiadomość";
+"thread.card.label" = "Wątek: %@";
+"thread.card.hint" = "Otwiera wątek";

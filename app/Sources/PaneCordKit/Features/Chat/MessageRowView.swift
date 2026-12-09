@@ -85,6 +85,9 @@ final class RowActions {
     /// Whether the current user may delete another member's message here.
     var canModerate: (Message) -> Bool = { _ in false }
     var loadProfile: ((Snowflake) async -> UserProfile?)?
+    /// The thread a message started, for the card under it. Nil hides thread cards.
+    var threadCard: ((Message) -> ThreadCardInfo?)?
+    var openThread: ((Snowflake) -> Void)?
     /// Resolves an invite code for its card. Nil hides invite cards.
     var invitePreview: (@MainActor (String) async -> InvitePreview?)?
     /// Joins the server an invite names. True when the account is in afterwards.
@@ -698,6 +701,9 @@ private struct MessageBody: View {
                     AttachmentsView(attachments: message.attachments,
                                     showsInlineMedia: context.display.showsInlineMedia,
                                     playsGIFs: context.display.playsGIFs)
+                }
+                if let info = actions?.threadCard?(message) {
+                    ThreadCard(info: info) { actions?.openThread?(info.id) }
                 }
                 if let actions, actions.invitePreview != nil, !message.hideContent {
                     ForEach(InviteLinks.codes(in: message.content), id: \.self) { InviteCard(code: $0, actions: actions) }

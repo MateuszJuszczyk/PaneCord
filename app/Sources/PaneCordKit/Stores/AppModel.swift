@@ -434,7 +434,7 @@ public final class AppModel {
     /// Channels where the current user may delete other members' messages.
     private var manageableByGuild: [Snowflake: Set<Snowflake>] = [:]
     private var projectedIDs: [Snowflake: Set<Snowflake>] = [:]
-    private var threads: [Snowflake: Channel] = [:]
+    private(set) var threads: [Snowflake: Channel] = [:]
     @ObservationIgnored var timelines: [Snowflake: ChannelTimeline] = [:]
     @ObservationIgnored private var timelineRecency: [Snowflake] = []
     @ObservationIgnored private let persistsAppearance: Bool
