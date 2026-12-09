@@ -74,6 +74,8 @@ struct PaneCordApp: App {
                         .transition(.opacity)
                 } else if let target = session.switchingTo {
                     AccountSwitchingView(account: target, status: session.status).transition(.opacity)
+                } else if session.isRestoring {
+                    SessionRestoringView(status: session.status).transition(.opacity)
                 } else if session.signInMethod == .password {
                     PasswordSignInView(
                         prompt: session.mfaPrompt,
@@ -105,7 +107,7 @@ struct PaneCordApp: App {
                     .transition(.opacity)
                 }
             }
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: SessionSurface(model: activeModel != nil, switching: session.switchingTo?.id, password: session.signInMethod == .password))
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: SessionSurface(model: activeModel != nil, switching: session.switchingTo?.id, restoring: session.isRestoring, password: session.signInMethod == .password))
             .environment(\.accountSession, mockModel == nil ? session : nil)
             .captchaSheet()
             .webLoginSheet(session)
@@ -210,5 +212,7 @@ struct PaneCordApp: App {
 private struct SessionSurface: Equatable {
     let model: Bool
     let switching: Snowflake?
+    let restoring: Bool
     let password: Bool
 }
+

@@ -162,6 +162,20 @@ public struct RootView: View {
             }
         }
         .environment(\.communityThemePalette, palette)
+        // Until bootstrap delivers the account there is nothing to show but an empty
+        // split; cover it with one neutral surface that fades away instead of flashing
+        // empty rail and list columns. A failed bootstrap falls through to the banner.
+        .overlay {
+            if showsBootstrapSurface {
+                ZStack {
+                    Color(nsColor: .windowBackgroundColor)
+                    ProgressView().controlSize(.large)
+                }
+                .transition(.opacity)
+                .allowsHitTesting(false)
+            }
+        }
+        .paneMotion(value: showsBootstrapSurface, duration: 0.2)
         .overlay(alignment: .bottom) { ToastStack() }
         .sheet(isPresented: $model.isQuickSwitcherPresented) { QuickSwitcher() }
         .sheet(item: Binding(
@@ -264,6 +278,9 @@ public struct RootView: View {
     }
 
     private var searchAnimation: Animation? { reduceMotion ? nil : .smooth(duration: 0.22) }
+
+    /// True until bootstrap has an account to show (or has failed with a banner to show).
+    private var showsBootstrapSurface: Bool { model.currentUser == nil && model.loadError == nil }
 
     /// The trailing panel shows while either the member list or search results are wanted.
     private var wantsPanel: Bool {
