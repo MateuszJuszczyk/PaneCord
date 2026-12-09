@@ -473,6 +473,7 @@ impl VoiceCoordinator {
             _ => return,
         };
         let quality = state.screen.quality;
+        let hevc_receive = state.hevc_receive;
         let slot = state.screen.slot(publish);
         let Some(session) = slot.as_mut() else { return };
         if event == "STREAM_DELETE" {
@@ -517,6 +518,7 @@ impl VoiceCoordinator {
                     session: main_session,
                     endpoint,
                     token,
+                    hevc_receive,
                 },
                 publish,
                 quality,

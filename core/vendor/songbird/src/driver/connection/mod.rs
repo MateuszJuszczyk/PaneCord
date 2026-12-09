@@ -99,7 +99,8 @@ impl Connection {
                 .map(|camera| {
                     Arc::new(
                         super::camera::CameraMedia::new(screen)
-                            .with_quality(camera.video_quality()),
+                            .with_quality(camera.video_quality())
+                            .with_hevc_receive(camera.hevc_receive()),
                     )
                 });
             client.2 = client
@@ -268,10 +269,11 @@ impl Connection {
             if let Some(camera) = client.camera() {
                 let mut data =
                     serde_json::to_value(&select).expect("voice protocol selection serializes");
-                data["d"]["codecs"] = serde_json::json!([
-                    {"name":"opus","type":"audio","priority":1000,"payload_type":120},
-                    {"name":"H264","type":"video","priority":1000,"payload_type":101,"rtx_payload_type":102,"encode":camera.sends_video(),"decode":camera.receives_video()}
-                ]);
+                data["d"]["codecs"] = super::camera::select_codecs(
+                    camera.sends_video(),
+                    camera.receives_video(),
+                    camera.hevc_receive(),
+                );
                 client.send_value(&data).await?;
             } else {
                 client.send_json(&select).await?;

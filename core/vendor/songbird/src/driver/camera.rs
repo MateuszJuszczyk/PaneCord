@@ -16,6 +16,50 @@ use std::{
 /// The offered H.264 media payload type (RFC 6184).
 pub const H264_PAYLOAD_TYPE: u8 = 101;
 const H264_RTX_PAYLOAD_TYPE: u8 = 102;
+/// The offered H.265 media payload type (RFC 7798): receive-only, advertised
+/// only when the client can hardware-decode HEVC.
+pub const H265_PAYLOAD_TYPE: u8 = 103;
+const H265_RTX_PAYLOAD_TYPE: u8 = 104;
+
+/// The codec an incoming RTP payload belongs to, from the payload type this
+/// client advertised in SelectProtocol. Incoming packets are routed by this,
+/// never by the session's outgoing `video_codec`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CameraCodec {
+    /// H.264 (RFC 6184), payload type 101.
+    H264,
+    /// H.265 (RFC 7798), payload type 103.
+    H265,
+}
+
+impl CameraCodec {
+    /// `(codec, is_rtx)` for an advertised primary or RTX payload type.
+    fn from_payload(payload_type: u8) -> Option<(Self, bool)> {
+        match payload_type {
+            H264_PAYLOAD_TYPE => Some((Self::H264, false)),
+            H264_RTX_PAYLOAD_TYPE => Some((Self::H264, true)),
+            H265_PAYLOAD_TYPE => Some((Self::H265, false)),
+            H265_RTX_PAYLOAD_TYPE => Some((Self::H265, true)),
+            _ => None,
+        }
+    }
+
+    /// The advertised primary payload type for this codec.
+    pub fn payload_type(self) -> u8 {
+        match self {
+            Self::H264 => H264_PAYLOAD_TYPE,
+            Self::H265 => H265_PAYLOAD_TYPE,
+        }
+    }
+
+    /// The signalling name of this codec, as advertised in the codec list.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::H264 => "H264",
+            Self::H265 => "H265",
+        }
+    }
+}
 const MAX_SOURCES: usize = 64;
 const MAX_PACKETS: usize = 512;
 const MAX_SCREEN_AUDIO_SAMPLES: usize = 5 * STEREO_FRAME_SIZE;
@@ -33,7 +77,9 @@ pub struct CameraPacket {
     pub timestamp: u32,
     /// True for the last packet of the access unit.
     pub marker: bool,
-    /// H.264 RTP payload. The access unit is still encrypted by DAVE.
+    /// The codec this packet's payload type advertised, after any RTX restore.
+    pub codec: CameraCodec,
+    /// RTP payload. The access unit is still encrypted by DAVE.
     pub payload: Vec<u8>,
 }
 
@@ -74,6 +120,7 @@ pub struct Camera {
     closed: AtomicBool,
     screen: Option<bool>,
     quality: Option<VideoQuality>,
+    hevc_receive: bool,
 }
 
 impl Camera {
@@ -96,6 +143,17 @@ impl Camera {
 
     pub(crate) fn screen_mode(&self) -> Option<bool> {
         self.screen
+    }
+
+    /// Offer receive-only H.265 alongside H.264. Set only when the app can
+    /// hardware-decode HEVC; sending stays H.264 either way.
+    pub fn with_hevc_receive(mut self, enabled: bool) -> Self {
+        self.hevc_receive = enabled;
+        self
+    }
+
+    pub(crate) fn hevc_receive(&self) -> bool {
+        self.hevc_receive
     }
 
     /// The bound the outgoing stream announces.
@@ -156,6 +214,7 @@ struct Signal {
     video: u32,
     rtx: u32,
     h264: bool,
+    h265: bool,
     sources: HashMap<u32, (u64, u32)>,
     repairs: HashMap<u32, u32>,
     packets: VecDeque<CameraPacket>,
@@ -231,6 +290,7 @@ pub struct CameraMedia {
     screen: Option<bool>,
     screen_audio: Option<Mutex<ScreenAudio>>,
     quality: Option<VideoQuality>,
+    hevc_receive: bool,
     stats: Mutex<ConnectionStats>,
 }
 
@@ -286,6 +346,15 @@ impl CameraMedia {
     pub(crate) fn with_quality(mut self, quality: VideoQuality) -> Self {
         self.quality = Some(quality);
         self
+    }
+
+    pub(crate) fn with_hevc_receive(mut self, enabled: bool) -> Self {
+        self.hevc_receive = enabled;
+        self
+    }
+
+    pub(crate) fn hevc_receive(&self) -> bool {
+        self.hevc_receive
     }
 
     fn quality(&self) -> VideoQuality {
@@ -352,7 +421,21 @@ impl CameraMedia {
     }
 
     pub(crate) fn supported_session(&self) -> bool {
-        self.screen.is_none() || self.signal.lock().unwrap().h264
+        let state = self.signal.lock().unwrap();
+        self.session_supported(&state)
+    }
+
+    /// Whether the session's outgoing `video_codec` selection is one this leg
+    /// can run. A publisher can only send H.264 and a plain call defers the
+    /// choice, while a Go Live viewer may also run an H.265 session when HEVC
+    /// reception is enabled. Received packets are routed by payload type
+    /// independently of this selection.
+    fn session_supported(&self, state: &Signal) -> bool {
+        match self.screen {
+            None => true,
+            Some(true) => state.h264,
+            Some(false) => state.h264 || (state.h265 && self.hevc_receive),
+        }
     }
 
     pub(crate) fn install(&self, transport: CameraTransport) {
@@ -426,10 +509,12 @@ impl CameraMedia {
             },
             4 if self.transport.get().is_none() => {
                 state.h264 = self.allows_h264(data);
+                state.h265 = is_h265(data);
             },
             14 if data.get("video_codec").is_some() => {
                 let h264 = self.allows_h264(data);
-                if state.h264 != h264 && self.announcing() {
+                let h265 = is_h265(data);
+                if (state.h264 != h264 || state.h265 != h265) && self.announcing() {
                     if let Some(ws) = self
                         .transport
                         .get()
@@ -439,7 +524,8 @@ impl CameraMedia {
                     }
                 }
                 state.h264 = h264;
-                if !state.h264 && self.screen.is_some() {
+                state.h265 = h265;
+                if !self.session_supported(&state) && self.screen.is_some() {
                     self.invalidate_screen_audio();
                     state.invalidate_receive();
                 }
@@ -691,14 +777,19 @@ impl CameraMedia {
     ) {
         let mut state = self.signal.lock().unwrap();
         if !self.receives_video()
-            || (self.screen.is_some() && !state.h264)
             || self.secure_transport().is_none()
             || payload.is_empty()
             || payload.len() > 1500
         {
             return;
         }
-        let (id, sequence, payload) = if payload_type == H264_RTX_PAYLOAD_TYPE {
+        let Some((codec, rtx)) = CameraCodec::from_payload(payload_type) else {
+            return;
+        };
+        if codec == CameraCodec::H265 && !self.hevc_receive {
+            return;
+        }
+        let (id, sequence, payload) = if rtx {
             let Some(&primary) = state.repairs.get(&id) else {
                 return;
             };
@@ -721,6 +812,7 @@ impl CameraMedia {
             sequence,
             timestamp,
             marker,
+            codec,
             payload: payload.to_vec(),
         });
     }
@@ -735,14 +827,25 @@ impl CameraMedia {
     }
 
     /// Decrypt a complete Annex-B access unit for a currently announced sender.
-    pub fn decrypt(&self, generation: u64, user: u64, id: u32, frame: &[u8]) -> Option<Vec<u8>> {
+    /// `codec` is the codec the reassembled packets carried. DAVE's decryptor
+    /// takes no codec: the sender's encryptor already marked each byte range
+    /// encrypted or not (for H.265, non-VCL units and VCL headers stay clear),
+    /// so an exactly reassembled H.265 frame decrypts through the same call.
+    pub fn decrypt(
+        &self,
+        generation: u64,
+        user: u64,
+        id: u32,
+        codec: CameraCodec,
+        frame: &[u8],
+    ) -> Option<Vec<u8>> {
         if frame.len() < 11 || !frame.ends_with(&[0xfa, 0xfa]) {
             return None;
         }
         let state = self.signal.lock().unwrap();
         let transport = self.secure_transport()?;
         if generation != state.receive_generation
-            || (self.screen.is_some() && !state.h264)
+            || (codec == CameraCodec::H265 && !self.hevc_receive)
             || state.sources.get(&id)?.0 != user
         {
             return None;
@@ -806,8 +909,30 @@ fn is_h264(data: &Value) -> bool {
         .is_some_and(|codec| codec.eq_ignore_ascii_case("H264"))
 }
 
+fn is_h265(data: &Value) -> bool {
+    data["video_codec"]
+        .as_str()
+        .is_some_and(|codec| codec.eq_ignore_ascii_case("H265"))
+}
+
+/// The `codecs` list for SelectProtocol (opcode 1). H.265 is receive-only and
+/// preferred over H.264 when the client can hardware-decode HEVC; the H.264
+/// entry keeps this leg's sending role. Payload assignments are ours to pick,
+/// not Discord constants.
+pub(crate) fn select_codecs(sends: bool, receives: bool, hevc_receive: bool) -> Value {
+    let hevc = hevc_receive && receives;
+    let mut codecs = vec![json!({"name":"opus","type":"audio","priority":1000,"payload_type":120})];
+    if hevc {
+        codecs.push(json!({"name":"H265","type":"video","priority":1000,"payload_type":H265_PAYLOAD_TYPE,"rtx_payload_type":H265_RTX_PAYLOAD_TYPE,"encode":false,"decode":true}));
+    }
+    codecs.push(json!({"name":"H264","type":"video","priority":if hevc {2000} else {1000},"payload_type":H264_PAYLOAD_TYPE,"rtx_payload_type":H264_RTX_PAYLOAD_TYPE,"encode":sends,"decode":receives}));
+    json!(codecs)
+}
+
+/// Whether an RTP payload type belongs to a video stream this client offered.
+/// Routing only: `CameraMedia::receive` drops H.265 when reception is off.
 pub(crate) fn supports(payload_type: u8) -> bool {
-    matches!(payload_type, H264_PAYLOAD_TYPE | H264_RTX_PAYLOAD_TYPE)
+    CameraCodec::from_payload(payload_type).is_some()
 }
 
 #[cfg(test)]
@@ -930,5 +1055,78 @@ mod tests {
         let state = camera.signal.lock().unwrap();
         assert!(state.sources.is_empty());
         assert!(state.repairs.is_empty());
+    }
+
+    #[test]
+    fn hevc_payloads_are_routed_by_the_advertised_assignments() {
+        assert_eq!(
+            CameraCodec::from_payload(101),
+            Some((CameraCodec::H264, false))
+        );
+        assert_eq!(
+            CameraCodec::from_payload(102),
+            Some((CameraCodec::H264, true))
+        );
+        assert_eq!(
+            CameraCodec::from_payload(103),
+            Some((CameraCodec::H265, false))
+        );
+        assert_eq!(
+            CameraCodec::from_payload(104),
+            Some((CameraCodec::H265, true))
+        );
+        assert_eq!(CameraCodec::from_payload(105), None);
+        assert!(supports(103) && supports(104) && !supports(105) && !supports(120));
+        assert_eq!(CameraCodec::H265.payload_type(), 103);
+        assert_eq!(CameraCodec::H265.name(), "H265");
+    }
+
+    #[test]
+    fn hevc_is_advertised_receive_only_and_preferred_when_enabled() {
+        let listed = |sends: bool, receives: bool, hevc: bool| {
+            select_codecs(sends, receives, hevc)
+                .as_array()
+                .unwrap()
+                .clone()
+        };
+        // A receiving leg with HEVC decode: H.265 first, H.264 demoted, and
+        // H.265 never claims encoding.
+        let codecs = listed(true, true, true);
+        assert_eq!(codecs.len(), 3);
+        assert_eq!(codecs[1]["name"], "H265");
+        assert_eq!(codecs[1]["priority"], 1000);
+        assert_eq!(codecs[1]["payload_type"], H265_PAYLOAD_TYPE);
+        assert_eq!(codecs[1]["rtx_payload_type"], H265_RTX_PAYLOAD_TYPE);
+        assert_eq!(codecs[1]["encode"], false);
+        assert_eq!(codecs[1]["decode"], true);
+        assert_eq!(codecs[2]["name"], "H264");
+        assert_eq!(codecs[2]["priority"], 2000);
+        assert_eq!(codecs[2]["encode"], true);
+        // Without HEVC support the offer is the H.264-only list it always was.
+        let codecs = listed(true, true, false);
+        assert_eq!(codecs.len(), 2);
+        assert_eq!(codecs[1]["name"], "H264");
+        assert_eq!(codecs[1]["priority"], 1000);
+        // A publisher-only leg never offers to receive anything.
+        let codecs = listed(true, false, true);
+        assert_eq!(codecs.len(), 2);
+        assert_eq!(codecs[1]["name"], "H264");
+        assert_eq!(codecs[1]["decode"], false);
+    }
+
+    #[test]
+    fn an_h265_session_codec_supports_a_viewer_but_not_a_publisher() {
+        let viewer = CameraMedia::new(Some(false)).with_hevc_receive(true);
+        viewer.observe(4, &json!({"video_codec": "H265"}));
+        assert!(viewer.supported_session());
+        let plain_viewer = CameraMedia::new(Some(false));
+        plain_viewer.observe(4, &json!({"video_codec": "H265"}));
+        assert!(!plain_viewer.supported_session());
+        // Sending stays H.264 on every leg, HEVC reception or not.
+        let publisher = CameraMedia::new(Some(true)).with_hevc_receive(true);
+        publisher.observe(4, &json!({"video_codec": "H265"}));
+        assert!(!publisher.supported_session());
+        publisher.observe(14, &json!({"video_codec": "H264"}));
+        assert!(publisher.supported_session());
     }
 }
