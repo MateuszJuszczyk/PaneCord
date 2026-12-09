@@ -1490,6 +1490,8 @@ public struct CustomEmoji: Hashable, Sendable {
     public var url: URL?
     /// False once the guild lost the boost level; the picker shows it disabled.
     public var available: Bool
+    /// A plugin's explanation of where this emoji came from, shown with its name.
+    public var pluginNote: String? = nil
     public init(id: Snowflake, name: String, animated: Bool, url: URL?, available: Bool = true) {
         self.id = id; self.name = name; self.animated = animated; self.url = url; self.available = available
     }
@@ -1613,6 +1615,8 @@ public struct Sticker: Hashable, Sendable, Identifiable {
     public var description: String
     /// Comma-separated search tags. Discord requires at least one.
     public var tags: String
+    /// A plugin's explanation of where this sticker came from, shown with its name.
+    public var pluginNote: String? = nil
     public init(id: Snowflake, name: String, format: Format, url: URL?, description: String = "", tags: String = "") {
         self.id = id; self.name = name; self.format = format; self.url = url
         self.description = description; self.tags = tags

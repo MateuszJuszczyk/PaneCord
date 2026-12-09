@@ -1004,6 +1004,9 @@ pub struct AccountSnapshot {
     pub read_states: BTreeMap<String, ChannelReadState>,
     pub relationships: BTreeMap<String, Relationship>,
     pub current_user_id: Option<String>,
+    /// The signed-in account's Nitro tier (`premium_type`: 0 none, 1 Classic, 2 Nitro,
+    /// 3 Basic). `None` until READY or a `USER_UPDATE` for the account reports it.
+    pub premium_type: Option<u8>,
     pub users: BTreeMap<String, User>,
     pub guilds: BTreeMap<String, Guild>,
     pub members: BTreeMap<String, BTreeMap<String, Member>>,
@@ -1222,6 +1225,12 @@ fn string(v: &Value) -> Option<String> {
     v.as_str()
         .map(str::to_owned)
         .or_else(|| v.as_u64().map(|x| x.to_string()))
+}
+/// The account's Nitro tier from a user object. Absent or out of range reads as unknown.
+fn premium_type(v: &Value) -> Option<u8> {
+    v.get("premium_type")
+        .and_then(Value::as_u64)
+        .and_then(|tier| u8::try_from(tier).ok())
 }
 fn field(v: &Value, key: &str) -> Option<String> {
     v.get(key).and_then(string)
@@ -2457,6 +2466,7 @@ impl AccountState {
         if let Some(u) = v.get("user") {
             user(&mut s, u);
             s.current_user_id = field(u, "id");
+            s.premium_type = premium_type(u);
         }
         // Only bots carry a top-level application, and it names the bot's own app.
         if let Some(application) = v.get("application") {
@@ -2726,7 +2736,15 @@ impl AccountState {
             | "APPLICATION_COMMAND_PERMISSIONS_UPDATE" => {
                 application_id(&mut s, v, "application_id")
             }
-            "USER_UPDATE" => user(&mut s, v),
+            "USER_UPDATE" => {
+                if s.current_user_id.is_some()
+                    && field(v, "id") == s.current_user_id
+                    && let Some(tier) = premium_type(v)
+                {
+                    s.premium_type = Some(tier);
+                }
+                user(&mut s, v)
+            }
             // A note update names the user it is about and carries the new text; an
             // empty note means the note was cleared.
             "USER_NOTE_UPDATE" => {
@@ -3066,6 +3084,29 @@ impl AccountState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn premium_type_follows_ready_and_own_user_update() {
+        let s = AccountState::default();
+        s.apply_ready(json!({"user":{"id":"1","username":"me","premium_type":2}}))
+            .unwrap();
+        assert_eq!(s.snapshot().premium_type, Some(2));
+        // Another user's update never changes the account's tier.
+        s.apply_dispatch("USER_UPDATE", json!({"id":"2","premium_type":0}))
+            .unwrap();
+        assert_eq!(s.snapshot().premium_type, Some(2));
+        // An update without the field keeps the last known tier.
+        s.apply_dispatch("USER_UPDATE", json!({"id":"1","global_name":"Me"}))
+            .unwrap();
+        assert_eq!(s.snapshot().premium_type, Some(2));
+        s.apply_dispatch("USER_UPDATE", json!({"id":"1","premium_type":0}))
+            .unwrap();
+        assert_eq!(s.snapshot().premium_type, Some(0));
+        let fresh = AccountState::default();
+        fresh
+            .apply_ready(json!({"user":{"id":"1","username":"me"}}))
+            .unwrap();
+        assert_eq!(fresh.snapshot().premium_type, None);
+    }
     use serde_json::json;
     #[test]
     fn a_relationship_reports_whether_the_user_is_ignored() {

@@ -25,7 +25,8 @@ import Testing
     }
 
     @Test func overrideUnlocksEverythingForAPlugin() {
-        defer { ScreenShareQualityPolicy.isUnlockedOverride = { false } }
+        let original = ScreenShareQualityPolicy.isUnlockedOverride
+        defer { ScreenShareQualityPolicy.isUnlockedOverride = original }
         ScreenShareQualityPolicy.isUnlockedOverride = { true }
         #expect(allowed() == ScreenShareQuality.all)
     }

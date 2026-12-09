@@ -38,6 +38,8 @@ struct PaneCordApp: App {
         }
         _session = State(initialValue: session)
         _mockModel = State(initialValue: mock)
+        // Installed plugins load at launch; the built-ins are registered on first use.
+        PluginHost.shared.reload()
     }
     var body: some Scene {
         let menuShortcuts = shortcuts.menuShortcuts

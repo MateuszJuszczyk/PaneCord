@@ -83,6 +83,9 @@ public protocol DiscordClientService: Sendable {
     /// overwrites applied. `unknown` means the projection is incomplete, so it must not be
     /// read as granted.
     func channelPermission(channel: Snowflake, flag: PermissionFlag) async -> ChannelVisibilityState
+    /// The account's Nitro tier (`premium_type`: 0 none, 1 Classic, 2 Nitro, 3 Basic), or
+    /// nil before the gateway reports it.
+    func accountPremiumType() async -> Int?
     /// Channels where the current user may delete other members' messages.
     func manageableChannels(guild: Snowflake) async -> Set<Snowflake>
     func projectedChannels(guild: Snowflake) async -> ChannelNavigationListing?
@@ -616,6 +619,7 @@ public extension DiscordClientService {
     func channelVisibilities(guild: Snowflake) async -> [Snowflake: ChannelVisibilityState] { [:] }
     /// A service that cannot answer reports `unknown`, never `allowed`.
     func channelPermission(channel: Snowflake, flag: PermissionFlag) async -> ChannelVisibilityState { .unknown }
+    func accountPremiumType() async -> Int? { nil }
     func manageableChannels(guild: Snowflake) async -> Set<Snowflake> { [] }
     func visibleChannels(_ channels: [Channel], policy: [Snowflake: ChannelVisibilityState]) -> [Channel] {
         channels.filter { policy[$0.id] != .denied }
