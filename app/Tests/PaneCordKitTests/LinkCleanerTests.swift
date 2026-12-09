@@ -36,6 +36,19 @@ struct LinkCleanerTests {
         }
     }
 
+    @Test @MainActor func editsAreLinkCleanedThroughTheEditPipeline() async throws {
+        // The composer edit path goes through applyPluginEditHooks; it must clean exactly
+        // like a send (before any plugin hook), and honour the preference.
+        let suiteName = "link-cleaner-edit-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let model = AppModel(service: MockDiscordClient(), persistsAppearance: false, persistsDrafts: false)
+        let dirty = "see https://example.com/a?utm_source=x&id=7"
+        #expect(await model.applyPluginEditHooks(dirty, channel: 1, defaults: defaults) == "see https://example.com/a?id=7")
+        defaults.set(false, forKey: LinkCleaner.defaultsKey)
+        #expect(await model.applyPluginEditHooks(dirty, channel: 1, defaults: defaults) == dirty)
+    }
+
     @Test func preferenceDefaultsOnAndCanBeSwitchedOff() throws {
         let suite = "link-cleaner-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))

@@ -1112,7 +1112,7 @@ struct Composer: View {
             let generation = editState.generation
             editState.saving = true
             Task {
-                // Plugin hook: a plugin may rewrite the edit or cancel it.
+                // Link cleaning, then plugin hook: a plugin may rewrite the edit or cancel it.
                 guard let text = await model.applyPluginEditHooks(text, channel: channelID) else {
                     if editState.generation == generation { editState.saving = false }
                     return

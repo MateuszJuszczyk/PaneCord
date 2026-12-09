@@ -33,10 +33,13 @@ extension AppModel {
     }
 
     /// Runs the enabled plugins' edit hooks. Nil means the edit was cancelled.
-    func applyPluginEditHooks(_ content: String, channel: Snowflake) async -> String? {
+    /// Link cleaning runs first, exactly as on the send path (`outgoingText` cleans before
+    /// the send hooks): an edit must not reintroduce tracking parameters a send strips.
+    func applyPluginEditHooks(_ content: String, channel: Snowflake, defaults: UserDefaults = .standard) async -> String? {
+        let cleaned = LinkCleaner.cleanIfEnabled(content, defaults: defaults)
         let host = PluginHost.shared
-        guard host.hasActivePlugins else { return content }
-        return await host.prepareEdit(content, context: await pluginChannelContext(for: channel))
+        guard host.hasActivePlugins else { return cleaned }
+        return await host.prepareEdit(cleaned, context: await pluginChannelContext(for: channel))
     }
 }
 
