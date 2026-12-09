@@ -446,9 +446,14 @@ struct ChatView: View {
         }
         var display = MessageDisplayPreferences(model.userSettings)
         display.pluginRevision = PluginHost.shared.displayRevision
-        return RowContext(density: model.appearance.density, accent: model.appearance.accent, meID: model.currentUser?.id, roleColors: colors, displayNames: names,
-                          display: display, developerMode: model.developerMode, scope: model.scope,
-                          type: Typography.shared.style, textColors: ThemeTextColors(themePalette))
+        var context = RowContext(density: model.appearance.density, accent: model.appearance.accent, meID: model.currentUser?.id, roleColors: colors, displayNames: names,
+                                 display: display, developerMode: model.developerMode, scope: model.scope,
+                                 type: Typography.shared.style, textColors: ThemeTextColors(themePalette))
+        // JS display transforms land off-main after a row was drawn; reading the landed
+        // set here makes the list reload (and re-measure) just those rows.
+        context.pluginDisplayLandings = PluginHost.shared.landedDisplayMessageIDs
+        _ = PluginHost.shared.displayLandingRevision
+        return context
     }
 }
 

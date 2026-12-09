@@ -246,6 +246,10 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         let contextChanged = rowContext.map { !$0.sharesRows(with: newContext) } ?? true
         let layoutChanged = rowContext?.layoutKey != newContext.layoutKey
         let people = rowContext.map { newContext.peopleChanged(from: $0) } ?? []
+        let landings = rowContext.map { newContext.pluginLandingsChanged(from: $0) } ?? []
+        // Handled below (or by the full reloads on a channel/layout change), so drop them
+        // from the host now: each landing reloads its row once.
+        PluginHost.shared.consumeLandedDisplayMessages(newContext.pluginDisplayLandings)
         // Before the spoiler table is pruned to the next channel, so revealed rows are known.
         if let channelID, channelID != newChannel { saveHeights(channel: channelID) }
         rowContext = newContext
@@ -309,11 +313,12 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
                 refreshFocusRing()
                 applyInsets()
                 if atBottom { scrollToBottom(animated: false) } else { restore(anchor) }
-            } else if dividerChanged || !people.isEmpty {
+            } else if dividerChanged || !people.isEmpty || !landings.isEmpty {
                 let atBottom = pinnedToBottom
                 let anchor = captureAnchor()
                 if dividerChanged { setDivider(divider) }
                 reloadRows(for: people)
+                reloadRows(forMessageIDs: landings)
                 applyInsets()
                 if atBottom { scrollToBottom(animated: false) } else { restore(anchor) }
             }
@@ -406,7 +411,10 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
             reloadTable()
         }
         if dividerChanged { setDivider(divider) }
-        if !contextChanged { reloadRows(for: people) }
+        if !contextChanged {
+            reloadRows(for: people)
+            reloadRows(forMessageIDs: landings)
+        }
         syncSelection()
         refreshFocusRing()
         applyInsets()
@@ -471,6 +479,20 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         let rows = IndexSet(items.indices.filter { index in
             guard case .message(let message, _) = items[index] else { return false }
             return people.contains(message.author.id) || message.reply.map { people.contains($0.author.id) } == true
+        })
+        guard !rows.isEmpty else { return }
+        for row in rows { heights.removeValue(forKey: items[row].id) }
+        tableView.reloadData(forRowIndexes: rows, columnIndexes: IndexSet(integer: 0))
+        tableView.noteHeightOfRows(withIndexesChanged: rows)
+    }
+
+    /// Reloads and re-measures only the rows whose plugin display transform just landed.
+    /// Heights for every other row stay cached, the landed row's does not.
+    private func reloadRows(forMessageIDs ids: Set<Snowflake>) {
+        guard !ids.isEmpty else { return }
+        let rows = IndexSet(items.indices.filter { index in
+            guard case .message(let message, _) = items[index] else { return false }
+            return ids.contains(message.id)
         })
         guard !rows.isEmpty else { return }
         for row in rows { heights.removeValue(forKey: items[row].id) }

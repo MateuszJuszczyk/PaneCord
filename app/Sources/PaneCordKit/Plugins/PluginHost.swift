@@ -45,6 +45,12 @@ public final class PluginHost {
     public private(set) var enabledIDs: Set<String> = []
     /// Bumped when anything that changes how messages are drawn changes, so rows re-measure.
     public private(set) var displayRevision = 0
+    /// Messages whose display transform landed after the row was already drawn (a JS
+    /// `renderContent` result computed off-main). The list view reloads just those rows;
+    /// see `consumeLandedDisplayMessages(_:)`.
+    public private(set) var landedDisplayMessageIDs: Set<Snowflake> = []
+    /// Bumped as each transform lands, so anything reading the landed set re-evaluates.
+    public private(set) var displayLandingRevision = 0
     /// Bumped on every settings write, so the settings form re-reads its values.
     public private(set) var settingsRevision = 0
 
@@ -349,7 +355,23 @@ public final class PluginHost {
 
     private func invalidateDisplay() {
         displayCache = DisplayCache()
+        landedDisplayMessageIDs = []
         displayRevision += 1
+    }
+
+    /// A JS plugin's off-main transform for this message finished. Drops the row's cached
+    /// (untransformed) entry so the next draw applies it, and records the landing so the
+    /// list view reloads that one row and re-measures its height.
+    func displayTransformLanded(messageID: Snowflake) {
+        displayCache.remove(messageID: messageID)
+        landedDisplayMessageIDs.insert(messageID)
+        displayLandingRevision += 1
+    }
+
+    /// Drops landings the list view has just handled, so each is reloaded once.
+    func consumeLandedDisplayMessages(_ ids: Set<Snowflake>) {
+        guard !ids.isEmpty else { return }
+        landedDisplayMessageIDs.subtract(ids)
     }
 
     /// Whether any enabled plugin lets the picker offer this emoji although the account
@@ -404,6 +426,11 @@ private struct DisplayCache {
     mutating func store(_ key: DisplayKey, _ value: Message?) {
         if current.count >= limit { previous = current; current = [:] }
         current[key] = .some(value)
+    }
+
+    mutating func remove(messageID: Snowflake) {
+        current = current.filter { $0.key.id != messageID }
+        previous = previous.filter { $0.key.id != messageID }
     }
 }
 

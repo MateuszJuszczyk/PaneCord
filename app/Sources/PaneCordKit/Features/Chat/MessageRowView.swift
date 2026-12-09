@@ -22,6 +22,10 @@ struct RowContext: Equatable {
     var type = TypographyStyle()
     /// A custom theme's text colours; nil keeps the system label colours.
     var textColors: ThemeTextColors?
+    /// Messages a JS plugin finished transforming since they were drawn. Like the
+    /// per-person tables below, this reloads only those rows — it is not part of
+    /// `sharesRows` or the layout key.
+    var pluginDisplayLandings: Set<Snowflake> = []
 
     /// Only these fields change row height.
     var layoutKey: RowLayoutKey { RowLayoutKey(density: density, display: display, type: type) }
@@ -51,6 +55,11 @@ struct RowContext: Equatable {
             for id in old.roleColors.keys where roleColors[id] == nil { changed.insert(id) }
         }
         return changed
+    }
+
+    /// Messages whose plugin display transform landed since `old` was built.
+    func pluginLandingsChanged(from old: RowContext) -> Set<Snowflake> {
+        pluginDisplayLandings.subtracting(old.pluginDisplayLandings)
     }
 }
 

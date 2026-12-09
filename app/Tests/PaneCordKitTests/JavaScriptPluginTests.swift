@@ -123,12 +123,41 @@ import Testing
         #expect(await host.prepareSend(OutgoingMessage(content: "hi"), context: context)?.content == "hi!")
     }
 
-    @Test func renderHookRewritesOnlyTheDrawnCopy() {
+    @Test func renderHookRewritesOnlyTheDrawnCopy() async throws {
         let host = install("module.exports.renderContent = function (content) { return content.replace('cat', '🐈'); };")
         let message = Message(id: 1, channelID: 10, author: User(id: 3, username: "u", displayName: "u", avatarHue: 0),
                               content: "a cat", timestamp: Date())
+        // The transform runs off-main: the first draw shows the stored content.
+        #expect(host.displayMessage(message).content == "a cat")
+        for _ in 0..<100 where host.displayMessage(message).content == "a cat" {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         #expect(host.displayMessage(message).content == "a 🐈")
         #expect(message.content == "a cat")
+        // The landing is recorded so the list view reloads and re-measures this row.
+        #expect(host.landedDisplayMessageIDs.contains(message.id))
+    }
+
+    @Test func slowRenderHookDoesNotBlockTheCaller() async throws {
+        // ~70 ms of work per call — under the 100 ms display limit, far over a frame.
+        let host = install("""
+        module.exports.renderContent = function (content) {
+            var end = Date.now() + 70;
+            while (Date.now() < end) {}
+            return content.replace('cat', '🐈');
+        };
+        """)
+        let message = Message(id: 7, channelID: 10, author: User(id: 3, username: "u", displayName: "u", avatarHue: 0),
+                              content: "a cat", timestamp: Date())
+        let started = Date()
+        let firstDraw = host.displayMessage(message)
+        let elapsed = Date().timeIntervalSince(started)
+        #expect(firstDraw.content == "a cat")
+        #expect(elapsed < 0.045, "displayMessage must not wait for the JS transform (took \(elapsed)s)")
+        for _ in 0..<200 where host.displayMessage(message).content == "a cat" {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(host.displayMessage(message).content == "a 🐈")
     }
 
     @Test func brokenFoldersAreListedWithAnError() {

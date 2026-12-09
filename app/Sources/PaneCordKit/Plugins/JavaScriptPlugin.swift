@@ -141,10 +141,17 @@ final class JavaScriptPlugin: PaneCordPlugin {
     }
 
     func start(runtime: PluginRuntime) {
+        clearDisplayCache()
         guard ensureEngine() else { return }
         pushSettings()
     }
-    func settingsDidChange() { pushSettings() }
+
+    func stop() { clearDisplayCache() }
+
+    func settingsDidChange() {
+        clearDisplayCache()
+        pushSettings()
+    }
 
     /// Creates the engine (evaluating `main.js`) on first use. A script that fails to load
     /// is reported fatally, which switches the plugin off with the reason shown.
@@ -207,23 +214,65 @@ final class JavaScriptPlugin: PaneCordPlugin {
         return apply(reply, to: &content)
     }
 
+    /// What a `renderContent` result depends on: the message, its channel and its text.
+    /// An edit changes the text, so it lands here as a new key.
+    private struct DisplayTransformKey: Hashable {
+        var id: Snowflake
+        var channelID: Snowflake
+        var content: String
+    }
+
+    /// Finished transforms by key; outer nil is not cached yet, inner nil is "unchanged".
+    /// Cleared whenever the plugin (re)starts or a setting changes, as the host cache is.
+    private var displayCache: [DisplayTransformKey: String?] = [:]
+    private var displayInFlight: Set<DisplayTransformKey> = []
+    private static let displayCacheLimit = 1_000
+
+    private func clearDisplayCache() {
+        displayCache = [:]
+        displayInFlight = []
+    }
+
+    /// Runs off the main actor, never on it. This is called from row drawing (including
+    /// the height sizer), so blocking here would stall scrolling on every uncached
+    /// message. A cache miss draws the stored content now, computes the transform on the
+    /// engine queue, and the host invalidates just that row when the result lands.
     func transformForDisplay(_ message: inout Message, known: PluginKnownMedia) -> Bool {
-        guard let engine, engine.hooks.contains("renderContent"), !message.content.isEmpty,
+        guard let engine, engine.hooks.contains("renderContent"), !message.content.isEmpty else { return false }
+        let key = DisplayTransformKey(id: message.id, channelID: message.channelID, content: message.content)
+        if let cached = displayCache[key] {
+            guard let text = cached, text != message.content else { return false }
+            message.content = text
+            message.hideContent = false
+            return true
+        }
+        guard !displayInFlight.contains(key),
               let arguments = JavaScriptEngine.encode([message.content, ["channelId": String(message.channelID)]]) else { return false }
-        let result = engine.invokeBlocking("renderContent", argumentsJSON: arguments, timeLimit: Self.displayTimeLimit)
+        displayInFlight.insert(key)
+        Task { @MainActor [weak self] in
+            let result = await Task.detached(priority: .userInitiated) {
+                engine.invokeBlocking("renderContent", argumentsJSON: arguments, timeLimit: Self.displayTimeLimit)
+            }.value
+            self?.landDisplayTransform(key: key, result: result)
+        }
+        return false
+    }
+
+    private func landDisplayTransform(key: DisplayTransformKey, result: Result<String?, JavaScriptPluginError>) {
+        displayInFlight.remove(key)
+        if displayCache.count >= Self.displayCacheLimit { displayCache.removeAll(keepingCapacity: true) }
         switch result {
         case .success(let json):
             report(success: true)
-            guard let json, let text = try? JSONDecoder().decode(String.self, from: Data(json.utf8)),
-                  text != message.content else { return false }
-            message.content = String(text.prefix(4_000))
-            message.hideContent = false
-            return true
+            let text = json.flatMap { try? JSONDecoder().decode(String.self, from: Data($0.utf8)) }
+                .map { String($0.prefix(4_000)) }
+            displayCache[key] = .some(text)
+            if let text, text != key.content {
+                host?.displayTransformLanded(messageID: key.id)
+            }
         case .failure(let error):
-            // Drawing must not change observed state; report after this pass.
-            let id = manifest.id
-            Task { @MainActor [weak host] in host?.reportFailure(pluginID: id, message: error.localizedDescription, fatal: error == .timedOut) }
-            return false
+            displayCache[key] = .some(nil)
+            host?.reportFailure(pluginID: manifest.id, message: error.localizedDescription, fatal: error == .timedOut)
         }
     }
 
