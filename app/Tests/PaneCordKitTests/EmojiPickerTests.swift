@@ -58,7 +58,10 @@ private actor Gate {
     }
 
     private func waitUntil(_ condition: @MainActor () -> Bool) async throws {
-        let deadline = Date().addingTimeInterval(2)
+        // Generous deadline: the load task runs on the main actor, which parallel suites and
+        // other CI workers can starve for seconds. The callers still assert the end state,
+        // so a longer wait only removes load-dependent false failures.
+        let deadline = Date().addingTimeInterval(15)
         while !condition() && Date() < deadline { try await Task.sleep(for: .milliseconds(5)) }
     }
 

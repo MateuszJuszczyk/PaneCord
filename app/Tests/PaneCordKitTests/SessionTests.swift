@@ -117,11 +117,14 @@ private final class AccountConnection: WsConnection, @unchecked Sendable {
     })
     session.mediaPipeline = MediaPipeline(diskCache: false)
     session.restore()
-    var deadline = Date().addingTimeInterval(5)
+    // Generous deadlines: restore and the revoke round-trip run through the core and the
+    // main actor, both of which parallel CI load can delay by seconds. The expects below
+    // still assert the end states.
+    var deadline = Date().addingTimeInterval(30)
     while session.model == nil && session.error == nil && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
     #expect(session.model != nil)
     connection.revoke()
-    deadline = Date().addingTimeInterval(5)
+    deadline = Date().addingTimeInterval(30)
     while session.model != nil && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
     #expect(session.model == nil)
     #expect(session.error != nil)

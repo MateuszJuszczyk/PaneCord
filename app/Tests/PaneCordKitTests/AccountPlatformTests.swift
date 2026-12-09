@@ -263,7 +263,9 @@ private final class AccountKeychain: SessionKeychainBackend, @unchecked Sendable
     let center = ToastCenter(lifetime: { _ in .milliseconds(30) })
     center.show("brief", kind: .success)
     #expect(center.visible.count == 1)
-    let deadline = Date().addingTimeInterval(2)
+    // The expiry timer is a main-actor task; under machine load it can be starved well past
+    // its 30 ms lifetime, so poll for the actual dismissal with a generous deadline.
+    let deadline = Date().addingTimeInterval(15)
     while !center.visible.isEmpty && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
     #expect(center.visible.isEmpty)
 }
