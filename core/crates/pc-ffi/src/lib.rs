@@ -5558,6 +5558,15 @@ impl PaneClient {
     pub fn version(&self) -> String {
         env!("CARGO_PKG_VERSION").to_owned()
     }
+    /// Deletes the cached history on disk. The running session is unaffected.
+    pub fn clear_message_cache(&self) -> Result<(), CoreError> {
+        let Some(cache) = &self.cache else {
+            return Ok(());
+        };
+        cache.clear_content().map_err(|_| CoreError::InvalidState {
+            message: "Message cache could not be cleared".into(),
+        })
+    }
     /// True when this client restored account/navigation data from the cache.
     /// Also false once `start` discarded a cache that belonged to another account, and when
     /// the cached account projection has no current user.

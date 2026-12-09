@@ -42,6 +42,8 @@ public final class AppSession {
     public private(set) var isBusy = false
     public private(set) var sessionWarning: String?
     public private(set) var connectionStatus: String?
+    /// The gateway's last reported state, in English, for diagnostics.
+    @ObservationIgnored public private(set) var gatewayState = "idle"
     /// Which sign-in surface is showing. The QR code is the default because it needs no
     /// password to cross this process.
     public private(set) var signInMethod: SignInMethod = .qr
@@ -459,6 +461,7 @@ public final class AppSession {
         rotatedToken = nil
         CaptchaCenter.shared.cancelAll()
         DownloadCenter.shared.cancelAll()
+        gatewayState = "idle"
         webLoginPresented = false
         signInProblem = nil
         mediaPipeline.endAccount()
@@ -594,6 +597,7 @@ public final class AppSession {
         for change in batch.changes {
             switch change {
             case .connection(let state):
+                gatewayState = "\(state)"
                 // Connection changes can coalesce to just "connected" after a resume.
                 model.gifFavorites.reset(account: model.currentUser?.id)
                 switch state {

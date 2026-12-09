@@ -2359,3 +2359,16 @@
 "downloads.missing" = "Nie ma już pliku %@.";
 "downloads.saveAttachment" = "Zapisz załącznik";
 "downloads.saveAs" = "Zapisz jako…";
+
+/* Storage and diagnostics */
+"storage.section" = "Pamięć";
+"storage.media" = "Pamięć podręczna multimediów";
+"storage.messages" = "Pamięć podręczna wiadomości";
+"storage.limit" = "Limit pamięci multimediów";
+"storage.clear" = "Wyczyść pamięć podręczną";
+"storage.detail" = "Multimedia są przechowywane na czas bieżącej sesji. Wyczyszczenie nie wylogowuje.";
+"storage.clearFailed" = "Nie udało się wyczyścić pamięci wiadomości.";
+"diagnostics.section" = "Diagnostyka";
+"diagnostics.copy" = "Kopiuj dane diagnostyczne";
+"diagnostics.copied" = "Skopiowano";
+"diagnostics.detail" = "Wersja, macOS i stan połączenia do zgłoszenia błędu. Bez tokenów i danych konta.";

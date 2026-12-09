@@ -1,10 +1,15 @@
+import AppKit
+import PaneCordCore
 import SwiftUI
 
-/// Settings that most people never need: how PaneCord reaches the network.
+/// Settings that most people never need: the network, what is kept on disk, and the facts
+/// a bug report asks for.
 struct AdvancedPane: View {
     var body: some View {
         Form {
             ProxySection()
+            StorageSection()
+            DiagnosticsSection()
         }
         .formStyle(.grouped)
     }
@@ -66,5 +71,111 @@ private struct ProxySection: View {
         } catch {
             failure = LocalizedString.string("proxy.saveFailed")
         }
+    }
+}
+
+/// What the caches occupy, how large media may grow, and a way to empty them.
+private struct StorageSection: View {
+    @Environment(AppModel.self) private var model: AppModel?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage(MediaCacheLimit.key) private var limit = MediaCacheLimit.standard.rawValue
+    @State private var usage: StorageUsage?
+    @State private var isClearing = false
+    @State private var failed = false
+
+    var body: some View {
+        Section(LocalizedString.string("storage.section")) {
+            size(LocalizedString.string("storage.media"), usage?.media)
+            size(LocalizedString.string("storage.messages"), usage?.messages)
+            Picker(LocalizedString.string("storage.limit"), selection: $limit) {
+                ForEach(MediaCacheLimit.allCases) { Text(Self.format(Int64($0.bytes))).tag($0.rawValue) }
+            }
+            .onChange(of: limit) {
+                MediaPipeline.shared.trimCache()
+                Task { await measure() }
+            }
+            LabeledContent {
+                Button(LocalizedString.string("storage.clear")) { Task { await clear() } }
+                    .disabled(isClearing)
+            } label: {
+                Text(LocalizedString.string("storage.detail"))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if failed {
+                Label(LocalizedString.string("storage.clearFailed"), systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(.red)
+            }
+        }
+        .task { await measure() }
+    }
+
+    private func size(_ title: String, _ bytes: Int64?) -> some View {
+        LabeledContent(title) {
+            Text(bytes.map(Self.format) ?? "—")
+                .monospacedDigit()
+                .contentTransition(.numericText())
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: bytes)
+        }
+    }
+
+    private static func format(_ bytes: Int64) -> String {
+        bytes.formatted(.byteCount(style: .file))
+    }
+
+    private func measure() async {
+        guard let root = StorageUsage.cacheRoot else { return }
+        usage = await Task.detached(priority: .utility) { StorageUsage.measure(in: root) }.value
+    }
+
+    private func clear() async {
+        isClearing = true
+        failed = false
+        defer { isClearing = false }
+        await MediaPipeline.shared.clearCache()
+        URLCache.shared.removeAllCachedResponses()
+        if let root = StorageUsage.cacheRoot {
+            for path in ["app.panecord.PaneCord/Media", "PaneCord/Sounds"] {
+                try? FileManager.default.removeItem(at: root.appending(path: path))
+            }
+        }
+        do { try await (model?.service as? any LocalCacheService)?.clearMessageCache() }
+        catch { failed = true }
+        await measure()
+    }
+}
+
+private struct DiagnosticsSection: View {
+    @Environment(\.accountSession) private var session
+    @State private var copied = false
+
+    var body: some View {
+        Section(LocalizedString.string("diagnostics.section")) {
+            LabeledContent {
+                Button(LocalizedString.string(copied ? "diagnostics.copied" : "diagnostics.copy")) { Task { await copy() } }
+            } label: {
+                Text(LocalizedString.string("diagnostics.detail"))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func copy() async {
+        let usage: StorageUsage? = if let root = StorageUsage.cacheRoot {
+            await Task.detached(priority: .utility) { StorageUsage.measure(in: root) }.value
+        } else {
+            nil
+        }
+        let report = Diagnostics(
+            build: BuildInfo(bundle: .main).displayString,
+            client: ClientIdentity(clientIdentity()).machineString,
+            system: Diagnostics.systemDescription,
+            language: LocalizationStore.shared.language ?? Locale.current.identifier,
+            signedIn: session?.model != nil,
+            gateway: session?.gatewayState ?? "demo",
+            proxy: ProxySettingsStore.system.load().mode,
+            usage: usage
+        ).report
+        NSPasteboard.general.clearContents()
+        copied = NSPasteboard.general.setString(report, forType: .string)
     }
 }

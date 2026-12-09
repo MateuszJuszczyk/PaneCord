@@ -2362,3 +2362,16 @@
 "downloads.missing" = "%@ is no longer there.";
 "downloads.saveAttachment" = "Save Attachment";
 "downloads.saveAs" = "Save As…";
+
+/* Storage and diagnostics */
+"storage.section" = "Storage";
+"storage.media" = "Media cache";
+"storage.messages" = "Message cache";
+"storage.limit" = "Media cache limit";
+"storage.clear" = "Clear Cache";
+"storage.detail" = "Media is cached for the current session. Clearing it signs nothing out.";
+"storage.clearFailed" = "Couldn't clear the message cache.";
+"diagnostics.section" = "Diagnostics";
+"diagnostics.copy" = "Copy Diagnostics";
+"diagnostics.copied" = "Copied";
+"diagnostics.detail" = "Version, macOS and connection state for a bug report. No tokens or account details.";

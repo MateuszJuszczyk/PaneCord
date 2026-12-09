@@ -2362,3 +2362,16 @@
 "downloads.missing" = "%@ ist nicht mehr vorhanden.";
 "downloads.saveAttachment" = "Anhang sichern";
 "downloads.saveAs" = "Sichern unter…";
+
+/* Storage and diagnostics */
+"storage.section" = "Speicher";
+"storage.media" = "Medien-Cache";
+"storage.messages" = "Nachrichten-Cache";
+"storage.limit" = "Maximale Größe des Medien-Caches";
+"storage.clear" = "Cache leeren";
+"storage.detail" = "Medien werden für die aktuelle Sitzung zwischengespeichert. Beim Leeren bleibst du angemeldet.";
+"storage.clearFailed" = "Der Nachrichten-Cache konnte nicht geleert werden.";
+"diagnostics.section" = "Diagnose";
+"diagnostics.copy" = "Diagnose kopieren";
+"diagnostics.copied" = "Kopiert";
+"diagnostics.detail" = "Version, macOS und Verbindungsstatus für einen Fehlerbericht. Keine Token oder Kontodaten.";
