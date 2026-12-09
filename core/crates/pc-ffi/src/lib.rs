@@ -2080,6 +2080,23 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// Marks a channel unread from the message after `cursor` (manual acknowledge).
+    pub async fn mark_unread(
+        &self,
+        channel: u64,
+        cursor: u64,
+        mention_count: u32,
+    ) -> Result<(), CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.mark_unread(channel, cursor, mention_count)
+                .await
+                .map_err(|e| rest_error(e, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     pub async fn acknowledge_message(&self, channel: u64, message: u64) -> Result<(), CoreError> {
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
@@ -5367,6 +5384,36 @@ impl PaneClient {
         let changes = self.hub.clone();
         rt().spawn(async move {
             rest.set_reaction(channel, message, emoji, add)
+                .await
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Add or remove the account's super (burst) reaction with one emoji.
+    pub async fn set_burst_reaction(
+        &self,
+        channel: u64,
+        message: u64,
+        emoji: String,
+        add: bool,
+    ) -> Result<(), CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.set_burst_reaction(channel, message, emoji, add)
+                .await
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Send a friend request to the account with this username.
+    pub async fn send_friend_request_by_username(&self, username: String) -> Result<(), CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.send_friend_request_by_username(&username)
                 .await
                 .map_err(|error| rest_error(error, &changes))
         })

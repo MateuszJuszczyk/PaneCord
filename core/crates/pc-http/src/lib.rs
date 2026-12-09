@@ -178,6 +178,9 @@ pub const MAX_INVITE_USES: u32 = 100;
 /// Discord's ceiling for one bulk delete; the floor is two, since a single message has its
 /// own route.
 pub const MAX_BULK_DELETE: usize = 100;
+/// Discord usernames are 2 to 32 characters.
+const MAX_USERNAME_CHARS: usize = 32;
+
 /// Discord's ceiling for one bulk acknowledge. Requests are chunked well below it, because
 /// the route is undocumented and a smaller body is the safer bet.
 pub const MAX_BULK_ACK: usize = 1024;
@@ -3288,6 +3291,28 @@ impl HttpClient {
     pub async fn send_friend_request(&self, own_id: u64, user_id: u64) -> Result<(), Error> {
         self.put_relationship(own_id, user_id, b"{}").await
     }
+    /// Send a friend request to the account with this username (new-style, no discriminator).
+    pub async fn send_friend_request_by_username(&self, username: &str) -> Result<(), Error> {
+        let username = username.trim().trim_start_matches('@');
+        if username.is_empty()
+            || username.chars().count() > MAX_USERNAME_CHARS
+            || username
+                .chars()
+                .any(|c| c.is_control() || c.is_whitespace())
+        {
+            return Err(Error::InvalidName);
+        }
+        self.request(
+            "POST",
+            "/users/@me/relationships".into(),
+            Some(
+                serde_json::json!({"username": username, "discriminator": null})
+                    .to_string()
+                    .into_bytes(),
+            ),
+        )
+        .await
+    }
     /// Accept one incoming request. The caller must establish that it is incoming;
     /// the server route also creates a request if none exists.
     pub async fn accept_friend_request(&self, own_id: u64, user_id: u64) -> Result<(), Error> {
@@ -4239,6 +4264,30 @@ impl HttpClient {
             .await?;
         Ok(())
     }
+    /// Mark a channel unread from the message after `cursor`: Discord's manual acknowledge,
+    /// which moves the read marker back to `cursor`. `mention_count` is the number of pings
+    /// past the cursor, which Discord does not work out for a manual acknowledge.
+    pub async fn mark_unread(
+        &self,
+        channel: u64,
+        cursor: u64,
+        mention_count: u32,
+    ) -> Result<(), Error> {
+        validate_id(channel)?;
+        validate_id(cursor)?;
+        let _: serde_json::Value = self
+            .request(
+                "POST",
+                format!("/channels/{channel}/messages/{cursor}/ack"),
+                Some(
+                    serde_json::json!({"manual": true, "mention_count": mention_count})
+                        .to_string()
+                        .into_bytes(),
+                ),
+            )
+            .await?;
+        Ok(())
+    }
     /// Acknowledge several channels in one go, so "mark all as read" reaches Discord instead
     /// of only clearing the local badge.
     ///
@@ -4332,6 +4381,23 @@ impl HttpClient {
         self.request(
             if add { "PUT" } else { "DELETE" },
             format!("/channels/{channel}/messages/{message}/reactions/{encoded}/@me"),
+            None,
+        )
+        .await
+    }
+    /// Set the authenticated user's super (burst) reaction. Discord keeps it apart from the
+    /// normal reaction with the same emoji, so adding and removing both name `type=1`.
+    pub async fn set_burst_reaction(
+        &self,
+        channel: u64,
+        message: u64,
+        emoji: String,
+        add: bool,
+    ) -> Result<(), Error> {
+        let encoded = encode_emoji(&emoji);
+        self.request(
+            if add { "PUT" } else { "DELETE" },
+            format!("/channels/{channel}/messages/{message}/reactions/{encoded}/@me?type=1"),
             None,
         )
         .await
@@ -9366,6 +9432,74 @@ mod tests {
             serde_json::from_slice::<serde_json::Value>(req.body.as_ref().unwrap()).unwrap(),
             json!({"token": null})
         );
+    }
+    #[tokio::test]
+    async fn mark_unread_sends_a_manual_acknowledge_before_the_message() {
+        let (client, fake) = client(vec![response(200, json!({}), &[])]);
+        client.mark_unread(10, 11, 2).await.unwrap();
+        let requests = fake.requests.lock().unwrap();
+        let req = &requests[0].1;
+        assert_eq!(req.method, "POST");
+        assert_eq!(
+            req.url,
+            "https://discord.com/api/v9/channels/10/messages/11/ack"
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(req.body.as_ref().unwrap()).unwrap(),
+            json!({"manual": true, "mention_count": 2})
+        );
+    }
+    #[tokio::test]
+    async fn burst_reactions_name_the_burst_type() {
+        let mut empty = response(204, json!(null), &[]).unwrap();
+        empty.body.clear();
+        let (client, fake) = client(vec![Ok(empty.clone()), Ok(empty)]);
+        client
+            .set_burst_reaction(10, 12, "👍".into(), true)
+            .await
+            .unwrap();
+        client
+            .set_burst_reaction(10, 12, "blob:123".into(), false)
+            .await
+            .unwrap();
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests[0].1.method, "PUT");
+        assert!(
+            requests[0]
+                .1
+                .url
+                .ends_with("/reactions/%F0%9F%91%8D/@me?type=1")
+        );
+        assert_eq!(requests[1].1.method, "DELETE");
+        assert!(
+            requests[1]
+                .1
+                .url
+                .ends_with("/reactions/blob%3A123/@me?type=1")
+        );
+    }
+    #[tokio::test]
+    async fn friend_request_by_username_posts_the_name() {
+        let mut empty = response(204, json!(null), &[]).unwrap();
+        empty.body.clear();
+        let (client, fake) = client(vec![Ok(empty)]);
+        client
+            .send_friend_request_by_username("  @wumpus ")
+            .await
+            .unwrap();
+        {
+            let requests = fake.requests.lock().unwrap();
+            let req = &requests[0].1;
+            assert_eq!(req.method, "POST");
+            assert!(req.url.ends_with("/users/@me/relationships"));
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(req.body.as_ref().unwrap()).unwrap(),
+                json!({"username": "wumpus", "discriminator": null})
+            );
+        }
+        for bad in ["", "   ", "a b", &"x".repeat(33)] {
+            assert!(client.send_friend_request_by_username(bad).await.is_err());
+        }
     }
     #[tokio::test]
     async fn bulk_acknowledge_sends_every_channel_in_one_request() {
