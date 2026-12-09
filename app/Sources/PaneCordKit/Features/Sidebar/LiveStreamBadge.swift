@@ -38,6 +38,7 @@ struct LiveStreamBadge: View {
 /// 16:9 size, so the card does not resize when the image arrives.
 private struct LiveStreamPreviewCard: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let streams: [ChannelLiveStream]
     @State private var url: URL?
     @State private var finished = false
@@ -49,7 +50,7 @@ private struct LiveStreamPreviewCard: View {
             ZStack {
                 Rectangle().fill(.quaternary)
                 if let url {
-                    AsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.2))) { phase in
+                    AsyncImage(url: url, transaction: Transaction(animation: reduceMotion ? nil : .easeOut(duration: 0.2))) { phase in
                         if let image = phase.image {
                             image.resizable().aspectRatio(contentMode: .fill).transition(.opacity)
                         } else if phase.error != nil {

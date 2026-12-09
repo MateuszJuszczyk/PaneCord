@@ -29,7 +29,9 @@ struct SessionsPane: View {
     var body: some View {
         Form {
             Section(LocalizedString.string("sessions.devicesSection")) {
-                if model.activeSessions.isEmpty {
+                if model.activeSessions.isEmpty && model.isLoadingSessions {
+                    ProgressView().controlSize(.small)
+                } else if model.activeSessions.isEmpty {
                     Text(LocalizedString.string("sessions.devicesEmpty"))
                         .font(.caption).foregroundStyle(.secondary)
                 } else {
@@ -39,7 +41,9 @@ struct SessionsPane: View {
                 }
             }
             Section(LocalizedString.string("sessions.appsSection")) {
-                if model.authorizedApplications.isEmpty {
+                if model.authorizedApplications.isEmpty && model.isLoadingSessions {
+                    ProgressView().controlSize(.small)
+                } else if model.authorizedApplications.isEmpty {
                     Text(LocalizedString.string("sessions.appsEmpty"))
                         .font(.caption).foregroundStyle(.secondary)
                 } else {

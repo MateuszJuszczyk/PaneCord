@@ -55,11 +55,14 @@ private struct DownloadRow: View {
                 ZStack(alignment: .leading) {
                     if download.state.isRunning {
                         ProgressView(value: download.fraction).progressViewStyle(.linear)
+                            .transition(.opacity)
                     } else {
                         Text(detail).font(.caption)
                             .foregroundStyle(download.state == .failed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                            .transition(.opacity)
                     }
                 }
+                .paneMotion(value: download.state.isRunning, duration: 0.15)
                 .frame(height: 14)
             }
             Spacer(minLength: 8)
@@ -75,6 +78,7 @@ private struct DownloadRow: View {
             }
         }
         .padding(.vertical, 4)
+        .paneMotion(value: phaseKey, duration: 0.15)
         .contentShape(Rectangle())
         .onTapGesture(count: 2) { if download.state == .finished { center.open(download) } }
         .contextMenu {
@@ -83,6 +87,17 @@ private struct DownloadRow: View {
                 Button(LocalizedString.string("downloads.showInFinder")) { center.reveal(download) }
             }
             Button(LocalizedString.string("downloads.remove")) { center.remove(download.id) }
+        }
+    }
+
+    /// The coarse state, so the trailing action crossfades on state changes only, not on
+    /// every progress tick.
+    private var phaseKey: String {
+        switch download.state {
+        case .running: "running"
+        case .finished: "finished"
+        case .failed: "failed"
+        case .cancelled: "cancelled"
         }
     }
 
@@ -99,6 +114,7 @@ private struct DownloadRow: View {
     private func button(_ symbol: String, _ key: String, action: @escaping () -> Void) -> some View {
         Button(action: action) { Image(systemName: symbol).font(.system(size: 17)) }
             .buttonStyle(.borderless)
+            .transition(.opacity)
             .help(LocalizedString.string(key))
             .accessibilityLabel(LocalizedString.string(key))
     }
@@ -111,6 +127,17 @@ struct DownloadButton: View {
     let filename: String
     let start: () -> Void
     @State private var center = DownloadCenter.shared
+
+    /// The coarse state, so icon swaps crossfade on transitions only, not progress ticks.
+    private var phaseKey: String {
+        switch url.flatMap(center.latest(for:))?.state {
+        case .running: "running"
+        case .finished: "finished"
+        case .failed: "failed"
+        case .cancelled: "cancelled"
+        case nil: "idle"
+        }
+    }
 
     var body: some View {
         let download = url.flatMap(center.latest(for:))
@@ -125,20 +152,24 @@ struct DownloadButton: View {
                 }
                 .help(LocalizedString.string("downloads.cancel"))
                 .accessibilityLabel(LocalizedString.string("downloads.cancel"))
+                .transition(.opacity)
             case .finished:
                 Button { if let download { center.reveal(download) } } label: {
                     Image(systemName: "magnifyingglass.circle").font(.system(size: 18))
                 }
                 .help(LocalizedString.string("downloads.showInFinder"))
                 .accessibilityLabel(LocalizedString.string("downloads.showInFinder"))
+                .transition(.opacity)
             default:
                 Button(action: start) { Image(systemName: "arrow.down.circle").font(.system(size: 18)) }
                     .disabled(url == nil)
                     .help(LocalizedString.string("chat.attachment.download", filename))
                     .accessibilityLabel(LocalizedString.string("chat.attachment.download", filename))
+                    .transition(.opacity)
             }
         }
         .buttonStyle(.borderless)
+        .paneMotion(value: phaseKey, duration: 0.15)
         .frame(width: 24, height: 24)
     }
 }

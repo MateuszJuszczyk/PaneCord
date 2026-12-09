@@ -250,6 +250,7 @@ struct VoiceActivityMeter: View {
     let level: Double?
     let threshold: Double
     let transmitting: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         GeometryReader { proxy in
@@ -266,7 +267,7 @@ struct VoiceActivityMeter: View {
             }
         }
         .frame(height: 8)
-        .animation(.linear(duration: 0.1), value: level)
+        .animation(reduceMotion ? nil : .linear(duration: 0.1), value: level)
         .accessibilityElement()
         .accessibilityLabel(LocalizedString.string("settings.voice.sensitivity.meter"))
         .accessibilityValue(level.map { LocalizedString.string("settings.voice.sensitivity.decibels", Int($0.rounded())) } ?? "")

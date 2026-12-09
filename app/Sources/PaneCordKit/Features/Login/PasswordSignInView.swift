@@ -57,9 +57,12 @@ public struct PasswordSignInView: View {
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 380).fixedSize(horizontal: false, vertical: true)
                 .padding(.bottom, 28)
+                .contentTransition(.opacity)
+                .paneMotion(value: prompt != nil, duration: 0.18)
             if let error {
                 LoginFailureBanner(error: error)
                     .padding(.bottom, problem == nil ? 16 : 8)
+                    .transition(.opacity)
                 if let problem {
                     SignInProblemActions(problem: problem, isBusy: isBusy, canResubmit: form.canSubmit,
                                          onResubmit: submit, onWebLogin: onWebLogin)
@@ -68,14 +71,15 @@ public struct PasswordSignInView: View {
                 }
             }
             if let prompt {
-                codeStep(prompt)
+                codeStep(prompt).transition(.opacity)
             } else {
-                passwordStep
+                passwordStep.transition(.opacity)
             }
             if error == nil {
                 Text(status).font(.headline).multilineTextAlignment(.center)
                     .accessibilityAddTraits(.updatesFrequently)
                     .padding(.top, 20)
+                    .transition(.opacity)
             }
             Button(LocalizedString.string("signIn.useQr"), action: onUseQr)
                 .buttonStyle(.link)
@@ -90,6 +94,8 @@ public struct PasswordSignInView: View {
         }
         .padding(48).frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: .windowBackgroundColor))
+        .paneMotion(value: prompt != nil, duration: 0.2)
+        .paneMotion(value: error != nil, duration: 0.2)
         .frame(minWidth: 580, minHeight: 680)
         .onAppear { focus = prompt == nil ? .login : .code }
         .onChange(of: prompt) { focus = prompt == nil ? .login : .code }
@@ -146,6 +152,8 @@ public struct PasswordSignInView: View {
                 if smsRequested {
                     Text(LocalizedString.string("signIn.smsSent"))
                         .font(.footnote).foregroundStyle(.secondary)
+                        .transition(.opacity)
+                        .paneMotion(value: smsRequested, duration: 0.15)
                 }
             }
         }

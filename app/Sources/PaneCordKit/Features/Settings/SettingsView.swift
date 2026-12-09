@@ -264,6 +264,7 @@ private struct AppearancePane: View {
                         .labelsHidden()
                         .frame(maxWidth: 220)
                     }
+                    .transition(.opacity)
                 }
                 Text(LocalizedString.string("settings.appearance.contrastNote"))
                     .font(.caption).foregroundStyle(.secondary)
@@ -288,6 +289,7 @@ private struct AppearancePane: View {
             }
         }
         .formStyle(.grouped)
+        .paneMotion(value: model.appearance.background == .system, duration: 0.18)
         .sheet(isPresented: $showingThemes) {
             CommunityThemeGallery()
         }
