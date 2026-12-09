@@ -2311,3 +2311,8 @@
 "composer.silent.menu" = "Wyślij po cichu";
 "composer.silent.notice" = "Po cichu: ta wiadomość nie wyśle powiadomienia";
 "composer.silent.remove" = "Usuń";
+
+/* clean outgoing links */
+"settings.privacy.linksSection" = "Wysyłane linki";
+"settings.privacy.cleanLinks" = "Usuwaj śledzenie z wysyłanych linków";
+"settings.privacy.cleanLinksNote" = "Usuwa parametry takie jak utm_*, fbclid i identyfikatory udostępniania z linków w nowych wiadomościach. Reszta linku zostaje bez zmian.";

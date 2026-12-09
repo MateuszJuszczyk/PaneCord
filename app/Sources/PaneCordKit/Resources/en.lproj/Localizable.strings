@@ -2314,3 +2314,8 @@
 "composer.silent.menu" = "Send Silently";
 "composer.silent.notice" = "Silent: this message sends no notification";
 "composer.silent.remove" = "Remove";
+
+/* clean outgoing links */
+"settings.privacy.linksSection" = "Links You Send";
+"settings.privacy.cleanLinks" = "Remove tracking from links I send";
+"settings.privacy.cleanLinksNote" = "Strips parameters such as utm_*, fbclid and share ids from links in new messages. Everything else in the link stays as it is.";

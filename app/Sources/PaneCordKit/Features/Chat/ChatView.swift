@@ -1090,13 +1090,14 @@ struct Composer: View {
     /// sees final message text. Plugins that rewrite outgoing text hook in at this function.
     private func outgoingText(for typed: String) -> String? {
         localCommandError = nil
-        guard editState.message == nil, let invocation = LocalSlashCommand.parse(typed) else { return typed }
+        guard editState.message == nil else { return typed }
+        guard let invocation = LocalSlashCommand.parse(typed) else { return LinkCleaner.cleanIfEnabled(typed) }
         switch LocalSlashCommand.action(for: invocation) {
         case .failure(let failure):
             localCommandError = failure.message
             return nil
         case .success(.send(let expanded)):
-            return expanded
+            return LinkCleaner.cleanIfEnabled(expanded)
         case .success(let action):
             runLocalSlash(action, typed: typed)
             return nil

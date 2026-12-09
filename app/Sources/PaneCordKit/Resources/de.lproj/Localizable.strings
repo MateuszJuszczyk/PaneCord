@@ -2314,3 +2314,8 @@
 "composer.silent.menu" = "Stumm senden";
 "composer.silent.notice" = "Stumm: Diese Nachricht löst keine Benachrichtigung aus";
 "composer.silent.remove" = "Entfernen";
+
+/* clean outgoing links */
+"settings.privacy.linksSection" = "Gesendete Links";
+"settings.privacy.cleanLinks" = "Tracking aus gesendeten Links entfernen";
+"settings.privacy.cleanLinksNote" = "Entfernt Parameter wie utm_*, fbclid und Teilen-IDs aus Links in neuen Nachrichten. Der Rest des Links bleibt unverändert.";
