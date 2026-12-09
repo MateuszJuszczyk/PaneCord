@@ -1,0 +1,30 @@
+/// The toolbar popovers a keyboard shortcut can open.
+public enum ToolbarPopover: Sendable {
+    case mentionInbox, pinnedMessages, threads
+}
+
+/// Voice controls for menu commands and recorded shortcuts.
+extension AppModel {
+    public var isInVoice: Bool { voice.isActive }
+
+    public func toggleMute() {
+        voice.setControls(muted: !voice.muted, deafened: voice.deafened)
+    }
+
+    public func toggleDeafen() {
+        voice.setControls(muted: voice.muted, deafened: !voice.deafened)
+    }
+
+    public func disconnectVoice() {
+        voice.stop()
+    }
+
+    /// Whether the open channel has pins, and threads of its own, to show.
+    public var canShowPins: Bool { selectedChannelID != nil && selectedChannel?.kind != .forum }
+
+    public var canShowThreads: Bool {
+        guard let channel = selectedChannel else { return false }
+        guard let parent = channel.parentID else { return true }
+        return !(channelsByGuild[channel.guildID] ?? []).contains { $0.id == parent && $0.kind != .category }
+    }
+}

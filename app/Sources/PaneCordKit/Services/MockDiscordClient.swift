@@ -115,6 +115,15 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     /// payload Discord sends instead of the legacy settings event.
     private var privacyFilterRequests: Bool?
     private var privacyUnfilteredGuilds: [Snowflake] = []
+    // Profile extras (MockDiscordClient+Profiles.swift).
+    public var friendNicknames: [Snowflake: String] = [:]
+    public var serverProfiles: [Snowflake: ServerProfile] = [:]
+    public var serverProfilePatches: [ServerProfilePatch] = []
+    public var gamesCatalog: [Snowflake: GameInfo] = [:]
+    public var gameRequests: [[Snowflake]] = []
+    public var customActivities: [CustomActivity?] = []
+    public var failCustomActivity = false
+    public var profileOverrides: [Snowflake: UserProfile] = [:]
     func mockSetPrivacyRequests(filtered: Bool?, unfiltered: [Snowflake]) {
         privacyFilterRequests = filtered
         privacyUnfilteredGuilds = unfiltered
@@ -568,7 +577,7 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         let users = Dictionary(world.dms.flatMap(\.recipients).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let ids = Set(users.keys).union(friendOverrides.keys).subtracting(removedFriends)
         return ids.sorted().map {
-            RelationshipEntry(id: $0, kind: relationshipKind($0), nickname: nil,
+            RelationshipEntry(id: $0, kind: relationshipKind($0), nickname: friendNicknames[$0],
                               user: users[$0], ignored: ignoredUsers.contains($0))
         }
     }
@@ -1137,6 +1146,7 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         try await delay()
         let known = ([world.me] + world.users + world.dms.flatMap(\.recipients)).first { $0.id == user }
         guard let known else { throw DiscordServiceError.unknownChannel }
+        if let override = profileOverrides[user] { return override }
         let mutual = world.dms.flatMap(\.recipients).filter { $0.id != user && $0.id != world.me.id }
         return UserProfile(user: known, bio: nil, pronouns: nil,
                            mutualFriends: Array(Set(mutual.map(\.id))).compactMap { id in mutual.first { $0.id == id } },
@@ -1245,7 +1255,10 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
                           description: LocalizedString.string("mock.badges.staffDetail"),
                           owned: true, iconURL: nil, rarity: .mythic),
                 UserBadge(badgeID: 2, name: LocalizedString.string("mock.badges.beta"),
-                          owned: true, isEarnable: true, currentTier: "gold", nextTier: "diamond"),
+                          owned: true, isEarnable: true, currentTier: "gold", nextTier: "diamond",
+                          tiers: [BadgeTier(key: "gold", name: "Gold"), BadgeTier(key: "diamond", name: "Diamond")],
+                          progress: BadgeProgress(current: 3, threshold: 4),
+                          obtainedAt: Date(timeIntervalSince1970: 1_700_000_000)),
             ]
             // The catalog reflects the settings written in this session, in their order.
             let order = badgeSettings.displayOrder(owned: owned.map(\.badgeID))

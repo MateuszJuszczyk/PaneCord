@@ -2637,3 +2637,200 @@
 "diagnostics.copy" = "Copy Diagnostics";
 "diagnostics.copied" = "Copied";
 "diagnostics.detail" = "Version, macOS and connection state for a bug report. No tokens or account details.";
+
+/* Server tags, profile boards and custom presence */
+"profile.tag.help" = "Show server details";
+"profile.tag.accessibility" = "Server tag %@";
+"profile.tag.server" = "Server";
+"profile.board.favorite" = "Favorite Game";
+"profile.board.rotation" = "Games in Rotation";
+"profile.board.played" = "Games I’ve Played";
+"profile.board.wishlist" = "Want to Play";
+"activity.custom.kind.playing" = "Playing";
+"activity.custom.kind.streaming" = "Streaming";
+"activity.custom.kind.listening" = "Listening";
+"activity.custom.kind.watching" = "Watching";
+"activity.custom.kind.competing" = "Competing";
+"activity.custom.timer.none" = "No timer";
+"activity.custom.timer.elapsed" = "Time since applied";
+"activity.custom.timer.range" = "Custom start and end";
+"profile.private" = "This profile is private. Bio, status and other details are hidden from you.";
+"profile.partial" = "Unable to load parts of this profile.";
+"profile.retry" = "Retry";
+"profile.mutualsUnavailable" = "Mutual friends and servers are unavailable.";
+"profile.connectionsUnavailable" = "Connections are unavailable.";
+"profile.games" = "Games";
+"profile.board.unknownGame" = "Game %@";
+"profile.board.more" = "%d more";
+"profile.editServerProfile" = "Edit Server Profile";
+"profile.viewBadges" = "Browse badges";
+
+/* Friend nicknames */
+"menu.user.addNickname" = "Add Friend Nickname";
+"menu.user.editNickname" = "Edit Friend Nickname";
+"friends.nickname.title" = "Nickname for %@";
+"friends.nickname.field" = "Nickname";
+"friends.nickname.hint" = "Only you can see it. Leave it empty to remove it. Server nicknames are not changed.";
+
+/* Server profile editing */
+"serverProfile.title" = "Server Profile in %@";
+"serverProfile.nickname" = "Nickname";
+"serverProfile.nicknameForbidden" = "You can’t change your nickname in this server.";
+"serverProfile.pronouns" = "Pronouns";
+"serverProfile.bio" = "About Me";
+"serverProfile.avatar" = "Avatar";
+"serverProfile.banner" = "Banner";
+"serverProfile.choose" = "Choose…";
+"serverProfile.remove" = "Remove";
+"serverProfile.undo" = "Undo";
+"serverProfile.imageChosen" = "New image";
+"serverProfile.imageRemoving" = "Will be removed";
+"serverProfile.imageGlobal" = "Using your main profile";
+"serverProfile.nitroNote" = "A server avatar, banner or bio may need Nitro. Discord decides what it accepts.";
+"menu.server.editProfile" = "Edit Server Profile";
+
+/* Badge directory */
+"badges.directory.title" = "Badges";
+"badges.directory.failed" = "Badges couldn’t be loaded";
+"badges.directory.empty" = "No badges to show";
+"badges.directory.earned" = "Earned";
+"badges.directory.earnedOn" = "Earned %@";
+"badges.directory.notEarned" = "Not earned yet";
+
+/* Spotify activity */
+"activity.spotify.title" = "Listening to Spotify";
+"activity.spotify.by" = "by %@";
+"activity.spotify.on" = "on %@";
+"activity.spotify.open" = "Open in Spotify";
+"activity.spotify.progress" = "Track position";
+
+/* Custom Rich Presence */
+"settings.tab.activity" = "Activity";
+"settings.tab.games" = "Registered Games";
+"activity.custom.preview" = "Preview";
+"activity.custom.previewEmpty" = "Enter a name to see how your activity looks.";
+"activity.custom.previewImages" = "Discord shows your images to others; the preview doesn’t load pictures from outside hosts.";
+"activity.custom.section" = "Rich Presence";
+"activity.custom.type" = "Activity type";
+"activity.custom.name" = "Name";
+"activity.custom.details" = "Details";
+"activity.custom.state" = "State";
+"activity.custom.streamURL" = "Stream URL";
+"activity.custom.timer" = "Timer";
+"activity.custom.start" = "Start";
+"activity.custom.end" = "End";
+"activity.custom.party" = "Party size";
+"activity.custom.partyCurrent" = "Current party size";
+"activity.custom.partyMax" = "Maximum party size";
+"activity.custom.images" = "Images";
+"activity.custom.applicationID" = "Application ID";
+"activity.custom.largeImage" = "Large image URL";
+"activity.custom.largeText" = "Large image text";
+"activity.custom.smallImage" = "Small image URL";
+"activity.custom.smallText" = "Small image text";
+"activity.custom.imagesNote" = "Image URLs must be https and need the ID of an application you own.";
+"activity.custom.buttons" = "Buttons";
+"activity.custom.buttonLabel" = "Button label";
+"activity.custom.buttonURL" = "Button URL";
+"activity.custom.sharing" = "Sharing this activity";
+"activity.custom.notSharing" = "Not sharing";
+"activity.custom.share" = "Share";
+"activity.custom.update" = "Update";
+"activity.custom.stop" = "Stop Sharing";
+"activity.custom.sharingOff" = "Activity sharing is turned off in Privacy settings.";
+
+/* Registered games */
+"games.registered" = "Your games";
+"games.none" = "No games added yet.";
+"games.addRunning" = "Add Running App";
+"games.addApplication" = "Add Application…";
+"games.detected" = "Detected now";
+"games.detectedNone" = "No running game detected.";
+"games.rename" = "Rename";
+"games.renameName" = "Rename %@";
+"games.name" = "Game name";
+"games.remove" = "Remove %@";
+"games.invalidName" = "That name can’t be used.";
+
+/* Theme editor */
+"themeEditor.section" = "Custom theme";
+"themeEditor.edit" = "Theme Editor…";
+"themeEditor.import" = "Import…";
+"themeEditor.export" = "Export…";
+"themeEditor.title" = "Theme Editor";
+"themeEditor.name" = "Theme name";
+"themeEditor.defaultName" = "My Theme";
+"themeEditor.variant" = "Appearance";
+"themeEditor.light" = "Light";
+"themeEditor.dark" = "Dark";
+"themeEditor.colors" = "Colors";
+"themeEditor.color.accent" = "Accent";
+"themeEditor.color.base" = "Window background";
+"themeEditor.color.sidebar" = "Sidebar";
+"themeEditor.color.chat" = "Conversation";
+"themeEditor.color.raised" = "Raised surfaces";
+"themeEditor.color.text" = "Text";
+"themeEditor.color.muted" = "Secondary text";
+"themeEditor.useDefault" = "Use default for %@";
+"themeEditor.ignoredDark" = "Too hard to read in dark appearance, so it isn’t used.";
+"themeEditor.ignoredLight" = "Too hard to read in light appearance, so it isn’t used.";
+"themeEditor.shape" = "Shape and size";
+"themeEditor.radius" = "Corner radius";
+"themeEditor.textSize" = "Message text size";
+"themeEditor.preview" = "Theme preview";
+"themeEditor.previewMessage" = "This is how messages look.";
+"themeEditor.previewMuted" = "Secondary details";
+"themeEditor.previewComposer" = "Message #general";
+"themeEditor.apply" = "Save and Apply";
+"themeEditor.error.size" = "That theme file is too large.";
+"themeEditor.error.format" = "That file isn’t a theme package.";
+
+/* Imported fonts */
+"fonts.section" = "Fonts";
+"fonts.role.text" = "Messages and names";
+"fonts.role.code" = "Code";
+"fonts.system" = "System";
+"fonts.choose" = "Choose File…";
+"fonts.chooseFor" = "Choose a font for %@";
+"fonts.reset" = "Reset";
+"fonts.resetFor" = "Reset the font for %@";
+"fonts.note" = "TrueType and OpenType files. They’re copied into PaneCord and not installed on your Mac.";
+"fonts.error.type" = "Choose a .ttf or .otf file.";
+"fonts.error.size" = "That font file is larger than 20 MB.";
+"fonts.error.unreadable" = "That font couldn’t be loaded.";
+
+/* Cosmetics */
+"cosmetics.section" = "Profile cosmetics";
+"cosmetics.decorations" = "Show avatar decorations";
+"cosmetics.nameplates" = "Show nameplates";
+"cosmetics.nameStyles" = "Show name styles";
+"cosmetics.effects" = "Show profile effects and frames";
+"cosmetics.note" = "Applies to other people. Your own are always shown.";
+
+/* Recordable actions */
+"app.menu.voice" = "Voice";
+"shortcuts.action.toggleMute" = "Mute or Unmute";
+"shortcuts.action.toggleDeafen" = "Deafen or Undeafen";
+"shortcuts.action.disconnectVoice" = "Disconnect from Voice";
+"shortcuts.action.directMessages" = "Direct Messages";
+"shortcuts.action.threads" = "Threads";
+"settings.shortcuts.unassigned" = "Not set";
+
+/* Accessibility */
+"a11y.rail.mentions" = "Mentions: %d";
+"a11y.rail.addServer" = "Add a Server";
+"a11y.rail.folderExpanded" = "Folder is open";
+"a11y.rail.folderCollapsed" = "Folder is closed";
+"a11y.channel.joinVoice" = "Joins the voice channel";
+"a11y.voice.speaking" = "speaking";
+"a11y.voice.soundboard" = "playing a soundboard sound";
+"a11y.voice.camera" = "camera on";
+"a11y.voice.screen" = "screen sharing";
+"a11y.voice.watching" = "%d watching";
+"a11y.voice.paused" = "stream paused";
+"a11y.voice.suppressed" = "suppressed";
+"a11y.voice.serverMuted" = "server muted";
+"a11y.voice.serverDeafened" = "server deafened";
+"a11y.voice.muted" = "muted";
+"a11y.voice.deafened" = "deafened";
+"a11y.voice.mutedForYou" = "muted for you";

@@ -435,10 +435,11 @@ private struct MemberRow: View {
                            showsStatus: !offline, statusRing: .clear)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 4) {
-                        StyledName(text: member.displayName, style: member.user.nameStyle,
+                        StyledName(text: member.displayName, style: member.user.shownNameStyle,
                                    fallback: member.colorRole?.color.map { Color.roleColor($0, for: colorScheme) } ?? .primary)
-                            .font(.body.weight(.medium))
+                            .font(Typography.shared.style.label(.body.weight(.medium), size: 13, weight: .medium))
                             .lineLimit(1)
+                        if let tag = member.user.guildTag { GuildTagChip(tag: tag, interactive: !selecting) }
                         if member.user.isBot {
                             Text(LocalizedString.string("members.list.botBadge"))
                                 .font(.caption2.weight(.bold))
@@ -476,7 +477,7 @@ private struct MemberRow: View {
             .frame(height: LayoutMetrics.sidebarRow)
             .hoverHighlight(cornerRadius: LayoutMetrics.rowRadius, isSelected: isSelected) { hovering = $0 }
             .background {
-                if let nameplate = member.user.nameplate, nameplate.isActive() {
+                if let nameplate = member.user.shownNameplate, nameplate.isActive() {
                     NameplateBackdrop(nameplate: nameplate, cornerRadius: LayoutMetrics.rowRadius,
                                       isHovered: hovering)
                         .opacity(offline && !hovering ? 0.2 : 1)
@@ -492,7 +493,8 @@ private struct MemberRow: View {
                             loadBadges: { await model.loadUserBadges(member.user.id) },
                             loadProfileEffect: { await model.loadProfileEffect($0) },
                             sendMessage: member.user.id == model.currentUser?.id ? nil
-                                : { await model.sendDirectMessage(to: member.user.id, text: $0) })
+                                : { await model.sendDirectMessage(to: member.user.id, text: $0) },
+                            extras: ProfileCardLoaders(model, user: member.user.id))
         }
         .onChange(of: member.user.id) { _, _ in showingProfile = false }
         .onChange(of: selecting) { _, active in if active { showingProfile = false } }

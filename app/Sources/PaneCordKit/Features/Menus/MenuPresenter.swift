@@ -4,6 +4,9 @@ import SwiftUI
 enum MenuRequest: Identifiable {
     case profile(User, Member?)
     case nickname(Member)
+    case friendNickname(User)
+    case editServerProfile(Snowflake)
+    case badgeDirectory(Snowflake)
     case invites(guild: Snowflake, channel: Snowflake?)
     case editChannel(Channel)
     case createChannel(guild: Snowflake, parent: Snowflake?)
@@ -27,6 +30,9 @@ enum MenuRequest: Identifiable {
         switch self {
         case .profile(let user, _): "profile-\(user.id)"
         case .nickname(let member): "nickname-\(member.id)"
+        case .friendNickname(let user): "friend-nickname-\(user.id)"
+        case .editServerProfile(let guild): "edit-server-profile-\(guild)"
+        case .badgeDirectory(let user): "badges-\(user)"
         case .invites(let guild, let channel): "invites-\(guild)-\(channel ?? 0)"
         case .editChannel(let channel): "edit-\(channel.id)"
         case .createChannel(let guild, let parent): "create-\(guild)-\(parent ?? 0)"
@@ -147,13 +153,20 @@ struct MenuPresenter: ViewModifier {
                                 sendMessage: user.id == model.currentUser?.id ? nil : { text in
                                     model.menuRequest = nil
                                     return await model.sendDirectMessage(to: user.id, text: text)
-                                })
+                                },
+                                extras: ProfileCardLoaders(model, user: user.id))
                 Button(LocalizedString.string("menu.done")) { model.menuRequest = nil }
                     .keyboardShortcut(.cancelAction)
                     .padding(10)
             }
         case .nickname(let member):
             NicknameSheet(member: member)
+        case .friendNickname(let user):
+            FriendNicknameSheet(user: user)
+        case .editServerProfile(let guild):
+            ServerProfileEditor(guild: guild)
+        case .badgeDirectory(let user):
+            BadgeDirectoryView(user: user)
         case .invites(let guild, let channel):
             InvitesView(channel: channel ?? (model.channelsByGuild[guild] ?? []).first { $0.kind == .text }?.id,
                         guild: guild)
@@ -204,5 +217,43 @@ private struct NicknameSheet: View {
         let value = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
         model.menuRequest = nil
         Task { await model.modifyMember(member, nick: value.isEmpty ? nil : value, clearNick: value.isEmpty) }
+    }
+}
+
+/// A private nickname for a friend. Only this account sees it, and it never changes a server nickname.
+private struct FriendNicknameSheet: View {
+    @Environment(AppModel.self) private var model
+    let user: User
+    @State private var nickname = ""
+    @State private var saving = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(LocalizedString.string("friends.nickname.title", user.displayName)).font(.headline)
+            TextField(LocalizedString.string("friends.nickname.field"), text: $nickname)
+                .textFieldStyle(.roundedBorder)
+                .onSubmit(save)
+            Text(LocalizedString.string("friends.nickname.hint")).font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Spacer()
+                Button(LocalizedString.string("members.list.cancel")) { model.menuRequest = nil }
+                    .keyboardShortcut(.cancelAction)
+                Button(LocalizedString.string("members.list.save"), action: save)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(saving || nickname.count > 32)
+            }
+        }
+        .padding(18)
+        .frame(width: 340)
+        .onAppear { nickname = model.friendNickname(for: user.id) ?? "" }
+    }
+
+    private func save() {
+        guard !saving, nickname.count <= 32 else { return }
+        saving = true
+        Task {
+            if await model.setFriendNickname(user.id, nickname: nickname) { model.menuRequest = nil }
+            saving = false
+        }
     }
 }

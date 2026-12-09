@@ -4,18 +4,18 @@ import SwiftUI
 enum VoiceParticipantAnnouncement {
     static func text(name: String, participant: VoiceParticipant, mutedForYou: Bool = false) -> String {
         var parts = [name]
-        if participant.speaking { parts.append("speaking") }
-        if participant.speakingSoundboard { parts.append("playing a soundboard sound") }
-        if participant.cameraOn { parts.append("camera on") }
-        if participant.streaming { parts.append("screen sharing") }
-        if let viewers = participant.streamViewers { parts.append("\(viewers) watching") }
-        if participant.streamPaused { parts.append("stream paused") }
-        if participant.suppressed { parts.append("suppressed") }
-        if participant.muted { parts.append("server muted") }
-        if participant.deafened { parts.append("server deafened") }
-        if participant.selfMuted { parts.append("muted") }
-        if participant.selfDeafened { parts.append("deafened") }
-        if mutedForYou { parts.append("muted for you") }
+        if participant.speaking { parts.append(LocalizedString.string("a11y.voice.speaking")) }
+        if participant.speakingSoundboard { parts.append(LocalizedString.string("a11y.voice.soundboard")) }
+        if participant.cameraOn { parts.append(LocalizedString.string("a11y.voice.camera")) }
+        if participant.streaming { parts.append(LocalizedString.string("a11y.voice.screen")) }
+        if let viewers = participant.streamViewers { parts.append(LocalizedString.string("a11y.voice.watching", Int(viewers))) }
+        if participant.streamPaused { parts.append(LocalizedString.string("a11y.voice.paused")) }
+        if participant.suppressed { parts.append(LocalizedString.string("a11y.voice.suppressed")) }
+        if participant.muted { parts.append(LocalizedString.string("a11y.voice.serverMuted")) }
+        if participant.deafened { parts.append(LocalizedString.string("a11y.voice.serverDeafened")) }
+        if participant.selfMuted { parts.append(LocalizedString.string("a11y.voice.muted")) }
+        if participant.selfDeafened { parts.append(LocalizedString.string("a11y.voice.deafened")) }
+        if mutedForYou { parts.append(LocalizedString.string("a11y.voice.mutedForYou")) }
         return parts.joined(separator: ", ")
     }
 }
@@ -480,6 +480,7 @@ private struct VoiceHeaderIconButton: View {
         .onHover { hovering = $0 }
         .help(label)
         .accessibilityLabel(label)
+        .accessibilityAddTraits(fill != nil ? .isSelected : [])
     }
 
     private var backgroundColor: Color {
@@ -512,6 +513,7 @@ private struct VoiceActionSquareButton: View {
         .onHover { hovering = $0 }
         .help(label)
         .accessibilityLabel(label)
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 }
 
@@ -864,6 +866,8 @@ private struct CallWorkspace: View {
                 }
             }
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(VoiceParticipantAnnouncement.text(name: name(participant.user), participant: participant))
         .frame(maxWidth: .infinity)
         .frame(height: 150)
         .voiceMotion(value: participant.speaking, duration: 0.12)
@@ -919,6 +923,7 @@ private struct CallWorkspaceButton: View {
         .disabled(disabled)
         .help(label)
         .accessibilityLabel(label)
+        .accessibilityAddTraits(tint != nil ? .isSelected : [])
     }
 
     private var backgroundColor: Color {

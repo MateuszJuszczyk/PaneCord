@@ -10,6 +10,14 @@ public enum NavigationCommand: String, CaseIterable, Identifiable, Sendable {
     case memberList
     case markServerRead
     case showShortcuts
+    // Actions without a key until one is recorded.
+    case toggleMute
+    case toggleDeafen
+    case disconnectVoice
+    case directMessages
+    case mentionInbox
+    case pinnedMessages
+    case threads
 
     public var id: Self { self }
 
@@ -22,6 +30,13 @@ public enum NavigationCommand: String, CaseIterable, Identifiable, Sendable {
         case .memberList: LocalizedString.string("app.menu.memberList")
         case .markServerRead: LocalizedString.string("shortcuts.markServerRead")
         case .showShortcuts: LocalizedString.string("shortcuts.title")
+        case .toggleMute: LocalizedString.string("shortcuts.action.toggleMute")
+        case .toggleDeafen: LocalizedString.string("shortcuts.action.toggleDeafen")
+        case .disconnectVoice: LocalizedString.string("shortcuts.action.disconnectVoice")
+        case .directMessages: LocalizedString.string("shortcuts.action.directMessages")
+        case .mentionInbox: LocalizedString.string("chat.inbox.title")
+        case .pinnedMessages: LocalizedString.string("chat.pins.title")
+        case .threads: LocalizedString.string("shortcuts.action.threads")
         }
     }
 
@@ -34,6 +49,9 @@ public enum NavigationCommand: String, CaseIterable, Identifiable, Sendable {
         case .memberList: NavigationChord("m", modifiers: [.command, .shift])
         case .markServerRead: NavigationChord(.escape, modifiers: .shift)
         case .showShortcuts: NavigationChord("/", modifiers: .command)
+        case .toggleMute, .toggleDeafen, .disconnectVoice, .directMessages, .mentionInbox, .pinnedMessages,
+             .threads:
+            .unassigned
         }
     }
 }
@@ -42,6 +60,15 @@ public struct NavigationChord: Codable, Hashable, Sendable {
     private let key: String
     private let modifierMask: UInt
     static let trackedModifiers: NSEvent.ModifierFlags = [.control, .option, .shift, .command]
+
+    static let unassigned = NavigationChord()
+    private init() {
+        key = ""
+        modifierMask = 0
+    }
+
+    /// False for an action that has no key yet.
+    public var isAssigned: Bool { !key.isEmpty }
 
     init(_ key: KeyEquivalent, modifiers: NSEvent.ModifierFlags) {
         self.key = String(key.character)
@@ -69,6 +96,7 @@ public struct NavigationChord: Codable, Hashable, Sendable {
     var modifiers: NSEvent.ModifierFlags { NSEvent.ModifierFlags(rawValue: modifierMask) }
 
     public var display: String {
+        guard isAssigned else { return LocalizedString.string("settings.shortcuts.unassigned") }
         var keys: [String] = []
         if modifiers.contains(.control) { keys.append("⌃") }
         if modifiers.contains(.option) { keys.append("⌥") }
@@ -153,8 +181,9 @@ public final class NavigationShortcuts {
     }
 
     public var menuShortcuts: [NavigationCommand: KeyboardShortcut] {
-        Dictionary(uniqueKeysWithValues: NavigationCommand.allCases.map { command in
+        Dictionary(uniqueKeysWithValues: NavigationCommand.allCases.compactMap { command in
             let chord = self[command]
+            guard chord.isAssigned else { return nil }
             let shortcut = chord.keyboardShortcut(localization: chord == command.defaultChord ? .automatic : .custom)
             return (command, shortcut)
         })
@@ -180,6 +209,7 @@ public final class NavigationShortcuts {
     }
 
     private func conflict(for chord: NavigationChord, except command: NavigationCommand) -> NavigationCommand? {
-        NavigationCommand.allCases.first { $0 != command && self[$0] == chord }
+        guard chord.isAssigned else { return nil }
+        return NavigationCommand.allCases.first { $0 != command && self[$0] == chord }
     }
 }

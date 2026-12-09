@@ -665,7 +665,8 @@ enum MessageContentRenderer {
             result.link = URL(string: "\(RichText.mentionScheme)://user/\(id)")
         }
         result.backgroundColor = color.opacity(0.16)
-        result.font = .system(size: bodySize, weight: .medium)
+        // No explicit font: the pill follows the surrounding text, imported fonts and scale included.
+        result.inlinePresentationIntent = .stronglyEmphasized
         return result
     }
 
@@ -885,7 +886,8 @@ struct RichTextView: View {
         let text = text.presentation(revealed: revealed)
         let store = EmojiStore.shared
         _ = store.revision
-        let emojiSize = (size * 1.45).rounded()
+        let type = Typography.shared.style
+        let emojiSize = (size * 1.45 * type.scale).rounded()
         var result = Text(text.parts[0])
         for (index, emoji) in text.emoji.enumerated() {
             let image = Text(Image(nsImage: store.image(emoji, points: emojiSize))).baselineOffset(-emojiSize * 0.22)
@@ -893,7 +895,7 @@ struct RichTextView: View {
         }
         if let suffix { result = Text("\(result)\(suffix)") }
         return result
-            .font(.system(size: size, weight: weight))
+            .font(type.text(size: size, weight: weight))
             .lineSpacing(lineSpacing)
             .fixedSize(horizontal: false, vertical: true)
             .textSelection(.enabled)
@@ -950,7 +952,7 @@ struct MarkdownBlocks: View {
                 case .listItem(let text, let marker, let depth):
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(marker)
-                            .font(.system(size: size))
+                            .font(Typography.shared.style.text(size: size))
                             .foregroundStyle(dimmed ? .secondary : .primary)
                             .frame(minWidth: 14, alignment: .trailing)
                         RichTextView(text: text, size: size, suffix: last ? suffix : nil, lineSpacing: lineSpacing)
@@ -986,7 +988,7 @@ struct CodeBlock: View {
                     .padding(.horizontal, 12).padding(.top, 8)
             }
             Text(SyntaxHighlighter.attributed(code, language: language))
-                .font(.system(size: 12.5, design: .monospaced))
+                .font(Typography.shared.style.code(size: 12.5))
                 .lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
@@ -994,7 +996,8 @@ struct CodeBlock: View {
                 .padding(.vertical, 9)
         }
         .frame(maxWidth: 620, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.primary.opacity(0.05)))
-        .hairline(cornerRadius: 10)
+        .background(RoundedRectangle(cornerRadius: Typography.shared.style.cornerRadius(10), style: .continuous)
+            .fill(.primary.opacity(0.05)))
+        .hairline(cornerRadius: Typography.shared.style.cornerRadius(10))
     }
 }

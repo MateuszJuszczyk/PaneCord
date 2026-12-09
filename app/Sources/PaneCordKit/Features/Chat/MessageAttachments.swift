@@ -255,6 +255,12 @@ struct ReactionsRow: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(onToggle == nil || isPending(reaction))
+                .accessibilityAddTraits(reaction.me ? .isSelected : [])
+                .accessibilityActions {
+                    if users != nil {
+                        Button(LocalizedString.string("chat.reaction.whoReacted")) { load(reaction) }
+                    }
+                }
                 .contextMenu {
                     if let custom = reaction.custom {
                         Button(LocalizedString.string("chat.reaction.emojiDetails"), systemImage: "info.circle") { emojiDetail = custom }

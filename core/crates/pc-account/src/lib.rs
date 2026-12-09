@@ -21,6 +21,10 @@ pub struct Activity {
     pub timestamps: Option<ActivityTimestamps>,
     pub party: Option<ActivityParty>,
     pub buttons: Vec<ActivityButton>,
+    /// The application that published the activity, which owns its numbered image assets.
+    pub application_id: Option<String>,
+    /// The track a Listening to Spotify activity is playing.
+    pub sync_id: Option<String>,
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ActivityEmoji {
@@ -73,6 +77,54 @@ pub struct User {
     /// 0 none, 1 Nitro Classic, 2 Nitro, 3 Nitro Basic. Only the account's own user object
     /// carries it reliably; other users' objects usually omit it.
     pub premium_type: Option<u64>,
+    /// The server tag this user wears, if any. Unofficial: read from `primary_guild` (or the
+    /// older `clan`) on user objects, as the official client does.
+    pub guild_tag: Option<GuildTag>,
+}
+/// A server tag: up to four characters, an optional badge and the server that issued them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GuildTag {
+    pub guild: u64,
+    pub tag: String,
+    /// The badge asset hash, when it is a plain hash that can be placed in a CDN path.
+    pub badge: Option<String>,
+}
+impl GuildTag {
+    /// The longest tag Discord allows.
+    pub const MAX_TAG_CHARS: usize = 4;
+    /// Builds a tag from wire parts. A disabled identity, a missing server, or a tag that is
+    /// empty, too long or holds control characters yields `None`; a malformed badge hash is
+    /// dropped and the tag kept.
+    pub fn from_parts(
+        guild: Option<u64>,
+        enabled: Option<bool>,
+        tag: Option<&str>,
+        badge: Option<&str>,
+    ) -> Option<Self> {
+        if enabled == Some(false) {
+            return None;
+        }
+        let guild = guild.filter(|guild| *guild != 0)?;
+        let tag = tag?.trim();
+        if tag.is_empty()
+            || tag.chars().count() > Self::MAX_TAG_CHARS
+            || tag.chars().any(char::is_control)
+        {
+            return None;
+        }
+        let badge = badge
+            .filter(|hash| {
+                !hash.is_empty()
+                    && hash.len() <= 128
+                    && hash.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            })
+            .map(str::to_owned);
+        Some(Self {
+            guild,
+            tag: tag.to_owned(),
+            badge,
+        })
+    }
 }
 /// One equipped avatar decoration. The asset is a preset hash, not a URL.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1335,11 +1387,26 @@ fn user(s: &mut AccountSnapshot, v: &Value) {
         avatar_decoration,
     );
     optional(&mut u.name_style, v, "display_name_styles", name_style);
+    // An object that is present is authoritative: a disabled or unusable tag clears the old one.
+    match v.get("primary_guild").or_else(|| v.get("clan")) {
+        Some(Value::Null) => u.guild_tag = None,
+        Some(tag) => u.guild_tag = guild_tag(tag),
+        None => {}
+    }
     match v.get("collectibles") {
         Some(Value::Null) => u.nameplate = None,
         Some(collectibles) => optional(&mut u.nameplate, collectibles, "nameplate", nameplate),
         None => {}
     }
+}
+/// Reads one `primary_guild` object. A disabled or unusable tag yields `None`.
+fn guild_tag(v: &Value) -> Option<GuildTag> {
+    GuildTag::from_parts(
+        field(v, "identity_guild_id").and_then(|id| id.parse().ok()),
+        v.get("identity_enabled").and_then(Value::as_bool),
+        v.get("tag").and_then(Value::as_str),
+        v.get("badge").and_then(Value::as_str),
+    )
 }
 /// Reads one `display_name_styles` object. A style without a usable colour yields `None`, so a
 /// partial payload never clears a style that is already known.
@@ -1421,6 +1488,8 @@ fn activity(v: &Value) -> Activity {
             .and_then(Value::as_array)
             .map(|a| a.iter().filter_map(activity_button).collect())
             .unwrap_or_default(),
+        application_id: field(v, "application_id"),
+        sync_id: field(v, "sync_id"),
     }
 }
 // A sub-object that is not an object leaves the field absent instead of failing the activity.
@@ -3683,6 +3752,44 @@ mod fidelity_tests {
         // The SKU is the animated artwork's key, so a nameplate without one is unusable.
         assert!(state.user("7").unwrap().nameplate.is_none());
         assert!(state.user("8").unwrap().nameplate.is_none());
+    }
+    #[test]
+    fn a_server_tag_is_read_from_primary_guild_and_cleared_by_an_explicit_update() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({"user":{"id":"1"},"users":[
+                {"id":"2","username":"tagged","primary_guild":{"identity_guild_id":"9","identity_enabled":true,"tag":"SRN","badge":"abc_123"}},
+                {"id":"3","username":"off","primary_guild":{"identity_guild_id":"9","identity_enabled":false,"tag":"OFF"}},
+                {"id":"4","username":"long","primary_guild":{"identity_guild_id":"9","identity_enabled":true,"tag":"TOOLONG"}},
+                {"id":"5","username":"legacy","clan":{"identity_guild_id":"10","identity_enabled":true,"tag":"OLD","badge":"../bad"}},
+                {"id":"6","username":"nobody","primary_guild":null}
+            ]}))
+            .unwrap();
+        let tag = state.user("2").unwrap().guild_tag.clone().unwrap();
+        assert_eq!(
+            (tag.guild, tag.tag.as_str(), tag.badge.as_deref()),
+            (9, "SRN", Some("abc_123"))
+        );
+        for id in ["3", "4", "6"] {
+            assert!(state.user(id).unwrap().guild_tag.is_none(), "{id}");
+        }
+        let legacy = state.user("5").unwrap().guild_tag.clone().unwrap();
+        assert_eq!(
+            (legacy.guild, legacy.tag.as_str(), legacy.badge),
+            (10, "OLD", None)
+        );
+        // A presence update that does not mention the tag keeps it; an explicit null removes it.
+        state
+            .apply_dispatch(
+                "PRESENCE_UPDATE",
+                json!({"user":{"id":"2"},"status":"idle"}),
+            )
+            .unwrap();
+        assert!(state.user("2").unwrap().guild_tag.is_some());
+        state
+            .apply_dispatch("USER_UPDATE", json!({"id":"2","primary_guild":null}))
+            .unwrap();
+        assert!(state.user("2").unwrap().guild_tag.is_none());
     }
     #[test]
     fn a_partial_nameplate_payload_keeps_the_known_one() {

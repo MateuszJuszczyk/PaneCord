@@ -58,7 +58,7 @@ public struct RootView: View {
                         ConversationCallButton(channel: dm)
                     }
                     ChannelActionsMenu(
-                        canShowThreads: model.selectedChannel != nil && model.selectedChannel?.parentID.flatMap { parent in model.channelsByGuild[model.selectedChannel!.guildID]?.first { $0.id == parent && $0.kind != .category } } == nil,
+                        canShowThreads: model.canShowThreads,
                         onShowThreads: { showingThreads = true },
                         onShowNotifications: { showingNotifications = true }
                     )
@@ -75,7 +75,7 @@ public struct RootView: View {
                     }
                     Button(LocalizedString.string("chat.pins.title"), systemImage: "pin") { showingPins = true }
                         .help(LocalizedString.string("chat.pins.title"))
-                        .disabled(model.selectedChannelID == nil || model.selectedChannel?.kind == .forum)
+                        .disabled(!model.canShowPins)
                         .popover(isPresented: $showingPins, arrowEdge: .bottom) {
                             if let channel = model.selectedChannelID {
                                 PinnedMessagesView(channel: channel)
@@ -159,8 +159,19 @@ public struct RootView: View {
                     .accessibilityHidden(true)
             }
         }
+        .onChange(of: model.requestedPopover) { _, request in
+            switch request {
+            case .mentionInbox: showingInbox = true
+            case .pinnedMessages: showingPins = model.canShowPins
+            case .threads: showingThreads = model.canShowThreads
+            case nil: return
+            }
+            model.requestedPopover = nil
+        }
         .environment(\.communityThemePalette, palette)
         .overlay(alignment: .bottom) { ToastStack() }
+        .themedText(ThemeTextColors(palette))
+        .environment(\.font, Typography.shared.style.textFont.map { _ in Typography.shared.style.text(size: 13) })
         .sheet(isPresented: $model.isQuickSwitcherPresented) { QuickSwitcher() }
         .sheet(item: Binding(
             get: { model.screeningPromptGuild.map(ScreeningPromptTarget.init) },

@@ -374,13 +374,15 @@ public struct User: Identifiable, Hashable, Sendable {
     public var nameplate: Nameplate?
     /// The Nitro display name style this user has equipped, if any.
     public var nameStyle: NameStyle?
+    /// The server tag this user wears, if any.
+    public var guildTag: GuildTag?
 
-    public init(id: Snowflake, username: String, displayName: String, avatarHue: Double, status: PresenceStatus = .online, isBot: Bool = false, avatarURL: URL? = nil, activities: [String] = [], customStatusText: String? = nil, richActivities: [RichActivity] = [], avatarDecoration: AvatarDecoration? = nil, nameplate: Nameplate? = nil, nameStyle: NameStyle? = nil) {
+    public init(id: Snowflake, username: String, displayName: String, avatarHue: Double, status: PresenceStatus = .online, isBot: Bool = false, avatarURL: URL? = nil, activities: [String] = [], customStatusText: String? = nil, richActivities: [RichActivity] = [], avatarDecoration: AvatarDecoration? = nil, nameplate: Nameplate? = nil, nameStyle: NameStyle? = nil, guildTag: GuildTag? = nil) {
         self.id = id; self.username = username; self.displayName = displayName
         self.avatarHue = avatarHue; self.status = status; self.isBot = isBot; self.avatarURL = avatarURL; self.activities = activities
         self.customStatusText = customStatusText
         self.richActivities = richActivities; self.avatarDecoration = avatarDecoration
-        self.nameplate = nameplate; self.nameStyle = nameStyle
+        self.nameplate = nameplate; self.nameStyle = nameStyle; self.guildTag = guildTag
     }
 
     public var initials: String {
@@ -1046,14 +1048,20 @@ public struct UserBadge: Identifiable, Hashable, Sendable {
     public var currentTier: String?
     public var nextTier: String?
     public var infoLabel: String?
+    /// Every level of a tiered badge, lowest first.
+    public var tiers: [BadgeTier]
+    public var progress: BadgeProgress?
+    public var obtainedAt: Date?
     public init(badgeID: UInt32, name: String? = nil, description: String? = nil,
                 owned: Bool = false, hidden: Bool = false, isEarnable: Bool = false,
                 iconURL: URL? = nil, rarity: BadgeRarity? = nil, currentTier: String? = nil,
-                nextTier: String? = nil, infoLabel: String? = nil) {
+                nextTier: String? = nil, infoLabel: String? = nil, tiers: [BadgeTier] = [],
+                progress: BadgeProgress? = nil, obtainedAt: Date? = nil) {
         self.badgeID = badgeID; self.name = name; self.description = description
         self.owned = owned; self.hidden = hidden; self.isEarnable = isEarnable
         self.iconURL = iconURL; self.rarity = rarity; self.currentTier = currentTier
         self.nextTier = nextTier; self.infoLabel = infoLabel
+        self.tiers = tiers; self.progress = progress; self.obtainedAt = obtainedAt
     }
 
     /// Discord profile headers show up to six visible, earned badges in catalog order.
@@ -1067,6 +1075,30 @@ public struct UserBadge: Identifiable, Hashable, Sendable {
         if let currentTier, !currentTier.isEmpty { return currentTier }
         return String(badgeID)
     }
+}
+
+/// One level of a tiered badge.
+public struct BadgeTier: Identifiable, Hashable, Sendable {
+    public var id: String { key }
+    public var key: String
+    public var name: String?
+    public var iconURL: URL?
+    public var milestone: String?
+    public init(key: String, name: String? = nil, iconURL: URL? = nil, milestone: String? = nil) {
+        self.key = key; self.name = name; self.iconURL = iconURL; self.milestone = milestone
+    }
+}
+
+/// The count toward a badge's next tier.
+public struct BadgeProgress: Hashable, Sendable {
+    public var current: Double
+    public var threshold: Double
+    public var label: String?
+    public init(current: Double, threshold: Double, label: String? = nil) {
+        self.current = current; self.threshold = threshold; self.label = label
+    }
+    /// 0...1 of the way to `threshold`.
+    public var fraction: Double { threshold > 0 ? min(1, max(0, current / threshold)) : 0 }
 }
 
 /// The account's own badge display settings: the visible order and the hidden set. Both
@@ -1468,6 +1500,16 @@ public struct UserProfile: Hashable, Sendable {
     public var profileFrameSKU: Snowflake?
     /// Nitro profile theme: primary (top) then accent (bottom) colour. Empty without a theme.
     public var themeColors: [UInt32]
+    /// Profile Privacy withheld details from this viewer.
+    public var isPrivate: Bool
+    /// False when the response left a section out, which is not the same as it being empty.
+    public var profileDetailsAvailable: Bool
+    public var mutualsAvailable: Bool
+    public var connectionsAvailable: Bool
+    /// The game boards on the profile.
+    public var boards: [ProfileBoard]
+    /// Whether some part of the profile could not be loaded.
+    public var isPartial: Bool { !profileDetailsAvailable || !mutualsAvailable || !connectionsAvailable }
     var displayBio: String? {
         [guildBio, bio].compactMap { $0 }.first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
@@ -1477,7 +1519,9 @@ public struct UserProfile: Hashable, Sendable {
                 guildAvatarURL: URL? = nil, guildBio: String? = nil, guildRoleIDs: [Snowflake] = [],
                 mutualGuilds: [MutualGuild] = [], mutualFriends: [User] = [], mutualFriendsCount: Int? = nil,
                 connectedAccounts: [ConnectedAccount] = [], profileEffectSKU: Snowflake? = nil,
-                profileFrameSKU: Snowflake? = nil, themeColors: [UInt32] = []) {
+                profileFrameSKU: Snowflake? = nil, themeColors: [UInt32] = [],
+                isPrivate: Bool = false, profileDetailsAvailable: Bool = true, mutualsAvailable: Bool = true,
+                connectionsAvailable: Bool = true, boards: [ProfileBoard] = []) {
         self.user = user; self.bio = bio; self.pronouns = pronouns; self.accentColor = accentColor
         self.bannerURL = bannerURL; self.guildID = guildID; self.guildName = guildName; self.guildNick = guildNick
         self.guildAvatarURL = guildAvatarURL; self.guildBio = guildBio; self.guildRoleIDs = guildRoleIDs
@@ -1486,6 +1530,9 @@ public struct UserProfile: Hashable, Sendable {
         self.profileEffectSKU = profileEffectSKU
         self.profileFrameSKU = profileFrameSKU
         self.themeColors = themeColors
+        self.isPrivate = isPrivate; self.profileDetailsAvailable = profileDetailsAvailable
+        self.mutualsAvailable = mutualsAvailable; self.connectionsAvailable = connectionsAvailable
+        self.boards = boards
     }
 }
 
@@ -2342,9 +2389,9 @@ public struct PermissionFlag: Identifiable, Hashable, Sendable {
     public static let kickMembers = PermissionFlag(bit: 1 << 1, key: "kickMembers")
     public static let banMembers = PermissionFlag(bit: 1 << 2, key: "banMembers")
     public static let manageNicknames = PermissionFlag(bit: 1 << 27, key: "manageNicknames")
-    public static let moderateMembers = PermissionFlag(bit: 1 << 40, key: "moderateMembers")
-    /// Changing the account's own nickname. Not in `all`: the editor has no entry for it.
+    /// Changing one's own nickname. Not in `all`: only the server profile editor reads it.
     public static let changeNickname = PermissionFlag(bit: 1 << 26, key: "changeNickname")
+    public static let moderateMembers = PermissionFlag(bit: 1 << 40, key: "moderateMembers")
     // Server-level permissions the admin menus are gated on. None is in `all`: a channel
     // overwrite cannot grant them, so the editor never offers them.
     public static let manageThreads = PermissionFlag(bit: 1 << 34, key: "manageThreads")

@@ -2634,3 +2634,200 @@
 "diagnostics.copy" = "Kopiuj dane diagnostyczne";
 "diagnostics.copied" = "Skopiowano";
 "diagnostics.detail" = "Wersja, macOS i stan połączenia do zgłoszenia błędu. Bez tokenów i danych konta.";
+
+/* Server tags, profile boards and custom presence */
+"profile.tag.help" = "Pokaż informacje o serwerze";
+"profile.tag.accessibility" = "Tag serwera %@";
+"profile.tag.server" = "Serwer";
+"profile.board.favorite" = "Ulubiona gra";
+"profile.board.rotation" = "Aktualnie ogrywane";
+"profile.board.played" = "Zagrane gry";
+"profile.board.wishlist" = "Chcę zagrać";
+"activity.custom.kind.playing" = "Gra w";
+"activity.custom.kind.streaming" = "Streamuje";
+"activity.custom.kind.listening" = "Słucha";
+"activity.custom.kind.watching" = "Ogląda";
+"activity.custom.kind.competing" = "Rywalizuje";
+"activity.custom.timer.none" = "Bez licznika";
+"activity.custom.timer.elapsed" = "Czas od włączenia";
+"activity.custom.timer.range" = "Własny początek i koniec";
+"profile.private" = "Ten profil jest prywatny. Opis, status i inne informacje są dla Ciebie ukryte.";
+"profile.partial" = "Nie udało się wczytać części tego profilu.";
+"profile.retry" = "Ponów";
+"profile.mutualsUnavailable" = "Wspólni znajomi i serwery są niedostępne.";
+"profile.connectionsUnavailable" = "Połączone konta są niedostępne.";
+"profile.games" = "Gry";
+"profile.board.unknownGame" = "Gra %@";
+"profile.board.more" = "Jeszcze %d";
+"profile.editServerProfile" = "Edytuj profil serwera";
+"profile.viewBadges" = "Przeglądaj odznaki";
+
+/* Friend nicknames */
+"menu.user.addNickname" = "Dodaj pseudonim znajomego";
+"menu.user.editNickname" = "Edytuj pseudonim znajomego";
+"friends.nickname.title" = "Pseudonim dla %@";
+"friends.nickname.field" = "Pseudonim";
+"friends.nickname.hint" = "Widzisz go tylko Ty. Zostaw puste, aby usunąć. Pseudonimy na serwerach się nie zmieniają.";
+
+/* Server profile editing */
+"serverProfile.title" = "Profil na serwerze %@";
+"serverProfile.nickname" = "Pseudonim";
+"serverProfile.nicknameForbidden" = "Nie możesz zmienić pseudonimu na tym serwerze.";
+"serverProfile.pronouns" = "Zaimki";
+"serverProfile.bio" = "O mnie";
+"serverProfile.avatar" = "Awatar";
+"serverProfile.banner" = "Baner";
+"serverProfile.choose" = "Wybierz…";
+"serverProfile.remove" = "Usuń";
+"serverProfile.undo" = "Cofnij";
+"serverProfile.imageChosen" = "Nowy obraz";
+"serverProfile.imageRemoving" = "Zostanie usunięty";
+"serverProfile.imageGlobal" = "Z profilu głównego";
+"serverProfile.nitroNote" = "Awatar, baner lub opis na serwerze mogą wymagać Nitro. O przyjęciu decyduje Discord.";
+"menu.server.editProfile" = "Edytuj profil serwera";
+
+/* Badge directory */
+"badges.directory.title" = "Odznaki";
+"badges.directory.failed" = "Nie udało się wczytać odznak";
+"badges.directory.empty" = "Brak odznak do pokazania";
+"badges.directory.earned" = "Zdobyta";
+"badges.directory.earnedOn" = "Zdobyta %@";
+"badges.directory.notEarned" = "Jeszcze niezdobyta";
+
+/* Spotify activity */
+"activity.spotify.title" = "Słucha Spotify";
+"activity.spotify.by" = "wykonawca: %@";
+"activity.spotify.on" = "album: %@";
+"activity.spotify.open" = "Otwórz w Spotify";
+"activity.spotify.progress" = "Pozycja utworu";
+
+/* Custom Rich Presence */
+"settings.tab.activity" = "Aktywność";
+"settings.tab.games" = "Zarejestrowane gry";
+"activity.custom.preview" = "Podgląd";
+"activity.custom.previewEmpty" = "Wpisz nazwę, aby zobaczyć swoją aktywność.";
+"activity.custom.previewImages" = "Discord pokaże Twoje obrazy innym; podgląd nie pobiera obrazów z zewnętrznych serwerów.";
+"activity.custom.section" = "Rich Presence";
+"activity.custom.type" = "Rodzaj aktywności";
+"activity.custom.name" = "Nazwa";
+"activity.custom.details" = "Szczegóły";
+"activity.custom.state" = "Stan";
+"activity.custom.streamURL" = "Adres transmisji";
+"activity.custom.timer" = "Licznik";
+"activity.custom.start" = "Początek";
+"activity.custom.end" = "Koniec";
+"activity.custom.party" = "Wielkość grupy";
+"activity.custom.partyCurrent" = "Liczba osób w grupie";
+"activity.custom.partyMax" = "Maksymalna wielkość grupy";
+"activity.custom.images" = "Obrazy";
+"activity.custom.applicationID" = "ID aplikacji";
+"activity.custom.largeImage" = "Adres dużego obrazu";
+"activity.custom.largeText" = "Opis dużego obrazu";
+"activity.custom.smallImage" = "Adres małego obrazu";
+"activity.custom.smallText" = "Opis małego obrazu";
+"activity.custom.imagesNote" = "Adresy obrazów muszą używać https i wymagają ID Twojej aplikacji.";
+"activity.custom.buttons" = "Przyciski";
+"activity.custom.buttonLabel" = "Etykieta przycisku";
+"activity.custom.buttonURL" = "Adres przycisku";
+"activity.custom.sharing" = "Aktywność jest udostępniana";
+"activity.custom.notSharing" = "Nie udostępniasz";
+"activity.custom.share" = "Udostępnij";
+"activity.custom.update" = "Zaktualizuj";
+"activity.custom.stop" = "Zakończ udostępnianie";
+"activity.custom.sharingOff" = "Udostępnianie aktywności jest wyłączone w ustawieniach prywatności.";
+
+/* Registered games */
+"games.registered" = "Twoje gry";
+"games.none" = "Nie dodano jeszcze gier.";
+"games.addRunning" = "Dodaj uruchomioną aplikację";
+"games.addApplication" = "Dodaj aplikację…";
+"games.detected" = "Wykryte teraz";
+"games.detectedNone" = "Nie wykryto uruchomionej gry.";
+"games.rename" = "Zmień nazwę";
+"games.renameName" = "Zmień nazwę: %@";
+"games.name" = "Nazwa gry";
+"games.remove" = "Usuń: %@";
+"games.invalidName" = "Tej nazwy nie można użyć.";
+
+/* Theme editor */
+"themeEditor.section" = "Własny motyw";
+"themeEditor.edit" = "Edytor motywu…";
+"themeEditor.import" = "Importuj…";
+"themeEditor.export" = "Eksportuj…";
+"themeEditor.title" = "Edytor motywu";
+"themeEditor.name" = "Nazwa motywu";
+"themeEditor.defaultName" = "Mój motyw";
+"themeEditor.variant" = "Wygląd";
+"themeEditor.light" = "Jasny";
+"themeEditor.dark" = "Ciemny";
+"themeEditor.colors" = "Kolory";
+"themeEditor.color.accent" = "Akcent";
+"themeEditor.color.base" = "Tło okna";
+"themeEditor.color.sidebar" = "Panel boczny";
+"themeEditor.color.chat" = "Rozmowa";
+"themeEditor.color.raised" = "Wyniesione powierzchnie";
+"themeEditor.color.text" = "Tekst";
+"themeEditor.color.muted" = "Tekst drugorzędny";
+"themeEditor.useDefault" = "Przywróć domyślny: %@";
+"themeEditor.ignoredDark" = "Zbyt mało czytelny w ciemnym wyglądzie, więc nie jest używany.";
+"themeEditor.ignoredLight" = "Zbyt mało czytelny w jasnym wyglądzie, więc nie jest używany.";
+"themeEditor.shape" = "Kształt i rozmiar";
+"themeEditor.radius" = "Zaokrąglenie rogów";
+"themeEditor.textSize" = "Rozmiar tekstu wiadomości";
+"themeEditor.preview" = "Podgląd motywu";
+"themeEditor.previewMessage" = "Tak wyglądają wiadomości.";
+"themeEditor.previewMuted" = "Szczegóły drugorzędne";
+"themeEditor.previewComposer" = "Napisz na #general";
+"themeEditor.apply" = "Zapisz i zastosuj";
+"themeEditor.error.size" = "Plik motywu jest zbyt duży.";
+"themeEditor.error.format" = "Ten plik nie jest pakietem motywu.";
+
+/* Imported fonts */
+"fonts.section" = "Czcionki";
+"fonts.role.text" = "Wiadomości i nazwy";
+"fonts.role.code" = "Kod";
+"fonts.system" = "Systemowa";
+"fonts.choose" = "Wybierz plik…";
+"fonts.chooseFor" = "Wybierz czcionkę: %@";
+"fonts.reset" = "Przywróć";
+"fonts.resetFor" = "Przywróć czcionkę: %@";
+"fonts.note" = "Pliki TrueType i OpenType. Są kopiowane do PaneCord i nie są instalowane na Macu.";
+"fonts.error.type" = "Wybierz plik .ttf lub .otf.";
+"fonts.error.size" = "Plik czcionki jest większy niż 20 MB.";
+"fonts.error.unreadable" = "Nie udało się wczytać tej czcionki.";
+
+/* Cosmetics */
+"cosmetics.section" = "Ozdoby profili";
+"cosmetics.decorations" = "Pokazuj ozdoby awatarów";
+"cosmetics.nameplates" = "Pokazuj tabliczki z nazwą";
+"cosmetics.nameStyles" = "Pokazuj style nazw";
+"cosmetics.effects" = "Pokazuj efekty i ramki profili";
+"cosmetics.note" = "Dotyczy innych osób. Twoje są zawsze widoczne.";
+
+/* Recordable actions */
+"app.menu.voice" = "Głos";
+"shortcuts.action.toggleMute" = "Wycisz lub włącz mikrofon";
+"shortcuts.action.toggleDeafen" = "Wyłącz lub włącz dźwięk";
+"shortcuts.action.disconnectVoice" = "Rozłącz z kanałem głosowym";
+"shortcuts.action.directMessages" = "Wiadomości prywatne";
+"shortcuts.action.threads" = "Wątki";
+"settings.shortcuts.unassigned" = "Nie ustawiono";
+
+/* Accessibility */
+"a11y.rail.mentions" = "Wzmianki: %d";
+"a11y.rail.addServer" = "Dodaj serwer";
+"a11y.rail.folderExpanded" = "Folder jest rozwinięty";
+"a11y.rail.folderCollapsed" = "Folder jest zwinięty";
+"a11y.channel.joinVoice" = "Dołącza do kanału głosowego";
+"a11y.voice.speaking" = "mówi";
+"a11y.voice.soundboard" = "odtwarza dźwięk z soundboardu";
+"a11y.voice.camera" = "kamera włączona";
+"a11y.voice.screen" = "udostępnia ekran";
+"a11y.voice.watching" = "ogląda: %d";
+"a11y.voice.paused" = "transmisja wstrzymana";
+"a11y.voice.suppressed" = "wyciszony przez kanał";
+"a11y.voice.serverMuted" = "wyciszony przez serwer";
+"a11y.voice.serverDeafened" = "ogłuszony przez serwer";
+"a11y.voice.muted" = "wyciszony";
+"a11y.voice.deafened" = "dźwięk wyłączony";
+"a11y.voice.mutedForYou" = "wyciszony dla Ciebie";

@@ -111,6 +111,7 @@ struct MyAccountPane: View {
     @State private var customStatusEmoji = ""
     @State private var avatarError: String?
     @State private var importingAvatar = false
+    @State private var showsBadgeDirectory = false
     @State private var savingProfile = false
     @State private var profileEditorScope: AccountProfileScope?
     @State private var savingSettings = false
@@ -237,6 +238,8 @@ struct MyAccountPane: View {
                 }
                 Text(LocalizedString.string("settings.account.badgesFixed"))
                     .font(.caption).foregroundStyle(.secondary)
+                Button(LocalizedString.string("profile.viewBadges")) { showsBadgeDirectory = true }
+                    .disabled(model.currentUser == nil)
                 if let error = model.badgeSettingsError {
                     Text(error).font(.caption).foregroundStyle(.secondary)
                 }
@@ -248,6 +251,9 @@ struct MyAccountPane: View {
             }
         }
         .formStyle(.grouped)
+        .sheet(isPresented: $showsBadgeDirectory) {
+            if let id = model.currentUser?.id { BadgeDirectoryView(user: id) }
+        }
         .sheet(item: $profileEditorScope) { scope in
             AccountProfileEditor(scope: scope)
         }

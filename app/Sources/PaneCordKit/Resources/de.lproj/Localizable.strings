@@ -2637,3 +2637,200 @@
 "diagnostics.copy" = "Diagnose kopieren";
 "diagnostics.copied" = "Kopiert";
 "diagnostics.detail" = "Version, macOS und Verbindungsstatus für einen Fehlerbericht. Keine Token oder Kontodaten.";
+
+/* Server tags, profile boards and custom presence */
+"profile.tag.help" = "Serverdetails anzeigen";
+"profile.tag.accessibility" = "Server-Tag %@";
+"profile.tag.server" = "Server";
+"profile.board.favorite" = "Lieblingsspiel";
+"profile.board.rotation" = "Aktuell gespielt";
+"profile.board.played" = "Gespielte Spiele";
+"profile.board.wishlist" = "Möchte ich spielen";
+"activity.custom.kind.playing" = "Spielt";
+"activity.custom.kind.streaming" = "Streamt";
+"activity.custom.kind.listening" = "Hört";
+"activity.custom.kind.watching" = "Schaut";
+"activity.custom.kind.competing" = "Tritt an";
+"activity.custom.timer.none" = "Kein Timer";
+"activity.custom.timer.elapsed" = "Zeit seit dem Aktivieren";
+"activity.custom.timer.range" = "Eigener Start und Ende";
+"profile.private" = "Dieses Profil ist privat. Biografie, Status und weitere Details sind für dich ausgeblendet.";
+"profile.partial" = "Teile dieses Profils konnten nicht geladen werden.";
+"profile.retry" = "Erneut versuchen";
+"profile.mutualsUnavailable" = "Gemeinsame Freunde und Server sind nicht verfügbar.";
+"profile.connectionsUnavailable" = "Verknüpfungen sind nicht verfügbar.";
+"profile.games" = "Spiele";
+"profile.board.unknownGame" = "Spiel %@";
+"profile.board.more" = "%d weitere";
+"profile.editServerProfile" = "Serverprofil bearbeiten";
+"profile.viewBadges" = "Abzeichen durchsuchen";
+
+/* Friend nicknames */
+"menu.user.addNickname" = "Freundesnamen vergeben";
+"menu.user.editNickname" = "Freundesnamen bearbeiten";
+"friends.nickname.title" = "Spitzname für %@";
+"friends.nickname.field" = "Spitzname";
+"friends.nickname.hint" = "Nur du siehst ihn. Leer lassen zum Entfernen. Server-Spitznamen bleiben unverändert.";
+
+/* Server profile editing */
+"serverProfile.title" = "Serverprofil in %@";
+"serverProfile.nickname" = "Spitzname";
+"serverProfile.nicknameForbidden" = "Du kannst deinen Spitznamen auf diesem Server nicht ändern.";
+"serverProfile.pronouns" = "Pronomen";
+"serverProfile.bio" = "Über mich";
+"serverProfile.avatar" = "Avatar";
+"serverProfile.banner" = "Banner";
+"serverProfile.choose" = "Auswählen…";
+"serverProfile.remove" = "Entfernen";
+"serverProfile.undo" = "Rückgängig";
+"serverProfile.imageChosen" = "Neues Bild";
+"serverProfile.imageRemoving" = "Wird entfernt";
+"serverProfile.imageGlobal" = "Wie im Hauptprofil";
+"serverProfile.nitroNote" = "Server-Avatar, Banner oder Biografie benötigen eventuell Nitro. Discord entscheidet, was angenommen wird.";
+"menu.server.editProfile" = "Serverprofil bearbeiten";
+
+/* Badge directory */
+"badges.directory.title" = "Abzeichen";
+"badges.directory.failed" = "Abzeichen konnten nicht geladen werden";
+"badges.directory.empty" = "Keine Abzeichen vorhanden";
+"badges.directory.earned" = "Erhalten";
+"badges.directory.earnedOn" = "Erhalten am %@";
+"badges.directory.notEarned" = "Noch nicht erhalten";
+
+/* Spotify activity */
+"activity.spotify.title" = "Hört Spotify";
+"activity.spotify.by" = "von %@";
+"activity.spotify.on" = "auf %@";
+"activity.spotify.open" = "In Spotify öffnen";
+"activity.spotify.progress" = "Position im Titel";
+
+/* Custom Rich Presence */
+"settings.tab.activity" = "Aktivität";
+"settings.tab.games" = "Registrierte Spiele";
+"activity.custom.preview" = "Vorschau";
+"activity.custom.previewEmpty" = "Gib einen Namen ein, um deine Aktivität zu sehen.";
+"activity.custom.previewImages" = "Discord zeigt anderen deine Bilder; die Vorschau lädt keine Bilder von fremden Servern.";
+"activity.custom.section" = "Rich Presence";
+"activity.custom.type" = "Aktivitätstyp";
+"activity.custom.name" = "Name";
+"activity.custom.details" = "Details";
+"activity.custom.state" = "Status";
+"activity.custom.streamURL" = "Stream-URL";
+"activity.custom.timer" = "Timer";
+"activity.custom.start" = "Start";
+"activity.custom.end" = "Ende";
+"activity.custom.party" = "Gruppengröße";
+"activity.custom.partyCurrent" = "Aktuelle Gruppengröße";
+"activity.custom.partyMax" = "Maximale Gruppengröße";
+"activity.custom.images" = "Bilder";
+"activity.custom.applicationID" = "Anwendungs-ID";
+"activity.custom.largeImage" = "URL des großen Bildes";
+"activity.custom.largeText" = "Text des großen Bildes";
+"activity.custom.smallImage" = "URL des kleinen Bildes";
+"activity.custom.smallText" = "Text des kleinen Bildes";
+"activity.custom.imagesNote" = "Bild-URLs müssen https verwenden und benötigen die ID einer eigenen Anwendung.";
+"activity.custom.buttons" = "Schaltflächen";
+"activity.custom.buttonLabel" = "Beschriftung";
+"activity.custom.buttonURL" = "Link der Schaltfläche";
+"activity.custom.sharing" = "Aktivität wird geteilt";
+"activity.custom.notSharing" = "Wird nicht geteilt";
+"activity.custom.share" = "Teilen";
+"activity.custom.update" = "Aktualisieren";
+"activity.custom.stop" = "Nicht mehr teilen";
+"activity.custom.sharingOff" = "Das Teilen von Aktivitäten ist in den Datenschutzeinstellungen deaktiviert.";
+
+/* Registered games */
+"games.registered" = "Deine Spiele";
+"games.none" = "Noch keine Spiele hinzugefügt.";
+"games.addRunning" = "Laufende App hinzufügen";
+"games.addApplication" = "Programm hinzufügen …";
+"games.detected" = "Gerade erkannt";
+"games.detectedNone" = "Kein laufendes Spiel erkannt.";
+"games.rename" = "Umbenennen";
+"games.renameName" = "%@ umbenennen";
+"games.name" = "Spielname";
+"games.remove" = "%@ entfernen";
+"games.invalidName" = "Dieser Name kann nicht verwendet werden.";
+
+/* Theme editor */
+"themeEditor.section" = "Eigenes Design";
+"themeEditor.edit" = "Design-Editor …";
+"themeEditor.import" = "Importieren …";
+"themeEditor.export" = "Exportieren …";
+"themeEditor.title" = "Design-Editor";
+"themeEditor.name" = "Name des Designs";
+"themeEditor.defaultName" = "Mein Design";
+"themeEditor.variant" = "Erscheinungsbild";
+"themeEditor.light" = "Hell";
+"themeEditor.dark" = "Dunkel";
+"themeEditor.colors" = "Farben";
+"themeEditor.color.accent" = "Akzent";
+"themeEditor.color.base" = "Fensterhintergrund";
+"themeEditor.color.sidebar" = "Seitenleiste";
+"themeEditor.color.chat" = "Unterhaltung";
+"themeEditor.color.raised" = "Erhöhte Flächen";
+"themeEditor.color.text" = "Textfarbe";
+"themeEditor.color.muted" = "Sekundärer Text";
+"themeEditor.useDefault" = "Standard für %@ verwenden";
+"themeEditor.ignoredDark" = "Im dunklen Erscheinungsbild schlecht lesbar und wird nicht verwendet.";
+"themeEditor.ignoredLight" = "Im hellen Erscheinungsbild schlecht lesbar und wird nicht verwendet.";
+"themeEditor.shape" = "Form und Größe";
+"themeEditor.radius" = "Eckenradius";
+"themeEditor.textSize" = "Textgröße der Nachrichten";
+"themeEditor.preview" = "Designvorschau";
+"themeEditor.previewMessage" = "So sehen Nachrichten aus.";
+"themeEditor.previewMuted" = "Weitere Details";
+"themeEditor.previewComposer" = "Nachricht an #general";
+"themeEditor.apply" = "Sichern und anwenden";
+"themeEditor.error.size" = "Die Design-Datei ist zu groß.";
+"themeEditor.error.format" = "Diese Datei ist kein Design-Paket.";
+
+/* Imported fonts */
+"fonts.section" = "Schriften";
+"fonts.role.text" = "Nachrichten und Namen";
+"fonts.role.code" = "Quelltext";
+"fonts.system" = "Systemschrift";
+"fonts.choose" = "Datei wählen …";
+"fonts.chooseFor" = "Schrift für %@ wählen";
+"fonts.reset" = "Zurücksetzen";
+"fonts.resetFor" = "Schrift für %@ zurücksetzen";
+"fonts.note" = "TrueType- und OpenType-Dateien. Sie werden in PaneCord kopiert und nicht auf deinem Mac installiert.";
+"fonts.error.type" = "Wähle eine .ttf- oder .otf-Datei.";
+"fonts.error.size" = "Die Schriftdatei ist größer als 20 MB.";
+"fonts.error.unreadable" = "Diese Schrift konnte nicht geladen werden.";
+
+/* Cosmetics */
+"cosmetics.section" = "Profil-Verzierungen";
+"cosmetics.decorations" = "Avatar-Dekorationen anzeigen";
+"cosmetics.nameplates" = "Namensschilder anzeigen";
+"cosmetics.nameStyles" = "Namensstile anzeigen";
+"cosmetics.effects" = "Profileffekte und -rahmen anzeigen";
+"cosmetics.note" = "Gilt für andere. Deine eigenen werden immer angezeigt.";
+
+/* Recordable actions */
+"app.menu.voice" = "Sprache";
+"shortcuts.action.toggleMute" = "Stummschaltung umschalten";
+"shortcuts.action.toggleDeafen" = "Taubschaltung umschalten";
+"shortcuts.action.disconnectVoice" = "Sprachkanal verlassen";
+"shortcuts.action.directMessages" = "Direktnachrichten";
+"shortcuts.action.threads" = "Threads anzeigen";
+"settings.shortcuts.unassigned" = "Nicht belegt";
+
+/* Accessibility */
+"a11y.rail.mentions" = "Erwähnungen: %d";
+"a11y.rail.addServer" = "Server hinzufügen";
+"a11y.rail.folderExpanded" = "Ordner ist geöffnet";
+"a11y.rail.folderCollapsed" = "Ordner ist geschlossen";
+"a11y.channel.joinVoice" = "Tritt dem Sprachkanal bei";
+"a11y.voice.speaking" = "spricht";
+"a11y.voice.soundboard" = "spielt einen Soundboard-Klang ab";
+"a11y.voice.camera" = "Kamera an";
+"a11y.voice.screen" = "teilt den Bildschirm";
+"a11y.voice.watching" = "%d schauen zu";
+"a11y.voice.paused" = "Übertragung pausiert";
+"a11y.voice.suppressed" = "unterdrückt";
+"a11y.voice.serverMuted" = "vom Server stummgeschaltet";
+"a11y.voice.serverDeafened" = "vom Server taubgeschaltet";
+"a11y.voice.muted" = "stumm";
+"a11y.voice.deafened" = "taub";
+"a11y.voice.mutedForYou" = "für dich stummgeschaltet";

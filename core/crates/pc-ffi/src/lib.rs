@@ -43,6 +43,7 @@ mod poll_actions;
 mod poll_refresh;
 mod presence;
 mod privacy_settings;
+mod profile_extras;
 mod prune;
 mod screening;
 mod thread_admin;
@@ -1004,6 +1005,20 @@ pub struct UserProfileView {
     /// Nitro profile theme: primary (top) and accent (bottom) card colours as 0xRRGGBB.
     /// Empty when the user has no theme.
     pub theme_colors: Vec<u64>,
+    /// Profile Privacy withheld details from this viewer.
+    #[uniffi(default = false)]
+    pub is_private: bool,
+    /// Which sections the response left out. A missing section is unavailable, which is
+    /// different from an empty one.
+    #[uniffi(default = true)]
+    pub profile_details_available: bool,
+    #[uniffi(default = true)]
+    pub mutuals_available: bool,
+    #[uniffi(default = true)]
+    pub connections_available: bool,
+    /// The game boards on the profile, in the order Discord sent them.
+    #[uniffi(default = [])]
+    pub board: Vec<profile_extras::ProfileBoardView>,
 }
 fn project_invite(value: pc_http::InviteInfo) -> InvitePreview {
     InvitePreview {
@@ -1060,6 +1075,11 @@ fn project_profile(
     let user_id = value.user.id.0;
     let profile_effect_sku = value.profile_effect_sku();
     let profile_frame_sku = value.profile_frame_sku();
+    let is_private = value.private;
+    let board = profile_extras::project_board(&value.widgets);
+    let profile_details_available = value.user_profile.is_some();
+    let mutuals_available = value.mutual_guilds.is_some() && value.mutual_friends.is_some();
+    let connections_available = value.connected_accounts.is_some();
     let details = value.user_profile.unwrap_or_default();
     let guild_id = requested_guild.filter(|_| {
         value.guild_member.is_some()
@@ -1131,6 +1151,11 @@ fn project_profile(
         mutual_friends_count: value.mutual_friends_count,
         profile_effect_sku,
         profile_frame_sku,
+        is_private,
+        profile_details_available,
+        mutuals_available,
+        connections_available,
+        board,
         connected_accounts: value
             .connected_accounts
             .unwrap_or_default()
@@ -6106,8 +6131,17 @@ pub enum RelationshipAction {
     Unignore,
 }
 
+/// One level of a tiered badge.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct UserBadgeTierView {
+    pub key: String,
+    pub name: Option<String>,
+    pub icon_url: Option<String>,
+    pub milestone_text: Option<String>,
+}
+
 /// One badge from a user's badge catalog.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct UserBadgeView {
     pub badge_id: u32,
     pub name: Option<String>,
@@ -6121,6 +6155,22 @@ pub struct UserBadgeView {
     pub current_tier: Option<String>,
     pub next_tier: Option<String>,
     pub info_label: Option<String>,
+    pub tiers: Vec<UserBadgeTierView>,
+    pub progress_current: Option<f64>,
+    pub progress_threshold: Option<f64>,
+    pub progress_label: Option<String>,
+    /// Unix milliseconds.
+    pub obtained_at_ms: Option<i64>,
+}
+
+/// Discord sends the date as ISO-8601 text or as Unix seconds or milliseconds.
+fn badge_date_ms(value: &str) -> Option<i64> {
+    match value.parse::<i64>() {
+        Ok(number) if number > 100_000_000_000 => Some(number),
+        Ok(number) if number > 0 => number.checked_mul(1000),
+        Ok(_) => None,
+        Err(_) => messages::timestamp_ms(value),
+    }
 }
 
 pub(crate) fn project_user_badge(value: pc_http::UserBadge) -> UserBadgeView {
@@ -6136,6 +6186,20 @@ pub(crate) fn project_user_badge(value: pc_http::UserBadge) -> UserBadgeView {
         current_tier: value.current_tier,
         next_tier: value.next_tier,
         info_label: value.info_label,
+        tiers: value
+            .tiers
+            .into_iter()
+            .map(|tier| UserBadgeTierView {
+                key: tier.key,
+                name: tier.name,
+                icon_url: tier.icon_url,
+                milestone_text: tier.milestone_text,
+            })
+            .collect(),
+        progress_current: value.progress.as_ref().map(|progress| progress.current),
+        progress_threshold: value.progress.as_ref().map(|progress| progress.threshold),
+        progress_label: value.progress.and_then(|progress| progress.label),
+        obtained_at_ms: value.obtained_at.as_deref().and_then(badge_date_ms),
     }
 }
 
@@ -7234,6 +7298,39 @@ pub struct ActivityView {
     pub timestamps: Option<ActivityTimestampsView>,
     pub party: Option<ActivityPartyView>,
     pub buttons: Vec<ActivityButtonView>,
+    /// The track a Listening to Spotify activity is playing, for an "open in Spotify" link.
+    #[uniffi(default = None)]
+    pub spotify_track_id: Option<String>,
+}
+/// Resolves an activity image key to a URL: Spotify album art, Discord's media proxy, or an
+/// application asset. A key that cannot be resolved is passed through, and draws a placeholder.
+fn activity_image(key: &str, application_id: Option<&str>) -> String {
+    let safe = |s: &str| {
+        !s.is_empty()
+            && s.len() <= 256
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    };
+    if let Some(hash) = key.strip_prefix("spotify:") {
+        if safe(hash) {
+            return format!("https://i.scdn.co/image/{hash}");
+        }
+    } else if let Some(path) = key.strip_prefix("mp:") {
+        if path.starts_with("external/")
+            && path.len() <= 1024
+            && !path.bytes().any(|b| b.is_ascii_control() || b == b'\\')
+        {
+            return format!("https://media.discordapp.net/{path}");
+        }
+    } else if let Some(app) = application_id.and_then(|id| id.parse::<u64>().ok())
+        && app != 0
+        && !key.is_empty()
+        && key.len() <= 32
+        && key.bytes().all(|b| b.is_ascii_digit())
+    {
+        return format!("https://cdn.discordapp.com/app-assets/{app}/{key}.png?size=128");
+    }
+    key.to_owned()
 }
 /// One equipped avatar decoration, already resolved to a CDN address.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
@@ -7356,6 +7453,39 @@ fn wire_name_style(value: &pc_model::NameStyle) -> Option<NameStyleView> {
         colors,
     })
 }
+/// A server tag next to a name: the tag text, its issuing server and the badge artwork.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct GuildTagView {
+    pub guild_id: u64,
+    pub tag: String,
+    /// The badge artwork on Discord's CDN, when the tag has a usable badge hash.
+    pub badge_url: Option<String>,
+}
+fn project_guild_tag(value: &pc_account::GuildTag) -> GuildTagView {
+    GuildTagView {
+        guild_id: value.guild,
+        tag: value.tag.clone(),
+        badge_url: value.badge.as_ref().map(|hash| {
+            format!(
+                "https://cdn.discordapp.com/clan-badges/{}/{hash}.png?size=64",
+                value.guild
+            )
+        }),
+    }
+}
+/// Reads a server tag from the shared wire type, applying the same validation as the account
+/// path so a message author and a member row agree on which tags are drawable.
+pub(crate) fn wire_guild_tag(user: &pc_model::User) -> Option<GuildTagView> {
+    let wire = user.primary_guild.as_ref().or(user.clan.as_ref())?;
+    pc_account::GuildTag::from_parts(
+        wire.identity_guild_id.map(|id| id.0),
+        wire.identity_enabled,
+        wire.tag.as_deref(),
+        wire.badge.as_deref(),
+    )
+    .as_ref()
+    .map(project_guild_tag)
+}
 /// One equipped nameplate, already resolved to CDN addresses.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct NameplateView {
@@ -7433,9 +7563,13 @@ pub struct AccountUser {
     pub nameplate: Option<NameplateView>,
     /// The Nitro display name style this user has equipped, if any.
     pub name_style: Option<NameStyleView>,
+    /// The server tag this user wears, if any.
+    #[uniffi(default = None)]
+    pub guild_tag: Option<GuildTagView>,
 }
 impl From<pc_model::User> for AccountUser {
     fn from(v: pc_model::User) -> Self {
+        let guild_tag = wire_guild_tag(&v);
         Self {
             id: v.id.0,
             display_name: v.global_name.unwrap_or_else(|| v.username.clone()),
@@ -7448,6 +7582,7 @@ impl From<pc_model::User> for AccountUser {
             avatar_decoration: None,
             nameplate: None,
             name_style: None,
+            guild_tag,
         }
     }
 }
@@ -8148,6 +8283,7 @@ fn project_user(user: &pc_account::User) -> Option<AccountUser> {
         avatar_decoration: user.avatar_decoration.as_ref().and_then(project_decoration),
         nameplate: user.nameplate.as_ref().and_then(project_nameplate),
         name_style: user.name_style.as_ref().and_then(project_name_style),
+        guild_tag: user.guild_tag.as_ref().map(project_guild_tag),
     })
 }
 fn activity_text(a: &pc_account::Activity) -> Option<String> {
@@ -8182,9 +8318,15 @@ fn project_activity(a: &pc_account::Activity) -> Option<ActivityView> {
             animated: e.animated,
         }),
         assets: a.assets.as_ref().map(|x| ActivityAssetsView {
-            large_image: x.large_image.clone(),
+            large_image: x
+                .large_image
+                .as_deref()
+                .map(|key| activity_image(key, a.application_id.as_deref())),
             large_text: x.large_text.clone(),
-            small_image: x.small_image.clone(),
+            small_image: x
+                .small_image
+                .as_deref()
+                .map(|key| activity_image(key, a.application_id.as_deref())),
             small_text: x.small_text.clone(),
         }),
         timestamps: a.timestamps.as_ref().map(|x| ActivityTimestampsView {
@@ -8204,6 +8346,11 @@ fn project_activity(a: &pc_account::Activity) -> Option<ActivityView> {
                 url: b.url.clone(),
             })
             .collect(),
+        spotify_track_id: a
+            .sync_id
+            .clone()
+            .filter(|_| a.kind == Some(2) && a.name.as_deref() == Some("Spotify"))
+            .filter(|id| id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric())),
     })
 }
 #[derive(Clone, uniffi::Record)]
@@ -8581,6 +8728,8 @@ mod tests {
             avatar_decoration_data: None,
             collectibles: None,
             display_name_styles: None,
+            primary_guild: None,
+            clan: None,
         };
         let invite = project_invite(pc_http::InviteInfo {
             code: "abc".into(),
@@ -8661,6 +8810,8 @@ mod tests {
                     },
                 ]),
                 profile_effect: None,
+                private: false,
+                widgets: Vec::new(),
             },
             Some(5),
         );
@@ -12827,6 +12978,7 @@ mod tests {
                     label: "Join".into(),
                     url: "https://example.com/join".into(),
                 }],
+                spotify_track_id: None,
             }]
         );
     }
@@ -12899,6 +13051,7 @@ mod tests {
                 timestamps: None,
                 party: None,
                 buttons: vec![],
+                spotify_track_id: None,
             }]
         );
     }
@@ -18110,5 +18263,111 @@ mod scheduled_event_recurrence_tests {
             "https://discord.com/api/v9/guilds/5/scheduled-events/7/exceptions/11"
         );
         assert_eq!(requests[3].method, "DELETE");
+    }
+}
+
+#[cfg(test)]
+mod profile_availability_tests {
+    use super::*;
+
+    fn project(json: serde_json::Value) -> UserProfileView {
+        let wire: pc_http::UserProfileResponse = serde_json::from_value(json).unwrap();
+        project_profile(wire, None)
+    }
+
+    #[test]
+    fn a_missing_section_is_unavailable_and_an_empty_one_is_not() {
+        let full = project(serde_json::json!({
+            "user":{"id":"1","username":"a"},
+            "user_profile":{"bio":"x"},
+            "mutual_guilds":[], "mutual_friends":[], "connected_accounts":[]
+        }));
+        assert!(
+            full.profile_details_available && full.mutuals_available && full.connections_available
+        );
+        assert!(!full.is_private);
+        let partial = project(serde_json::json!({
+            "user":{"id":"1","username":"a"},
+            "mutual_guilds":null, "mutual_friends":[]
+        }));
+        assert!(!partial.profile_details_available);
+        assert!(!partial.mutuals_available);
+        assert!(!partial.connections_available);
+    }
+
+    #[test]
+    fn the_private_flag_and_boards_reach_the_view() {
+        let view = project(serde_json::json!({
+            "user":{"id":"1","username":"a"},
+            "user_profile":{},
+            "private": true,
+            "widgets":[{"data":{"type":"favorite_games","games":[{"game_id":"9"}]}}]
+        }));
+        assert!(view.is_private);
+        assert_eq!(view.board.len(), 1);
+        assert_eq!(view.board[0].games[0].game_id, 9);
+    }
+
+    #[test]
+    fn the_profile_user_keeps_a_valid_server_tag() {
+        let view = project(serde_json::json!({
+            "user":{"id":"1","username":"a","primary_guild":{"identity_guild_id":"5","identity_enabled":true,"tag":"HI"}},
+            "user_profile":{}
+        }));
+        assert_eq!(view.user.guild_tag.unwrap().tag, "HI");
+    }
+}
+
+#[cfg(test)]
+mod activity_projection_tests {
+    use super::*;
+
+    #[test]
+    fn activity_images_resolve_per_source_and_spotify_exposes_its_track() {
+        let spotify = pc_account::Activity {
+            kind: Some(2),
+            name: Some("Spotify".into()),
+            details: Some("Song".into()),
+            sync_id: Some("4uLU6hMCjMI75M1A2tKUQC".into()),
+            assets: Some(pc_account::ActivityAssets {
+                large_image: Some("spotify:ab67616d0000b273abc".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let view = project_activity(&spotify).unwrap();
+        assert_eq!(
+            view.assets.unwrap().large_image.as_deref(),
+            Some("https://i.scdn.co/image/ab67616d0000b273abc")
+        );
+        assert_eq!(
+            view.spotify_track_id.as_deref(),
+            Some("4uLU6hMCjMI75M1A2tKUQC")
+        );
+
+        let game = pc_account::Activity {
+            kind: Some(0),
+            name: Some("Game".into()),
+            application_id: Some("77".into()),
+            sync_id: Some("abc".into()),
+            assets: Some(pc_account::ActivityAssets {
+                large_image: Some("123".into()),
+                small_image: Some("mp:external/x/https/a.png".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let view = project_activity(&game).unwrap();
+        let assets = view.assets.unwrap();
+        assert_eq!(
+            assets.large_image.as_deref(),
+            Some("https://cdn.discordapp.com/app-assets/77/123.png?size=128")
+        );
+        assert_eq!(
+            assets.small_image.as_deref(),
+            Some("https://media.discordapp.net/external/x/https/a.png")
+        );
+        assert_eq!(view.spotify_track_id, None);
+        assert_eq!(activity_image("big", Some("77")), "big");
     }
 }

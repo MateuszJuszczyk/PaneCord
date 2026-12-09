@@ -18,9 +18,13 @@ struct RowContext: Equatable {
     /// Whether the account enables Copy ID actions in the row and its author profile.
     var developerMode = false
     var scope: SidebarScope?
+    /// Imported fonts and theme metrics.
+    var type = TypographyStyle()
+    /// A custom theme's text colours; nil keeps the system label colours.
+    var textColors: ThemeTextColors?
 
     /// Only these fields change row height.
-    var layoutKey: RowLayoutKey { RowLayoutKey(density: density, display: display) }
+    var layoutKey: RowLayoutKey { RowLayoutKey(density: density, display: display, type: type) }
 
     /// What every row draws. The per-person name and colour tables are compared separately
     /// (`peopleChanged`), so a member-list update reloads only the rows of people whose name
@@ -29,6 +33,7 @@ struct RowContext: Equatable {
     func sharesRows(with other: RowContext) -> Bool {
         density == other.density && accent == other.accent && meID == other.meID
             && display == other.display && developerMode == other.developerMode
+            && type == other.type && textColors == other.textColors
     }
 
     /// People whose display name or role colour differs between two contexts.
@@ -112,6 +117,10 @@ final class RowActions {
     var loadBadges: ((Snowflake) async -> [UserBadge])?
     /// One author's profile effect artwork. Nil hides the effect in the profile card.
     var loadProfileEffect: ((Snowflake) async -> ProfileEffect?)?
+    /// Frames, boards and server-profile editing for one author's card.
+    var profileExtras: ((Snowflake) -> ProfileCardLoaders)?
+    /// The model a server tag popout reads its server from; hosted rows have no environment.
+    var tagSource: AppModel?
     /// Posts one component interaction. Nil leaves the controls visible but inert.
     var componentInteraction: (@MainActor (ComponentInteraction) async -> Void)?
 }
@@ -525,6 +534,26 @@ private struct MessageRow: View {
             .accessibilityLabel(announcement)
             .accessibilityAddTraits(.isButton)
             .accessibilityHint(LocalizedString.string("chat.row.openMenu"))
+            .accessibilityActions { accessibilityRowActions }
+        }
+    }
+
+    /// The everyday context-menu entries, offered directly to the VoiceOver actions rotor.
+    @ViewBuilder private var accessibilityRowActions: some View {
+        if message.delivery == .sent, let actions {
+            Button(LocalizedString.string("chat.row.reply")) { actions.reply(message) }
+            if let choose = actions.chooseReaction {
+                Button(LocalizedString.string("chat.row.moreReactions")) { choose(message) }
+            }
+            if message.author.id == context.meID, message.isEditable(by: context.meID) {
+                Button(LocalizedString.string("chat.row.edit")) { actions.edit(message) }
+            }
+            if !message.content.isEmpty {
+                Button(LocalizedString.string("menu.message.copyText")) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(message.content, forType: .string)
+                }
+            }
         }
     }
 
@@ -546,7 +575,8 @@ private struct MessageRow: View {
                                   loadBadges: actions?.loadBadges.map { load in { await load(message.author.id) } },
                                   loadProfileEffect: actions?.loadProfileEffect,
                                   sendMessage: message.author.id == context.meID ? nil
-                                    : actions?.messageUser.map { send in { await send(message.author.id, $0) } })
+                                    : actions?.messageUser.map { send in { await send(message.author.id, $0) } },
+                                  extras: actions?.profileExtras?(message.author.id))
                     .modifier(AuthorMenu(user: message.author, menu: actions?.userMenu))
             }
         } else {
@@ -568,8 +598,8 @@ private struct MessageRow: View {
     /// No nameplate here: Discord draws those in the member and conversation lists only.
     private var authorName: some View {
         StyledName(text: context.displayNames[message.author.id] ?? message.author.displayName,
-                   style: message.author.nameStyle, fallback: nameColor)
-            .font(.system(size: 14.5, weight: .semibold))
+                   style: message.author.shownNameStyle, fallback: nameColor)
+            .font(context.type.text(size: 14.5, weight: .semibold))
     }
 
     private var header: some View {
@@ -583,6 +613,7 @@ private struct MessageRow: View {
                     .padding(.horizontal, 4).padding(.vertical, 1)
                     .background(RoundedRectangle(cornerRadius: 4).fill(context.accent == .monochrome ? Color.primary.opacity(0.16) : context.accent.color))
             }
+            if let tag = message.author.guildTag { GuildTagChip(tag: tag, interactive: !isMeasuring, source: actions?.tagSource) }
             Text(timestampLabel)
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)

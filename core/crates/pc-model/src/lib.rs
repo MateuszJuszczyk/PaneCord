@@ -97,6 +97,29 @@ pub struct User {
         skip_serializing_if = "Option::is_none"
     )]
     pub display_name_styles: Option<NameStyle>,
+    /// The server tag the user wears. Unofficial for normal accounts: read from `primary_guild`,
+    /// with the older `clan` shape as a fallback. A malformed object is dropped.
+    #[serde(
+        default,
+        deserialize_with = "lenient::opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub primary_guild: Option<PrimaryGuild>,
+    #[serde(default, deserialize_with = "lenient::opt", skip_serializing)]
+    pub clan: Option<PrimaryGuild>,
+}
+/// A server tag as it arrives on the wire. Nothing here is validated: `pc-account` decides
+/// whether it is drawable.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PrimaryGuild {
+    #[serde(default)]
+    pub identity_guild_id: Option<Snowflake>,
+    #[serde(default)]
+    pub identity_enabled: Option<bool>,
+    #[serde(default)]
+    pub tag: Option<String>,
+    #[serde(default)]
+    pub badge: Option<String>,
 }
 /// One equipped avatar decoration as it arrives on the wire. `asset` is a preset hash, not a URL.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

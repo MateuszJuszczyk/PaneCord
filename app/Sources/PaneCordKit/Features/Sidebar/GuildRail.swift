@@ -40,7 +40,7 @@ struct GuildRail: View {
                     }
                 }
 
-                RailItem(isSelected: false, hasUnread: false, mentions: 0, id: "add", help: "Add a Server") {
+                RailItem(isSelected: false, hasUnread: false, mentions: 0, id: "add", help: LocalizedString.string("a11y.rail.addServer")) {
                     model.presentJoinServer()
                 } icon: { _ in
                     Circle().fill(.primary.opacity(0.07))
@@ -155,7 +155,9 @@ private struct RailItem<Icon: View>: View {
                 .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: isSelected)
         }
         .onHover { hovering = $0 }
-        .accessibilityLabel(help + (mentions > 0 ? ", \(mentions) mentions" : hasUnread ? ", unread" : ""))
+        .accessibilityLabel(help)
+        .accessibilityValue(mentions > 0 ? LocalizedString.string("a11y.rail.mentions", mentions)
+                            : hasUnread ? LocalizedString.string("sidebar.channel.unread") : "")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
@@ -185,6 +187,7 @@ private struct FolderView: View {
                         }
                     }
             }
+            .accessibilityHint(LocalizedString.string(expanded ? "a11y.rail.folderExpanded" : "a11y.rail.folderCollapsed"))
             .modifier(RailDraggable(item: .folder(folder.id), isOpenFolder: expanded))
             .contextMenu { folderMenu }
             if expanded {

@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 /// Detail column with an AppKit message list above the glass composer.
 struct ChatView: View {
+    @Environment(\.communityThemePalette) private var themePalette
     @Environment(AppModel.self) private var model
     @State private var actions = RowActions()
     @State private var replyState = ReplyComposerState()
@@ -241,6 +242,8 @@ struct ChatView: View {
                     actions.isGuildMember = { [weak model] guild in model?.guild(guild) != nil }
                     actions.liveAuthor = { [weak model] id in model?.liveAuthor(id) }
                     actions.loadBadges = { id in await model.loadUserBadges(id) }
+                    actions.tagSource = model
+                    actions.profileExtras = { id in ProfileCardLoaders(model, user: id) }
                     actions.loadProfileEffect = { sku in await model.loadProfileEffect(sku) }
                     actions.note = { [weak model] id in model?.note(for: id) }
                     actions.saveNote = { [weak model] id, text in await model?.setUserNote(id, note: text) ?? false }
@@ -345,6 +348,8 @@ struct ChatView: View {
                     actions.isGuildMember = { [weak model] guild in model?.guild(guild) != nil }
                     actions.liveAuthor = { [weak model] id in model?.liveAuthor(id) }
                     actions.loadBadges = { id in await model.loadUserBadges(id) }
+                    actions.tagSource = model
+                    actions.profileExtras = { id in ProfileCardLoaders(model, user: id) }
                     actions.loadProfileEffect = { sku in await model.loadProfileEffect(sku) }
                     actions.note = { [weak model] id in model?.note(for: id) }
                     actions.saveNote = { [weak model] id, text in await model?.setUserNote(id, note: text) ?? false }
@@ -420,7 +425,8 @@ struct ChatView: View {
         var display = MessageDisplayPreferences(model.userSettings)
         display.pluginRevision = PluginHost.shared.displayRevision
         return RowContext(density: model.appearance.density, accent: model.appearance.accent, meID: model.currentUser?.id, roleColors: colors, displayNames: names,
-                          display: display, developerMode: model.developerMode, scope: model.scope)
+                          display: display, developerMode: model.developerMode, scope: model.scope,
+                          type: Typography.shared.style, textColors: ThemeTextColors(themePalette))
     }
 }
 
@@ -635,7 +641,7 @@ struct Composer: View {
                 insertionTools
                 TextField(placeholder, text: activeDraft, selection: activeSelection, axis: .vertical)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 14.5))
+                    .font(Typography.shared.style.text(size: 14.5))
                     .lineLimit(1...6)
                     .focused($focused)
                     .background(ComposerPasteMonitor(isActive: focused && acceptsAttachments) { paste($0) })

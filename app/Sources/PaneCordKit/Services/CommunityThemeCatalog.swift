@@ -91,7 +91,8 @@ enum CommunityThemeCatalog {
         let light = package.theme.light?.palette
         let dark = package.theme.dark?.palette
         guard light != nil || dark != nil else { throw Failure.invalidPackage }
-        return CommunityTheme(id: entry.id, name: entry.manifest.name, light: light, dark: dark)
+        return CommunityTheme(id: entry.id, name: entry.manifest.name, light: light, dark: dark,
+                              bodySize: package.theme.style?.body_size, radius: package.theme.style?.widget_radius)
     }
 
     private static func download(_ url: URL, limit: Int) async throws -> Data {
@@ -133,6 +134,12 @@ enum CommunityThemeCatalog {
         struct Variants: Decodable {
             let light: Variant?
             let dark: Variant?
+            let style: Style?
+        }
+
+        struct Style: Decodable {
+            let body_size: Double?
+            let widget_radius: Double?
         }
 
         struct Variant: Decodable {

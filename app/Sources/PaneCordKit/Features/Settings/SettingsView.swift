@@ -150,6 +150,8 @@ public struct SettingsView: View {
         case .appearance: AppearancePane()
         case .notifications: NotificationsPane()
         case .voiceVideo: VoiceVideoPane()
+        case .activity: ActivityPane()
+        case .games: RegisteredGamesPane()
         case .shortcuts: NavigationShortcutsPane(shortcuts: shortcuts)
         case .language: LanguagePane()
         case .plugins: PluginsPane()
@@ -172,14 +174,14 @@ public struct SettingsView: View {
     }
 
     private enum Pane: CaseIterable, Identifiable {
-        case account, privacy, sessions, general, appearance, notifications, voiceVideo, shortcuts, language, plugins, advanced, about
+        case account, privacy, sessions, general, appearance, notifications, voiceVideo, activity, games, shortcuts, language, plugins, advanced, about
 
         var id: Self { self }
 
         var group: PaneGroup {
             switch self {
             case .account, .privacy, .sessions: .account
-            case .general, .appearance, .notifications, .voiceVideo, .shortcuts, .language, .plugins, .advanced, .about: .app
+            case .general, .appearance, .notifications, .voiceVideo, .activity, .games, .shortcuts, .language, .plugins, .advanced, .about: .app
             }
         }
 
@@ -192,6 +194,8 @@ public struct SettingsView: View {
             case .appearance: ("settings.tab.appearance", "paintpalette")
             case .notifications: ("settings.tab.notifications", "bell")
             case .voiceVideo: ("settings.tab.voiceVideo", "waveform")
+            case .activity: ("settings.tab.activity", "sparkles")
+            case .games: ("settings.tab.games", "gamecontroller")
             case .shortcuts: ("settings.tab.shortcuts", "keyboard")
             case .language: ("settings.tab.language", "globe")
             case .plugins: ("settings.tab.plugins", "puzzlepiece.extension")
@@ -283,6 +287,9 @@ private struct AppearancePane: View {
                 }
                 .pickerStyle(.segmented)
             }
+            CustomThemeSection()
+            FontSettingsSection()
+            CosmeticSettingsSection()
             Section {
                 Button(LocalizedString.string("settings.appearance.reset")) { model.appearance = AppearanceSettings() }
             }
