@@ -169,7 +169,7 @@ private final class SignInCredentials: SessionCredentialStore, @unchecked Sendab
     @Test func every_failure_has_a_sentence_of_its_own() {
         let failures: [LoginFailure] = [
             .InvalidLogin, .NewLocation, .PasswordReset, .InvalidCode, .TicketExpired,
-            .UnsupportedMfa, .RequiredAction, .CaptchaRequired, .Restricted, .Blocked,
+            .UnsupportedMfa, .RequiredAction, .CaptchaRequired(sitekey: "s", rqdata: nil, rqtoken: nil, sessionId: nil), .Restricted, .Blocked,
             .RateLimited(seconds: 30), .Network, .Rejected(status: 500), .UnexpectedResponse,
             .Cancelled,
         ]

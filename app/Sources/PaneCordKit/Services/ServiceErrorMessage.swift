@@ -9,6 +9,7 @@ enum ServiceErrorMessage {
     static func text(_ error: Error, fallback: @autoclosure () -> String) -> String {
         switch error {
         case CoreError.AuthInvalid: return LocalizedString.string("error.authInvalid")
+        case is CaptchaCancelled: return LocalizedString.string("captcha.cancelled")
         case CoreError.CaptchaRequired: return LocalizedString.string("error.captchaRequired")
         case CoreError.Http(let status, _, _) where status == 403:
             return LocalizedString.string("error.forbidden")

@@ -306,10 +306,12 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
         case .ignore: bridgeAction = .ignore
         case .unignore: bridgeAction = .unignore
         }
-        try await client.relationshipAction(userId: user, action: bridgeAction)
+        try await CaptchaRetry.run { captcha in
+            try await client.relationshipAction(userId: user, action: bridgeAction, captcha: captcha)
+        }
     }
     public func openDM(user: Snowflake) async throws -> PrivateChannel {
-        let channel = try await client.openDm(userId: user)
+        let channel = try await CaptchaRetry.run { captcha in try await client.openDm(userId: user, captcha: captcha) }
         return Self.privateChannels([channel])[0]
     }
     public func acceptMessageRequest(channel: Snowflake) async throws {
@@ -1071,7 +1073,7 @@ extension CoreDiscordClient {
             expiresAt: Self.isoDate(value.expiresAt))
     }
     public func joinInvite(code: String) async throws -> JoinedGuild {
-        let value = try await client.joinInvite(code: code)
+        let value = try await CaptchaRetry.run { captcha in try await client.joinInvite(code: code, captcha: captcha) }
         return JoinedGuild(id: value.id, name: value.name)
     }
     public func leaveGuild(_ guild: Snowflake) async throws {

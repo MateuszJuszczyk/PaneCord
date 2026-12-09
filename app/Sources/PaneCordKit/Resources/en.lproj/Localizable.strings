@@ -1821,7 +1821,7 @@
 "signIn.failure.ticketExpired" = "This sign-in took too long. Enter your password again.";
 "signIn.failure.unsupportedMfa" = "This account only allows a security key or passkey here. Use the QR code instead.";
 "signIn.failure.requiredAction" = "Discord wants an account step first, such as a new password. Finish it on Discord's web page, then sign in again.";
-"signIn.failure.captchaRequired" = "Discord asked for a verification this app cannot show. Use the QR code instead.";
+"signIn.failure.captchaRequired" = "Discord's verification was not completed. Try signing in again.";
 "signIn.failure.restricted" = "Discord stopped this sign-in for account reasons. Check the official client.";
 "signIn.failure.blocked" = "Discord blocked this request. Wait before trying again.";
 "signIn.failure.rateLimited" = "Discord is rate limiting sign-in. Wait %lld seconds before trying again.";
@@ -2214,3 +2214,38 @@
 "menu.confirm.removeFriendDetail" = "You can send a new request later.";
 "menu.confirm.block" = "Block %@?";
 "menu.confirm.blockDetail" = "They will no longer be able to message you.";
+
+/* Captcha */
+"captcha.title" = "Verification required";
+"captcha.detail" = "Discord wants to check that you are a person. Complete the check to continue.";
+"captcha.loading" = "Loading verification";
+"captcha.officialClientNote" = "Finishing this in the official Discord app is the safer option for new accounts.";
+"captcha.cancelled" = "Verification was cancelled. Try again when you are ready.";
+"captcha.expired" = "The verification expired. Cancel and try again.";
+"captcha.failed" = "The verification could not load. Cancel and try again.";
+
+/* Accounts, web login, connection */
+"accounts.switch" = "Switch Accounts";
+"accounts.add" = "Add Account…";
+"accounts.addMenu" = "Add Account…";
+"accounts.switchTo" = "Switch to %@";
+"accounts.switchingTo" = "Switching to %@…";
+"accounts.switchFailed" = "Could not switch to %@. You are back on the previous account.";
+"accounts.full" = "You can save up to %lld accounts. Remove one to add another.";
+"accounts.remove" = "Remove from This Mac";
+"accounts.removeConfirm" = "Remove %@ from this Mac?";
+"accounts.removeDetail" = "The saved sign-in is deleted. The account itself is not affected; end its sessions under Settings → Sessions.";
+"accounts.cancelAdd" = "Back to My Account";
+"accounts.savedHint" = "Accounts on this Mac";
+"connection.reconnectNow" = "Reconnect Now";
+"signIn.useWeb" = "Sign in with Discord's website";
+"signIn.openMail" = "Open Mail";
+"signIn.resendEmail" = "Send the Email Again";
+"signIn.continueOnDiscord" = "Continue on Discord's Website";
+"signIn.problem.newLocation" = "Open the email Discord sent and confirm this login, then sign in again. If it did not arrive, send it again.";
+"signIn.problem.actionRequired" = "Discord needs a step that only its own page can finish, such as choosing a new password.";
+"signIn.problem.unsupportedSecondFactor" = "This account uses a security key or passkey. Sign in on Discord's own page instead.";
+"webLogin.title" = "Sign in on Discord's website";
+"webLogin.detail" = "Sign in as you would in a browser. PaneCord only picks up the session when you finish.";
+"webLogin.loading" = "Loading Discord";
+"webLogin.privacy" = "Nothing from this page is kept on this Mac.";

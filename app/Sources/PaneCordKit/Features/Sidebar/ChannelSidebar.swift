@@ -401,6 +401,7 @@ private struct MessageRequestSection: View {
 struct UserPanel: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.accountSession) private var accountSession
     @State private var showingStatusEditor = false
     @State private var showingStatusMenu = false
     @State private var customStatus = ""
@@ -488,6 +489,10 @@ struct UserPanel: View {
             Button(LocalizedString.string("sidebar.panel.clearCustomStatus")) {
                 showingStatusMenu = false
                 Task { await model.setPresence(me.status, customStatus: nil) }
+            }
+            if let accountSession {
+                Divider()
+                AccountSwitcherSection(session: accountSession) { showingStatusMenu = false }
             }
         }
         .buttonStyle(.borderless)

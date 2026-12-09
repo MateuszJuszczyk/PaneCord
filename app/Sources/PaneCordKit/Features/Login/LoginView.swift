@@ -11,12 +11,13 @@ public struct LoginView: View {
     let approvalUsername: String?
     let onRetry: () -> Void
     let onUsePassword: () -> Void
+    let onWebLogin: (() -> Void)?
     @State private var hasShownQr = false
     public init(qrCode: NSImage?, status: String, error: String?, isBusy: Bool, approvalUsername: String? = nil,
-                onRetry: @escaping () -> Void, onUsePassword: @escaping () -> Void) {
+                onRetry: @escaping () -> Void, onUsePassword: @escaping () -> Void, onWebLogin: (() -> Void)? = nil) {
         self.qrCode = qrCode; self.status = status; self.error = error; self.isBusy = isBusy
         self.approvalUsername = approvalUsername
-        self.onRetry = onRetry; self.onUsePassword = onUsePassword
+        self.onRetry = onRetry; self.onUsePassword = onUsePassword; self.onWebLogin = onWebLogin
     }
     public var body: some View {
         VStack(spacing: 0) {
@@ -72,6 +73,11 @@ public struct LoginView: View {
             Button(LocalizedString.string("signIn.usePassword"), action: onUsePassword)
                 .buttonStyle(.link)
                 .padding(.top, 14)
+            if let onWebLogin {
+                Button(LocalizedString.string("signIn.useWeb"), action: onWebLogin)
+                    .buttonStyle(.link)
+                    .padding(.top, 6)
+            }
             Text(LocalizedString.string("login.keychainNote"))
                 .font(.footnote).foregroundStyle(.secondary).padding(.top, 18)
         }

@@ -1818,7 +1818,7 @@
 "signIn.failure.ticketExpired" = "Logowanie trwało zbyt długo. Podaj hasło jeszcze raz.";
 "signIn.failure.unsupportedMfa" = "To konto dopuszcza tutaj tylko klucz bezpieczeństwa lub passkey. Użyj kodu QR.";
 "signIn.failure.requiredAction" = "Discord wymaga najpierw kroku na koncie, na przykład nowego hasła. Dokończ go na stronie Discorda i zaloguj się ponownie.";
-"signIn.failure.captchaRequired" = "Discord zażądał weryfikacji, której ta aplikacja nie pokaże. Użyj kodu QR.";
+"signIn.failure.captchaRequired" = "Weryfikacja Discorda nie została ukończona. Spróbuj zalogować się ponownie.";
 "signIn.failure.restricted" = "Discord wstrzymał to logowanie ze względów konta. Sprawdź oficjalnego klienta.";
 "signIn.failure.blocked" = "Discord zablokował to żądanie. Odczekaj przed kolejną próbą.";
 "signIn.failure.rateLimited" = "Discord ogranicza logowanie. Odczekaj %lld s przed kolejną próbą.";
@@ -2211,3 +2211,38 @@
 "menu.confirm.removeFriendDetail" = "Później możesz wysłać nowe zaproszenie.";
 "menu.confirm.block" = "Zablokować %@?";
 "menu.confirm.blockDetail" = "Ta osoba nie będzie mogła do Ciebie pisać.";
+
+/* Captcha */
+"captcha.title" = "Wymagana weryfikacja";
+"captcha.detail" = "Discord chce sprawdzić, czy jesteś człowiekiem. Ukończ weryfikację, aby kontynuować.";
+"captcha.loading" = "Wczytywanie weryfikacji";
+"captcha.officialClientNote" = "Dla nowych kont bezpieczniej jest dokończyć to w oficjalnej aplikacji Discord.";
+"captcha.cancelled" = "Weryfikacja została anulowana. Spróbuj ponownie, gdy będziesz gotowy.";
+"captcha.expired" = "Weryfikacja wygasła. Anuluj i spróbuj ponownie.";
+"captcha.failed" = "Nie udało się wczytać weryfikacji. Anuluj i spróbuj ponownie.";
+
+/* Accounts, web login, connection */
+"accounts.switch" = "Przełącz konto";
+"accounts.add" = "Dodaj konto…";
+"accounts.addMenu" = "Dodaj konto…";
+"accounts.switchTo" = "Przełącz na %@";
+"accounts.switchingTo" = "Przełączanie na %@…";
+"accounts.switchFailed" = "Nie udało się przełączyć na %@. Wróciłeś do poprzedniego konta.";
+"accounts.full" = "Możesz zapisać maksymalnie %lld kont. Usuń jedno, aby dodać kolejne.";
+"accounts.remove" = "Usuń z tego Maca";
+"accounts.removeConfirm" = "Usunąć %@ z tego Maca?";
+"accounts.removeDetail" = "Zapisane logowanie zostanie usunięte. Samo konto się nie zmieni; zakończ jego sesje w Ustawieniach → Sesje.";
+"accounts.cancelAdd" = "Wróć do mojego konta";
+"accounts.savedHint" = "Konta na tym Macu";
+"connection.reconnectNow" = "Połącz ponownie teraz";
+"signIn.useWeb" = "Zaloguj się przez stronę Discorda";
+"signIn.openMail" = "Otwórz pocztę";
+"signIn.resendEmail" = "Wyślij e-mail ponownie";
+"signIn.continueOnDiscord" = "Kontynuuj na stronie Discorda";
+"signIn.problem.newLocation" = "Otwórz e-mail od Discorda i potwierdź to logowanie, a potem zaloguj się ponownie. Jeśli nie dotarł, wyślij go jeszcze raz.";
+"signIn.problem.actionRequired" = "Discord wymaga kroku, który można zakończyć tylko na jego stronie, na przykład ustawienia nowego hasła.";
+"signIn.problem.unsupportedSecondFactor" = "To konto używa klucza bezpieczeństwa lub klucza dostępu. Zaloguj się na stronie Discorda.";
+"webLogin.title" = "Logowanie na stronie Discorda";
+"webLogin.detail" = "Zaloguj się tak jak w przeglądarce. PaneCord przejmie sesję dopiero po zakończeniu.";
+"webLogin.loading" = "Wczytywanie Discorda";
+"webLogin.privacy" = "Nic z tej strony nie zostaje na tym Macu.";

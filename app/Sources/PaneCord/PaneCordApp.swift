@@ -27,6 +27,7 @@ struct PaneCordApp: App {
     /// The interface language. Every string is resolved while a body is evaluated, so a
     /// switch has to rebuild the tree rather than wait for the next redraw.
     @State private var localization = LocalizationStore.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init() {
         let enabled = UserDefaults.standard.bool(forKey: "PaneCordMock") || ProcessInfo.processInfo.environment["PANECORD_MOCK"] == "1"
@@ -44,9 +45,13 @@ struct PaneCordApp: App {
         WindowGroup("PaneCord") {
             Group {
                 if let model = activeModel {
-                    RootView(connectionStatus: session.connectionStatus ?? session.sessionWarning)
+                    RootView(connectionStatus: session.connectionStatus ?? session.sessionWarning,
+                             onReconnect: mockModel == nil ? { session.reconnectNow() } : nil)
                         .environment(model)
                         .onAppear { model.applyAppearanceMode() }
+                        .transition(.opacity)
+                } else if let target = session.switchingTo {
+                    AccountSwitchingView(account: target, status: session.status).transition(.opacity)
                 } else if session.signInMethod == .password {
                     PasswordSignInView(
                         prompt: session.mfaPrompt,
@@ -57,8 +62,12 @@ struct PaneCordApp: App {
                         onSubmit: { form in Task { await session.submitSignIn(form) } },
                         onSubmitCode: { form in Task { await session.submitMfaCode(form) } },
                         onRequestSms: { Task { await session.requestSmsCode() } },
-                        onUseQr: { session.signIn() }
+                        onUseQr: { session.signIn() },
+                        problem: session.signInProblem,
+                        onWebLogin: { session.presentWebLogin() }
                     )
+                    .safeAreaInset(edge: .bottom) { SignInAccountsBar(session: session) }
+                    .transition(.opacity)
                 } else {
                     LoginView(qrCode: session.qrCode, status: session.status, error: session.error, isBusy: session.isBusy,
                               approvalUsername: session.approvalUsername, onRetry: {
@@ -69,9 +78,15 @@ struct PaneCordApp: App {
                         }
                     }, onUsePassword: {
                         session.usePasswordSignIn()
-                    })
+                    }, onWebLogin: { session.presentWebLogin() })
+                    .safeAreaInset(edge: .bottom) { SignInAccountsBar(session: session) }
+                    .transition(.opacity)
                 }
             }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: SessionSurface(model: activeModel != nil, switching: session.switchingTo?.id, password: session.signInMethod == .password))
+            .environment(\.accountSession, mockModel == nil ? session : nil)
+            .captchaSheet()
+            .webLoginSheet(session)
             .task { if mockModel == nil { session.restore() } }
             .onOpenURL { url in
                 guard let link = DeepLink.parse(url) else { return }
@@ -91,6 +106,15 @@ struct PaneCordApp: App {
             }
             CommandMenu(LocalizedString.string("app.menu.account")) {
                 Button(LocalizedString.string("app.menu.signOut")) { session.signOut() }
+                    .disabled(session.model == nil || mockModel != nil)
+                Divider()
+                ForEach(session.savedAccounts.filter { $0.id != session.activeAccountID }) { account in
+                    Button(LocalizedString.string("accounts.switchTo", account.title)) { session.switchAccount(to: account.id) }
+                        .disabled(mockModel != nil)
+                }
+                Button(LocalizedString.string("accounts.addMenu")) { session.beginAddingAccount() }
+                    .disabled(session.model == nil || mockModel != nil || !session.canAddAccount)
+                Button(LocalizedString.string("connection.reconnectNow")) { session.reconnectNow() }
                     .disabled(session.model == nil || mockModel != nil)
             }
             SidebarCommands()
@@ -133,4 +157,11 @@ struct PaneCordApp: App {
             SettingsView(shortcuts: shortcuts).environment(activeModel).id(localization.language)
         }
     }
+}
+
+/// Which top-level surface the window shows, so a change between them can animate.
+private struct SessionSurface: Equatable {
+    let model: Bool
+    let switching: Snowflake?
+    let password: Bool
 }
