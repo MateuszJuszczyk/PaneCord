@@ -109,7 +109,7 @@ public struct SettingsView: View {
 
     private var availablePanes: [Pane] {
         // The proxy has to be reachable before signing in, or a person behind one never can.
-        model == nil ? [.account, .shortcuts, .advanced] : Pane.allCases
+        model == nil ? [.account, .general, .shortcuts, .advanced] : Pane.allCases
     }
 
     private var matchingPanes: [Pane] {
@@ -146,6 +146,7 @@ public struct SettingsView: View {
             else { Text(LocalizedString.string("app.settings.signInRequired")).padding(32).frame(maxWidth: .infinity, maxHeight: .infinity) }
         case .privacy: PrivacyPane()
         case .sessions: SessionsPane()
+        case .general: GeneralPane()
         case .appearance: AppearancePane()
         case .notifications: NotificationsPane()
         case .voiceVideo: VoiceVideoPane()
@@ -170,14 +171,14 @@ public struct SettingsView: View {
     }
 
     private enum Pane: CaseIterable, Identifiable {
-        case account, privacy, sessions, appearance, notifications, voiceVideo, shortcuts, language, advanced, about
+        case account, privacy, sessions, general, appearance, notifications, voiceVideo, shortcuts, language, advanced, about
 
         var id: Self { self }
 
         var group: PaneGroup {
             switch self {
             case .account, .privacy, .sessions: .account
-            case .appearance, .notifications, .voiceVideo, .shortcuts, .language, .advanced, .about: .app
+            case .general, .appearance, .notifications, .voiceVideo, .shortcuts, .language, .advanced, .about: .app
             }
         }
 
@@ -186,6 +187,7 @@ public struct SettingsView: View {
             case .account: ("settings.tab.account", "person.crop.circle")
             case .privacy: ("settings.tab.privacy", "hand.raised")
             case .sessions: ("sessions.tab", "laptopcomputer.and.iphone")
+            case .general: ("settings.tab.general", "gearshape")
             case .appearance: ("settings.tab.appearance", "paintpalette")
             case .notifications: ("settings.tab.notifications", "bell")
             case .voiceVideo: ("settings.tab.voiceVideo", "waveform")

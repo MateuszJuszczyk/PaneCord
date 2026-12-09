@@ -41,6 +41,7 @@ public struct RootView: View {
                 reduceMotion: reduceMotion
             ) {
                 VStack(spacing: 0) {
+                    UpdateBanner()
                     connectionBanners
                         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: connectionStatus)
                     ChatView()

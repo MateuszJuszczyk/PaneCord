@@ -1,0 +1,179 @@
+import Foundation
+import Observation
+import PaneCordCore
+
+/// A published release of PaneCord.
+public struct AppRelease: Equatable, Sendable {
+    public let version: String
+    public let name: String
+    public let notes: String
+    /// The release page on GitHub.
+    public let page: URL
+    /// The app archive, when the release attached one.
+    public let download: URL?
+}
+
+/// A dotted version such as `1.2.0` or `v1.3.0-beta.2`, ordered numerically. A pre-release
+/// sorts before the same numbers without one.
+struct ReleaseVersion: Comparable, Equatable {
+    let numbers: [Int]
+    let prerelease: Bool
+
+    init?(_ text: String) {
+        var value = text.trimmingCharacters(in: .whitespaces)
+        if value.first == "v" || value.first == "V" { value.removeFirst() }
+        let core = value.prefix { $0 != "-" && $0 != "+" }
+        let parts = core.split(separator: ".", omittingEmptySubsequences: false)
+        let numbers = parts.compactMap { Int($0) }
+        guard !parts.isEmpty, numbers.count == parts.count, numbers.allSatisfy({ $0 >= 0 }) else { return nil }
+        self.numbers = numbers
+        self.prerelease = value.dropFirst(core.count).first == "-"
+    }
+
+    static func < (lhs: ReleaseVersion, rhs: ReleaseVersion) -> Bool {
+        for index in 0..<max(lhs.numbers.count, rhs.numbers.count) {
+            let left = index < lhs.numbers.count ? lhs.numbers[index] : 0
+            let right = index < rhs.numbers.count ? rhs.numbers[index] : 0
+            if left != right { return left < right }
+        }
+        return lhs.prerelease && !rhs.prerelease
+    }
+
+    static func == (lhs: ReleaseVersion, rhs: ReleaseVersion) -> Bool {
+        !(lhs < rhs) && !(rhs < lhs)
+    }
+}
+
+/// Checks GitHub for a newer PaneCord release. It reads one public endpoint, sends no account
+/// data, and only ever opens a download in the browser: installing stays with the person
+/// until builds are signed and notarized.
+@MainActor @Observable
+public final class UpdateChecker {
+    public enum State: Equatable {
+        case idle
+        case checking
+        case upToDate
+        /// The repository has published nothing yet.
+        case noReleases
+        case available(AppRelease)
+        case failed
+    }
+
+    public static let automaticKey = "PaneCordCheckForUpdates"
+    private static let lastCheckKey = "PaneCordLastUpdateCheck"
+    private static let dismissedKey = "PaneCordDismissedUpdate"
+    static let endpoint = URL(string: "https://api.github.com/repos/MateuszJuszczyk/PaneCord/releases/latest")!
+    static let interval: TimeInterval = 24 * 60 * 60
+
+    public static let shared = UpdateChecker()
+
+    public private(set) var state: State = .idle
+    /// Whether the result sheet is showing.
+    public var isPresented = false
+    /// A newer release the person has not waved away, for the banner.
+    public var banner: AppRelease? {
+        guard case .available(let release) = state, release.version != dismissedVersion else { return nil }
+        return release
+    }
+
+    public let currentVersion: String?
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let fetch: @Sendable (URLRequest) async throws -> (Data, Int)
+    @ObservationIgnored private let now: @Sendable () -> Date
+    private var dismissedVersion: String?
+
+    public init(currentVersion: String? = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+                defaults: UserDefaults = .standard,
+                now: @escaping @Sendable () -> Date = { Date() },
+                fetch: @escaping @Sendable (URLRequest) async throws -> (Data, Int) = UpdateChecker.load) {
+        self.currentVersion = currentVersion
+        self.defaults = defaults
+        self.now = now
+        self.fetch = fetch
+        self.dismissedVersion = defaults.string(forKey: Self.dismissedKey)
+        defaults.register(defaults: [Self.automaticKey: true])
+    }
+
+    public var checksAutomatically: Bool { defaults.bool(forKey: Self.automaticKey) }
+
+    /// A launch-time check: only when enabled, and at most once a day.
+    public func checkIfDue() async {
+        guard checksAutomatically, currentVersion != nil else { return }
+        let last = defaults.double(forKey: Self.lastCheckKey)
+        guard now().timeIntervalSince1970 - last >= Self.interval else { return }
+        await check()
+    }
+
+    /// The menu command: always checks and shows the result.
+    public func checkNow() async {
+        isPresented = true
+        await check()
+    }
+
+    public func dismissBanner() {
+        guard case .available(let release) = state else { return }
+        dismissedVersion = release.version
+        defaults.set(release.version, forKey: Self.dismissedKey)
+    }
+
+    /// Checks without presenting anything, for a screen that shows the state itself.
+    public func check() async {
+        guard state != .checking else { return }
+        state = .checking
+        var request = URLRequest(url: Self.endpoint)
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        request.setValue("PaneCord", forHTTPHeaderField: "User-Agent")
+        request.timeoutInterval = 15
+        do {
+            let (data, status) = try await fetch(request)
+            defaults.set(now().timeIntervalSince1970, forKey: Self.lastCheckKey)
+            if status == 404 { state = .noReleases; return }
+            guard status == 200, let release = Self.release(from: data),
+                  let latest = ReleaseVersion(release.version) else { state = .failed; return }
+            // An unbundled development run has no version to compare against: show what is
+            // published rather than claiming it is up to date.
+            guard let current = currentVersion.flatMap(ReleaseVersion.init) else { state = .available(release); return }
+            state = latest > current ? .available(release) : .upToDate
+        } catch {
+            state = .failed
+        }
+    }
+
+    /// Reads the release JSON. Only GitHub's own HTTPS links are ever offered.
+    static func release(from data: Data) -> AppRelease? {
+        struct Payload: Decodable {
+            struct Asset: Decodable { let name: String; let browser_download_url: URL }
+            let tag_name: String
+            let name: String?
+            let body: String?
+            let html_url: URL
+            let draft: Bool?
+            let assets: [Asset]?
+        }
+        guard data.count < 1 << 20, let payload = try? JSONDecoder().decode(Payload.self, from: data),
+              payload.draft != true, isGitHub(payload.html_url) else { return nil }
+        let download = payload.assets?.first {
+            let name = $0.name.lowercased()
+            return (name.hasSuffix(".dmg") || name.hasSuffix(".zip")) && isGitHub($0.browser_download_url)
+        }?.browser_download_url
+        let title = payload.name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return AppRelease(version: payload.tag_name, name: title?.isEmpty == false ? title! : payload.tag_name,
+                          notes: String((payload.body ?? "").prefix(8_000)), page: payload.html_url, download: download)
+    }
+
+    static func isGitHub(_ url: URL) -> Bool {
+        url.scheme == "https" && url.host?.lowercased() == "github.com" && url.port == nil
+    }
+
+    @Sendable nonisolated public static func load(_ request: URLRequest) async throws -> (Data, Int) {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpCookieStorage = nil
+        configuration.urlCredentialStorage = nil
+        configuration.urlCache = nil
+        NetworkProxy.current?.apply(to: configuration)
+        let session = URLSession(configuration: configuration)
+        defer { session.finishTasksAndInvalidate() }
+        let (data, response) = try await session.data(for: request)
+        return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
+    }
+}

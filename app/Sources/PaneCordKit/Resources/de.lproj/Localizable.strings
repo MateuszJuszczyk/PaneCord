@@ -2305,6 +2305,17 @@
 "security.error.codeRequired" = "Discord verlangt für diese Änderung einen Zwei-Faktor-Code.";
 "security.error.rejected" = "Discord hat die Änderung abgelehnt. Prüfe dein Passwort und den neuen Wert.";
 
+/* Updates */
+"updates.menu" = "Nach Updates suchen…";
+"updates.title" = "Softwareaktualisierung";
+"updates.banner" = "PaneCord %@ ist verfügbar";
+"updates.details" = "Neuerungen";
+"updates.later" = "Später";
+"updates.download" = "Laden";
+"updates.upToDate" = "Alles aktuell. Dies ist PaneCord %@.";
+"updates.noReleases" = "Es wurden noch keine Versionen veröffentlicht.";
+"updates.failed" = "Die Suche nach Updates ist fehlgeschlagen. Versuche es später erneut.";
+
 /* Network proxy */
 "settings.tab.advanced" = "Erweitert";
 "proxy.section" = "Netzwerk";
@@ -2318,3 +2329,10 @@
 "proxy.detail.system" = "PaneCord verwendet den in den Systemeinstellungen festgelegten Proxy.";
 "proxy.detail.custom" = "Gilt nach dem erneuten Verbinden für Nachrichten, Medien und Anmeldung. Sprachanrufe nutzen den Proxy nicht. Das Passwort wird im Schlüsselbund gespeichert.";
 "proxy.saveFailed" = "Die Proxy-Einstellungen konnten nicht im Schlüsselbund gespeichert werden.";
+
+/* General settings */
+"settings.tab.general" = "Allgemein";
+"updates.automatic" = "Automatisch nach Updates suchen";
+"updates.checkNow" = "Jetzt suchen";
+"updates.checking" = "Suche läuft…";
+"updates.privacy" = "Fragt höchstens einmal täglich bei GitHub nach der neuesten Version. Es werden keine Angaben über dich oder dein Konto gesendet.";

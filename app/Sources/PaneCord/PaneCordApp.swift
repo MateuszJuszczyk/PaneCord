@@ -87,6 +87,7 @@ struct PaneCordApp: App {
             .environment(\.accountSession, mockModel == nil ? session : nil)
             .captchaSheet()
             .webLoginSheet(session)
+            .updateSheet()
             .task { if mockModel == nil { session.restore() } }
             .onOpenURL { url in
                 guard let link = DeepLink.parse(url) else { return }
@@ -100,6 +101,9 @@ struct PaneCordApp: App {
         .defaultSize(width: 1320, height: 820)
         .windowToolbarStyle(.unified)
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button(LocalizedString.string("updates.menu")) { Task { await UpdateChecker.shared.checkNow() } }
+            }
             CommandGroup(after: .help) {
                 Button(NavigationCommand.showShortcuts.title) { openWindow(id: "keyboard-shortcuts") }
                     .keyboardShortcut(menuShortcuts[.showShortcuts])

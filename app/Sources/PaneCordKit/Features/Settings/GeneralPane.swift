@@ -1,0 +1,50 @@
+import AppKit
+import SwiftUI
+
+/// Settings for the app itself rather than the account.
+struct GeneralPane: View {
+    var body: some View {
+        Form {
+            UpdatesSection()
+        }
+        .formStyle(.grouped)
+    }
+}
+
+private struct UpdatesSection: View {
+    @AppStorage(UpdateChecker.automaticKey) private var automatic = true
+    @State private var checker = UpdateChecker.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Section(LocalizedString.string("updates.title")) {
+            Toggle(LocalizedString.string("updates.automatic"), isOn: $automatic)
+            LabeledContent {
+                if case .available(let release) = checker.state {
+                    Button(LocalizedString.string("updates.download")) {
+                        NSWorkspace.shared.open(release.download ?? release.page)
+                    }
+                }
+                Button(LocalizedString.string("updates.checkNow")) { Task { await checker.check() } }
+                    .disabled(checker.state == .checking)
+            } label: {
+                Text(status).contentTransition(.opacity)
+            }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: checker.state)
+            Text(LocalizedString.string("updates.privacy"))
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private var status: String {
+        let version = checker.currentVersion ?? LocalizedString.string("settings.about.developmentBuild")
+        return switch checker.state {
+        case .idle: checker.currentVersion.map { LocalizedString.string("settings.about.version", $0) } ?? version
+        case .checking: LocalizedString.string("updates.checking")
+        case .upToDate: LocalizedString.string("updates.upToDate", version)
+        case .noReleases: LocalizedString.string("updates.noReleases")
+        case .failed: LocalizedString.string("updates.failed")
+        case .available(let release): LocalizedString.string("updates.banner", release.version)
+        }
+    }
+}
