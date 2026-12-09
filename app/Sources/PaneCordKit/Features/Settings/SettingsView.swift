@@ -108,7 +108,7 @@ public struct SettingsView: View {
     }
 
     private var availablePanes: [Pane] {
-        model == nil ? [.account, .shortcuts] : Pane.allCases
+        model == nil ? [.account, .shortcuts, .plugins] : Pane.allCases
     }
 
     private var matchingPanes: [Pane] {
@@ -150,6 +150,7 @@ public struct SettingsView: View {
         case .voiceVideo: VoiceVideoPane()
         case .shortcuts: NavigationShortcutsPane(shortcuts: shortcuts)
         case .language: LanguagePane()
+        case .plugins: PluginsPane()
         case .about: AboutPane()
         }
     }
@@ -168,14 +169,14 @@ public struct SettingsView: View {
     }
 
     private enum Pane: CaseIterable, Identifiable {
-        case account, privacy, sessions, appearance, notifications, voiceVideo, shortcuts, language, about
+        case account, privacy, sessions, appearance, notifications, voiceVideo, shortcuts, language, plugins, about
 
         var id: Self { self }
 
         var group: PaneGroup {
             switch self {
             case .account, .privacy, .sessions: .account
-            case .appearance, .notifications, .voiceVideo, .shortcuts, .language, .about: .app
+            case .appearance, .notifications, .voiceVideo, .shortcuts, .language, .plugins, .about: .app
             }
         }
 
@@ -189,6 +190,7 @@ public struct SettingsView: View {
             case .voiceVideo: ("settings.tab.voiceVideo", "waveform")
             case .shortcuts: ("settings.tab.shortcuts", "keyboard")
             case .language: ("settings.tab.language", "globe")
+            case .plugins: ("settings.tab.plugins", "puzzlepiece.extension")
             case .about: ("settings.tab.about", "info.circle")
             }
         }

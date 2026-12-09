@@ -1,0 +1,12 @@
+{
+  "id": "shout",
+  "name": "Shout",
+  "description": "Type !shout before a message to send it in capitals.",
+  "author": "PaneCord",
+  "version": "1.0.0",
+  "settings": [
+    { "key": "ending", "type": "choice", "title": "Ending", "default": "!",
+      "options": [ { "value": "!", "label": "One !" }, { "value": "!!!", "label": "Three !!!" } ] },
+    { "key": "editsToo", "type": "bool", "title": "Also when editing", "default": false }
+  ]
+}

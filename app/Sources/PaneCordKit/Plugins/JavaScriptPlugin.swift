@@ -1,0 +1,374 @@
+import Darwin
+import Foundation
+import JavaScriptCore
+
+/// Why a script plugin failed to load or run.
+public enum JavaScriptPluginError: LocalizedError, Equatable {
+    case missingManifest
+    case invalidManifest(String)
+    case missingScript
+    case scriptTooLarge
+    case reservedID(String)
+    case scriptFailed(String)
+    case timedOut
+
+    public var errorDescription: String? {
+        switch self {
+        case .missingManifest: LocalizedString.string("plugins.error.missingManifest")
+        case .invalidManifest(let detail): LocalizedString.string("plugins.error.invalidManifest", detail)
+        case .missingScript: LocalizedString.string("plugins.error.missingScript")
+        case .scriptTooLarge: LocalizedString.string("plugins.error.scriptTooLarge")
+        case .reservedID(let id): LocalizedString.string("plugins.error.reservedID", id)
+        case .scriptFailed(let detail): LocalizedString.string("plugins.error.scriptFailed", detail)
+        case .timedOut: LocalizedString.string("plugins.error.timedOut")
+        }
+    }
+}
+
+/// `manifest.json` of a script plugin. See docs/plugins.md.
+struct ScriptManifest: Decodable {
+    struct Setting: Decodable {
+        struct Option: Decodable { var value: PluginValue; var label: String }
+        var key: String
+        var type: String
+        var title: String?
+        var description: String?
+        var `default`: PluginValue?
+        var min: Int?
+        var max: Int?
+        var options: [Option]?
+    }
+
+    var id: String
+    var name: String
+    var description: String?
+    var author: String?
+    var version: String?
+    var settings: [Setting]?
+
+    func pluginManifest() throws -> PluginManifest {
+        guard PluginManifest.isValidID(id) else { throw JavaScriptPluginError.invalidManifest("id") }
+        guard !name.trimmingCharacters(in: .whitespaces).isEmpty else { throw JavaScriptPluginError.invalidManifest("name") }
+        var seen: Set<String> = []
+        let schema = try (settings ?? []).prefix(50).map { setting -> PluginSetting in
+            guard !setting.key.isEmpty, seen.insert(setting.key).inserted else {
+                throw JavaScriptPluginError.invalidManifest("settings.\(setting.key)")
+            }
+            let kind: PluginSetting.Kind
+            let fallback: PluginValue
+            switch setting.type {
+            case "bool":
+                kind = .bool; fallback = .bool(false)
+            case "int":
+                let low = setting.min ?? Int(Int32.min), high = max(setting.max ?? Int(Int32.max), low)
+                kind = .int(range: low...high); fallback = .int(min(max(0, low), high))
+            case "string":
+                kind = .string; fallback = .string("")
+            case "choice":
+                let options = (setting.options ?? []).map { PluginSetting.Option(value: $0.value, label: $0.label) }
+                guard let first = options.first else { throw JavaScriptPluginError.invalidManifest("settings.\(setting.key).options") }
+                kind = .choice(options); fallback = first.value
+            default:
+                throw JavaScriptPluginError.invalidManifest("settings.\(setting.key).type")
+            }
+            var entry = PluginSetting(key: setting.key, title: setting.title ?? setting.key, detail: setting.description ?? "",
+                                      kind: kind, defaultValue: fallback)
+            if let value = setting.default.flatMap(entry.validated) { entry.defaultValue = value }
+            return entry
+        }
+        return PluginManifest(id: id, name: name, summary: description ?? "", author: author ?? "",
+                              version: version ?? "", settings: schema)
+    }
+}
+
+/// A user plugin written in JavaScript: `manifest.json` plus `main.js` in its own folder.
+///
+/// The script runs in its own JavaScriptCore virtual machine on its own serial queue. It
+/// sees only the globals JavaScriptCore defines and a `PaneCord` object with settings and
+/// a log: there is no network, file, timer or process access. Every call is time-limited,
+/// and an exception or timeout is reported to the host, which switches the plugin off when
+/// it keeps failing.
+@MainActor
+final class JavaScriptPlugin: PaneCordPlugin {
+    let manifest: PluginManifest
+    let folder: URL
+    private let engine: JavaScriptEngine
+    private weak var host: PluginHost?
+    /// Limits for one hook call. Display calls run while a row is drawn, so they get less.
+    nonisolated static let hookTimeLimit: TimeInterval = 0.5
+    nonisolated static let displayTimeLimit: TimeInterval = 0.1
+    static let scriptSizeLimit = 1_000_000
+
+    private init(manifest: PluginManifest, folder: URL, engine: JavaScriptEngine, host: PluginHost) {
+        self.manifest = manifest; self.folder = folder; self.engine = engine; self.host = host
+    }
+
+    static func load(folder: URL, host: PluginHost) throws -> JavaScriptPlugin {
+        let manifestURL = folder.appendingPathComponent("manifest.json")
+        guard let data = try? Data(contentsOf: manifestURL) else { throw JavaScriptPluginError.missingManifest }
+        let decoded: ScriptManifest
+        do { decoded = try JSONDecoder().decode(ScriptManifest.self, from: data) }
+        catch { throw JavaScriptPluginError.invalidManifest(String(describing: error)) }
+        let manifest = try decoded.pluginManifest()
+        if PluginHost.builtInPlugins().contains(where: { $0.manifest.id == manifest.id }) {
+            throw JavaScriptPluginError.reservedID(manifest.id)
+        }
+        let scriptURL = folder.appendingPathComponent("main.js")
+        guard let scriptData = try? Data(contentsOf: scriptURL), let source = String(data: scriptData, encoding: .utf8) else {
+            throw JavaScriptPluginError.missingScript
+        }
+        guard scriptData.count <= scriptSizeLimit else { throw JavaScriptPluginError.scriptTooLarge }
+        let id = manifest.id
+        let engine = try JavaScriptEngine(source: source, sourceURL: scriptURL, timeLimit: hookTimeLimit,
+                                          onSet: { [weak host] key, value in
+            Task { @MainActor in host?.setSetting(pluginID: id, key: key, value: value) }
+        }, onLog: { [weak host] line in
+            Task { @MainActor in host?.log(pluginID: id, line) }
+        })
+        return JavaScriptPlugin(manifest: manifest, folder: folder, engine: engine, host: host)
+    }
+
+    func start(runtime: PluginRuntime) { pushSettings() }
+    func settingsDidChange() { pushSettings() }
+
+    private func pushSettings() {
+        engine.settings = host?.settingValues(pluginID: manifest.id) ?? [:]
+    }
+
+    /// The reply a send or edit hook may return instead of a plain string.
+    private struct Reply: Decodable {
+        struct Confirm: Decodable { var title: String; var message: String; var confirmLabel: String? }
+        var content: String?
+        var cancel: String?
+        var confirm: Confirm?
+    }
+
+    private func contextJSON(_ channel: PluginChannelContext) -> [String: Any] {
+        ["channelId": String(channel.channelID), "guildId": channel.guildID.map { String($0) } ?? NSNull(),
+         "isDirectMessage": channel.isPrivate, "premiumType": channel.premiumType]
+    }
+
+    func willSend(_ message: inout OutgoingMessage, in channel: PluginChannelContext) async -> PluginHookOutcome {
+        guard engine.hooks.contains("onSend") else { return .proceed }
+        let payload: [String: Any] = ["content": message.content, "stickerIds": message.stickerIDs.map { String($0) },
+                                      "attachmentNames": message.attachments.map(\.filename)]
+        guard let reply = await run("onSend", [payload, contextJSON(channel)]) else { return .proceed }
+        return apply(reply, to: &message.content)
+    }
+
+    func willEdit(_ content: inout String, in channel: PluginChannelContext) async -> PluginHookOutcome {
+        guard engine.hooks.contains("onEdit") else { return .proceed }
+        guard let reply = await run("onEdit", [["content": content], contextJSON(channel)]) else { return .proceed }
+        return apply(reply, to: &content)
+    }
+
+    func transformForDisplay(_ message: inout Message, known: PluginKnownMedia) -> Bool {
+        guard engine.hooks.contains("renderContent"), !message.content.isEmpty,
+              let arguments = JavaScriptEngine.encode([message.content, ["channelId": String(message.channelID)]]) else { return false }
+        let result = engine.invokeBlocking("renderContent", argumentsJSON: arguments, timeLimit: Self.displayTimeLimit)
+        switch result {
+        case .success(let json):
+            report(success: true)
+            guard let json, let text = try? JSONDecoder().decode(String.self, from: Data(json.utf8)),
+                  text != message.content else { return false }
+            message.content = String(text.prefix(4_000))
+            message.hideContent = false
+            return true
+        case .failure(let error):
+            // Drawing must not change observed state; report after this pass.
+            let id = manifest.id
+            Task { @MainActor [weak host] in host?.reportFailure(pluginID: id, message: error.localizedDescription, fatal: error == .timedOut) }
+            return false
+        }
+    }
+
+    private func run(_ hook: String, _ arguments: [Any]) async -> Reply? {
+        guard let json = JavaScriptEngine.encode(arguments) else { return nil }
+        let engine = engine
+        let result = await Task.detached { engine.invokeBlocking(hook, argumentsJSON: json, timeLimit: Self.hookTimeLimit) }.value
+        switch result {
+        case .success(let output):
+            report(success: true)
+            guard let output else { return nil }
+            let data = Data(output.utf8)
+            if let text = try? JSONDecoder().decode(String.self, from: data) { return Reply(content: text) }
+            return try? JSONDecoder().decode(Reply.self, from: data)
+        case .failure(let error):
+            host?.reportFailure(pluginID: manifest.id, message: error.localizedDescription, fatal: error == .timedOut)
+            return nil
+        }
+    }
+
+    private func report(success: Bool) { host?.reportSuccess(pluginID: manifest.id) }
+
+    private func apply(_ reply: Reply, to content: inout String) -> PluginHookOutcome {
+        if let reason = reply.cancel { return .cancel(reason: String(reason.prefix(500))) }
+        if let text = reply.content { content = String(text.prefix(4_000)) }
+        if let confirm = reply.confirm {
+            return .confirm(PluginConfirmation(title: String(confirm.title.prefix(200)), message: String(confirm.message.prefix(1_000)),
+                                               confirmTitle: confirm.confirmLabel ?? LocalizedString.string("plugins.alert.continue")))
+        }
+        return .proceed
+    }
+}
+
+/// One script's virtual machine. Everything that touches the context runs on `queue`.
+final class JavaScriptEngine: @unchecked Sendable {
+    private let queue: DispatchQueue
+    private let virtualMachine: JSVirtualMachine
+    private var context: JSContext!
+    private var dispatcher: JSValue?
+    private var pendingException: String?
+    private let lock = NSLock()
+    private var settingsStorage: [String: PluginValue] = [:]
+    /// Set when a call overran its limit without the VM stopping it; the queue may still be
+    /// busy, so every later call fails at once.
+    private var wedged = false
+    private let timeLimit: TimeInterval
+    /// Functions the script exported, read once after loading.
+    private(set) var hooks: Set<String> = []
+
+    var settings: [String: PluginValue] {
+        get { lock.withLock { settingsStorage } }
+        set { lock.withLock { settingsStorage = newValue } }
+    }
+
+    init(source: String, sourceURL: URL, timeLimit: TimeInterval,
+         onSet: @escaping @Sendable (String, PluginValue) -> Void,
+         onLog: @escaping @Sendable (String) -> Void) throws {
+        self.timeLimit = timeLimit
+        self.queue = DispatchQueue(label: "app.panecord.plugin.\(sourceURL.deletingLastPathComponent().lastPathComponent)")
+        self.virtualMachine = JSVirtualMachine()
+        // Wait with a deadline, so a top-level loop cannot hang the caller even when the
+        // VM's own time limit is unavailable.
+        let box = ResultBox()
+        let done = DispatchSemaphore(value: 0)
+        queue.async {
+            let failure = self.setUp(source: source, sourceURL: sourceURL, onSet: onSet, onLog: onLog)
+            box.set(failure.map { .failure($0) } ?? .success(nil))
+            done.signal()
+        }
+        guard done.wait(timeout: .now() + timeLimit + 1) == .success else { throw JavaScriptPluginError.timedOut }
+        if case .failure(let failure)? = box.value { throw failure }
+    }
+
+    private func setUp(source: String, sourceURL: URL,
+                       onSet: @escaping @Sendable (String, PluginValue) -> Void,
+                       onLog: @escaping @Sendable (String) -> Void) -> JavaScriptPluginError? {
+        guard let context = JSContext(virtualMachine: virtualMachine) else { return .scriptFailed("context") }
+        self.context = context
+        context.name = sourceURL.deletingLastPathComponent().lastPathComponent
+        context.exceptionHandler = { [weak self] _, exception in
+            self?.pendingException = exception?.toString() ?? "exception"
+        }
+        Self.applyTimeLimit(context, seconds: timeLimit)
+
+        let log: @convention(block) (JSValue) -> Void = { value in
+            onLog(String((value.toString() ?? "").prefix(1_000)))
+        }
+        let get: @convention(block) (String) -> Any? = { [weak self] key in
+            switch self?.settings[key] {
+            case .bool(let value)?: value
+            case .int(let value)?: value
+            case .string(let value)?: value
+            case nil: nil
+            }
+        }
+        let set: @convention(block) (String, JSValue) -> Void = { [weak self] key, value in
+            let converted: PluginValue
+            if value.isBoolean { converted = .bool(value.toBool()) }
+            else if value.isNumber { converted = .int(Int(value.toInt32())) }
+            else if value.isString, let text = value.toString() { converted = .string(text) }
+            else { return }
+            self?.lock.withLock { self?.settingsStorage[key] = converted }
+            onSet(key, converted)
+        }
+        let api = JSValue(newObjectIn: context)
+        let settings = JSValue(newObjectIn: context)
+        settings?.setObject(get, forKeyedSubscript: "get" as NSString)
+        settings?.setObject(set, forKeyedSubscript: "set" as NSString)
+        api?.setObject(settings, forKeyedSubscript: "settings" as NSString)
+        api?.setObject(log, forKeyedSubscript: "log" as NSString)
+        context.setObject(api, forKeyedSubscript: "PaneCord" as NSString)
+        context.evaluateScript("var module = { exports: {} }; var exports = module.exports;")
+
+        let started = Date()
+        context.evaluateScript(source, withSourceURL: URL(fileURLWithPath: sourceURL.lastPathComponent))
+        if let exception = pendingException {
+            pendingException = nil
+            return Date().timeIntervalSince(started) >= timeLimit ? .timedOut : .scriptFailed(exception)
+        }
+        dispatcher = context.evaluateScript("""
+        (function (name, args) {
+            var hook = module.exports[name];
+            if (typeof hook !== "function") { return null; }
+            var result = hook.apply(module.exports, JSON.parse(args));
+            return result === undefined ? null : JSON.stringify(result);
+        })
+        """)
+        let names = context.evaluateScript("""
+        Object.keys(module.exports).filter(function (key) { return typeof module.exports[key] === "function"; })
+        """)?.toArray() as? [String] ?? []
+        hooks = Set(names)
+        return nil
+    }
+
+    static func encode(_ arguments: [Any]) -> String? {
+        guard JSONSerialization.isValidJSONObject(arguments),
+              let data = try? JSONSerialization.data(withJSONObject: arguments) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    /// Calls one exported function and waits at most a little longer than its limit. The
+    /// result is the function's return value as JSON, or nil for `undefined`/`null`.
+    func invokeBlocking(_ name: String, argumentsJSON: String, timeLimit: TimeInterval) -> Result<String?, JavaScriptPluginError> {
+        if lock.withLock({ wedged }) { return .failure(.timedOut) }
+        let box = ResultBox()
+        let done = DispatchSemaphore(value: 0)
+        queue.async { [self] in
+            Self.applyTimeLimit(context, seconds: timeLimit)
+            let started = Date()
+            let value = dispatcher?.call(withArguments: [name, argumentsJSON])
+            if let exception = pendingException {
+                pendingException = nil
+                box.set(Date().timeIntervalSince(started) >= timeLimit ? .failure(.timedOut) : .failure(.scriptFailed(exception)))
+            } else if let value, value.isString {
+                box.set(.success(value.toString()))
+            } else {
+                box.set(.success(nil))
+            }
+            done.signal()
+        }
+        // The VM stops a runaway call itself; this only guards against it failing to.
+        if done.wait(timeout: .now() + timeLimit + 1) == .timedOut {
+            lock.withLock { wedged = true }
+            return .failure(.timedOut)
+        }
+        return box.value ?? .success(nil)
+    }
+
+    // MARK: Execution time limit
+
+    /// `JSContextGroupSetExecutionTimeLimit` is exported by JavaScriptCore but not in its
+    /// public headers. Without it a runaway script cannot be interrupted, so the caller's
+    /// own timeout marks the engine wedged instead.
+    private typealias ShouldTerminate = @convention(c) (JSContextRef?, UnsafeMutableRawPointer?) -> Bool
+    private typealias SetTimeLimit = @convention(c) (JSContextGroupRef?, Double, ShouldTerminate?, UnsafeMutableRawPointer?) -> Void
+    private static let setTimeLimit: SetTimeLimit? = {
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "JSContextGroupSetExecutionTimeLimit") else { return nil }
+        return unsafeBitCast(symbol, to: SetTimeLimit.self)
+    }()
+    static var canInterrupt: Bool { setTimeLimit != nil }
+
+    private static func applyTimeLimit(_ context: JSContext, seconds: TimeInterval) {
+        guard let setTimeLimit, let reference = context.jsGlobalContextRef else { return }
+        setTimeLimit(JSContextGetGroup(reference), seconds, { _, _ in true }, nil)
+    }
+}
+
+private final class ResultBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: Result<String?, JavaScriptPluginError>?
+    var value: Result<String?, JavaScriptPluginError>? { lock.withLock { stored } }
+    func set(_ value: Result<String?, JavaScriptPluginError>) { lock.withLock { stored = value } }
+}
