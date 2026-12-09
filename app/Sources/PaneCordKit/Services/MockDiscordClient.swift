@@ -123,6 +123,9 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     public var gameRequests: [[Snowflake]] = []
     public var customActivities: [CustomActivity?] = []
     public var failCustomActivity = false
+    public var spotifyToken = "mock-spotify-token"
+    public var spotifyTokenRequests: [String] = []
+    public var spotifyActivities: [SpotifyTrack?] = []
     public var profileOverrides: [Snowflake: UserProfile] = [:]
     func mockSetPrivacyRequests(filtered: Bool?, unfiltered: [Snowflake]) {
         privacyFilterRequests = filtered

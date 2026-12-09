@@ -44,4 +44,14 @@ extension MockDiscordClient {
         if failCustomActivity { throw DiscordServiceError.unknownChannel }
         customActivities.append(activity)
     }
+
+    public func spotifyAccessToken(connectionID: String) async throws -> String {
+        spotifyTokenRequests.append(connectionID)
+        return spotifyToken
+    }
+
+    public func setSpotifyActivity(account: Snowflake, track: SpotifyTrack?) async throws {
+        if failCustomActivity { throw DiscordServiceError.unknownChannel }
+        spotifyActivities.append(track)
+    }
 }
