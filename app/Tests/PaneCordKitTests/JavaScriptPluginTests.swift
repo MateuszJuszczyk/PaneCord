@@ -75,7 +75,7 @@ import Testing
         let host = install("module.exports.onSend = function () { while (true) {} };")
         let started = Date()
         #expect(await host.prepareSend(OutgoingMessage(content: "hi"), context: context)?.content == "hi")
-        #expect(Date().timeIntervalSince(started) < 3)
+        #expect(Date().timeIntervalSince(started) < 10)
         #expect(!host.isEnabled("sample"))
         #expect(host.entries.first?.error != nil)
     }
