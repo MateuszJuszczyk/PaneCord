@@ -2304,3 +2304,17 @@
 "security.error.code" = "That code was not accepted.";
 "security.error.codeRequired" = "Discord asks for a two-factor code for this change.";
 "security.error.rejected" = "Discord rejected the change. Check your password and the new value.";
+
+/* Network proxy */
+"settings.tab.advanced" = "Advanced";
+"proxy.section" = "Network";
+"proxy.mode" = "Proxy";
+"proxy.mode.system" = "System setting";
+"proxy.host" = "Server";
+"proxy.port" = "Port";
+"proxy.username" = "User name (optional)";
+"proxy.password" = "Password";
+"proxy.apply" = "Apply";
+"proxy.detail.system" = "PaneCord follows the proxy set in System Settings.";
+"proxy.detail.custom" = "Applies to messages, media and sign-in after reconnecting. Voice calls don't use the proxy. The password is kept in the Keychain.";
+"proxy.saveFailed" = "Couldn't save the proxy settings to the Keychain.";

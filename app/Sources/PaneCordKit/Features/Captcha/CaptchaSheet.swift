@@ -1,3 +1,4 @@
+import PaneCordCore
 import SwiftUI
 import WebKit
 
@@ -83,7 +84,9 @@ private struct CaptchaWebView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .nonPersistent()
+        let store = WKWebsiteDataStore.nonPersistent()
+        store.proxyConfigurations = NetworkProxy.currentConfigurations
+        configuration.websiteDataStore = store
         configuration.userContentController.add(context.coordinator, name: CaptchaPage.handler)
         let view = WKWebView(frame: .zero, configuration: configuration)
         view.navigationDelegate = context.coordinator

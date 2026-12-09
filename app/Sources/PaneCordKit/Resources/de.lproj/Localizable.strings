@@ -2304,3 +2304,17 @@
 "security.error.code" = "Der Code wurde nicht akzeptiert.";
 "security.error.codeRequired" = "Discord verlangt für diese Änderung einen Zwei-Faktor-Code.";
 "security.error.rejected" = "Discord hat die Änderung abgelehnt. Prüfe dein Passwort und den neuen Wert.";
+
+/* Network proxy */
+"settings.tab.advanced" = "Erweitert";
+"proxy.section" = "Netzwerk";
+"proxy.mode" = "Proxy";
+"proxy.mode.system" = "Systemeinstellung";
+"proxy.host" = "Server";
+"proxy.port" = "Port";
+"proxy.username" = "Benutzername (optional)";
+"proxy.password" = "Passwort";
+"proxy.apply" = "Anwenden";
+"proxy.detail.system" = "PaneCord verwendet den in den Systemeinstellungen festgelegten Proxy.";
+"proxy.detail.custom" = "Gilt nach dem erneuten Verbinden für Nachrichten, Medien und Anmeldung. Sprachanrufe nutzen den Proxy nicht. Das Passwort wird im Schlüsselbund gespeichert.";
+"proxy.saveFailed" = "Die Proxy-Einstellungen konnten nicht im Schlüsselbund gespeichert werden.";

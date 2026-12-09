@@ -2301,3 +2301,17 @@
 "security.error.code" = "Ten kod nie został przyjęty.";
 "security.error.codeRequired" = "Discord wymaga kodu dwuskładnikowego do tej zmiany.";
 "security.error.rejected" = "Discord odrzucił zmianę. Sprawdź hasło i nową wartość.";
+
+/* Network proxy */
+"settings.tab.advanced" = "Zaawansowane";
+"proxy.section" = "Sieć";
+"proxy.mode" = "Serwer proxy";
+"proxy.mode.system" = "Ustawienia systemu";
+"proxy.host" = "Serwer";
+"proxy.port" = "Port";
+"proxy.username" = "Nazwa użytkownika (opcjonalnie)";
+"proxy.password" = "Hasło";
+"proxy.apply" = "Zastosuj";
+"proxy.detail.system" = "PaneCord używa serwera proxy z Ustawień systemowych.";
+"proxy.detail.custom" = "Po ponownym połączeniu obejmuje wiadomości, multimedia i logowanie. Rozmowy głosowe nie używają proxy. Hasło jest przechowywane w pęku kluczy.";
+"proxy.saveFailed" = "Nie udało się zapisać ustawień proxy w pęku kluczy.";

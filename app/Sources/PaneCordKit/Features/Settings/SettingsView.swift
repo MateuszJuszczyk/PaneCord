@@ -108,7 +108,8 @@ public struct SettingsView: View {
     }
 
     private var availablePanes: [Pane] {
-        model == nil ? [.account, .shortcuts] : Pane.allCases
+        // The proxy has to be reachable before signing in, or a person behind one never can.
+        model == nil ? [.account, .shortcuts, .advanced] : Pane.allCases
     }
 
     private var matchingPanes: [Pane] {
@@ -150,6 +151,7 @@ public struct SettingsView: View {
         case .voiceVideo: VoiceVideoPane()
         case .shortcuts: NavigationShortcutsPane(shortcuts: shortcuts)
         case .language: LanguagePane()
+        case .advanced: AdvancedPane()
         case .about: AboutPane()
         }
     }
@@ -168,14 +170,14 @@ public struct SettingsView: View {
     }
 
     private enum Pane: CaseIterable, Identifiable {
-        case account, privacy, sessions, appearance, notifications, voiceVideo, shortcuts, language, about
+        case account, privacy, sessions, appearance, notifications, voiceVideo, shortcuts, language, advanced, about
 
         var id: Self { self }
 
         var group: PaneGroup {
             switch self {
             case .account, .privacy, .sessions: .account
-            case .appearance, .notifications, .voiceVideo, .shortcuts, .language, .about: .app
+            case .appearance, .notifications, .voiceVideo, .shortcuts, .language, .advanced, .about: .app
             }
         }
 
@@ -189,6 +191,7 @@ public struct SettingsView: View {
             case .voiceVideo: ("settings.tab.voiceVideo", "waveform")
             case .shortcuts: ("settings.tab.shortcuts", "keyboard")
             case .language: ("settings.tab.language", "globe")
+            case .advanced: ("settings.tab.advanced", "wrench.and.screwdriver")
             case .about: ("settings.tab.about", "info.circle")
             }
         }

@@ -1,3 +1,4 @@
+import PaneCordCore
 import SwiftUI
 import WebKit
 
@@ -73,7 +74,9 @@ private struct WebLoginView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .nonPersistent()
+        let store = WKWebsiteDataStore.nonPersistent()
+        store.proxyConfigurations = NetworkProxy.currentConfigurations
+        configuration.websiteDataStore = store
         let script = WKUserScript(source: WebLoginPage.observer, injectionTime: .atDocumentStart, forMainFrameOnly: true)
         configuration.userContentController.addUserScript(script)
         configuration.userContentController.add(context.coordinator, name: WebLoginPage.handler)

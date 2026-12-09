@@ -97,6 +97,8 @@ public final class AppSession {
         self.accounts = accounts ?? (credentials is SessionKeychain ? .system : .inMemory())
         self.toasts = toasts
         self.savedAccounts = self.accounts.accounts
+        // The proxy must be in place before the first connection; injected sessions stay direct.
+        if credentials is SessionKeychain { ProxySettingsStore.system.activate() }
     }
 
     public func restore() {
@@ -326,6 +328,14 @@ public final class AppSession {
     public func reconnectNow() {
         client?.systemEvent(event: .networkChanged)
         connectionStatus = LocalizedString.string("session.connection.reconnecting")
+    }
+
+    /// Puts a changed proxy in effect and reconnects the running account through it.
+    public func applyProxyChange() {
+        ProxySettingsStore.system.activate()
+        guard model != nil, let id = activeAccountID, let account = accounts.account(id), let token = sessionToken else { return }
+        fallbackAccount = nil
+        beginLoading(account: account, token: token)
     }
 
     // MARK: Accounts
