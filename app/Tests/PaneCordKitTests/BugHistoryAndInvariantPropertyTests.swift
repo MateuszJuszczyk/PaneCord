@@ -113,15 +113,15 @@ private struct NullDiscordService: DiscordClientService {
 
     @Test func prop_51e21e9f_f1cd0e9d_localizationResolutionAndCatalogParity() async {
         var rng = PropRNG(seed: 0x51E2_1E9F)
-        let pool = ["en", "en-US", "en-GB", "pl", "pl-PL", "de", "de-AT", "fr", "ja-JP", "es-ES", "zz"]
-        let supported = Set(["en", "pl", "de"])
+        let pool = ["en", "en-US", "en-GB", "pl", "pl-PL", "de", "de-AT", "nl", "ja-JP", "es-ES", "zz"]
+        let supported = Set(LocalizedString.supportedLanguages.map(\.code))
         for _ in 0..<150 {
             let len = rng.int(in: 0...6)
             let langs = (0..<len).map { _ in rng.pick(pool) }
             let resolved = LocalizedString.catalog(for: langs)
-            let expectedCode = langs.compactMap { Locale(identifier: $0).language.languageCode?.identifier }.first { supported.contains($0) }
+            let expectedCode = langs.flatMap(LocalizedString.catalogNames(for:)).first { supported.contains($0) }
             if let expectedCode {
-                #expect(resolved.bundleURL.lastPathComponent == "\(expectedCode).lproj")
+                #expect(resolved.bundleURL.lastPathComponent.lowercased() == "\(expectedCode).lproj".lowercased())
             } else {
                 #expect(resolved == LocalizedString.sourceCatalog)
             }

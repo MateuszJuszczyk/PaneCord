@@ -47,14 +47,14 @@ struct LocalizationStoreTests {
     @Test func anUnsupportedLanguageIsIgnoredRatherThanStored() {
         let defaults = scratch()
         let store = LocalizationStore(defaults: defaults)
-        store.setLanguage("fr", defaults: defaults)
+        store.setLanguage("nl", defaults: defaults)
         #expect(store.language == "en")
         #expect(defaults.string(forKey: LocalizedString.languageDefaultsKey) == nil)
     }
 
     @Test func aStoredLanguageTheAppNoLongerShipsFallsBackToEnglish() {
         let defaults = scratch()
-        defaults.set("fr", forKey: LocalizedString.languageDefaultsKey)
+        defaults.set("nl", forKey: LocalizedString.languageDefaultsKey)
         #expect(LocalizationStore(defaults: defaults).language == "en")
     }
 
@@ -63,20 +63,20 @@ struct LocalizationStoreTests {
         #expect(LocalizationStore.resolve(LocalizedString.followSystem) == nil)
         #expect(LocalizationStore.resolve("pl") == "pl")
         #expect(LocalizationStore.resolve("de") == "de")
-        #expect(LocalizationStore.resolve("fr") == "en")
+        #expect(LocalizationStore.resolve("nl") == "en")
     }
 
     @Test func everyShippedLanguageHasACatalogAndADistinctName() {
-        #expect(LocalizationStore.supported.map(\.code) == ["en", "pl", "de"])
-        #expect(Set(LocalizationStore.supported.map(\.name)).count == 3)
+        #expect(LocalizationStore.supported.map(\.code).starts(with: ["en", "pl", "de"]))
+        #expect(Set(LocalizationStore.supported.map(\.name)).count == LocalizationStore.supported.count)
         for language in LocalizationStore.supported {
             #expect(LocalizedString.bundle.path(forResource: language.code, ofType: "lproj") != nil,
                     "\(language.code) has no catalog")
             #expect(LocalizationStore.isSupported(language.code))
             #expect(LocalizationStore.name(of: language.code) == language.name)
         }
-        #expect(!LocalizationStore.isSupported("fr"))
-        #expect(LocalizationStore.name(of: "fr") == "fr")
+        #expect(!LocalizationStore.isSupported("nl"))
+        #expect(LocalizationStore.name(of: "nl") == "nl")
     }
 
     @Test func aKeyResolvesInTheLanguageAskedFor() {
@@ -95,8 +95,8 @@ struct LocalizationStoreTests {
     }
 
     @Test func aLanguageWithNoCatalogFallsBackToTheSource() {
-        // "fr" ships nothing, so the English source catalog answers.
-        #expect(LocalizedString.string("settings.tab.language", language: "fr")
+        // "nl" ships nothing, so the English source catalog answers.
+        #expect(LocalizedString.string("settings.tab.language", language: "nl")
                 == LocalizedString.string("settings.tab.language", language: "en"))
     }
 

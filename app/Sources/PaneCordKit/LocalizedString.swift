@@ -12,6 +12,7 @@ public enum LocalizedString {
         ("en", "English"),
         ("pl", "Polski"),
         ("de", "Deutsch"),
+        ("es", "Español"),
     ]
 
     /// Where the interface language is stored. Nothing stored means English, which is the
@@ -31,13 +32,30 @@ public enum LocalizedString {
     /// source catalog rather than to whichever directory the bundle happens to list first.
     static func catalog(for languages: [String] = Locale.preferredLanguages) -> Bundle {
         for language in languages {
-            let code = Locale(identifier: language).language.languageCode?.identifier ?? language
-            if let path = bundle.path(forResource: code, ofType: "lproj"),
-               let catalog = Bundle(path: path) {
-                return catalog
+            for name in catalogNames(for: language) {
+                if let path = bundle.path(forResource: name, ofType: "lproj"),
+                   let catalog = Bundle(path: path) {
+                    return catalog
+                }
             }
         }
         return sourceCatalog
+    }
+
+    /// The `.lproj` names that can serve `language`, best first. Chinese is split by script, so
+    /// `zh-TW` reads Traditional Chinese, and every Portuguese reads the Brazilian catalog.
+    static func catalogNames(for language: String) -> [String] {
+        let value = Locale.Language(identifier: language)
+        guard let code = value.languageCode?.identifier else { return [language] }
+        switch code {
+        case "zh":
+            let script = Locale.Language(identifier: value.maximalIdentifier).script?.identifier ?? "Hans"
+            return ["zh-\(script)"]
+        case "pt":
+            return ["pt-BR"]
+        default:
+            return [code]
+        }
     }
 
     /// The English source catalog, which is also the fallback for every untranslated language.
