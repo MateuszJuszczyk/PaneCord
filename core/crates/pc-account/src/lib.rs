@@ -351,6 +351,8 @@ pub struct ThreadMember {
     pub user_id: Option<String>,
     pub join_timestamp: Option<String>,
     pub flags: Option<u64>,
+    /// Server nickname or user name, when the roster entry carried the member object.
+    pub display_name: Option<String>,
 }
 /// Who is in one thread. `member_count` is Discord's own total, which can exceed the
 /// members it listed, so the two are kept apart rather than derived from each other.
@@ -1856,9 +1858,25 @@ fn thread_member_list_update(s: &mut AccountSnapshot, v: &Value) {
         };
         optional(&mut member.join_timestamp, entry, "join_timestamp", string);
         optional(&mut member.flags, entry, "flags", Value::as_u64);
+        member.display_name = roster_display_name(entry);
         roster.members.push(member);
     }
     s.thread_rosters.insert(id, roster);
+}
+
+fn roster_display_name(entry: &Value) -> Option<String> {
+    let member = entry.get("member")?;
+    let user = member.get("user");
+    [
+        member.get("nick"),
+        user.and_then(|u| u.get("global_name")),
+        user.and_then(|u| u.get("username")),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(Value::as_str)
+    .find(|name| !name.is_empty() && name.len() <= 128)
+    .map(str::to_owned)
 }
 
 /// A screen share started or ended. The stream key is the identity; a key longer than the

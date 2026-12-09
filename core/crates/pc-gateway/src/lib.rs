@@ -258,6 +258,7 @@ pub async fn run_with_voice_commands(
 ) -> Result<(), Error> {
     let (_presence, presence) = presence_commands();
     let (_members, members) = member_requests();
+    let (_thread, thread) = thread_roster_requests();
     run_with_command_input(
         connector,
         token,
@@ -269,6 +270,7 @@ pub async fn run_with_voice_commands(
         VoiceInput::Latest(commands),
         presence,
         members,
+        thread,
     )
     .await
 }
@@ -326,6 +328,35 @@ pub async fn run_with_voice_queue_presence_and_members(
     presence: watch::Receiver<Option<PresenceCommand>>,
     members: watch::Receiver<Option<MemberRequest>>,
 ) -> Result<(), Error> {
+    let (_thread, thread) = thread_roster_requests();
+    run_with_thread_rosters(
+        connector, token, properties, output, stop, selection, wake, commands, presence, members,
+        thread,
+    )
+    .await
+}
+
+/// The thread whose participant list the account is looking at, if any. Opcode 37 carries it
+/// as `thread_member_lists`, and Discord answers with `THREAD_MEMBER_LIST_UPDATE`.
+pub fn thread_roster_requests() -> (watch::Sender<Option<u64>>, watch::Receiver<Option<u64>>) {
+    watch::channel(None)
+}
+
+/// Runs the gateway with voice, presence, member requests and a thread participant request.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_with_thread_rosters(
+    connector: Arc<dyn WsConnector>,
+    token: String,
+    properties: Value,
+    output: mpsc::Sender<Event>,
+    stop: watch::Receiver<bool>,
+    selection: watch::Receiver<Option<(u64, u64)>>,
+    wake: watch::Receiver<u64>,
+    commands: mpsc::Receiver<Vec<VoiceCommand>>,
+    presence: watch::Receiver<Option<PresenceCommand>>,
+    members: watch::Receiver<Option<MemberRequest>>,
+    thread: watch::Receiver<Option<u64>>,
+) -> Result<(), Error> {
     run_with_command_input(
         connector,
         token,
@@ -337,6 +368,7 @@ pub async fn run_with_voice_queue_presence_and_members(
         VoiceInput::Queue(commands),
         presence,
         members,
+        thread,
     )
     .await
 }
@@ -376,12 +408,15 @@ async fn run_with_command_input(
     mut commands: VoiceInput,
     mut presence: watch::Receiver<Option<PresenceCommand>>,
     mut members: watch::Receiver<Option<MemberRequest>>,
+    thread: watch::Receiver<Option<u64>>,
 ) -> Result<(), Error> {
     let mut resume = Resume::default();
     let mut failures = 0u32;
     let mut subscription = Subscription {
         selection,
         sent: None,
+        thread,
+        sent_thread: None,
         wake,
         probe: watch::channel(None).0,
     };
@@ -439,6 +474,9 @@ async fn run_with_command_input(
 struct Subscription {
     selection: watch::Receiver<Option<(u64, u64)>>,
     sent: Option<(u64, u64)>,
+    /// The thread whose participant list the account wants, and the one last requested.
+    thread: watch::Receiver<Option<u64>>,
+    sent_thread: Option<u64>,
     wake: watch::Receiver<u64>,
     probe: watch::Sender<Option<tokio::time::Instant>>,
 }
@@ -536,7 +574,8 @@ async fn connection(
                 projection = None;
                 ready = true;
                 let desired = *subscription.selection.borrow_and_update();
-                update_selection(&inbound.socket.sender(), &mut subscription.sent, desired, true).await?;
+                let thread = *subscription.thread.borrow_and_update();
+                update_selection(&inbound.socket.sender(), &mut subscription.sent, &mut subscription.sent_thread, desired, thread, true).await?;
                 let command = presence.borrow_and_update().clone();
                 if let Some(command) = command {
                     send_presence(&inbound.socket.sender(), &command).await?;
@@ -572,7 +611,15 @@ async fn connection(
             changed = subscription.selection.changed(), if ready => {
                 if changed.is_err() { return Err(Error::Cancelled); }
                 let desired = *subscription.selection.borrow_and_update();
-                update_selection(&inbound.socket.sender(), &mut subscription.sent, desired, false).await?;
+                let thread = *subscription.thread.borrow_and_update();
+                update_selection(&inbound.socket.sender(), &mut subscription.sent, &mut subscription.sent_thread, desired, thread, false).await?;
+                continue;
+            },
+            changed = subscription.thread.changed(), if ready => {
+                if changed.is_err() { return Err(Error::Cancelled); }
+                let desired = *subscription.selection.borrow_and_update();
+                let thread = *subscription.thread.borrow_and_update();
+                update_selection(&inbound.socket.sender(), &mut subscription.sent, &mut subscription.sent_thread, desired, thread, false).await?;
                 continue;
             },
             result = inbound.next() => result?,
@@ -638,10 +685,14 @@ async fn connection(
 async fn update_selection(
     sender: &GatewaySender,
     sent: &mut Option<(u64, u64)>,
+    sent_thread: &mut Option<u64>,
     desired: Option<(u64, u64)>,
+    thread: Option<u64>,
     replay: bool,
 ) -> Result<(), Error> {
-    if !replay && *sent == desired {
+    // A participant list only means something inside a guild the account is looking at.
+    let thread = desired.and(thread);
+    if !replay && *sent == desired && *sent_thread == thread {
         return Ok(());
     }
     let mut subscriptions = serde_json::Map::new();
@@ -651,15 +702,24 @@ async fn update_selection(
         subscriptions.insert(guild.to_string(), json!({"channels":{}}));
     }
     if let Some((guild, channel)) = desired {
-        subscriptions.insert(
-            guild.to_string(),
-            json!({"typing":true,"activities":true,"threads":true,"channels":{channel.to_string(): [[0,99]]}}),
-        );
+        let mut subscription = json!({"typing":true,"activities":true,"threads":true,"channels":{channel.to_string(): [[0,99]]}});
+        match thread {
+            Some(thread) => {
+                subscription["thread_member_lists"] = json!([thread.to_string()]);
+            }
+            // Closing the list tells Discord to stop sending it.
+            None if sent_thread.is_some() => {
+                subscription["thread_member_lists"] = json!([]);
+            }
+            None => {}
+        }
+        subscriptions.insert(guild.to_string(), subscription);
     }
     if !subscriptions.is_empty() {
         send(sender, json!({"op":37,"d":{"subscriptions":subscriptions}})).await?;
     }
     *sent = desired;
+    *sent_thread = thread;
     Ok(())
 }
 
@@ -1584,6 +1644,88 @@ mod tests {
             stop.send(true).unwrap();
             task.await.unwrap().unwrap();
         }
+    }
+
+    #[tokio::test]
+    async fn a_thread_participant_request_rides_the_guild_subscription() {
+        let (conn, tx, mut sent) = fake();
+        let (events, mut received) = mpsc::channel(32);
+        let (stop, receiver) = watch::channel(false);
+        let (_select, selection) = watch::channel(Some((1, 2)));
+        let (_wake, wake) = watch::channel(0u64);
+        let (_commands, commands) = mpsc::channel(1);
+        let (_presence, presence) = presence_commands();
+        let (_members, members) = member_requests();
+        let (thread, thread_receiver) = thread_roster_requests();
+        let task = tokio::spawn(run_with_thread_rosters(
+            Arc::new(Connector(conn)),
+            "token".into(),
+            json!({}),
+            events,
+            receiver,
+            selection,
+            wake,
+            commands,
+            presence,
+            members,
+            thread_receiver,
+        ));
+        input(&tx, json!({"op":10,"d":{"heartbeat_interval":300000}})).await;
+        loop {
+            if sent.recv().await.unwrap()["op"] == 2 {
+                break;
+            }
+        }
+        input(
+            &tx,
+            json!({"op":0,"t":"READY","s":1,"d":{"session_id":"session"}}),
+        )
+        .await;
+        assert!(matches!(
+            received.recv().await,
+            Some(Event::Connecting { .. })
+        ));
+        assert!(matches!(received.recv().await, Some(Event::Ready)));
+        assert!(matches!(received.recv().await, Some(Event::Dispatch(_))));
+        if let Some(Event::ProjectionReady(ack)) = received.recv().await {
+            ack.send(()).unwrap();
+        } else {
+            panic!("expected projection acknowledgement");
+        }
+        // Without a request the subscription is exactly what it was before.
+        loop {
+            let value = sent.recv().await.unwrap();
+            if value["op"] == 37 {
+                assert!(value["d"]["subscriptions"]["1"]["thread_member_lists"].is_null());
+                break;
+            }
+        }
+        thread.send_replace(Some(9));
+        loop {
+            let value = sent.recv().await.unwrap();
+            if value["op"] == 37 {
+                assert_eq!(
+                    value,
+                    json!({"op":37,"d":{"subscriptions":{"1":{
+                        "typing":true,"activities":true,"threads":true,
+                        "channels":{"2":[[0,99]]},"thread_member_lists":["9"]}}}})
+                );
+                break;
+            }
+        }
+        thread.send_replace(None);
+        loop {
+            let value = sent.recv().await.unwrap();
+            if value["op"] == 37 {
+                assert_eq!(
+                    value["d"]["subscriptions"]["1"]["thread_member_lists"],
+                    json!([])
+                );
+                break;
+            }
+        }
+        stop.send(true).unwrap();
+        task.await.unwrap().unwrap();
     }
 
     #[tokio::test]

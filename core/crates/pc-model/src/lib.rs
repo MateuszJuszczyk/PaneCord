@@ -214,6 +214,13 @@ pub struct Channel {
     /// The current account's own membership of a thread. Absent means it is not a member.
     #[serde(default)]
     pub member: Option<ChannelThreadMember>,
+    /// The member who started a thread.
+    #[serde(
+        default,
+        deserialize_with = "lenient::opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub owner_id: Option<Snowflake>,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ChannelThreadMember {
@@ -228,6 +235,9 @@ pub struct ChannelThreadMember {
 pub struct ChannelThreadMetadata {
     #[serde(default)]
     pub archived: Option<bool>,
+    /// A locked thread accepts messages only from members who manage threads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locked: Option<bool>,
 }
 /// One announcement channel followed into a target channel through a webhook.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
