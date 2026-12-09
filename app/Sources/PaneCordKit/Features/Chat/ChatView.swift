@@ -374,8 +374,10 @@ struct ChatView: View {
             if let color = member.colorRole?.color { colors[member.id] = color }
             if let nick = member.nickname { names[member.id] = nick }
         }
+        var display = MessageDisplayPreferences(model.userSettings)
+        display.pluginRevision = PluginHost.shared.displayRevision
         return RowContext(density: model.appearance.density, accent: model.appearance.accent, meID: model.currentUser?.id, roleColors: colors, displayNames: names,
-                          display: MessageDisplayPreferences(model.userSettings), developerMode: model.developerMode, scope: model.scope)
+                          display: display, developerMode: model.developerMode, scope: model.scope)
     }
 }
 
@@ -953,6 +955,11 @@ struct Composer: View {
             let generation = editState.generation
             editState.saving = true
             Task {
+                // Plugin hook: a plugin may rewrite the edit or cancel it.
+                guard let text = await model.applyPluginEditHooks(text, channel: channelID) else {
+                    if editState.generation == generation { editState.saving = false }
+                    return
+                }
                 let success = await model.timeline(for: channelID).edit(id: message.id, content: text, authorID: user.id)
                 if editState.generation == generation {
                     editState.saving = false
@@ -971,7 +978,12 @@ struct Composer: View {
         let token = replyState.generation
         let replyID = replyState.reply?.messageID
         Task {
-            let success = await timeline.send(text, author: author, replyTo: replyID, files: files,
+            // Plugin hook: a plugin may rewrite the message, add attachments or cancel it.
+            guard let outgoing = await model.applyPluginSendHooks(OutgoingMessage(content: text, attachments: files), channel: channelID) else {
+                if pickerToken == owner { isEnqueuing = false }
+                return
+            }
+            let success = await timeline.send(outgoing.content, author: author, replyTo: replyID, files: outgoing.attachments,
                                               ttsAllowed: model.userSettings?.enableTtsCommand ?? true, onEnqueued: {
                 guard pickerToken == owner, model.selectedChannelID == channelID else { return }
                 isEnqueuing = false
@@ -987,7 +999,7 @@ struct Composer: View {
     }
 
     private func insertEmoji(_ emoji: CustomEmoji) {
-        guard emoji.available else { return }
+        guard emoji.available || PluginHost.shared.allowsPicking(emoji) else { return }
         input.insert(emoji.token, compose: &draft, edit: &editState.draft,
                      editing: editState.message != nil, context: inputContext)
         focused = true
@@ -1177,7 +1189,15 @@ struct Composer: View {
     private func sendSticker(_ sticker: Sticker) {
         guard editState.message == nil, model.selectedChannelID == channelID, let author = model.currentUser else { return }
         let timeline = model.timeline(for: channelID)
-        Task { _ = await timeline.sendSticker(sticker, author: author) }
+        Task {
+            // Plugin hook: a plugin may turn the sticker into a link or an attachment.
+            guard let outgoing = await model.applyPluginSendHooks(OutgoingMessage(content: "", stickerIDs: [sticker.id]),
+                                                                  channel: channelID) else { return }
+            if !outgoing.content.isEmpty || !outgoing.attachments.isEmpty {
+                _ = await timeline.send(outgoing.content, author: author, files: outgoing.attachments)
+            }
+            if outgoing.stickerIDs.contains(sticker.id) { _ = await timeline.sendSticker(sticker, author: author) }
+        }
     }
 }
 

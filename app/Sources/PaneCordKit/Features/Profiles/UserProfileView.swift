@@ -367,7 +367,7 @@ struct UserProfileView: View {
 
     /// The Nitro profile theme, when the user set one.
     private var theme: (primary: Color, accent: Color)? {
-        guard let colors = profile?.themeColors, colors.count >= 2 else { return nil }
+        guard let colors = profile.map(PluginHost.shared.displayProfile)?.themeColors, colors.count >= 2 else { return nil }
         return (Color(rgb: colors[0]), Color(rgb: colors[1]))
     }
 

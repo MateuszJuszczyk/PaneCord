@@ -263,7 +263,9 @@ struct MessageRowView: View {
         Group {
             switch item {
             case .day(let date): DaySeparator(date: date)
-            case .message(let message, let groupStart):
+            case .message(let stored, let groupStart):
+                // Plugin hook: enabled plugins may rewrite the message for drawing.
+                let message = PluginHost.shared.displayMessage(stored)
                 if message.systemText != nil {
                     SystemMessageRow(message: message, context: context, actions: actions)
                 } else {
@@ -716,7 +718,7 @@ private struct JumboEmoji: View {
                 case .custom(let emoji):
                     RemoteImage(request: emoji.url.map { MediaRequest(url: $0, maxPixel: 96, animated: emoji.animated && animatesEmoji) }, fill: false, placeholder: .clear)
                         .frame(width: 48, height: 48)
-                        .help(":\(emoji.name):")
+                        .help(emoji.pluginNote.map { ":\(emoji.name): — \($0)" } ?? ":\(emoji.name):")
                         .accessibilityLabel(emoji.name)
                 case .unicode(let text):
                     Text(text).font(.system(size: 40)).frame(height: 48)
