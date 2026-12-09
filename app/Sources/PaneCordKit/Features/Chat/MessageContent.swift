@@ -985,7 +985,7 @@ struct CodeBlock: View {
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 12).padding(.top, 8)
             }
-            Text(code)
+            Text(SyntaxHighlighter.attributed(code, language: language))
                 .font(.system(size: 12.5, design: .monospaced))
                 .lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true)
