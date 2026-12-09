@@ -49,6 +49,8 @@ public struct RootView: View {
                     UpdateBanner()
                     connectionBanners
                         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: connectionStatus)
+                        .paneMotion(value: model.loadError, duration: 0.2)
+                        .paneMotion(value: model.deepLinkError, duration: 0.2)
                     ChatView()
                 }
             }
@@ -92,11 +94,13 @@ public struct RootView: View {
                                         .scaleEffect(0.85, anchor: .topTrailing)
                                         .offset(x: 6, y: -5)
                                         .allowsHitTesting(false)
+                                        .transition(.paneBadge)
                                 }
                             }
                             .accessibilityLabel(LocalizedString.string("chat.inbox.title"))
                     }
                     .help(model.inbox.unreadCount > 0 ? LocalizedString.string("root.inboxUnread", model.inbox.unreadCount) : LocalizedString.string("chat.inbox.title"))
+                    .paneMotion(value: model.inbox.unreadCount, duration: 0.15)
                     .popover(isPresented: $showingInbox, arrowEdge: .bottom) { MentionInboxView() }
                 }
                 ToolbarSpacer(.fixed, placement: .primaryAction)
@@ -169,6 +173,20 @@ public struct RootView: View {
             model.requestedPopover = nil
         }
         .environment(\.communityThemePalette, palette)
+        // Until bootstrap delivers the account there is nothing to show but an empty
+        // split; cover it with one neutral surface that fades away instead of flashing
+        // empty rail and list columns. A failed bootstrap falls through to the banner.
+        .overlay {
+            if showsBootstrapSurface {
+                ZStack {
+                    Color(nsColor: .windowBackgroundColor)
+                    ProgressView().controlSize(.large)
+                }
+                .transition(.opacity)
+                .allowsHitTesting(false)
+            }
+        }
+        .paneMotion(value: showsBootstrapSurface, duration: 0.2)
         .overlay(alignment: .bottom) { ToastStack() }
         .themedText(ThemeTextColors(palette))
         .environment(\.font, Typography.shared.style.textFont.map { _ in Typography.shared.style.text(size: 13) })
@@ -203,7 +221,7 @@ public struct RootView: View {
             }
             .frame(maxWidth: .infinity)
             .padding(8).background(.bar)
-            .transition(.opacity)
+            .transition(.paneBanner)
         }
         if let error = model.loadError {
             GlassStatusBanner(message: error, isRetryDisabled: model.isBootstrapping) {
@@ -273,6 +291,9 @@ public struct RootView: View {
     }
 
     private var searchAnimation: Animation? { reduceMotion ? nil : .smooth(duration: 0.22) }
+
+    /// True until bootstrap has an account to show (or has failed with a banner to show).
+    private var showsBootstrapSurface: Bool { model.currentUser == nil && model.loadError == nil }
 
     /// The trailing panel shows while either the member list or search results are wanted.
     private var wantsPanel: Bool {

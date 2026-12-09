@@ -49,6 +49,33 @@ public struct AccountSwitchingView: View {
             Text(LocalizedString.string("accounts.switchingTo", account.title)).font(.title3.weight(.semibold))
             ProgressView().controlSize(.regular)
             Text(status).font(.callout).foregroundStyle(.secondary)
+                .contentTransition(.opacity)
+                .paneMotion(value: status, duration: 0.15)
+        }
+        .padding(48)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The neutral surface while launch resolves whether a saved session exists, so a
+/// returning account never sees the sign-in screen flash before the main window.
+public struct SessionRestoringView: View {
+    let status: String
+
+    public init(status: String) {
+        self.status = status
+    }
+
+    public var body: some View {
+        VStack(spacing: 14) {
+            ProgressView().controlSize(.large)
+            Text(status)
+                .font(.callout).foregroundStyle(.secondary)
+                .contentTransition(.opacity)
+                .paneMotion(value: status, duration: 0.15)
+                .accessibilityAddTraits(.updatesFrequently)
         }
         .padding(48)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

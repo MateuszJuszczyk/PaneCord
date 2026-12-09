@@ -398,7 +398,10 @@ struct EmojiPickerView: View {
 
     @ViewBuilder private var emojiGrid: some View {
         if isSearching {
-            if serverEmojis.isEmpty && unicodeEmojis.isEmpty {
+            if picker.isLoading && serverEmojis.isEmpty && unicodeEmojis.isEmpty {
+                // Still loading the server list: "No matches" would be a false empty state.
+                loading
+            } else if serverEmojis.isEmpty && unicodeEmojis.isEmpty {
                 placeholder("No matches", "Try another name or keyword.")
             } else {
                 ScrollView {

@@ -39,31 +39,38 @@ public struct LoginView: View {
                         }
                     }
                     .accessibilityHidden(true)
+                    .transition(.opacity)
                 } else {
                     RoundedRectangle(cornerRadius: 16).fill(.white)
                     if let qrCode {
                         Image(nsImage: qrCode).interpolation(.none).resizable()
                             .scaledToFit().padding(18).accessibilityHidden(true)
+                            .transition(.opacity)
                     } else if isBusy {
                         ProgressView().controlSize(.large).tint(.black)
                             .accessibilityLabel(LocalizedString.string("login.preparingQR"))
+                            .transition(.opacity)
                     } else {
                         Image(systemName: "qrcode").font(.system(size: 80)).foregroundStyle(.gray)
                             .accessibilityHidden(true)
+                            .transition(.opacity)
                     }
                 }
             }
             .frame(width: 240, height: 240)
+            .paneMotion(value: approvalUsername != nil ? "approval" : qrCode != nil ? "qr" : isBusy ? "busy" : "empty", duration: 0.2)
             .padding(.bottom, 20)
             if let error {
-                LoginFailureBanner(error: error)
+                LoginFailureBanner(error: error).transition(.opacity)
             } else {
                 Text(status).font(.headline).multilineTextAlignment(.center)
                     .accessibilityAddTraits(.updatesFrequently)
                     .padding(.bottom, 12)
+                    .transition(.opacity)
                 Text(LocalizedString.string(approvalUsername == nil ? "login.instructions" : "login.approvalInstructions"))
                     .foregroundStyle(.secondary).multilineTextAlignment(.center)
                     .frame(maxWidth: 360).fixedSize(horizontal: false, vertical: true)
+                    .transition(.opacity)
             }
             Button(LocalizedString.string(approvalUsername == nil ? "login.retry" : "login.restartApproval"), systemImage: "arrow.clockwise", action: onRetry)
                 .buttonStyle(.glass).controlSize(.large)
@@ -84,6 +91,7 @@ public struct LoginView: View {
         .onChange(of: qrCode) { if qrCode != nil { hasShownQr = true } }
         .padding(48).frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: .windowBackgroundColor))
+        .paneMotion(value: error != nil, duration: 0.2)
         .frame(minWidth: 580, minHeight: 680)
     }
 }

@@ -130,8 +130,13 @@ extension AppModel {
                 if placement.changesParent { list[index].parentID = placement.parentID }
             }
         }
-        if channelsByGuild[guild] != nil { apply(&channelsByGuild[guild]!) }
-        if unfilteredChannelsByGuild[guild] != nil { apply(&unfilteredChannelsByGuild[guild]!) }
+        // Animated here (not only by the drop destination) so keyboard and menu moves
+        // glide to their new slot instead of jumping.
+        let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        withAnimation(still ? nil : .snappy(duration: 0.2)) {
+            if channelsByGuild[guild] != nil { apply(&channelsByGuild[guild]!) }
+            if unfilteredChannelsByGuild[guild] != nil { apply(&unfilteredChannelsByGuild[guild]!) }
+        }
         let reset = resetGeneration
         return Task { [service] in
             do {

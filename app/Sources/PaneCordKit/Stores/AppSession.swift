@@ -62,6 +62,10 @@ public final class AppSession {
     /// The account a switch or reconnect is loading. While set, the window shows a neutral
     /// loading surface instead of the sign-in screen, so the swap never flashes empty UI.
     public private(set) var switchingTo: SavedAccount?
+    /// True from launch until the saved session resolves (connected, no credential, or a
+    /// load failure). While set, the window shows the restoring surface instead of flashing
+    /// the sign-in screen at a returning account.
+    public private(set) var isRestoring = false
     /// True while the sign-in surface is adding another account to a running roster.
     public private(set) var isAddingAccount = false
     /// The guild channel the last launch ended on, or nil before the first selection.
@@ -106,6 +110,7 @@ public final class AppSession {
     public func restore() {
         guard !restored else { return }
         restored = true
+        isRestoring = true
         let generation = resetAttempt()
         status = LocalizedString.string("session.status.restoring")
         // Keychain IPC and SQLite cache hydration are independent; run them in parallel on
@@ -135,6 +140,7 @@ public final class AppSession {
                 if let prewarmClient {
                     Task { let core = await prewarmClient.value; await core.shutdown(logout: false) }
                 }
+                self.isRestoring = false
                 self.error = error.localizedDescription
                 self.isBusy = false
                 self.status = LocalizedString.string("session.status.unavailable")
@@ -156,6 +162,7 @@ public final class AppSession {
     }
 
     private func signIn(existingClient: PaneClient?) {
+        isRestoring = false
         signInMethod = .qr
         mfaPrompt = nil
         smsRequested = false
@@ -724,6 +731,7 @@ public final class AppSession {
     }
 
     private func fail(_ message: String) {
+        isRestoring = false
         error = message
         isBusy = false
         qrCode = nil
@@ -752,6 +760,7 @@ public final class AppSession {
         model.selectionDidChange = { [weak self] selection in self?.remember(selection) }
         self.model = model
         registerActiveAccount(core: core)
+        isRestoring = false
         switchingTo = nil
         isAddingAccount = false
         fallbackAccount = nil

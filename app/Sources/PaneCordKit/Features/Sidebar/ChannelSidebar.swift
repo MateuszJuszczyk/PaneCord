@@ -224,7 +224,7 @@ private struct ChannelRow: View {
                     }
                 }
                 if !channel.liveStreams.isEmpty { LiveStreamBadge(streams: channel.liveStreams).transition(.opacity) }
-                if channel.mentionCount > 0 { MentionBadge(count: channel.mentionCount) }
+                if channel.mentionCount > 0 { MentionBadge(count: channel.mentionCount).transition(.paneBadge) }
             }
             .modifier(SidebarRowChrome(selected: selected, height: height))
             .overlay(alignment: .leading) {
@@ -261,6 +261,7 @@ private struct ChannelRow: View {
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovering)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: channel.liveStreams.isEmpty)
+        .paneMotion(value: channel.mentionCount, duration: 0.15)
     }
 }
 
@@ -341,12 +342,13 @@ struct DirectMessageList: View {
                         .foregroundStyle(.green)
                         .accessibilityLabel(LocalizedString.string("sidebar.dm.callActive"))
                 }
-                if dm.mentionCount > 0 { MentionBadge(count: dm.mentionCount) }
+                if dm.mentionCount > 0 { MentionBadge(count: dm.mentionCount).transition(.paneBadge) }
             }
             .modifier(SidebarRowChrome(selected: selected, height: LayoutMetrics.sidebarRow))
             .opacity(muted && !selected ? 0.55 : 1)
         }
         .buttonStyle(.plain)
+        .paneMotion(value: dm.mentionCount, duration: 0.15)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .contextMenu { ConversationMenuItems(model: model, conversation: dm) }
     }
@@ -428,12 +430,13 @@ struct PrivateChannelAvatar: View {
 /// collapsed and only reads their previews once it is opened.
 private struct MessageRequestSection: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var expanded: Bool
 
     var body: some View {
         Group {
             Button {
-                withAnimation(.snappy(duration: 0.2)) { expanded.toggle() }
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { expanded.toggle() }
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "chevron.down")
@@ -445,6 +448,8 @@ private struct MessageRequestSection: View {
                         .tracking(0.4)
                     Spacer()
                     Text("\(model.messageRequests.count)")
+                        .contentTransition(.numericText())
+                        .paneMotion(value: model.messageRequests.count, duration: 0.15)
                         .font(.subheadline.weight(.semibold))
                 }
                 .foregroundStyle(.secondary)
@@ -476,6 +481,7 @@ private struct MessageRequestSection: View {
                         .modifier(SidebarRowChrome(selected: selected, height: LayoutMetrics.sidebarRow))
                     }
                     .buttonStyle(.plain)
+                    .transition(.opacity)
                     .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }

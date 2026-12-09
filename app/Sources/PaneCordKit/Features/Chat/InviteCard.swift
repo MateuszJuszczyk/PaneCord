@@ -82,6 +82,8 @@ struct InviteCard: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(LocalizedString.string(loading || preview != nil ? "invite.card.header" : "invite.card.invalid"))
                 .font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary).textCase(.uppercase)
+                .contentTransition(.opacity)
+                .paneMotion(value: preview != nil ? "found" : loading ? "loading" : "invalid", duration: 0.15)
             if let preview {
                 HStack(spacing: 12) {
                     MediaImage(url: preview.guildIconURL, size: 48, initials: initials(preview.guildName))
@@ -105,17 +107,31 @@ struct InviteCard: View {
                     Spacer(minLength: 8)
                     joinButton(preview)
                 }
+                .transition(.opacity)
                 if failed {
                     Text(LocalizedString.string("invite.card.joinFailed")).font(.caption).foregroundStyle(.red)
+                        .transition(.opacity)
                 }
             } else if loading {
-                ProgressView().controlSize(.small)
+                // Same height as the loaded row (the 48pt icon), so resolving the preview
+                // never changes the card's height inside the timeline.
+                HStack(spacing: 12) {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(.primary.opacity(0.08))
+                        .frame(width: 48, height: 48)
+                    ProgressView().controlSize(.small)
+                    Spacer(minLength: 0)
+                }
+                .frame(height: 48, alignment: .leading)
+                .transition(.opacity)
             }
         }
         .padding(12)
         .frame(maxWidth: 420, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.primary.opacity(0.05)))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.primary.opacity(0.08)))
+        .paneMotion(value: preview != nil, duration: 0.15)
+        .paneMotion(value: failed, duration: 0.15)
         .accessibilityElement(children: .contain)
         .task(id: code) {
             loading = true

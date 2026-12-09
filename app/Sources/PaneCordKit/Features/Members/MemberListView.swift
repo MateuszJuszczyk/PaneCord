@@ -27,9 +27,36 @@ struct MemberListView: View {
     @State private var applyingModeration = false
     @State private var cachedSections: [Section] = []
 
+    /// What the list shows where there are no sections to draw. A nil presentation for a
+    /// guild means the fetch has not landed yet, which used to read as a blank panel; a
+    /// loaded-but-empty directory is the only case that may say empty.
+    enum Status: Equatable {
+        case loading, empty, noMatches, content
+    }
+
+    static func status(presentationLoading: Bool?, isGuildScope: Bool, hasSections: Bool,
+                       hasSearchResults: Bool, isSearchLoading: Bool) -> Status {
+        if hasSections { return .content }
+        if isSearchLoading || presentationLoading == true || (presentationLoading == nil && isGuildScope) {
+            return .loading
+        }
+        return hasSearchResults ? .noMatches : .empty
+    }
+
+    private var isGuildScope: Bool {
+        if case .guild = model.scope { return true }
+        return false
+    }
+
     var body: some View {
         let members = results ?? model.currentMembers
         let sections = cachedSections.isEmpty && !members.isEmpty ? Self.sections(members) : cachedSections
+        let status = Self.status(
+            presentationLoading: model.memberPresentation?.isLoading,
+            isGuildScope: isGuildScope,
+            hasSections: !sections.isEmpty,
+            hasSearchResults: results != nil,
+            isSearchLoading: searching && results == nil)
         VStack(spacing: 0) {
             HStack(spacing: 6) {
                 if isSearching || !query.isEmpty {
@@ -38,7 +65,13 @@ struct MemberListView: View {
                         prompt: LocalizedString.string("members.list.searchPlaceholder"),
                         controlSize: .small
                     )
-                    if searching { ProgressView().controlSize(.mini) }
+                    .transition(.opacity)
+                    // Reserved width: the clear button stays put while a search runs.
+                    ZStack {
+                        if searching { ProgressView().controlSize(.mini).transition(.opacity) }
+                    }
+                    .frame(width: 16, height: 16)
+                    .paneMotion(value: searching, duration: 0.15)
                     Button {
                         query = ""
                         withAnimation(reduceMotion ? nil : .smooth(duration: 0.18)) { isSearching = false }
@@ -47,6 +80,7 @@ struct MemberListView: View {
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
+                    .transition(.opacity)
                 } else {
                     if model.memberPresentation?.isPartial == true && results == nil {
                         Text(model.memberPresentation?.isLoading == true
@@ -70,6 +104,7 @@ struct MemberListView: View {
                     .buttonStyle(.plain)
                     .help(LocalizedString.string("members.list.searchPlaceholder"))
                     .accessibilityLabel(LocalizedString.string("members.list.searchPlaceholder"))
+                    .transition(.opacity)
                 }
                 if canSelect {
                     Button {
@@ -90,25 +125,31 @@ struct MemberListView: View {
             .padding(.horizontal, 10)
             .padding(.top, 6)
             .padding(.bottom, 2)
-            if selecting { bulkBar }
+            if selecting { bulkBar.transition(.paneBanner) }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 1, pinnedViews: []) {
                     if let error = model.memberLoadError {
                         Text(error).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                            .transition(.opacity)
                         Button(LocalizedString.string("members.list.retry")) { Task { await model.refreshMembers() } }
-                    } else if model.memberPresentation?.isLoading == true && results == nil {
+                            .transition(.opacity)
+                    } else if status == .loading {
                         HStack { ProgressView().controlSize(.small); Text(LocalizedString.string("members.list.loading")).font(.caption) }
                             .padding(10)
+                            .transition(.opacity)
                     }
-                    if sections.isEmpty && model.memberPresentation?.isLoading == false && model.memberLoadError == nil {
-                        Text(results == nil
-                             ? LocalizedString.string("members.list.empty")
-                             : LocalizedString.string("members.list.noMatches"))
+                    if (status == .empty || status == .noMatches) && model.memberLoadError == nil {
+                        Text(status == .noMatches
+                             ? LocalizedString.string("members.list.noMatches")
+                             : LocalizedString.string("members.list.empty"))
                             .font(.caption).foregroundStyle(.secondary).padding(10)
+                            .transition(.opacity)
                     }
                     ForEach(Array(sections.enumerated()), id: \.element.title) { index, section in
                         Text(LocalizedString.string("members.list.sectionHeader",
                                                     section.title.uppercased(), section.members.count))
+                            .contentTransition(.numericText())
+                            .paneMotion(value: section.members.count, duration: 0.15)
                             .font(.caption.weight(.semibold))
                             .tracking(0.4)
                             .foregroundStyle(section.color.map { Color.roleColor($0, for: colorScheme).opacity(0.9) } ?? .secondary)
@@ -123,10 +164,12 @@ struct MemberListView: View {
                         }
                     }
                 }
+                .paneMotion(value: status, duration: 0.18)
                 .padding(.horizontal, 8)
                 .padding(.bottom, 12)
             }
         }
+        .paneMotion(value: selecting, duration: 0.18)
         .scrollEdgeEffectStyle(.soft, for: .vertical)
         .onAppear { cachedSections = Self.sections(members) }
         .onChange(of: members) { _, updated in cachedSections = Self.sections(updated) }
@@ -160,6 +203,8 @@ struct MemberListView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Text(LocalizedString.string("members.list.selectedCount", selection.count))
+                    .contentTransition(.numericText())
+                    .paneMotion(value: selection.count, duration: 0.15)
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 if applyingRole || applyingModeration { ProgressView().controlSize(.mini) }
@@ -429,6 +474,8 @@ private struct MemberRow: View {
                     Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                         .font(.body)
                         .foregroundStyle(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                        .contentTransition(.symbolEffect(.replace))
+                        .transition(.paneBadge)
                         .accessibilityHidden(true)
                 }
                 AvatarView(user: member.user, size: LayoutMetrics.sidebarAvatar,
@@ -485,6 +532,8 @@ private struct MemberRow: View {
             }
         }
         .buttonStyle(.plain)
+        .paneMotion(value: selecting, duration: 0.18)
+        .paneMotion(value: isSelected, duration: 0.12)
         .popover(isPresented: $showingProfile, arrowEdge: .trailing) {
             UserProfileView(user: member.user, member: member, developerMode: model.developerMode,
                             loadProfile: { await model.loadProfile(user: member.user.id) },

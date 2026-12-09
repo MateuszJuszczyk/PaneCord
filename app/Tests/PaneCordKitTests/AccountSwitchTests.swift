@@ -199,3 +199,24 @@ private final class ClientSequence: @unchecked Sendable {
     #expect(session.activeAccountID == 1)
     session.stop()
 }
+
+@MainActor @Test func restoringCoversLaunchUntilASavedSessionConnects() async throws {
+    let accounts = AccountRoster.inMemory()
+    let (session, _) = makeSession(plan: [("1", false)], token: "token-one", accounts: accounts, toasts: ToastCenter())
+    session.restore()
+    // Set synchronously by restore(), before the credential load can resolve.
+    #expect(session.isRestoring)
+    try await waitUntil { session.model != nil }
+    #expect(!session.isRestoring)
+    session.stop()
+}
+
+@MainActor @Test func restoringClearsWhenLaunchFallsThroughToSignIn() async throws {
+    let accounts = AccountRoster.inMemory()
+    let (session, _) = makeSession(plan: [("1", false)], token: nil, accounts: accounts, toasts: ToastCenter())
+    session.restore()
+    #expect(session.isRestoring)
+    try await waitUntil { !session.isRestoring }
+    #expect(session.model == nil)
+    session.stop()
+}

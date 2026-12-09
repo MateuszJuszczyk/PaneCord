@@ -139,7 +139,7 @@ private struct RailItem<Icon: View>: View {
                 .frame(width: LayoutMetrics.railIcon, height: LayoutMetrics.railIcon)
                 .railTooltip(id: id, help)
                 .overlay(alignment: .bottomTrailing) {
-                    if mentions > 0 { MentionBadge(count: mentions).offset(x: 6, y: 4) }
+                    if mentions > 0 { MentionBadge(count: mentions).offset(x: 6, y: 4).transition(.paneBadge) }
                 }
                 .contentShape(Rectangle())
         }
@@ -153,8 +153,10 @@ private struct RailItem<Icon: View>: View {
                 .opacity(isSelected || hovering || hasUnread ? 1 : 0)
                 .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: hovering)
                 .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: isSelected)
+                .paneMotion(value: hasUnread, duration: 0.18)
         }
         .onHover { hovering = $0 }
+        .paneMotion(value: mentions, duration: 0.15)
         .accessibilityLabel(help)
         .accessibilityValue(mentions > 0 ? LocalizedString.string("a11y.rail.mentions", mentions)
                             : hasUnread ? LocalizedString.string("sidebar.channel.unread") : "")

@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// "Browse Channels" and "Hide Muted Channels" in a server menu.
@@ -11,7 +12,7 @@ struct ChannelListMenuItems: View {
             Button(LocalizedString.string("sidebar.browse.menu"), systemImage: "list.bullet.indent", action: browse)
             Toggle(LocalizedString.string("sidebar.browse.hideMuted"), isOn: Binding(
                 get: { model.channelList.hidingMuted.contains(guild) },
-                set: { value in withAnimation(.snappy(duration: 0.2)) { model.channelList.setHidingMuted(value, guild: guild) } }))
+                set: { value in withAnimation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .snappy(duration: 0.2)) { model.channelList.setHidingMuted(value, guild: guild) } }))
         }
     }
 }
@@ -24,7 +25,7 @@ struct ChannelListItem: View {
     var body: some View {
         // The open channel stays listed, so it cannot be removed from under the user.
         Button(LocalizedString.string("sidebar.browse.remove"), systemImage: "eye.slash") {
-            withAnimation(.snappy(duration: 0.2)) { model.channelList.setRemoved(channel.id, guild: channel.guildID, true) }
+            withAnimation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .snappy(duration: 0.2)) { model.channelList.setRemoved(channel.id, guild: channel.guildID, true) }
         }
         .disabled(channel.id == model.selectedChannelID)
     }

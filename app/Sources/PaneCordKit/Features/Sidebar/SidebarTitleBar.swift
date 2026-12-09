@@ -150,7 +150,7 @@ private struct SidebarMoreMenu: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .contentTransition(.opacity)
-                    .animation(.easeInOut(duration: 0.18), value: title)
+                    .paneMotion(value: title, duration: 0.18)
                 Image(systemName: "chevron.down")
                     .font(.system(size: 9, weight: .bold))
                     .foregroundStyle(.secondary)

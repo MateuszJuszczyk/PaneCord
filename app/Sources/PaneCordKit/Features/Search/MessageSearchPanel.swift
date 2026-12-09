@@ -24,6 +24,8 @@ struct MessageSearchPanel: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.bottom, 8)
+                .transition(.opacity.combined(with: .move(edge: .top)))
+                .paneMotion(value: search.query.filters, duration: 0.2)
             }
             content(search)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -103,7 +105,7 @@ struct MessageSearchPanel: View {
                 ResultList(search: search).transition(.opacity)
             }
         }
-        .animation(.easeOut(duration: 0.18), value: phaseKey(search))
+        .paneMotion(value: phaseKey(search), duration: 0.18)
     }
 
     private func phaseKey(_ search: MessageSearchModel) -> Int {
@@ -158,7 +160,7 @@ private struct ResultList: View {
         }
         .scrollEdgeEffectStyle(.soft, for: .vertical)
         .opacity(search.phase == .loading ? 0.55 : 1)
-        .animation(.easeOut(duration: 0.15), value: search.phase == .loading)
+        .paneMotion(value: search.phase == .loading, duration: 0.15)
     }
 }
 
@@ -218,7 +220,7 @@ private struct ResultRow: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.12), value: hovering)
+        .paneMotion(value: hovering, duration: 0.12)
         .help(LocalizedString.string("chat.pins.jump"))
         .accessibilityElement(children: .combine)
         .accessibilityHint("Opens the conversation")

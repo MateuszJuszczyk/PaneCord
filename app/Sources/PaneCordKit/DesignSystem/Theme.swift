@@ -523,6 +523,8 @@ struct MentionBadge: View {
     var count: Int
     var body: some View {
         Text(count > 99 ? "99+" : "\(count)")
+            .contentTransition(.numericText())
+            .paneMotion(value: count, duration: 0.15)
             .font(.system(size: 10, weight: .bold, design: .rounded))
             .monospacedDigit()
             .foregroundStyle(.white)

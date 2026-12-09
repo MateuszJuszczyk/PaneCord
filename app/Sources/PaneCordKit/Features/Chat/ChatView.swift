@@ -28,6 +28,9 @@ struct ChatView: View {
                 ForumView(parent: forum, service: model.service).id(forum.id)
             } else if let channelID = model.selectedChannelID {
                 let timeline = model.timeline(for: channelID)
+                // Which top banners the safe-area inset is showing, so they slide in and
+                // out as one stack instead of pushing the timeline down in a jump.
+                let topInsetSignature = "\(model.selectedPrivateChannel.map { $0.id == channelID && (model.voice.channel == $0.id || model.voice.failedChannel == $0.id || model.dmCall(channel: $0.id) != nil) } ?? false)|\(model.selectedChannel?.kind == .stage)|\(timeline.contextTarget ?? 0)|\(timeline.isLoadingContext)|\(timeline.isHistoryCapped)|\(timeline.lastError ?? "")|\(model.isMessageRequest(channelID))"
                 ZStack(alignment: .bottom) {
                     MessageListView(channelID: channelID, items: timeline.items, revision: timeline.revision, change: timeline.lastChange,
                                     context: rowContext, topInset: 0, bottomInset: composerInset, actions: actions, focus: timeline.focus,
@@ -40,9 +43,20 @@ struct ChatView: View {
                     .accessibilityLabel(messagesLabel)
                     .overlay(alignment: .top) {
                         if timeline.isLoadingOlder {
-                            ProgressView().controlSize(.small).padding(8)
+                            ProgressView().controlSize(.small).padding(8).transition(.opacity)
                         }
                     }
+                    .paneMotion(value: timeline.isLoadingOlder, duration: 0.15)
+                    // Blank table while the first page loads reads as an empty channel;
+                    // one centered spinner covers the wait without touching row heights.
+                    .overlay {
+                        if timeline.showsInitialLoading {
+                            ProgressView().controlSize(.large)
+                                .transition(.opacity)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .paneMotion(value: timeline.showsInitialLoading, duration: 0.2)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .overlay(alignment: .bottomLeading) {
                         if let channel = model.selectedChannel,
@@ -51,12 +65,14 @@ struct ChatView: View {
                            timeline.contextTarget == nil, timeline.lastError == nil {
                             EmptyChannelIntro(channel: channel)
                                 .padding(.bottom, composerInset)
+                                .transition(.opacity)
                         }
                     }
+                    .paneMotion(value: timeline.isLoaded && timeline.items.isEmpty, duration: 0.2)
 
                     VStack(alignment: .leading, spacing: 4) {
                         if model.isMessageRequest(channelID) {
-                            MessageRequestBar(channelID: channelID)
+                            MessageRequestBar(channelID: channelID).transition(.opacity)
                         } else {
                             // Reserve the same row while the indicator fades in or out.
                             ChannelTypingIndicator(channelID: channelID)
@@ -65,6 +81,8 @@ struct ChatView: View {
                                 .disabled(timeline.contextTarget != nil)
                         }
                     }
+                    .transition(.opacity)
+                    .paneMotion(value: model.isMessageRequest(channelID), duration: 0.2)
                     .padding(.horizontal, LayoutMetrics.columnInset)
                     .padding(.bottom, LayoutMetrics.bottomBarInset)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
@@ -102,10 +120,10 @@ struct ChatView: View {
                 .safeAreaInset(edge: .top, spacing: 0) {
                     if let dm = model.selectedPrivateChannel, dm.id == channelID,
                        model.voice.channel == dm.id || model.voice.failedChannel == dm.id || model.dmCall(channel: dm.id) != nil {
-                        ConversationCallView(channel: dm).id(dm.id)
+                        ConversationCallView(channel: dm).id(dm.id).transition(.paneBanner)
                     }
                     if let stage = model.selectedChannel, stage.kind == .stage {
-                        StagePanel(channel: stage)
+                        StagePanel(channel: stage).transition(.paneBanner)
                     }
                     if let target = timeline.contextTarget {
                         HStack {
@@ -115,7 +133,7 @@ struct ChatView: View {
                             Button(LocalizedString.string("chat.common.retry")) { Task { await timeline.jump(to: target) } }
                                 .disabled(timeline.isLoadingContext)
                             Button(LocalizedString.string("chat.timeline.returnToLatest")) { Task { await timeline.returnToLatest() } }
-                        }.padding(8).background(.regularMaterial)
+                        }.padding(8).background(.regularMaterial).transition(.paneBanner)
                     }
                     if timeline.isHistoryCapped {
                         Text(LocalizedString.string("chat.timeline.historyLimit", timeline.messageLimit))
@@ -124,6 +142,7 @@ struct ChatView: View {
                             .frame(maxWidth: .infinity)
                             .padding(8)
                             .background(.regularMaterial)
+                            .transition(.paneBanner)
                     }
                     if let error = timeline.lastError {
                         GlassStatusBanner(message: error, selectable: true) {
@@ -134,12 +153,15 @@ struct ChatView: View {
                         }
                     }
                 }
+                .paneMotion(value: topInsetSignature, duration: 0.2)
                 .overlay(alignment: .topTrailing) {
                     if timeline.hasPendingReactions {
                         ProgressView(LocalizedString.string("chat.timeline.updatingReactions")).controlSize(.small).padding(8)
                             .glassEffect(.regular, in: .capsule).padding(8)
+                            .transition(.opacity)
                     }
                 }
+                .paneMotion(value: timeline.hasPendingReactions, duration: 0.15)
                 .onChange(of: timeline.isLoadingOlder) { model.reevaluateAutoRead() }
                 .onChange(of: timeline.isLoaded) { model.reevaluateAutoRead() }
                 .onChange(of: timeline.contextTarget) { model.reevaluateAutoRead() }
@@ -601,7 +623,7 @@ struct Composer: View {
                     Text(LocalizedString.string("chat.composer.editing")).font(.caption.weight(.semibold))
                     Spacer()
                     Button(LocalizedString.string("chat.common.cancel")) { editState.cancel() }.controlSize(.small)
-                }.padding(.horizontal, 14)
+                }.padding(.horizontal, 14).transition(.opacity.combined(with: .move(edge: .bottom)))
             } else if let reply = replyState.reply {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
@@ -612,9 +634,9 @@ struct Composer: View {
                     Spacer()
                     Button { replyState.cancel() } label: { Image(systemName: "xmark") }
                         .buttonStyle(.plain).help(LocalizedString.string("chat.composer.cancelReply")).accessibilityLabel(LocalizedString.string("chat.composer.cancelReply"))
-                }.padding(.horizontal, 14)
+                }.padding(.horizontal, 14).transition(.opacity.combined(with: .move(edge: .bottom)))
             }
-            if let notice = model.interactionNotice, notice.channel == channelID { noticeBanner(notice) }
+            if let notice = model.interactionNotice, notice.channel == channelID { noticeBanner(notice).transition(.opacity.combined(with: .move(edge: .bottom))) }
             slowmodeHint
             if editState.message == nil, SilentSend.isSilent(draft) {
                 HStack(spacing: 6) {
@@ -624,11 +646,13 @@ struct Composer: View {
                         .buttonStyle(.link).font(.caption)
                 }
                 .padding(.horizontal, 14)
+                .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
             if let localCommandError {
                 Label(localCommandError, systemImage: "exclamationmark.circle")
                     .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 14)
                     .accessibilityLabel(localCommandError)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
         // One glass container: the send button is a water drop that pinches off the capsule
         // and coalesces back into it (see `SendDrop`). Driven per display frame only while it
@@ -817,6 +841,13 @@ struct Composer: View {
             draft = model.draft(for: channelID)
             focused = true
         }
+        .paneMotion(value: accessorySignature, duration: 0.18)
+    }
+
+    /// Which accessory rows (reply, edit, attachments, notices) are showing, so they
+    /// slide in and stack/unstack smoothly instead of pushing the composer pill down.
+    private var accessorySignature: String {
+        "\(editState.message != nil)|\(replyState.reply?.messageID ?? 0)|\(model.interactionNotice?.channel == channelID)|\(model.slowmodeSeconds(for: channelID) > 0)|\(editState.message == nil && SilentSend.isSilent(draft))|\(localCommandError ?? "")|\(attachmentDraft.attachments.count)|\(attachmentDraft.isLoading)|\(attachmentDraft.failure != nil)"
     }
 
     private var insertionTools: some View {
@@ -921,7 +952,7 @@ struct Composer: View {
     }
 
     @ViewBuilder private var attachmentBar: some View {
-        if attachmentDraft.isLoading { ProgressView(LocalizedString.string("chat.composer.preparingAttachments")).controlSize(.small).padding(.horizontal, 14) }
+        if attachmentDraft.isLoading { ProgressView(LocalizedString.string("chat.composer.preparingAttachments")).controlSize(.small).padding(.horizontal, 14).transition(.opacity) }
         if !attachmentDraft.attachments.isEmpty {
             ScrollView {
                 VStack(spacing: 6) {
@@ -933,9 +964,11 @@ struct Composer: View {
             }
             .frame(height: CGFloat(min(attachmentDraft.attachments.count, 3) * 36 - 6))
             .scrollBounceBehavior(.basedOnSize)
+            .transition(.opacity)
         }
         if let failure = attachmentDraft.failure {
             Text(attachmentError(failure)).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 14)
+                .transition(.opacity)
         }
     }
     private func attachmentError(_ failure: AttachmentDraftStore.Failure) -> String {
@@ -1059,6 +1092,7 @@ struct Composer: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 14)
+                        .transition(.opacity)
                         .accessibilityLabel(LocalizedString.string("chat.composer.slowmodeLabel"))
                         .accessibilityValue(LocalizedString.string("chat.composer.slowmodeRemaining", remaining))
                 }
