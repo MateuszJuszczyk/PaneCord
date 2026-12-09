@@ -2263,3 +2263,12 @@
 "timestamp.style.shortDateTime" = "Datum und Uhrzeit";
 "timestamp.style.longDateTime" = "Datum mit Wochentag";
 "timestamp.style.relative" = "Relativ";
+"invite.card.header" = "Du wurdest zu einem Server eingeladen";
+"invite.card.invalid" = "Einladung ungültig oder abgelaufen";
+"invite.card.unknownServer" = "Unbekannter Server";
+"invite.card.online" = "%@ online";
+"invite.card.members" = "%@ Mitglieder";
+"invite.card.join" = "Beitreten";
+"invite.card.joining" = "Beitritt…";
+"invite.card.joined" = "Beigetreten";
+"invite.card.joinFailed" = "Beitritt fehlgeschlagen. Die Einladung ist eventuell abgelaufen.";

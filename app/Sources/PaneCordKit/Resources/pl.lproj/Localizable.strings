@@ -2260,3 +2260,12 @@
 "timestamp.style.shortDateTime" = "Data i godzina";
 "timestamp.style.longDateTime" = "Data z dniem tygodnia";
 "timestamp.style.relative" = "Względnie";
+"invite.card.header" = "Zaproszono Cię na serwer";
+"invite.card.invalid" = "Zaproszenie jest nieprawidłowe lub wygasło";
+"invite.card.unknownServer" = "Nieznany serwer";
+"invite.card.online" = "%@ online";
+"invite.card.members" = "%@ członków";
+"invite.card.join" = "Dołącz";
+"invite.card.joining" = "Dołączanie…";
+"invite.card.joined" = "Dołączono";
+"invite.card.joinFailed" = "Nie udało się dołączyć. Zaproszenie mogło wygasnąć.";

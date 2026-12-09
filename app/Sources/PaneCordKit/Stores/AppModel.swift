@@ -464,6 +464,7 @@ public final class AppModel {
     @ObservationIgnored private var typingRevision: UInt64 = 0
 
     @ObservationIgnored private var autoReadLoadingSelection = false
+    @ObservationIgnored let invitePreviews = InvitePreviewCache()
     /// A formatting command from the menu bar; the focused composer applies it and clears it.
     var composerFormat: ComposerFormatRequest?
     /// Channels the user marked unread by hand. Auto-read leaves them alone until the

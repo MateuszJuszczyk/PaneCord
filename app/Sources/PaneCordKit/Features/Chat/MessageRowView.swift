@@ -85,6 +85,11 @@ final class RowActions {
     /// Whether the current user may delete another member's message here.
     var canModerate: (Message) -> Bool = { _ in false }
     var loadProfile: ((Snowflake) async -> UserProfile?)?
+    /// Resolves an invite code for its card. Nil hides invite cards.
+    var invitePreview: (@MainActor (String) async -> InvitePreview?)?
+    /// Joins the server an invite names. True when the account is in afterwards.
+    var joinInvite: (@MainActor (String) async -> Bool)?
+    var isGuildMember: (Snowflake) -> Bool = { _ in false }
     /// Follows a Discord link (channel, message, invite...) inside the app.
     var openLink: (@MainActor (DeepLink) -> Void)?
     /// The author's current presence. Rows keep the author they were drawn with, so the
@@ -693,6 +698,9 @@ private struct MessageBody: View {
                     AttachmentsView(attachments: message.attachments,
                                     showsInlineMedia: context.display.showsInlineMedia,
                                     playsGIFs: context.display.playsGIFs)
+                }
+                if let actions, actions.invitePreview != nil, !message.hideContent {
+                    ForEach(InviteLinks.codes(in: message.content), id: \.self) { InviteCard(code: $0, actions: actions) }
                 }
                 if !message.stickers.isEmpty { StickersView(stickers: message.stickers, animatesEmoji: context.display.animatesEmoji) }
                 if !message.embeds.isEmpty && context.display.showsEmbeds {

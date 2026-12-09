@@ -2263,3 +2263,12 @@
 "timestamp.style.shortDateTime" = "Short date and time";
 "timestamp.style.longDateTime" = "Long date and time";
 "timestamp.style.relative" = "Relative";
+"invite.card.header" = "You've been invited to join a server";
+"invite.card.invalid" = "Invite invalid or expired";
+"invite.card.unknownServer" = "Unknown server";
+"invite.card.online" = "%@ Online";
+"invite.card.members" = "%@ Members";
+"invite.card.join" = "Join";
+"invite.card.joining" = "Joining…";
+"invite.card.joined" = "Joined";
+"invite.card.joinFailed" = "Couldn't join. The invite may have expired.";
