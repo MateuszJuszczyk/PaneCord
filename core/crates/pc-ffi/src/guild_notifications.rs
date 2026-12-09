@@ -41,6 +41,74 @@ fn project_guild_notifications(
     }
 }
 
+/// One channel override, as the sidebar and the menus need it.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct NotificationOverrideView {
+    pub channel_id: u64,
+    pub muted: bool,
+    /// When a timed mute ends, in Unix milliseconds. `None` means until turned off.
+    pub muted_until_ms: Option<i64>,
+    pub message_notifications: Option<u64>,
+}
+
+/// Every stored notification choice of one guild; guild 0 is direct and group messages.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct NotificationScopeView {
+    pub guild_id: u64,
+    pub muted: bool,
+    pub muted_until_ms: Option<i64>,
+    pub message_notifications: Option<u64>,
+    pub suppress_everyone: bool,
+    pub suppress_roles: bool,
+    pub mobile_push: Option<bool>,
+    pub channels: Vec<NotificationOverrideView>,
+}
+
+fn mute_end_ms(config: Option<&pc_account::ChannelMuteConfig>) -> Option<i64> {
+    let end = config?.end_time.as_deref()?;
+    let end = time::OffsetDateTime::parse(end, &time::format_description::well_known::Rfc3339);
+    i64::try_from(end.ok()?.unix_timestamp_nanos() / 1_000_000).ok()
+}
+
+fn project_notification_scopes(
+    snapshot: &pc_account::AccountSnapshot,
+) -> Vec<NotificationScopeView> {
+    snapshot
+        .guild_notifications
+        .iter()
+        .filter_map(|(guild, settings)| {
+            Some(NotificationScopeView {
+                guild_id: guild.parse().ok()?,
+                muted: settings.muted == Some(true),
+                muted_until_ms: mute_end_ms(settings.mute_config.as_ref()),
+                message_notifications: settings.message_notifications.map(|v| v.raw()),
+                suppress_everyone: settings.suppress_everyone == Some(true),
+                suppress_roles: settings.suppress_roles == Some(true),
+                mobile_push: settings.mobile_push,
+                channels: settings
+                    .channel_overrides
+                    .iter()
+                    .filter_map(|(channel, c)| {
+                        Some(NotificationOverrideView {
+                            channel_id: channel.parse().ok()?,
+                            muted: c.muted == Some(true),
+                            muted_until_ms: mute_end_ms(c.mute_config.as_ref()),
+                            message_notifications: c.message_notifications.map(|v| v.raw()),
+                        })
+                    })
+                    .collect(),
+            })
+        })
+        .collect()
+}
+
+/// The signed-in account's server-wide permission bits in one guild.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct GuildPermissionsView {
+    pub guild_id: u64,
+    pub bits: u64,
+}
+
 /// The guild id a settings response reports, as a number.
 fn settings_guild_id(value: &serde_json::Value) -> Option<u64> {
     value.get("guild_id").and_then(|v| {
@@ -52,6 +120,25 @@ fn settings_guild_id(value: &serde_json::Value) -> Option<u64> {
 
 #[uniffi::export(async_runtime = "tokio")]
 impl PaneClient {
+    /// Server-wide permissions, so a menu can offer only what Discord would accept.
+    pub fn guild_permissions(&self) -> Vec<GuildPermissionsView> {
+        self.account
+            .current_user_guild_permissions()
+            .into_iter()
+            .filter_map(|(guild, bits)| {
+                Some(GuildPermissionsView {
+                    guild_id: guild.parse().ok()?,
+                    bits,
+                })
+            })
+            .collect()
+    }
+
+    /// The notification choices the gateway has projected, without a request.
+    pub fn notification_scopes(&self) -> Vec<NotificationScopeView> {
+        self.account.with_snapshot(project_notification_scopes)
+    }
+
     /// Read one guild's notification settings from the server and fold them into the
     /// account, so the sheet always opens on fresh values.
     pub async fn read_guild_notifications(

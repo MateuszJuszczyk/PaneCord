@@ -302,15 +302,19 @@ impl CameraMedia {
                     .and_then(|streams| {
                         streams
                             .iter()
-                            .find(|stream| stream["type"] == "video" && stream["rid"] == "100")
+                            .find(|stream| {
+                                stream.get("type").is_none_or(|value| value == "video")
+                                    && stream["rid"] == "100"
+                            })
                             .or_else(|| {
-                                // Go Live can return one assignment with no type or RID.
+                                // Voice and Go Live can return one assignment with no type or RID.
                                 let [stream] = streams.as_slice() else {
                                     return None;
                                 };
-                                (self.screen == Some(true)
-                                    && stream.get("type").is_none_or(|value| value == "video")
-                                    && stream.get("rid").is_none_or(|value| value == "100"))
+                                (stream.get("type").is_none_or(|value| value == "video")
+                                    && stream
+                                        .get("rid")
+                                        .is_none_or(|value| value == "100" || value == ""))
                                 .then_some(stream)
                             })
                     })
@@ -324,10 +328,10 @@ impl CameraMedia {
                 }
             },
             4 if self.transport.get().is_none() => {
-                state.h264 = is_h264(data);
+                state.h264 = self.allows_h264(data);
             },
             14 if data.get("video_codec").is_some() => {
-                let h264 = is_h264(data);
+                let h264 = self.allows_h264(data);
                 if state.h264 != h264 && self.announcing() {
                     if let Some(ws) = self
                         .transport
@@ -425,6 +429,24 @@ impl CameraMedia {
         } else {
             self.published.store(published, Ordering::Release);
         }
+    }
+
+    fn allows_h264(&self, data: &Value) -> bool {
+        if is_h264(data) {
+            return true;
+        }
+        // Regular voice calls can receive `"video_codec": "unknown"` or no codec
+        // in OP 4 until a client announces video via OP 12. Since we only offered
+        // H.264 in SelectProtocol, allow sending unless the server explicitly picks
+        // an incompatible codec (e.g. VP8/AV1).
+        self.screen.is_none()
+            && match data.get("video_codec") {
+                None | Some(Value::Null) => true,
+                Some(Value::String(codec)) => {
+                    codec.is_empty() || codec.eq_ignore_ascii_case("unknown")
+                },
+                Some(_) => false,
+            }
     }
 
     fn send_ready(&self, state: &Signal) -> bool {
@@ -728,6 +750,22 @@ mod tests {
         assert!(!camera.status().1);
         camera.observe(14, &json!({"video_codec": "AV1"}));
         assert!(!camera.supported_session());
+    }
+
+    #[test]
+    fn regular_call_accepts_unlabelled_stream_and_deferred_h264_codec() {
+        let camera = CameraMedia::new(None);
+        camera.observe(
+            2,
+            &json!({"ssrc": 70, "streams": [{"ssrc": 71, "rtx_ssrc": 72, "rid": ""}]}),
+        );
+        assert_eq!(camera.status().0, Some(71));
+        camera.observe(4, &json!({"audio_codec": "opus", "video_codec": "unknown"}));
+        assert!(camera.signal.lock().unwrap().h264);
+        camera.observe(14, &json!({"video_codec": "VP8"}));
+        assert!(!camera.signal.lock().unwrap().h264);
+        camera.observe(14, &json!({"video_codec": "H264"}));
+        assert!(camera.signal.lock().unwrap().h264);
     }
 
     #[test]

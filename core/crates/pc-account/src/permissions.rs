@@ -309,6 +309,27 @@ impl AccountState {
         s.channel_permission(guild, channel, user, bit)
     }
 
+    /// The current user's server-wide permission bits for every guild whose projection is
+    /// complete enough to say. The owner and an administrator hold every bit.
+    pub fn current_user_guild_permissions(&self) -> Vec<(String, u64)> {
+        let Ok(s) = self.inner.read() else {
+            return Vec::new();
+        };
+        let Some(user) = s.current_user_id.as_deref() else {
+            return Vec::new();
+        };
+        s.guilds
+            .keys()
+            .filter_map(|guild| {
+                let bits = match s.guild_permission_base(guild, user)? {
+                    GuildPermissionBase::All => u64::MAX,
+                    GuildPermissionBase::Scoped { base, .. } => base,
+                };
+                Some((guild.clone(), bits))
+            })
+            .collect()
+    }
+
     /// Whether an event can change the current user's projected membership permissions.
     pub fn affects_current_member_visibility(&self, kind: &str, data: &Value) -> bool {
         let Ok(s) = self.inner.read() else {

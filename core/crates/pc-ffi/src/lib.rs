@@ -3,7 +3,7 @@ static RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
 fn rt() -> &'static tokio::runtime::Runtime {
     RT.get_or_init(|| {
         tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(3)
+            .worker_threads(2)
             .thread_name("panecord-core")
             .enable_all()
             .build()
@@ -1390,16 +1390,26 @@ impl PaneClient {
         let navigation = Arc::new(pc_store::NavigationStore::default());
         let account = Arc::new(pc_account::AccountState::default());
         if let Some(cache) = &cache {
-            if let Some(json) = cache.get_snapshot("navigation")
-                && let Ok(snapshot) = serde_json::from_str(&json)
-            {
-                navigation.restore(snapshot);
-            }
-            if let Some(json) = cache.get_snapshot("account")
-                && let Ok(value) = serde_json::from_str(&json)
-            {
-                let _ = account.apply_ready(value);
-            }
+            let nav_json = cache.get_snapshot("navigation");
+            let acc_json = cache.get_snapshot("account");
+            std::thread::scope(|scope| {
+                let nav_handle = nav_json.map(|json| {
+                    let navigation = &navigation;
+                    scope.spawn(move || {
+                        if let Ok(snapshot) = serde_json::from_str(&json) {
+                            navigation.restore(snapshot);
+                        }
+                    })
+                });
+                if let Some(json) = acc_json
+                    && let Ok(value) = serde_json::from_str(&json)
+                {
+                    let _ = account.apply_ready(value);
+                }
+                if let Some(handle) = nav_handle {
+                    let _ = handle.join();
+                }
+            });
         }
         let cached_startup = navigation.user_id().is_some();
         let disk = cache.clone().map(disk::DiskWriter::start);
@@ -2306,6 +2316,9 @@ impl PaneClient {
                 .await
                 .map_err(|error| rest_error(error, &changes))?;
             let id = value.get("guild_id").and_then(|v| {
+                if v.is_null() {
+                    return Some(0);
+                }
                 v.as_str()
                     .and_then(|s| s.parse::<u64>().ok())
                     .or_else(|| v.as_u64())
@@ -7452,6 +7465,25 @@ fn notification_mute_active(
         .is_none_or(|end| end > time::OffsetDateTime::now_utc())
 }
 
+/// A direct or group conversation notifies unless its own override mutes or narrows it.
+fn direct_allows_desktop_notification(
+    channel: Option<&pc_account::ChannelNotificationSettings>,
+    ping: bool,
+) -> bool {
+    use pc_account::NotificationLevel;
+    let Some(channel) = channel else {
+        return true;
+    };
+    if notification_mute_active(channel.muted, channel.mute_config.as_ref()) {
+        return false;
+    }
+    match channel.message_notifications {
+        Some(NotificationLevel::Nothing) => false,
+        Some(NotificationLevel::Mentions) => ping,
+        _ => true,
+    }
+}
+
 fn guild_allows_desktop_notification(
     context: &pc_account::GuildNotificationContext<'_>,
     personal: bool,
@@ -7558,7 +7590,13 @@ fn notification_event(
             },
         )
     } else {
-        (false, true)
+        let allowed = account.with_guild_notifications(
+            pc_account::DIRECT_NOTIFICATIONS,
+            &channel.to_string(),
+            None,
+            |context| direct_allows_desktop_notification(context.channel, personal || broadcast),
+        );
+        (false, allowed)
     };
     let content: String = pc_markdown::parse(
         data.get("content")
@@ -10174,6 +10212,37 @@ mod tests {
             Some(false),
             Some(&window("2999-01-01T10:00:00Z"))
         ));
+    }
+
+    #[test]
+    fn muted_direct_and_group_messages_never_notify() {
+        use serde_json::json;
+        let account = pc_account::AccountState::default();
+        account
+            .apply_ready(json!({"user_guild_settings":{"entries":[{"guild_id":null,
+                "channel_overrides":[
+                    {"channel_id":"20","muted":true},
+                    {"channel_id":"21","muted":true,
+                        "mute_config":{"selected_time_window":900,"end_time":"2020-01-01T00:00:00+00:00"}},
+                    {"channel_id":"22","message_notifications":1}
+                ]}]}}))
+            .unwrap();
+        let eligible = |channel: &str, mentioned: bool| {
+            let data = json!({"channel_id":channel,"id":"30","author":{"id":"2"},
+                "mentions":if mentioned { json!([{"id":"1"}]) } else { json!([]) }});
+            notification_event(&account, "MESSAGE_CREATE", &data, Some(1), true)
+                .unwrap()
+                .desktop_eligible
+        };
+        assert!(!eligible("20", false));
+        assert!(!eligible("20", true));
+        assert!(
+            eligible("21", false),
+            "an expired timed mute notifies again"
+        );
+        assert!(!eligible("22", false));
+        assert!(eligible("22", true));
+        assert!(eligible("23", false));
     }
 
     #[test]
