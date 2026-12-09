@@ -93,9 +93,33 @@ private actor MarkUnreadFixture: DiscordClientService {
     #expect(AppModel.unreadCursor(for: message(20), in: [message(20)]) == 19)
 }
 
-@Test @MainActor func guildMentionCountAddsLoadedPingsPastTheCursor() {
+@Test @MainActor func guildMentionCountAddsOnlyPingsTheMarkerMoveNewlyUncovers() {
+    let author = User(id: 1, username: "a", displayName: "A", avatarHue: 0)
+    func message(_ id: Snowflake, ping: Bool, delivery: DeliveryState = .sent) -> Message {
+        Message(id: id, channelID: 1, author: author, content: "", timestamp: .now, mentionsMe: ping, delivery: delivery)
+    }
+    // Acknowledged at 30 with one unacked ping (40) already projected. Moving the marker
+    // to 15 uncovers only the ping at 20: 1 + 1 = 2. The ping at 10 stays read, and the
+    // unsent ping at 25 never counts.
+    let loaded = [message(10, ping: true), message(20, ping: true), message(25, ping: true, delivery: .sending),
+                  message(30, ping: false), message(40, ping: true)]
+    #expect(AppModel.unreadMentionCount(after: 15, loaded: loaded, isPrivate: false, me: 7,
+                                        currentCount: 1, acknowledgedID: 30) == 2)
+}
+
+@Test @MainActor func guildMarkUnreadDoesNotDoubleCountUnackedMentions() {
     let author = User(id: 1, username: "a", displayName: "A", avatarHue: 0)
     func message(_ id: Snowflake, ping: Bool) -> Message { Message(id: id, channelID: 1, author: author, content: "", timestamp: .now, mentionsMe: ping) }
-    let loaded = [message(10, ping: true), message(20, ping: true), message(30, ping: false), message(40, ping: true)]
-    #expect(AppModel.unreadMentionCount(after: 15, loaded: loaded, isPrivate: false, me: 7, currentCount: 1) == 3)
+    // Two unacked mentions (40, 50) are already in the projected count of 2. Marking an
+    // older message (cursor 10, acknowledged 30) uncovers the ping at 20 only: 2 + 1 = 3,
+    // not 2 + 3. Without a ping in (10, 30] the count stays exactly 2.
+    let loaded = [message(20, ping: true), message(40, ping: true), message(50, ping: true)]
+    #expect(AppModel.unreadMentionCount(after: 10, loaded: loaded, isPrivate: false, me: 7,
+                                        currentCount: 2, acknowledgedID: 30) == 3)
+    let quiet = [message(20, ping: false), message(40, ping: true), message(50, ping: true)]
+    #expect(AppModel.unreadMentionCount(after: 10, loaded: quiet, isPrivate: false, me: 7,
+                                        currentCount: 2, acknowledgedID: 30) == 2)
+    // Moving the marker forward past an unacked ping uncovers it from the badge instead.
+    #expect(AppModel.unreadMentionCount(after: 45, loaded: loaded, isPrivate: false, me: 7,
+                                        currentCount: 2, acknowledgedID: 30) == 1)
 }

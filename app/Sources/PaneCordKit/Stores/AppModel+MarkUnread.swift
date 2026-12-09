@@ -9,13 +9,27 @@ extension AppModel {
         return previous?.id ?? (message.id > 1 ? message.id - 1 : 1)
     }
 
-    /// Pings (or, in a direct message, other people's messages) past `cursor` among the
-    /// loaded messages. Discord does not work this badge out for a manual acknowledge.
+    /// The guild mention badge after moving the read marker to `cursor`: the server's
+    /// projected count (`currentCount`, mentions past `acknowledgedID`) adjusted by the
+    /// loaded mentions the move newly covers or uncovers — never both sides at once, so
+    /// mentions already in the projection are not counted twice. Discord does not work
+    /// this badge out for a manual acknowledge.
     static func unreadMentionCount(after cursor: Snowflake, loaded: [Message], isPrivate: Bool,
-                                   me: Snowflake?, currentCount: Int) -> Int {
-        let past = loaded.filter { $0.id > cursor && $0.delivery == .sent }
-        if isPrivate { return past.filter { $0.author.id != me }.count }
-        return currentCount + past.filter { $0.mentionsMe }.count
+                                   me: Snowflake?, currentCount: Int, acknowledgedID: Snowflake) -> Int {
+        let sent = loaded.filter { $0.delivery == .sent }
+        if isPrivate {
+            return sent.filter { $0.id > cursor && $0.author.id != me }.count
+        }
+        func pings(after lower: Snowflake, through upper: Snowflake) -> Int {
+            guard lower < upper else { return 0 }
+            return sent.filter { $0.id > lower && $0.id <= upper && $0.mentionsMe }.count
+        }
+        // Marker moves back: pings in (cursor, acknowledgedID] become unread and were not
+        // in the projection. Marker moves forward: pings in (acknowledgedID, cursor] stop
+        // being unread and were. At most one range is non-empty.
+        let adjusted = currentCount + pings(after: cursor, through: acknowledgedID)
+            - pings(after: acknowledgedID, through: cursor)
+        return max(0, adjusted)
     }
 
     /// Whether the menu offers "Mark as Unread" for this message: a sent message in the open
@@ -35,8 +49,10 @@ extension AppModel {
         let generation = selectionGeneration
         let loaded = timelines[channel]?.messages ?? []
         let cursor = Self.unreadCursor(for: message, in: loaded)
+        let state = readStates.states[channel]
         let count = Self.unreadMentionCount(after: cursor, loaded: loaded, isPrivate: privateChannels.contains { $0.id == channel },
-                                            me: currentUser?.id, currentCount: Int(clamping: readStates.states[channel]?.projectedMentionCount ?? 0))
+                                            me: currentUser?.id, currentCount: Int(clamping: state?.projectedMentionCount ?? 0),
+                                            acknowledgedID: state?.acknowledgedID ?? cursor)
         manualUnreadChannels.insert(channel)
         do {
             try await service.markUnread(channel: channel, cursor: cursor, mentionCount: count)
