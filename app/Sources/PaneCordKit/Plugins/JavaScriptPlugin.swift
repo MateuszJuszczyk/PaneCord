@@ -96,17 +96,25 @@ final class JavaScriptPlugin: PaneCordPlugin {
     let manifest: PluginManifest
     let commands: [PluginCommand]
     let folder: URL
-    private let engine: JavaScriptEngine
+    private let source: String
+    private let sourceURL: URL
+    /// Created on first enable, never at load: a disabled plugin's script must not run
+    /// (top-level side effects included) just because its folder was scanned.
+    private var engine: JavaScriptEngine?
     private weak var host: PluginHost?
     /// Limits for one hook call. Display calls run while a row is drawn, so they get less.
     nonisolated static let hookTimeLimit: TimeInterval = 0.5
     nonisolated static let displayTimeLimit: TimeInterval = 0.1
     static let scriptSizeLimit = 1_000_000
 
-    private init(manifest: PluginManifest, commands: [PluginCommand], folder: URL, engine: JavaScriptEngine, host: PluginHost) {
-        self.manifest = manifest; self.commands = commands; self.folder = folder; self.engine = engine; self.host = host
+    private init(manifest: PluginManifest, commands: [PluginCommand], folder: URL, source: String, sourceURL: URL, host: PluginHost) {
+        self.manifest = manifest; self.commands = commands; self.folder = folder
+        self.source = source; self.sourceURL = sourceURL; self.host = host
     }
 
+    /// Parses and validates the manifest and script file without evaluating the script.
+    /// Evaluating `main.js` (and creating its engine) happens in `ensureEngine()`, which
+    /// only enabling the plugin reaches.
     static func load(folder: URL, host: PluginHost) throws -> JavaScriptPlugin {
         let manifestURL = folder.appendingPathComponent("manifest.json")
         guard let data = try? Data(contentsOf: manifestURL) else { throw JavaScriptPluginError.missingManifest }
@@ -122,13 +130,6 @@ final class JavaScriptPlugin: PaneCordPlugin {
             throw JavaScriptPluginError.missingScript
         }
         guard scriptData.count <= scriptSizeLimit else { throw JavaScriptPluginError.scriptTooLarge }
-        let id = manifest.id
-        let engine = try JavaScriptEngine(source: source, sourceURL: scriptURL, timeLimit: hookTimeLimit,
-                                          onSet: { [weak host] key, value in
-            Task { @MainActor in host?.setSetting(pluginID: id, key: key, value: value) }
-        }, onLog: { [weak host] line in
-            Task { @MainActor in host?.log(pluginID: id, line) }
-        })
         var seen: Set<String> = []
         let commands = try (decoded.commands ?? []).prefix(20).map { command -> PluginCommand in
             guard PluginCommand.isValidName(command.name), seen.insert(command.name).inserted else {
@@ -136,14 +137,37 @@ final class JavaScriptPlugin: PaneCordPlugin {
             }
             return PluginCommand(name: command.name, summary: command.description ?? "")
         }
-        return JavaScriptPlugin(manifest: manifest, commands: commands, folder: folder, engine: engine, host: host)
+        return JavaScriptPlugin(manifest: manifest, commands: commands, folder: folder, source: source, sourceURL: scriptURL, host: host)
     }
 
-    func start(runtime: PluginRuntime) { pushSettings() }
+    func start(runtime: PluginRuntime) {
+        guard ensureEngine() else { return }
+        pushSettings()
+    }
     func settingsDidChange() { pushSettings() }
 
+    /// Creates the engine (evaluating `main.js`) on first use. A script that fails to load
+    /// is reported fatally, which switches the plugin off with the reason shown.
+    @discardableResult
+    private func ensureEngine() -> Bool {
+        if engine != nil { return true }
+        let id = manifest.id
+        do {
+            engine = try JavaScriptEngine(source: source, sourceURL: sourceURL, timeLimit: Self.hookTimeLimit,
+                                          onSet: { [weak host] key, value in
+                Task { @MainActor in host?.setSetting(pluginID: id, key: key, value: value) }
+            }, onLog: { [weak host] line in
+                Task { @MainActor in host?.log(pluginID: id, line) }
+            })
+            return true
+        } catch {
+            host?.reportFailure(pluginID: id, message: error.localizedDescription, fatal: true)
+            return false
+        }
+    }
+
     private func pushSettings() {
-        engine.settings = host?.settingValues(pluginID: manifest.id) ?? [:]
+        engine?.settings = host?.settingValues(pluginID: manifest.id) ?? [:]
     }
 
     /// The reply a send or edit hook may return instead of a plain string.
@@ -162,7 +186,7 @@ final class JavaScriptPlugin: PaneCordPlugin {
     /// `onCommand(name, arguments, context)` returns the text to send, `{ cancel }` to show
     /// a notice, or nothing to just swallow the command.
     func runCommand(_ name: String, arguments: String, in channel: PluginChannelContext) async -> PluginCommandResult {
-        guard engine.hooks.contains("onCommand"),
+        guard let engine, engine.hooks.contains("onCommand"),
               let reply = await run("onCommand", [name, arguments, contextJSON(channel)]) else { return .handled(notice: nil) }
         if let reason = reply.cancel { return .handled(notice: String(reason.prefix(500))) }
         if let text = reply.content { return .send(String(text.prefix(4_000))) }
@@ -170,7 +194,7 @@ final class JavaScriptPlugin: PaneCordPlugin {
     }
 
     func willSend(_ message: inout OutgoingMessage, in channel: PluginChannelContext) async -> PluginHookOutcome {
-        guard engine.hooks.contains("onSend") else { return .proceed }
+        guard let engine, engine.hooks.contains("onSend") else { return .proceed }
         let payload: [String: Any] = ["content": message.content, "stickerIds": message.stickerIDs.map { String($0) },
                                       "attachmentNames": message.attachments.map(\.filename)]
         guard let reply = await run("onSend", [payload, contextJSON(channel)]) else { return .proceed }
@@ -178,13 +202,13 @@ final class JavaScriptPlugin: PaneCordPlugin {
     }
 
     func willEdit(_ content: inout String, in channel: PluginChannelContext) async -> PluginHookOutcome {
-        guard engine.hooks.contains("onEdit") else { return .proceed }
+        guard let engine, engine.hooks.contains("onEdit") else { return .proceed }
         guard let reply = await run("onEdit", [["content": content], contextJSON(channel)]) else { return .proceed }
         return apply(reply, to: &content)
     }
 
     func transformForDisplay(_ message: inout Message, known: PluginKnownMedia) -> Bool {
-        guard engine.hooks.contains("renderContent"), !message.content.isEmpty,
+        guard let engine, engine.hooks.contains("renderContent"), !message.content.isEmpty,
               let arguments = JavaScriptEngine.encode([message.content, ["channelId": String(message.channelID)]]) else { return false }
         let result = engine.invokeBlocking("renderContent", argumentsJSON: arguments, timeLimit: Self.displayTimeLimit)
         switch result {
@@ -204,8 +228,7 @@ final class JavaScriptPlugin: PaneCordPlugin {
     }
 
     private func run(_ hook: String, _ arguments: [Any]) async -> Reply? {
-        guard let json = JavaScriptEngine.encode(arguments) else { return nil }
-        let engine = engine
+        guard let engine, let json = JavaScriptEngine.encode(arguments) else { return nil }
         let result = await Task.detached { engine.invokeBlocking(hook, argumentsJSON: json, timeLimit: Self.hookTimeLimit) }.value
         switch result {
         case .success(let output):

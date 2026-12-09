@@ -80,10 +80,47 @@ import Testing
         #expect(host.entries.first?.error != nil)
     }
 
-    @Test func runawayTopLevelScriptFailsToLoad() {
-        let host = install("while (true) {}")
-        #expect(host.entries.first?.manifest == nil)
+    @Test func runawayTopLevelScriptIsNotEvaluatedUntilEnabled() {
+        let root = makeTemporaryDirectory()
+        let folder = root.appendingPathComponent("sample", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? #"{"id":"sample","name":"Sample"}"#.write(to: folder.appendingPathComponent("manifest.json"), atomically: true, encoding: .utf8)
+        try? "while (true) {}".write(to: folder.appendingPathComponent("main.js"), atomically: true, encoding: .utf8)
+        // Loading only parses the manifest: the busy loop has not run yet.
+        let host = PluginHost(defaults: makeDefaults(), directory: root, builtIns: { [] })
+        #expect(host.entries.first?.manifest != nil)
+        #expect(host.entries.first?.error == nil)
+        // Enabling evaluates the script, which times out and switches the plugin off.
+        host.setEnabled("sample", true)
+        #expect(!host.isEnabled("sample"))
         #expect(host.entries.first?.error != nil)
+    }
+
+    @Test func disabledPluginScriptIsNeverEvaluated() async throws {
+        let root = makeTemporaryDirectory()
+        let folder = root.appendingPathComponent("sample", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let manifest = #"{"id":"sample","name":"Sample","settings":[{"key":"count","type":"int","default":0,"min":0,"max":100}]}"#
+        try? manifest.write(to: folder.appendingPathComponent("manifest.json"), atomically: true, encoding: .utf8)
+        // Top-level side effects: a log line and a settings write.
+        try? """
+        PaneCord.log("evaluated");
+        PaneCord.settings.set("count", 5);
+        module.exports.onSend = function (message) { return message.content + "!"; };
+        """.write(to: folder.appendingPathComponent("main.js"), atomically: true, encoding: .utf8)
+        let host = PluginHost(defaults: makeDefaults(), directory: root, builtIns: { [] })
+        #expect(host.entries.first?.manifest != nil)
+        #expect(!host.isEnabled("sample"))
+        // Give any (wrongly) eager evaluation ample time to land its settings write.
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(host.settingValue(pluginID: "sample", key: "count") == .int(0))
+        // Enabling evaluates the script exactly then.
+        host.setEnabled("sample", true)
+        for _ in 0..<50 where host.settingValue(pluginID: "sample", key: "count") != .int(5) {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(host.settingValue(pluginID: "sample", key: "count") == .int(5))
+        #expect(await host.prepareSend(OutgoingMessage(content: "hi"), context: context)?.content == "hi!")
     }
 
     @Test func renderHookRewritesOnlyTheDrawnCopy() {
@@ -110,8 +147,16 @@ import Testing
 
         let host = PluginHost(defaults: makeDefaults(), directory: root, builtIns: { [FakeNitroPlugin()] })
         let failed = host.entries.filter { $0.manifest == nil }
-        #expect(failed.count == 3)
+        #expect(failed.count == 2)
         #expect(failed.allSatisfy { $0.error?.isEmpty == false })
+        // A syntax error is only found when the script is evaluated, which a disabled
+        // plugin never reaches: it lists with its manifest and no error until enabled.
+        let syntaxEntry = host.entries.first { $0.id == "syntax" }
+        #expect(syntaxEntry?.manifest != nil)
+        #expect(syntaxEntry?.error == nil)
+        host.setEnabled("syntax", true)
+        #expect(!host.isEnabled("syntax"))
+        #expect(host.entries.first { $0.id == "syntax" }?.error?.isEmpty == false)
     }
 
     @Test func exampleShippedInDocsLoads() async throws {
