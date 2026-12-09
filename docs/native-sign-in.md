@@ -76,10 +76,9 @@ hostile nesting cannot make the walk unbounded.
 
 ## CAPTCHA
 
-Not solved. A challenge is reported as `CaptchaRequired` and the UI points the
-user at the QR code. This is the one thing that makes the password path fail on
-an account Discord decides to challenge, and it is the reason the QR path stays
-the default.
+A challenge is reported as `CaptchaRequired` with its site key and request token.
+The app shows the verification sheet and sends the sign-in again with the answer;
+see [account-platform.md](account-platform.md). The QR path stays the default.
 
 ## Swift surface
 
@@ -102,13 +101,11 @@ of one call. Neither is stored, logged, or put in a status line.
 - Never run against a live account. The routes, the field names and the error
   codes come from the reference implementation and Discord's own page, not from
   an observed session.
-- CAPTCHA is not solved, so a challenged account cannot sign in this way.
-- A security key or passkey is not presented; such an account gets
-  `UnsupportedMfa`.
+- A security key or passkey is not presented here; such an account gets
+  `UnsupportedMfa` and is offered the web sign-in.
 - The `x-fingerprint` and `x-installation-id` headers the web page sends are not
   sent here. Whether Discord requires them for a first-time location is
   unverified.
-- No proxy or route selection: the request goes out on the transport the app was
-  built with.
+- The request uses the proxy chosen in Settings > Advanced, if any.
 - The UI was never visually verified. Screen capture is unavailable in this
   environment.

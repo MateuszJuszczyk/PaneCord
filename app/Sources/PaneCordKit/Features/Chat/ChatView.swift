@@ -638,6 +638,7 @@ struct Composer: View {
                     .font(.system(size: 14.5))
                     .lineLimit(1...6)
                     .focused($focused)
+                    .background(ComposerPasteMonitor(isActive: focused && acceptsAttachments) { paste($0) })
                     // Never disabled while sending: a disabled field resigns first responder and
                     // the next message would need a click. `canSend` already blocks a double send.
                     .padding(.vertical, 6)
@@ -958,6 +959,19 @@ struct Composer: View {
         stagingTask = Task {
             guard !Task.isCancelled, owner == pickerToken, acceptsAttachments else { return }
             await attachmentDraft.stage(urls)
+        }
+    }
+    private func paste(_ content: ComposerPaste.Content) {
+        switch content {
+        case .files(let urls): stage(urls)
+        case .image(let data, let fileExtension):
+            guard let file = try? ComposerPaste.temporaryFile(data, fileExtension: fileExtension) else { return }
+            stage([file])
+            let staging = stagingTask
+            Task {
+                await staging?.value
+                try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+            }
         }
     }
     private func chooseAttachments() {

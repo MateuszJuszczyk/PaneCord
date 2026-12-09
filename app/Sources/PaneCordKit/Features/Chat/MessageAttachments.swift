@@ -34,7 +34,9 @@ struct AttachmentsView: View {
             ForEach(others) { attachment in
                 SpoilerCover(isSpoiler: attachment.isSpoiler, cornerRadius: MediaMetrics.radius, identity: attachment) {
                     switch attachment.kind {
-                    case .voice: VoiceMessageView(attachment: attachment)
+                    case .voice:
+                        VoiceMessageView(attachment: attachment)
+                            .attachmentMenu(attachment.url ?? attachment.proxyURL, filename: attachment.filename, isImage: false)
                     default: FileCard(attachment: attachment)
                     }
                 }
@@ -61,6 +63,7 @@ private struct VisualAttachment: View {
             if attachment.kind == .video {
                 VideoBox(poster: posterRequest, video: attachment.url ?? attachment.proxyURL, natural: natural,
                          maxSize: grid ? CGSize(width: 10_000, height: 10_000) : MediaMetrics.attachmentMax)
+                    .attachmentMenu(attachment.url ?? attachment.proxyURL, filename: attachment.filename, isImage: false)
             } else if grid {
                 imageButton
             } else {
@@ -80,16 +83,7 @@ private struct VisualAttachment: View {
         }
         .buttonStyle(.plain)
         .disabled(source == nil)
-        .contextMenu {
-            if let original = attachment.url ?? source, MediaPipeline.allowed(original) {
-                Button(LocalizedString.string("chat.media.copyImage")) {
-                    AttachmentActions.copy(original, owner: MediaPipeline.shared.sessionID)
-                }
-                Button(LocalizedString.string("chat.media.save")) {
-                    AttachmentActions.save(original, filename: attachment.filename, owner: MediaPipeline.shared.sessionID)
-                }
-            }
-        }
+        .attachmentMenu(attachment.url ?? source, filename: attachment.filename, isImage: true)
         .help(attachment.altText ?? attachment.filename)
         .accessibilityLabel(LocalizedString.string("chat.attachment.openImage", attachment.altText ?? attachment.filename))
     }
@@ -147,26 +141,21 @@ struct FileCard: View {
                     .font(.system(size: 11.5)).foregroundStyle(.secondary).monospacedDigit()
             }
             Spacer(minLength: 8)
-            Button {
+            DownloadButton(url: downloadURL, filename: attachment.filename) {
                 guard let url = downloadURL else { return }
-                if MediaPipeline.allowed(url), attachment.size <= MediaPipeline.originalByteLimit {
+                if MediaPipeline.allowed(url) {
                     AttachmentActions.save(url, filename: attachment.filename, owner: MediaPipeline.shared.sessionID)
                 } else {
                     ExternalURLRouter.shared.open(url)
                 }
-            } label: {
-                Image(systemName: "arrow.down.circle").font(.system(size: 18))
             }
-            .buttonStyle(.borderless)
-            .disabled(downloadURL == nil)
-            .help(LocalizedString.string("chat.attachment.download", attachment.filename))
-            .accessibilityLabel(LocalizedString.string("chat.attachment.download", attachment.filename))
         }
         .padding(.horizontal, 12)
         .frame(height: 56)
         .frame(maxWidth: 432, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: MediaMetrics.radius, style: .continuous).fill(.primary.opacity(0.05)))
         .hairline(cornerRadius: MediaMetrics.radius)
+        .attachmentMenu(downloadURL, filename: attachment.filename, isImage: false)
     }
 
     private var symbol: String {
@@ -544,6 +533,7 @@ private struct EmbedCard: View {
             let direct = external ? nil : embed.video?.proxyURL.flatMap { MediaPipeline.allowed($0) ? $0 : nil }
             VideoBox(poster: request(thumbnail, box: box), video: direct, natural: natural,
                      maxSize: MediaMetrics.embedImageMax, openExternally: direct == nil ? embed.url : nil)
+                .attachmentMenu(direct, filename: direct?.lastPathComponent ?? "video", isImage: false)
         } else if embed.images.count > 1 {
             MediaGridLayout(maxWidth: MediaMetrics.embedWidth - 28) {
                 ForEach(Array(embed.images.enumerated()), id: \.offset) { _, media in
@@ -582,6 +572,7 @@ private struct EmbedCard: View {
         }
         .buttonStyle(.plain)
         .disabled(media.loadURL == nil)
+        .attachmentMenu(media.url ?? media.loadURL, filename: (media.url ?? media.loadURL)?.lastPathComponent ?? "image", isImage: true)
         .accessibilityLabel(LocalizedString.string("chat.attachment.openImage", embed.title ?? media.loadURL?.lastPathComponent ?? LocalizedString.string("chat.attachment.imageFallback")))
     }
 

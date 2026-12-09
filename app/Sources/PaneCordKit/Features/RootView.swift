@@ -20,9 +20,11 @@ public struct RootView: View {
     @State private var showingThreads = false
     @AppStorage("memberPanelWidth") private var savedPanelWidth: Double = 230
     private let connectionStatus: String?
+    private let onReconnect: (() -> Void)?
 
-    public init(connectionStatus: String? = nil) {
+    public init(connectionStatus: String? = nil, onReconnect: (() -> Void)? = nil) {
         self.connectionStatus = connectionStatus
+        self.onReconnect = onReconnect
     }
 
     /// Follows a Discord link in-app: used by every link in messages, embeds and profiles.
@@ -44,7 +46,9 @@ public struct RootView: View {
                 reduceMotion: reduceMotion
             ) {
                 VStack(spacing: 0) {
+                    UpdateBanner()
                     connectionBanners
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: connectionStatus)
                     ChatView()
                 }
             }
@@ -156,6 +160,7 @@ public struct RootView: View {
             }
         }
         .environment(\.communityThemePalette, palette)
+        .overlay(alignment: .bottom) { ToastStack() }
         .sheet(isPresented: $model.isQuickSwitcherPresented) { QuickSwitcher() }
         .sheet(item: Binding(
             get: { model.screeningPromptGuild.map(ScreeningPromptTarget.init) },
@@ -178,8 +183,16 @@ public struct RootView: View {
 
     @ViewBuilder private var connectionBanners: some View {
         if let connectionStatus {
-            Text(connectionStatus).font(.callout).frame(maxWidth: .infinity)
-                .padding(8).background(.bar)
+            HStack(spacing: 10) {
+                Text(connectionStatus).font(.callout)
+                if let onReconnect {
+                    Button(LocalizedString.string("connection.reconnectNow"), action: onReconnect)
+                        .buttonStyle(.link).font(.callout)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(8).background(.bar)
+            .transition(.opacity)
         }
         if let error = model.loadError {
             GlassStatusBanner(message: error, isRetryDisabled: model.isBootstrapping) {

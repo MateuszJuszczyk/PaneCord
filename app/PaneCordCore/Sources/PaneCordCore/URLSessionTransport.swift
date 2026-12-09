@@ -143,5 +143,6 @@ private func privateSession() -> URLSession {
     configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
     configuration.httpCookieStorage = nil
     configuration.urlCredentialStorage = nil
+    NetworkProxy.current?.apply(to: configuration)
     return URLSession(configuration: configuration)
 }

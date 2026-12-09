@@ -20,19 +20,6 @@ protocol SessionKeychainBackend: Sendable {
     func delete(_ query: [String: Any]) -> OSStatus
 }
 
-private struct SystemSessionKeychainBackend: SessionKeychainBackend {
-    func copy(_ query: [String: Any]) -> (OSStatus, Any?) {
-        var result: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        return (status, result)
-    }
-    func add(_ attributes: [String: Any]) -> OSStatus { SecItemAdd(attributes as CFDictionary, nil) }
-    func update(_ query: [String: Any], values: [String: Any]) -> OSStatus {
-        SecItemUpdate(query as CFDictionary, values as CFDictionary)
-    }
-    func delete(_ query: [String: Any]) -> OSStatus { SecItemDelete(query as CFDictionary) }
-}
-
 public final class SessionKeychain: SessionCredentialStore, @unchecked Sendable {
     // All state and backend operations are serialized, including delete/add migration.
     private let lock = NSLock()
@@ -43,7 +30,7 @@ public final class SessionKeychain: SessionCredentialStore, @unchecked Sendable 
     private var persistedToken: String?
     private var persistenceFailed = false
     static let aclSchema = Data("acl-v2".utf8)
-    public convenience init() { self.init(backend: SystemSessionKeychainBackend()) }
+    public convenience init() { self.init(backend: SystemKeychainBackend()) }
     init(backend: any SessionKeychainBackend) { self.backend = backend }
     public var requiresLoginAfterRestart: Bool { lock.withLock { persistenceFailed } }
     private var query: [String: Any] {

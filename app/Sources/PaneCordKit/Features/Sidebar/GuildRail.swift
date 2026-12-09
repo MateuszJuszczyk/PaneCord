@@ -74,6 +74,7 @@ struct GuildRail: View {
         .frame(width: LayoutMetrics.railWidth)
         .sheet(isPresented: $model.isJoinServerPresented) {
             JoinServerView(initialCode: model.pendingInviteCode)
+                .captchaSheet()
         }
         .sheet(isPresented: $model.isCreateServerPresented) {
             CreateServerView()

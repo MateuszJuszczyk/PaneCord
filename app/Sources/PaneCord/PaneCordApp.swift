@@ -11,7 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         NSApp.activate()
     }
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { !MenuBarItem.isEnabled() }
 }
 
 @main
@@ -20,6 +20,7 @@ struct PaneCordApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var session: AppSession
     @State private var shortcuts = NavigationShortcuts()
+    @AppStorage(MenuBarItem.key) private var showsMenuBarItem = false
     /// Demo/screenshot mode: `-PaneCordMock YES` or `PANECORD_MOCK=1` runs the UI on
     /// `MockDiscordClient` and never touches the Keychain session or the account.
     @State private var mockModel: AppModel?
@@ -27,6 +28,7 @@ struct PaneCordApp: App {
     /// The interface language. Every string is resolved while a body is evaluated, so a
     /// switch has to rebuild the tree rather than wait for the next redraw.
     @State private var localization = LocalizationStore.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init() {
         let enabled = UserDefaults.standard.bool(forKey: "PaneCordMock") || ProcessInfo.processInfo.environment["PANECORD_MOCK"] == "1"
@@ -35,6 +37,12 @@ struct PaneCordApp: App {
         if mock == nil {
             // Overlap Keychain read and Rust SQLite cache hydration with initial window creation.
             session.restore()
+        }
+        // Not tied to the window: with the menu bar item on, the app can quit without one.
+        if mock == nil {
+            NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { session.stop() }
+            }
         }
         _session = State(initialValue: session)
         _mockModel = State(initialValue: mock)
@@ -56,12 +64,16 @@ struct PaneCordApp: App {
 
     var body: some Scene {
         let menuShortcuts = shortcuts.menuShortcuts
-        WindowGroup("PaneCord") {
+        WindowGroup("PaneCord", id: MenuBarItem.mainWindow) {
             Group {
                 if let model = activeModel {
-                    RootView(connectionStatus: session.connectionStatus ?? session.sessionWarning)
+                    RootView(connectionStatus: session.connectionStatus ?? session.sessionWarning,
+                             onReconnect: mockModel == nil ? { session.reconnectNow() } : nil)
                         .environment(model)
                         .onAppear { model.applyAppearanceMode() }
+                        .transition(.opacity)
+                } else if let target = session.switchingTo {
+                    AccountSwitchingView(account: target, status: session.status).transition(.opacity)
                 } else if session.signInMethod == .password {
                     PasswordSignInView(
                         prompt: session.mfaPrompt,
@@ -72,8 +84,12 @@ struct PaneCordApp: App {
                         onSubmit: { form in Task { await session.submitSignIn(form) } },
                         onSubmitCode: { form in Task { await session.submitMfaCode(form) } },
                         onRequestSms: { Task { await session.requestSmsCode() } },
-                        onUseQr: { session.signIn() }
+                        onUseQr: { session.signIn() },
+                        problem: session.signInProblem,
+                        onWebLogin: { session.presentWebLogin() }
                     )
+                    .safeAreaInset(edge: .bottom) { SignInAccountsBar(session: session) }
+                    .transition(.opacity)
                 } else {
                     LoginView(qrCode: session.qrCode, status: session.status, error: session.error, isBusy: session.isBusy,
                               approvalUsername: session.approvalUsername, onRetry: {
@@ -84,28 +100,48 @@ struct PaneCordApp: App {
                         }
                     }, onUsePassword: {
                         session.usePasswordSignIn()
-                    })
+                    }, onWebLogin: { session.presentWebLogin() })
+                    .safeAreaInset(edge: .bottom) { SignInAccountsBar(session: session) }
+                    .transition(.opacity)
                 }
             }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: SessionSurface(model: activeModel != nil, switching: session.switchingTo?.id, password: session.signInMethod == .password))
+            .environment(\.accountSession, mockModel == nil ? session : nil)
+            .captchaSheet()
+            .webLoginSheet(session)
+            .updateSheet()
             .task { if mockModel == nil { session.restore() } }
             .onOpenURL { url in
                 guard let link = DeepLink.parse(url) else { return }
                 Task { await activeModel?.open(link: link) }
-            }
-            .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
-                if mockModel == nil { session.stop() }
             }
             .id(localization.language)
         }
         .defaultSize(width: 1320, height: 820)
         .windowToolbarStyle(.unified)
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button(LocalizedString.string("updates.menu")) {
+                    // The result is a sheet on the main window, which may be closed.
+                    MenuBarItem.showMainWindow(openWindow)
+                    Task { await UpdateChecker.shared.checkNow() }
+                }
+            }
             CommandGroup(after: .help) {
                 Button(NavigationCommand.showShortcuts.title) { openWindow(id: "keyboard-shortcuts") }
                     .keyboardShortcut(menuShortcuts[.showShortcuts])
             }
             CommandMenu(LocalizedString.string("app.menu.account")) {
                 Button(LocalizedString.string("app.menu.signOut")) { session.signOut() }
+                    .disabled(session.model == nil || mockModel != nil)
+                Divider()
+                ForEach(session.savedAccounts.filter { $0.id != session.activeAccountID }) { account in
+                    Button(LocalizedString.string("accounts.switchTo", account.title)) { session.switchAccount(to: account.id) }
+                        .disabled(mockModel != nil)
+                }
+                Button(LocalizedString.string("accounts.addMenu")) { session.beginAddingAccount() }
+                    .disabled(session.model == nil || mockModel != nil || !session.canAddAccount)
+                Button(LocalizedString.string("connection.reconnectNow")) { session.reconnectNow() }
                     .disabled(session.model == nil || mockModel != nil)
             }
             CommandMenu(LocalizedString.string("app.menu.format")) {
@@ -146,13 +182,33 @@ struct PaneCordApp: App {
                 }
             }
         }
+        MenuBarExtra(isInserted: $showsMenuBarItem) {
+            MenuBarMenu(model: activeModel).id(localization.language)
+        } label: {
+            MenuBarLabel(model: activeModel)
+        }
+        Window(LocalizedString.string("downloads.title"), id: DownloadsView.windowID) {
+            DownloadsView().id(localization.language)
+        }
+        .defaultSize(width: 420, height: 460)
+        .keyboardShortcut("l", modifiers: [.command, .option])
+        .defaultLaunchBehavior(.suppressed)
         Window(LocalizedString.string("shortcuts.title"), id: "keyboard-shortcuts") {
             KeyboardShortcutsView(shortcuts: shortcuts).id(localization.language)
         }
         .windowResizability(.contentSize)
         .defaultLaunchBehavior(.suppressed)
         Settings {
-            SettingsView(shortcuts: shortcuts).environment(activeModel).id(localization.language)
+            SettingsView(shortcuts: shortcuts).environment(activeModel)
+                .environment(\.accountSession, mockModel == nil ? session : nil)
+                .id(localization.language)
         }
     }
+}
+
+/// Which top-level surface the window shows, so a change between them can animate.
+private struct SessionSurface: Equatable {
+    let model: Bool
+    let switching: Snowflake?
+    let password: Bool
 }

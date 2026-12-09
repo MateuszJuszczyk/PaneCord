@@ -1,4 +1,5 @@
 import Foundation
+import PaneCordCore
 
 /// One owned session per transfer. Its delegate accumulates URLSession's chunks under a hard cap.
 final class BoundedMediaDownload: NSObject, URLSessionDataDelegate, @unchecked Sendable {
@@ -33,7 +34,10 @@ final class BoundedMediaDownload: NSObject, URLSessionDataDelegate, @unchecked S
         lock.lock()
         guard !finished else { lock.unlock(); continuation.resume(returning: .failed); return }
         self.continuation = continuation
-        let session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
+        // A copy: the caller's configuration is shared, and the proxy may change between loads.
+        let routed = (configuration.copy() as? URLSessionConfiguration) ?? configuration
+        NetworkProxy.current?.apply(to: routed)
+        let session = URLSession(configuration: routed, delegate: self, delegateQueue: nil)
         let task = session.dataTask(with: url)
         self.session = session
         self.task = task

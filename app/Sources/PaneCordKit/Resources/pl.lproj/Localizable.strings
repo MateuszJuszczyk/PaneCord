@@ -1818,7 +1818,7 @@
 "signIn.failure.ticketExpired" = "Logowanie trwało zbyt długo. Podaj hasło jeszcze raz.";
 "signIn.failure.unsupportedMfa" = "To konto dopuszcza tutaj tylko klucz bezpieczeństwa lub passkey. Użyj kodu QR.";
 "signIn.failure.requiredAction" = "Discord wymaga najpierw kroku na koncie, na przykład nowego hasła. Dokończ go na stronie Discorda i zaloguj się ponownie.";
-"signIn.failure.captchaRequired" = "Discord zażądał weryfikacji, której ta aplikacja nie pokaże. Użyj kodu QR.";
+"signIn.failure.captchaRequired" = "Weryfikacja Discorda nie została ukończona. Spróbuj zalogować się ponownie.";
 "signIn.failure.restricted" = "Discord wstrzymał to logowanie ze względów konta. Sprawdź oficjalnego klienta.";
 "signIn.failure.blocked" = "Discord zablokował to żądanie. Odczekaj przed kolejną próbą.";
 "signIn.failure.rateLimited" = "Discord ogranicza logowanie. Odczekaj %lld s przed kolejną próbą.";
@@ -2023,9 +2023,7 @@
 "chat.media.playbackFailed" = "Odtwarzanie nie udało się — spróbuj ponownie";
 "chat.media.openInBrowser" = "Otwórz w przeglądarce";
 "chat.media.copyImage" = "Kopiuj obraz";
-"chat.media.saveFailed" = "Nie udało się zapisać pliku.";
 "chat.media.copyFailed" = "Nie udało się skopiować obrazu.";
-"chat.media.save" = "Zapisz…";
 "chat.pins.loading" = "Wczytywanie przypiętych wiadomości…";
 "chat.pins.jump" = "Przejdź do wiadomości";
 "chat.pins.unpin" = "Odepnij";
@@ -2474,3 +2472,165 @@
 "sidebar.forum.requireTag" = "Wymagaj tagu w nowych postach";
 "sidebar.forum.threadSlowmode" = "Tryb powolny w nowych postach";
 "sidebar.forum.unset" = "Nie ustawiono";
+/* Captcha */
+"captcha.title" = "Wymagana weryfikacja";
+"captcha.detail" = "Discord chce sprawdzić, czy jesteś człowiekiem. Ukończ weryfikację, aby kontynuować.";
+"captcha.loading" = "Wczytywanie weryfikacji";
+"captcha.officialClientNote" = "Dla nowych kont bezpieczniej jest dokończyć to w oficjalnej aplikacji Discord.";
+"captcha.cancelled" = "Weryfikacja została anulowana. Spróbuj ponownie, gdy będziesz gotowy.";
+"captcha.expired" = "Weryfikacja wygasła. Anuluj i spróbuj ponownie.";
+"captcha.failed" = "Nie udało się wczytać weryfikacji. Anuluj i spróbuj ponownie.";
+
+/* Accounts, web login, connection */
+"accounts.switch" = "Przełącz konto";
+"accounts.add" = "Dodaj konto…";
+"accounts.addMenu" = "Dodaj konto…";
+"accounts.switchTo" = "Przełącz na %@";
+"accounts.switchingTo" = "Przełączanie na %@…";
+"accounts.switchFailed" = "Nie udało się przełączyć na %@. Wróciłeś do poprzedniego konta.";
+"accounts.full" = "Możesz zapisać maksymalnie %lld kont. Usuń jedno, aby dodać kolejne.";
+"accounts.remove" = "Usuń z tego Maca";
+"accounts.removeConfirm" = "Usunąć %@ z tego Maca?";
+"accounts.removeDetail" = "Zapisane logowanie zostanie usunięte. Samo konto się nie zmieni; zakończ jego sesje w Ustawieniach → Sesje.";
+"accounts.cancelAdd" = "Wróć do mojego konta";
+"accounts.savedHint" = "Konta na tym Macu";
+"connection.reconnectNow" = "Połącz ponownie teraz";
+"signIn.useWeb" = "Zaloguj się przez stronę Discorda";
+"signIn.openMail" = "Otwórz pocztę";
+"signIn.resendEmail" = "Wyślij e-mail ponownie";
+"signIn.continueOnDiscord" = "Kontynuuj na stronie Discorda";
+"signIn.problem.newLocation" = "Otwórz e-mail od Discorda i potwierdź to logowanie, a potem zaloguj się ponownie. Jeśli nie dotarł, wyślij go jeszcze raz.";
+"signIn.problem.actionRequired" = "Discord wymaga kroku, który można zakończyć tylko na jego stronie, na przykład ustawienia nowego hasła.";
+"signIn.problem.unsupportedSecondFactor" = "To konto używa klucza bezpieczeństwa lub klucza dostępu. Zaloguj się na stronie Discorda.";
+"webLogin.title" = "Logowanie na stronie Discorda";
+"webLogin.detail" = "Zaloguj się tak jak w przeglądarce. PaneCord przejmie sesję dopiero po zakończeniu.";
+"webLogin.loading" = "Wczytywanie Discorda";
+"webLogin.privacy" = "Nic z tej strony nie zostaje na tym Macu.";
+
+/* Account security */
+"security.section" = "Bezpieczeństwo konta";
+"security.unavailable" = "Ustawienia bezpieczeństwa nie są dostępne w tej sesji.";
+"security.email" = "E-mail";
+"security.username" = "Nazwa użytkownika";
+"security.password" = "Hasło";
+"security.twoFactor" = "Uwierzytelnianie dwuskładnikowe";
+"security.removal" = "Usuwanie konta";
+"security.change" = "Zmień…";
+"security.reveal" = "Pokaż";
+"security.hide" = "Ukryj";
+"security.on" = "Włączone";
+"security.off" = "Wyłączone";
+"security.enable2FA" = "Włącz aplikację uwierzytelniającą…";
+"security.disable2FA" = "Wyłącz…";
+"security.backupCodes" = "Kody zapasowe…";
+"security.disableAccount" = "Wyłącz konto…";
+"security.deleteAccount" = "Usuń konto…";
+"security.title.email" = "Zmień e-mail";
+"security.title.password" = "Zmień hasło";
+"security.title.username" = "Zmień nazwę użytkownika";
+"security.title.enableTOTP" = "Włącz uwierzytelnianie dwuskładnikowe";
+"security.title.disableTOTP" = "Wyłącz uwierzytelnianie dwuskładnikowe";
+"security.title.backupCodes" = "Kody zapasowe";
+"security.title.disableAccount" = "Wyłącz konto";
+"security.title.deleteAccount" = "Usuń konto";
+"security.submit.email" = "Zmień e-mail";
+"security.submit.password" = "Zmień hasło";
+"security.submit.username" = "Zmień nazwę";
+"security.submit.enableTOTP" = "Włącz";
+"security.submit.disableTOTP" = "Wyłącz";
+"security.submit.backupCodes" = "Pokaż kody";
+"security.submit.disableAccount" = "Wyłącz konto";
+"security.submit.deleteAccount" = "Usuń konto";
+"security.detail.password" = "Zmiana hasła wyloguje Cię na innych urządzeniach.";
+"security.detail.enableTOTP" = "Zeskanuj kod aplikacją uwierzytelniającą, a potem wpisz 6-cyfrowy kod, który pokaże.";
+"security.detail.disableAccount" = "Konto zostanie dezaktywowane do czasu ponownego zalogowania. Możesz wrócić w każdej chwili.";
+"security.detail.deleteAccount" = "Usunięcia konta nie można cofnąć po okresie karencji. Najpierw przekaż serwery, których jesteś właścicielem.";
+"security.codesDetail" = "Zapisz je w bezpiecznym miejscu. Każdy kod działa raz, gdy stracisz aplikację uwierzytelniającą.";
+"security.regenerate" = "Wygeneruj nowe kody";
+"security.copyCodes" = "Kopiuj kody";
+"security.copied" = "Skopiowano";
+"security.totpQR" = "Kod QR dla aplikacji uwierzytelniającej";
+"security.totpManual" = "Albo wpisz ten klucz ręcznie:";
+"security.newEmail" = "Nowy e-mail";
+"security.newUsername" = "Nowa nazwa użytkownika";
+"security.currentPassword" = "Obecne hasło";
+"security.newPassword" = "Nowe hasło (min. 8 znaków)";
+"security.repeatPassword" = "Powtórz nowe hasło";
+"security.code" = "Kod z aplikacji lub zapasowy";
+"security.typeUsername" = "Wpisz %@, aby potwierdzić";
+"security.error.code" = "Ten kod nie został przyjęty.";
+"security.error.codeRequired" = "Discord wymaga kodu dwuskładnikowego do tej zmiany.";
+"security.error.rejected" = "Discord odrzucił zmianę. Sprawdź hasło i nową wartość.";
+
+/* Updates */
+"updates.menu" = "Sprawdź aktualizacje…";
+"updates.title" = "Aktualizacja programu";
+"updates.banner" = "Dostępny PaneCord %@";
+"updates.details" = "Co nowego";
+"updates.later" = "Później";
+"updates.download" = "Pobierz";
+"updates.upToDate" = "Masz najnowszą wersję. To PaneCord %@.";
+"updates.noReleases" = "Nie opublikowano jeszcze żadnej wersji.";
+"updates.failed" = "Nie udało się sprawdzić aktualizacji. Spróbuj później.";
+
+/* Network proxy */
+"settings.tab.advanced" = "Zaawansowane";
+"proxy.section" = "Sieć";
+"proxy.mode" = "Serwer proxy";
+"proxy.mode.system" = "Ustawienia systemu";
+"proxy.host" = "Serwer";
+"proxy.port" = "Port";
+"proxy.username" = "Nazwa użytkownika (opcjonalnie)";
+"proxy.password" = "Hasło";
+"proxy.apply" = "Zastosuj";
+"proxy.detail.system" = "PaneCord używa serwera proxy z Ustawień systemowych.";
+"proxy.detail.custom" = "Po ponownym połączeniu obejmuje wiadomości, multimedia i logowanie. Rozmowy głosowe nie używają proxy. Hasło jest przechowywane w pęku kluczy.";
+"proxy.saveFailed" = "Nie udało się zapisać ustawień proxy w pęku kluczy.";
+
+/* General settings */
+"settings.tab.general" = "Ogólne";
+"updates.automatic" = "Sprawdzaj aktualizacje automatycznie";
+"updates.checkNow" = "Sprawdź teraz";
+"updates.checking" = "Sprawdzanie…";
+"updates.privacy" = "Najwyżej raz dziennie pyta GitHub o najnowszą wersję. Nie wysyła żadnych danych o tobie ani o koncie.";
+
+/* Menu bar */
+"menubar.section" = "Pasek menu";
+"menubar.toggle" = "Pokazuj PaneCord na pasku menu";
+"menubar.detail" = "Pokazuje nieprzeczytane wzmianki i Twój status. PaneCord działa dalej po zamknięciu okna.";
+"menubar.mentions" = "Nieprzeczytane wzmianki: %lld";
+"menubar.noMentions" = "Brak nieprzeczytanych wzmianek";
+"menubar.status" = "Stan";
+"menubar.signedOut" = "Nie zalogowano";
+"menubar.open" = "Otwórz PaneCord";
+"menubar.quit" = "Zakończ PaneCord";
+
+/* Downloads */
+"downloads.title" = "Pobrane";
+"downloads.empty" = "Brak pobranych plików";
+"downloads.emptyDetail" = "Tutaj pojawią się zapisane załączniki.";
+"downloads.clear" = "Wyczyść listę";
+"downloads.cancel" = "Anuluj pobieranie";
+"downloads.showInFinder" = "Pokaż w Finderze";
+"downloads.open" = "Otwórz";
+"downloads.remove" = "Usuń z listy";
+"downloads.failed" = "Pobieranie nie powiodło się";
+"downloads.cancelled" = "Anulowano";
+"downloads.done" = "Pobrano %@";
+"downloads.failedToast" = "Nie udało się pobrać %@";
+"downloads.missing" = "Nie ma już pliku %@.";
+"downloads.saveAttachment" = "Zapisz załącznik";
+"downloads.saveAs" = "Zapisz jako…";
+
+/* Storage and diagnostics */
+"storage.section" = "Pamięć";
+"storage.media" = "Pamięć podręczna multimediów";
+"storage.messages" = "Pamięć podręczna wiadomości";
+"storage.limit" = "Limit pamięci multimediów";
+"storage.clear" = "Wyczyść pamięć podręczną";
+"storage.detail" = "Multimedia są przechowywane na czas bieżącej sesji. Wyczyszczenie nie wylogowuje.";
+"storage.clearFailed" = "Nie udało się wyczyścić pamięci wiadomości.";
+"diagnostics.section" = "Diagnostyka";
+"diagnostics.copy" = "Kopiuj dane diagnostyczne";
+"diagnostics.copied" = "Skopiowano";
+"diagnostics.detail" = "Wersja, macOS i stan połączenia do zgłoszenia błędu. Bez tokenów i danych konta.";

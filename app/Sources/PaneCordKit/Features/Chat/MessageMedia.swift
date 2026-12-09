@@ -593,7 +593,8 @@ private struct ViewerContent: View {
                     ToolbarItemGroup {
                         Button { ExternalURLRouter.shared.open(original) } label: { Label(LocalizedString.string("chat.media.openInBrowser"), systemImage: "safari") }
                         Button { AttachmentActions.copy(original, owner: owner) } label: { Label(LocalizedString.string("chat.media.copyImage"), systemImage: "doc.on.doc") }
-                        Button { AttachmentActions.save(original, filename: item.title, owner: owner, window: window()) } label: { Label(LocalizedString.string("chat.media.save"), systemImage: "square.and.arrow.down") }
+                        Button { AttachmentActions.save(original, filename: item.title, owner: owner) } label: { Label(LocalizedString.string("downloads.saveAttachment"), systemImage: "square.and.arrow.down") }
+                        Button { AttachmentActions.saveAs(original, filename: item.title, owner: owner, window: window()) } label: { Label(LocalizedString.string("downloads.saveAs"), systemImage: "folder") }
                     }
                 }
             }
@@ -608,21 +609,19 @@ enum AttachmentActions {
         MediaPipeline.allowed(url) && (url.scheme == MediaPipeline.mockScheme || MediaPipeline.shared.isCurrent(owner))
     }
 
-    static func save(_ url: URL, filename: String, owner: UUID?, window: NSWindow? = nil) {
+    /// Saves into the Downloads folder; the Downloads window shows its progress.
+    static func save(_ url: URL, filename: String, owner: UUID?) {
+        guard canAccess(url, owner: owner) else { return }
+        DownloadCenter.shared.save(url, filename: filename)
+    }
+
+    static func saveAs(_ url: URL, filename: String, owner: UUID?, window: NSWindow? = nil) {
         guard canAccess(url, owner: owner) else { return }
         let panel = NSSavePanel()
         panel.nameFieldStringValue = (filename as NSString).lastPathComponent
         let completion: @MainActor (NSApplication.ModalResponse) -> Void = { response in
-            guard response == .OK, let target = panel.url else { return }
-            Task {
-                guard canAccess(url, owner: owner) else { return }
-                let bytes = await MediaPipeline.shared.originalData(for: url)
-                guard canAccess(url, owner: owner) else { return }
-                guard let bytes else { report("chat.media.saveFailed"); return }
-                do {
-                    try await Task.detached(priority: .userInitiated) { try bytes.write(to: target, options: .atomic) }.value
-                } catch { report("chat.media.saveFailed") }
-            }
+            guard response == .OK, let target = panel.url, canAccess(url, owner: owner) else { return }
+            DownloadCenter.shared.save(url, to: target)
         }
         if let parent = window ?? NSApp.keyWindow {
             panel.beginSheetModal(for: parent, completionHandler: completion)

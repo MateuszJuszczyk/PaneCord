@@ -1821,7 +1821,7 @@
 "signIn.failure.ticketExpired" = "Diese Anmeldung hat zu lange gedauert. Gib das Passwort erneut ein.";
 "signIn.failure.unsupportedMfa" = "Dieses Konto erlaubt hier nur einen Sicherheitsschlüssel oder Passkey. Verwende den QR-Code.";
 "signIn.failure.requiredAction" = "Discord verlangt zuerst einen Kontoschritt, etwa ein neues Passwort. Erledige ihn auf der Discord-Webseite und melde dich erneut an.";
-"signIn.failure.captchaRequired" = "Discord verlangt eine Prüfung, die diese App nicht anzeigen kann. Verwende den QR-Code.";
+"signIn.failure.captchaRequired" = "Die Discord-Verifizierung wurde nicht abgeschlossen. Versuche dich erneut anzumelden.";
 "signIn.failure.restricted" = "Discord hat diese Anmeldung aus Kontogründen gestoppt. Prüfe den offiziellen Client.";
 "signIn.failure.blocked" = "Discord hat diese Anfrage blockiert. Warte, bevor du es erneut versuchst.";
 "signIn.failure.rateLimited" = "Discord begrenzt die Anmeldung. Warte %lld Sekunden und versuche es erneut.";
@@ -2026,9 +2026,7 @@
 "chat.media.playbackFailed" = "Wiedergabe fehlgeschlagen — erneut versuchen";
 "chat.media.openInBrowser" = "Im Browser öffnen";
 "chat.media.copyImage" = "Bild kopieren";
-"chat.media.saveFailed" = "Die Datei konnte nicht gespeichert werden.";
 "chat.media.copyFailed" = "Das Bild konnte nicht kopiert werden.";
-"chat.media.save" = "Speichern…";
 "chat.pins.loading" = "Angeheftete Nachrichten werden geladen…";
 "chat.pins.jump" = "Zur Nachricht springen";
 "chat.pins.unpin" = "Lösen";
@@ -2477,3 +2475,165 @@
 "sidebar.forum.requireTag" = "Tag bei neuen Beiträgen verlangen";
 "sidebar.forum.threadSlowmode" = "Slow-Modus für neue Beiträge";
 "sidebar.forum.unset" = "Nicht festgelegt";
+/* Captcha */
+"captcha.title" = "Verifizierung erforderlich";
+"captcha.detail" = "Discord möchte prüfen, ob du ein Mensch bist. Schließe die Prüfung ab, um fortzufahren.";
+"captcha.loading" = "Verifizierung wird geladen";
+"captcha.officialClientNote" = "Bei neuen Konten ist es sicherer, dies in der offiziellen Discord-App abzuschließen.";
+"captcha.cancelled" = "Die Verifizierung wurde abgebrochen. Versuche es erneut, wenn du bereit bist.";
+"captcha.expired" = "Die Verifizierung ist abgelaufen. Brich ab und versuche es erneut.";
+"captcha.failed" = "Die Verifizierung konnte nicht geladen werden. Brich ab und versuche es erneut.";
+
+/* Accounts, web login, connection */
+"accounts.switch" = "Konto wechseln";
+"accounts.add" = "Konto hinzufügen…";
+"accounts.addMenu" = "Konto hinzufügen…";
+"accounts.switchTo" = "Zu %@ wechseln";
+"accounts.switchingTo" = "Wechsle zu %@…";
+"accounts.switchFailed" = "Wechsel zu %@ fehlgeschlagen. Du bist wieder beim vorherigen Konto.";
+"accounts.full" = "Du kannst bis zu %lld Konten speichern. Entferne eins, um ein weiteres hinzuzufügen.";
+"accounts.remove" = "Von diesem Mac entfernen";
+"accounts.removeConfirm" = "%@ von diesem Mac entfernen?";
+"accounts.removeDetail" = "Die gespeicherte Anmeldung wird gelöscht. Das Konto selbst bleibt unberührt; beende seine Sitzungen unter Einstellungen → Sitzungen.";
+"accounts.cancelAdd" = "Zurück zu meinem Konto";
+"accounts.savedHint" = "Konten auf diesem Mac";
+"connection.reconnectNow" = "Jetzt neu verbinden";
+"signIn.useWeb" = "Mit der Discord-Website anmelden";
+"signIn.openMail" = "Mail öffnen";
+"signIn.resendEmail" = "E-Mail erneut senden";
+"signIn.continueOnDiscord" = "Auf der Discord-Website fortfahren";
+"signIn.problem.newLocation" = "Öffne die E-Mail von Discord und bestätige diese Anmeldung, dann melde dich erneut an. Falls sie nicht angekommen ist, sende sie erneut.";
+"signIn.problem.actionRequired" = "Discord verlangt einen Schritt, den nur die eigene Seite abschließen kann, etwa ein neues Passwort.";
+"signIn.problem.unsupportedSecondFactor" = "Dieses Konto nutzt einen Sicherheitsschlüssel oder Passkey. Melde dich stattdessen auf der Discord-Seite an.";
+"webLogin.title" = "Auf der Discord-Website anmelden";
+"webLogin.detail" = "Melde dich wie im Browser an. PaneCord übernimmt die Sitzung erst, wenn du fertig bist.";
+"webLogin.loading" = "Discord wird geladen";
+"webLogin.privacy" = "Nichts von dieser Seite bleibt auf diesem Mac gespeichert.";
+
+/* Account security */
+"security.section" = "Kontosicherheit";
+"security.unavailable" = "Kontosicherheit ist in dieser Sitzung nicht verfügbar.";
+"security.email" = "E-Mail";
+"security.username" = "Benutzername";
+"security.password" = "Passwort";
+"security.twoFactor" = "Zwei-Faktor-Authentifizierung";
+"security.removal" = "Konto entfernen";
+"security.change" = "Ändern…";
+"security.reveal" = "Anzeigen";
+"security.hide" = "Verbergen";
+"security.on" = "Ein";
+"security.off" = "Aus";
+"security.enable2FA" = "Authenticator-App aktivieren…";
+"security.disable2FA" = "Deaktivieren…";
+"security.backupCodes" = "Backup-Codes…";
+"security.disableAccount" = "Konto deaktivieren…";
+"security.deleteAccount" = "Konto löschen…";
+"security.title.email" = "E-Mail ändern";
+"security.title.password" = "Passwort ändern";
+"security.title.username" = "Benutzernamen ändern";
+"security.title.enableTOTP" = "Zwei-Faktor-Authentifizierung aktivieren";
+"security.title.disableTOTP" = "Zwei-Faktor-Authentifizierung deaktivieren";
+"security.title.backupCodes" = "Backup-Codes";
+"security.title.disableAccount" = "Konto deaktivieren";
+"security.title.deleteAccount" = "Konto löschen";
+"security.submit.email" = "E-Mail ändern";
+"security.submit.password" = "Passwort ändern";
+"security.submit.username" = "Namen ändern";
+"security.submit.enableTOTP" = "Aktivieren";
+"security.submit.disableTOTP" = "Deaktivieren";
+"security.submit.backupCodes" = "Codes anzeigen";
+"security.submit.disableAccount" = "Konto deaktivieren";
+"security.submit.deleteAccount" = "Konto löschen";
+"security.detail.password" = "Eine Passwortänderung meldet deine anderen Geräte ab.";
+"security.detail.enableTOTP" = "Scanne den Code mit einer Authenticator-App und gib dann den 6-stelligen Code ein.";
+"security.detail.disableAccount" = "Dein Konto wird deaktiviert, bis du dich wieder anmeldest. Du kannst jederzeit zurückkehren.";
+"security.detail.deleteAccount" = "Das Löschen kann nach Ablauf der Frist nicht rückgängig gemacht werden. Übertrage zuerst deine Server.";
+"security.codesDetail" = "Bewahre sie sicher auf. Jeder Code funktioniert einmal, wenn du deine App verlierst.";
+"security.regenerate" = "Neue Codes erzeugen";
+"security.copyCodes" = "Codes kopieren";
+"security.copied" = "Kopiert";
+"security.totpQR" = "QR-Code für die Authenticator-App";
+"security.totpManual" = "Oder gib diesen Schlüssel von Hand ein:";
+"security.newEmail" = "Neue E-Mail";
+"security.newUsername" = "Neuer Benutzername";
+"security.currentPassword" = "Aktuelles Passwort";
+"security.newPassword" = "Neues Passwort (mind. 8 Zeichen)";
+"security.repeatPassword" = "Neues Passwort wiederholen";
+"security.code" = "Authenticator- oder Backup-Code";
+"security.typeUsername" = "Gib %@ zur Bestätigung ein";
+"security.error.code" = "Der Code wurde nicht akzeptiert.";
+"security.error.codeRequired" = "Discord verlangt für diese Änderung einen Zwei-Faktor-Code.";
+"security.error.rejected" = "Discord hat die Änderung abgelehnt. Prüfe dein Passwort und den neuen Wert.";
+
+/* Updates */
+"updates.menu" = "Nach Updates suchen…";
+"updates.title" = "Softwareaktualisierung";
+"updates.banner" = "PaneCord %@ ist verfügbar";
+"updates.details" = "Neuerungen";
+"updates.later" = "Später";
+"updates.download" = "Laden";
+"updates.upToDate" = "Alles aktuell. Dies ist PaneCord %@.";
+"updates.noReleases" = "Es wurden noch keine Versionen veröffentlicht.";
+"updates.failed" = "Die Suche nach Updates ist fehlgeschlagen. Versuche es später erneut.";
+
+/* Network proxy */
+"settings.tab.advanced" = "Erweitert";
+"proxy.section" = "Netzwerk";
+"proxy.mode" = "Proxy";
+"proxy.mode.system" = "Systemeinstellung";
+"proxy.host" = "Server";
+"proxy.port" = "Port";
+"proxy.username" = "Benutzername (optional)";
+"proxy.password" = "Passwort";
+"proxy.apply" = "Anwenden";
+"proxy.detail.system" = "PaneCord verwendet den in den Systemeinstellungen festgelegten Proxy.";
+"proxy.detail.custom" = "Gilt nach dem erneuten Verbinden für Nachrichten, Medien und Anmeldung. Sprachanrufe nutzen den Proxy nicht. Das Passwort wird im Schlüsselbund gespeichert.";
+"proxy.saveFailed" = "Die Proxy-Einstellungen konnten nicht im Schlüsselbund gespeichert werden.";
+
+/* General settings */
+"settings.tab.general" = "Allgemein";
+"updates.automatic" = "Automatisch nach Updates suchen";
+"updates.checkNow" = "Jetzt suchen";
+"updates.checking" = "Suche läuft…";
+"updates.privacy" = "Fragt höchstens einmal täglich bei GitHub nach der neuesten Version. Es werden keine Angaben über dich oder dein Konto gesendet.";
+
+/* Menu bar */
+"menubar.section" = "Menüleiste";
+"menubar.toggle" = "PaneCord in der Menüleiste anzeigen";
+"menubar.detail" = "Zeigt ungelesene Erwähnungen und deinen Status. PaneCord läuft weiter, wenn das Fenster geschlossen ist.";
+"menubar.mentions" = "Ungelesene Erwähnungen: %lld";
+"menubar.noMentions" = "Keine ungelesenen Erwähnungen";
+"menubar.status" = "Online-Status";
+"menubar.signedOut" = "Nicht angemeldet";
+"menubar.open" = "PaneCord öffnen";
+"menubar.quit" = "PaneCord beenden";
+
+/* Downloads */
+"downloads.title" = "Ladevorgänge";
+"downloads.empty" = "Keine Ladevorgänge";
+"downloads.emptyDetail" = "Gesicherte Anhänge erscheinen hier.";
+"downloads.clear" = "Liste leeren";
+"downloads.cancel" = "Laden abbrechen";
+"downloads.showInFinder" = "Im Finder zeigen";
+"downloads.open" = "Öffnen";
+"downloads.remove" = "Aus der Liste entfernen";
+"downloads.failed" = "Laden fehlgeschlagen";
+"downloads.cancelled" = "Abgebrochen";
+"downloads.done" = "%@ geladen";
+"downloads.failedToast" = "%@ konnte nicht geladen werden";
+"downloads.missing" = "%@ ist nicht mehr vorhanden.";
+"downloads.saveAttachment" = "Anhang sichern";
+"downloads.saveAs" = "Sichern unter…";
+
+/* Storage and diagnostics */
+"storage.section" = "Speicher";
+"storage.media" = "Medien-Cache";
+"storage.messages" = "Nachrichten-Cache";
+"storage.limit" = "Maximale Größe des Medien-Caches";
+"storage.clear" = "Cache leeren";
+"storage.detail" = "Medien werden für die aktuelle Sitzung zwischengespeichert. Beim Leeren bleibst du angemeldet.";
+"storage.clearFailed" = "Der Nachrichten-Cache konnte nicht geleert werden.";
+"diagnostics.section" = "Diagnose";
+"diagnostics.copy" = "Diagnose kopieren";
+"diagnostics.copied" = "Kopiert";
+"diagnostics.detail" = "Version, macOS und Verbindungsstatus für einen Fehlerbericht. Keine Token oder Kontodaten.";

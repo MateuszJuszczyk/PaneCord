@@ -51,6 +51,7 @@ struct LocalizationCatalog {
             "members.audit.change.nsfw",
 
             // Polish words spelled the same as the English ones.
+            "proxy.port",
             "settings.account.statusField",
             "settings.account.statusSection",
             "members.emoji.title",
@@ -106,6 +107,11 @@ struct LocalizationCatalog {
             "voice.connection.region",
             "voice.connection.server",
             "voice.live.badge",
+
+            // German words spelled the same as the English ones.
+            "proxy.mode",
+            "proxy.host",
+            "proxy.port",
 
             // Discord syntax and feature names.
             "search.suggestion.date",

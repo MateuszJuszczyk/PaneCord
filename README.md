@@ -14,13 +14,14 @@ PaneCord pairs a native SwiftUI/AppKit interface for macOS 26+ with a Rust core 
 
 ## Features
 
-- **Authentication & sessions:** QR remote sign-in approved in the official Discord mobile app, email/password sign-in with MFA and SMS verification, macOS Keychain session persistence, and active session management.
+- **Authentication & sessions:** QR remote sign-in approved in the official Discord mobile app, email/password sign-in with MFA and SMS verification, macOS Keychain session persistence, up to five switchable accounts, account security settings, and active session management.
 - **Chat & messaging:** Servers with folder grouping, text and announcement channels (including announcement following and age-restricted gates), paginated history backed by a bounded SQLite cache, replies, editing, deleting, bulk delete, message forwarding, pinned messages, reactions and reaction user lists, polls, slash commands with interactive components and modal forms, inline Discord markdown (code blocks, spoilers, live timestamps), file attachment staging and uploads, voice message playback, custom/Unicode emoji and sticker pickers, GIF search and favorite GIFs, `@` member and `#` channel autocomplete, typing indicators, and text-to-speech.
 - **Forums & threads:** Active and archived thread lists, thread creation and administration, and forum channels with tag filtering and tag management.
 - **Direct messages, friends & profiles:** Direct messages, group DM creation and recipient management, friends list and relationship actions, message requests, and user profile cards with mutuals, profile frames/effects, connected accounts, and rich activity/presence.
 - **Voice, video & screen share:** Voice channels, DM calls, and Stage channels with native Opus audio, DAVE end-to-end voice encryption, camera video capture and playback, screen sharing with system audio, push-to-talk, audio device selection and microphone test, per-user audio controls, soundboard, and voice channel statuses.
 - **Navigation, search & notifications:** Quick Switcher, message search with jump-to-context, toolbar mention inbox, unread indicators, customizable keyboard shortcuts, `panecord://` and `discord://` deep links, native macOS notifications, and dock badge controls.
 - **Moderation & server administration:** Member list, roles and role members, bans, AutoMod rules, audit log, member pruning, invites, webhooks, custom emoji/sticker/soundboard management, scheduled events, server settings, widgets, templates, welcome screen, membership screening, onboarding, join requests, and server discovery.
+- **Desktop integration:** A downloads window, pasting images into the composer, an optional menu bar item, HTTP/SOCKS proxy support, cache controls, and update notifications from GitHub releases.
 - **Appearance & localization:** System, Light, and Dark modes; macOS Liquid Glass or opaque window backgrounds; monochrome or custom accent colors; Compact, Cozy, and Roomy message density; community themes gallery; and in-app localization in English (`en`), Polish (`pl`), and German (`de`).
 
 ## Requirements

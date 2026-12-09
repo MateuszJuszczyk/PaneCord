@@ -130,7 +130,11 @@ struct MenuPresenter: ViewModifier {
         }
     }
 
-    @ViewBuilder private func sheet(_ request: MenuRequest) -> some View {
+    private func sheet(_ request: MenuRequest) -> some View {
+        sheetContent(request).captchaSheet()
+    }
+
+    @ViewBuilder private func sheetContent(_ request: MenuRequest) -> some View {
         switch request {
         case .profile(let user, let member):
             VStack(spacing: 0) {

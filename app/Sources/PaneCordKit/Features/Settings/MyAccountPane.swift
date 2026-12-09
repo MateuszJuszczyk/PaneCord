@@ -173,6 +173,7 @@ struct MyAccountPane: View {
                     .disabled(!canSaveProfile)
                 }
             }
+            AccountSecuritySection()
             Section(LocalizedString.string("settings.account.statusSection")) {
                 Picker(LocalizedString.string("settings.account.statusField"), selection: $status) {
                     ForEach(AccountStatus.allCases) { Text($0.title).tag($0) }

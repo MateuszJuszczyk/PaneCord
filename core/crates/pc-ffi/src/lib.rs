@@ -14,6 +14,9 @@ fn rt() -> &'static tokio::runtime::Runtime {
 uniffi::setup_scaffolding!();
 
 mod account_profile;
+mod account_security;
+mod captcha;
+pub use captcha::CaptchaSolution;
 mod attachment_upload;
 pub use attachment_upload::{AttachmentTransfer, AttachmentUploadObserver, UploadBodyProgress};
 mod connections;
@@ -520,6 +523,7 @@ pub enum CoreError {
         sitekey: String,
         rqdata: Option<String>,
         rqtoken: Option<String>,
+        session_id: Option<String>,
     },
     #[error("auth invalid")]
     AuthInvalid,
@@ -2380,6 +2384,7 @@ impl PaneClient {
         &self,
         user_id: u64,
         action: RelationshipAction,
+        captcha: Option<CaptchaSolution>,
     ) -> Result<(), CoreError> {
         let snapshot = self.account.snapshot();
         let own_id = snapshot
@@ -2402,8 +2407,12 @@ impl PaneClient {
         let changes = self.hub.clone();
         rt().spawn(async move {
             let result = match action {
-                RelationshipAction::Add => rest.send_friend_request(own_id, user_id).await,
-                RelationshipAction::Accept => rest.accept_friend_request(own_id, user_id).await,
+                RelationshipAction::Add => {
+                    captcha::scoped(captcha, rest.send_friend_request(own_id, user_id)).await
+                }
+                RelationshipAction::Accept => {
+                    captcha::scoped(captcha, rest.accept_friend_request(own_id, user_id)).await
+                }
                 RelationshipAction::Remove => rest.remove_relationship(own_id, user_id).await,
                 RelationshipAction::Block => rest.block_user(own_id, user_id).await,
                 RelationshipAction::Ignore => rest.ignore_user(own_id, user_id).await,
@@ -2446,7 +2455,11 @@ impl PaneClient {
         Ok(stored)
     }
     /// Open a single DM without sending a message.
-    pub async fn open_dm(&self, user_id: u64) -> Result<AccountChannel, CoreError> {
+    pub async fn open_dm(
+        &self,
+        user_id: u64,
+        captcha: Option<CaptchaSolution>,
+    ) -> Result<AccountChannel, CoreError> {
         let (epoch, own_id) = {
             let _barrier = self.projection_barrier.lock().unwrap();
             let own_id = self
@@ -2463,7 +2476,7 @@ impl PaneClient {
         let changes = self.hub.clone();
         let channel = rt()
             .spawn(async move {
-                rest.open_dm(own_id, user_id)
+                captcha::scoped(captcha, rest.open_dm(own_id, user_id))
                     .await
                     .map_err(|e| rest_error(e, &changes))
             })
@@ -2937,13 +2950,16 @@ impl PaneClient {
         .map_err(|_| CoreError::Cancelled)?
     }
     /// Join a guild through an invite. Gateway GUILD_CREATE remains authoritative.
-    pub async fn join_invite(&self, code: String) -> Result<JoinedGuild, CoreError> {
+    pub async fn join_invite(
+        &self,
+        code: String,
+        captcha: Option<CaptchaSolution>,
+    ) -> Result<JoinedGuild, CoreError> {
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
         let hub = self.hub.clone();
         rt().spawn(async move {
-            let guild = rest
-                .join_invite(&code)
+            let guild = captcha::scoped(captcha, rest.join_invite(&code))
                 .await
                 .map_err(|error| rest_error(error, &changes))?;
             hub.push(pc_store::Change::GuildListInvalidated);
@@ -5608,6 +5624,15 @@ impl PaneClient {
     pub fn version(&self) -> String {
         env!("CARGO_PKG_VERSION").to_owned()
     }
+    /// Deletes the cached history on disk. The running session is unaffected.
+    pub fn clear_message_cache(&self) -> Result<(), CoreError> {
+        let Some(cache) = &self.cache else {
+            return Ok(());
+        };
+        cache.clear_content().map_err(|_| CoreError::InvalidState {
+            message: "Message cache could not be cleared".into(),
+        })
+    }
     /// True when this client restored account/navigation data from the cache.
     /// Also false once `start` discarded a cache that belonged to another account, and when
     /// the cached account projection has no current user.
@@ -5665,13 +5690,19 @@ impl PaneClient {
         &self,
         login: String,
         password: String,
+        captcha: Option<CaptchaSolution>,
     ) -> Result<LoginOutcome, LoginFailure> {
         let client = pc_auth::login::LoginClient::new(self.http.clone());
-        rt().spawn(async move { client.login(&login, &password).await })
-            .await
-            .map_err(|_| LoginFailure::Cancelled)?
-            .map(LoginOutcome::from)
-            .map_err(LoginFailure::from)
+        let answer = captcha.map(pc_auth::login::CaptchaAnswer::from);
+        rt().spawn(async move {
+            client
+                .login_with_captcha(&login, &password, answer.as_ref())
+                .await
+        })
+        .await
+        .map_err(|_| LoginFailure::Cancelled)?
+        .map(LoginOutcome::from)
+        .map_err(LoginFailure::from)
     }
     /// One second-factor code for the ticket the password step returned.
     pub async fn submit_mfa(
@@ -5789,7 +5820,12 @@ pub enum LoginFailure {
     #[error("account step required")]
     RequiredAction,
     #[error("verification required")]
-    CaptchaRequired,
+    CaptchaRequired {
+        sitekey: String,
+        rqdata: Option<String>,
+        rqtoken: Option<String>,
+        session_id: Option<String>,
+    },
     #[error("sign-in restricted")]
     Restricted,
     #[error("request blocked")]
@@ -5816,7 +5852,12 @@ impl From<pc_auth::login::LoginError> for LoginFailure {
             E::TicketExpired => Self::TicketExpired,
             E::UnsupportedMfa => Self::UnsupportedMfa,
             E::RequiredAction => Self::RequiredAction,
-            E::CaptchaRequired => Self::CaptchaRequired,
+            E::CaptchaRequired(challenge) => Self::CaptchaRequired {
+                sitekey: challenge.sitekey,
+                rqdata: challenge.rqdata,
+                rqtoken: challenge.rqtoken,
+                session_id: challenge.session_id,
+            },
             E::Restricted => Self::Restricted,
             E::Blocked => Self::Blocked,
             E::RateLimited(seconds) => Self::RateLimited { seconds },
@@ -6017,10 +6058,12 @@ fn rest_error(error: pc_http::Error, changes: &pc_store::ChangeHub) -> CoreError
             sitekey,
             rqdata,
             rqtoken,
+            session_id,
         } => CoreError::CaptchaRequired {
             sitekey,
             rqdata,
             rqtoken,
+            session_id,
         },
         pc_http::Error::RateLimited {
             retry_after_ms,
@@ -9244,7 +9287,7 @@ mod tests {
                 )
                 .unwrap();
             let caller = client.clone();
-            let request = tokio::spawn(async move { caller.open_dm(2).await });
+            let request = tokio::spawn(async move { caller.open_dm(2, None).await });
             tokio::time::timeout(std::time::Duration::from_secs(2), http.entered.notified())
                 .await
                 .unwrap();
@@ -9280,7 +9323,7 @@ mod tests {
         let caller = client.clone();
         let request = tokio::spawn(async move {
             caller
-                .relationship_action(2, RelationshipAction::Accept)
+                .relationship_action(2, RelationshipAction::Accept, None)
                 .await
         });
         http.entered.notified().await;
@@ -9301,7 +9344,7 @@ mod tests {
             .unwrap();
         assert!(matches!(
             client
-                .relationship_action(2, RelationshipAction::Accept)
+                .relationship_action(2, RelationshipAction::Accept, None)
                 .await,
             Err(CoreError::InvalidState { .. })
         ));
@@ -9705,7 +9748,7 @@ mod tests {
                 .account
                 .apply_ready(serde_json::json!({"user":{"id":"1","username":"me"}}))
                 .unwrap();
-            let error = match client.open_dm(2).await {
+            let error = match client.open_dm(2, None).await {
                 Err(error) => error,
                 Ok(_) => panic!("a documented restriction must not open a conversation"),
             };
@@ -10800,7 +10843,7 @@ mod tests {
             (200, br#"{"token":"fixture-token"}"#.to_vec()),
         ]);
         let outcome = client
-            .login("a@example.com".into(), "hunter2".into())
+            .login("a@example.com".into(), "hunter2".into(), None)
             .await
             .unwrap();
         let LoginOutcome::Mfa { prompt } = outcome else {
@@ -10841,7 +10884,7 @@ mod tests {
         )]);
         assert_eq!(
             client
-                .login("a@example.com".into(), "hunter2".into())
+                .login("a@example.com".into(), "hunter2".into(), None)
                 .await
                 .unwrap_err(),
             LoginFailure::InvalidLogin
@@ -10852,15 +10895,20 @@ mod tests {
         )]);
         assert_eq!(
             client
-                .login("a@example.com".into(), "hunter2".into())
+                .login("a@example.com".into(), "hunter2".into(), None)
                 .await
                 .unwrap_err(),
-            LoginFailure::CaptchaRequired
+            LoginFailure::CaptchaRequired {
+                sitekey: "fixture-sitekey".into(),
+                rqdata: None,
+                rqtoken: None,
+                session_id: None,
+            }
         );
         let (client, _) = sign_in(vec![]);
         assert_eq!(
             client
-                .login("a@example.com".into(), "hunter2".into())
+                .login("a@example.com".into(), "hunter2".into(), None)
                 .await
                 .unwrap_err(),
             LoginFailure::Network

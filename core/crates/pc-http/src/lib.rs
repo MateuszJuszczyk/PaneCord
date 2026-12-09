@@ -1,5 +1,7 @@
 //! Authenticated Discord REST client over an injected transport.
 pub mod account_profile;
+pub mod account_security;
+pub mod captcha;
 pub mod connections;
 pub mod emoji_frecency;
 pub mod forum_posts;
@@ -142,6 +144,7 @@ pub enum Error {
         sitekey: String,
         rqdata: Option<String>,
         rqtoken: Option<String>,
+        session_id: Option<String>,
     },
     #[error("the invite does not point to a guild")]
     NotAGuildInvite,
@@ -7057,6 +7060,7 @@ impl HttpClient {
                     name: "X-Context-Properties".into(),
                     value: context.header(),
                 }))
+                .chain(captcha::headers())
                 .collect(),
             };
             let req = HttpRequest {
@@ -7116,6 +7120,10 @@ impl HttpClient {
                 if let Some(sitekey) = v.get("captcha_sitekey").and_then(serde_json::Value::as_str)
                 {
                     return Err(Error::CaptchaRequired {
+                        session_id: v
+                            .get("captcha_session_id")
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::to_owned),
                         sitekey: sitekey.to_owned(),
                         rqdata: v
                             .get("captcha_rqdata")
@@ -11465,7 +11473,7 @@ mod protection_tests {
         )]);
         assert!(matches!(
             captcha_client.join_invite("abc").await,
-            Err(Error::CaptchaRequired { sitekey, rqdata, rqtoken })
+            Err(Error::CaptchaRequired { sitekey, rqdata, rqtoken, session_id: None })
                 if sitekey == "site" && rqdata.as_deref() == Some("rq") && rqtoken.as_deref() == Some("token")
         ));
     }
