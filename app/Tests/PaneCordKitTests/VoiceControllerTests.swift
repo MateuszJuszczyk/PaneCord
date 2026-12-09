@@ -116,13 +116,15 @@ private actor VoicePermissionGate {
     }
 
     @Test func inputLevelUsesGainAndClearsBetweenSamples() {
-        let meter = MicrophoneTestMeter()
-        let samples = [Int16(16_384), -16_384]
-        meter.accept(samples)
-        let original = meter.read(gain: 1)
-        #expect(original > 0)
-        #expect(meter.read(gain: 1) == 0)
-        meter.accept(samples)
-        #expect(meter.read(gain: 0.25) < original)
+        let conditioner = VoiceInputConditioner()
+        let samples = [Int16](repeating: 8_192, count: 1_920)
+        _ = conditioner.process(samples)
+        let original = conditioner.readMeter().level
+        #expect(original > -15 && original < -10)
+        #expect(conditioner.readMeter().level == VoiceActivityDetector.floorDecibels)
+        conditioner.configure(gain: 0.25, activity: .passThrough)
+        _ = conditioner.process(samples)
+        #expect(conditioner.readMeter().level < original - 10)
+        #expect(VoiceInputConditioner.gauge(original) > 0.7)
     }
 }

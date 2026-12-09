@@ -41,27 +41,31 @@ struct VoiceVideoPane: View {
             Section(LocalizedString.string("settings.voice.volumeSection")) {
                 LabeledContent(LocalizedString.string("settings.voice.inputVolume")) {
                     HStack(spacing: 8) {
-                        Slider(value: $settings.inputVolume, in: 0...1)
+                        Slider(value: $settings.inputVolume, in: 0...VoiceDeviceSettings.maximumLevel)
                         Text(settings.inputVolume, format: .percent.precision(.fractionLength(0)))
                             .monospacedDigit().frame(width: 44, alignment: .trailing)
                     }
                 }
                 LabeledContent(LocalizedString.string("settings.voice.outputVolume")) {
                     HStack(spacing: 8) {
-                        Slider(value: $settings.outputVolume, in: 0...1)
+                        Slider(value: $settings.outputVolume, in: 0...VoiceDeviceSettings.maximumLevel)
                         Text(settings.outputVolume, format: .percent.precision(.fractionLength(0)))
                             .monospacedDigit().frame(width: 44, alignment: .trailing)
                     }
                 }
             }
+            VoiceProcessingSection(settings: $settings)
             MicrophoneTestSection(test: microphoneTest, inCall: model.voice.isActive, start: startMicrophoneTest)
             Section(LocalizedString.string("settings.voice.inputModeSection")) {
                 Picker(LocalizedString.string("settings.voice.mode"), selection: $settings.inputMode) {
                     ForEach(VoiceInputMode.allCases) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
-                TextField(LocalizedString.string("settings.voice.pushToTalkKey"), text: $settings.pushToTalkKey)
-                    .disabled(settings.inputMode != .pushToTalk)
+                if settings.inputMode == .voiceActivity {
+                    VoiceActivitySensitivityRows(settings: $settings, test: microphoneTest)
+                } else {
+                    PushToTalkSettingsRows(settings: $settings)
+                }
             }
             Section(LocalizedString.string("settings.voice.idleSection")) {
                 Picker(LocalizedString.string("settings.voice.idleTimeout"),
@@ -92,6 +96,7 @@ struct VoiceVideoPane: View {
         .onChange(of: settings) { settings.save() }
         .onChange(of: settings.inputUID) { microphoneTest.stop() }
         .onChange(of: settings.inputVolume) { microphoneTest.gain = settings.inputVolume }
+        .onChange(of: settings.voiceActivity) { microphoneTest.activity = settings.voiceActivity }
         .onChange(of: model.voice.isActive) { _, inCall in
             if inCall { microphoneTest.stop() }
         }
@@ -115,6 +120,7 @@ struct VoiceVideoPane: View {
         guard let window = NSApp.keyWindow else { return }
         microphoneTestWindowNumber = window.windowNumber
         microphoneTest.gain = settings.inputVolume
+        microphoneTest.activity = settings.voiceActivity
         microphoneTest.start(inputUID: settings.inputUID) { [weak window, voice = model.voice] in
             window?.isVisible == true && !voice.isActive
         }
@@ -185,5 +191,88 @@ private struct MicrophoneTestSection: View {
         case .unavailable: return LocalizedString.string("settings.voice.micTest.unavailable")
         default: return nil
         }
+    }
+}
+
+/// Apple voice processing. The unit cancels echo and suppresses noise together, so the note says
+/// that either switch turns both on.
+private struct VoiceProcessingSection: View {
+    @Binding var settings: VoiceDeviceSettings
+
+    var body: some View {
+        Section(LocalizedString.string("settings.voice.processingSection")) {
+            Picker(LocalizedString.string("settings.voice.noiseSuppression"), selection: $settings.noiseSuppression) {
+                Text(LocalizedString.string("settings.voice.noiseSuppression.off")).tag(VoiceNoiseSuppression.off)
+                Text(LocalizedString.string("settings.voice.noiseSuppression.standard")).tag(VoiceNoiseSuppression.standard)
+            }
+            Toggle(LocalizedString.string("settings.voice.echoCancellation"), isOn: $settings.echoCancellation)
+            Toggle(LocalizedString.string("settings.voice.automaticGainControl"), isOn: $settings.automaticGainControl)
+            Text(LocalizedString.string("settings.voice.processingNote"))
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// Voice-activity sensitivity: automatic, or a manual threshold over a live level meter. The
+/// meter runs while the microphone test does, through the same gate a call uses.
+private struct VoiceActivitySensitivityRows: View {
+    @Binding var settings: VoiceDeviceSettings
+    let test: VoiceMicrophoneTest
+
+    var body: some View {
+        Toggle(LocalizedString.string("settings.voice.sensitivity.automatic"), isOn: $settings.voiceActivityAutomatic)
+        LabeledContent(LocalizedString.string("settings.voice.sensitivity")) {
+            HStack(spacing: 8) {
+                Slider(value: $settings.voiceActivityThreshold, in: VoiceActivityDetector.floorDecibels...0)
+                    .disabled(settings.voiceActivityAutomatic)
+                Text(LocalizedString.string("settings.voice.sensitivity.decibels", Int(threshold.rounded())))
+                    .monospacedDigit().frame(width: 56, alignment: .trailing)
+            }
+        }
+        VoiceActivityMeter(level: test.state == .running ? test.decibels : nil,
+                           threshold: threshold,
+                           transmitting: test.transmitting)
+        Text(LocalizedString.string(test.state == .running
+                                    ? "settings.voice.sensitivity.live"
+                                    : "settings.voice.sensitivity.startTest"))
+            .font(.caption).foregroundStyle(.secondary)
+    }
+
+    private var threshold: Double {
+        settings.voiceActivityAutomatic && test.state == .running ? test.automaticThreshold : settings.voiceActivityThreshold
+    }
+}
+
+/// A horizontal level bar over -100...0 dBFS with a marker at the threshold. Green while the
+/// input would be transmitted.
+struct VoiceActivityMeter: View {
+    /// Nil while nothing is measured.
+    let level: Double?
+    let threshold: Double
+    let transmitting: Bool
+
+    var body: some View {
+        GeometryReader { proxy in
+            let width = proxy.size.width
+            ZStack(alignment: .leading) {
+                Capsule().fill(.quaternary)
+                Capsule()
+                    .fill(transmitting ? Color.green : Color.secondary)
+                    .frame(width: width * Self.fraction(level ?? VoiceActivityDetector.floorDecibels))
+                Rectangle()
+                    .fill(Color.primary)
+                    .frame(width: 2)
+                    .offset(x: width * Self.fraction(threshold) - 1)
+            }
+        }
+        .frame(height: 8)
+        .animation(.linear(duration: 0.1), value: level)
+        .accessibilityElement()
+        .accessibilityLabel(LocalizedString.string("settings.voice.sensitivity.meter"))
+        .accessibilityValue(level.map { LocalizedString.string("settings.voice.sensitivity.decibels", Int($0.rounded())) } ?? "")
+    }
+
+    static func fraction(_ decibels: Double) -> Double {
+        min(1, max(0, (decibels - VoiceActivityDetector.floorDecibels) / -VoiceActivityDetector.floorDecibels))
     }
 }

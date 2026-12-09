@@ -1010,7 +1010,7 @@ private struct VoiceParticipantRow: View {
                     set: { volume in
                         settings.setVolume(volume, for: participant.user)
                         settings.save()
-                    }), in: 0...1)
+                    }), in: 0...VoiceUserAudioSettings.maximumVolume)
                 .accessibilityLabel(LocalizedString.string("voice.panel.volumeFor", name))
                 Text(settings.volume(for: participant.user), format: .percent.precision(.fractionLength(0)))
                     .monospacedDigit().frame(width: 40, alignment: .trailing)

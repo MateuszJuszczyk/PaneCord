@@ -340,8 +340,10 @@ extension VideoDecoder: VideoFrameDecoding {}
     private var voiceGeneration: UInt64?
     @ObservationIgnored private var deviceHotPlug: (any VoiceDeviceObserving)?
     @ObservationIgnored private var inputMode: VoiceInputMode = .voiceActivity
-    @ObservationIgnored private var monitoredKey: String?
+    @ObservationIgnored private var monitoredShortcut: PushToTalkShortcut??
     @ObservationIgnored private var pushToTalkHeld = false
+    @ObservationIgnored private var pushToTalkReleaseDelay = 0.0
+    @ObservationIgnored private var pushToTalkRelease: Task<Void, Never>?
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var captureTask: Task<Void, Never>?
     @ObservationIgnored private var captureContinuation: AsyncStream<[Int16]>.Continuation?
@@ -638,23 +640,37 @@ extension VideoDecoder: VideoFrameDecoding {}
         inputMode = settings.inputMode
         guard settings.inputMode == .pushToTalk else {
             keyMonitor.stop()
-            monitoredKey = nil
+            monitoredShortcut = nil
             pushToTalkHeld = false
+            pushToTalkRelease?.cancel(); pushToTalkRelease = nil
             audio.setCaptureGate(PushToTalkGate(mode: .voiceActivity))
             return
         }
-        if monitoredKey != settings.pushToTalkKey {
-            monitoredKey = settings.pushToTalkKey
+        pushToTalkReleaseDelay = settings.pushToTalkReleaseDelay
+        if monitoredShortcut != .some(settings.pushToTalkShortcut) {
+            monitoredShortcut = .some(settings.pushToTalkShortcut)
             pushToTalkHeld = false
-            let note = keyMonitor.start(key: settings.pushToTalkKey) { [weak self] held in
+            let note = keyMonitor.start(shortcut: settings.pushToTalkShortcut) { [weak self] held in
                 self?.setPushToTalkHeld(held)
             }
             if let note { error = note }
         }
         audio.setCaptureGate(PushToTalkGate(mode: .pushToTalk, held: pushToTalkHeld))
     }
-    /// Forwards a key state change to the engine. Ignored once the mode or the call has changed.
+    /// Forwards a key state change to the engine. A release closes the gate after the release
+    /// delay, so the end of a word is not cut. Ignored once the mode or the call has changed.
     private func setPushToTalkHeld(_ held: Bool) {
+        guard inputMode == .pushToTalk, audio != nil else { return }
+        pushToTalkRelease?.cancel(); pushToTalkRelease = nil
+        guard !held, pushToTalkReleaseDelay > 0 else { applyPushToTalk(held); return }
+        let delay = pushToTalkReleaseDelay
+        pushToTalkRelease = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled else { return }
+            self?.applyPushToTalk(false)
+        }
+    }
+    private func applyPushToTalk(_ held: Bool) {
         guard inputMode == .pushToTalk, let audio else { return }
         pushToTalkHeld = held
         audio.setCaptureGate(PushToTalkGate(mode: .pushToTalk, held: held))
@@ -662,7 +678,8 @@ extension VideoDecoder: VideoFrameDecoding {}
     /// Ends key monitoring and closes the gate so a held key cannot leak into the next call.
     private func stopInputMonitoring() {
         keyMonitor.stop()
-        monitoredKey = nil
+        monitoredShortcut = nil
+        pushToTalkRelease?.cancel(); pushToTalkRelease = nil
         pushToTalkHeld = false
         audio?.setCaptureGate(.closed)
         deviceHotPlug?.stop(); deviceHotPlug = nil

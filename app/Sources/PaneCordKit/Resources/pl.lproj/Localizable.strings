@@ -2211,3 +2211,33 @@
 "menu.confirm.removeFriendDetail" = "Później możesz wysłać nowe zaproszenie.";
 "menu.confirm.block" = "Zablokować %@?";
 "menu.confirm.blockDetail" = "Ta osoba nie będzie mogła do Ciebie pisać.";
+
+/* Voice and video: processing, quality, connection info, push to talk */
+"settings.voice.processingSection" = "Przetwarzanie głosu";
+"settings.voice.noiseSuppression" = "Tłumienie szumów";
+"settings.voice.noiseSuppression.off" = "Wyłączone";
+"settings.voice.noiseSuppression.standard" = "Standardowe";
+"settings.voice.echoCancellation" = "Usuwanie echa";
+"settings.voice.automaticGainControl" = "Automatyczna regulacja wzmocnienia";
+"settings.voice.processingNote" = "Korzysta z przetwarzania głosu Apple. macOS usuwa echo i tłumi szumy jednocześnie, więc włączenie którejkolwiek opcji włącza obie. Zmiany działają od razu, także w trakcie rozmowy.";
+"settings.voice.sensitivity" = "Czułość wejścia";
+"settings.voice.sensitivity.automatic" = "Automatycznie ustalaj czułość wejścia";
+"settings.voice.sensitivity.decibels" = "%d dB";
+"settings.voice.sensitivity.meter" = "Poziom wejścia";
+"settings.voice.sensitivity.live" = "Zielony oznacza, że twój głos zostałby wysłany.";
+"settings.voice.sensitivity.startTest" = "Uruchom test mikrofonu, aby zobaczyć poziom względem progu.";
+"voice.switch.title" = "Przełączyć rozmowę?";
+"voice.switch.message" = "Opuścisz %@ i dołączysz do %@.";
+"voice.switch.confirm" = "Przełącz";
+"settings.voice.ptt.recording" = "Naciśnij klawisz, kombinację lub przycisk myszy…";
+"settings.voice.ptt.none" = "Nie ustawiono";
+"settings.voice.ptt.record" = "Nagraj skrót";
+"settings.voice.ptt.releaseDelay" = "Opóźnienie zwolnienia";
+"settings.voice.ptt.milliseconds" = "%d ms";
+"settings.voice.ptt.hint" = "Działają same modyfikatory, klawisz z modyfikatorami albo przyciski myszy 3–5. Naciśnij Escape, aby przerwać nagrywanie.";
+"settings.voice.ptt.accessibility" = "Aby push-to-talk działało, gdy na wierzchu jest inna aplikacja, PaneCord potrzebuje dostępu w Ustawieniach systemowych › Prywatność i ochrona › Dostępność. Bez niego skrót działa tylko, gdy PaneCord jest aktywny.";
+"settings.voice.ptt.allowAccessibility" = "Zezwól na dostęp…";
+"settings.voice.ptt.missing" = "Nie ustawiono skrótu push-to-talk. Nagraj go w Ustawieniach › Głos i wideo. Mikrofon pozostaje wyciszony.";
+"settings.voice.ptt.inAppOnly" = "Push-to-talk reaguje tylko, gdy PaneCord jest na wierzchu. Zezwól na dostęp w Dostępności, aby działało wszędzie.";
+"settings.voice.ptt.mouseButton" = "Mysz %d";
+"settings.voice.ptt.keyCode" = "Klawisz %d";

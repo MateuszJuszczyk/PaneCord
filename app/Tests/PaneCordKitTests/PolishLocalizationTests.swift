@@ -32,6 +32,8 @@ struct LocalizationCatalog {
             "members.soundboard.volumeValue",
             "chat.reaction.label",
             "members.list.bulkDurationMinutes",
+            "settings.voice.sensitivity.decibels",
+            "settings.voice.ptt.milliseconds",
 
             // Discord syntax and feature names.
             "search.suggestion.date",
@@ -83,6 +85,9 @@ struct LocalizationCatalog {
             "members.welcome.counter",
             "members.soundboard.volumeValue",
             "chat.reaction.label",
+            "settings.voice.sensitivity.decibels",
+            "settings.voice.ptt.milliseconds",
+            "settings.voice.noiseSuppression.standard",
 
             // Discord syntax and feature names.
             "search.suggestion.date",

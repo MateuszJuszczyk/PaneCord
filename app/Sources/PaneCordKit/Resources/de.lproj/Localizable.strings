@@ -2214,3 +2214,33 @@
 "menu.confirm.removeFriendDetail" = "Du kannst später eine neue Anfrage senden.";
 "menu.confirm.block" = "%@ blockieren?";
 "menu.confirm.blockDetail" = "Diese Person kann dir dann nicht mehr schreiben.";
+
+/* Voice and video: processing, quality, connection info, push to talk */
+"settings.voice.processingSection" = "Sprachverarbeitung";
+"settings.voice.noiseSuppression" = "Rauschunterdrückung";
+"settings.voice.noiseSuppression.off" = "Aus";
+"settings.voice.noiseSuppression.standard" = "Standard";
+"settings.voice.echoCancellation" = "Echounterdrückung";
+"settings.voice.automaticGainControl" = "Automatische Pegelanpassung";
+"settings.voice.processingNote" = "Verwendet die Sprachverarbeitung von Apple. macOS unterdrückt Echo und Rauschen gemeinsam, daher schaltet jede dieser Optionen beides ein. Änderungen gelten sofort, auch im Gespräch.";
+"settings.voice.sensitivity" = "Eingangsempfindlichkeit";
+"settings.voice.sensitivity.automatic" = "Eingangsempfindlichkeit automatisch bestimmen";
+"settings.voice.sensitivity.decibels" = "%d dB";
+"settings.voice.sensitivity.meter" = "Eingangspegel";
+"settings.voice.sensitivity.live" = "Grün bedeutet, dass deine Stimme übertragen würde.";
+"settings.voice.sensitivity.startTest" = "Starte den Mikrofontest, um deinen Pegel im Vergleich zur Schwelle zu sehen.";
+"voice.switch.title" = "Gespräch wechseln?";
+"voice.switch.message" = "Du verlässt %@ und trittst %@ bei.";
+"voice.switch.confirm" = "Wechseln";
+"settings.voice.ptt.recording" = "Drücke eine Taste, Kombination oder Maustaste …";
+"settings.voice.ptt.none" = "Nicht festgelegt";
+"settings.voice.ptt.record" = "Kurzbefehl aufnehmen";
+"settings.voice.ptt.releaseDelay" = "Loslassverzögerung";
+"settings.voice.ptt.milliseconds" = "%d ms";
+"settings.voice.ptt.hint" = "Modifikatortasten allein, eine Taste mit Modifikatoren oder die Maustasten 3 bis 5 funktionieren. Drücke Escape, um die Aufnahme abzubrechen.";
+"settings.voice.ptt.accessibility" = "Damit Push-to-Talk auch funktioniert, wenn eine andere App im Vordergrund ist, braucht PaneCord Zugriff unter Systemeinstellungen › Datenschutz & Sicherheit › Bedienungshilfen. Ohne ihn funktioniert der Kurzbefehl nur, solange PaneCord aktiv ist.";
+"settings.voice.ptt.allowAccessibility" = "Zugriff erlauben …";
+"settings.voice.ptt.missing" = "Kein Push-to-Talk-Kurzbefehl festgelegt. Nimm einen unter Einstellungen › Sprache & Video auf. Das Mikrofon bleibt stumm.";
+"settings.voice.ptt.inAppOnly" = "Push-to-Talk reagiert nur, solange PaneCord im Vordergrund ist. Erlaube den Zugriff unter Bedienungshilfen, um es überall zu nutzen.";
+"settings.voice.ptt.mouseButton" = "Maus %d";
+"settings.voice.ptt.keyCode" = "Taste %d";
