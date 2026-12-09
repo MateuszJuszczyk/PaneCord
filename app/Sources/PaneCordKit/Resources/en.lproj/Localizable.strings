@@ -2283,3 +2283,18 @@
 "chat.embed.audio.seek" = "Audio Position";
 "chat.embed.audio.failed" = "Playback failed";
 "chat.embed.audio.unavailable" = "Audio is unavailable";
+
+/* emoji and sticker details */
+"chat.row.emojiDetails" = "Emoji Details";
+"chat.reaction.emojiDetails" = "Emoji Details";
+"emoji.details.animated" = "Animated emoji";
+"emoji.details.static" = "Emoji";
+"emoji.details.unavailable" = "Currently unavailable";
+"emoji.details.copyMarkup" = "Copy Emoji Code";
+"emoji.details.copyID" = "Copy ID";
+"emoji.details.copyLink" = "Copy Image Link";
+"sticker.details.format.png" = "PNG sticker";
+"sticker.details.format.apng" = "Animated sticker (APNG)";
+"sticker.details.format.lottie" = "Animated sticker (Lottie)";
+"sticker.details.format.gif" = "Animated sticker (GIF)";
+"sticker.details.format.unknown" = "Sticker";

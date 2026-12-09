@@ -337,6 +337,7 @@ private struct MessageRow: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var mentionedUser: MentionProfileTarget?
     @State private var hovering = false
+    @State private var inlineEmoji: CustomEmoji?
 
     private var metrics: DensityMetrics { DensityMetrics(context.density) }
     private var nameColor: Color {
@@ -443,6 +444,14 @@ private struct MessageRow: View {
                             NSPasteboard.general.setString(url.absoluteString, forType: .string)
                         }
                     }
+                    let emojiInMessage = MessageEmojiList.emoji(in: message)
+                    if !emojiInMessage.isEmpty {
+                        Menu(LocalizedString.string("chat.row.emojiDetails"), systemImage: "info.circle") {
+                            ForEach(emojiInMessage, id: \.id) { emoji in
+                                Button(":\(emoji.name):") { inlineEmoji = emoji }
+                            }
+                        }
+                    }
                     Menu(LocalizedString.string("chat.row.react")) {
                         ForEach(["👍", "❤️", "😂", "🎉", "😮"], id: \.self) { emoji in
                             Button(emoji) { actions?.react?(message, Reaction(emoji: emoji, count: 0, me: false)) }
@@ -509,6 +518,7 @@ private struct MessageRow: View {
                     }
                 }
             }
+            .popover(item: $inlineEmoji) { EmojiDetailsCard(emoji: $0, animates: context.display.animatesEmoji) }
             .accessibilityElement(children: .contain)
             .accessibilityLabel(announcement)
             .accessibilityAddTraits(.isButton)
@@ -749,6 +759,23 @@ private struct MessageBody: View {
 }
 
 /// Emoji-only message: 48 pt custom emoji (animated ones play) and large Unicode emoji.
+/// One big custom emoji; clicking it opens its details.
+private struct JumboCustomEmoji: View {
+    var emoji: CustomEmoji
+    var animates: Bool
+    @State private var showing = false
+    var body: some View {
+        RemoteImage(request: emoji.url.map { MediaRequest(url: $0, maxPixel: 96, animated: emoji.animated && animates) }, fill: false, placeholder: .clear)
+            .frame(width: 48, height: 48)
+            .help(":\(emoji.name):")
+            .accessibilityLabel(emoji.name)
+            .accessibilityAddTraits(.isButton)
+            .contentShape(Rectangle())
+            .onTapGesture { showing = true }
+            .popover(isPresented: $showing) { EmojiDetailsCard(emoji: emoji, animates: animates) }
+    }
+}
+
 private struct JumboEmoji: View {
     var items: [MessageContentRenderer.JumboItem]
     var animatesEmoji: Bool = true
@@ -757,10 +784,7 @@ private struct JumboEmoji: View {
             ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                 switch item {
                 case .custom(let emoji):
-                    RemoteImage(request: emoji.url.map { MediaRequest(url: $0, maxPixel: 96, animated: emoji.animated && animatesEmoji) }, fill: false, placeholder: .clear)
-                        .frame(width: 48, height: 48)
-                        .help(":\(emoji.name):")
-                        .accessibilityLabel(emoji.name)
+                    JumboCustomEmoji(emoji: emoji, animates: animatesEmoji)
                 case .unicode(let text):
                     Text(text).font(.system(size: 40)).frame(height: 48)
                 }

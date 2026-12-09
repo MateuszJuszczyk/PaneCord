@@ -187,6 +187,7 @@ struct FileCard: View {
 struct StickersView: View {
     var stickers: [Sticker]
     var animatesEmoji = true
+    @State private var detail: Sticker?
     var body: some View {
         HStack(spacing: 8) {
             ForEach(stickers) { sticker in
@@ -207,6 +208,13 @@ struct StickersView: View {
                 .frame(width: MediaMetrics.sticker, height: MediaMetrics.sticker)
                 .help(sticker.name)
                 .accessibilityLabel(LocalizedString.string("chat.attachment.sticker", sticker.name))
+                .contentShape(Rectangle())
+                .onTapGesture { detail = sticker }
+                .accessibilityAddTraits(.isButton)
+                .popover(isPresented: Binding(get: { detail?.id == sticker.id },
+                                              set: { if !$0, detail?.id == sticker.id { detail = nil } })) {
+                    StickerDetailsCard(sticker: sticker, animates: animatesEmoji)
+                }
             }
         }
     }
@@ -225,6 +233,7 @@ struct ReactionsRow: View {
     /// The signed-in member, so the popover can mark their own row.
     var me: Snowflake? = nil
     @State private var listing: Reaction?
+    @State private var emojiDetail: CustomEmoji?
     @State private var listed: [User] = []
     @State private var hasMore = false
     @State private var loadingMore = false
@@ -258,6 +267,9 @@ struct ReactionsRow: View {
                 .buttonStyle(.plain)
                 .disabled(onToggle == nil || isPending(reaction))
                 .contextMenu {
+                    if let custom = reaction.custom {
+                        Button(LocalizedString.string("chat.reaction.emojiDetails"), systemImage: "info.circle") { emojiDetail = custom }
+                    }
                     if let onToggleBurst {
                         Button(LocalizedString.string(reaction.meBurst ? "chat.reaction.removeSuper" : "chat.reaction.addSuper"),
                                systemImage: "sparkles") { onToggleBurst(reaction) }
@@ -266,6 +278,10 @@ struct ReactionsRow: View {
                     if users != nil {
                         Button(LocalizedString.string("chat.reaction.whoReacted")) { load(reaction) }
                     }
+                }
+                .popover(isPresented: Binding(get: { emojiDetail != nil && emojiDetail?.id == reaction.custom?.id },
+                                              set: { if !$0 { emojiDetail = nil } })) {
+                    if let custom = reaction.custom { EmojiDetailsCard(emoji: custom) }
                 }
                 .popover(isPresented: Binding(get: { listing?.key == reaction.key },
                                               set: { if !$0, listing?.key == reaction.key { listing = nil } })) {
