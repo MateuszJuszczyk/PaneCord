@@ -17,9 +17,12 @@ import Testing
         let channels = model.channelsByGuild[guild] ?? []
         let text = try #require(channels.first { $0.kind == .text })
         let voice = try #require(channels.first { $0.kind == .voice })
+        let category = try #require(channels.first { $0.kind == .category })
         await model.select(scope: .guild(guild))
         #expect(model.canModerateMessages(in: text.id))
-        #expect(model.canModerateMessages(in: voice.id) == false)
+        // A voice channel has a text chat of its own, so its messages are moderated too.
+        #expect(model.canModerateMessages(in: voice.id))
+        #expect(model.canModerateMessages(in: category.id) == false)
     }
 
     @Test func moderationIsNotGrantedOutsideAGuildScope() async throws {
