@@ -25,6 +25,11 @@ public struct RootView: View {
         self.connectionStatus = connectionStatus
     }
 
+    /// Follows a Discord link in-app: used by every link in messages, embeds and profiles.
+    private var followLink: @MainActor (DeepLink) -> Void {
+        { [model] link in Task { await model.open(link: link) } }
+    }
+
     public var body: some View {
         @Bindable var model = model
         @Bindable var search = model.search
@@ -103,7 +108,8 @@ public struct RootView: View {
         }
         .environment(\.backgroundStylePreference, model.appearance.background)
         .environment(\.windowTransparencyPreference, model.appearance.transparency)
-        .environment(\.openURL, ExternalURLRouter.shared.action())
+        .environment(\.openURL, ExternalURLRouter.shared.action(inApp: followLink))
+        .environment(\.openDiscordLink, followLink)
         .onChange(of: search.text) { _, text in
             if text.isEmpty {
                 if search.isPanelVisible { search.close() }

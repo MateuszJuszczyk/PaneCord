@@ -1462,7 +1462,7 @@
 
 /* Friends list */
 "friends.title" = "Znajomi";
-"friends.userIDField" = "ID użytkownika";
+"friends.userIDField" = "Nazwa użytkownika lub ID";
 "friends.add" = "Dodaj znajomego";
 "friends.filterLabel" = "Filtr relacji";
 "friends.filter.friends" = "Znajomi";
@@ -2211,3 +2211,52 @@
 "menu.confirm.removeFriendDetail" = "Później możesz wysłać nowe zaproszenie.";
 "menu.confirm.block" = "Zablokować %@?";
 "menu.confirm.blockDetail" = "Ta osoba nie będzie mogła do Ciebie pisać.";
+
+/* chat content gaps */
+"chat.row.markUnread" = "Oznacz jako nieprzeczytane";
+"chat.composer.markSpoiler" = "Oznacz jako spoiler";
+"chat.row.superReact" = "Super reakcja";
+"chat.row.superReactHelp" = "Wyślij super reakcję (wymaga Nitro)";
+"chat.reaction.addSuper" = "Dodaj super reakcję";
+"chat.reaction.removeSuper" = "Usuń super reakcję";
+"friends.requestSent" = "Wysłano zaproszenie do %@.";
+"friends.requestFailed" = "Nie udało się wysłać zaproszenia do %@.";
+"slash.local.gif" = "Wyszukaj animowane GIF-y";
+"slash.local.me" = "Wyświetl tekst z podkreśleniem";
+"slash.local.msg" = "Napisz do użytkownika";
+"slash.local.nick" = "Zmień swój pseudonim na tym serwerze";
+"slash.local.shrug" = "Dodaj wzruszenie ramion do wiadomości";
+"slash.local.spoiler" = "Ukryj tekst jako spoiler";
+"slash.local.sticker" = "Wyszukaj naklejki";
+"slash.local.tableflip" = "Dodaj przewrócenie stołu do wiadomości";
+"slash.local.unflip" = "Postaw stół z powrotem";
+"slash.local.needsText" = "Dodaj tekst po poleceniu.";
+"slash.local.needsRecipient" = "Wybierz odbiorcę: /msg @użytkownik wiadomość";
+"slash.local.tooLong" = "Wynik jest dłuższy niż dopuszczalna wiadomość.";
+"slash.local.searchTooLong" = "Użyj do 64 znaków w wyszukiwaniu.";
+"slash.local.unknownUser" = "Nie znaleziono znajomego, członka ani rozmowy „%@”.";
+"slash.local.cantMessage" = "Nie udało się napisać do %@.";
+"slash.local.cantNick" = "Nie możesz tu zmienić pseudonimu.";
+"slash.local.nickTooLong" = "Pseudonim może mieć najwyżej 32 znaki.";
+"composer.format.bold" = "Pogrubienie";
+"composer.format.italic" = "Kursywa";
+"composer.format.underline" = "Podkreślenie";
+"composer.format.strikethrough" = "Przekreślenie";
+"composer.format.code" = "Kod w linii";
+"composer.format.codeBlock" = "Blok kodu";
+"composer.format.spoiler" = "Spoiler";
+"composer.format.quote" = "Cytat";
+"composer.format.menu" = "Format";
+"composer.insert.menu" = "Wstaw";
+"composer.insert.timestamp" = "Znacznik czasu…";
+"app.menu.format" = "Format";
+"timestamp.title" = "Wstaw znacznik czasu";
+"timestamp.dateLabel" = "Data i godzina";
+"timestamp.insert" = "Wstaw";
+"timestamp.style.shortTime" = "Godzina";
+"timestamp.style.longTime" = "Godzina z sekundami";
+"timestamp.style.shortDate" = "Data krótka";
+"timestamp.style.longDate" = "Data długa";
+"timestamp.style.shortDateTime" = "Data i godzina";
+"timestamp.style.longDateTime" = "Data z dniem tygodnia";
+"timestamp.style.relative" = "Względnie";

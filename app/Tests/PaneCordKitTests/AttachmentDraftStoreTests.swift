@@ -111,3 +111,30 @@ private actor HeldAttachmentLoader {
         #expect(store.failure == nil)
     }
 }
+
+@Test @MainActor func spoilerToggleRenamesTheOutgoingFileOnly() async {
+    let store = AttachmentDraftStore(loader: { _, _ in Data([1]) })
+    store.selectChannel("one")
+    await store.stage([URL(fileURLWithPath: "/tmp/cat.png"), URL(fileURLWithPath: "/tmp/SPOILER_dog.png")])
+    let cat = store.attachments[0]
+    let dog = store.attachments[1]
+    #expect(!cat.isSpoiler && dog.isSpoiler)
+    store.setSpoiler(true, for: cat.id)
+    #expect(store.attachments[0].filename == "SPOILER_cat.png")
+    #expect(store.attachments[0].id == cat.id)
+    // Marking twice does not stack prefixes.
+    store.setSpoiler(true, for: cat.id)
+    #expect(store.attachments[0].filename == "SPOILER_cat.png")
+    store.setSpoiler(false, for: cat.id)
+    store.setSpoiler(false, for: dog.id)
+    #expect(store.attachments.map(\.filename) == ["cat.png", "dog.png"])
+    // The source stays registered, so staging the same file again is still a duplicate.
+    await store.stage([URL(fileURLWithPath: "/tmp/cat.png")])
+    #expect(store.failure == .duplicate)
+}
+
+@Test func spoilerPrefixRespectsTheFilenameLimit() {
+    let long = String(repeating: "a", count: 250) + ".png"
+    let file = StagedAttachment(filename: long, data: Data())
+    #expect(file.settingSpoiler(true).filename == long)
+}

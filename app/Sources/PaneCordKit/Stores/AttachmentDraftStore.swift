@@ -12,6 +12,22 @@ public struct StagedAttachment: Identifiable, Sendable, Equatable {
         self.filename = filename
         self.data = data
     }
+
+    /// Discord hides an attachment behind a spoiler when its filename starts with this.
+    public static let spoilerPrefix = "SPOILER_"
+    /// The longest filename the upload route accepts.
+    static let maximumFilenameBytes = 255
+
+    public var isSpoiler: Bool { filename.hasPrefix(Self.spoilerPrefix) }
+
+    /// The same file with the spoiler prefix added or removed. A name that would grow past the
+    /// upload limit stays as it was.
+    func settingSpoiler(_ on: Bool) -> StagedAttachment {
+        guard on != isSpoiler else { return self }
+        let name = on ? Self.spoilerPrefix + filename : String(filename.dropFirst(Self.spoilerPrefix.count))
+        guard !name.isEmpty, name.utf8.count <= Self.maximumFilenameBytes else { return self }
+        return StagedAttachment(id: id, filename: name, data: data)
+    }
 }
 
 /// Owns a single composer's attachment draft. All state transitions occur on the main actor.
@@ -78,6 +94,13 @@ public final class AttachmentDraftStore {
         attachments.removeAll { $0.id == id }
         sources[id] = nil
         failure = nil
+    }
+
+    /// Marks or unmarks one staged file as a spoiler. The prefix only changes the outgoing
+    /// name; the source file on disk is untouched.
+    public func setSpoiler(_ on: Bool, for id: UUID) {
+        guard let index = attachments.firstIndex(where: { $0.id == id }) else { return }
+        attachments[index] = attachments[index].settingSpoiler(on)
     }
 
     /// Releases staged bytes and invalidates all pending completions, including non-cooperative loaders.

@@ -1481,7 +1481,7 @@
 
 /* Friends list */
 "friends.title" = "Freunde";
-"friends.userIDField" = "Benutzer-ID";
+"friends.userIDField" = "Benutzername oder Benutzer-ID";
 "friends.add" = "Freund hinzufügen";
 "friends.filterLabel" = "Beziehungsfilter";
 "friends.filter.friends" = "Freunde";
@@ -2214,3 +2214,52 @@
 "menu.confirm.removeFriendDetail" = "Du kannst später eine neue Anfrage senden.";
 "menu.confirm.block" = "%@ blockieren?";
 "menu.confirm.blockDetail" = "Diese Person kann dir dann nicht mehr schreiben.";
+
+/* chat content gaps */
+"chat.row.markUnread" = "Als ungelesen markieren";
+"chat.composer.markSpoiler" = "Als Spoiler markieren";
+"chat.row.superReact" = "Super-Reaktion";
+"chat.row.superReactHelp" = "Stattdessen eine Super-Reaktion senden (erfordert Nitro)";
+"chat.reaction.addSuper" = "Super-Reaktion hinzufügen";
+"chat.reaction.removeSuper" = "Super-Reaktion entfernen";
+"friends.requestSent" = "Freundschaftsanfrage an %@ gesendet.";
+"friends.requestFailed" = "Freundschaftsanfrage an %@ konnte nicht gesendet werden.";
+"slash.local.gif" = "Animierte GIFs suchen";
+"slash.local.me" = "Text hervorgehoben anzeigen";
+"slash.local.msg" = "Nutzer eine Nachricht senden";
+"slash.local.nick" = "Deinen Spitznamen auf diesem Server ändern";
+"slash.local.shrug" = "Ein Achselzucken an die Nachricht anhängen";
+"slash.local.spoiler" = "Text als Spoiler verbergen";
+"slash.local.sticker" = "Sticker suchen";
+"slash.local.tableflip" = "Einen Tischwurf an die Nachricht anhängen";
+"slash.local.unflip" = "Den Tisch wieder aufstellen";
+"slash.local.needsText" = "Füge nach dem Befehl einen Text hinzu.";
+"slash.local.needsRecipient" = "Wähle einen Empfänger: /msg @Nutzer Nachricht";
+"slash.local.tooLong" = "Das Ergebnis ist länger als eine Nachricht sein darf.";
+"slash.local.searchTooLong" = "Verwende höchstens 64 Zeichen für die Suche.";
+"slash.local.unknownUser" = "Kein Freund, Mitglied oder Gespräch passt zu „%@“.";
+"slash.local.cantMessage" = "%@ konnte keine Nachricht gesendet werden.";
+"slash.local.cantNick" = "Du kannst deinen Spitznamen hier nicht ändern.";
+"slash.local.nickTooLong" = "Ein Spitzname darf höchstens 32 Zeichen lang sein.";
+"composer.format.bold" = "Fett";
+"composer.format.italic" = "Kursiv";
+"composer.format.underline" = "Unterstrichen";
+"composer.format.strikethrough" = "Durchgestrichen";
+"composer.format.code" = "Inline-Code";
+"composer.format.codeBlock" = "Codeblock";
+"composer.format.spoiler" = "Spoiler";
+"composer.format.quote" = "Zitat";
+"composer.format.menu" = "Format";
+"composer.insert.menu" = "Einfügen";
+"composer.insert.timestamp" = "Zeitstempel…";
+"app.menu.format" = "Format";
+"timestamp.title" = "Zeitstempel einfügen";
+"timestamp.dateLabel" = "Datum und Uhrzeit";
+"timestamp.insert" = "Einfügen";
+"timestamp.style.shortTime" = "Uhrzeit kurz";
+"timestamp.style.longTime" = "Uhrzeit lang";
+"timestamp.style.shortDate" = "Datum kurz";
+"timestamp.style.longDate" = "Datum lang";
+"timestamp.style.shortDateTime" = "Datum und Uhrzeit";
+"timestamp.style.longDateTime" = "Datum mit Wochentag";
+"timestamp.style.relative" = "Relativ";

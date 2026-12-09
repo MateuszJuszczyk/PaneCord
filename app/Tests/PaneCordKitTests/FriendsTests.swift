@@ -146,3 +146,50 @@ private actor ActionFixture: DiscordClientService {
     #expect(await service.count == 0)
     if case .failed = model.friendActions[2] {} else { Issue.record("Expected stale confirmation error") }
 }
+
+private actor UsernameRequestFixture: DiscordClientService {
+    var usernames: [String] = []
+    var actions: [(FriendAction, Snowflake)] = []
+    var shouldFail = false
+    func fail() { shouldFail = true }
+    func sendFriendRequest(username: String) async throws {
+        usernames.append(username)
+        if shouldFail { throw DiscordServiceError.unknownChannel }
+    }
+    func relationshipAction(_ action: FriendAction, user: Snowflake) async throws { actions.append((action, user)) }
+    func relationships() async -> [RelationshipEntry] { [] }
+    func currentUser() async throws -> User { User(id: 1, username: "me", displayName: "Me", avatarHue: 0) }
+    func guilds() async throws -> [GuildNode] { [] }
+    func channels(guild: Snowflake) async throws -> [Channel] { [] }
+    func privateChannels() async throws -> [PrivateChannel] { [] }
+    func members(guild: Snowflake) async throws -> [Member] { [] }
+    func messages(channel: Snowflake, before: Snowflake?, limit: Int) async throws -> [Message] { [] }
+    func sendMessage(channel: Snowflake, draft: MessageDraft) async throws -> Message { throw DiscordServiceError.unknownChannel }
+}
+
+@Test @MainActor func friendTargetTellsIdsFromUsernames() {
+    #expect(AppModel.FriendTarget("  @wumpus ") == .username("wumpus"))
+    #expect(AppModel.FriendTarget("1234") == .username("1234"))
+    #expect(AppModel.FriendTarget("123456789012345678") == .id(123456789012345678))
+    #expect(AppModel.FriendTarget("  ") == nil)
+    #expect(AppModel.FriendTarget("@") == nil)
+}
+
+@Test @MainActor func addFriendByUsernameUsesTheNameRoute() async {
+    let service = UsernameRequestFixture()
+    let model = AppModel(service: service, persistsAppearance: false)
+    await model.addFriend("@wumpus")
+    #expect(await service.usernames == ["wumpus"])
+    #expect(model.friendActionNotice == LocalizedString.string("friends.requestSent", "wumpus"))
+    await model.addFriend("")
+    #expect(await service.usernames == ["wumpus"])
+}
+
+@Test @MainActor func addFriendByUsernameReportsFailures() async {
+    let service = UsernameRequestFixture()
+    await service.fail()
+    let model = AppModel(service: service, persistsAppearance: false)
+    await model.addFriend("ghost")
+    #expect(model.friendActionNotice != nil)
+    #expect(model.friendActionNotice != LocalizedString.string("friends.requestSent", "ghost"))
+}

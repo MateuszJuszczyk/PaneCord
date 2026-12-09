@@ -2318,6 +2318,8 @@ public struct PermissionFlag: Identifiable, Hashable, Sendable {
     public static let banMembers = PermissionFlag(bit: 1 << 2, key: "banMembers")
     public static let manageNicknames = PermissionFlag(bit: 1 << 27, key: "manageNicknames")
     public static let moderateMembers = PermissionFlag(bit: 1 << 40, key: "moderateMembers")
+    /// Changing the account's own nickname. Not in `all`: the editor has no entry for it.
+    public static let changeNickname = PermissionFlag(bit: 1 << 26, key: "changeNickname")
     /// Grants every permission at once. It is not in `all`: Discord ignores it in a
     /// channel overwrite, so the editor never offers it.
     public static let administrator = PermissionFlag(bit: 1 << 3, key: "administrator")

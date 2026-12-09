@@ -55,6 +55,10 @@ final class RowActions {
     let spoilers = SpoilerRevealState()
     var chooseReaction: ((Message) -> Void)?
     var react: ((Message, Reaction) -> Void)?
+    /// Adds or removes the account's super reaction. Nil hides the super-reaction entries.
+    var reactBurst: ((Message, Reaction) -> Void)?
+    /// Opens the reaction picker in super-reaction mode.
+    var chooseBurstReaction: ((Message) -> Void)?
     var reactionPending: (Message, Reaction) -> Bool = { _, _ in false }
     /// One page of the users behind a reaction, read from `after`. Nil hides the "Who
     /// reacted" entry on the pill.
@@ -70,6 +74,9 @@ final class RowActions {
     var pin: ((Message, Bool) -> Void)?
     /// Whether the current user may pin or unpin messages in this channel.
     var canPin: (Message) -> Bool = { _ in false }
+    /// Marks the message (and everything after it) unread. Nil hides the entry.
+    var markUnread: ((Message) -> Void)?
+    var canMarkUnread: (Message) -> Bool = { _ in false }
     var forward: ((Message) -> Void)?
     var canForward: (Message) -> Bool = { _ in true }
     var publish: ((Message) -> Void)?
@@ -78,6 +85,8 @@ final class RowActions {
     /// Whether the current user may delete another member's message here.
     var canModerate: (Message) -> Bool = { _ in false }
     var loadProfile: ((Snowflake) async -> UserProfile?)?
+    /// Follows a Discord link (channel, message, invite...) inside the app.
+    var openLink: (@MainActor (DeepLink) -> Void)?
     /// The author's current presence. Rows keep the author they were drawn with, so the
     /// profile card reads status and activities here when it opens.
     var liveAuthor: ((Snowflake) -> User?)?
@@ -282,7 +291,8 @@ struct MessageRowView: View {
                 }
             }
         }
-        .environment(\.openURL, ExternalURLRouter.shared.action())
+        .environment(\.openURL, ExternalURLRouter.shared.action(inApp: actions?.openLink))
+        .environment(\.openDiscordLink, actions?.openLink)
     }
 }
 
@@ -404,6 +414,10 @@ private struct MessageRow: View {
                 // The action bar floats above the whole list (rows clip their own content).
                 if message.delivery == .sent { actions?.hover?(message, inside) }
             }
+            .simultaneousGesture(TapGesture().modifiers(.option).onEnded {
+                // Option-click marks the message unread, like Discord's own client.
+                if actions?.canMarkUnread(message) == true { actions?.markUnread?(message) }
+            })
             .contextMenu {
                 if message.delivery == .sent {
                     if let account = context.meID, let favorite = FavoriteGIF(messageContent: message.content, embeds: message.embeds) {
@@ -430,6 +444,17 @@ private struct MessageRow: View {
                             Button(LocalizedString.string("chat.row.moreReactions")) { choose(message) }
                         }
                     }.disabled(actions?.react == nil)
+                    if let burst = actions?.reactBurst {
+                        Menu(LocalizedString.string("chat.row.superReact"), systemImage: "sparkles") {
+                            ForEach(["👍", "❤️", "😂", "🎉", "😮"], id: \.self) { emoji in
+                                Button(emoji) { burst(message, Reaction(emoji: emoji, count: 0, me: false)) }
+                            }
+                            if let choose = actions?.chooseBurstReaction {
+                                Divider()
+                                Button(LocalizedString.string("chat.row.moreReactions")) { choose(message) }
+                            }
+                        }
+                    }
                     Button(LocalizedString.string("chat.row.createThread"), systemImage: "number.square") { actions?.createThread?(message) }
                         .disabled(actions?.canCreateThread(message) != true)
                     Button(LocalizedString.string("chat.row.reply"), systemImage: "arrowshape.turn.up.left") { actions?.reply(message) }
@@ -440,6 +465,10 @@ private struct MessageRow: View {
                     }
                     .disabled(actions?.pin == nil || actions?.canPin(message) != true)
                     .help(actions?.pin == nil || actions?.canPin(message) != true ? LocalizedString.string("chat.common.notAvailableInThisView") : "")
+                    if actions?.markUnread != nil {
+                        Button(LocalizedString.string("chat.row.markUnread"), systemImage: "envelope.badge") { actions?.markUnread?(message) }
+                            .disabled(actions?.canMarkUnread(message) != true)
+                    }
                     Button(LocalizedString.string("chat.row.forward"), systemImage: "arrowshape.turn.up.right") { actions?.forward?(message) }
                         .disabled(actions == nil || actions?.canForward(message) != true)
                         .help(actions == nil ? LocalizedString.string("chat.common.notAvailableInThisView") : "")
@@ -678,7 +707,7 @@ private struct MessageBody: View {
             }
             if let poll = message.poll { PollMessageView(poll: poll, message: message, meID: context.meID, actions: actions) }
             if let forward = message.forward { ForwardedView(forward: forward, mentions: mentions, emoji: message.customEmoji, accent: accent, display: context.display) }
-            if !message.reactions.isEmpty { ReactionsRow(reactions: message.reactions, accent: accent.color, onToggle: actions?.react == nil ? nil : { actions?.react?(message, $0) }, isPending: { actions?.reactionPending(message, $0) == true }, users: actions?.reactionUsers == nil ? nil : { reaction, after in await actions?.reactionUsers?(message, reaction, after) ?? [] }, me: context.meID) }
+            if !message.reactions.isEmpty { ReactionsRow(reactions: message.reactions, accent: accent.color, onToggle: actions?.react == nil ? nil : { actions?.react?(message, $0) }, onToggleBurst: actions?.reactBurst == nil ? nil : { actions?.reactBurst?(message, $0) }, isPending: { actions?.reactionPending(message, $0) == true }, users: actions?.reactionUsers == nil ? nil : { reaction, after in await actions?.reactionUsers?(message, reaction, after) ?? [] }, me: context.meID) }
             if message.delivery == .failed, let nonce = message.nonce {
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.circle.fill")

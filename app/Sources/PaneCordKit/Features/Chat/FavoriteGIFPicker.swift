@@ -70,8 +70,11 @@ struct FavoriteGIFPicker: View {
     var search: (String?) async throws -> [GIFSearchResult]
     var onSend: (FavoriteGIF) -> Void
 
-    init(account: Snowflake, store: AccountGIFFavoriteStore, canSend: Bool, search: @escaping (String?) async throws -> [GIFSearchResult],
-         onSend: @escaping (FavoriteGIF) -> Void) {
+    init(account: Snowflake, store: AccountGIFFavoriteStore, canSend: Bool, initialQuery: String = "",
+         search: @escaping (String?) async throws -> [GIFSearchResult], onSend: @escaping (FavoriteGIF) -> Void) {
+        let initial = initialQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        _searchQuery = State(initialValue: initial)
+        _searchRequest = State(initialValue: SearchRequest(query: initial))
         _library = AppStorage(wrappedValue: FavoriteGIFLibrary(), FavoriteGIFLibrary.storageKey(for: account))
         self.account = account
         self.store = store

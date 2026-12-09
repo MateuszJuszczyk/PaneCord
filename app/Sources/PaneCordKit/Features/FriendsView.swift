@@ -40,17 +40,22 @@ struct FriendsView: View {
         }
     }
 
+    private func addFriend() {
+        let input = addID
+        guard AppModel.FriendTarget(input) != nil else { return }
+        Task { await model.addFriend(input) }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text(LocalizedString.string("friends.title")).font(.title2.weight(.semibold))
             HStack {
                 TextField(LocalizedString.string("friends.userIDField"), text: $addID).textFieldStyle(.roundedBorder)
-                Button(LocalizedString.string("friends.add")) {
-                    guard let id = UInt64(addID), id > 0 else { return }
-                    Task { await model.performFriendAction(.add, user: id) }
-                }.disabled(UInt64(addID) == nil || UInt64(addID) == 0)
+                    .onSubmit(addFriend)
+                Button(LocalizedString.string("friends.add"), action: addFriend)
+                    .disabled(AppModel.FriendTarget(addID) == nil)
             }
-            if let id = UInt64(addID), let status = model.friendActions[id] { statusText(status) }
+            if case .id(let id)? = AppModel.FriendTarget(addID), let status = model.friendActions[id] { statusText(status) }
             if let notice = model.friendActionNotice { Text(notice).font(.callout).foregroundStyle(.secondary) }
             Picker(LocalizedString.string("friends.filterLabel"), selection: $filter) {
                 ForEach(Filter.allCases) { item in

@@ -1481,7 +1481,7 @@
 
 /* Friends list */
 "friends.title" = "Friends";
-"friends.userIDField" = "User ID";
+"friends.userIDField" = "Username or user ID";
 "friends.add" = "Add Friend";
 "friends.filterLabel" = "Relationship filter";
 "friends.filter.friends" = "Friends";
@@ -2214,3 +2214,52 @@
 "menu.confirm.removeFriendDetail" = "You can send a new request later.";
 "menu.confirm.block" = "Block %@?";
 "menu.confirm.blockDetail" = "They will no longer be able to message you.";
+
+/* chat content gaps */
+"chat.row.markUnread" = "Mark as Unread";
+"chat.composer.markSpoiler" = "Mark as spoiler";
+"chat.row.superReact" = "Super Reaction";
+"chat.row.superReactHelp" = "Send a super reaction instead (needs Nitro)";
+"chat.reaction.addSuper" = "Add Super Reaction";
+"chat.reaction.removeSuper" = "Remove Super Reaction";
+"friends.requestSent" = "Friend request sent to %@.";
+"friends.requestFailed" = "Couldn't send a friend request to %@.";
+"slash.local.gif" = "Search animated GIFs";
+"slash.local.me" = "Display text with emphasis";
+"slash.local.msg" = "Message a user";
+"slash.local.nick" = "Change your nickname in this server";
+"slash.local.shrug" = "Append a shrug to your message";
+"slash.local.spoiler" = "Wrap text in a spoiler";
+"slash.local.sticker" = "Search stickers";
+"slash.local.tableflip" = "Append a table flip to your message";
+"slash.local.unflip" = "Put the table back";
+"slash.local.needsText" = "Add some text after the command.";
+"slash.local.needsRecipient" = "Choose a recipient: /msg @user message";
+"slash.local.tooLong" = "The result is longer than a message can be.";
+"slash.local.searchTooLong" = "Use up to 64 characters in a search.";
+"slash.local.unknownUser" = "No friend, member or conversation matches “%@”.";
+"slash.local.cantMessage" = "Couldn't message %@.";
+"slash.local.cantNick" = "You can't change your nickname here.";
+"slash.local.nickTooLong" = "A nickname can be at most 32 characters.";
+"composer.format.bold" = "Bold";
+"composer.format.italic" = "Italic";
+"composer.format.underline" = "Underline";
+"composer.format.strikethrough" = "Strikethrough";
+"composer.format.code" = "Inline Code";
+"composer.format.codeBlock" = "Code Block";
+"composer.format.spoiler" = "Spoiler";
+"composer.format.quote" = "Quote";
+"composer.format.menu" = "Format";
+"composer.insert.menu" = "Insert";
+"composer.insert.timestamp" = "Timestamp…";
+"app.menu.format" = "Format";
+"timestamp.title" = "Insert Timestamp";
+"timestamp.dateLabel" = "Date and time";
+"timestamp.insert" = "Insert";
+"timestamp.style.shortTime" = "Short time";
+"timestamp.style.longTime" = "Long time";
+"timestamp.style.shortDate" = "Short date";
+"timestamp.style.longDate" = "Long date";
+"timestamp.style.shortDateTime" = "Short date and time";
+"timestamp.style.longDateTime" = "Long date and time";
+"timestamp.style.relative" = "Relative";

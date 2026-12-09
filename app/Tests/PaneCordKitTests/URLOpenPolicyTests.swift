@@ -70,3 +70,39 @@ import Testing
         #expect(URLOpenPolicy.decide(target, labels: rich.linkLabels[target] ?? []) == .confirm(target, destination: "actual.example"))
     }
 }
+
+@Suite struct InAppDiscordLinkTests {
+    @MainActor private final class Recorder {
+        var launched: [URL] = []
+        var followed: [DeepLink] = []
+    }
+
+    @Test @MainActor func discordLinksFollowInAppAndOthersStayExternal() {
+        let recorder = Recorder()
+        let router = ExternalURLRouter(confirm: { _ in true }, launch: { recorder.launched.append($0) })
+        let inApp: @MainActor (DeepLink) -> Void = { recorder.followed.append($0) }
+        router.open(URL(string: "https://discord.com/channels/1/2/3")!, inApp: inApp)
+        router.open(URL(string: "https://discord.gg/abc")!, inApp: inApp)
+        router.open(URL(string: "https://example.com/page")!, inApp: inApp)
+        #expect(recorder.followed == [.channel(guild: 1, channel: 2, message: 3), .invite(code: "abc")])
+        #expect(recorder.launched == [URL(string: "https://example.com/page")!])
+    }
+
+    @Test @MainActor func withoutAnInAppHandlerDiscordLinksOpenExternally() {
+        let recorder = Recorder()
+        let router = ExternalURLRouter(confirm: { _ in true }, launch: { recorder.launched.append($0) })
+        let url = URL(string: "https://discord.com/channels/1/2/3")!
+        router.open(url, inApp: nil)
+        #expect(recorder.launched == [url])
+    }
+
+    @Test @MainActor func environmentActionFollowsDiscordLinks() {
+        let recorder = Recorder()
+        let router = ExternalURLRouter(confirm: { _ in true }, launch: { recorder.launched.append($0) })
+        let action = router.action(inApp: { recorder.followed.append($0) })
+        var handled: [Bool] = []
+        action(URL(string: "https://discord.com/channels/@me/5")!) { handled.append($0) }
+        #expect(recorder.followed == [.directMessageChannel(channel: 5, message: nil)])
+        #expect(recorder.launched.isEmpty)
+    }
+}
