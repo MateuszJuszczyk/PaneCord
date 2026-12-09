@@ -2,6 +2,7 @@ import CoreMedia
 import CoreVideo
 import Foundation
 import Testing
+import VideoToolbox
 @testable import PaneCordKit
 
 /// A voice service that hands the receive path the frames a test queues.
@@ -84,6 +85,7 @@ private final class FakeVideoDecoder: VideoFrameDecoding, @unchecked Sendable {
     private var running = false
     private var stops = 0
     private var decoded: [Data] = []
+    private var codecs: [VideoCodec] = []
 
     init(broken: BrokenFrames) {
         self.broken = broken
@@ -96,12 +98,14 @@ private final class FakeVideoDecoder: VideoFrameDecoding, @unchecked Sendable {
     var isRunning: Bool { lock.lock(); defer { lock.unlock() }; return running }
     var stopCount: Int { lock.lock(); defer { lock.unlock() }; return stops }
     var decodedFrames: [Data] { lock.lock(); defer { lock.unlock() }; return decoded }
+    var decodedCodecs: [VideoCodec] { lock.lock(); defer { lock.unlock() }; return codecs }
 
-    func decode(_ data: Data, at timestamp: CMTime) -> CVPixelBuffer? {
+    func decode(_ data: Data, at timestamp: CMTime, codec: VideoCodec) -> CVPixelBuffer? {
         lock.lock()
         running = true
         guard !broken.contains(data) else { lock.unlock(); return nil }
         decoded.append(data)
+        codecs.append(codec)
         lock.unlock()
         return buffer
     }
@@ -312,5 +316,91 @@ private final class FakeDecoderFactory: @unchecked Sendable {
 
         #expect(controller.videoTiles.isEmpty)
         #expect(factory.decoders.isEmpty)
+    }
+
+    // MARK: - HEVC reception
+
+    /// A real 320x240 HEVC keyframe (encoded with VideoToolbox): VPS, SPS, PPS, prefix SEI and
+    /// the CRA picture, as Annex-B units without start codes.
+    private static func hevcFixture(_ hex: String) -> Data {
+        Data((0..<hex.count / 2).map { UInt8(hex.dropFirst($0 * 2).prefix(2), radix: 16)! })
+    }
+    private static let hevcVPS = hevcFixture("40010c01ffff016000000300b0000003000003003c08c090")
+    private static let hevcSPS = hevcFixture("420101016000000300b0000003000003003ca00a080f162023b916452ffcb9fc4feb016a04040401")
+    private static let hevcPPS = hevcFixture("4401c072f05324")
+    private static let hevcSEI = hevcFixture("4e01053247564adc5c4c433f94efc5113cd143a8010000030001030000030001020003f4800b0000030000030000195a0c03913f010dffffffff80")
+    private static let hevcPicture = hevcFixture("2801af3082d528398e68ea6b137fff3e441fea843fa7432204a46025b6a161d09107e62c739e528f24ec023648ad3092003f60036901890000296005a68000000c580000030000030222000003000021e000000300000300006a40")
+
+    private static var hevcKeyframe: Data {
+        [hevcVPS, hevcSPS, hevcPPS, hevcSEI, hevcPicture].reduce(Data()) { acc, unit in
+            acc + Data([0, 0, 0, 1]) + unit
+        }
+    }
+
+    @Test func hevcParameterSetsBuildAFormatDescription() throws {
+        let format = try #require(VideoDecoder.formatDescription(
+            from: [Self.hevcVPS, Self.hevcSPS, Self.hevcPPS], codec: .h265))
+        let dimensions = CMVideoFormatDescriptionGetDimensions(format)
+        #expect(dimensions.width == 320)
+        #expect(dimensions.height == 240)
+        // Without the VPS the set is incomplete and no format can be built.
+        #expect(VideoDecoder.formatDescription(
+            from: [Self.hevcSPS, Self.hevcPPS], codec: .h265) == nil)
+        // Read as H.264 the same units name no SPS or PPS.
+        #expect(VideoDecoder.formatDescription(
+            from: [Self.hevcVPS, Self.hevcSPS, Self.hevcPPS], codec: .h264) == nil)
+    }
+
+    @Test func anHevcKeyframeDecodesToAPictureBuffer() throws {
+        let decoder = VideoDecoder()
+        defer { decoder.stop() }
+        let time = CMTime(value: 0, timescale: 90_000)
+        let picture = try #require(decoder.decode(Self.hevcKeyframe, at: time, codec: .h265))
+        #expect(CVPixelBufferGetWidth(picture) == 320)
+        #expect(CVPixelBufferGetHeight(picture) == 240)
+    }
+
+    @Test func hevcAndH264FramesDoNotShareASession() throws {
+        let decoder = VideoDecoder()
+        defer { decoder.stop() }
+        let time = CMTime(value: 0, timescale: 90_000)
+        #expect(decoder.decode(Self.hevcKeyframe, at: time, codec: .h265) != nil)
+        // The same bytes read as H.264 carry no SPS/PPS, so nothing decodes…
+        #expect(decoder.decode(Self.hevcKeyframe, at: time, codec: .h264) == nil)
+        // …and switching back rebuilds the HEVC session from the keyframe.
+        #expect(decoder.decode(Self.hevcKeyframe, at: time, codec: .h265) != nil)
+        // A lone HEVC picture without parameter sets cannot start a session.
+        let bare = Data([0, 0, 0, 1]) + Self.hevcPicture
+        let fresh = VideoDecoder()
+        defer { fresh.stop() }
+        #expect(fresh.decode(bare, at: time, codec: .h265) == nil)
+    }
+
+    @Test func codecNamesMapFromTheWire() {
+        #expect(VideoCodec(wireName: "H265") == .h265)
+        #expect(VideoCodec(wireName: "h265") == .h265)
+        #expect(VideoCodec(wireName: "H264") == .h264)
+        #expect(VideoCodec(wireName: "AV1") == .h264)
+        #expect(VideoCodec(wireName: "") == .h264)
+        // H.265 is receive-only: an encoder configuration naming it is refused.
+        let configuration = VideoEncoderConfiguration(width: 320, height: 240,
+                                                      frameRate: 30, bitrate: 1_000_000,
+                                                      keyframeInterval: 60, codec: .h265)
+        #expect(configuration.rejection == .codecNotEncodable)
+        #expect(VideoDecoder.hevcHardwareDecodeSupported == VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC))
+    }
+
+    @Test func theDrainDecodesHevcFramesWithTheirCodec() async throws {
+        let service = VideoReceiveService(), audio = VideoDecodeAudio(), factory = FakeDecoderFactory()
+        let controller = try await connected(service: service, audio: audio, factory: factory)
+        var frame = frame(user: 11, payload: 5)
+        frame.codec = .h265
+        await service.queue([frame])
+
+        await controller.drainVideoFrames()
+
+        #expect(controller.videoTiles.map(\.user) == [11])
+        #expect(factory.decoders.first?.decodedCodecs == [.h265])
+        controller.stop()
     }
 }
