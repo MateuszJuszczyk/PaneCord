@@ -65,10 +65,23 @@ private actor PerUserVoiceService: VoiceClientService {
         #expect(VoiceMixer().mix([frame(1, [500])], generation: 1, settings: settings).isEmpty)
     }
 
-    @Test func mixerClampsOverflowingSum() {
+    @Test func mixerLimitsOverflowingSum() {
         let mixed = VoiceMixer().mix([frame(1, [32767, -32768]), frame(2, [32767, -32768])],
                                      generation: 1, settings: VoiceUserAudioSettings())
-        #expect(mixed == [32767, -32768])
+        #expect(mixed[0] > 32_000 && mixed[0] <= 32767)
+        #expect(mixed[1] < -32_000 && mixed[1] >= -32768)
+    }
+
+    @Test func boostedUserIsLimitedNotWrapped() {
+        var settings = VoiceUserAudioSettings()
+        settings.setVolume(2, for: 1)
+        #expect(settings.volume(for: 1) == 2)
+        let mixed = VoiceMixer().mix([frame(1, [1000, 30000, -30000])], generation: 1, settings: settings)
+        #expect(mixed[0] == 2000)
+        #expect(mixed[1] > 26_000 && mixed[1] <= 32767)
+        #expect(mixed[2] < -26_000)
+        settings.setVolume(5, for: 1)
+        #expect(settings.volume(for: 1) == VoiceUserAudioSettings.maximumVolume)
     }
 
     @Test func staleGenerationIsDropped() {
@@ -97,7 +110,7 @@ private actor PerUserVoiceService: VoiceClientService {
         let decoded = try JSONDecoder().decode(VoiceUserAudioSettings.self, from: Data(#"""
         {"1":{"volume":4.5,"muted":true},"2":{"volume":"loud"},"bad":{"volume":0.5}}
         """#.utf8))
-        #expect(decoded.volume(for: 1) == 1)
+        #expect(decoded.volume(for: 1) == VoiceUserAudioSettings.maximumVolume)
         #expect(decoded.isMuted(1))
         #expect(decoded.volume(for: 2) == 1)
         #expect(!decoded.isMuted(2))

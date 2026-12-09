@@ -60,13 +60,17 @@ struct ScreenShareButton: View {
         .accessibilityLabel(title)
         .disabled(isDisabled)
         .sheet(item: $pickerCall) { call in
-            ScreenShareSourcePicker(screen: screen) { source, includeAudio in
+            ScreenShareSourcePicker(screen: screen, allowedQualities: { await voice.allowedScreenQualities() }) {
+                source, includeAudio, quality in
+                quality.save()
+                let configuration = quality.encoderConfiguration(sourceSize: ScreenSourceSize.pixels(of: source))
                 run {
                     guard voice.channel == call.id, voice.canStartScreenShare, !voice.isSharingScreen,
                           screen.state == .idle else { return }
                     screen.select(source.selectionKey)
                     guard screen.selectedID == source.selectionKey else { return }
-                    await voice.setScreenEnabled(true, screen: screen, includeAudio: includeAudio)
+                    await voice.setScreenEnabled(true, screen: screen, includeAudio: includeAudio,
+                                                 configuration: configuration)
                 }
             }
         }
@@ -84,10 +88,13 @@ struct ScreenShareButton: View {
 private struct ScreenShareSourcePicker: View {
     @Environment(\.dismiss) private var dismiss
     let screen: ScreenCapture
-    let confirm: (ScreenSource, Bool) -> Void
+    let allowedQualities: @MainActor () async -> [ScreenShareQuality]
+    let confirm: (ScreenSource, Bool, ScreenShareQuality) -> Void
 
     @State private var selectionKey: String?
     @State private var includeAudio = false
+    @State private var quality = ScreenShareQuality.load()
+    @State private var allowed: [ScreenShareQuality] = [.standard]
     @State private var refreshGeneration = 0
     @State private var isLoading = true
     @State private var hasLoadedSources = false
@@ -125,6 +132,9 @@ private struct ScreenShareSourcePicker: View {
                                          : "voice.screen.picker.includeAudio"), isOn: $includeAudio)
                 .disabled(isLoading || screen.state != .idle || selectedSource == nil)
 
+            ScreenShareQualityRows(quality: $quality, allowed: allowed,
+                                   offersSource: selectedSource?.kind != .window)
+
             HStack {
                 Button(LocalizedString.string("common.refresh"), systemImage: "arrow.clockwise") {
                     isLoading = true
@@ -136,7 +146,7 @@ private struct ScreenShareSourcePicker: View {
                     .keyboardShortcut(.cancelAction)
                 Button(LocalizedString.string("voice.screen.broadcast.start")) {
                     guard !isLoading, screen.state == .idle, let source = selectedSource else { return }
-                    confirm(source, includeAudio)
+                    confirm(source, includeAudio, effectiveQuality(for: source))
                     dismiss()
                 }
                 .buttonStyle(.borderedProminent)
@@ -146,12 +156,23 @@ private struct ScreenShareSourcePicker: View {
         }
         .padding(20)
         .frame(minWidth: 420, idealWidth: 500, minHeight: 330, idealHeight: 420)
+        .task {
+            allowed = await allowedQualities()
+            quality = ScreenShareQualityPolicy.resolve(quality, allowed: allowed)
+        }
         .task(id: refreshGeneration) {
             let loaded = await screen.loadSourcesForPicker()
             guard !Task.isCancelled else { return }
             hasLoadedSources = loaded
             isLoading = false
         }
+    }
+
+    /// A window has no native size before capture, so Source falls back to 1080p for it.
+    private func effectiveQuality(for source: ScreenSource) -> ScreenShareQuality {
+        guard source.kind == .window, quality.resolution == .source else { return quality }
+        return ScreenShareQualityPolicy.resolve(ScreenShareQuality(resolution: .p1080, frameRate: quality.frameRate),
+                                                allowed: allowed)
     }
 
     @ViewBuilder private var pickerContent: some View {
@@ -188,5 +209,58 @@ private struct ScreenShareSourcePicker: View {
                 }
             }
         }
+    }
+}
+
+/// Resolution and frame rate for a Go Live stream. Presets the account cannot use stay visible
+/// but disabled, with a note on what unlocks them.
+private struct ScreenShareQualityRows: View {
+    @Binding var quality: ScreenShareQuality
+    let allowed: [ScreenShareQuality]
+    let offersSource: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 12) {
+                Picker(LocalizedString.string("voice.screen.quality.resolution"), selection: resolution) {
+                    ForEach(ScreenShareResolution.allCases.filter { offersSource || $0 != .source }) { option in
+                        Text(ScreenShareQuality(resolution: option, frameRate: 15).title)
+                            .tag(option)
+                            .selectionDisabled(!allowed.contains { $0.resolution == option })
+                    }
+                }
+                .fixedSize()
+                Picker(LocalizedString.string("voice.screen.quality.frameRate"), selection: frameRate) {
+                    ForEach(ScreenShareQuality.frameRates, id: \.self) { rate in
+                        Text(LocalizedString.string("voice.screen.quality.fps", rate))
+                            .tag(rate)
+                            .selectionDisabled(!allowed.contains(ScreenShareQuality(resolution: quality.resolution,
+                                                                                     frameRate: rate)))
+                    }
+                }
+                .fixedSize()
+            }
+            if allowed.count < ScreenShareQuality.all.count {
+                Text(LocalizedString.string("voice.screen.quality.locked"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    /// Choosing a resolution keeps the frame rate when allowed, else the best one it allows.
+    private var resolution: Binding<ScreenShareResolution> {
+        Binding(get: { quality.resolution }, set: { value in
+            quality = ScreenShareQualityPolicy.resolve(ScreenShareQuality(resolution: value, frameRate: quality.frameRate),
+                                                       allowed: allowed.filter { $0.resolution == value })
+        })
+    }
+
+    private var frameRate: Binding<Int> {
+        Binding(get: { quality.frameRate }, set: { value in
+            let candidate = ScreenShareQuality(resolution: quality.resolution, frameRate: value)
+            if allowed.contains(candidate) { quality = candidate }
+        })
     }
 }

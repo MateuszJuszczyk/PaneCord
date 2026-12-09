@@ -27,6 +27,7 @@ struct VoiceMixer {
                 mixed[index] += Int32((Double(sample) * volume).rounded())
             }
         }
-        return mixed.map { Int16(clamping: $0) }
+        // Boosted or simultaneous voices can exceed full scale; limit softly instead of clipping.
+        return VoiceLimiter.limit(mixed)
     }
 }

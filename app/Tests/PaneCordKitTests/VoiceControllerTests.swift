@@ -96,6 +96,29 @@ private actor VoicePermissionGate {
         #expect(audio.stops == 1)
         #expect(!controller.isActive)
     }
+
+    @Test func switchingCallsAsksFirstThenLeavesBeforeJoining() async throws {
+        let service = FakeVoiceService(), audio = FakeVoiceAudio()
+        let controller = VoiceController(service: service, permission: { true }, makeAudio: { _ in audio })
+        defer { controller.stop() }
+        controller.requestJoin(guild: 1, channel: 2, name: "General")
+        #expect(controller.pendingSwitch == nil, "nothing to leave, so no question")
+        for _ in 0..<100 where audio.starts == 0 { try await Task.sleep(for: .milliseconds(2)) }
+        controller.requestJoin(guild: 1, channel: 2, name: "General")
+        #expect(controller.pendingSwitch == nil, "the current channel is not a switch")
+        controller.requestJoin(guild: 1, channel: 3, name: "Gaming")
+        #expect(controller.pendingSwitch?.channel == 3)
+        #expect(controller.channel == 2)
+        controller.cancelSwitch()
+        #expect(controller.pendingSwitch == nil && controller.channel == 2)
+        controller.requestJoin(guild: 1, channel: 3, name: "Gaming")
+        controller.confirmSwitch()
+        #expect(controller.channel == 3)
+        for _ in 0..<200 where await service.joins < 2 { try await Task.sleep(for: .milliseconds(2)) }
+        #expect(await service.leaves == 1)
+        #expect(await service.joins == 2)
+        #expect(await service.state.channel == 3, "the leave finished before the new join")
+    }
 }
 
 @Suite @MainActor struct VoiceMicrophoneTestTests {
@@ -116,13 +139,15 @@ private actor VoicePermissionGate {
     }
 
     @Test func inputLevelUsesGainAndClearsBetweenSamples() {
-        let meter = MicrophoneTestMeter()
-        let samples = [Int16(16_384), -16_384]
-        meter.accept(samples)
-        let original = meter.read(gain: 1)
-        #expect(original > 0)
-        #expect(meter.read(gain: 1) == 0)
-        meter.accept(samples)
-        #expect(meter.read(gain: 0.25) < original)
+        let conditioner = VoiceInputConditioner()
+        let samples = [Int16](repeating: 8_192, count: 1_920)
+        _ = conditioner.process(samples)
+        let original = conditioner.readMeter().level
+        #expect(original > -15 && original < -10)
+        #expect(conditioner.readMeter().level == VoiceActivityDetector.floorDecibels)
+        conditioner.configure(gain: 0.25, activity: .passThrough)
+        _ = conditioner.process(samples)
+        #expect(conditioner.readMeter().level < original - 10)
+        #expect(VoiceInputConditioner.gauge(original) > 0.7)
     }
 }

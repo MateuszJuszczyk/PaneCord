@@ -66,16 +66,28 @@ final class VoiceSampleQueue: @unchecked Sendable {
 struct VoicePlayback: Sendable {
     let call = VoiceSampleQueue(capacity: 48_000 * 2) // one second
     let screen = VoiceSampleQueue(capacity: 9_600 * 2) // 200 ms
+    /// Output level, 0...200 %. Read on the render thread without locking.
+    let gain = VoiceOutputGain()
 
     func read(left: UnsafeMutablePointer<Float>, right: UnsafeMutablePointer<Float>, frames: Int) {
         call.read(left: left, right: right, frames: frames)
         screen.read(left: left, right: right, frames: frames, addingToOutput: true)
+        let gain = gain.value.load(ordering: .relaxed)
+        guard gain != 1 else { return }
+        for frame in 0..<frames {
+            left[frame] = VoiceLimiter.limit(left[frame] * gain)
+            right[frame] = VoiceLimiter.limit(right[frame] * gain)
+        }
     }
 
     func clear() {
         call.clear()
         screen.clear()
     }
+}
+
+final class VoiceOutputGain: Sendable {
+    let value = Atomic<Float>(1)
 }
 
 /// Groups converted samples into 20 ms frames, preserving a partial frame across buffers.
@@ -119,6 +131,10 @@ public final class VoiceAudioEngine: @unchecked Sendable {
     private var pendingBuffers = 0
     private var source: AVAudioSourceNode?
     private var devices = VoiceDeviceApplier()
+    /// Voice processing the running engine was started with.
+    private var activeProcessing = VoiceProcessingOptions.off
+    /// Gain and the voice-activity gate, applied on the capture worker.
+    let conditioner = VoiceInputConditioner()
     /// The last device switch failure. A failed switch keeps the previous device.
     public private(set) var deviceError: String?
     private let onCapture: @Sendable ([Int16]) -> Void
@@ -141,10 +157,45 @@ public final class VoiceAudioEngine: @unchecked Sendable {
                 try self.setDevice(uid, on: self.engine.outputNode.audioUnit,
                                    defaultSelector: kAudioHardwarePropertyDefaultOutputDevice)
             })
-        engine.inputNode.volume = Float(devices.applied.inputVolume)
-        engine.mainMixerNode.outputVolume = Float(devices.applied.outputVolume)
+        // Levels are applied in software so 100...200 % can pass the limiter; the tap would not
+        // see the input node's mixing volume anyway.
+        playback.gain.value.store(Float(devices.applied.outputVolume), ordering: .relaxed)
+        conditioner.configure(gain: devices.applied.inputVolume,
+                              activity: source == nil ? .passThrough : settings.voiceActivity)
         deviceError = message
+        let processing = settings.processing
+        if engine.isRunning, source != nil, processing != activeProcessing {
+            if processing.enabled == activeProcessing.enabled {
+                // Gain control can change while the unit runs.
+                engine.inputNode.isVoiceProcessingAGCEnabled = processing.automaticGainControl
+                activeProcessing = processing
+            } else {
+                // Turning the unit on or off needs a stopped engine and a new tap format.
+                stop()
+                do { try start() } catch { deviceError = Self.processingFailure }
+                return deviceError
+            }
+        }
         return message
+    }
+
+    static let processingFailure = "Voice processing could not start on this device. Using the microphone without it."
+
+    /// Enables or bypasses Apple voice processing. Requires a stopped engine. Ducking of other
+    /// audio is kept at its minimum, so a call does not quieten music or a shared screen.
+    private func configureProcessing(_ options: VoiceProcessingOptions) throws {
+        let input = engine.inputNode
+        if input.isVoiceProcessingEnabled != options.enabled {
+            try input.setVoiceProcessingEnabled(options.enabled)
+            // The I/O units are rebuilt, so the selected devices must be applied again.
+            devices = VoiceDeviceApplier()
+        }
+        if options.enabled {
+            input.isVoiceProcessingAGCEnabled = options.automaticGainControl
+            input.voiceProcessingOtherAudioDuckingConfiguration =
+                AVAudioVoiceProcessingOtherAudioDuckingConfiguration(enableAdvancedDucking: false, duckingLevel: .min)
+        }
+        activeProcessing = options
     }
 
     private func setDevice(_ uid: String?,
@@ -188,7 +239,6 @@ public final class VoiceAudioEngine: @unchecked Sendable {
               !CoreAudioDevices.streams(device, kAudioObjectPropertyScopeInput).isEmpty else {
             throw VoiceAudioError.deviceUnavailable
         }
-        try setDevice(device, on: engine.inputNode.audioUnit)
         try start(captureDevice: device)
         return device
     }
@@ -208,6 +258,23 @@ public final class VoiceAudioEngine: @unchecked Sendable {
 
     private func start(captureDevice: AudioDeviceID?) throws {
         guard !engine.isRunning else { return }
+        let processing = VoiceDeviceSettings.load().processing
+        do {
+            try configureProcessing(processing)
+            try start(captureDevice: captureDevice, processing: processing)
+        } catch where processing.enabled {
+            // Some devices refuse the processing unit; capture without it rather than not at all.
+            stop()
+            try configureProcessing(.off)
+            try start(captureDevice: captureDevice, processing: .off)
+            deviceError = Self.processingFailure
+        }
+    }
+
+    private func start(captureDevice: AudioDeviceID?, processing: VoiceProcessingOptions) throws {
+        if let captureDevice {
+            try setDevice(captureDevice, on: engine.inputNode.audioUnit)
+        }
         let input = engine.inputNode
         let inputFormat = input.outputFormat(forBus: 0)
         guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0,
@@ -220,7 +287,11 @@ public final class VoiceAudioEngine: @unchecked Sendable {
         generation += 1
         let currentGeneration = generation
         stateLock.unlock()
-        let processor = CaptureProcessor(converter: converter, outputFormat: outputFormat, callback: onCapture)
+        let conditioner = self.conditioner
+        let onCapture = self.onCapture
+        let processor = CaptureProcessor(converter: converter, outputFormat: outputFormat) { frame in
+            if let admitted = conditioner.process(frame) { onCapture(admitted) }
+        }
         let gate = captureGate
         input.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { [weak self] buffer, _ in
             guard gate.isOpen else { return }

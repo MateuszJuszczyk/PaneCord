@@ -3389,7 +3389,7 @@ public final class AppModel {
             let sections = sidebarSections(guild: id)
             // `-PaneCordInitialChannel <name>` picks another first channel (screenshots, demos).
             let name = UserDefaults.standard.string(forKey: "PaneCordInitialChannel") ?? "general"
-            let preferred = sections.flatMap(\.channels).first { $0.name == name } ?? sections.flatMap(\.channels).first { $0.kind.isMessageable }
+            let preferred = sections.flatMap(\.channels).first { $0.name == name } ?? sections.flatMap(\.channels).first { $0.kind.isMessageable && $0.kind != .voice }
             if let preferred { await select(channel: preferred.id, intent: intent) }
         }
     }
@@ -4231,6 +4231,11 @@ public final class AppModel {
             .sorted { $0.position < $1.position }
     }
 
+    /// The preview image of one live stream, or nil when Discord has none to show.
+    public func streamPreview(key: String) async -> URL? {
+        try? await service.streamPreview(key: key)
+    }
+
     /// Removes one ban. The caller owns the ban list, so this only reports success.
     @discardableResult
     public func unbanMember(guild: Snowflake, user: Snowflake) async -> Bool {
@@ -4664,7 +4669,7 @@ public final class AppModel {
     public func answerCall(_ channel: Snowflake) async {
         guard channel != 0 else { return }
         let name = privateChannels.first { $0.id == channel }?.displayName ?? ""
-        voice.join(guild: 0, channel: channel, name: name)
+        voice.requestJoin(guild: 0, channel: channel, name: name)
         await stopRinging(channel)
     }
 
@@ -4680,7 +4685,7 @@ public final class AppModel {
         let shouldRing = dmCall(channel: channel.id) == nil
         let session = resetGeneration
         ringError = nil
-        voice.join(guild: 0, channel: channel.id, name: channel.displayName) { [weak self] in
+        voice.requestJoin(guild: 0, channel: channel.id, name: channel.displayName) { [weak self] in
             guard shouldRing else { return }
             Task {
                 guard let self, self.resetGeneration == session, self.voice.channel == channel.id else { return }
@@ -4703,7 +4708,7 @@ public final class AppModel {
     public func joinCall(_ channel: Snowflake) {
         guard channel != 0 else { return }
         let name = privateChannels.first { $0.id == channel }?.displayName ?? ""
-        voice.join(guild: 0, channel: channel, name: name)
+        voice.requestJoin(guild: 0, channel: channel, name: name)
     }
 
     /// Record an emoji burst somebody sent into a voice channel. Only the newest burst per

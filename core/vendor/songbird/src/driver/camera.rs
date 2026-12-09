@@ -37,12 +37,43 @@ pub struct CameraPacket {
     pub payload: Vec<u8>,
 }
 
+/// The upper bound an outgoing video stream announces in its `streams` entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VideoQuality {
+    /// Largest encoded width in pixels.
+    pub width: u32,
+    /// Largest encoded height in pixels.
+    pub height: u32,
+    /// Largest frame rate.
+    pub framerate: u32,
+    /// Target bitrate in bits per second.
+    pub bitrate: u32,
+}
+
+impl VideoQuality {
+    /// The camera's fixed 720p30 profile.
+    pub const CAMERA: Self = Self {
+        width: 1280,
+        height: 720,
+        framerate: 30,
+        bitrate: 2_500_000,
+    };
+    /// The Go Live profile used when the sender chose none.
+    pub const SCREEN: Self = Self {
+        width: 1920,
+        height: 1080,
+        framerate: 15,
+        bitrate: 4_000_000,
+    };
+}
+
 /// A call's current camera connection.
 #[derive(Default)]
 pub struct Camera {
     active: Mutex<Option<Arc<CameraMedia>>>,
     closed: AtomicBool,
     screen: Option<bool>,
+    quality: Option<VideoQuality>,
 }
 
 impl Camera {
@@ -54,8 +85,26 @@ impl Camera {
         }
     }
 
+    /// A Go Live connection that announces `quality` instead of the default screen profile.
+    pub fn screen_with_quality(publish: bool, quality: Option<VideoQuality>) -> Self {
+        Self {
+            screen: Some(publish),
+            quality,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn screen_mode(&self) -> Option<bool> {
         self.screen
+    }
+
+    /// The bound the outgoing stream announces.
+    pub fn video_quality(&self) -> VideoQuality {
+        self.quality.unwrap_or(if self.screen.is_some() {
+            VideoQuality::SCREEN
+        } else {
+            VideoQuality::CAMERA
+        })
     }
 
     pub(crate) fn attach(&self, media: Arc<CameraMedia>) {
@@ -181,6 +230,21 @@ pub struct CameraMedia {
     published: AtomicBool,
     screen: Option<bool>,
     screen_audio: Option<Mutex<ScreenAudio>>,
+    quality: Option<VideoQuality>,
+    stats: Mutex<ConnectionStats>,
+}
+
+/// What the voice connection reports about itself, for a connection-info panel.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ConnectionStats {
+    /// Round trip of the last acknowledged voice gateway heartbeat, in milliseconds.
+    pub gateway_rtt_ms: Option<u32>,
+    /// The transport encryption mode Discord selected, e.g. `aead_aes256_gcm_rtpsize`.
+    pub encryption_mode: Option<String>,
+    /// The negotiated DAVE protocol version; zero when end-to-end encryption is off.
+    pub dave_protocol: u16,
+    /// The DAVE voice privacy code of the current MLS group, when one is established.
+    pub privacy_code: Option<String>,
 }
 
 impl std::fmt::Debug for CameraMedia {
@@ -197,6 +261,39 @@ impl CameraMedia {
             screen_audio: (screen == Some(true)).then(|| Mutex::new(ScreenAudio::new())),
             ..Self::default()
         }
+    }
+
+    /// A snapshot of the connection facts recorded so far.
+    pub fn stats(&self) -> ConnectionStats {
+        self.stats.lock().unwrap().clone()
+    }
+
+    pub(crate) fn record_heartbeat_rtt(&self, rtt: std::time::Duration) {
+        let millis = u32::try_from(rtt.as_millis()).unwrap_or(u32::MAX);
+        self.stats.lock().unwrap().gateway_rtt_ms = Some(millis);
+    }
+
+    pub(crate) fn record_encryption_mode(&self, mode: &str) {
+        self.stats.lock().unwrap().encryption_mode = Some(mode.to_owned());
+    }
+
+    pub(crate) fn record_dave(&self, protocol: u16, privacy_code: Option<&str>) {
+        let mut stats = self.stats.lock().unwrap();
+        stats.dave_protocol = protocol;
+        stats.privacy_code = privacy_code.map(str::to_owned);
+    }
+
+    pub(crate) fn with_quality(mut self, quality: VideoQuality) -> Self {
+        self.quality = Some(quality);
+        self
+    }
+
+    fn quality(&self) -> VideoQuality {
+        self.quality.unwrap_or(if self.screen.is_some() {
+            VideoQuality::SCREEN
+        } else {
+            VideoQuality::CAMERA
+        })
     }
 
     pub(crate) fn publishes_screen(&self) -> bool {
@@ -534,17 +631,18 @@ impl CameraMedia {
     pub(crate) fn announcement(&self, enabled: bool) -> Value {
         let state = self.signal.lock().unwrap();
         let (video, rtx, streams) = if enabled && state.h264 && state.video != 0 {
+            let quality = self.quality();
             (
                 state.video,
                 state.rtx,
                 json!([{
                     "type":"video", "rid":"100", "quality":100, "active":true,
                     "ssrc":state.video, "rtx_ssrc":state.rtx,
-                    "max_bitrate":if self.screen.is_some() {4_000_000} else {2_500_000},
-                    "max_framerate":if self.screen.is_some() {15} else {30},
+                    "max_bitrate":quality.bitrate,
+                    "max_framerate":quality.framerate,
                     "max_resolution":{"type":"fixed",
-                        "width":if self.screen.is_some() {1920} else {1280},
-                        "height":if self.screen.is_some() {1080} else {720}
+                        "width":quality.width,
+                        "height":quality.height
                     }
                 }]),
             )
@@ -750,6 +848,49 @@ mod tests {
         assert!(!camera.status().1);
         camera.observe(14, &json!({"video_codec": "AV1"}));
         assert!(!camera.supported_session());
+    }
+
+    #[test]
+    fn connection_stats_keep_the_latest_facts() {
+        let camera = CameraMedia::new(None);
+        assert_eq!(camera.stats(), ConnectionStats::default());
+        camera.record_heartbeat_rtt(std::time::Duration::from_millis(42));
+        camera.record_encryption_mode("aead_aes256_gcm_rtpsize");
+        camera.record_dave(1, Some("12345 67890"));
+        let stats = camera.stats();
+        assert_eq!(stats.gateway_rtt_ms, Some(42));
+        assert_eq!(stats.encryption_mode.as_deref(), Some("aead_aes256_gcm_rtpsize"));
+        assert_eq!((stats.dave_protocol, stats.privacy_code.as_deref()), (1, Some("12345 67890")));
+        camera.record_dave(0, None);
+        assert_eq!(camera.stats().privacy_code, None);
+    }
+
+    #[test]
+    fn go_live_announces_the_chosen_quality() {
+        let quality = VideoQuality {
+            width: 2560,
+            height: 1440,
+            framerate: 60,
+            bitrate: 12_000_000,
+        };
+        let camera = CameraMedia::new(Some(true)).with_quality(quality);
+        camera.observe(2, &json!({"ssrc": 70, "streams": [{"ssrc": 71, "rtx_ssrc": 72}]}));
+        camera.observe(4, &json!({"video_codec": "H264"}));
+        let stream = &camera.announcement(true)["d"]["streams"][0];
+        assert_eq!(stream["max_framerate"], 60);
+        assert_eq!(stream["max_bitrate"], 12_000_000);
+        assert_eq!(stream["max_resolution"]["width"], 2560);
+        assert_eq!(stream["max_resolution"]["height"], 1440);
+        let default = CameraMedia::new(Some(true));
+        default.observe(2, &json!({"ssrc": 70, "streams": [{"ssrc": 71}]}));
+        default.observe(4, &json!({"video_codec": "H264"}));
+        assert_eq!(default.announcement(true)["d"]["streams"][0]["max_framerate"], 15);
+        assert_eq!(
+            Camera::screen_with_quality(true, Some(quality)).video_quality(),
+            quality
+        );
+        assert_eq!(Camera::screen(true).video_quality(), VideoQuality::SCREEN);
+        assert_eq!(Camera::default().video_quality(), VideoQuality::CAMERA);
     }
 
     #[test]

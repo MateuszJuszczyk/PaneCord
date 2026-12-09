@@ -36,10 +36,13 @@ public struct VoiceUserAudioSettings: Equatable, Sendable {
         entries[user] = entry == VoiceUserAudio() ? nil : entry
     }
 
-    /// Clamps a level into 0...1, treating a non-finite value as full volume.
+    /// The highest local level, 200 %. The mixer limits the boosted sum.
+    public static let maximumVolume = 2.0
+
+    /// Clamps a level into 0...200 %, treating a non-finite value as full volume.
     static func level(_ value: Double) -> Double {
         guard value.isFinite else { return 1 }
-        return min(max(value, 0), 1)
+        return min(max(value, 0), maximumVolume)
     }
 
     static let defaultsKey = "PaneCord.voiceUserAudio"

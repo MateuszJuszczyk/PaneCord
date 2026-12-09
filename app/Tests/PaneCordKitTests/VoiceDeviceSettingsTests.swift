@@ -21,7 +21,9 @@ private struct DeviceSwitchFailure: Error {}
     settings.inputVolume = 0.4
     settings.outputVolume = 0.8
     settings.inputMode = .pushToTalk
-    settings.pushToTalkKey = "Option"
+    settings.pushToTalkShortcut = PushToTalkShortcut.legacy("Option")
+    settings.noiseSuppression = .off
+    settings.voiceActivityThreshold = -30
     settings.save(to: store)
     #expect(VoiceDeviceSettings.load(from: store) == settings)
     VoiceDeviceSettings().save(to: store)
@@ -36,9 +38,9 @@ private struct DeviceSwitchFailure: Error {}
     let decoded = try JSONDecoder().decode(VoiceDeviceSettings.self,
                                            from: Data(#"{"inputMode":"future","inputVolume":4.5,"outputVolume":-2,"pushToTalkKey":""}"#.utf8))
     #expect(decoded.inputMode == .voiceActivity)
-    #expect(decoded.inputVolume == 1)
+    #expect(decoded.inputVolume == VoiceDeviceSettings.maximumLevel)
     #expect(decoded.outputVolume == 0)
-    #expect(decoded.pushToTalkKey == defaults.pushToTalkKey)
+    #expect(decoded.pushToTalkShortcut == .control, "an empty legacy key name keeps the default")
     let partial = try JSONDecoder().decode(VoiceDeviceSettings.self, from: Data(#"{"inputUID":"Mic"}"#.utf8))
     #expect(partial.inputUID == "Mic" && partial.outputUID == nil)
     #expect(partial.inputVolume == 1 && partial.inputMode == .voiceActivity)

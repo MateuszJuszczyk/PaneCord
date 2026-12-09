@@ -56,6 +56,8 @@ pub(crate) struct AuxNetwork {
     last_heartbeat_nonce: Option<u64>,
     #[cfg(feature = "panecord-require-dave")]
     missed_heartbeats: u8,
+    #[cfg(feature = "panecord-require-dave")]
+    last_heartbeat_sent: Option<Instant>,
 
     attempt_idx: usize,
     info: ConnectionInfo,
@@ -97,6 +99,8 @@ impl AuxNetwork {
             last_heartbeat_nonce: None,
             #[cfg(feature = "panecord-require-dave")]
             missed_heartbeats: 0,
+            #[cfg(feature = "panecord-require-dave")]
+            last_heartbeat_sent: None,
 
             attempt_idx,
             info,
@@ -318,6 +322,10 @@ impl AuxNetwork {
             Uniform::new(0, JS_MAX_INT).expect("uniform range is finite and nonempty");
         let nonce = rand::rng().sample(nonce_range);
         self.last_heartbeat_nonce = Some(nonce);
+        #[cfg(feature = "panecord-require-dave")]
+        {
+            self.last_heartbeat_sent = Some(Instant::now());
+        }
 
         trace!("Sent heartbeat {:?}", self.speaking);
 
@@ -447,6 +455,17 @@ impl AuxNetwork {
                         #[cfg(feature = "panecord-require-dave")]
                         {
                             self.missed_heartbeats = 0;
+                            if let (Some(sent), Some(camera)) =
+                                (self.last_heartbeat_sent.take(), self.ws_client.1.as_ref())
+                            {
+                                camera.record_heartbeat_rtt(sent.elapsed());
+                                let protocol = self.dave_protocol_version.load(Ordering::Acquire);
+                                let session = self.dave_session.read().unwrap();
+                                let code = session
+                                    .as_ref()
+                                    .and_then(davey::DaveSession::voice_privacy_code);
+                                camera.record_dave(protocol, code);
+                            }
                         }
                         trace!("Heartbeat ACK received.");
                     } else {
