@@ -617,7 +617,7 @@ struct Composer: View {
                     Text(LocalizedString.string("chat.composer.editing")).font(.caption.weight(.semibold))
                     Spacer()
                     Button(LocalizedString.string("chat.common.cancel")) { editState.cancel() }.controlSize(.small)
-                }.padding(.horizontal, 14)
+                }.padding(.horizontal, 14).transition(.opacity.combined(with: .move(edge: .bottom)))
             } else if let reply = replyState.reply {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
@@ -628,9 +628,9 @@ struct Composer: View {
                     Spacer()
                     Button { replyState.cancel() } label: { Image(systemName: "xmark") }
                         .buttonStyle(.plain).help(LocalizedString.string("chat.composer.cancelReply")).accessibilityLabel(LocalizedString.string("chat.composer.cancelReply"))
-                }.padding(.horizontal, 14)
+                }.padding(.horizontal, 14).transition(.opacity.combined(with: .move(edge: .bottom)))
             }
-            if let notice = model.interactionNotice, notice.channel == channelID { noticeBanner(notice) }
+            if let notice = model.interactionNotice, notice.channel == channelID { noticeBanner(notice).transition(.opacity.combined(with: .move(edge: .bottom))) }
             slowmodeHint
             if editState.message == nil, SilentSend.isSilent(draft) {
                 HStack(spacing: 6) {
@@ -640,11 +640,13 @@ struct Composer: View {
                         .buttonStyle(.link).font(.caption)
                 }
                 .padding(.horizontal, 14)
+                .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
             if let localCommandError {
                 Label(localCommandError, systemImage: "exclamationmark.circle")
                     .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 14)
                     .accessibilityLabel(localCommandError)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
         // One glass container: the send button is a water drop that pinches off the capsule
         // and coalesces back into it (see `SendDrop`). Driven per display frame only while it
@@ -833,6 +835,13 @@ struct Composer: View {
             draft = model.draft(for: channelID)
             focused = true
         }
+        .paneMotion(value: accessorySignature, duration: 0.18)
+    }
+
+    /// Which accessory rows (reply, edit, attachments, notices) are showing, so they
+    /// slide in and stack/unstack smoothly instead of pushing the composer pill down.
+    private var accessorySignature: String {
+        "\(editState.message != nil)|\(replyState.reply?.messageID ?? 0)|\(model.interactionNotice?.channel == channelID)|\(model.slowmodeSeconds(for: channelID) > 0)|\(editState.message == nil && SilentSend.isSilent(draft))|\(localCommandError ?? "")|\(attachmentDraft.attachments.count)|\(attachmentDraft.isLoading)|\(attachmentDraft.failure != nil)"
     }
 
     private var insertionTools: some View {
@@ -937,7 +946,7 @@ struct Composer: View {
     }
 
     @ViewBuilder private var attachmentBar: some View {
-        if attachmentDraft.isLoading { ProgressView(LocalizedString.string("chat.composer.preparingAttachments")).controlSize(.small).padding(.horizontal, 14) }
+        if attachmentDraft.isLoading { ProgressView(LocalizedString.string("chat.composer.preparingAttachments")).controlSize(.small).padding(.horizontal, 14).transition(.opacity) }
         if !attachmentDraft.attachments.isEmpty {
             ScrollView {
                 VStack(spacing: 6) {
@@ -949,9 +958,11 @@ struct Composer: View {
             }
             .frame(height: CGFloat(min(attachmentDraft.attachments.count, 3) * 36 - 6))
             .scrollBounceBehavior(.basedOnSize)
+            .transition(.opacity)
         }
         if let failure = attachmentDraft.failure {
             Text(attachmentError(failure)).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 14)
+                .transition(.opacity)
         }
     }
     private func attachmentError(_ failure: AttachmentDraftStore.Failure) -> String {
@@ -1075,6 +1086,7 @@ struct Composer: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 14)
+                        .transition(.opacity)
                         .accessibilityLabel(LocalizedString.string("chat.composer.slowmodeLabel"))
                         .accessibilityValue(LocalizedString.string("chat.composer.slowmodeRemaining", remaining))
                 }
