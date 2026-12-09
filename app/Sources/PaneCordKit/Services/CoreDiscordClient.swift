@@ -102,7 +102,9 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
     }
     public func accountPresentation() async -> AccountPresentation? {
         let snapshot = client.accountProjection()
-        return AccountPresentation(user: snapshot.user.map(Self.user), guilds: Self.guilds(snapshot), privateChannels: Self.privateChannels(snapshot))
+        return AccountPresentation(user: snapshot.user.map(Self.user), guilds: Self.guilds(snapshot),
+                                   privateChannels: Self.privateChannels(snapshot),
+                                   userSettings: Self.userSettings(snapshot))
     }
     public func userSettings() async -> UserSettings? { Self.userSettings(client.accountProjection()) }
     public func knownUsers(ids: [Snowflake]) async -> [User] { client.projectedUsers(ids: ids).map(Self.user) }
@@ -471,6 +473,26 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
                                   suppressEveryone: value.suppressEveryone, suppressRoles: value.suppressRoles,
                                   mobilePush: value.mobilePush,
                                   channelOverrideCount: Int(clamping: value.channelOverrideCount))
+    }
+    public func notificationScopes() async -> [Snowflake: NotificationScope] {
+        func date(_ milliseconds: Int64?) -> Date? {
+            milliseconds.map { Date(timeIntervalSince1970: TimeInterval($0) / 1_000) }
+        }
+        return Dictionary(client.notificationScopes().map { scope in
+            let channels = scope.channels.map {
+                ($0.channelId, NotificationChoice(muted: $0.muted, mutedUntil: date($0.mutedUntilMs),
+                                                  level: $0.messageNotifications))
+            }
+            return (scope.guildId, NotificationScope(
+                server: NotificationChoice(muted: scope.muted, mutedUntil: date(scope.mutedUntilMs),
+                                           level: scope.messageNotifications),
+                suppressEveryone: scope.suppressEveryone, suppressRoles: scope.suppressRoles,
+                mobilePush: scope.mobilePush ?? true,
+                channels: Dictionary(channels, uniquingKeysWith: { _, new in new })))
+        }, uniquingKeysWith: { _, new in new })
+    }
+    public func guildPermissions() async -> [Snowflake: UInt64] {
+        Dictionary(client.guildPermissions().map { ($0.guildId, $0.bits) }, uniquingKeysWith: { _, new in new })
     }
     public func readGuildNotifications(guild: Snowflake) async throws -> GuildNotificationSettings {
         Self.guildNotificationSettings(try await client.readGuildNotifications(guild: guild))

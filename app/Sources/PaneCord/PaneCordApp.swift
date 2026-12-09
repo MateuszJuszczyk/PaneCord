@@ -18,18 +18,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 struct PaneCordApp: App {
     @Environment(\.openWindow) private var openWindow
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @State private var session = AppSession()
+    @State private var session: AppSession
     @State private var shortcuts = NavigationShortcuts()
     /// Demo/screenshot mode: `-PaneCordMock YES` or `PANECORD_MOCK=1` runs the UI on
-    /// `MockDiscordClient` and never touches the Keychain session or the network.
-    @State private var mockModel: AppModel? = {
-        let enabled = UserDefaults.standard.bool(forKey: "PaneCordMock") || ProcessInfo.processInfo.environment["PANECORD_MOCK"] == "1"
-        return enabled ? AppModel(service: MockDiscordClient(), persistsAppearance: false) : nil
-    }()
+    /// `MockDiscordClient` and never touches the Keychain session or the account.
+    @State private var mockModel: AppModel?
     private var activeModel: AppModel? { mockModel ?? session.model }
     /// The interface language. Every string is resolved while a body is evaluated, so a
     /// switch has to rebuild the tree rather than wait for the next redraw.
     @State private var localization = LocalizationStore.shared
+
+    init() {
+        let enabled = UserDefaults.standard.bool(forKey: "PaneCordMock") || ProcessInfo.processInfo.environment["PANECORD_MOCK"] == "1"
+        let mock = enabled ? AppModel(service: MockDiscordClient(), persistsAppearance: false) : nil
+        let session = AppSession()
+        if mock == nil {
+            // Overlap Keychain read and Rust SQLite cache hydration with initial window creation.
+            session.restore()
+        }
+        _session = State(initialValue: session)
+        _mockModel = State(initialValue: mock)
+    }
     var body: some Scene {
         let menuShortcuts = shortcuts.menuShortcuts
         WindowGroup("PaneCord") {
@@ -94,11 +103,11 @@ struct PaneCordApp: App {
                 .disabled(activeModel == nil || activeModel?.showingFriends == true)
             }
             CommandMenu(LocalizedString.string("app.menu.go")) {
-                Button(LocalizedString.string("app.menu.back")) { Task { await activeModel?.goBack() } }
-                    .keyboardShortcut("[", modifiers: .command)
+                Button(NavigationCommand.back.title) { Task { await activeModel?.goBack() } }
+                    .keyboardShortcut(menuShortcuts[.back])
                     .disabled(activeModel?.channelHistory.canGoBack != true)
-                Button(LocalizedString.string("app.menu.forward")) { Task { await activeModel?.goForward() } }
-                    .keyboardShortcut("]", modifiers: .command)
+                Button(NavigationCommand.forward.title) { Task { await activeModel?.goForward() } }
+                    .keyboardShortcut(menuShortcuts[.forward])
                     .disabled(activeModel?.channelHistory.canGoForward != true)
                 Divider()
                 Button(NavigationCommand.quickSwitcher.title) { activeModel?.isQuickSwitcherPresented = true }

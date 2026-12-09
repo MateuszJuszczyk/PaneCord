@@ -843,6 +843,30 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         notificationSettings[guild, default: [:]][channel] = settings
         return settings
     }
+    public func notificationScopes() async -> [Snowflake: NotificationScope] {
+        var scopes: [Snowflake: NotificationScope] = [:]
+        for (guild, channels) in notificationSettings {
+            scopes[guild, default: NotificationScope()].channels = channels.mapValues {
+                NotificationChoice(muted: $0.muted ?? false, mutedUntil: $0.muteWindow?.endTime,
+                                   level: $0.messageNotifications)
+            }
+        }
+        for (guild, settings) in guildNotificationSettings {
+            scopes[guild, default: NotificationScope()].server = NotificationChoice(
+                muted: settings.muted ?? false, mutedUntil: settings.muteWindow?.endTime,
+                level: settings.messageNotifications)
+            scopes[guild]?.suppressEveryone = settings.suppressEveryone ?? false
+            scopes[guild]?.suppressRoles = settings.suppressRoles ?? false
+            scopes[guild]?.mobilePush = settings.mobilePush ?? true
+        }
+        return scopes
+    }
+    /// The mock account owns its servers.
+    public func guildPermissions() async -> [Snowflake: UInt64] {
+        let owned = (world.nodes + createdGuilds.map(GuildNode.guild)).flatMap(\.allGuilds)
+        return Dictionary(owned.map { ($0.id, UInt64.max) }, uniquingKeysWith: { first, _ in first })
+    }
+
     public func readGuildNotifications(guild: Snowflake) async throws -> GuildNotificationSettings {
         try await delay()
         guard guild != 0 else { throw DiscordServiceError.unknownChannel }
@@ -1121,6 +1145,7 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     public func leaveChannel(_ channel: Snowflake) async throws {
         try await delay()
         groupDMs.removeAll { $0.id == channel }
+        leftDMs.insert(channel)
     }
     /// Conversations this account has left. The seeded ones live in the immutable world, so
     /// leaving is recorded here rather than by removing the row.

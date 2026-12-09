@@ -8,8 +8,8 @@ struct GuildRail: View {
     private static let directMessagesIcon = Bundle.module
         .url(forResource: "DirectMessagesIcon", withExtension: "png")
         .flatMap { NSImage(contentsOf: $0) }
-    /// The layout key of the row being dragged, so a drop can name its source.
-    @State private var dragging: String?
+    @State private var drag = RailDragModel()
+    @State private var scroll = ScrollPosition()
 
     var body: some View {
         @Bindable var model = model
@@ -34,25 +34,13 @@ struct GuildRail: View {
 
                 Capsule().fill(.primary.opacity(0.12)).frame(width: 28, height: 2).padding(.vertical, 2)
 
-                ForEach(model.guildNodes) { node in
-                    Group {
-                        switch node {
-                        case .guild(let guild): GuildButton(guild: guild)
-                        case .folder(let folder): FolderView(folder: folder)
-                        }
+                ForEach(model.guildNodes, id: \.folderKey) { node in
+                    switch node {
+                    case .guild(let guild):
+                        GuildButton(guild: guild)
+                            .modifier(RailDraggable(item: .guild(guild.id)))
+                    case .folder(let folder): FolderView(folder: folder)
                     }
-                    .onDrag {
-                        dragging = node.folderKey
-                        return NSItemProvider(object: node.folderKey as NSString)
-                    }
-                    .onDrop(of: [.text], delegate: GuildNodeDrop(
-                        target: node.folderKey,
-                        dragging: $dragging,
-                        isEnabled: !model.isSavingFolders
-                    ) { key, target in
-                        guard let index = model.guildNodes.firstIndex(where: { $0.folderKey == target }) else { return }
-                        Task { await model.moveGuildEntry(key: key, to: index) }
-                    })
                 }
 
                 RailItem(isSelected: false, hasUnread: false, mentions: 0, id: "add", help: "Add a Server") {
@@ -64,7 +52,28 @@ struct GuildRail: View {
             }
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity)
+            .coordinateSpace(.named(RailDragModel.space))
+            .overlay(alignment: .topLeading) { RailDragOverlay() }
         }
+        .scrollPosition($scroll)
+        .onScrollGeometryChange(for: RailViewport.self) {
+            RailViewport(offset: $0.contentOffset.y, height: $0.containerSize.height, content: $0.contentSize.height)
+        } action: { _, viewport in drag.viewport = viewport }
+        // Scroll along while a drag is held near the top or bottom of the rail.
+        .task(id: drag.autoScroll) {
+            guard drag.autoScroll != 0 else { return }
+            while !Task.isCancelled {
+                let limit = max(drag.viewport.content - drag.viewport.height, 0)
+                let next = min(max(drag.viewport.offset + drag.autoScroll * 7, 0), limit)
+                if next != drag.viewport.offset {
+                    drag.scrolled(by: next - drag.viewport.offset)
+                    drag.viewport.offset = next
+                    scroll.scrollTo(y: next)
+                }
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+        }
+        .environment(drag)
         .frame(width: LayoutMetrics.railWidth)
         .sheet(isPresented: $model.isJoinServerPresented) {
             JoinServerView(initialCode: model.pendingInviteCode)
@@ -90,7 +99,11 @@ private struct GuildButton: View {
         } icon: { selected in
             GuildIcon(guild: guild, selected: selected, size: size)
         }
-        .contextMenu { GuildFolderMenu(guild: guild) }
+        .contextMenu {
+            GuildMenuItems(model: model, guild: guild)
+            Divider()
+            GuildFolderMenu(guild: guild)
+        }
     }
 }
 
@@ -117,11 +130,14 @@ private struct RailItem<Icon: View>: View {
     var help: String
     var action: () -> Void
     @ViewBuilder var icon: (Bool) -> Icon
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
             icon(isSelected || hovering)
+                .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: hovering)
+                .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: isSelected)
                 .frame(width: LayoutMetrics.railIcon, height: LayoutMetrics.railIcon)
                 .railTooltip(id: id, help)
                 .overlay(alignment: .bottomTrailing) {
@@ -137,9 +153,9 @@ private struct RailItem<Icon: View>: View {
                 .frame(width: 4, height: isSelected ? 36 : hovering ? 18 : hasUnread ? 8 : 0)
                 .offset(x: -2)
                 .opacity(isSelected || hovering || hasUnread ? 1 : 0)
+                .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: hovering)
+                .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: isSelected)
         }
-        .animation(.snappy(duration: 0.18), value: hovering)
-        .animation(.snappy(duration: 0.22), value: isSelected)
         .onHover { hovering = $0 }
         .accessibilityLabel(help + (mentions > 0 ? ", \(mentions) mentions" : hasUnread ? ", unread" : ""))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -148,6 +164,7 @@ private struct RailItem<Icon: View>: View {
 
 private struct FolderView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var folder: GuildFolder
 
     var body: some View {
@@ -156,7 +173,7 @@ private struct FolderView: View {
         VStack(spacing: 8) {
             RailItem(isSelected: false, hasUnread: !expanded && folder.hasUnread, mentions: expanded ? 0 : folder.mentionCount,
                      id: "folder-\(folder.id)", help: folder.name.isEmpty ? folder.guilds.map(\.name).joined(separator: ", ") : folder.name) {
-                withAnimation(.snappy) { model.toggleFolder(folder.id) }
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) { model.toggleFolder(folder.id) }
             } icon: { _ in
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .fill(tint.opacity(0.08))
@@ -170,15 +187,27 @@ private struct FolderView: View {
                         }
                     }
             }
+            .modifier(RailDraggable(item: .folder(folder.id), isOpenFolder: expanded))
+            .contextMenu { folderMenu }
             if expanded {
-                ForEach(folder.guilds) { guild in GuildButton(guild: guild) }
+                ForEach(folder.guilds) { guild in
+                    GuildButton(guild: guild)
+                        .modifier(RailDraggable(item: .guild(guild.id), folder: folder.id))
+                }
             }
         }
         .padding(.vertical, expanded ? 8 : 0)
         .background {
             if expanded { RoundedRectangle(cornerRadius: 16, style: .continuous).fill(tint.opacity(0.04)).frame(width: 52) }
         }
-        .contextMenu {
+    }
+
+    @ViewBuilder private var folderMenu: some View {
+            Button(LocalizedString.string("menu.markRead"), systemImage: "envelope.open") {
+                Task { for guild in folder.guilds { await model.markGuildRead(guild.id) } }
+            }
+            .disabled(!folder.hasUnread && folder.mentionCount == 0)
+            Divider()
             Button(LocalizedString.string("rail.folder.rename")) {
                 model.presentFolderEditor(GuildFolderEditorRequest(
                     mode: .edit(folder: folder.id), name: folder.name, color: folder.color))
@@ -200,7 +229,6 @@ private struct FolderView: View {
             Button(LocalizedString.string("rail.folder.dissolve"), role: .destructive) {
                 Task { await model.dissolveGuildFolder(folder.id) }
             }
-        }
     }
 }
 
@@ -218,12 +246,15 @@ private struct GuildFolderMenu: View {
                 mode: .create(guilds: [guild.id]), name: guild.name))
         }
         if !folders.isEmpty {
-            Divider()
-            ForEach(folders, id: \.key) { folder in
-                Button(LocalizedString.string("rail.folder.move", folder.name ?? "")) {
-                    Task { await model.moveGuild(guild.id, intoFolder: folder.id) }
+            let names = Dictionary(model.guildNodes.flatMap(\.allGuilds).map { ($0.id, $0.name) },
+                                   uniquingKeysWith: { first, _ in first })
+            Menu(LocalizedString.string("rail.folder.move")) {
+                ForEach(folders, id: \.key) { folder in
+                    Button(folder.title(naming: names)) {
+                        Task { await model.moveGuild(guild.id, intoFolder: folder.id) }
+                    }
+                    .disabled(folder.id == current?.id)
                 }
-                .disabled(folder.id == current?.id)
             }
         }
         if current?.isFolder == true {
@@ -308,25 +339,115 @@ private struct GuildFolderEditorSheet: View {
     }
 }
 
-/// Reorders the rail by drag. The row being dragged carries its layout key, so the drop
-/// names both ends without a second lookup.
-private struct GuildNodeDrop: DropDelegate {
-    let target: String
-    @Binding var dragging: String?
-    let isEnabled: Bool
-    let move: (String, String) -> Void
+private struct RailViewport: Equatable {
+    var offset: CGFloat = 0
+    var height: CGFloat = 0
+    var content: CGFloat = 0
+}
 
-    func validateDrop(info: DropInfo) -> Bool {
-        guard isEnabled, let dragging else { return false }
-        return dragging != target
+/// The drag in progress. Row frames and the pointer are in the rail's content coordinates.
+@MainActor @Observable
+private final class RailDragModel {
+    nonisolated static let space = "PaneCord.rail"
+
+    private(set) var item: RailDragItem?
+    private(set) var location: CGPoint = .zero
+    private(set) var target: RailDropTarget?
+    /// -1 scrolls up, 1 scrolls down.
+    private(set) var autoScroll: CGFloat = 0
+    @ObservationIgnored var rows: [RailDragItem: RailRow] = [:]
+    @ObservationIgnored var viewport = RailViewport()
+
+    func move(_ dragged: RailDragItem, to point: CGPoint) {
+        item = dragged
+        location = point
+        target = RailDrag.target(at: point.y, dragging: dragged, rows: Array(rows.values))
+        let visible = point.y - viewport.offset
+        autoScroll = visible < 36 ? -1 : visible > viewport.height - 36 ? 1 : 0
     }
 
-    func performDrop(info: DropInfo) -> Bool {
-        defer { dragging = nil }
-        guard isEnabled, let dragging, dragging != target else { return false }
-        move(dragging, target)
-        return true
+    /// The content moved under a pointer that did not.
+    func scrolled(by delta: CGFloat) {
+        guard let item else { return }
+        location.y += delta
+        target = RailDrag.target(at: location.y, dragging: item, rows: Array(rows.values))
     }
 
-    func dropExited(info: DropInfo) {}
+    func end() -> (RailDragItem, RailDropTarget)? {
+        defer { item = nil; target = nil; autoScroll = 0 }
+        guard let item, let target else { return nil }
+        return (item, target)
+    }
+}
+
+/// Makes one rail icon draggable and reports where it is drawn. A gesture rather than
+/// `onDrag`, which never starts over the icon's button.
+private struct RailDraggable: ViewModifier {
+    var item: RailDragItem
+    var folder: Snowflake? = nil
+    var isOpenFolder = false
+    @Environment(AppModel.self) private var model
+    @Environment(RailDragModel.self) private var drag
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(drag.item == item ? 0.35 : 1)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(RailDragModel.space)) } action: { frame in
+                drag.rows[item] = RailRow(item: item, folder: folder, frame: frame, isOpenFolder: isOpenFolder)
+            }
+            .onChange(of: isOpenFolder) { drag.rows[item]?.isOpenFolder = isOpenFolder }
+            .onDisappear { drag.rows[item] = nil }
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 6, coordinateSpace: .named(RailDragModel.space))
+                    .onChanged { drag.move(item, to: $0.location) }
+                    .onEnded { _ in
+                        guard let (item, target) = drag.end() else { return }
+                        Task { await model.dropOnRail(item, on: target) }
+                    },
+                isEnabled: !model.isSavingFolders)
+    }
+}
+
+/// The insertion line or folder ring, and the icon travelling with the pointer.
+private struct RailDragOverlay: View {
+    @Environment(AppModel.self) private var model
+    @Environment(RailDragModel.self) private var drag
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            if let target = drag.target, let frame = drag.rows[target.item]?.frame {
+                if case .onto = target {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(model.appearance.accent.color, lineWidth: 2)
+                        .frame(width: LayoutMetrics.railIcon + 8, height: LayoutMetrics.railIcon + 8)
+                        .position(x: frame.midX, y: frame.midY)
+                } else {
+                    let after = if case .after = target { true } else { false }
+                    Capsule()
+                        .fill(model.appearance.accent.color)
+                        .frame(width: LayoutMetrics.railIcon, height: 3)
+                        .position(x: frame.midX, y: after ? frame.maxY + 4 : frame.minY - 4)
+                }
+            }
+            if let item = drag.item {
+                preview(item)
+                    .frame(width: LayoutMetrics.railIcon, height: LayoutMetrics.railIcon)
+                    .opacity(0.85)
+                    .position(x: drag.location.x, y: drag.location.y)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private func preview(_ item: RailDragItem) -> some View {
+        switch item {
+        case .guild(let id):
+            if let guild = model.guild(id) { GuildIcon(guild: guild, selected: false) }
+        case .folder:
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(.regularMaterial)
+                .overlay { Image(systemName: "folder.fill").font(.system(size: 18)) }
+        }
+    }
 }

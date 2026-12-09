@@ -9,6 +9,7 @@ private enum BulkAction: String, Identifiable {
 struct MemberListView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isSearching = false
     @State private var query = ""
     @State private var results: [Member]?
@@ -24,10 +25,11 @@ struct MemberListView: View {
     @State private var bulkTimeoutMinutes = 10
     @State private var bulkTimeoutClears = false
     @State private var applyingModeration = false
+    @State private var cachedSections: [Section] = []
 
     var body: some View {
         let members = results ?? model.currentMembers
-        let sections = Self.sections(members)
+        let sections = cachedSections.isEmpty && !members.isEmpty ? Self.sections(members) : cachedSections
         VStack(spacing: 0) {
             HStack(spacing: 6) {
                 if isSearching || !query.isEmpty {
@@ -39,7 +41,7 @@ struct MemberListView: View {
                     if searching { ProgressView().controlSize(.mini) }
                     Button {
                         query = ""
-                        withAnimation(.smooth(duration: 0.18)) { isSearching = false }
+                        withAnimation(reduceMotion ? nil : .smooth(duration: 0.18)) { isSearching = false }
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .foregroundStyle(.secondary)
@@ -57,7 +59,7 @@ struct MemberListView: View {
                     }
                     Spacer(minLength: 4)
                     Button {
-                        withAnimation(.smooth(duration: 0.18)) { isSearching = true }
+                        withAnimation(reduceMotion ? nil : .smooth(duration: 0.18)) { isSearching = true }
                     } label: {
                         Image(systemName: "magnifyingglass")
                             .font(.callout)
@@ -126,6 +128,8 @@ struct MemberListView: View {
             }
         }
         .scrollEdgeEffectStyle(.soft, for: .vertical)
+        .onAppear { cachedSections = Self.sections(members) }
+        .onChange(of: members) { _, updated in cachedSections = Self.sections(updated) }
         .onChange(of: query) { _, value in scheduleSearch(value) }
         .onDisappear { searchTask?.cancel() }
         .sheet(item: $bulkAction) { action in bulkSheet(action) }
@@ -411,13 +415,6 @@ private struct MemberRow: View {
     var onToggleSelection: () -> Void = {}
     @State private var hovering = false
     @State private var showingProfile = false
-    @State private var renaming = false
-    @State private var nickname = ""
-    @State private var confirmingKick = false
-    @State private var confirmingBan = false
-    @State private var confirmingServerMute = false
-    @State private var confirmingServerDeafen = false
-    @State private var timeoutNotice: String?
 
     var body: some View {
         Button {
@@ -454,9 +451,7 @@ private struct MemberRow: View {
                         Text(activity).font(.subheadline).foregroundStyle(.secondary)
                             .lineLimit(1).truncationMode(.tail)
                     }
-                    if let notice = timeoutNotice {
-                        Text(notice).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    } else if let until = member.timeoutUntil, until > Date() {
+                    if let until = member.timeoutUntil, until > Date() {
                         Text(LocalizedString.string("members.list.timedOutUntil",
                                                     until.formatted(date: .abbreviated, time: .shortened)))
                             .font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -506,202 +501,11 @@ private struct MemberRow: View {
                 Button(LocalizedString.string(isSelected ? "members.list.deselect" : "members.list.select"),
                        systemImage: isSelected ? "circle" : "checkmark.circle") { onToggleSelection() }
             } else {
-            Button(LocalizedString.string("members.list.changeNickname"), systemImage: "pencil") {
-                nickname = member.nickname ?? ""
-                renaming = true
+                UserMenuItems(model: model, user: member.user)
             }
-            Divider()
-            Menu(LocalizedString.string("members.list.timeoutMenu")) {
-                ForEach(MemberTimeoutOption.all) { option in
-                    Button(option.title) { applyTimeout(option) }
-                }
-                Divider()
-                Button(LocalizedString.string("members.list.removeTimeout")) { applyTimeout(nil) }
-            }
-            .disabled(member.id == model.currentUser?.id)
-            Menu(LocalizedString.string("members.list.voiceMenu")) {
-                Button(LocalizedString.string("members.list.serverMute")) { confirmingServerMute = true }
-                    .disabled(member.isServerMuted)
-                Button(LocalizedString.string("members.list.serverDeafen")) { confirmingServerDeafen = true }
-                    .disabled(member.isServerDeafened)
-                Divider()
-                Button(LocalizedString.string("members.list.removeServerMute")) { Task { await applyVoiceState(mute: false, deaf: nil) } }
-                    .disabled(!member.isServerMuted)
-                Button(LocalizedString.string("members.list.removeServerDeafen")) { Task { await applyVoiceState(mute: nil, deaf: false) } }
-                    .disabled(!member.isServerDeafened)
-                Divider()
-                Menu(LocalizedString.string("members.list.moveMenu")) {
-                    let targets = model.voiceChannels(guild: guildID)
-                    if targets.isEmpty {
-                        Button(LocalizedString.string("members.list.noVoiceChannels")) {}.disabled(true)
-                    } else {
-                        ForEach(targets) { channel in
-                            Button(channel.name) { Task { await applyMove(to: channel.id) } }
-                        }
-                    }
-                    Divider()
-                    Button(LocalizedString.string("members.list.disconnectVoice")) {
-                        Task { await applyMove(to: nil) }
-                    }
-                }
-            }
-            .disabled(member.id == model.currentUser?.id)
-            Menu(LocalizedString.string("members.list.rolesMenu")) {
-                let assignable = model.assignableRoles(guild: guildID)
-                if assignable.isEmpty {
-                    Button(LocalizedString.string("members.list.noAssignableRoles")) {}.disabled(true)
-                } else {
-                    ForEach(assignable) { role in
-                        Button {
-                            toggleRole(role)
-                        } label: {
-                            if hasRole(role) {
-                                Label(role.name, systemImage: "checkmark")
-                            } else {
-                                Text(role.name)
-                            }
-                        }
-                    }
-                }
-            }
-            .disabled(member.id == model.currentUser?.id)
-            Divider()
-            Button(LocalizedString.string("members.list.kick"), systemImage: "person.badge.minus", role: .destructive) {
-                confirmingKick = true
-            }
-            .disabled(member.id == model.currentUser?.id)
-            Button(LocalizedString.string("members.list.ban"), systemImage: "hand.raised", role: .destructive) {
-                confirmingBan = true
-            }
-            .disabled(member.id == model.currentUser?.id)
-            }
-        }
-        .sheet(isPresented: $renaming) {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(LocalizedString.string("members.list.nicknameTitle")).font(.headline)
-                TextField(LocalizedString.string("members.list.nicknameField"), text: $nickname)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit(saveNickname)
-                Text(LocalizedString.string("members.list.nicknameHint")).font(.caption).foregroundStyle(.secondary)
-                HStack {
-                    Spacer()
-                    Button(LocalizedString.string("members.list.cancel")) { renaming = false }.keyboardShortcut(.cancelAction)
-                    Button(LocalizedString.string("members.list.save")) { saveNickname() }.keyboardShortcut(.defaultAction)
-                }
-            }
-            .padding(18)
-            .frame(width: 340)
-        }
-        .confirmationDialog(LocalizedString.string("members.list.kickTitle", member.displayName),
-                            isPresented: $confirmingKick, titleVisibility: .visible) {
-            Button(LocalizedString.string("members.list.kick"), role: .destructive) {
-                Task { _ = await model.kickMember(member) }
-            }
-            Button(LocalizedString.string("members.list.cancel"), role: .cancel) {}
-        } message: {
-            Text(LocalizedString.string("members.list.kickDetail"))
-        }
-        .confirmationDialog(LocalizedString.string("members.list.banTitle", member.displayName),
-                            isPresented: $confirmingBan, titleVisibility: .visible) {
-            Button(LocalizedString.string("members.list.ban"), role: .destructive) {
-                Task { _ = await model.banMember(member) }
-            }
-            Button(LocalizedString.string("members.list.cancel"), role: .cancel) {}
-        } message: {
-            Text(LocalizedString.string("members.list.banDetail"))
-        }
-        .confirmationDialog(LocalizedString.string("members.list.serverMuteTitle", member.displayName),
-                            isPresented: $confirmingServerMute, titleVisibility: .visible) {
-            Button(LocalizedString.string("members.list.serverMute"), role: .destructive) {
-                Task { await applyVoiceState(mute: true, deaf: nil) }
-            }
-            Button(LocalizedString.string("members.list.cancel"), role: .cancel) {}
-        } message: {
-            Text(LocalizedString.string("members.list.serverMuteDetail"))
-        }
-        .confirmationDialog(LocalizedString.string("members.list.serverDeafenTitle", member.displayName),
-                            isPresented: $confirmingServerDeafen, titleVisibility: .visible) {
-            Button(LocalizedString.string("members.list.serverDeafen"), role: .destructive) {
-                Task { await applyVoiceState(mute: nil, deaf: true) }
-            }
-            Button(LocalizedString.string("members.list.cancel"), role: .cancel) {}
-        } message: {
-            Text(LocalizedString.string("members.list.serverDeafenDetail"))
         }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-
-    private var guildID: Snowflake {
-        if case .guild(let id) = model.scope { id } else { 0 }
-    }
-
-    private func hasRole(_ role: Role) -> Bool {
-        member.roles.contains { $0.id == role.id }
-    }
-
-    /// Adds or removes one role, sending the member's whole set because the service
-    /// replaces it rather than patching a single entry.
-    private func toggleRole(_ role: Role) {
-        timeoutNotice = nil
-        var next = Set(member.roles.map(\.id))
-        let adding = !next.contains(role.id)
-        if adding { next.insert(role.id) } else { next.remove(role.id) }
-        Task {
-            guard await model.setMemberRoles(member, roles: Array(next)) else {
-                timeoutNotice = model.memberLoadError ?? LocalizedString.string("members.list.rolesFailed")
-                return
-            }
-            timeoutNotice = adding
-                ? LocalizedString.string("members.list.roleAdded", role.name)
-                : LocalizedString.string("members.list.roleRemoved", role.name)
-        }
-    }
-
-    private func saveNickname() {
-        let value = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
-        renaming = false
-        Task {
-            _ = await model.modifyMember(member, nick: value.isEmpty ? nil : value, clearNick: value.isEmpty)
-        }
-    }
-
-    private func applyTimeout(_ option: MemberTimeoutOption?) {
-        timeoutNotice = nil
-        Task {
-            let until = option?.deadline(from: Date())
-            guard await model.timeoutMember(member, until: until) else {
-                timeoutNotice = model.memberLoadError ?? LocalizedString.string("members.list.timeoutFailed")
-                return
-            }
-            timeoutNotice = option.map { LocalizedString.string("members.list.timeoutApplied", $0.title) }
-                ?? LocalizedString.string("members.list.timeoutRemoved")
-        }
-    }
-
-    private func applyMove(to channel: Snowflake?) async {
-        timeoutNotice = nil
-        guard await model.moveMemberVoice(member, to: channel) else {
-            timeoutNotice = model.memberLoadError ?? LocalizedString.string("members.list.voiceFailed")
-            return
-        }
-        timeoutNotice = channel.map { id in
-            LocalizedString.string("members.list.movedNotice",
-                                   model.voiceChannels(guild: guildID).first { $0.id == id }?.name ?? "")
-        } ?? LocalizedString.string("members.list.disconnectedNotice")
-    }
-
-    private func applyVoiceState(mute: Bool?, deaf: Bool?) async {        timeoutNotice = nil
-        guard await model.setMemberVoiceState(member, mute: mute, deaf: deaf) else {
-            timeoutNotice = model.memberLoadError ?? LocalizedString.string("members.list.voiceFailed")
-            return
-        }
-        switch (mute, deaf) {
-        case (true, _): timeoutNotice = LocalizedString.string("members.list.serverMutedNotice")
-        case (false, _): timeoutNotice = LocalizedString.string("members.list.serverMuteRemoved")
-        case (_, true): timeoutNotice = LocalizedString.string("members.list.serverDeafenedNotice")
-        default: timeoutNotice = LocalizedString.string("members.list.serverDeafenRemoved")
-        }
     }
 }
 

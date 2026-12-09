@@ -306,7 +306,7 @@ extension VideoDecoder: VideoFrameDecoding {}
     @ObservationIgnored private let screenPath: VideoSendPath
     private(set) var canSendCamera = false
     var isSendingCamera: Bool { cameraPath.isRunning }
-    var canRequestScreenShare: Bool { voiceGeneration != nil && (phase == "connected" || phase == "ready") }
+    var canRequestScreenShare: Bool { (phase == "connected" || phase == "ready") && voiceGeneration != nil }
     var canStartScreenShare: Bool { canRequestScreenShare && !isScreenShareClosing }
     private(set) var isSharingScreen = false
     private(set) var isScreenShareClosing = false
@@ -337,7 +337,7 @@ extension VideoDecoder: VideoFrameDecoding {}
     @ObservationIgnored private var lastVideoFrame: [Snowflake: ContinuousClock.Instant] = [:]
     @ObservationIgnored private var videoReception: Task<Void, Never>?
     /// The generation of the live voice leg, so the video path can address it.
-    @ObservationIgnored private var voiceGeneration: UInt64?
+    private var voiceGeneration: UInt64?
     @ObservationIgnored private var deviceHotPlug: (any VoiceDeviceObserving)?
     @ObservationIgnored private var inputMode: VoiceInputMode = .voiceActivity
     @ObservationIgnored private var monitoredKey: String?
@@ -351,6 +351,8 @@ extension VideoDecoder: VideoFrameDecoding {}
     @ObservationIgnored private var leaveTask: Task<Void, Never>?
     @ObservationIgnored private var participantsTask: Task<Void, Never>?
     @ObservationIgnored private var participantsTimer: Task<Void, Never>?
+    /// When this call connected; nil until then, so the cues below stay quiet.
+    @ObservationIgnored private var connectedAt: ContinuousClock.Instant?
     @ObservationIgnored private var guild: UInt64?
     @ObservationIgnored private var ticket = UUID()
     @ObservationIgnored private var controlsRevision: UInt64 = 0
@@ -455,10 +457,16 @@ extension VideoDecoder: VideoFrameDecoding {}
                     canSendCamera = state.canSendCamera
                     if cameraPath.captureEnded { stopCamera() }
                     if let message = state.error { fail(message); return }
-                    if state.channel == nil { stop(sendLeave: false); return }
+                    if state.channel == nil {
+                        // Disconnected from the other side: a moderator, or another device.
+                        if connectedAt != nil { DiscordSound.disconnect.play() }
+                        stop(sendLeave: false); return
+                    }
                     if state.phase == "connected" || state.phase == "ready" {
                         if !didConnect {
                             didConnect = true
+                            connectedAt = .now
+                            DiscordSound.userJoin.play()
                             onConnected?()
                         }
                         if audioGeneration != state.generation {
@@ -528,10 +536,14 @@ extension VideoDecoder: VideoFrameDecoding {}
     func setControls(muted: Bool, deafened: Bool) {
         guard let service, isActive else { return }
         let id = ticket
+        // Read before the call: a state poll may report the new value while it is in flight.
+        let cue: DiscordSound? = deafened != self.deafened ? (deafened ? .deafen : .undeafen)
+            : muted != self.muted ? (muted ? .mute : .unmute) : nil
         Task { [weak self] in
             do {
                 try await service.setVoiceControls(muted: muted, deafened: deafened)
                 guard let self, ticket == id else { return }
+                cue?.play()
                 controlsRevision &+= 1
                 self.muted = muted
                 self.applyDeafened(deafened)
@@ -552,6 +564,8 @@ extension VideoDecoder: VideoFrameDecoding {}
     }
 
     func stop(sendLeave: Bool = true) {
+        if sendLeave, connectedAt != nil { DiscordSound.disconnect.play() }
+        connectedAt = nil
         failedChannel = nil
         error = nil
         ticket = UUID(); task?.cancel(); task = nil
@@ -585,7 +599,19 @@ extension VideoDecoder: VideoFrameDecoding {}
         participantsTask = Task { [weak self] in
             guard let list = try? await service.voiceParticipants(guild: guild, channel: channel) else { return }
             guard let self, self.ticket == id, self.channel == channel else { return }
+            self.cueRosterChange(to: list)
             self.participants = list
+        }
+    }
+    /// Someone else coming or going. The first moments after connecting only fill in the
+    /// roster that was already there.
+    private func cueRosterChange(to list: [VoiceParticipant]) {
+        guard let connectedAt, connectedAt.duration(to: .now) > .seconds(1.5) else { return }
+        let before = Set(participants.map(\.user)), after = Set(list.map(\.user))
+        if !after.subtracting(before).isEmpty {
+            DiscordSound.userJoin.play()
+        } else if !before.subtracting(after).isEmpty {
+            DiscordSound.userLeave.play()
         }
     }
     /// Polls the roster so the speaking indicator follows the gateway.

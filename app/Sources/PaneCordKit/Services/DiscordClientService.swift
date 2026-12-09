@@ -109,6 +109,10 @@ public protocol DiscordClientService: Sendable {
     func updateChannelNotifications(guild: Snowflake, channel: Snowflake, messageNotifications: UInt64?, muted: Bool?, muteWindow: ChannelMuteWindow?, clearMuteWindow: Bool, suppressEveryone: Bool?, suppressRoles: Bool?) async throws -> ChannelNotificationSettings
     /// The guild-wide notification settings, read fresh from the server.
     func readGuildNotifications(guild: Snowflake) async throws -> GuildNotificationSettings
+    /// The mutes and levels already projected, keyed by server; 0 is direct messages.
+    func notificationScopes() async -> [Snowflake: NotificationScope]
+    /// The signed-in account's server-wide permission bits, for the servers that report them.
+    func guildPermissions() async -> [Snowflake: UInt64]
     /// Modify only the supplied guild-wide fields.
     func updateGuildNotifications(guild: Snowflake, messageNotifications: UInt64?, muted: Bool?, muteWindow: ChannelMuteWindow?, clearMuteWindow: Bool, suppressEveryone: Bool?, suppressRoles: Bool?, mobilePush: Bool?) async throws -> GuildNotificationSettings
     func pins(channel: Snowflake) async throws -> [Message]
@@ -455,6 +459,13 @@ public struct AccountPresentation: Sendable {
     public let user: User?
     public let guilds: [GuildNode]
     public let privateChannels: [PrivateChannel]
+    public let userSettings: UserSettings?
+    public init(user: User?, guilds: [GuildNode], privateChannels: [PrivateChannel], userSettings: UserSettings? = nil) {
+        self.user = user
+        self.guilds = guilds
+        self.privateChannels = privateChannels
+        self.userSettings = userSettings
+    }
 }
 public extension DiscordClientService {
     func sendMessage(channel: Snowflake, draft: MessageDraft, progress: UploadProgressHandler?) async throws -> Message {
@@ -665,6 +676,8 @@ public enum FriendAction: Sendable {
     case unignore
 }
 public extension DiscordClientService {
+    func notificationScopes() async -> [Snowflake: NotificationScope] { [:] }
+    func guildPermissions() async -> [Snowflake: UInt64] { [:] }
     func relationshipAction(_ action: FriendAction, user: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func openDM(user: Snowflake) async throws -> PrivateChannel { throw MessageSearchError.notImplemented }
     func acceptMessageRequest(channel: Snowflake) async throws { throw MessageSearchError.notImplemented }

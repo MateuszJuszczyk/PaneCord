@@ -53,6 +53,34 @@ import Testing
         #expect(MessageListPlan.make(old: Timeline.build([a]), new: nextDay)?.insertions.count == 2)
     }
 
+    @Test func aShortConversationSitsAtTheBottom() throws {
+        let controller = MessageListController()
+        let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 700, height: 500),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = controller.scrollView
+        defer { window.contentView = nil }
+        controller.scrollView.tile()
+        func gap() -> CGFloat {
+            controller.scrollView.layoutSubtreeIfNeeded()
+            let table = controller.tableView
+            // Space between the newest row and the composer's inset.
+            return controller.scrollView.contentView.bounds.maxY - 60 - table.rect(ofRow: table.numberOfRows - 1).maxY
+        }
+        controller.update(channelID: 9, items: Timeline.build([message(1)]), revision: 1, change: .reload,
+                          rowContext: context, topInset: 40, bottomInset: 60)
+        #expect(abs(gap()) < 1)
+        controller.update(channelID: 9, items: Timeline.build([message(1), message(2, time: 10)]), revision: 2,
+                          change: .append(fromMe: true), rowContext: context, topInset: 40, bottomInset: 60)
+        window.setContentSize(NSSize(width: 700, height: 620))
+        #expect(abs(gap()) < 1)
+        // Nothing to scroll to either: the list stays put.
+        let clip = controller.scrollView.contentView
+        for offset in [-200.0, 200.0] {
+            let moved = clip.constrainBoundsRect(clip.bounds.offsetBy(dx: 0, dy: offset))
+            #expect(abs(moved.minY - clip.bounds.minY) < 1)
+        }
+    }
+
     @Test func controllerStructuralChangesAndHeightRetention() async throws {
         let controller = MessageListController()
         controller.scrollView.frame = NSRect(x: 0, y: 0, width: 700, height: 500)
@@ -170,6 +198,34 @@ import Testing
         #expect((PerformanceTrace.counts?[.heightCalculation, default: 0] ?? 0) > 0)
         #expect(controller.pinnedToBottom)
         #expect(controller.retainedHeightCount <= rows.count)
+    }
+
+    @Test func widthResizeWithoutWindowLiveResizeOnlyRemeasuresVisibleRows() {
+        let controller = MessageListController()
+        controller.scrollView.frame = NSRect(x: 0, y: 0, width: 700, height: 300)
+        controller.scrollView.tile()
+        let messages = (1...120).map { message(Snowflake($0), time: Double($0) * 60) }
+        controller.update(channelID: 9, items: Timeline.build(messages), revision: 1, change: .reload, rowContext: context, topInset: 0, bottomInset: 0)
+        for row in 0..<controller.items.count { _ = controller.tableView(controller.tableView, heightOfRow: row) }
+        let fullBefore = PerformanceTrace.counts
+        PerformanceTrace.counts = [:]
+        defer { PerformanceTrace.counts = fullBefore }
+        // Simulates dragging a sidebar/panel divider (`inLiveResize` stays false).
+        controller.scrollView.frame.size.width = 580
+        controller.scrollView.tile()
+        let visibleCount = controller.tableView.rows(in: controller.scrollView.contentView.bounds).length
+        let measured = PerformanceTrace.counts?[.heightCalculation, default: 0] ?? 0
+        #expect(measured > 0)
+        #expect(measured <= visibleCount + 5)
+    }
+
+    @Test func multilineChannelTopicCollapsesToSingleTitlebarLine() {
+        let topic = "Support us on Patreon\n\n**For sponsoring questions please DM Marsup!**\nThis server is awesome"
+        let collapsed = RootView.singleLineSubtitle(topic)
+        #expect(collapsed == "Support us on Patreon · **For sponsoring questions please DM Marsup!** · This server is awesome")
+        #expect(collapsed?.contains("\n") == false)
+        #expect(RootView.singleLineSubtitle("  \n \t \n ") == nil)
+        #expect(RootView.singleLineSubtitle(nil) == nil)
     }
 
 }

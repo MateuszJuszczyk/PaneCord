@@ -419,15 +419,44 @@ enum MessageContentRenderer {
         return richPlain(raw, mentions, emojiTable, accent)
     }
 
-    /// True when `raw` has no markdown syntax, HTML entities, tokens, escapes, link punctuation,
+    /// True when `raw` could contain a link/URL that `NSDataDetector` would match:
+    /// either `://` / `scheme:non-space-letter`, or `alnum.alpha` (domain/TLD).
+    /// Ordinary prose periods (`"Done. Next"`) and times (`"12:30"`) return false.
+    static func mightContainLink(_ raw: String) -> Bool {
+        let bytes = Array(raw.utf8)
+        let count = bytes.count
+        @inline(__always) func isAlnum(_ b: UInt8) -> Bool {
+            (b >= 0x30 && b <= 0x39) || (b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A)
+        }
+        @inline(__always) func isAlpha(_ b: UInt8) -> Bool {
+            (b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A)
+        }
+        for i in 0..<count {
+            let b = bytes[i]
+            if b == 0x2E { // '.'
+                if i > 0, i + 1 < count, isAlnum(bytes[i - 1]), isAlpha(bytes[i + 1]) {
+                    return true
+                }
+            } else if b == 0x3A { // ':'
+                if i + 2 < count, bytes[i + 1] == 0x2F, bytes[i + 2] == 0x2F { // '://'
+                    return true
+                }
+                if i > 0, i + 1 < count, isAlpha(bytes[i - 1]), isAlpha(bytes[i + 1]) { // e.g. mailto:a@b
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    /// True when `raw` has no markdown syntax, HTML entities, tokens, escapes, link candidates,
     /// or emoji/sentinel markers, so CommonMark and NSDataDetector are guaranteed no-ops.
-    private static func isPlainInlineText(_ raw: String) -> Bool {
+    static func isPlainInlineText(_ raw: String) -> Bool {
+        var sawDotOrColon = false
         for byte in raw.utf8 {
             switch byte {
             case 0x26, // &
                  0x2A, // *
-                 0x2E, // .
-                 0x3A, // :
                  0x3C, // <
                  0x3E, // >
                  0x40, // @
@@ -439,11 +468,13 @@ enum MessageContentRenderer {
                  0x7E, // ~
                  0xEE, 0xEF: // U+E000..U+FFFF (sentinels / U+FFFC)
                 return false
+            case 0x2E, 0x3A:
+                sawDotOrColon = true
             default:
                 continue
             }
         }
-        return true
+        return !sawDotOrColon || !mightContainLink(raw)
     }
 
     private static func richPlain(_ raw: String, _ mentions: [MentionRef], _ emojiTable: [CustomEmoji], _ accent: AccentChoice, depth: Int = 0) -> RichText {
@@ -528,7 +559,7 @@ enum MessageContentRenderer {
 
         var attributed = (try? AttributedString(markdown: source, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(source)
         let plain = String(attributed.characters)
-        if let detector, plain.utf8.contains(where: { $0 == 0x3A || $0 == 0x2E }) {
+        if let detector, mightContainLink(plain) {
             for match in detector.matches(in: plain, range: NSRange(plain.startIndex..., in: plain)) {
                 guard let url = match.url, let range = Range(match.range, in: plain),
                       let lower = AttributedString.Index(range.lowerBound, within: attributed),

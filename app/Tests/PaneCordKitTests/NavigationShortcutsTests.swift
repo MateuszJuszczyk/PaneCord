@@ -9,6 +9,8 @@ import Testing
         let defaults = try makeDefaults()
         let shortcuts = NavigationShortcuts(defaults: defaults)
         let expected: [(NavigationCommand, KeyEquivalent, SwiftUI.EventModifiers, String)] = [
+            (.back, "[", .command, "⌘ ["),
+            (.forward, "]", .command, "⌘ ]"),
             (.quickSwitcher, "k", .command, "⌘ K"),
             (.searchMessages, "f", .command, "⌘ F"),
             (.memberList, "m", [.shift, .command], "⇧ ⌘ M"),
@@ -71,6 +73,7 @@ import Testing
         (NavigationChord("c", modifiers: .command), .reserved),
         (NavigationChord("v", modifiers: [.command, .option, .shift]), .reserved),
         (NavigationChord("q", modifiers: [.control, .command]), .reserved),
+        (NavigationChord("s", modifiers: [.control, .command]), .reserved),
         (NavigationChord("/", modifiers: .control), .requiresCommand),
         (NavigationChord(.space, modifiers: .command), .unsupportedKey),
         (NavigationChord(.leftArrow, modifiers: .command), .unsupportedKey),
@@ -80,6 +83,16 @@ import Testing
         let shortcuts = NavigationShortcuts(defaults: try makeDefaults())
         #expect(throws: error) { try shortcuts.assign(chord, to: .showShortcuts) }
         #expect(!shortcuts.hasOverrides)
+    }
+
+    @Test func commandFStaysReservedAfterRemappingSearch() throws {
+        let defaults = try makeDefaults()
+        defer { defaults.removeObject(forKey: NavigationShortcuts.defaultsKey) }
+        let shortcuts = NavigationShortcuts(defaults: defaults)
+        try shortcuts.assign(NavigationChord("j", modifiers: .command), to: .searchMessages)
+        #expect(throws: NavigationShortcutError.reserved) {
+            try shortcuts.assign(NavigationChord("f", modifiers: .command), to: .markServerRead)
+        }
     }
 
     @Test func escapeCanBeRecordedWithShiftForMarkingTheServerRead() throws {
@@ -110,7 +123,7 @@ import Testing
     @Test(arguments: ["en", "pl", "de"])
     func settingsAndHelpLabelsAreLocalized(language: String) {
         let keys = [
-            "settings.tab.shortcuts", "shortcuts.help",
+            "settings.tab.shortcuts", "shortcuts.help", "app.menu.back", "app.menu.forward",
             "settings.shortcuts.section", "settings.shortcuts.recording", "settings.shortcuts.change",
             "settings.shortcuts.reset", "settings.shortcuts.resetAction", "settings.shortcuts.resetAll",
             "settings.shortcuts.unsupported", "settings.shortcuts.requiresCommand", "settings.shortcuts.reserved",

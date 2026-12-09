@@ -95,6 +95,10 @@ struct FriendsView: View {
                         rowActions(for: entry)
                     }
                     .padding(.vertical, 4)
+                    .contentShape(Rectangle())
+                    .contextMenu {
+                        if let user = entry.user { UserMenuItems(model: model, user: user) }
+                    }
                 }
                 .listStyle(.plain)
                 // Let the window material show through, like the chat column.

@@ -61,13 +61,13 @@ struct ChannelList: View {
 
 private struct CategoryHeader: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var category: Channel
     var collapsed: Bool
-    @State private var creating = false
 
     var body: some View {
         Button {
-            withAnimation(.snappy(duration: 0.2)) { model.toggleCategory(category.id) }
+            withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { model.toggleCategory(category.id) }
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: "chevron.down")
@@ -86,12 +86,7 @@ private struct CategoryHeader: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .contextMenu {
-            Button(LocalizedString.string("sidebar.category.createChannel"), systemImage: "plus") { creating = true }
-        }
-        .sheet(isPresented: $creating) {
-            ChannelEditView(mode: .create(guild: category.guildID, parent: category.id))
-        }
+        .contextMenu { CategoryMenuItems(model: model, category: category) }
         .accessibilityLabel(LocalizedString.string(collapsed ? "sidebar.category.collapsed" : "sidebar.category.expanded", category.name))
     }
 }
@@ -152,14 +147,12 @@ private struct ChannelRow: View {
     @Environment(AppModel.self) private var model
     var channel: Channel
     var height: CGFloat
-    @State private var editing = false
-    @State private var confirmingDelete = false
-    @State private var bulkDeleting = false
-    @State private var settingStatus = false
 
     var body: some View {
         let selected = model.selectedChannelID == channel.id
-        let emphasized = selected || channel.hasUnread
+        let muted = model.notificationChoice(guild: channel.guildID, channel: channel.id).isMuted()
+        let unread = channel.hasUnread && !muted
+        let emphasized = selected || unread
         Button {
             if channel.kind == .voice {
                 model.voice.join(guild: channel.guildID, channel: channel.id, name: channel.name,
@@ -193,46 +186,14 @@ private struct ChannelRow: View {
             }
             .modifier(SidebarRowChrome(selected: selected, height: height))
             .overlay(alignment: .leading) {
-                if channel.hasUnread && !selected {
+                if unread && !selected {
                     Capsule().fill(.primary).frame(width: 4, height: 8).offset(x: -10)
                 }
             }
+            .opacity(muted && !selected ? 0.5 : 1)
         }
         .buttonStyle(.plain)
-        .contextMenu {
-            Button(LocalizedString.string("sidebar.channel.edit"), systemImage: "pencil") { editing = true }
-            Button(LocalizedString.string("sidebar.voiceStatus.set"), systemImage: "text.bubble") { settingStatus = true }
-                .disabled(channel.kind != .voice && channel.kind != .stage)
-            Button(LocalizedString.string("sidebar.channel.bulkDelete"), systemImage: "trash.slash") { bulkDeleting = true }
-                .disabled(!channel.kind.isMessageable)
-            Button(LocalizedString.string("sidebar.common.deleteChannel"), systemImage: "trash", role: .destructive) {
-                confirmingDelete = true
-            }
-            if model.developerMode {
-                Divider()
-                Button(LocalizedString.string("sidebar.channel.copyID"), systemImage: "number") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(String(channel.id), forType: .string)
-                }
-            }
-        }
-        .sheet(isPresented: $editing) {
-            ChannelEditView(mode: .edit(channel))
-        }
-        .sheet(isPresented: $bulkDeleting) {
-            BulkDeleteView(channel: channel)
-        }
-        .sheet(isPresented: $settingStatus) {
-            VoiceStatusSheet(channel: channel)
-        }
-        .confirmationDialog(LocalizedString.string("sidebar.channel.deleteTitle", channel.name), isPresented: $confirmingDelete, titleVisibility: .visible) {
-            Button(LocalizedString.string("sidebar.common.deleteChannel"), role: .destructive) {
-                Task { _ = await model.deleteChannel(channel) }
-            }
-            Button(LocalizedString.string("sidebar.common.cancel"), role: .cancel) {}
-        } message: {
-            Text(LocalizedString.string("sidebar.common.thisCannotBeUndone"))
-        }
+        .contextMenu { ChannelMenuItems(model: model, channel: channel) }
         .accessibilityLabel(ChannelAnnouncement.text(for: channel))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -256,6 +217,7 @@ struct DirectMessageList: View {
                     ForEach(model.acceptedPrivateChannels) { dm in
                         let selected = model.selectedChannelID == dm.id
                         let call = model.dmCall(channel: dm.id)
+                        let muted = model.notificationChoice(guild: 0, channel: dm.id).isMuted()
                         Button { Task { await model.select(channel: dm.id) } } label: {
                             HStack(spacing: 8) {
                                 PrivateChannelAvatar(channel: dm, size: LayoutMetrics.sidebarAvatar, showsStatus: true)
@@ -274,6 +236,12 @@ struct DirectMessageList: View {
                                     }
                                 }
                                 Spacer(minLength: 4)
+                                if muted {
+                                    Image(systemName: "bell.slash.fill")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .accessibilityLabel(LocalizedString.string("menu.muted"))
+                                }
                                 if call != nil {
                                     Image(systemName: "phone.fill")
                                         .font(.subheadline)
@@ -283,21 +251,11 @@ struct DirectMessageList: View {
                                 if dm.mentionCount > 0 { MentionBadge(count: dm.mentionCount) }
                             }
                             .modifier(SidebarRowChrome(selected: selected, height: LayoutMetrics.sidebarRow))
+                            .opacity(muted && !selected ? 0.55 : 1)
                         }
                         .buttonStyle(.plain)
                         .accessibilityAddTraits(selected ? .isSelected : [])
-                        .contextMenu {
-                            if let call {
-                                Button(LocalizedString.string("sidebar.dm.joinCall"), systemImage: "phone.arrow.up.right") {
-                                    model.joinCall(dm.id)
-                                }
-                                .disabled(call.unavailable)
-                            } else {
-                                Button(LocalizedString.string("chat.header.startCall"), systemImage: "phone") {
-                                    model.startPrivateCall(dm)
-                                }
-                            }
-                        }
+                        .contextMenu { ConversationMenuItems(model: model, conversation: dm) }
                     }
                     if !model.messageRequests.isEmpty {
                         MessageRequestSection(expanded: $requestsExpanded)

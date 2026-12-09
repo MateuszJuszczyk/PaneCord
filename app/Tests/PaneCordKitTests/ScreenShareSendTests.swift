@@ -2,6 +2,7 @@ import AVFoundation
 import CoreMedia
 import CoreVideo
 import Foundation
+import Observation
 import Testing
 @testable import PaneCordKit
 
@@ -633,5 +634,27 @@ private final class FakeScreenEncoder: VideoFrameEncoding, @unchecked Sendable {
         #expect(await mock.mockSelfStream)
         await mock.mockSetSelfStream(false)
         #expect(await mock.mockSelfStream == false)
+    }
+
+    @Test func canStartScreenShareNotifiesObservationWhenCallConnects() async throws {
+        let service = ScreenSendService()
+        let controller = VoiceController(service: service, permission: { true },
+                                         makeAudio: { _ in ScreenSendAudio() },
+                                         makeDeviceObserver: { _ in VideoTestDeviceObserver() },
+                                         defaults: UserDefaults(suiteName: UUID().uuidString)!)
+        defer { controller.stop() }
+        nonisolated(unsafe) var changed = false
+        let initial = withObservationTracking {
+            controller.canStartScreenShare
+        } onChange: {
+            changed = true
+        }
+        #expect(!initial)
+        controller.join(guild: 1, channel: 2, name: "General")
+        for _ in 0..<200 where !controller.canStartScreenShare {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(controller.canStartScreenShare)
+        #expect(changed)
     }
 }

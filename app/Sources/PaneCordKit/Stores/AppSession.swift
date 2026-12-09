@@ -79,15 +79,33 @@ public final class AppSession {
         restored = true
         let generation = resetAttempt()
         status = LocalizedString.string("session.status.restoring")
-        // A Keychain read can block on securityd, so launch reads the token off the main thread.
+        // Keychain IPC and SQLite cache hydration are independent; run them in parallel on
+        // production launches so both finish while the main window is coming up.
         let credentials = self.credentials
+        let prewarmClient: Task<PaneClient, Never>? = clientFactory == nil
+            ? Task.detached(priority: .userInitiated) { Self.makeClient() }
+            : nil
         loginTask = Task { [weak self] in
             let loaded = await Task.detached(priority: .userInitiated) { Result { try credentials.load() } }.value
-            guard let self, self.attempt == generation, !Task.isCancelled else { return }
+            guard let self, self.attempt == generation, !Task.isCancelled else {
+                if let prewarmClient { let core = await prewarmClient.value; await core.shutdown(logout: false) }
+                return
+            }
             switch loaded {
-            case .success(let token?): await self.connect(token: token, generation: generation)
-            case .success(nil): self.signIn()
+            case .success(let token?):
+                await self.connect(token: token, generation: generation, prewarmed: prewarmClient)
+            case .success(nil):
+                if let prewarmClient {
+                    let core = await prewarmClient.value
+                    guard self.attempt == generation, !Task.isCancelled else { await core.shutdown(logout: false); return }
+                    self.signIn(existingClient: core)
+                } else {
+                    self.signIn()
+                }
             case .failure(let error):
+                if let prewarmClient {
+                    Task { let core = await prewarmClient.value; await core.shutdown(logout: false) }
+                }
                 self.error = error.localizedDescription
                 self.isBusy = false
                 self.status = LocalizedString.string("session.status.unavailable")
@@ -105,11 +123,15 @@ public final class AppSession {
         } catch { signIn() }
     }
     public func signIn() {
+        signIn(existingClient: nil)
+    }
+
+    private func signIn(existingClient: PaneClient?) {
         signInMethod = .qr
         mfaPrompt = nil
         smsRequested = false
         let generation = resetAttempt()
-        let core = clientFactory?() ?? Self.makeClient()
+        let core = existingClient ?? clientFactory?() ?? Self.makeClient()
         client = core
         let login = core.beginQrLogin()
         qrLogin = login
@@ -278,13 +300,21 @@ public final class AppSession {
         return attempt
     }
 
-    private func connect(token: String, generation: UUID) async {
-        guard attempt == generation, !Task.isCancelled else { return }
+    private func connect(token: String, generation: UUID, prewarmed: Task<PaneClient, Never>? = nil) async {
+        guard attempt == generation, !Task.isCancelled else {
+            if let prewarmed { let core = await prewarmed.value; await core.shutdown(logout: false) }
+            return
+        }
         status = LocalizedString.string("session.status.loadingAccount")
         // Opening the SQLite cache and restoring the cached projection is synchronous Rust
         // work proportional to the account size, so it runs off the main thread.
         let factory = clientFactory
-        let core = await Task.detached(priority: .userInitiated) { factory?() ?? Self.makeClient() }.value
+        let core: PaneClient
+        if let prewarmed {
+            core = await prewarmed.value
+        } else {
+            core = await Task.detached(priority: .userInitiated) { factory?() ?? Self.makeClient() }.value
+        }
         guard attempt == generation, !Task.isCancelled else { await core.shutdown(logout: false); return }
         client = core
         // Shutdown also wakes a blocked nextChanges call; no detached long-poll is left behind.
