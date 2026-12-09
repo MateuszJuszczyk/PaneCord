@@ -118,7 +118,8 @@ impl SessionPresence {
         // secondary when the combined activities would overflow it, so it is dropped for
         // this update while the game, custom activity and custom status stay.
         if let Some(activity) = &spotify {
-            let packet = json!({"op":3,"d":{"status":status,"since":0,"activities":activities,"afk":false}});
+            let packet =
+                json!({"op":3,"d":{"status":status,"since":0,"activities":activities,"afk":false}});
             if packet.to_string().len() > 4096 {
                 activities.retain(|candidate| candidate != activity);
             }
@@ -378,7 +379,11 @@ pub struct SpotifyActivityView {
 }
 
 fn spotify_text(value: &str) -> Option<String> {
-    let cleaned: String = value.chars().filter(|c| !c.is_control()).take(128).collect();
+    let cleaned: String = value
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(128)
+        .collect();
     let cleaned = cleaned.trim();
     (!cleaned.is_empty()).then(|| cleaned.to_owned())
 }
@@ -404,7 +409,8 @@ fn spotify_activity_json(account: &str, view: &SpotifyActivityView) -> Result<Va
     {
         return Err(invalid_activity("Invalid Spotify track"));
     }
-    let title = spotify_text(&view.title).ok_or_else(|| invalid_activity("Invalid Spotify track"))?;
+    let title =
+        spotify_text(&view.title).ok_or_else(|| invalid_activity("Invalid Spotify track"))?;
     let artists = view
         .artists
         .iter()
@@ -415,7 +421,11 @@ fn spotify_activity_json(account: &str, view: &SpotifyActivityView) -> Result<Va
     let artists =
         spotify_text(&artists).ok_or_else(|| invalid_activity("Invalid Spotify track"))?;
     let mut assets = serde_json::Map::new();
-    if let Some(id) = view.album_image_id.as_deref().filter(|id| spotify_image_id(id)) {
+    if let Some(id) = view
+        .album_image_id
+        .as_deref()
+        .filter(|id| spotify_image_id(id))
+    {
         assets.insert("large_image".into(), json!(format!("spotify:{id}")));
     }
     if let Some(album) = view.album.as_deref().and_then(spotify_text) {
@@ -809,10 +819,7 @@ mod tests {
         assert_eq!(activities()[1]["name"], "Spotify");
         // Turning game sharing off does not hide Spotify: it has its own switches.
         account
-            .apply_dispatch(
-                "USER_SETTINGS_UPDATE",
-                json!({"show_current_game": false}),
-            )
+            .apply_dispatch("USER_SETTINGS_UPDATE", json!({"show_current_game": false}))
             .unwrap();
         presence.settings(&account, false, false);
         assert_eq!(activities().len(), 1);

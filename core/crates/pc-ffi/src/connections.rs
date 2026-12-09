@@ -48,10 +48,7 @@ impl PaneClient {
 
     /// The session-only Spotify bearer for a linked Spotify connection, used by the app's
     /// own playback polling. It is returned to the caller only and never stored.
-    pub async fn spotify_access_token(
-        &self,
-        connection_id: String,
-    ) -> Result<String, CoreError> {
+    pub async fn spotify_access_token(&self, connection_id: String) -> Result<String, CoreError> {
         let rest = self.rest_client()?;
         let hub = self.hub.clone();
         rt().spawn(async move {

@@ -249,12 +249,10 @@ mod tests {
             json!({"access_token": "has space"}),
         ] {
             let (c, _f) = client(vec![response(200, body, &[])]);
-            assert!(
-                matches!(
-                    c.spotify_access_token("synthetic_123").await,
-                    Err(Error::InvalidResponse)
-                )
-            );
+            assert!(matches!(
+                c.spotify_access_token("synthetic_123").await,
+                Err(Error::InvalidResponse)
+            ));
         }
     }
 
