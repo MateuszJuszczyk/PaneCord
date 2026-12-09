@@ -1623,6 +1623,17 @@ fn member_list_update(s: &mut AccountSnapshot, v: &Value) {
                         }
                     }
                 }
+                // Rows the session no longer subscribes to stop being updated.
+                Some("INVALIDATE") => {
+                    let range = op.get("range").and_then(Value::as_array);
+                    let (Some(a), Some(b)) = (
+                        range.and_then(|r| r.first()).and_then(index),
+                        range.and_then(|r| r.get(1)).and_then(index),
+                    ) else {
+                        continue;
+                    };
+                    list.items.retain(|i, _| *i < a || *i > b);
+                }
                 Some("INSERT") => {
                     let Some(i) = op.get("index").and_then(index) else {
                         continue;
@@ -4997,6 +5008,26 @@ mod channel_projection_tests {
         assert_eq!(ids, ["parent"]);
     }
 
+    #[test]
+    fn invalidated_member_rows_are_dropped() {
+        let s = AccountState::default();
+        s.apply_ready(
+            json!({"user":{"id":"me"},"guilds":[{"id":"g","channels":[{"id":"c","type":0}]}]}),
+        )
+        .unwrap();
+        s.select_member_list("g", "c");
+        s.apply_dispatch(
+            "GUILD_MEMBER_LIST_UPDATE",
+            json!({"guild_id":"g","id":"list","ops":[
+                {"op":"SYNC","range":[0,1],"items":[
+                    {"member":{"user":{"id":"u"}}},{"member":{"user":{"id":"v"}}}]},
+                {"op":"INVALIDATE","range":[1,199]}]}),
+        )
+        .unwrap();
+        let list = s.snapshot().selected_member_list.unwrap();
+        assert_eq!(list.items.len(), 1);
+        assert!(list.items.contains_key(&0));
+    }
     #[test]
     fn a_thread_member_list_update_records_the_whole_roster() {
         let s = AccountState::default();

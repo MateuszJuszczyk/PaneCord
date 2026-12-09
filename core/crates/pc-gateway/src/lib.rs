@@ -417,6 +417,7 @@ async fn run_with_command_input(
         sent: None,
         thread,
         sent_thread: None,
+        asked: Default::default(),
         wake,
         probe: watch::channel(None).0,
     };
@@ -477,6 +478,9 @@ struct Subscription {
     /// The thread whose participant list the account wants, and the one last requested.
     thread: watch::Receiver<Option<u64>>,
     sent_thread: Option<u64>,
+    /// Channels whose member rows this client has asked for. Discord remembers them, even
+    /// after the account moves to another server.
+    asked: std::collections::BTreeSet<(u64, u64)>,
     wake: watch::Receiver<u64>,
     probe: watch::Sender<Option<tokio::time::Instant>>,
 }
@@ -575,7 +579,7 @@ async fn connection(
                 ready = true;
                 let desired = *subscription.selection.borrow_and_update();
                 let thread = *subscription.thread.borrow_and_update();
-                update_selection(&inbound.socket.sender(), &mut subscription.sent, &mut subscription.sent_thread, desired, thread, true).await?;
+                update_selection(&inbound.socket.sender(), &mut subscription.sent, &mut subscription.sent_thread, &mut subscription.asked, desired, thread, true).await?;
                 let command = presence.borrow_and_update().clone();
                 if let Some(command) = command {
                     send_presence(&inbound.socket.sender(), &command).await?;
@@ -612,14 +616,14 @@ async fn connection(
                 if changed.is_err() { return Err(Error::Cancelled); }
                 let desired = *subscription.selection.borrow_and_update();
                 let thread = *subscription.thread.borrow_and_update();
-                update_selection(&inbound.socket.sender(), &mut subscription.sent, &mut subscription.sent_thread, desired, thread, false).await?;
+                update_selection(&inbound.socket.sender(), &mut subscription.sent, &mut subscription.sent_thread, &mut subscription.asked, desired, thread, false).await?;
                 continue;
             },
             changed = subscription.thread.changed(), if ready => {
                 if changed.is_err() { return Err(Error::Cancelled); }
                 let desired = *subscription.selection.borrow_and_update();
                 let thread = *subscription.thread.borrow_and_update();
-                update_selection(&inbound.socket.sender(), &mut subscription.sent, &mut subscription.sent_thread, desired, thread, false).await?;
+                update_selection(&inbound.socket.sender(), &mut subscription.sent, &mut subscription.sent_thread, &mut subscription.asked, desired, thread, false).await?;
                 continue;
             },
             result = inbound.next() => result?,
@@ -686,6 +690,7 @@ async fn update_selection(
     sender: &GatewaySender,
     sent: &mut Option<(u64, u64)>,
     sent_thread: &mut Option<u64>,
+    asked: &mut std::collections::BTreeSet<(u64, u64)>,
     desired: Option<(u64, u64)>,
     thread: Option<u64>,
     replay: bool,
@@ -694,6 +699,19 @@ async fn update_selection(
     let thread = desired.and(thread);
     if !replay && *sent == desired && *sent_thread == thread {
         return Ok(());
+    }
+    // Asking again for rows Discord already holds changes nothing for it, so it never sends
+    // the list again and a return visit stays empty. A different window first makes the real
+    // one new. An empty range list is not an option: Discord closes with code 4002.
+    // A replay is the same session's own selection again, which already has its rows.
+    if let Some((guild, channel)) = desired
+        && *sent != desired
+        && !asked.insert((guild, channel))
+    {
+        let other = json!({"channels":{channel.to_string(): [[100,199]]}});
+        let mut preflight = serde_json::Map::new();
+        preflight.insert(guild.to_string(), other);
+        send(sender, json!({"op":37,"d":{"subscriptions":preflight}})).await?;
     }
     let mut subscriptions = serde_json::Map::new();
     if let Some((guild, _)) = *sent
@@ -1724,6 +1742,86 @@ mod tests {
                 break;
             }
         }
+        stop.send(true).unwrap();
+        task.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_return_visit_asks_for_another_row_window_first() {
+        let (conn, tx, mut sent) = fake();
+        let (events, mut received) = mpsc::channel(32);
+        let (stop, receiver) = watch::channel(false);
+        let (select, selection) = watch::channel(Some((1, 2)));
+        let (_wake, wake) = watch::channel(0u64);
+        let (_commands, commands) = mpsc::channel(1);
+        let (_presence, presence) = presence_commands();
+        let (_members, members) = member_requests();
+        let (_thread, thread_receiver) = thread_roster_requests();
+        let task = tokio::spawn(run_with_thread_rosters(
+            Arc::new(Connector(conn)),
+            "token".into(),
+            json!({}),
+            events,
+            receiver,
+            selection,
+            wake,
+            commands,
+            presence,
+            members,
+            thread_receiver,
+        ));
+        input(&tx, json!({"op":10,"d":{"heartbeat_interval":300000}})).await;
+        loop {
+            if sent.recv().await.unwrap()["op"] == 2 {
+                break;
+            }
+        }
+        input(
+            &tx,
+            json!({"op":0,"t":"READY","s":1,"d":{"session_id":"session"}}),
+        )
+        .await;
+        assert!(matches!(
+            received.recv().await,
+            Some(Event::Connecting { .. })
+        ));
+        assert!(matches!(received.recv().await, Some(Event::Ready)));
+        assert!(matches!(received.recv().await, Some(Event::Dispatch(_))));
+        if let Some(Event::ProjectionReady(ack)) = received.recv().await {
+            ack.send(()).unwrap();
+        } else {
+            panic!("expected projection acknowledgement");
+        }
+        let mut rows = Vec::new();
+        for next in [None, Some((3, 4)), Some((1, 2))] {
+            if let Some(next) = next {
+                select.send_replace(Some(next));
+            }
+            // Each visit ends with the real window of the channel it opens.
+            let (guild, channel) = next.unwrap_or((1, 2));
+            loop {
+                let value = sent.recv().await.unwrap();
+                if value["op"] != 37 {
+                    continue;
+                }
+                let window = value["d"]["subscriptions"][guild.to_string()]["channels"]
+                    [channel.to_string()]
+                .clone();
+                rows.push((guild, window.clone()));
+                if window == json!([[0, 99]]) {
+                    break;
+                }
+            }
+        }
+        assert_eq!(
+            rows,
+            [
+                (1, json!([[0, 99]])),
+                (3, json!([[0, 99]])),
+                (1, json!([[100, 199]])),
+                (1, json!([[0, 99]])),
+            ]
+        );
         stop.send(true).unwrap();
         task.await.unwrap().unwrap();
     }
