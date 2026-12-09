@@ -21,6 +21,10 @@ struct Desired {
     game: Option<(String, String)>,
     /// The user's own Rich Presence, which replaces the detected game while it is set.
     custom_activity: Option<(String, Value)>,
+    /// Linked/local Spotify playback. Unlike the slots above it coexists with the game or
+    /// custom activity, and it is not gated by the current-game sharing preference: its own
+    /// switches are the connection's `show_activity`, the app's Spotify toggle and Invisible.
+    spotify: Option<(String, Value)>,
     sharing: bool,
 }
 
@@ -85,6 +89,14 @@ impl SessionPresence {
         {
             activities.push(json!({"type":0,"name":game}));
         }
+        let mut spotify = None;
+        if status != "invisible"
+            && let Some((id, activity)) = &d.spotify
+            && owned(id)
+        {
+            spotify = Some(activity.clone());
+            activities.push(activity.clone());
+        }
         let has_game = !activities.is_empty();
         let manual = d.manual_status.is_some() || d.manual_custom.is_some();
         let custom = d.manual_custom.clone().unwrap_or_else(|| {
@@ -102,6 +114,15 @@ impl SessionPresence {
             Some(value)
         });
         activities.extend(custom);
+        // Keep the whole opcode 3 within Discord's 4 KiB sending limit: linked listening is
+        // secondary when the combined activities would overflow it, so it is dropped for
+        // this update while the game, custom activity and custom status stay.
+        if let Some(activity) = &spotify {
+            let packet = json!({"op":3,"d":{"status":status,"since":0,"activities":activities,"afk":false}});
+            if packet.to_string().len() > 4096 {
+                activities.retain(|candidate| candidate != activity);
+            }
+        }
         let command = PresenceCommand {
             status: status.to_owned(),
             afk: false,
@@ -140,6 +161,16 @@ impl SessionPresence {
             return;
         }
         d.custom_activity = activity.map(|activity| (id, activity));
+        self.publish(&d);
+    }
+
+    fn spotify(&self, account: u64, activity: Option<Value>) {
+        let mut d = self.desired.lock().unwrap();
+        let id = account.to_string();
+        if d.account.as_ref().is_some_and(|connected| connected != &id) {
+            return;
+        }
+        d.spotify = activity.map(|activity| (id, activity));
         self.publish(&d);
     }
 }
@@ -320,6 +351,120 @@ fn activity_json(draft: &CustomActivityView, resolved: &[String]) -> Result<Valu
     Ok(value)
 }
 
+/// One Spotify track as the app decoded it from playback. The core owns the wire shape:
+/// `party.id` is derived from the signed-in account, so playback for another user can
+/// never be published through this record.
+#[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Record)]
+pub struct SpotifyActivityView {
+    /// Spotify's track id, sent as `sync_id` (22 base-62 characters).
+    pub track_id: String,
+    /// The track title, sent as `details`.
+    pub title: String,
+    /// The track's artists, sent joined as `state`.
+    pub artists: Vec<String>,
+    /// The album name, sent as the large asset's text.
+    pub album: Option<String>,
+    /// The 40-hexadecimal album-cover id from Spotify's CDN, sent as `spotify:<id>`.
+    pub album_image_id: Option<String>,
+    /// The album's Spotify id, sent in the activity metadata when valid.
+    pub album_id: Option<String>,
+    /// The artists' Spotify ids, sent in the activity metadata when valid.
+    pub artist_ids: Vec<String>,
+    /// The player's current context URI (playlist, album, …), sent in the metadata.
+    pub context_uri: Option<String>,
+    /// Milliseconds since the Unix epoch.
+    pub start_ms: i64,
+    pub end_ms: i64,
+}
+
+fn spotify_text(value: &str) -> Option<String> {
+    let cleaned: String = value.chars().filter(|c| !c.is_control()).take(128).collect();
+    let cleaned = cleaned.trim();
+    (!cleaned.is_empty()).then(|| cleaned.to_owned())
+}
+
+fn spotify_id(value: &str) -> bool {
+    value.len() == 22 && value.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
+fn spotify_image_id(value: &str) -> bool {
+    value.len() == 40 && value.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Builds the Listening to Spotify activity a client publishes: type 2 with flags 48
+/// (SYNC | PLAY), the account-derived party, and metadata when usable ids were decoded.
+/// No `application_id`, `platform` or `session_id` is sent: the reference Spotify
+/// activity carries none, and Discord assigns the session id to what it receives.
+fn spotify_activity_json(account: &str, view: &SpotifyActivityView) -> Result<Value, CoreError> {
+    if !spotify_id(&view.track_id)
+        || view.start_ms <= 0
+        || view.end_ms <= view.start_ms
+        || !account.bytes().all(|b| b.is_ascii_digit())
+        || account.is_empty()
+    {
+        return Err(invalid_activity("Invalid Spotify track"));
+    }
+    let title = spotify_text(&view.title).ok_or_else(|| invalid_activity("Invalid Spotify track"))?;
+    let artists = view
+        .artists
+        .iter()
+        .take(5)
+        .map(|artist| artist.replace(';', ""))
+        .collect::<Vec<_>>()
+        .join("; ");
+    let artists =
+        spotify_text(&artists).ok_or_else(|| invalid_activity("Invalid Spotify track"))?;
+    let mut assets = serde_json::Map::new();
+    if let Some(id) = view.album_image_id.as_deref().filter(|id| spotify_image_id(id)) {
+        assets.insert("large_image".into(), json!(format!("spotify:{id}")));
+    }
+    if let Some(album) = view.album.as_deref().and_then(spotify_text) {
+        assets.insert("large_text".into(), json!(album));
+    }
+    let artist_ids: Vec<&str> = view
+        .artist_ids
+        .iter()
+        .take(5)
+        .map(String::as_str)
+        .filter(|id| spotify_id(id))
+        .collect();
+    let album_id = view.album_id.as_deref().filter(|id| spotify_id(id));
+    let context_uri = view.context_uri.as_deref().filter(|uri| {
+        uri.starts_with("spotify:")
+            && uri.len() <= 128
+            && !uri.chars().any(|c| c.is_control() || c.is_whitespace())
+    });
+    let mut metadata = serde_json::Map::new();
+    if let Some(id) = album_id {
+        metadata.insert("album_id".into(), json!(id));
+    }
+    if !artist_ids.is_empty() {
+        metadata.insert("artist_ids".into(), json!(artist_ids));
+    }
+    if let Some(uri) = context_uri {
+        metadata.insert("context_uri".into(), json!(uri));
+    }
+    metadata.insert("type".into(), json!("track"));
+    let mut value = json!({
+        "type": 2,
+        "name": "Spotify",
+        "details": title,
+        "state": artists,
+        "sync_id": view.track_id,
+        "timestamps": {"start": view.start_ms, "end": view.end_ms},
+        "party": {"id": format!("spotify:{account}")},
+        "flags": 48,
+        "metadata": Value::Object(metadata),
+    });
+    if !assets.is_empty() {
+        value["assets"] = Value::Object(assets);
+    }
+    if value.to_string().len() > MAX_CUSTOM_ACTIVITY_BYTES {
+        return Err(invalid_activity("The Spotify activity is too large"));
+    }
+    Ok(value)
+}
+
 #[uniffi::export(async_runtime = "tokio")]
 impl PaneClient {
     /// Only macOS registry rules and their public game titles cross the bridge.
@@ -394,6 +539,25 @@ impl PaneClient {
             message: "Not connected".into(),
         })?;
         session.presence_commands.game(account, name);
+        Ok(())
+    }
+
+    /// Publishes one decoded Spotify track alongside the game/custom activity, or clears
+    /// the Spotify slot with `None`. The party owner is the signed-in account itself.
+    pub fn set_spotify_activity(
+        &self,
+        account: u64,
+        activity: Option<SpotifyActivityView>,
+    ) -> Result<(), CoreError> {
+        let value = activity
+            .as_ref()
+            .map(|view| spotify_activity_json(&account.to_string(), view))
+            .transpose()?;
+        let session = self.lifecycle.lock().unwrap();
+        let session = session.session.as_ref().ok_or(CoreError::InvalidState {
+            message: "Not connected".into(),
+        })?;
+        session.presence_commands.spotify(account, value);
         Ok(())
     }
 }
@@ -533,5 +697,147 @@ mod tests {
         presence.settings(&account, true, true);
         assert_eq!(command().status, "idle");
         assert!(command().activities.is_empty());
+    }
+
+    fn synthetic_track() -> SpotifyActivityView {
+        SpotifyActivityView {
+            track_id: "0123456789abcdefghijkl".into(),
+            title: "Synthetic track".into(),
+            artists: vec!["Synthetic artist".into(), "Second; artist".into()],
+            album: Some("Synthetic album".into()),
+            album_image_id: Some("ab67616d0000b2730123456789abcdef01234567".into()),
+            album_id: Some("0123456789abcdefghijkl".into()),
+            artist_ids: vec!["0123456789abcdefghijkl".into(), "not-valid".into()],
+            context_uri: Some("spotify:playlist:37i9dQZF1DXcBWIGoYBM5M".into()),
+            start_ms: 1_800_000_000_000,
+            end_ms: 1_800_000_150_000,
+        }
+    }
+
+    #[test]
+    fn a_spotify_track_builds_the_listening_wire_shape() {
+        assert_eq!(
+            spotify_activity_json("1", &synthetic_track()).unwrap(),
+            json!({
+                "type":2,"name":"Spotify",
+                "details":"Synthetic track",
+                "state":"Synthetic artist; Second artist",
+                "sync_id":"0123456789abcdefghijkl",
+                "timestamps":{"start":1_800_000_000_000_i64,"end":1_800_000_150_000_i64},
+                "assets":{
+                    "large_image":"spotify:ab67616d0000b2730123456789abcdef01234567",
+                    "large_text":"Synthetic album"
+                },
+                "party":{"id":"spotify:1"},
+                "flags":48,
+                "metadata":{
+                    "album_id":"0123456789abcdefghijkl",
+                    "artist_ids":["0123456789abcdefghijkl"],
+                    "context_uri":"spotify:playlist:37i9dQZF1DXcBWIGoYBM5M",
+                    "type":"track"
+                }
+            })
+        );
+        // An unusable cover id is dropped, never sent, and the track still publishes.
+        let mut bare = synthetic_track();
+        bare.album_image_id = Some("../../secret".into());
+        bare.album = None;
+        bare.album_id = None;
+        bare.artist_ids.clear();
+        bare.context_uri = None;
+        let wire = spotify_activity_json("1", &bare).unwrap();
+        assert!(wire.get("assets").is_none());
+        assert_eq!(wire["metadata"], json!({"type": "track"}));
+        let broken = |edit: fn(&mut SpotifyActivityView)| {
+            let mut copy = synthetic_track();
+            edit(&mut copy);
+            spotify_activity_json("1", &copy).is_err()
+        };
+        assert!(broken(|d| d.track_id = "short".into()));
+        assert!(broken(|d| d.track_id = "../invalid".into()));
+        assert!(broken(|d| d.title = "  ".into()));
+        assert!(broken(|d| d.artists.clear()));
+        assert!(broken(|d| d.end_ms = d.start_ms));
+        assert!(broken(|d| d.start_ms = 0));
+        assert!(spotify_activity_json("someone", &synthetic_track()).is_err());
+        assert!(spotify_activity_json("", &synthetic_track()).is_err());
+    }
+
+    #[test]
+    fn spotify_coexists_with_game_custom_activity_and_custom_status() {
+        let account = AccountState::default();
+        account
+            .apply_ready(json!({
+                "user":{"id":"1"}, "sessions":[{"session_id":"all","status":"online"}],
+                "user_settings":{"status":"online","custom_status":{"text":"Busy"},"show_current_game":true}
+            }))
+            .unwrap();
+        let (sender, rx) = pc_gateway::presence_commands();
+        let presence = SessionPresence::new(sender);
+        presence.settings(&account, false, false);
+        let activities = || rx.borrow().clone().unwrap().activities;
+        let spotify = spotify_activity_json("1", &synthetic_track()).unwrap();
+        let custom_status = json!({"type":4,"name":"Custom Status","state":"Busy"});
+        // Another account's playback is never published, and clearing nothing is a no-op.
+        presence.spotify(2, Some(spotify.clone()));
+        assert!(rx.borrow().is_none());
+        presence.spotify(1, Some(spotify.clone()));
+        assert_eq!(activities(), [spotify.clone(), custom_status.clone()]);
+        presence.game(1, Some("Chess".into()));
+        let game = json!({"type":0,"name":"Chess"});
+        assert_eq!(
+            activities(),
+            [game.clone(), spotify.clone(), custom_status.clone()]
+        );
+        // The user's own Rich Presence takes the game slot; Spotify stays beside it.
+        let custom = json!({"type":3,"name":"Films"});
+        presence.custom_activity(1, Some(custom.clone()));
+        assert_eq!(
+            activities(),
+            [custom.clone(), spotify.clone(), custom_status.clone()]
+        );
+        presence.custom_activity(1, None);
+        // Pausing clears only the Spotify slot.
+        presence.spotify(1, None);
+        assert_eq!(activities(), [game, custom_status.clone()]);
+        // Invisible hides Spotify and the game.
+        presence.spotify(1, Some(spotify));
+        presence.manual("invisible".into(), None);
+        assert!(activities().is_empty());
+        presence.manual("online".into(), None);
+        assert_eq!(activities().len(), 2);
+        assert_eq!(activities()[1]["name"], "Spotify");
+        // Turning game sharing off does not hide Spotify: it has its own switches.
+        account
+            .apply_dispatch(
+                "USER_SETTINGS_UPDATE",
+                json!({"show_current_game": false}),
+            )
+            .unwrap();
+        presence.settings(&account, false, false);
+        assert_eq!(activities().len(), 1);
+        assert_eq!(activities()[0]["name"], "Spotify");
+    }
+
+    #[test]
+    fn an_oversized_combined_presence_drops_only_spotify() {
+        let account = AccountState::default();
+        account
+            .apply_ready(json!({
+                "user":{"id":"1"}, "sessions":[{"session_id":"all","status":"online"}],
+                "user_settings":{"status":"online","show_current_game":true}
+            }))
+            .unwrap();
+        let (sender, rx) = pc_gateway::presence_commands();
+        let presence = SessionPresence::new(sender);
+        presence.settings(&account, false, false);
+        let custom = json!({"type":0,"name":"Big","details":"d".repeat(3500)});
+        presence.custom_activity(1, Some(custom.clone()));
+        presence.spotify(
+            1,
+            Some(spotify_activity_json("1", &synthetic_track()).unwrap()),
+        );
+        let activities = rx.borrow().clone().unwrap().activities;
+        assert_eq!(activities, [custom]);
     }
 }

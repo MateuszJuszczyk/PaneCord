@@ -91,6 +91,30 @@ impl HttpClient {
         Ok(list.iter().filter_map(connection).collect())
     }
 
+    /// The session-only Spotify bearer for one linked connection. Discord's route is
+    /// unofficial (the same one discord.py-self reads a connection token from); the token
+    /// grants Spotify's `user-read-playback-state` scope and is never persisted here.
+    pub async fn spotify_access_token(&self, connection_id: &str) -> Result<String, Error> {
+        validate_connection_id(connection_id)?;
+        let body: serde_json::Value = self
+            .request(
+                "GET",
+                format!("/users/@me/connections/spotify/{connection_id}/access-token"),
+                None,
+            )
+            .await?;
+        let token = body
+            .get("access_token")
+            .and_then(serde_json::Value::as_str)
+            .filter(|token| {
+                !token.is_empty()
+                    && token.len() <= 8192
+                    && token.bytes().all(|b| b.is_ascii_graphic())
+            })
+            .ok_or(Error::InvalidResponse)?;
+        Ok(token.to_string())
+    }
+
     /// Removes one connected account. Discord answers 204 with no body.
     pub async fn delete_user_connection(&self, kind: &str, id: &str) -> Result<(), Error> {
         validate_type(kind)?;
@@ -183,6 +207,55 @@ mod tests {
             c.user_connections().await,
             Err(Error::InvalidResponse)
         ));
+    }
+
+    #[tokio::test]
+    async fn reads_a_spotify_access_token_from_the_connection_route() {
+        let (c, f) = client(vec![response(
+            200,
+            json!({"access_token": "synthetic-spotify-token"}),
+            &[],
+        )]);
+        assert_eq!(
+            c.spotify_access_token("synthetic_123").await.unwrap(),
+            "synthetic-spotify-token"
+        );
+        let requests = f.requests.lock().unwrap();
+        assert_eq!(
+            requests[0].1.url,
+            "https://discord.com/api/v9/users/@me/connections/spotify/synthetic_123/access-token"
+        );
+        assert_eq!(requests[0].1.method, "GET");
+    }
+
+    #[tokio::test]
+    async fn rejects_an_unsafe_spotify_connection_id_before_the_transport() {
+        let (c, f) = client(vec![]);
+        for id in ["", "a/b", "a?b", "a#b", "a b", "a%2fb"] {
+            assert!(
+                matches!(c.spotify_access_token(id).await, Err(Error::InvalidId)),
+                "{id}"
+            );
+        }
+        assert!(f.requests.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_malformed_spotify_token_body_is_an_invalid_response() {
+        for body in [
+            json!({}),
+            json!({"access_token": ""}),
+            json!({"access_token": 42}),
+            json!({"access_token": "has space"}),
+        ] {
+            let (c, _f) = client(vec![response(200, body, &[])]);
+            assert!(
+                matches!(
+                    c.spotify_access_token("synthetic_123").await,
+                    Err(Error::InvalidResponse)
+                )
+            );
+        }
     }
 
     #[tokio::test]
