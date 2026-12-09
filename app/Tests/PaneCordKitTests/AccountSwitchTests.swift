@@ -200,6 +200,15 @@ private final class ClientSequence: @unchecked Sendable {
     session.stop()
 }
 
+@MainActor @Test func accountTeardownClearsThePluginMediaIndex() {
+    let host = PluginHost.shared
+    host.media.record(guild: 2, emojis: [CustomEmoji(id: 424242, name: "leak", animated: false, url: nil)])
+    #expect(host.media.emoji[424242] != nil)
+    let (session, _) = makeSession(plan: [], token: nil, accounts: AccountRoster.inMemory(), toasts: ToastCenter())
+    session.stop() // account teardown runs resetAttempt
+    #expect(host.media.emoji[424242] == nil)
+}
+
 @MainActor @Test func restoringCoversLaunchUntilASavedSessionConnects() async throws {
     let accounts = AccountRoster.inMemory()
     let (session, _) = makeSession(plan: [("1", false)], token: "token-one", accounts: accounts, toasts: ToastCenter())

@@ -153,6 +153,21 @@ func makeTemporaryDirectory() -> URL {
         #expect(!host.isEnabled("recorder"))
     }
 
+    @Test func clearingAccountDataForgetsMediaAndDisplayState() {
+        let host = PluginHost(defaults: makeDefaults(), directory: nil, builtIns: { [RecordingPlugin()] })
+        host.media.record(guild: 2, emojis: [CustomEmoji(id: 10, name: "wave", animated: false, url: nil)])
+        host.media.record(guild: 2, stickers: [Sticker(id: 11, name: "hype", format: .png, url: nil)])
+        host.displayTransformLanded(messageID: 5)
+        let revision = host.displayRevision
+
+        host.clearAccountData()
+
+        #expect(host.media.emoji.isEmpty)
+        #expect(host.media.stickers.isEmpty)
+        #expect(host.landedDisplayMessageIDs.isEmpty)
+        #expect(host.displayRevision > revision, "cached transforms are invalidated with the media")
+    }
+
     @Test func builtInsShipDisabled() {
         let host = PluginHost(defaults: makeDefaults(), directory: nil)
         #expect(host.entries.map(\.id) == ["fakeNitro", "fakeProfileThemes"])

@@ -374,6 +374,14 @@ public final class PluginHost {
         landedDisplayMessageIDs.subtract(ids)
     }
 
+    /// Forgets everything learned from the departing account: the emoji/sticker guild
+    /// index (filled from the picker) and the cached display transforms, which were
+    /// computed against that account's media. Called on account teardown/switch.
+    public func clearAccountData() {
+        media.clear()
+        invalidateDisplay()
+    }
+
     /// Whether any enabled plugin lets the picker offer this emoji although the account
     /// cannot normally send it.
     public func allowsPicking(_ emoji: CustomEmoji) -> Bool {

@@ -475,6 +475,7 @@ public final class AppSession {
         mediaStarted = false
         sessionToken = nil
         EmojiStore.shared.clear()
+        PluginHost.shared.clearAccountData()
         MediaViewer.shared.dismiss()
         model?.voice.stop()
         model?.speech.stop()
