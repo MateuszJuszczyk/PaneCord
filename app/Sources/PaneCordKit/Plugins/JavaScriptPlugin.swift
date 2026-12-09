@@ -154,10 +154,13 @@ final class JavaScriptPlugin: PaneCordPlugin {
     }
 
     /// Creates the engine (evaluating `main.js`) on first use. A script that fails to load
-    /// is reported fatally, which switches the plugin off with the reason shown.
+    /// is reported fatally, which switches the plugin off with the reason shown. An engine
+    /// wedged by a timed-out call is dropped and replaced with a fresh VM/thread here —
+    /// the wedged thread itself cannot be killed, so it is abandoned, not reused.
     @discardableResult
     private func ensureEngine() -> Bool {
-        if engine != nil { return true }
+        if let engine, !engine.isWedged { return true }
+        engine = nil
         let id = manifest.id
         do {
             engine = try JavaScriptEngine(source: source, sourceURL: sourceURL, timeLimit: Self.hookTimeLimit,
@@ -314,9 +317,12 @@ final class JavaScriptEngine: @unchecked Sendable {
     private var pendingException: String?
     private let lock = NSLock()
     private var settingsStorage: [String: PluginValue] = [:]
-    /// Set when a call overran its limit without the VM stopping it; the queue may still be
-    /// busy, so every later call fails at once.
+    /// Set when a call overruns its limit; the queue may still be busy, so every later
+    /// call fails at once. The plugin replaces a wedged engine with a fresh VM on its
+    /// next enable and abandons this one (see docs/plugins.md for the residual risk).
     private var wedged = false
+
+    var isWedged: Bool { lock.withLock { wedged } }
     private let timeLimit: TimeInterval
     /// Functions the script exported, read once after loading.
     private(set) var hooks: Set<String> = []
@@ -424,7 +430,14 @@ final class JavaScriptEngine: @unchecked Sendable {
             let value = dispatcher?.call(withArguments: [name, argumentsJSON])
             if let exception = pendingException {
                 pendingException = nil
-                box.set(Date().timeIntervalSince(started) >= timeLimit ? .failure(.timedOut) : .failure(.scriptFailed(exception)))
+                if Date().timeIntervalSince(started) >= timeLimit {
+                    // The VM interrupted the call, but a plugin that hangs once is not
+                    // trusted again: mark wedged so it is replaced on next enable.
+                    lock.withLock { wedged = true }
+                    box.set(.failure(.timedOut))
+                } else {
+                    box.set(.failure(.scriptFailed(exception)))
+                }
             } else if let value, value.isString {
                 box.set(.success(value.toString()))
             } else {

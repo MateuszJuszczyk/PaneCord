@@ -151,15 +151,22 @@ Built-in Swift plugins declare `commands` and implement `runCommand` instead.
 - Each plugin runs in its own JavaScriptCore virtual machine on its own thread. There is no
   `fetch`, `XMLHttpRequest`, `WebSocket`, `require`, `process`, timers, file or network
   access: only the JavaScript language and the `PaneCord` object above.
-- Loading `main.js` and every hook call are time-limited (0.5 s; 0.1 s for `renderContent`).
-  A call that runs over is stopped and the plugin is switched off. The limit uses
-  JavaScriptCore's `JSContextGroupSetExecutionTimeLimit`, which is exported but not in the
-  public headers; if a future macOS removes it, PaneCord stops waiting after the limit and
-  switches the plugin off, but the runaway thread keeps running until the app quits.
+- Evaluating `main.js` on enable and every hook call are time-limited (0.5 s; 0.1 s for
+  `renderContent`). A call that runs over is stopped and the plugin is switched off.
+  `renderContent` never runs on the main thread: the row draws the stored content while
+  the transform runs on the plugin's own thread, and the row reloads once it lands.
+- The limit uses JavaScriptCore's `JSContextGroupSetExecutionTimeLimit`, which is exported
+  but not in the public headers. Residual risk: if a future macOS removes it, or it fails
+  to stop a runaway script, PaneCord stops waiting after the limit, switches the plugin
+  off, and replaces its VM with a fresh one the next time the plugin is enabled. The
+  wedged thread itself cannot be killed safely, so it is abandoned and keeps running
+  (consuming CPU and memory) until the app quits.
 - An exception leaves the message unchanged and is shown under the plugin in Settings; three
   failures in a row switch the plugin off. Turning it back on resets the count.
 - `main.js` may be at most 1 MB; returned content is capped at 4,000 characters.
-- Memory use is not limited.
+- Memory use is not limited: there is no cap on the JavaScript heap, so a script can
+  allocate until the process comes under memory pressure. The 1 MB source limit does not
+  bound runtime allocations.
 
 ## Writing a built-in plugin
 

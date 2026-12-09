@@ -80,6 +80,19 @@ import Testing
         #expect(host.entries.first?.error != nil)
     }
 
+    @Test func timedOutEngineIsReplacedOnReenable() async {
+        let host = install("module.exports.onSend = function (message) { if (message.content === 'hang') { while (true) {} } return message.content + '!'; };")
+        // The hang times out (VM limit interrupt) and switches the plugin off, wedging
+        // its engine: every later call on that engine would fail at once.
+        #expect(await host.prepareSend(OutgoingMessage(content: "hang"), context: context)?.content == "hang")
+        #expect(!host.isEnabled("sample"))
+        // Re-enabling replaces the wedged VM with a fresh one, so the plugin works again.
+        host.setEnabled("sample", true)
+        #expect(host.isEnabled("sample"))
+        #expect(await host.prepareSend(OutgoingMessage(content: "ok"), context: context)?.content == "ok!")
+        #expect(host.isEnabled("sample"))
+    }
+
     @Test func runawayTopLevelScriptIsNotEvaluatedUntilEnabled() {
         let root = makeTemporaryDirectory()
         let folder = root.appendingPathComponent("sample", isDirectory: true)
