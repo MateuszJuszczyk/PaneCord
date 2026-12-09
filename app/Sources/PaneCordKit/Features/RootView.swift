@@ -104,6 +104,7 @@ public struct RootView: View {
         .environment(\.backgroundStylePreference, model.appearance.background)
         .environment(\.windowTransparencyPreference, model.appearance.transparency)
         .environment(\.openURL, ExternalURLRouter.shared.action())
+        .voiceSwitchConfirmation(model.voice)
         .onChange(of: search.text) { _, text in
             if text.isEmpty {
                 if search.isPanelVisible { search.close() }

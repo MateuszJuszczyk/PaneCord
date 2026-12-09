@@ -4664,7 +4664,7 @@ public final class AppModel {
     public func answerCall(_ channel: Snowflake) async {
         guard channel != 0 else { return }
         let name = privateChannels.first { $0.id == channel }?.displayName ?? ""
-        voice.join(guild: 0, channel: channel, name: name)
+        voice.requestJoin(guild: 0, channel: channel, name: name)
         await stopRinging(channel)
     }
 
@@ -4680,7 +4680,7 @@ public final class AppModel {
         let shouldRing = dmCall(channel: channel.id) == nil
         let session = resetGeneration
         ringError = nil
-        voice.join(guild: 0, channel: channel.id, name: channel.displayName) { [weak self] in
+        voice.requestJoin(guild: 0, channel: channel.id, name: channel.displayName) { [weak self] in
             guard shouldRing else { return }
             Task {
                 guard let self, self.resetGeneration == session, self.voice.channel == channel.id else { return }
@@ -4703,7 +4703,7 @@ public final class AppModel {
     public func joinCall(_ channel: Snowflake) {
         guard channel != 0 else { return }
         let name = privateChannels.first { $0.id == channel }?.displayName ?? ""
-        voice.join(guild: 0, channel: channel, name: name)
+        voice.requestJoin(guild: 0, channel: channel, name: name)
     }
 
     /// Record an emoji burst somebody sent into a voice channel. Only the newest burst per

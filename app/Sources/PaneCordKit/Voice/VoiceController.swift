@@ -418,10 +418,47 @@ extension VideoDecoder: VideoFrameDecoding {}
         if let userAudioObserver { NotificationCenter.default.removeObserver(userAudioObserver) }
     }
 
+    /// A join that waits for the user to confirm leaving the current call.
+    struct SwitchRequest: Identifiable {
+        let id = UUID()
+        let guild: UInt64
+        let channel: UInt64
+        let name: String
+        let startTime: Date?
+        let onConnected: (@MainActor () -> Void)?
+    }
+
+    /// Set while the user is asked whether to leave the current call for another one.
+    private(set) var pendingSwitch: SwitchRequest?
+
+    /// Joins from a user action. While another call is live, the switch is held in
+    /// `pendingSwitch` until the user confirms it.
+    func requestJoin(guild: UInt64, channel: UInt64, name: String, startTime: Date? = nil,
+                     onConnected: (@MainActor () -> Void)? = nil) {
+        guard self.channel != channel else { return }
+        guard isActive else {
+            join(guild: guild, channel: channel, name: name, startTime: startTime, onConnected: onConnected)
+            return
+        }
+        pendingSwitch = SwitchRequest(guild: guild, channel: channel, name: name,
+                                      startTime: startTime, onConnected: onConnected)
+    }
+
+    /// Leaves the current call, then joins the held one once the leave has gone out.
+    func confirmSwitch() {
+        guard let request = pendingSwitch else { return }
+        pendingSwitch = nil
+        join(guild: request.guild, channel: request.channel, name: request.name,
+             startTime: request.startTime, onConnected: request.onConnected)
+    }
+
+    func cancelSwitch() { pendingSwitch = nil }
+
     func join(guild: UInt64, channel: UInt64, name: String, startTime: Date? = nil,
               onConnected: (@MainActor () -> Void)? = nil) {
         guard let service, self.channel != channel else { return }
-        stop(sendLeave: false)
+        // Switching sends a leave first; the new join waits for it below.
+        stop(sendLeave: isActive)
         let id = UUID(); ticket = id
         self.channel = channel; channelName = name; phase = "permission"; error = nil
         // A channel that already has people carries its own start time; joining an empty one

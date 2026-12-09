@@ -155,7 +155,7 @@ private struct ChannelRow: View {
         let emphasized = selected || unread
         Button {
             if channel.kind == .voice {
-                model.voice.join(guild: channel.guildID, channel: channel.id, name: channel.name,
+                model.voice.requestJoin(guild: channel.guildID, channel: channel.id, name: channel.name,
                                      startTime: channel.voiceStartTime)
                 return
             }
