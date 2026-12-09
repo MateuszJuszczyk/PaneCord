@@ -2262,3 +2262,9 @@
 "voice.connection.e2eeOff" = "Aus";
 "voice.connection.privacyCode" = "Sprach-Datenschutzcode";
 "voice.connection.privacyCodeNote" = "Alle im Gespräch sehen denselben Code. Vergleicht ihn, um sicherzugehen, dass niemand mithört.";
+"voice.chat.open" = "Chat öffnen";
+"voice.live.badge" = "LIVE";
+"voice.live.accessibility" = "%d Live-Streams";
+"voice.live.streaming" = "%@ streamt";
+"voice.live.streamingMore" = "%@ und %d weitere streamen";
+"voice.live.noPreview" = "Noch keine Vorschau";

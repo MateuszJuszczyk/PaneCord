@@ -93,6 +93,7 @@ struct LocalizationCatalog {
             "settings.voice.noiseSuppression.standard",
             "voice.connection.region",
             "voice.connection.server",
+            "voice.live.badge",
 
             // Discord syntax and feature names.
             "search.suggestion.date",

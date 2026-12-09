@@ -1957,6 +1957,10 @@ impl PaneClient {
             channels: channels
                 .into_iter()
                 .filter_map(project_guild_channel)
+                .map(|mut channel| {
+                    channel.live_streams = self.channel_streams(channel.id);
+                    channel
+                })
                 .collect(),
         })
     }
@@ -7732,6 +7736,13 @@ fn channel_change_guild(
             .as_deref()?
             .parse()
             .ok(),
+        // A stream starting or ending changes which voice channels show a LIVE badge. The key
+        // names the guild (`guild:<guild>:<channel>:<user>`); a private call's key has none.
+        "STREAM_CREATE" | "STREAM_DELETE" => {
+            let mut parts = id("stream_key")?.split(':');
+            (parts.next()? == "guild").then_some(())?;
+            parts.next()?.parse().ok()
+        }
         "MESSAGE_CREATE" => id("guild_id")?.parse().ok(),
         "GUILD_ROLE_CREATE" | "GUILD_ROLE_UPDATE" | "GUILD_ROLE_DELETE" => {
             id("guild_id")?.parse().ok()
@@ -7844,6 +7855,9 @@ pub struct ProjectedGuildChannel {
     /// The short status line under a voice channel's name. Absent means the channel has
     /// none, which is also what an empty status means.
     pub voice_status: Option<String>,
+    /// Live screen shares in this voice channel, for the sidebar's LIVE badge.
+    #[uniffi(default = [])]
+    pub live_streams: Vec<StreamView>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct ProjectedThreadMember {
@@ -7889,6 +7903,7 @@ fn project_guild_channel(c: pc_account::GuildChannel) -> Option<ProjectedGuildCh
         }),
         voice_start_time: c.voice_start_time,
         voice_status: c.voice_status,
+        live_streams: Vec::new(),
     })
 }
 #[derive(Clone, uniffi::Record)]
@@ -12871,6 +12886,8 @@ mod tests {
         assert_eq!(streams[0].channel_id, Some(10));
         assert_eq!(streams[0].user_id, Some(30));
         assert!(client.channel_streams(11).is_empty());
+        let listing = client.projected_guild_channels(1).unwrap();
+        assert_eq!(listing.channels[0].live_streams, streams);
         client
             .account
             .apply_dispatch(
@@ -12879,6 +12896,8 @@ mod tests {
             )
             .unwrap();
         assert!(client.channel_streams(10).is_empty());
+        let listing = client.projected_guild_channels(1).unwrap();
+        assert!(listing.channels[0].live_streams.is_empty());
     }
     #[test]
     fn a_thread_roster_is_projected_from_the_member_list_update() {
@@ -17446,6 +17465,40 @@ mod reaction_user_tests {
             requests[0]
                 .url
                 .ends_with("/channels/10/messages/12/reactions/%F0%9F%91%8D?limit=25")
+        );
+    }
+}
+
+#[cfg(test)]
+mod live_stream_badge_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn stream_start_and_stop_refresh_the_guild_whose_channel_shows_the_badge() {
+        let account = pc_account::AccountState::default();
+        account
+            .apply_ready(json!({"user":{"id":"1"},"guilds":[{"id":"2","channels":[
+                {"id":"3","type":2}]}]}))
+            .unwrap();
+        let key = json!({"stream_key":"guild:2:3:9"});
+        assert_eq!(
+            channel_change_guild(&account, "STREAM_CREATE", &key),
+            Some(2)
+        );
+        assert_eq!(
+            channel_change_guild(&account, "STREAM_DELETE", &key),
+            Some(2)
+        );
+        let call = json!({"stream_key":"call:3:9"});
+        assert_eq!(channel_change_guild(&account, "STREAM_CREATE", &call), None);
+        assert_eq!(
+            channel_change_guild(
+                &account,
+                "STREAM_CREATE",
+                &json!({"stream_key":"guild:x:3:9"})
+            ),
+            None
         );
     }
 }

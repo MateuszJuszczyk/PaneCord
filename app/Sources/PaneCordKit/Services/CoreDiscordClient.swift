@@ -195,6 +195,9 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
             channel.isThreadMember = value.threadMember != nil
             channel.voiceStartTime = value.voiceStartTime.map { Date(timeIntervalSince1970: TimeInterval($0)) }
             channel.voiceStatus = value.voiceStatus
+            channel.liveStreams = value.liveStreams.compactMap { stream in
+                stream.userId.map { ChannelLiveStream(user: $0, key: stream.streamKey) }
+            }
             channel.latestMessageID = value.lastMessageId
             if isThread { threads.append(channel) } else { channels.append(channel) }
         }

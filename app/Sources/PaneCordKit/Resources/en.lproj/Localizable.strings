@@ -2262,3 +2262,9 @@
 "voice.connection.e2eeOff" = "Off";
 "voice.connection.privacyCode" = "Voice privacy code";
 "voice.connection.privacyCodeNote" = "Everyone in the call sees the same code. Compare it to confirm nobody else is listening in.";
+"voice.chat.open" = "Open chat";
+"voice.live.badge" = "LIVE";
+"voice.live.accessibility" = "%d live streams";
+"voice.live.streaming" = "%@ is streaming";
+"voice.live.streamingMore" = "%@ and %d more are streaming";
+"voice.live.noPreview" = "No preview yet";

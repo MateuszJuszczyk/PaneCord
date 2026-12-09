@@ -811,12 +811,23 @@ extension GuildFolderLayout {
 
 public enum ChannelKind: String, Sendable, Hashable, Codable {
     case category, text, announcement, forum, voice, stage
-    /// A stage channel carries a text chat under its stage panel, so it takes messages too.
-    public var isMessageable: Bool { self == .text || self == .announcement || self == .stage }
+    /// Voice and stage channels carry a text chat of their own (a stage's sits under its stage
+    /// panel), so they take messages too.
+    public var isMessageable: Bool { self == .text || self == .announcement || self == .stage || self == .voice }
 }
 
 public enum ThreadChannelKind: UInt32, Hashable, Sendable {
     case announcement = 10, `public` = 11, `private` = 12
+}
+
+/// One screen share in a voice channel. The key addresses its preview image.
+public struct ChannelLiveStream: Hashable, Sendable {
+    public var user: Snowflake
+    public var key: String
+    public init(user: Snowflake, key: String) {
+        self.user = user
+        self.key = key
+    }
 }
 
 public struct Channel: Identifiable, Hashable, Sendable {
@@ -851,6 +862,8 @@ public struct Channel: Identifiable, Hashable, Sendable {
     /// The line shown under this voice channel. Nil means no status is set, so the
     /// sidebar draws nothing.
     public var voiceStatus: String? = nil
+    /// Screen shares running in this voice channel, for the sidebar's LIVE badge.
+    public var liveStreams: [ChannelLiveStream] = []
     public init(id: Snowflake, guildID: Snowflake, name: String, kind: ChannelKind, parentID: Snowflake? = nil, position: Int, topic: String? = nil, hasUnread: Bool = false, mentionCount: Int = 0, isNSFW: Bool = false, slowmode: Int = 0, threadKind: ThreadChannelKind? = nil, threadArchived: Bool? = nil, appliedTags: [Snowflake] = [], rtcRegion: String? = nil, voiceStartTime: Date? = nil, voiceStatus: String? = nil) {
         self.threadKind = threadKind; self.threadArchived = threadArchived
         self.id = id; self.guildID = guildID; self.name = name; self.kind = kind; self.parentID = parentID

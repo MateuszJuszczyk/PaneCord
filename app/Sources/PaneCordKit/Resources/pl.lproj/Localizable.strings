@@ -2259,3 +2259,9 @@
 "voice.connection.e2eeOff" = "Wyłączone";
 "voice.connection.privacyCode" = "Kod prywatności głosu";
 "voice.connection.privacyCodeNote" = "Każdy uczestnik rozmowy widzi ten sam kod. Porównajcie go, aby upewnić się, że nikt inny nie podsłuchuje.";
+"voice.chat.open" = "Otwórz czat";
+"voice.live.badge" = "NA ŻYWO";
+"voice.live.accessibility" = "Transmisje na żywo: %d";
+"voice.live.streaming" = "%@ transmituje";
+"voice.live.streamingMore" = "%@ i %d inne osoby transmitują";
+"voice.live.noPreview" = "Podgląd jeszcze niedostępny";

@@ -147,6 +147,8 @@ private struct ChannelRow: View {
     @Environment(AppModel.self) private var model
     var channel: Channel
     var height: CGFloat
+    @State private var hovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let selected = model.selectedChannelID == channel.id
@@ -182,6 +184,7 @@ private struct ChannelRow: View {
                                                                        VoiceCallDuration.clock(since: start, now: context.date)))
                     }
                 }
+                if !channel.liveStreams.isEmpty { LiveStreamBadge(streams: channel.liveStreams).transition(.opacity) }
                 if channel.mentionCount > 0 { MentionBadge(count: channel.mentionCount) }
             }
             .modifier(SidebarRowChrome(selected: selected, height: height))
@@ -196,6 +199,27 @@ private struct ChannelRow: View {
         .contextMenu { ChannelMenuItems(model: model, channel: channel) }
         .accessibilityLabel(ChannelAnnouncement.text(for: channel))
         .accessibilityAddTraits(selected ? .isSelected : [])
+        .onHover { hovering = $0 }
+        .overlay(alignment: .trailing) {
+            // A voice row joins the call; its text chat opens from here without joining.
+            if channel.kind == .voice, hovering || selected {
+                Button { Task { await model.open(channel: channel.id) } } label: {
+                    Image(systemName: "bubble.left.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 22, height: 22)
+                        .background(.regularMaterial, in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, 6)
+                .help(LocalizedString.string("voice.chat.open"))
+                .accessibilityLabel(LocalizedString.string("voice.chat.open"))
+                .transition(.opacity)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovering)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: channel.liveStreams.isEmpty)
     }
 }
 
